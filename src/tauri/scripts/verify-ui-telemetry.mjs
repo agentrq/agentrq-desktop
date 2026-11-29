@@ -205,7 +205,7 @@ await runVerify(
     // 5. The attribution rule: no workspace in context, no report at all.
     await load('/tasks/all', "!!document.querySelector('#app')?.children.length")
     await key({ key: '?' })
-    await inPage('the help sheet', "!!document.querySelector('[role=dialog][aria-label=\"Keyboard shortcuts\"]')")
+    await inPage('the help sheet', "!!document.querySelector('[role=dialog][data-test=\"shortcuts-help\"]')")
     record('the shortcut still works off-workspace', true, 'help sheet opened')
     const off = await page('window.__reports.length')
     record('a shortcut with no workspace in context is dropped, not misattributed', off === 0, off + ' reports made from a page with no workspace')
