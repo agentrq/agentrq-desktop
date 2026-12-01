@@ -11,6 +11,8 @@ import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 
+import { drawersPlugin } from '../agentrq/frontend/drawers.vite.js'
+
 const resolvePath = (p) => fileURLToPath(new URL(p, import.meta.url))
 
 const FRONTEND_SRC = resolvePath('../agentrq/frontend/src')
@@ -37,8 +39,9 @@ export default defineConfig({
     dedupe: ['vue', 'vue-router', 'pinia'],
   },
   // Tailwind scans from `root`, which holds no classes: frontend/src/style.css
-  // keeps the frontend in the scan with `@source './'`.
-  plugins: [vue(), tailwindcss()],
+  // keeps the frontend in the scan with `@source './'`. drawersPlugin writes
+  // the built-in math drawer into drawers/ beside the app, as desktop/ does.
+  plugins: [vue(), tailwindcss(), drawersPlugin()],
   optimizeDeps: {
     exclude: ['@huggingface/transformers'],
   },
