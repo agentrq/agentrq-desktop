@@ -3,7 +3,7 @@
 # This notice may not be modified or removed.
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# AgentRQ Tauri installer and updater for macOS and Linux.
+# AgentRQ installer and updater for macOS and Linux.
 #
 #   curl -fsSL https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/install.sh | sh
 #
@@ -24,7 +24,7 @@
 #
 #   --version <tag>   install a specific release, e.g. v0.19.4
 #   --dir <path>      install location (default /Applications, ~/.local/bin)
-#   --quit            on macOS, quit a running AgentRQ Tauri instead of refusing
+#   --quit            on macOS, quit a running AgentRQ instead of refusing
 #   --force           reinstall even when the current version already matches
 #   --help
 #
@@ -38,8 +38,12 @@ API="https://api.github.com/repos/$REPO/releases"
 RELEASES_PAGE="https://github.com/$REPO/releases"
 RAW="https://raw.githubusercontent.com/$REPO"
 
-APP_PRODUCT="AgentRQ Tauri"
-APP_BUNDLE="AgentRQ Tauri.app"
+APP_PRODUCT="AgentRQ"
+APP_BUNDLE="AgentRQ.app"
+BUNDLE_ID="com.agentrq.desktop.tauri"
+# The app's name until it was renamed AgentRQ. A copy under it is this app,
+# and is replaced by the new install.
+OLD_BUNDLE="AgentRQ Tauri.app"
 BIN_NAME="agentrq-tauri"
 DESKTOP_FILE="agentrq-tauri.desktop"
 MARKER_FILE=".agentrq-tauri-version"
@@ -64,7 +68,7 @@ die() {
 
 usage() {
 	cat <<'EOF'
-AgentRQ Tauri installer and updater, for macOS and Linux.
+AgentRQ installer and updater, for macOS and Linux.
 
 Usage: install.sh [--version <tag>] [--dir <path>] [--quit] [--force]
 
@@ -73,7 +77,7 @@ Usage: install.sh [--version <tag>] [--dir <path>] [--quit] [--force]
 
   --version <tag>   install a specific release, e.g. v0.19.4
   --dir <path>      install location (default /Applications, ~/.local/bin)
-  --quit            on macOS, quit a running AgentRQ Tauri instead of refusing
+  --quit            on macOS, quit a running AgentRQ instead of refusing
   --force           reinstall even when the current version already matches
 EOF
 }
@@ -209,7 +213,10 @@ if [ -z "$FORCE" ]; then
 	if [ "$platform" = "mac" ]; then
 		probe="${INSTALL_DIR:-/Applications}/$APP_BUNDLE"
 		[ -d "$probe" ] || probe="$HOME/Applications/$APP_BUNDLE"
-		if [ -d "$probe" ]; then
+		# AgentRQ.app may be the discontinued Electron app, which shares
+		# version numbers with this one: only this app's bundle id counts.
+		if [ -d "$probe" ] && [ "$(defaults read "$probe/Contents/Info" \
+			CFBundleIdentifier 2>/dev/null || true)" = "$BUNDLE_ID" ]; then
 			installed="$(defaults read "$probe/Contents/Info" \
 				CFBundleShortVersionString 2>/dev/null || true)"
 		fi
@@ -280,12 +287,20 @@ if [ "$platform" = "mac" ]; then
 	app="$dest_dir/$APP_BUNDLE"
 
 	# Replacing the bundle under a running app breaks its later launches.
-	if pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1; then
+	# Either bundle: the old one is removed below.
+	app_running() {
+		pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1 ||
+			pgrep -f "/$OLD_BUNDLE/Contents/MacOS/" >/dev/null 2>&1
+	}
+	if app_running; then
 		[ -n "$QUIT" ] || die "$APP_PRODUCT is running. Quit it and run this again, or pass --quit to have the installer close it."
 		say "Quitting $APP_PRODUCT..."
+		# By id for this app under either name; by name for an Electron
+		# AgentRQ.app this install replaces.
+		osascript -e "quit app id \"$BUNDLE_ID\"" >/dev/null 2>&1 || true
 		osascript -e "quit app \"$APP_PRODUCT\"" >/dev/null 2>&1 || true
 		waited=0
-		while pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1; do
+		while app_running; do
 			[ "$waited" -lt 15 ] || die "$APP_PRODUCT did not quit. Close it manually and run this again."
 			sleep 1
 			waited=$((waited + 1))
@@ -320,13 +335,17 @@ if [ "$platform" = "mac" ]; then
 
 	rm -rf "$app"
 	mv "$staging" "$app"
+	if [ -d "$dest_dir/$OLD_BUNDLE" ]; then
+		rm -rf "$dest_dir/$OLD_BUNDLE"
+		note "Removed $dest_dir/$OLD_BUNDLE, the same app under its old name."
+	fi
 
 	hdiutil detach "$MOUNTPOINT" -quiet >/dev/null 2>&1 || true
 	MOUNTPOINT=""
 
 	say ""
 	say "$APP_PRODUCT $version installed to $app"
-	note "Launch it with: open -a '$APP_PRODUCT'"
+	note "Launch it with: open -a $APP_PRODUCT"
 else
 	bindir="${INSTALL_DIR:-$HOME/.local/bin}"
 	mkdir -p "$bindir"

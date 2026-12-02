@@ -33,18 +33,19 @@ $env:AGENTRQ_TAURI = '1'; irm https://agentrq.com/install.ps1 | iex   # Windows
 curl -fsSL https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/install.sh | sh
 ```
 
-This installs `AgentRQ Tauri.app` into `/Applications` (or
-`~/Applications` when that is not writable); open it with
-`open -a 'AgentRQ Tauri'`. Run the same command again to update. If the app
+This installs `AgentRQ.app` into `/Applications` (or
+`~/Applications` when that is not writable), replacing an `AgentRQ Tauri.app`
+from before the app was renamed, or the discontinued Electron `AgentRQ.app`;
+open it with `open -a AgentRQ`. Run the same command again to update. If the app
 is running, add `-s -- --quit` to have the script close it first.
 
 Or download the `.dmg` for your Mac (`arm64` for Apple silicon, `x64` for
-Intel), open it and drag **AgentRQ Tauri** into Applications. The build is not
+Intel), open it and drag **AgentRQ** into Applications. The build is not
 notarized yet, so macOS refuses to open a copy downloaded with a browser until
 you clear its quarantine flag:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/AgentRQ Tauri.app"
+xattr -dr com.apple.quarantine "/Applications/AgentRQ.app"
 ```
 
 The install script needs no such step.

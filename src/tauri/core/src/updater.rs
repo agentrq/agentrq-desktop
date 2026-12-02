@@ -55,14 +55,15 @@ pub const INSTALL_COMMAND: &str = "curl -fsSL https://agentrq.com/install.sh | s
 /// `--quit` because the installer refuses to replace a bundle that is currently
 /// running: it closes the app itself and waits for the process to go. And the
 /// relaunch is appended here because the installer deliberately does not do it
-/// — it prints "Launch it with: open -a 'AgentRQ Tauri'" and stops, which is right for
-/// someone at a terminal and wrong for someone who just pressed a button.
+/// — it prints how to launch it and stops, which is right for someone at a
+/// terminal and wrong for someone who just pressed a button. Reopened by bundle
+/// id, which an install made before the app was renamed AgentRQ still has.
 ///
 /// Chained with `&&`, so a failed install leaves the old app in place rather
 /// than reopening whatever is left of it. Fetched before it runs: piped, a
 /// failed download runs an empty script that exits 0.
 pub const INSTALL_SCRIPT_COMMAND: &str =
-    "s=$(curl -fsSL https://agentrq.com/install.sh) && printf '%s\\n' \"$s\" | sh -s -- --quit --tauri && open -a 'AgentRQ Tauri'";
+    "s=$(curl -fsSL https://agentrq.com/install.sh) && printf '%s\\n' \"$s\" | sh -s -- --quit --tauri && open -b com.agentrq.desktop.tauri";
 
 const DISABLED_IN_DEVELOPMENT: &str = "Updates are disabled in a development build";
 
@@ -1879,13 +1880,12 @@ mod tests {
     #[test]
     fn quits_the_running_app_and_reopens_it() {
         // install.sh refuses to replace a bundle that is running, and does not
-        // relaunch on its own — it prints "Launch it with: open -a 'AgentRQ Tauri'".
+        // relaunch on its own; the app is reopened by its bundle id.
         assert!(INSTALL_COMMAND.contains("--tauri"));
         assert!(INSTALL_SCRIPT_COMMAND.contains("--quit"));
         assert!(INSTALL_SCRIPT_COMMAND.contains("--tauri"));
-        assert!(INSTALL_SCRIPT_COMMAND.contains("open -a 'AgentRQ Tauri'"));
         // Chained with && so a failed install does not reopen a broken bundle.
-        assert!(INSTALL_SCRIPT_COMMAND.contains("&& open -a 'AgentRQ Tauri'"));
+        assert!(INSTALL_SCRIPT_COMMAND.ends_with("&& open -b com.agentrq.desktop.tauri"));
     }
 
     #[test]
