@@ -138,7 +138,7 @@ test('Linux: writes the launcher entry and fetches the icons at the tag', () => 
   assert.equal(desktop, [
     '[Desktop Entry]',
     'Type=Application',
-    'Name=AgentRQ Tauri',
+    'Name=AgentRQ',
     'Comment=Task orchestration for coding agents',
     `Exec=${installed(home)} %u`,
     'Icon=agentrq-tauri',

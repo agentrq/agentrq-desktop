@@ -784,7 +784,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building AgentRQ Tauri");
+        .expect("error while building AgentRQ");
 
     app.run(|app, event| {
         match &event {

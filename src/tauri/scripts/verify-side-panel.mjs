@@ -444,7 +444,7 @@ await runVerify(
         return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), height: innerHeight };
       })()`)
       const xdotool = (...args) => spawnSync('xdotool', args, { encoding: 'utf-8' }).stdout.trim()
-      const window = xdotool('search', '--onlyvisible', '--name', '^AgentRQ Tauri$').split('\n')[0]
+      const window = xdotool('search', '--onlyvisible', '--name', '^AgentRQ$').split('\n')[0]
       const height = Number(/Geometry: \d+x(\d+)/.exec(xdotool('getwindowgeometry', window))?.[1] ?? box.height)
       xdotool('mousemove', '--window', window, String(box.x), String(box.y + height - box.height), 'click', '1')
     }

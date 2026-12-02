@@ -2,7 +2,7 @@
 # This notice may not be modified or removed.
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# AgentRQ Tauri installer and updater for Windows.
+# AgentRQ installer and updater for Windows.
 #
 #   irm https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/install.ps1 | iex
 #
@@ -23,7 +23,7 @@
 # Flags / environment variables:
 #
 #   -Version <tag>   / AGENTRQ_VERSION   install a specific release, e.g. v0.19.4
-#   -Quit            / AGENTRQ_QUIT      close a running AgentRQ Tauri instead of refusing
+#   -Quit            / AGENTRQ_QUIT      close a running AgentRQ instead of refusing
 #   -Force           / AGENTRQ_FORCE     reinstall even when the installed version already matches
 #   -Help
 #
@@ -45,7 +45,7 @@ $ProgressPreference = 'SilentlyContinue'
 $Repo = 'agentrq/agentrq-desktop'
 $Api = "https://api.github.com/repos/$Repo/releases"
 $ReleasesPage = "https://github.com/$Repo/releases"
-$Product = 'AgentRQ Tauri'
+$Product = 'AgentRQ'
 $ProcessName = 'agentrq-tauri'
 $UpdateCmd = "irm https://raw.githubusercontent.com/$Repo/main/install.ps1 | iex"
 
@@ -58,12 +58,12 @@ function Die([string]$Message) { throw "error: $Message" }
 function Install-AgentRQTauri {
     if ($Help) {
         Write-Host @'
-AgentRQ Tauri installer and updater, for Windows.
+AgentRQ installer and updater, for Windows.
 
   install.ps1 [-Version <tag>] [-Quit] [-Force]
 
   -Version <tag>   install a specific release, e.g. v0.19.4
-  -Quit            close a running AgentRQ Tauri instead of refusing
+  -Quit            close a running AgentRQ instead of refusing
   -Force           reinstall even when the installed version already matches
   -Help            this
 
@@ -72,12 +72,13 @@ Environment: AGENTRQ_VERSION, AGENTRQ_QUIT, AGENTRQ_FORCE, GITHUB_TOKEN
         return
     }
 
-    # The setup program's own uninstall entry, under the current user.
+    # The setup program's uninstall entry is a key named after the product:
+    # AgentRQ, or AgentRQ Tauri for an install from before the rename, which
+    # the new setup program removes. The Electron app's keys are named otherwise.
     function Get-InstalledVersion {
-        $keys = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue
-        foreach ($key in $keys) {
-            $entry = Get-ItemProperty $key.PSPath -ErrorAction SilentlyContinue
-            if ($entry -and $entry.DisplayName -eq $Product) { return [string]$entry.DisplayVersion }
+        foreach ($name in @('AgentRQ', 'AgentRQ Tauri')) {
+            $entry = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$name" -ErrorAction SilentlyContinue
+            if ($entry -and $entry.DisplayVersion) { return [string]$entry.DisplayVersion }
         }
         return $null
     }

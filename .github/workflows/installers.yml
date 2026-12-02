@@ -72,15 +72,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          app="/Applications/AgentRQ Tauri.app"
-          [ -d "$app" ] || app="$HOME/Applications/AgentRQ Tauri.app"
+          app="/Applications/AgentRQ.app"
+          [ -d "$app" ] || app="$HOME/Applications/AgentRQ.app"
           defaults read "$app/Contents/Info" CFBundleShortVersionString
           # The installed app must be the released one, byte for byte, and
           # carry no quarantine flag for Gatekeeper to stop it on.
           dmg=$(gh release view -R agentrq/agentrq-desktop --json assets -q '.assets[].name' | grep -E -- '-arm64\.dmg$' | head -n 1)
           gh release download -R agentrq/agentrq-desktop -p "$dmg" -D "$RUNNER_TEMP"
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "$RUNNER_TEMP/$dmg" >/dev/null
-          diff -r "$RUNNER_TEMP/mnt/AgentRQ Tauri.app" "$app"
+          # Whatever the disk image names it: releases before the rename
+          # carry AgentRQ Tauri.app.
+          src="$(find "$RUNNER_TEMP/mnt" -maxdepth 1 -name '*.app' | head -n 1)"
+          diff -r "$src" "$app"
           if xattr -r "$app" | grep -q com.apple.quarantine; then echo quarantined; exit 1; fi
 
   windows:
@@ -117,7 +120,7 @@ jobs:
         run: |
           $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
             ForEach-Object { Get-ItemProperty $_.PSPath } |
-            Where-Object { $_.DisplayName -eq 'AgentRQ Tauri' }
+            Where-Object { $_.PSChildName -in @('AgentRQ', 'AgentRQ Tauri') }
           if (-not $entry) { 'no uninstall entry'; exit 1 }
           $entry | Format-List DisplayName, DisplayVersion, InstallLocation
           $exe = Join-Path $entry.InstallLocation.Trim('"') 'agentrq-tauri.exe'

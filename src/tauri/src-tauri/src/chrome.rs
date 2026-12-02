@@ -215,7 +215,7 @@ pub fn open_main_window<R: Runtime>(app: &AppHandle<R>, profile: &str) -> tauri:
     let on_load = Arc::clone(&shown);
     let win_app = app.clone();
     let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::CustomProtocol(url))
-        .title("AgentRQ Tauri")
+        .title("AgentRQ")
         .inner_size(placement.width, placement.height)
         .min_inner_size(
             agentrq_desktop_core::window_state::MIN_WIDTH,

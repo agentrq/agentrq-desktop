@@ -211,7 +211,8 @@ screenshots, in the PR or task that ran the checklist.
 ### Installing and updating
 
 1. **[macOS, Linux]** `curl -fsSL https://agentrq.com/install.sh | sh -s -- --tauri`
-   installs AgentRQ Tauri beside an installed Electron AgentRQ; both start.
+   installs AgentRQ.app over an `AgentRQ Tauri.app` or an Electron `AgentRQ.app`
+   (macOS) and starts.
    Running it again updates in place; `--quit` closes a running preview first.
    On Linux, the launcher entry `agentrq-tauri.desktop` shows the icon and
    `agentrq-tauri://` links open the app.
