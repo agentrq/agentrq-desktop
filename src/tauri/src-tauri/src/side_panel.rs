@@ -1420,7 +1420,14 @@ pub(crate) mod tests {
         page_load(webview.clone(), PageLoadEvent::Finished);
         settle();
         rig.events();
-        lock(&rig.state().guests).get_mut(&label).unwrap().url = "old".into();
+        // Mid-load, as when a later load overtakes, so the in-page watch
+        // leaves the stale address alone.
+        let state = rig.state();
+        let mut guests = lock(&state.guests);
+        let seen = guests.get_mut(&label).unwrap();
+        seen.url = "old".into();
+        seen.loading = true;
+        drop(guests);
         tauri::async_runtime::block_on(report(webview.clone(), false, Some(1), None));
         assert_eq!(rig.seen(&label).unwrap().0, "old");
         assert!(rig.events().is_empty());
