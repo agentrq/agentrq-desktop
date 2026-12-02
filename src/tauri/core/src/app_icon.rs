@@ -377,20 +377,13 @@ mod tests {
         assert!(window_icon_options(None).icon.is_none());
     }
 
-    // linux window association: the JS cases read package.json and
-    // electron-builder.yml, so the rule is checked over the values they hold.
-    // The Electron values stay as they are; the Tauri build passes its own.
+    // linux window association. agentrq's desktop/package.json no longer
+    // describes an app (the Electron app is gone since agentrq v0.20.0), so
+    // only the Tauri values are checked.
 
     #[test]
     fn announces_the_app_under_the_name_its_launcher_entry_is_installed_as() {
-        // Electron: package.json `desktopName` has to be `<name>.desktop`.
-        for bytes in read_repo_file("desktop/package.json").into_iter() {
-            let package: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            let name = package["name"].as_str().unwrap();
-            assert_eq!(package["desktopName"], launcher_entry_name(name));
-            assert_eq!(package["desktopName"], "agentrq-desktop.desktop");
-        }
-        // Tauri: the binary and the bundle id are the parameters.
+        // The binary and the bundle id are the parameters.
         assert_eq!(
             launcher_entry_name("agentrq-tauri"),
             "agentrq-tauri.desktop"
