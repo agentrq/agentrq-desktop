@@ -41,6 +41,7 @@ export const PLATFORM_BUNDLES = {
 const UPDATER_PLATFORMS = {
   'arm64.app.tar.gz': 'darwin-aarch64',
   'x64.app.tar.gz': 'darwin-x86_64',
+  'arm64.AppImage': 'linux-aarch64',
   'x64.AppImage': 'linux-x86_64',
   'x64.exe': 'windows-x86_64',
 }

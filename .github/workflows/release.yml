@@ -83,6 +83,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, platform: linux, arch: x64, bundles: 'deb,appimage' }
+          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64, bundles: 'deb,appimage' }
           # The .app is built only as the updater archive: without the app
           # target Tauri deletes it after making the dmg.
           - { os: macos-latest, platform: macos, arch: arm64, bundles: 'app,dmg' }
