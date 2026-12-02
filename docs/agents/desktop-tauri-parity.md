@@ -153,9 +153,9 @@ CI's `Verify scripts` job).
 
 One row per member of `window.agentrq` (`src/bridge/index.js`) and the guest's
 `window.agentrq.panel` (`src/guest/panel.js`). `parity.test.js` holds every row
-to Electron's preload: the same members, the same kind and arity, one command
-per channel, registered in all five places, with the arguments named as the
-command takes them. `verify-e2e` checks on Linux that the whole bridge is there.
+to agentrq's `desktop/src/contract.js`: the same members, the same kind and
+arity, the command and payload keys it names, registered in all five places,
+with the arguments named as the command takes them. `verify-e2e` checks on Linux that the whole bridge is there.
 
 | Member | Command or event | Tests | Linux | macOS | Windows |
 |---|---|---|---|---|---|

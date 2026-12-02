@@ -24,7 +24,7 @@ pub enum LinkTarget {
     Blocked,
 }
 
-/// Prefix of every sign-in path on the server (`auth.js`'s `AUTH_PATH_PREFIX`).
+/// Prefix of every sign-in path on the server.
 pub const AUTH_PATH_PREFIX: &str = "/api/v1/auth/";
 
 /// Schemes that address something other than a browser and are safe to pass to

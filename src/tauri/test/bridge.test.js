@@ -97,7 +97,7 @@ describe('window.agentrq', () => {
     expect(agentrq.versions.tauri).toBe('')
   })
 
-  it('sends a call as one command with an object keyed by the preload parameter names', async () => {
+  it('sends a call as one command with an object keyed by the contract\'s parameter names', async () => {
     const agentrq = bridge.createBridge('Linux')
     await agentrq.attachments.forgetTask('w1', 't1')
     expect(tauri.invoke).toHaveBeenCalledWith('attachments_forget_task', { workspaceId: 'w1', taskId: 't1' })
@@ -113,7 +113,7 @@ describe('window.agentrq', () => {
     await expect(agentrq.profiles.get()).rejects.toThrow('not implemented yet')
   })
 
-  it('defaults the options of an install and the context of an entry, as the preload does', async () => {
+  it('defaults the options of an install and the context of an entry, as the contract does', async () => {
     const agentrq = bridge.createBridge('Linux')
     await agentrq.extensions.installLocal('/x')
     expect(tauri.invoke).toHaveBeenLastCalledWith('extensions_install_local', { path: '/x', grant: null, config: null })

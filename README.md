@@ -1,10 +1,9 @@
 # AgentRQ Desktop (Tauri)
 
-The [AgentRQ](https://agentrq.com) desktop app on [Tauri](https://tauri.app),
-a preview beside the Electron app in
-[agentrq/agentrq](https://github.com/agentrq/agentrq). It renders the same UI,
-built from agentrq's frontend, which this repository pins as the `src/agentrq`
-submodule.
+The [AgentRQ](https://agentrq.com) desktop app on [Tauri](https://tauri.app).
+It renders the same UI as the web app, built from the frontend of
+[agentrq/agentrq](https://github.com/agentrq/agentrq), which this repository
+pins as the `src/agentrq` submodule.
 
 ## Install
 
@@ -16,15 +15,14 @@ and install it. Once installed, the app updates itself from those releases.
 Every script takes `--version <tag>` (`-Version` on Windows, or
 `AGENTRQ_VERSION` anywhere) to install a given release, and `--help`.
 
-The same installs are on agentrq.com, whose scripts also install the Electron
-app when you leave out the Tauri switch:
+The same installs are on agentrq.com:
 
 ```sh
-curl -fsSL https://agentrq.com/install.sh | sh -s -- --tauri          # macOS, Linux
+curl -fsSL https://agentrq.com/install.sh | sh          # macOS, Linux
 ```
 
 ```powershell
-$env:AGENTRQ_TAURI = '1'; irm https://agentrq.com/install.ps1 | iex   # Windows
+irm https://agentrq.com/install.ps1 | iex               # Windows
 ```
 
 ### macOS (Apple silicon and Intel)
