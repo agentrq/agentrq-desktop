@@ -199,7 +199,6 @@ pub fn normalize_source(svg: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
 
     const RENDERER: &str = "/app/dist/renderer";
     const PROJECT: &str = "/app";
@@ -212,31 +211,11 @@ mod tests {
         PathBuf::from("/agentrq/frontend/public").join(ICON_FILENAME)
     }
 
-    /// A file of the Electron app, or `None` (with a note) once `desktop/` is
-    /// gone after the cutover, so these guards retire with it instead of failing.
+    /// A path in the agentrq checkout this app builds from.
     fn repo_path(relative: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../agentrq")
             .join(relative)
-    }
-
-    /// An `Option`, so a test loops over it: no `desktop/`, no iterations.
-    fn read_repo_file(relative: &str) -> Option<Vec<u8>> {
-        read_file_under(&repo_path(""), relative)
-    }
-
-    fn read_file_under(root: &Path, relative: &str) -> Option<Vec<u8>> {
-        std::fs::read(root.join(relative))
-            .map_err(|e| eprintln!("skipped, cannot read {relative}: {e}"))
-            .ok()
-    }
-
-    #[test]
-    fn skips_the_guards_that_read_the_electron_app_once_it_is_gone() {
-        assert_eq!(
-            read_file_under(Path::new("/no/such/checkout"), "desktop/package.json"),
-            None
-        );
     }
 
     /// Resolve against a fixed set of files that "exist".
@@ -377,20 +356,13 @@ mod tests {
         assert!(window_icon_options(None).icon.is_none());
     }
 
-    // linux window association: the JS cases read package.json and
-    // electron-builder.yml, so the rule is checked over the values they hold.
-    // The Electron values stay as they are; the Tauri build passes its own.
+    // linux window association. agentrq's desktop/package.json no longer
+    // describes an app (the Electron app is gone since agentrq v0.20.0), so
+    // only the Tauri values are checked.
 
     #[test]
     fn announces_the_app_under_the_name_its_launcher_entry_is_installed_as() {
-        // Electron: package.json `desktopName` has to be `<name>.desktop`.
-        for bytes in read_repo_file("desktop/package.json").into_iter() {
-            let package: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            let name = package["name"].as_str().unwrap();
-            assert_eq!(package["desktopName"], launcher_entry_name(name));
-            assert_eq!(package["desktopName"], "agentrq-desktop.desktop");
-        }
-        // Tauri: the binary and the bundle id are the parameters.
+        // The binary and the bundle id are the parameters.
         assert_eq!(
             launcher_entry_name("agentrq-tauri"),
             "agentrq-tauri.desktop"
@@ -457,51 +429,6 @@ mod tests {
         // Too short to hold a header at all.
         assert_eq!(png_dimensions(&[0x89, b'P']), None);
         assert_eq!(png_dimensions(&png_header(1, 1)[..22]), None);
-    }
-
-    fn committed_manifest() -> Option<IconManifest> {
-        let bytes = read_repo_file("desktop/resources/icons/source.json")?;
-        Some(serde_json::from_slice(&bytes).unwrap())
-    }
-
-    #[test]
-    fn was_rendered_from_the_mark_the_app_actually_uses() {
-        for manifest in committed_manifest().into_iter() {
-            assert_eq!(manifest.source, ICON_SOURCE);
-            assert_eq!(manifest.sizes, ICON_SIZES);
-        }
-    }
-
-    #[test]
-    fn is_still_in_step_with_that_mark() {
-        for manifest in committed_manifest().into_iter() {
-            let svg = read_repo_file(&manifest.source).unwrap();
-            let svg = normalize_source(&String::from_utf8(svg).unwrap());
-
-            let digest: String = Sha256::digest(svg.as_bytes())
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            assert_eq!(manifest.sha256, digest);
-        }
-    }
-
-    #[test]
-    fn commits_every_size_as_an_image_that_is_really_that_size() {
-        for manifest in committed_manifest().into_iter() {
-            let dir = repo_path("desktop/resources/icons");
-            let names: Vec<String> = std::fs::read_dir(&dir)
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-                .collect();
-            let present: Vec<&str> = names.iter().map(String::as_str).collect();
-            assert!(is_complete_icon_set(&present));
-
-            for size in manifest.sizes {
-                let bytes = std::fs::read(dir.join(icon_file_name(size))).unwrap();
-                assert_eq!(png_dimensions(&bytes), Some((size, size)));
-            }
-        }
     }
 
     #[test]
