@@ -207,12 +207,20 @@ describe('generateManifest', () => {
 
   it('fails on a signature it cannot place, naming it', () => {
     const dir = releaseSigs(path.join(tmp, 'sigs'))
-    for (const f of ['AgentRQ-Tauri-0.13.4-x64.deb.sig', 'AgentRQ-Tauri-0.13.3-x64.AppImage.sig', 'AgentRQ-Tauri-0.13.4-arm64.AppImage.sig']) {
+    for (const f of ['AgentRQ-Tauri-0.13.4-x64.deb.sig', 'AgentRQ-Tauri-0.13.3-x64.AppImage.sig', 'AgentRQ-Tauri-0.13.4-arm64.exe.sig']) {
       fs.writeFileSync(path.join(dir, f), 'x')
     }
     expect(() => generateManifest({ dir, tag: 'v0.13.4' })).toThrow(
-      'signatures matching no updater platform for 0.13.4: AgentRQ-Tauri-0.13.3-x64.AppImage.sig, AgentRQ-Tauri-0.13.4-arm64.AppImage.sig, AgentRQ-Tauri-0.13.4-x64.deb.sig'
+      'signatures matching no updater platform for 0.13.4: AgentRQ-Tauri-0.13.3-x64.AppImage.sig, AgentRQ-Tauri-0.13.4-arm64.exe.sig, AgentRQ-Tauri-0.13.4-x64.deb.sig'
     )
+  })
+
+  it('gives the Linux arm64 AppImage its own key, never the x64 one', () => {
+    const dir = releaseSigs(path.join(tmp, 'sigs'))
+    fs.writeFileSync(path.join(dir, 'AgentRQ-Tauri-0.13.4-arm64.AppImage.sig'), 'arm\n')
+    const { platforms } = generateManifest({ dir, tag: 'v0.13.4', repo: 'o/r' })
+    expect(platforms['linux-aarch64']).toEqual({ signature: 'arm', url: 'https://github.com/o/r/releases/download/v0.13.4/AgentRQ-Tauri-0.13.4-arm64.AppImage' })
+    expect(platforms['linux-x86_64'].url).toBe('https://github.com/o/r/releases/download/v0.13.4/AgentRQ-Tauri-0.13.4-x64.AppImage')
   })
 
   it('fails when there is no signature at all', () => {
