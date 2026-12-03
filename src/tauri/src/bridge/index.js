@@ -3,17 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * `window.agentrq`, shaped exactly like `desktop/src/preload/index.js`.
+ * `window.agentrq`, as agentrq's `desktop/src/contract.js` declares it.
  *
- * The renderer is Electron's renderer, so this is the same seam with Tauri
- * behind it: a call is `invoke('<command>')`, an `on*` listener is `listen()`,
- * and a command is its Electron channel with `agentrq:` dropped and `:` / `-`
- * turned into `_` (`agentrq:side-panel:permission-answer` is
- * `side_panel_permission_answer`). `test/parity.test.js` fails when the two
- * files drift apart, so a preload change cannot land without this one.
+ * A call is `invoke('<command>')` and an `on*` listener is `listen('<event>')`,
+ * each named by the contract. `test/parity.test.js` fails when the two drift
+ * apart, so a contract change cannot land without this one.
  *
- * Arguments cross as one object keyed by the preload's parameter names, which
- * Tauri maps onto the command's snake_case parameters.
+ * Arguments cross as one object keyed as the contract names them, which Tauri
+ * maps onto the command's snake_case parameters.
  */
 import { getTauriVersion } from '@tauri-apps/api/app'
 import { Channel, invoke } from '@tauri-apps/api/core'
@@ -202,7 +199,7 @@ export function createBridge(userAgent) {
       entries: (surface, context = {}) => invoke('extensions_entries', { surface, context }),
       drawer: (format) => invoke('extensions_drawer', { format }),
       invoke: (target, context = {}) => invoke('extensions_invoke', { target, context }),
-      // Tauri's own: Electron bundles Node, so its preload has none of these.
+      // This app's own, not the contract's: it downloads Node for the extension host.
       downloadNode: () => invoke('extensions_download_node'),
       cancelNodeDownload: () => invoke('extensions_cancel_node_download'),
       onNodeProgress: (callback) => subscribe('agentrq:extensions:node-progress', (detail) => callback(detail)),

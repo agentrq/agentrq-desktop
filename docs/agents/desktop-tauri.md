@@ -55,12 +55,12 @@
 
 ## The bridge and its commands
 
-- **A bridge command is named after its Electron channel** (`agentrq:side-panel:permission-answer`
-  is `side_panel_permission_answer`). `commands.rs` holds one per channel, sometimes
-  with one in a module of its own (`extensions.rs`), which the parity test then reads too.
-- **`bridge/index.js` mirrors `desktop/src/preload/index.js` member for member**, and
-  `test/parity.test.js` loads both. Change the preload and the bridge follows, or CI
-  fails. A call's arguments cross as one object keyed by the preload's parameter names.
+- **`bridge/index.js` keeps agentrq's `desktop/src/contract.js` member for member**:
+  each call invokes the command the contract names, with its payload keys, and each
+  listener hears the event it names. `test/parity.test.js` holds the bridge to it, so
+  a contract change fails CI here until the bridge follows. `commands.rs` holds one
+  command per call, sometimes with one in a module of its own (`extensions.rs`), which
+  the parity test then reads too.
 - **A new command is five places:** `commands.rs`, its `generate_handler!`, `COMMANDS` in
   `build.rs`, `capabilities/main.json` (`allow-<name-with-dashes>`) and the bridge. Naming
   the commands in `build.rs` is what makes Tauri deny any other, so a command missing
@@ -335,7 +335,7 @@
   most). `call` awaits the Node check first, so concurrent calls lose their order.
   Only events with a pending tool call are sent (`awaits_review`), so others never
   fill the 32; past them a tool call skips the guardrails and the person answers it.
-- **The panel bridge is Electron's `bridge.js`, run in the host; Rust only routes.**
+- **The panel bridge is agentrq's `side-panel/bridge.js`, run in the host; Rust only routes.**
   A page's send goes to `panelSend` with the address Rust read off the guest, never
   one the request names. `post` must count pages at once, so Rust keeps the host
   told which Extensions have a page open (`panelOpen`, re-sent to every new host).

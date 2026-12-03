@@ -2,13 +2,17 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The Tauri bridge must be `desktop/src/preload/index.js`, member for member.
-// Both are loaded for real, with Electron's and Tauri's sides stubbed, so a
-// change to either fails here until the other follows.
+// The Tauri bridge must be `desktop/src/contract.js`, member for member: the
+// list of `window.agentrq`'s members, the command each call invokes with which
+// payload keys, and the event each listener hears. The bridge is loaded for
+// real with Tauri's side stubbed, so a change to either fails here until the
+// other follows.
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { agentrq as contract, members as declared, payloadOf } from '../../agentrq/desktop/src/contract.js'
 
 const tauri = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), emit: vi.fn().mockResolvedValue(undefined), getTauriVersion: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke, Channel: class {} }))
@@ -21,26 +25,6 @@ const COMMAND_PATTERN = /#\[tauri::command[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+(?
 const here = (p) => fileURLToPath(new URL(p, import.meta.url))
 const read = (p) => readFileSync(here(p), 'utf8')
 
-/** Run the preload as Electron would, and keep what it exposes and calls. */
-function loadPreload() {
-  const electron = { invoked: [], listened: [], exposed: {} }
-  const ipcRenderer = {
-    invoke: (channel, ...args) => {
-      electron.invoked.push({ channel, args })
-      return Promise.resolve()
-    },
-    on: (channel) => electron.listened.push(channel),
-    off: () => {},
-  }
-  const contextBridge = { exposeInMainWorld: (name, api) => (electron.exposed[name] = api) }
-  const fakeRequire = (name) => {
-    if (name !== 'electron') throw new Error(`the preload requires ${name}`)
-    return { contextBridge, ipcRenderer }
-  }
-  new Function('require', 'process', read('../../agentrq/desktop/src/preload/index.js'))(fakeRequire, process)
-  return electron
-}
-
 /** Every member path of an object: its kind, and a function's arity. */
 function tree(obj, prefix = '', out = {}) {
   for (const [key, value] of Object.entries(obj)) {
@@ -52,63 +36,31 @@ function tree(obj, prefix = '', out = {}) {
   return out
 }
 
-/** Electron's channel as the Rust command that serves it. */
-const commandOf = (channel) =>
-  channel
-    .replace(/^agentrq:/, '')
-    .replace(/[:-]/g, '_')
-    .replace(/([a-z])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-
-
-/** A function's named parameters; a destructured one is an options object and has none. */
-function paramNames(fn) {
-  const source = fn.toString()
-  const start = source.indexOf('(')
-  let depth = 0
-  let end = -1
-  for (let i = start; i < source.length; i++) {
-    if ('([{'.includes(source[i])) depth++
-    else if (')]}'.includes(source[i]) && --depth === 0) {
-      end = i
-      break
-    }
-  }
-  const names = []
-  let part = ''
-  depth = 0
-  for (const ch of source.slice(start + 1, end) + ',') {
-    if ('([{'.includes(ch)) depth++
-    else if (')]}'.includes(ch)) depth--
-    if (ch === ',' && depth === 0) {
-      const name = part.split('=')[0].trim()
-      if (name && !/^[{[]/.test(name)) names.push(name)
-      part = ''
-    } else part += ch
-  }
-  return names
-}
+/** The contract's members in the same terms: a call takes its params, a listener its callback. */
+const KIND = { call: (m) => `function/${m.params.length}`, event: () => 'function/1', value: (m) => m.type }
+const promised = Object.fromEntries(declared().map(([path, member]) => [path, KIND[member.kind](member)]))
+const spec = Object.fromEntries(declared())
 
 /**
- * What Electron's call carries, keyed as Tauri's payload must be: its own
- * object when it sends one, else the preload's parameter names zipped onto
- * the positional values.
+ * Arguments that name each payload key uniquely: the params, then the
+ * optional ones, then an options object. A member the contract does not
+ * declare (`TAURI_ONLY`) takes none it reads.
  */
-function keyed(fn, args) {
-  const [first] = args
-  if (args.length === 1 && first && typeof first === 'object') return first
-  return Object.fromEntries(paramNames(fn).map((name, i) => [name, args[i]]))
+function argsFor(path) {
+  const member = spec[path]
+  if (!member) return ['s1', 's2']
+  let n = 0
+  const next = () => `s${++n}`
+  const args = [...member.params, ...Object.keys(member.optional ?? {})].map(next)
+  if (member.options) args.push(Object.fromEntries(Object.keys(member.options).map((key) => [key, next()])))
+  return args
 }
-
-/** Arguments that name each parameter uniquely; the install calls take an options object. */
-const OPTIONS_CALLS = new Set(['extensions.installLocal', 'extensions.installFromCatalogue'])
-const argsFor = (path) => (OPTIONS_CALLS.has(path) ? ['s1', { grant: 's2', config: 's3' }] : ['s1', 's2'])
 
 const members = (api) => Object.entries(tree(api)).filter(([, kind]) => kind.startsWith('function'))
 
 /**
- * The bridge's members Electron has no use for: it bundles Node, so its
- * extension host never needs it downloaded.
+ * The bridge's members the contract does not declare: this app downloads Node
+ * for its extension host, where a shell that bundled Node would need none.
  */
 const TAURI_ONLY = {
   'extensions.downloadNode': 'extensions_download_node',
@@ -119,7 +71,6 @@ const withoutTauriOnly = (members) =>
   Object.fromEntries(Object.entries(members).filter(([path]) => !(path in TAURI_ONLY)))
 const at = (api, path) => path.split('.').reduce((o, k) => o[k], api)
 
-let electron
 let agentrq
 beforeAll(async () => {
   // The bridge wraps fetch and EventSource on the page's window first (net.js).
@@ -131,21 +82,18 @@ beforeAll(async () => {
   tauri.getTauriVersion.mockResolvedValue('2.12.5')
   // The menu-key listener asks for its table as the bridge loads (WP5).
   tauri.invoke.mockResolvedValue([])
-  electron = loadPreload()
   agentrq = (await import('../src/bridge/index.js')).createBridge('Mozilla/5.0 (X11; Linux x86_64)')
 })
 
-describe('the bridge mirrors the Electron preload', () => {
+describe('the bridge keeps the window.agentrq contract', () => {
   it('exposes the same members, of the same kind and arity', () => {
-    expect(electron.exposed.agentrq).toBeDefined()
-    expect(withoutTauriOnly(tree(agentrq))).toEqual(tree(electron.exposed.agentrq))
+    expect(Object.keys(promised).length).toBeGreaterThan(0)
+    expect(withoutTauriOnly(tree(agentrq))).toEqual(promised)
   })
 
-  it('adds only the Node download, which Electron bundles instead', async () => {
+  it('adds only the Node download, which the extension host needs and the contract leaves to the shell', async () => {
     const ours = tree(agentrq)
-    expect(Object.keys(ours).filter((path) => !(path in tree(electron.exposed.agentrq)))).toEqual(
-      Object.keys(TAURI_ONLY),
-    )
+    expect(Object.keys(ours).filter((path) => !(path in promised))).toEqual(Object.keys(TAURI_ONLY))
     for (const path of ['extensions.downloadNode', 'extensions.cancelNodeDownload']) {
       tauri.invoke.mockReset().mockResolvedValue(undefined)
       await at(agentrq, path)()
@@ -164,53 +112,50 @@ describe('the bridge mirrors the Electron preload', () => {
     expect(unlisten).toHaveBeenCalledTimes(1)
   })
 
-  it('differs in the versions it reports, and nothing else', () => {
-    expect(Object.keys(electron.exposed.agentrq.versions).sort()).toEqual(['chrome', 'electron', 'node'])
+  it('reports its own versions, as the contract leaves to each shell', () => {
+    expect(contract.versions).toEqual({ kind: 'value', type: 'object' })
     expect(Object.keys(agentrq.versions).sort()).toEqual(['tauri', 'webview'])
   })
 
-  it('names a Tauri side-panel guest, where Electron names its own', () => {
-    expect(electron.exposed.agentrq.sidePanel.guest).toBe('electron')
+  it('names its side-panel guest, as the contract leaves to each shell', () => {
+    expect(contract.sidePanel.guest).toEqual({ kind: 'value', type: 'string' })
     expect(agentrq.sidePanel.guest).toBe('tauri')
   })
 
   describe('every call', () => {
-    const calls = members(loadPreload().exposed.agentrq).filter(([path]) => !/\.on[A-Z]/.test(path))
+    const calls = declared().filter(([, member]) => member.kind === 'call')
 
-    it('covers the 46 calls of the 47 channels', () => {
-      // `panel:send` is the other one: it lives in the guest preload, not here.
+    it('covers the 46 calls; the 47th, a panel page\'s send, is a POST on its own scheme', () => {
       expect(calls).toHaveLength(46)
     })
 
-    it.each(calls.map(([path]) => [path]))('%s sends the same values to the command for its channel', async (path) => {
-      electron.invoked.length = 0
+    it.each(calls.map(([path]) => [path]))('%s sends its payload to the command the contract names', async (path) => {
       tauri.invoke.mockReset().mockResolvedValue(undefined)
       const args = argsFor(path)
-      await at(electron.exposed.agentrq, path)(...args)
       await at(agentrq, path)(...args)
 
-      expect(electron.invoked).toHaveLength(1)
       expect(tauri.invoke).toHaveBeenCalledTimes(1)
       const [command, payload] = tauri.invoke.mock.calls[0]
-      expect(command).toBe(commandOf(electron.invoked[0].channel))
-      expect(payload ?? {}).toEqual(keyed(at(electron.exposed.agentrq, path), electron.invoked[0].args))
+      expect(command).toBe(spec[path].command)
+      expect(payload ?? {}).toEqual(payloadOf(spec[path], args))
     })
   })
 
   describe('every listener', () => {
-    const listeners = members(loadPreload().exposed.agentrq).filter(([path]) => /\.on[A-Z]/.test(path))
+    const listeners = declared().filter(([, member]) => member.kind === 'event')
 
-    it.each(listeners.map(([path]) => [path]))('%s listens to the same channel, and unsubscribes', async (path) => {
-      electron.listened.length = 0
+    it('covers the 8 events', () => {
+      expect(listeners).toHaveLength(8)
+    })
+
+    it.each(listeners.map(([path]) => [path]))('%s listens to the event the contract names, and unsubscribes', async (path) => {
       const unlisten = vi.fn()
       tauri.invoke.mockReset().mockResolvedValue(undefined)
       tauri.listen.mockReset().mockResolvedValue(unlisten)
-      const off = at(electron.exposed.agentrq, path)(() => {})
       const ours = at(agentrq, path)(() => {})
-      expect(electron.listened).toHaveLength(1)
       expect(tauri.listen).toHaveBeenCalledTimes(1)
-      expect(tauri.listen.mock.calls[0][0]).toBe(electron.listened[0])
-      expect(typeof off).toBe(typeof ours)
+      expect(tauri.listen.mock.calls[0][0]).toBe(spec[path].event)
+      expect(tauri.invoke.mock.calls.map(([name]) => name)).toEqual(spec[path].initial ? [spec[path].initial] : [])
       expect(typeof ours).toBe('function')
       await tauri.listen.mock.results[0].value
       await Promise.resolve()
@@ -261,9 +206,9 @@ describe('the Rust side serves what the bridge calls', () => {
     .map((p) => p.slice('allow-'.length).replace(/-/g, '_'))
     .sort()
 
-  // The Tauri side panel guest's (bridge/panel-guest.js): Electron's guest is a
-  // `<webview>` element, which needs no channel. The guest itself may call no
-  // command: `agentrq:panel:send` is a POST on its own scheme.
+  // The Tauri side panel guest's (bridge/panel-guest.js), which the contract
+  // does not name. A page in the guest may call no command: its send is a
+  // POST on its own scheme.
   const GUEST_ONLY = [
     'side_panel_guest_close',
     'side_panel_guest_find',
@@ -274,9 +219,9 @@ describe('the Rust side serves what the bridge calls', () => {
     'side_panel_guest_snapshot',
     'side_panel_guest_stop_find',
   ]
-  // The bridge's own: the key listener's menu commands (Electron's menu runs in
-  // the main process), `EventSource` (net.js), `navigation_ready`, and the Node
-  // download (TAURI_ONLY); Electron has no channel for any of them.
+  // The bridge's own, which the contract does not name either: the key
+  // listener's menu commands, `EventSource` (net.js), `navigation_ready`, and
+  // the Node download (TAURI_ONLY).
   const BRIDGE_ONLY = [
     'event_source_close',
     'event_source_open',
@@ -287,10 +232,9 @@ describe('the Rust side serves what the bridge calls', () => {
     'navigation_ready',
   ]
 
-  it('has one command per channel the preload invokes, plus the guest one and the bridge\'s own', () => {
-    const preload = read('../../agentrq/desktop/src/preload/index.js')
-    const channels = [...preload.matchAll(/invoke\(\s*'(agentrq:[\w:-]+)'/g)].map((m) => commandOf(m[1]))
-    expect(defined).toEqual([...new Set([...channels, ...GUEST_ONLY, ...BRIDGE_ONLY])].sort())
+  it('has one command per call the contract names, plus the guest\'s and the bridge\'s own', () => {
+    const commands = declared().flatMap(([, member]) => [member.command, member.initial].filter(Boolean))
+    expect(defined).toEqual([...new Set([...commands, ...GUEST_ONLY, ...BRIDGE_ONLY])].sort())
     const net = read('../src/bridge/net.js')
     expect([...new Set([...net.matchAll(/invoke\('(\w+)'/g)].map((m) => m[1]))].sort()).toEqual(['event_source_close', 'event_source_open'])
     const guest = read('../src/bridge/panel-guest.js')

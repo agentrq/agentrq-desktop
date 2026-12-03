@@ -1,9 +1,8 @@
-# AgentRQ desktop on Tauri (preview)
+# AgentRQ desktop on Tauri
 
-Electron is still the default desktop app. This is the Tauri build beside it,
-with the same UI: its renderer is agentrq's `desktop/src/renderer`, built from its
-`frontend/src` (both in the `src/agentrq` submodule), and a `window.agentrq` bridge of its own stands in for
-Electron's preload. The rules of the code are in
+The AgentRQ desktop app. Its renderer is agentrq's `desktop/src/renderer`, built
+from its `frontend/src` (both in the `src/agentrq` submodule), and its
+`window.agentrq` bridge keeps agentrq's `desktop/src/contract.js`. The rules of the code are in
 [`docs/agents/desktop-tauri.md`](../../docs/agents/desktop-tauri.md); what is
 checked on which OS is in
 [the parity checklist](../../docs/agents/desktop-tauri-parity.md); the user's view
@@ -18,7 +17,7 @@ is the "Preview: Tauri build" section of [agentrq's `docs/DESKTOP.md`](https://g
 | `src/bridge/` | `window.agentrq` for the main webview, and the `fetch` and `EventSource` the `app` scheme needs. |
 | `src/guest/` | The side-panel guest's init script. |
 | `src/renderer/` | The renderer entry; everything else comes from `desktop/src/renderer` and `frontend/src`. |
-| `test/` | Vitest: the bridge, its parity with Electron's preload, the guest and the screenshot pixel check. |
+| `test/` | Vitest: the bridge, its parity with agentrq's `window.agentrq` contract, the guest and the screenshot pixel check. |
 | `scripts/` | The verify scripts (below) and the icon generator. |
 
 ## Setting up
@@ -50,7 +49,7 @@ npm ci
 To build against a newer agentrq, move the pin:
 `git -C src/agentrq fetch && git -C src/agentrq checkout <commit>`, then commit
 `src/agentrq`. A change there to `frontend/`, `desktop/src/renderer`,
-`desktop/src/preload` or `desktop/src/main/extensions` can break this build, so
+`desktop/src/contract.js` or `desktop/src/main/extensions` can break this build, so
 bump it in a pull request and let CI run.
 
 ## Running it

@@ -47,8 +47,7 @@ const checksFor = (testServer) => `(async () => {
   // handle itself — without one the window cannot be moved at all. Elsewhere
   // there is a real title bar and the page must not claim page content as a
   // handle.
-  const drag = document.querySelector('.app-drag');
-  // Tauri's handle is an attribute, where Electron's is a CSS app-region.
+  const drag = document.querySelector('[data-tauri-drag-region]');
   const region = drag ? drag.getAttribute('data-tauri-drag-region') : 'none';
   record('the window can be dragged where it has no title bar',
     ${process.platform === 'darwin'} ? region === 'deep' : drag === null,
