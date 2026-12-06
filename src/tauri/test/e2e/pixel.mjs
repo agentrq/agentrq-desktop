@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // `node pixel.mjs shot.png #09090b [tolerance]`: exits 1 unless the middle
 // pixel of the PNG is that colour, within a tolerance per channel (macOS

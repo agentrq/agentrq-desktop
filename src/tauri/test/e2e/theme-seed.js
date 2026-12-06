@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // CI's window-chrome harness, run in the main webview through
 // AGENTRQ_E2E_INIT_SCRIPT with __THEME__ filled in. It seeds the theme the way

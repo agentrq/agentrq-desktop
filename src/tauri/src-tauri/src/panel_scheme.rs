@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! The `agentrq-ext` scheme: `desktop/src/main/side-panel/ext-scheme.js`, and
 //! the panel bridge that Electron runs over IPC.

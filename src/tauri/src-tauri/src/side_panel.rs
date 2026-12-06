@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! The side panel's guest (WP7b): a native child webview of the main window,
 //! wired to `core::side_panel`'s rules. `desktop/src/main/side-panel/wire.js`

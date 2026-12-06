@@ -36,7 +36,8 @@ The AgentRQ desktop app on Tauri (preview; Electron, in
   workflow copies `latest-tauri.json` from here; keep that feed's name and the
   `AgentRQ-Tauri-*` asset names.
 - **A new dependency starts at its latest release**, with that as its floor.
-- Every source file carries the AGPL-3.0-only header.
+- Every source file carries the `AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial`
+  header: the repository is dual-licensed (`LICENSE`, `LICENSE-COMMERCIAL`).
 
 ## Running tests
 
