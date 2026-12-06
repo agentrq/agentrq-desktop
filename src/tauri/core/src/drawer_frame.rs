@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! The document an extension's drawer runs in: `desktop/src/main/extensions/
 //! drawer-frame.js`'s `drawerFrameDocument`, with the app's origin as an

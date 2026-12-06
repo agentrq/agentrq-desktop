@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! The desktop side panel: permissions and the permission store, guest rules,
 //! find in page, the Extension bridge, the `agentrq-ext` scheme and the window wiring.

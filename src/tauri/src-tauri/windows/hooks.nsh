@@ -1,6 +1,6 @@
 ; Copyright 2026 Contextual, Inc. https://agentrq.com
 ; This notice may not be modified or removed.
-; SPDX-License-Identifier: AGPL-3.0-only
+; SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 ; The setup program names its folder and uninstall entry after the product, so
 ; an install made while the app was called "AgentRQ Tauri" would stay beside

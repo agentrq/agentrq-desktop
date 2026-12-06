@@ -100,4 +100,7 @@ from this repository's releases.
 
 ## License
 
-[AGPL-3.0-only](LICENSE).
+AgentRQ Desktop is dual-licensed:
+
+- **Open source:** [AGPL-3.0-only](LICENSE).
+- **Commercial:** a binary-only [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. Contact [hi@agentrq.com](mailto:hi@agentrq.com).

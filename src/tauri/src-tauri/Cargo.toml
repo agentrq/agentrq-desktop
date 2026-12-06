@@ -2,7 +2,7 @@
 name = "agentrq-tauri"
 version = "0.22.4"
 edition = "2021"
-license = "AGPL-3.0-only"
+license = "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial"
 description = "AgentRQ desktop app on Tauri (preview)"
 publish = false
 

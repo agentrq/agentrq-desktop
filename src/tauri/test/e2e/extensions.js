@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // WP9's acceptance, run in the main webview through AGENTRQ_E2E_INIT_SCRIPT
 // with __EXAMPLES__ filled in: an install refused for want of Node.js, Node

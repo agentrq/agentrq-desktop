@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // CI's check that the app's own window never shows WebView2's notification
 // prompt, run in the main webview through AGENTRQ_E2E_INIT_SCRIPT. It asks to
