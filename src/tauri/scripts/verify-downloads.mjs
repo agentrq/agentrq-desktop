@@ -35,7 +35,9 @@ import { waitFor } from './lib/webdriver.mjs'
 
 // Nothing listens on port 1.
 const NO_SERVER = 'http://127.0.0.1:1'
-const NAME = 'verify report.txt'
+// No space: some WebKitGTK releases, CI's among them, save a suggested
+// `a b.txt` as `a_b.txt`.
+const NAME = 'verify-report.txt'
 const BODY = 'saved by verify-downloads\n'
 
 /** Save `body` as `name`, as `downloadAttachment` does. */
@@ -116,9 +118,9 @@ await runVerify(
     record('the file is in the Downloads folder, whole', body === BODY, JSON.stringify(body))
 
     // A second file of the same name is numbered, not written over.
-    const second = join(saved, 'verify report (1).txt')
+    const second = join(saved, 'verify-report (1).txt')
     await session.evaluate(download(NAME, 'again\n'))
-    const numbered = await toast('Downloaded verify report (1).txt')
+    const numbered = await toast('Downloaded verify-report (1).txt')
     record('a second file of that name is numbered', numbered.includes(second), numbered)
     record('and the first is left alone', (await readFile(first, 'utf-8').catch(() => '')) === BODY, first)
 
