@@ -1,6 +1,6 @@
 [package]
 name = "agentrq-desktop-core"
-version = "0.22.6"
+version = "0.22.7"
 edition = "2021"
 license = "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial"
 description = "Pure logic of the AgentRQ desktop app, with no Tauri dependency"
