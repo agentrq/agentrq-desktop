@@ -214,6 +214,7 @@ describe('an on* listener', () => {
 
   it.each([
     ['extensions', 'onChanged', 'agentrq:extensions:changed'],
+    ['downloads', 'onFinished', 'agentrq:downloads:finished'],
     ['sidePanel', 'onOpen', 'agentrq:side-panel:open'],
     ['sidePanel', 'onPermissionRequest', 'agentrq:side-panel:permission-request'],
     ['sidePanel', 'onPermissionSettled', 'agentrq:side-panel:permission-settled'],

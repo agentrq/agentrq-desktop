@@ -12,6 +12,7 @@ pub mod attachment_store;
 pub mod auth;
 pub mod byte_range;
 pub mod deep_link;
+pub mod downloads;
 pub mod drawer_frame;
 pub mod emoji_panel;
 pub mod ext_host;

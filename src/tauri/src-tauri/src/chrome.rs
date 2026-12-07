@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agentrq_desktop_core::app_icon::needs_window_icon;
+use agentrq_desktop_core::downloads::{Downloads, Reveal, FINISHED_EVENT};
 use agentrq_desktop_core::emoji_panel::{show_emoji_panel, EmojiPanelHost};
 use agentrq_desktop_core::files::{open_file_link, FileShell};
 use agentrq_desktop_core::normal_bounds::{seed, to_logical, NormalBounds, Shown};
@@ -31,9 +32,10 @@ use agentrq_desktop_core::window_view::{
     toggle_full_screen, view_state, zoom_window, MaximizeWindow, ViewWindow, ZoomDirection,
 };
 use serde_json::Value;
+use tauri::webview::DownloadEvent;
 use tauri::window::Color;
 use tauri::{
-    AppHandle, Manager, RunEvent, Runtime, Theme, Url, Webview, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, Manager, RunEvent, Runtime, Theme, Url, Webview, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent,
 };
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -63,6 +65,8 @@ pub struct Chrome {
     /// Where the main window last sat un-maximized, which the quit-time save
     /// needs as much as the window's own handlers do.
     normal: Mutex<Arc<NormalBounds>>,
+    /// Where the main webview's downloads went, for the page to reveal.
+    downloads: Downloads,
 }
 
 impl Chrome {
@@ -74,6 +78,7 @@ impl Chrome {
             #[cfg(not(target_os = "macos"))]
             reloads: Default::default(),
             normal: Mutex::new(Arc::new(NormalBounds::default())),
+            downloads: Downloads::default(),
         }
     }
 }
@@ -232,7 +237,8 @@ pub fn open_main_window<R: Runtime>(app: &AppHandle<R>, profile: &str) -> tauri:
             }
         })
         .on_navigation(move |url| crate::shell::dispatch_navigation(&navigating, url))
-        .on_new_window(move |url, _features| crate::shell::dispatch_new_window(&win_app, &url));
+        .on_new_window(move |url, _features| crate::shell::dispatch_new_window(&win_app, &url))
+        .on_download(|webview, event| on_download(webview.app_handle(), event));
     // CI's harness (`test/e2e/theme-seed.js`): a script for the page to run
     // first. Only a debug build or the `e2e` feature reads it: a release
     // would run whatever a launcher's environment holds in the app's webview.
@@ -648,6 +654,42 @@ impl FileShell for Shell {
     fn open(&self, path: &str) -> Result<(), String> {
         tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
     }
+}
+
+/// The main webview's every download goes where the webview chose (Downloads,
+/// numbered when the name is taken), and the page hears where once it ends.
+/// Without a handler WKWebView cancels every download, and the others save in
+/// silence.
+fn on_download<R: Runtime>(app: &AppHandle<R>, event: DownloadEvent<'_>) -> bool {
+    let downloads = &app.state::<Chrome>().downloads;
+    match event {
+        DownloadEvent::Requested { url, destination } => {
+            downloads.started(url.as_str(), destination);
+        }
+        DownloadEvent::Finished { url, path, success } => {
+            let _ = app.emit(
+                FINISHED_EVENT,
+                downloads.finished(url.as_str(), path, success),
+            );
+        }
+        _ => {}
+    }
+    true
+}
+
+impl Reveal for Shell {
+    fn exists(&self, path: &std::path::Path) -> bool {
+        path.exists()
+    }
+    fn reveal(&self, path: &std::path::Path) -> bool {
+        tauri_plugin_opener::reveal_item_in_dir(path).is_ok()
+    }
+}
+
+/// `agentrq:downloads:reveal`. Only an id `on_download` issued crosses, never a path.
+#[tauri::command]
+pub async fn downloads_reveal<R: Runtime>(app: AppHandle<R>, id: String) -> bool {
+    app.state::<Chrome>().downloads.reveal(&id, &Shell)
 }
 
 /// `agentrq:files:open`. Only the URL the renderer was given arrives, never a

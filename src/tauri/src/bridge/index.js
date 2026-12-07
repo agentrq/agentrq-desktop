@@ -159,6 +159,11 @@ export function createBridge(userAgent) {
       open: (fileUrl) => invoke('files_open', { fileUrl }),
     },
 
+    downloads: {
+      onFinished: (callback) => subscribe('agentrq:downloads:finished', (download) => callback(download)),
+      reveal: (id) => invoke('downloads_reveal', { id }),
+    },
+
     clipboard: {
       write: (text) => invoke('clipboard_write', { text }),
     },

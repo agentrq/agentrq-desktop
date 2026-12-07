@@ -22,6 +22,7 @@ const SCRIPTS = [
   'verify-e2e.mjs',
   'verify-connection.mjs',
   'verify-markdown-links.mjs',
+  'verify-downloads.mjs',
   'verify-side-panel.mjs',
   'verify-webmcp.mjs',
   'verify-ui-telemetry.mjs',

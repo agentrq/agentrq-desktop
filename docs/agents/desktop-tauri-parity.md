@@ -110,6 +110,7 @@ CI's `Verify scripts` job).
 |---|---|---|---|---|
 | `file://` links: safe files open, others revealed | `core::files` | A `verify-markdown-links` | M30 | M30 |
 | Copy-link button, shell clipboard | — | A `verify-markdown-links` (with `xclip`) | M30 | M30 |
+| Downloads: saved to Downloads, numbered, announced with their path, revealed | `core::downloads` | A `verify-downloads` | M49 | M49 |
 | Folder chooser | — | M31 | M31 | M31 |
 | Native emoji panel | `core::emoji_panel` | A (unit: answers `false`) | M32 | M32 |
 | Dictation (microphone) | — | M33 | M33 | M33 |
@@ -144,7 +145,7 @@ CI's `Verify scripts` job).
 | Check | Linux | macOS | Windows |
 |---|---|---|---|
 | Unit tests (vitest, `cargo test`) and the 100% line gates | A | A | A |
-| `verify-e2e`, `verify-connection`, `verify-markdown-links` | A | M (no driver): M5, M6, M9, M30 | G follow-up: msedgedriver cannot start the app in CI; untried by hand |
+| `verify-e2e`, `verify-connection`, `verify-markdown-links`, `verify-downloads` | A | M (no driver): M5, M6, M9, M30 | G follow-up: msedgedriver cannot start the app in CI; untried by hand |
 | `verify-side-panel` | A | M17–M25 | M17–M25 |
 | `verify-webmcp`, `verify-ui-telemetry` | A | M44 | M44 |
 | `test/e2e/extensions.js`, in CI's test job | A | M43 | M43 |
@@ -167,6 +168,7 @@ with the arguments named as the command takes them. `verify-e2e` checks on Linux
 | `profiles.get`, `switch`, `add`, `rename`, `remove` | `profiles_*` | `src-tauri::commands`, `src-tauri::profiles`, `core::profiles` | M8 | M8 | M8 |
 | `files.open` | `files_open` | `core::files` | A `verify-markdown-links` | M30 | M30 |
 | `clipboard.write` | `clipboard_write` | — | A `verify-markdown-links` | M30 | M30 |
+| `downloads.onFinished`, `reveal` | `agentrq:downloads:finished`, `downloads_reveal` | `core::downloads`, `bridge.test.js` | A `verify-downloads` | M49 | M49 |
 | `emoji.showPanel` | `emoji_show_panel` | `core::emoji_panel` | A (unit) | M32 | M32 |
 | `dialog.chooseDirectory` | `dialog_choose_directory` | — | M31 | M31 | M31 |
 | `navigation.onNavigate` | `agentrq:navigate`, `navigation_ready` | `bridge.test.js` | M11, M14, M15 | M11, M14, M15 | M11, M14, M15 |
@@ -445,3 +447,9 @@ screenshots, in the PR or task that ran the checklist.
 48. Drag a file from the file manager onto a task's chat box and onto the new
     task box: each attaches it, as a click on the paperclip would. Drop one on
     a site in the side panel that takes uploads: the site gets it.
+49. **[macOS, Windows]** Open an attachment and click Download: the button says
+    "Downloading…" until the file is saved, then a toast names the file and its
+    path in Downloads. Download it again: the copy is numbered, not written
+    over. Click the first toast's "Show in folder": the file manager shows that
+    file. Move the second file away, then click its toast: a toast says it was
+    moved or deleted.

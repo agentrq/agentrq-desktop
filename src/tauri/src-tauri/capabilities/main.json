@@ -26,6 +26,7 @@
     "allow-profiles-rename",
     "allow-profiles-switch",
     "allow-files-open",
+    "allow-downloads-reveal",
     "allow-clipboard-write",
     "allow-emoji-show-panel",
     "allow-dialog-choose-directory",
