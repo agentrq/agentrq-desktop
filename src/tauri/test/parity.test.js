@@ -125,8 +125,8 @@ describe('the bridge keeps the window.agentrq contract', () => {
   describe('every call', () => {
     const calls = declared().filter(([, member]) => member.kind === 'call')
 
-    it('covers the 46 calls; the 47th, a panel page\'s send, is a POST on its own scheme', () => {
-      expect(calls).toHaveLength(46)
+    it('covers the 47 calls; the 48th, a panel page\'s send, is a POST on its own scheme', () => {
+      expect(calls).toHaveLength(47)
     })
 
     it.each(calls.map(([path]) => [path]))('%s sends its payload to the command the contract names', async (path) => {
@@ -144,8 +144,8 @@ describe('the bridge keeps the window.agentrq contract', () => {
   describe('every listener', () => {
     const listeners = declared().filter(([, member]) => member.kind === 'event')
 
-    it('covers the 8 events', () => {
-      expect(listeners).toHaveLength(8)
+    it('covers the 9 events', () => {
+      expect(listeners).toHaveLength(9)
     })
 
     it.each(listeners.map(([path]) => [path]))('%s listens to the event the contract names, and unsubscribes', async (path) => {
@@ -316,6 +316,7 @@ describe('the Rust side serves what the bridge calls', () => {
     // may come with no label, which numbers the profile.
     const required = {
       files_open: ['fileUrl'],
+      downloads_reveal: ['id'],
       clipboard_write: ['text'],
       view_zoom: ['direction'],
       theme_set: ['theme'],

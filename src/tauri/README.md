@@ -122,7 +122,8 @@ Windows):
 `scripts/verify-e2e.mjs`, `verify-connection.mjs`, `verify-markdown-links.mjs`,
 `verify-side-panel.mjs`, `verify-webmcp.mjs`, and `verify-ui-telemetry.mjs`
 are the Tauri twins of the Electron scripts of the same names in
-agentrq's `desktop/scripts/`, with the same checks. They run the real **debug build**
+agentrq's `desktop/scripts/`, with the same checks; `verify-downloads.mjs` has
+no Electron twin. They run the real **debug build**
 under `tauri-driver` (WebDriver), so nothing in the shell is stood in for,
 except what must not happen on your machine (the system opener and the file
 manager, see `scripts/lib/shell-stub.mjs`).

@@ -23,6 +23,7 @@ const COMMANDS: &[&str] = &[
     "profiles_rename",
     "profiles_switch",
     "files_open",
+    "downloads_reveal",
     "clipboard_write",
     "emoji_show_panel",
     "dialog_choose_directory",

@@ -266,6 +266,7 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         profiles_rename,
         profiles_switch,
         crate::chrome::files_open,
+        crate::chrome::downloads_reveal,
         crate::chrome::clipboard_write,
         crate::chrome::emoji_show_panel,
         crate::chrome::dialog_choose_directory,
