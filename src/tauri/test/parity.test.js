@@ -339,7 +339,7 @@ describe('the Rust side serves what the bridge calls', () => {
     }
   })
 
-  it('grants the main window events and the title-bar drag, and nothing broader', () => {
+  it('grants the main window events, the title-bar drag and printing, and nothing broader', () => {
     const core = capability.permissions.filter((p) => !p.startsWith('allow-'))
     expect(core).toEqual([
       'core:event:allow-listen',
@@ -347,6 +347,7 @@ describe('the Rust side serves what the bridge calls', () => {
       'core:app:allow-tauri-version',
       'core:window:allow-start-dragging',
       'core:window:allow-internal-toggle-maximize',
+      'core:webview:allow-print',
     ])
     expect(capability.webviews).toEqual(['main'])
     expect(capability.windows).toBeUndefined()
