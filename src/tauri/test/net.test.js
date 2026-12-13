@@ -205,6 +205,34 @@ describe('installEventSource', () => {
     expect(invoke).toHaveBeenLastCalledWith('event_source_close', { id: 7 })
   })
 
+  it('leaves no unhandled rejection when the page lost its IPC before closing', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      // Not a vi.fn: a spy settles every promise it returns, handling the rejection.
+      let ipc = true
+      const closes = []
+      const invoke = async (cmd, args) => {
+        if (cmd === 'event_source_open') return 7
+        closes.push(args.id)
+        if (!ipc) throw new TypeError("undefined is not an object (evaluating 'window.webkit.messageHandlers.ipc.postMessage')")
+      }
+      const win = Object.assign(new EventTarget(), { location, EventSource: vi.fn() })
+      installEventSource(win, invoke, FakeChannel)
+      const open = new win.EventSource('/api/v1/events')
+      await flush()
+      ipc = false
+      open.close()
+      new win.EventSource('/api/v1/events?w=1').close()
+      await flush()
+      await flush()
+      expect(closes).toEqual([7, 7])
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+
   it('closes every stream still open when the page goes away', async () => {
     let next = 0
     const { win, invoke } = rig({ open: async () => ++next })

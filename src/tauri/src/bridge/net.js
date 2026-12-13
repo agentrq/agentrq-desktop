@@ -85,7 +85,7 @@ export function installEventSource(win, invoke, Channel) {
       invoke('event_source_open', { url: resolved.pathname + resolved.search, onEvent: channel }).then(
         (id) => {
           this.#id = id
-          if (this.readyState === CLOSED) invoke('event_source_close', { id })
+          if (this.readyState === CLOSED) this.#closeInRust()
         },
         () => this.#receive({ type: 'error', readyState: CLOSED })
       )
@@ -120,7 +120,14 @@ export function installEventSource(win, invoke, Channel) {
       if (this.readyState === CLOSED) return
       this.readyState = CLOSED
       open.delete(this)
-      if (this.#id !== null) invoke('event_source_close', { id: this.#id })
+      if (this.#id !== null) this.#closeInRust()
+    }
+
+    // A page being torn down (a reload, the window closing) has lost its IPC
+    // handler, so the call rejects; Rust drops the page's streams with it,
+    // and nobody awaits a close, so the rejection would go unhandled.
+    #closeInRust() {
+      invoke('event_source_close', { id: this.#id }).catch(() => {})
     }
   }
 
