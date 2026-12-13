@@ -3,15 +3,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // The Tauri renderer is the desktop renderer: these are desktop/'s settings
-// (vite.renderer.config.mjs there explains each one), with two differences.
-// The entry installs the Tauri bridge before importing desktop's main.js, and
-// the target is the oldest WKWebView we run on rather than Chromium.
+// (vite.renderer.config.mjs there explains each one), with three differences.
+// The entry installs the Tauri bridge before importing desktop's main.js, the
+// target is the oldest WKWebView we run on rather than Chromium, and
+// agentrq-pro's add-ons are built in (scripts/link-addons.mjs): the
+// agentrqFromPro plugin, and src/agentrq-pro in the dev server's fs.allow.
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 
 import { drawersPlugin } from '../agentrq/frontend/drawers.vite.js'
+import { agentrqFromPro } from './scripts/link-addons.mjs'
 
 const resolvePath = (p) => fileURLToPath(new URL(p, import.meta.url))
 
@@ -41,7 +44,9 @@ export default defineConfig({
   // Tailwind scans from `root`, which holds no classes: frontend/src/style.css
   // keeps the frontend in the scan with `@source './'`. drawersPlugin writes
   // the built-in math drawer into drawers/ beside the app, as desktop/ does.
-  plugins: [vue(), tailwindcss(), drawersPlugin()],
+  // agentrqFromPro: the add-ons agentrq-pro holds import AgentRQ through its own
+  // agentrq, which is src/agentrq here (scripts/link-addons.mjs).
+  plugins: [agentrqFromPro(resolvePath('../')), vue(), tailwindcss(), drawersPlugin()],
   optimizeDeps: {
     exclude: ['@huggingface/transformers'],
   },
@@ -58,7 +63,8 @@ export default defineConfig({
     // Fetched by the app scheme handler in the Tauri process, not a browser tab.
     cors: true,
     fs: {
-      allow: [resolvePath('./'), FRONTEND_ROOT, resolvePath('../agentrq/desktop/src/renderer')],
+      // agentrq-pro: the add-ons' frontends, linked into the frontend (scripts/link-addons.mjs).
+      allow: [resolvePath('./'), FRONTEND_ROOT, resolvePath('../agentrq/desktop/src/renderer'), resolvePath('../agentrq-pro')],
     },
   },
 })

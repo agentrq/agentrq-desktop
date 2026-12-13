@@ -101,8 +101,9 @@ some agentrq versions.
 Every agentrq release is followed by itself: agentrq tells this repository
 once it is published, and the Follow agentrq workflow opens a pull request
 that moves the `src/agentrq` pin to it and stamps the app with its version.
-It merges once its checks pass, and Tag the release then tags it, which
-releases the app. When agentrq changed its desktop code since the old pin,
+It moves the add-ons' `src/agentrq-pro` pin too, to the agentrq-pro release
+built on it, so it waits for that release. It merges once its checks pass,
+and Tag the release then tags it, which releases the app. When agentrq changed its desktop code since the old pin,
 the pull request waits for a review instead, since that may need porting
 here. Both workflows need the `AGENTRQ_PRO_BOT_TOKEN` secret.
 
@@ -112,3 +113,9 @@ AgentRQ Desktop is dual-licensed:
 
 - **Open source:** [AGPL-3.0-only](LICENSE).
 - **Commercial:** a [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. It lets you modify the source for internal use while your subscription lasts, without changing its branding or licensing, though Contextual makes no warranty that updates will apply to modified code. Contact [hi@agentrq.com](mailto:hi@agentrq.com).
+
+The app also carries the frontends of the paid add-ons from
+[agentrq/agentrq-pro](https://github.com/agentrq/agentrq-pro), under the
+[PolyForm Noncommercial License 1.0.0](https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md).
+They show only when the AgentRQ server you connect to runs them and its admin
+has turned them on; their commercial license is the server's.
