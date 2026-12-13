@@ -18,7 +18,10 @@ name: Auto-merge
 # workflow. So after the merge, every workflow that runs on a push to the base
 # branch and can be run by hand is dispatched on it instead: a dispatch is the
 # one event that token may start. Path filters do not apply to a dispatch, so
-# they all run; the publish jobs skip a version already published.
+# they all run; the publish jobs skip a version already published. They are
+# dispatched with AGENTRQ_PRO_BOT_TOKEN when it is set: a run the workflow's
+# own token starts fires no workflow_run when it ends, and Tag the release
+# waits on Test's.
 #
 # The literals `automerge` and `mustafaturan` are repeated in each `if:`
 # because the env context cannot be read there.
@@ -164,7 +167,7 @@ jobs:
       - name: Dispatch the base branch's push workflows
         if: steps.merge.outputs.merged == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN || github.token }}
           GH_REPO: ${{ github.repository }}
           BASE: ${{ github.event.pull_request.base.ref }}
         run: |

@@ -105,7 +105,8 @@ It moves the add-ons' `src/agentrq-pro` pin too, to the agentrq-pro release
 built on it, so it waits for that release. It merges once its checks pass,
 and Tag the release then tags it, which releases the app. When agentrq changed its desktop code since the old pin,
 the pull request waits for a review instead, since that may need porting
-here. Both workflows need the `AGENTRQ_PRO_BOT_TOKEN` secret.
+here. Both workflows need the `AGENTRQ_PRO_BOT_TOKEN` secret, and so does
+Auto-merge, to start Test on main in a way that lets Tag the release follow it.
 
 ## License
 
