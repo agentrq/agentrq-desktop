@@ -1,8 +1,9 @@
 name: Follow agentrq
 
 # Pairs the app with agentrq's latest release in a pull request: moves the
-# src/agentrq pin to it and stamps the app with its version, then arms
-# auto-merge (automerge.yml). Once main's Test passes on the merge, Tag the
+# src/agentrq pin to it, and the src/agentrq-pro pin (the add-ons,
+# scripts/link-addons.mjs) to agentrq-pro's latest release on it, stamps the
+# app with its version, then arms auto-merge (automerge.yml). Once main's Test passes on the merge, Tag the
 # release (tag-release.yml) tags it, and that tag releases the app. A failing
 # check leaves the pull request open: nothing ships on that release until it
 # is fixed on its branch.
@@ -11,7 +12,10 @@ name: Follow agentrq
 # need porting to src/tauri, so the pull request is left unarmed for a review.
 #
 # agentrq's Release workflow sends agentrq-release once a release is
-# published; the daily run catches one it missed.
+# published, and agentrq-pro's sends agentrq-pro-release once it has
+# released on it, which is when this can pair; the daily run catches one
+# they missed. An agentrq-pro release on an agentrq version already paired
+# ships with the next one: the app's version is agentrq's.
 #
 # AGENTRQ_PRO_BOT_TOKEN pushes, opens and arms the pull request: one the
 # workflow's own token opens runs no checks, and auto-merge counts only a
@@ -19,7 +23,7 @@ name: Follow agentrq
 # with contents and pull requests write on this repository.
 on:
   repository_dispatch:
-    types: [agentrq-release]
+    types: [agentrq-release, agentrq-pro-release]
   schedule:
     - cron: '47 6 * * *'
   workflow_dispatch:
@@ -72,7 +76,21 @@ jobs:
           elif [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
             echo "A pull request for agentrq $latest is already open: finish it there." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "follow=true" >> "$GITHUB_OUTPUT"
+            # agentrq-pro's newest release built on it, if it has one yet.
+            core=$(gh api "repos/agentrq/agentrq/commits/$latest" --jq .sha)
+            pro=""
+            for t in $(gh release list --repo agentrq/agentrq-pro --limit 20 --exclude-drafts --json tagName --jq '.[].tagName'); do
+              if [ "$(gh api "repos/agentrq/agentrq-pro/contents/agentrq?ref=$t" --jq .sha)" = "$core" ]; then
+                pro=$t
+                break
+              fi
+            done
+            if [ -z "$pro" ]; then
+              echo "Waiting for agentrq-pro to release on agentrq $latest: its release starts this again." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "follow=true" >> "$GITHUB_OUTPUT"
+              echo "pro=$pro" >> "$GITHUB_OUTPUT"
+            fi
           fi
           {
             echo "old=$old"
@@ -85,9 +103,12 @@ jobs:
         env:
           OLD: ${{ steps.release.outputs.old }}
           NEW: ${{ steps.release.outputs.new }}
+          PRO: ${{ steps.release.outputs.pro }}
         run: |
           git -C src/agentrq fetch -q --depth=1 origin "refs/tags/v$NEW:refs/tags/v$NEW"
           git -C src/agentrq checkout -q "v$NEW"
+          git -C src/agentrq-pro fetch -q --depth=1 origin "refs/tags/$PRO:refs/tags/$PRO"
+          git -C src/agentrq-pro checkout -q "$PRO"
           E=$(echo "$OLD" | sed 's/\./\\./g')
           cd src/tauri
           sed -i "0,/\"version\": \"$E\"/s//\"version\": \"$NEW\"/" package.json src-tauri/tauri.conf.json
@@ -98,12 +119,13 @@ jobs:
           done
           node scripts/check-versions.mjs
           cd ../..
-          # 7 stamp files and the pin, 10 lines: anything else is a sed gone wrong.
+          # 7 stamp files and the two pins, 11 lines, or one pin if agentrq-pro
+          # was moved to its release by hand: anything else is a sed gone wrong.
           stat=$(git diff --shortstat)
           echo "$stat"
           case "$stat" in
-            *" 8 files changed, 10 insertions(+), 10 deletions(-)"*) ;;
-            *) echo "::error::expected 8 files and 10 lines to change, got: $stat"; git diff; exit 1 ;;
+            *" 9 files changed, 11 insertions(+), 11 deletions(-)"* | *" 8 files changed, 10 insertions(+), 10 deletions(-)"*) ;;
+            *) echo "::error::expected 9 files and 11 lines to change, got: $stat"; git diff; exit 1 ;;
           esac
 
       - name: Look for desktop changes to port
@@ -127,16 +149,17 @@ jobs:
           OLD: ${{ steps.release.outputs.old }}
           NEW: ${{ steps.release.outputs.new }}
           BRANCH: ${{ steps.release.outputs.branch }}
+          PRO: ${{ steps.release.outputs.pro }}
           REVIEW: ${{ steps.port.outputs.review }}
         run: |
           title="chore: build agentrq v$NEW for parity, and bump version to v$NEW"
           git switch -c "$BRANCH"
-          git add -A src/agentrq src/tauri
+          git add -A src/agentrq src/agentrq-pro src/tauri
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -q -m "$title"
           git push -q origin "$BRANCH"
           {
-            echo "Moves the agentrq pin from v$OLD to its latest release, [v$NEW](https://github.com/agentrq/agentrq/releases/tag/v$NEW), and stamps the app with v$NEW. Opened by the Follow agentrq workflow."
+            echo "Moves the agentrq pin from v$OLD to its latest release, [v$NEW](https://github.com/agentrq/agentrq/releases/tag/v$NEW), and the add-ons' agentrq-pro pin to [$PRO](https://github.com/agentrq/agentrq-pro/releases/tag/$PRO), built on it, and stamps the app with v$NEW. Opened by the Follow agentrq workflow."
             echo
             if [ "$REVIEW" = true ]; then
               echo "**Not armed:** agentrq changed its desktop code since v$OLD, which may need porting to \`src/tauri\`:"

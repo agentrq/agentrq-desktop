@@ -2,8 +2,8 @@ name: Tag the release
 
 # Tags vX.Y.Z on main once Test passes on a commit that first carries version
 # X.Y.Z, and that tag starts Release. Only when the src/agentrq pin is agentrq's
-# vX.Y.Z, the pairing every version here is: a commit stamped without its pin
-# moved is not released.
+# vX.Y.Z and src/agentrq-pro builds on the same, the pairing every version here
+# is: a commit stamped without its pins moved is not released.
 #
 # AGENTRQ_PRO_BOT_TOKEN creates the tag: a tag the workflow's own token
 # pushes starts no workflow, so Release would never run.
@@ -50,6 +50,12 @@ jobs:
           release=$(gh api "repos/agentrq/agentrq/commits/$tag" --jq .sha 2> /dev/null || echo none)
           if [ "$pin" != "$release" ]; then
             echo "Not tagging $tag: agentrq is pinned at $pin, and agentrq's $tag is $release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pro=$(gh api "repos/$GITHUB_REPOSITORY/contents/src/agentrq-pro?ref=$SHA" --jq .sha 2> /dev/null || echo none)
+          proCore=$(gh api "repos/agentrq/agentrq-pro/contents/agentrq?ref=$pro" --jq .sha 2> /dev/null || echo none)
+          if [ "$proCore" != "$release" ]; then
+            echo "Not tagging $tag: agentrq-pro is pinned at $pro, which builds on agentrq $proCore, not $tag." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           # Main may have moved on: tag the commit that passed, if it is still on main.

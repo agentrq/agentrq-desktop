@@ -7,8 +7,10 @@
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
+    "predev:renderer": "node scripts/link-addons.mjs",
     "dev:renderer": "vite --config vite.renderer.config.mjs",
     "build": "tauri build",
+    "prebuild:renderer": "node scripts/link-addons.mjs",
     "build:renderer": "vite build --config vite.renderer.config.mjs",
     "build:ext-host": "vite build --config vite.ext-host.config.mjs",
     "test": "vitest run",

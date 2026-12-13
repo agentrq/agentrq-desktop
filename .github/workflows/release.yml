@@ -38,6 +38,20 @@ jobs:
       - name: Check the version stamps and the tag agree
         run: node src/tauri/scripts/check-versions.mjs
 
+      # The add-ons import AgentRQ's files from src/agentrq
+      # (scripts/link-addons.mjs): built on another release, they may not fit.
+      - name: Check agentrq-pro builds on the agentrq pinned here
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          core=$(git rev-parse HEAD:src/agentrq)
+          pro=$(gh api "repos/agentrq/agentrq-pro/contents/agentrq?ref=$(git rev-parse HEAD:src/agentrq-pro)" --jq .sha)
+          if [ "$core" != "$pro" ]; then
+            echo "::error::src/agentrq is $core, but src/agentrq-pro builds on agentrq $pro: pin an agentrq-pro release built on it."
+            exit 1
+          fi
+          echo "agentrq-pro builds on $core"
+
       # A tag is just a pointer, and it can be pushed from any commit — a
       # branch that is still in review, or one that was never opened as a pull
       # request at all. Shipping that means the release, the auto-update feed

@@ -13,6 +13,13 @@ The AgentRQ desktop app on Tauri (preview; Electron, in
   `examples/extensions`, and the verify scripts build its `backend/`. A path
   such as `desktop/…` or `frontend/…` in the notes means `src/agentrq/…`.
   Never edit it here: change agentrq, then move the pin in a pull request.
+- `src/agentrq-pro/` — agentrq/agentrq-pro, the paid add-ons, as a second
+  pinned submodule, only for their frontends: `scripts/link-addons.mjs` links
+  them into the renderer before it builds, and the app shows an add-on only
+  when the server it is connected to has it on. Its own `agentrq` submodule is
+  never checked out: it is linked to `src/agentrq`, so the pin must be an
+  agentrq-pro release built on the same agentrq, or the add-ons build against
+  files they were not written for.
 - `docs/agents/` — the notes.
 
 ## The notes
@@ -37,8 +44,8 @@ The AgentRQ desktop app on Tauri (preview; Electron, in
   `AgentRQ-Tauri-*` asset names.
 - **Each agentrq release is paired by a workflow, not by hand**
   (`follow-agentrq.yml`, then `tag-release.yml` once main's Test passes). Only
-  a commit whose pin is agentrq's own vX.Y.Z is tagged vX.Y.Z: never stamp a
-  version without moving the pin with it.
+  a commit whose pin is agentrq's own vX.Y.Z, with agentrq-pro's release on it,
+  is tagged vX.Y.Z: never stamp a version without moving both pins with it.
 - **A new dependency starts at its latest release**, with that as its floor.
 - Every source file carries the `AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial`
   header: the repository is dual-licensed (`LICENSE`, `LICENSE-COMMERCIAL`).
