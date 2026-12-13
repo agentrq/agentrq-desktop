@@ -94,9 +94,17 @@ Building, testing and the verify scripts: [`src/tauri/README.md`](src/tauri/READ
 
 This repository takes its version numbers from
 [agentrq/agentrq](https://github.com/agentrq/agentrq), not from its own
-changes, and it skips some agentrq releases on purpose. So its versions do
-not follow semantic versioning on their own, and some versions are missing
-from this repository's releases.
+changes: desktop vX.Y.Z is built from agentrq vX.Y.Z. So its versions do not
+follow semantic versioning on their own, and releases before v0.24.0 skip
+some agentrq versions.
+
+Every agentrq release is followed by itself: agentrq tells this repository
+once it is published, and the Follow agentrq workflow opens a pull request
+that moves the `src/agentrq` pin to it and stamps the app with its version.
+It merges once its checks pass, and Tag the release then tags it, which
+releases the app. When agentrq changed its desktop code since the old pin,
+the pull request waits for a review instead, since that may need porting
+here. Both workflows need the `AGENTRQ_PRO_BOT_TOKEN` secret.
 
 ## License
 

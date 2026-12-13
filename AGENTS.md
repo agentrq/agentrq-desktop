@@ -35,6 +35,10 @@ The AgentRQ desktop app on Tauri (preview; Electron, in
   Apps installed before the move poll agentrq/agentrq's releases, whose release
   workflow copies `latest-tauri.json` from here; keep that feed's name and the
   `AgentRQ-Tauri-*` asset names.
+- **Each agentrq release is paired by a workflow, not by hand**
+  (`follow-agentrq.yml`, then `tag-release.yml` once main's Test passes). Only
+  a commit whose pin is agentrq's own vX.Y.Z is tagged vX.Y.Z: never stamp a
+  version without moving the pin with it.
 - **A new dependency starts at its latest release**, with that as its floor.
 - Every source file carries the `AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial`
   header: the repository is dual-licensed (`LICENSE`, `LICENSE-COMMERCIAL`).

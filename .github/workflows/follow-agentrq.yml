@@ -1,0 +1,157 @@
+name: Follow agentrq
+
+# Pairs the app with agentrq's latest release in a pull request: moves the
+# src/agentrq pin to it and stamps the app with its version, then arms
+# auto-merge (automerge.yml). Once main's Test passes on the merge, Tag the
+# release (tag-release.yml) tags it, and that tag releases the app. A failing
+# check leaves the pull request open: nothing ships on that release until it
+# is fixed on its branch.
+#
+# When agentrq changed its desktop code since the old pin, that change may
+# need porting to src/tauri, so the pull request is left unarmed for a review.
+#
+# agentrq's Release workflow sends agentrq-release once a release is
+# published; the daily run catches one it missed.
+#
+# AGENTRQ_PRO_BOT_TOKEN pushes, opens and arms the pull request: one the
+# workflow's own token opens runs no checks, and auto-merge counts only a
+# label mustafaturan adds, so the token must be theirs. A fine-grained token
+# with contents and pull requests write on this repository.
+on:
+  repository_dispatch:
+    types: [agentrq-release]
+  schedule:
+    - cron: '47 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: follow-agentrq
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  follow:
+    name: Follow agentrq's latest release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+    steps:
+      - name: Check the token
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::AGENTRQ_PRO_BOT_TOKEN is not set: nothing can follow agentrq's releases."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          token: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+
+      - name: Find agentrq's latest release
+        id: release
+        run: |
+          latest=$(gh release view --repo agentrq/agentrq --json tagName --jq .tagName)
+          if ! echo "$latest" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::agentrq's latest release is $latest, not vX.Y.Z"
+            exit 1
+          fi
+          old=$(node -p "require('./src/tauri/package.json').version")
+          new="${latest#v}"
+          branch="agentrq-$latest"
+          if [ "$new" = "$old" ]; then
+            echo "Already on agentrq $latest." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)" = "$old" ]; then
+            echo "On $old, newer than agentrq's latest release $latest." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            echo "A pull request for agentrq $latest is already open: finish it there." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "follow=true" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "old=$old"
+            echo "new=$new"
+            echo "branch=$branch"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Pin and stamp
+        if: steps.release.outputs.follow == 'true'
+        env:
+          OLD: ${{ steps.release.outputs.old }}
+          NEW: ${{ steps.release.outputs.new }}
+        run: |
+          git -C src/agentrq fetch -q --depth=1 origin "refs/tags/v$NEW:refs/tags/v$NEW"
+          git -C src/agentrq checkout -q "v$NEW"
+          E=$(echo "$OLD" | sed 's/\./\\./g')
+          cd src/tauri
+          sed -i "0,/\"version\": \"$E\"/s//\"version\": \"$NEW\"/" package.json src-tauri/tauri.conf.json
+          sed -i "1,15s/^\(  \|      \)\"version\": \"$E\"/\1\"version\": \"$NEW\"/" package-lock.json
+          sed -i "0,/^version = \"$E\"/s//version = \"$NEW\"/" src-tauri/Cargo.toml core/Cargo.toml
+          for f in core/Cargo.lock src-tauri/Cargo.lock; do
+            sed -i "/^name = \"agentrq-\(desktop-core\|tauri\)\"$/{n;s/^version = \"$E\"$/version = \"$NEW\"/}" "$f"
+          done
+          node scripts/check-versions.mjs
+          cd ../..
+          # 7 stamp files and the pin, 10 lines: anything else is a sed gone wrong.
+          stat=$(git diff --shortstat)
+          echo "$stat"
+          case "$stat" in
+            *" 8 files changed, 10 insertions(+), 10 deletions(-)"*) ;;
+            *) echo "::error::expected 8 files and 10 lines to change, got: $stat"; git diff; exit 1 ;;
+          esac
+
+      - name: Look for desktop changes to port
+        id: port
+        if: steps.release.outputs.follow == 'true'
+        env:
+          OLD: ${{ steps.release.outputs.old }}
+          NEW: ${{ steps.release.outputs.new }}
+        run: |
+          # Without blobs: the log only reads commits and trees.
+          git clone -q --bare --filter=blob:none https://github.com/agentrq/agentrq.git "$RUNNER_TEMP/agentrq"
+          git -C "$RUNNER_TEMP/agentrq" log --format='- %s (%h)' "v$OLD..v$NEW" -- desktop ':!desktop/package.json' ':!desktop/package-lock.json' > "$RUNNER_TEMP/port.md"
+          if [ -s "$RUNNER_TEMP/port.md" ]; then
+            echo "review=true" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/port.md"
+          fi
+
+      - name: Open the pull request
+        if: steps.release.outputs.follow == 'true'
+        env:
+          OLD: ${{ steps.release.outputs.old }}
+          NEW: ${{ steps.release.outputs.new }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+          REVIEW: ${{ steps.port.outputs.review }}
+        run: |
+          title="chore: build agentrq v$NEW for parity, and bump version to v$NEW"
+          git switch -c "$BRANCH"
+          git add -A src/agentrq src/tauri
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "$title"
+          git push -q origin "$BRANCH"
+          {
+            echo "Moves the agentrq pin from v$OLD to its latest release, [v$NEW](https://github.com/agentrq/agentrq/releases/tag/v$NEW), and stamps the app with v$NEW. Opened by the Follow agentrq workflow."
+            echo
+            if [ "$REVIEW" = true ]; then
+              echo "**Not armed:** agentrq changed its desktop code since v$OLD, which may need porting to \`src/tauri\`:"
+              echo
+              cat "$RUNNER_TEMP/port.md"
+              echo
+              echo "Port what is needed on this branch, then add the \`automerge\` label."
+            else
+              echo "agentrq changed no desktop code since v$OLD, so the UI arrives through the shared renderer and nothing needs porting. Armed with \`automerge\`: it merges once every check passes, and Tag the release then tags v$NEW. If a check fails, fix it on this branch."
+            fi
+          } > "$RUNNER_TEMP/body.md"
+          gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          if [ "$REVIEW" = true ]; then
+            echo "::warning::agentrq v$NEW changed desktop code: the pull request waits for a review."
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$(gh pr view "$BRANCH" --json number --jq .number)/labels" -f 'labels[]=automerge' > /dev/null
+          fi
+          echo "Opened $(gh pr view "$BRANCH" --json url --jq .url) for agentrq v$NEW." >> "$GITHUB_STEP_SUMMARY"
