@@ -1,0 +1,61 @@
+name: Tag the release
+
+# Tags vX.Y.Z on main once Test passes on a commit that first carries version
+# X.Y.Z, and that tag starts Release. Only when the src/agentrq pin is agentrq's
+# vX.Y.Z, the pairing every version here is: a commit stamped without its pin
+# moved is not released.
+#
+# AGENTRQ_PRO_BOT_TOKEN creates the tag: a tag the workflow's own token
+# pushes starts no workflow, so Release would never run.
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: Tag the release
+    # A fork's pull request from its own main reports head_branch main too.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Tag it
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::AGENTRQ_PRO_BOT_TOKEN is not set: tag this commit by hand."
+            exit 1
+          fi
+          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/src/tauri/package.json?ref=$SHA" --jq .content | base64 -d | jq -r .version)
+          tag="v$version"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+            echo "$tag is already tagged." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pin=$(gh api "repos/$GITHUB_REPOSITORY/contents/src/agentrq?ref=$SHA" --jq .sha)
+          release=$(gh api "repos/agentrq/agentrq/commits/$tag" --jq .sha 2> /dev/null || echo none)
+          if [ "$pin" != "$release" ]; then
+            echo "Not tagging $tag: agentrq is pinned at $pin, and agentrq's $tag is $release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Main may have moved on: tag the commit that passed, if it is still on main.
+          case "$(gh api "repos/$GITHUB_REPOSITORY/compare/$SHA...main" --jq .status)" in
+            identical | ahead) ;;
+            *) echo "::error::$SHA is not on main"; exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SHA" > /dev/null
+          echo "Tagged $tag at $SHA: Release starts on it." >> "$GITHUB_STEP_SUMMARY"
