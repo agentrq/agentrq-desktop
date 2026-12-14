@@ -73,6 +73,9 @@
   inherit all our commands. Guests get no capability; a test reads every capability
   file and every `tauri*.conf.json` (Tauri merges the platform ones itself), refuses
   a glob in a label, and finds no `add_capability` in the shell.
+- **`window.print()` is a command too:** Tauri sends it as `plugin:webview|print`, so
+  `main` needs `core:webview:allow-print`. Without it, Print does nothing and the
+  rejection goes unhandled.
 - **A guest still has Tauri's IPC object** (`__TAURI_INTERNALS__`, `isTauri`), and the
   ACL is all that refuses its calls. Nothing can take the object out. Tauri prepends it
   to every webview with no per-webview switch, and defines it non-configurable. On
