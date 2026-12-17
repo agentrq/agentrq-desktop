@@ -147,13 +147,15 @@ export function createExtensionHost({
     return token
   }
 
+  // Every workspace shares one URL and its token says which is meant, so each
+  // has a client, and so a session, of its own.
   const workspaceClients = new Map()
   function clientForWorkspace(workspaceId) {
     if (!workspaceClients.has(workspaceId)) {
       workspaceClients.set(
         workspaceId,
         createMcpClient({
-          endpoint: () => (serverUrl ? `${serverUrl}/mcp/${workspaceId}` : ''),
+          endpoint: () => (serverUrl ? `${serverUrl}/mcp/workspace` : ''),
           headers: async () => ({ authorization: `Bearer ${await workspaceToken(workspaceId)}` }),
           fetchImpl: profileFetch,
         }),
