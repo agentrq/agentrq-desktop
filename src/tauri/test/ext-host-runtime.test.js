@@ -85,7 +85,7 @@ function fakeShell({ keychain = true, routes = {} } = {}) {
       if (/^\/api\/v1\/workspaces\/[^/]+\/token$/.test(pathname)) {
         return json({ token: server.token }, server.tokenStatus)
       }
-      if (/^\/mcp\/[^/]+$/.test(pathname)) return mcp(pathname, body, 'workspace')
+      if (pathname === '/mcp/workspace') return mcp(pathname, body, 'workspace')
       if (pathname === '/mcp') return mcp(pathname, body, 'supervisor')
       if (pathname === '/.well-known/oauth-authorization-server') return json({}, 404)
       if (pathname === '/mcp/oauth2/register') return json({ client_id: 'client' })
@@ -358,7 +358,7 @@ describe('what a page asks for', () => {
     expect(result.ok, result.reason).toBe(true)
     expect(shell.tools.workspace.map((t) => t.tool)).toEqual(['workspace.get', 'memory.load'])
     // The token went with the call, and never through the extension.
-    const call = shell.fetched.find((f) => f.url === `${SERVER}/mcp/ws1` && Buffer.from(f.body, 'base64').toString().includes('tools/call'))
+    const call = shell.fetched.find((f) => f.url === `${SERVER}/mcp/workspace` && Buffer.from(f.body, 'base64').toString().includes('tools/call'))
     expect(call.headers).toContainEqual(['authorization', 'Bearer ws-token'])
     // One session per workspace, kept.
     await h.call('invoke', { target: { owner: page.owner, id: page.id, surface: 'page' }, context: { workspaceId: 'ws1' } })
@@ -366,6 +366,40 @@ describe('what a page asks for', () => {
     expect(opened).toHaveLength(1)
 
     expect(await h.call('invoke', {})).toMatchObject({ ok: false })
+  })
+
+  it('reaches two workspaces at one URL, each with its own token and session', async () => {
+    const seen = []
+    const token = (id) => () => json({ token: `token-${id}` })
+    const shell = fakeShell({
+      routes: {
+        '/api/v1/workspaces/ws1/token': token('ws1'),
+        '/api/v1/workspaces/ws2/token': token('ws2'),
+        // Like the server: the token names the workspace, and a session only
+        // answers to the token that opened it.
+        '/mcp/workspace': ({ headers, body }) => {
+          const sent = Object.fromEntries(headers)
+          const workspace = sent.authorization.replace('Bearer token-', '')
+          const { id, method, params } = JSON.parse(Buffer.from(body, 'base64').toString())
+          if (method === 'initialize') return json({ jsonrpc: '2.0', id, result: {} }, 200, { 'mcp-session-id': `session-${workspace}` })
+          if (sent['mcp-session-id'] !== `session-${workspace}`) return json({}, 404)
+          if (method === 'tools/call') seen.push([workspace, `${params.name}.${params.arguments.action}`])
+          return json({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `Workspace: ${workspace}` }] } })
+        },
+      },
+    })
+    const h = host(shell)
+    await h.call('installLocal', { path: join(EXAMPLES, 'standup'), grant: { ...workspaceGrant(), workspaces: ['ws1', 'ws2'] } })
+    const [page] = await h.call('entries', { surface: 'page' })
+    const target = { owner: page.owner, id: page.id, surface: 'page' }
+
+    for (const workspaceId of ['ws1', 'ws2', 'ws1']) {
+      const result = await h.call('invoke', { target, context: { workspaceId } })
+      expect(JSON.stringify(result)).toContain(`Workspace: ${workspaceId}`)
+    }
+    expect(seen.map(([workspace]) => workspace)).toEqual(['ws1', 'ws1', 'ws2', 'ws2', 'ws1', 'ws1'])
+    const opened = shell.fetched.filter((f) => Buffer.from(f.body ?? '', 'base64').toString().includes('"initialize"'))
+    expect(opened.map((f) => f.url)).toEqual([`${SERVER}/mcp/workspace`, `${SERVER}/mcp/workspace`])
   })
 
   it('says why a workspace gave no token', async () => {

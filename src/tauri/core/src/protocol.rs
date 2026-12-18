@@ -36,7 +36,7 @@ use url::Url;
 
 /// Path prefixes forwarded to the AgentRQ server. These mirror the backend's
 /// own routing; `/mcp` has no trailing slash there, so both `/mcp` and
-/// `/mcp/<workspace>` match.
+/// `/mcp/workspace` match.
 pub const PROXY_PREFIXES: [&str; 3] = ["/api/", "/mcp", "/.well-known/"];
 
 /// The document an extension's drawer runs in. Not a renderer asset.
@@ -1125,7 +1125,7 @@ mod tests {
     fn matches_mcp_both_bare_and_with_a_workspace_segment() {
         // The backend registers /mcp without a trailing slash, so both forms route.
         assert!(is_proxy_path("/mcp"));
-        assert!(is_proxy_path("/mcp/0ZzhYQG2qtl"));
+        assert!(is_proxy_path("/mcp/workspace"));
     }
 
     #[test]
