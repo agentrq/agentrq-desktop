@@ -16,6 +16,10 @@ import { createServer } from 'node:http'
 
 import { waitFor } from './webdriver.mjs'
 
+/** What `/download` saves: no space in the name, which some WebKitGTK releases change. */
+export const DOWNLOAD_NAME = 'verify-panel.txt'
+export const DOWNLOAD_BODY = 'saved from the side panel\n'
+
 /** What a served page tells the site about itself, and keeps telling it. */
 const REPORT = (extra = '') => `<script>
   const gid = Math.random().toString(36).slice(2);
@@ -69,6 +73,11 @@ export async function startSite() {
     if (url.pathname === '/beacon') {
       res.writeHead(204)
       return res.end()
+    }
+    // A file the webview saves rather than shows.
+    if (url.pathname === '/download') {
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': `attachment; filename="${DOWNLOAD_NAME}"` })
+      return res.end(DOWNLOAD_BODY)
     }
     const html = pages.get(url.pathname)
     if (!html) {

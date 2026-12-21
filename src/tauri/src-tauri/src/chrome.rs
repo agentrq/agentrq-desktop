@@ -656,11 +656,11 @@ impl FileShell for Shell {
     }
 }
 
-/// The main webview's every download goes where the webview chose (Downloads,
-/// numbered when the name is taken), and the page hears where once it ends.
-/// Without a handler WKWebView cancels every download, and the others save in
-/// silence.
-fn on_download<R: Runtime>(app: &AppHandle<R>, event: DownloadEvent<'_>) -> bool {
+/// Every download, the main webview's and a side panel guest's, goes where the
+/// webview chose (Downloads, numbered when the name is taken), and the page
+/// hears where once it ends. Without a handler WKWebView cancels every
+/// download, WebKitGTK saves in silence, and WebView2 shows its own prompt.
+pub fn on_download<R: Runtime>(app: &AppHandle<R>, event: DownloadEvent<'_>) -> bool {
     let downloads = &app.state::<Chrome>().downloads;
     match event {
         DownloadEvent::Requested { url, destination } => {

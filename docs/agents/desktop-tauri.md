@@ -189,6 +189,9 @@
   same-origin custom-scheme request, so a missing `Origin` proves nothing.
 - **Every guest is destroyed when `main` starts a load** (reload, crash, sign-out,
   profile switch); the new page knows none of them.
+- **A guest's downloads go through `chrome::on_download`, as `main`'s do.** With
+  no handler WKWebView cancels them, WebKitGTK saves in silence and WebView2 shows
+  its own prompt, after which the app was reported to close.
 - **Before macOS 14 a guest is `incognito`**: wry ignores `data_store_identifier`
   there and the guest would share the default store.
 - **WebKit makes no new window of a Cmd/Ctrl-click**, unlike Chromium, and wry

@@ -29,7 +29,7 @@
  *   npm run verify:side-panel
  */
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -37,7 +37,7 @@ import { launchApp } from './lib/app.mjs'
 import { startBackend } from './lib/backend.mjs'
 import { printResults, runVerify, skip, summarize } from './lib/report.mjs'
 import { stubShell } from './lib/shell-stub.mjs'
-import { startSite } from './lib/site.mjs'
+import { DOWNLOAD_BODY, DOWNLOAD_NAME, startSite } from './lib/site.mjs'
 import { waitFor } from './lib/webdriver.mjs'
 
 const EXTENSION = 'verify-notes'
@@ -122,6 +122,13 @@ await runVerify(
     await mkdir(join(dir, 'panel'))
     await writeFile(join(dir, 'panel/index.html'), extensionPage(site.origin))
     for (const [file, text] of Object.entries(extensionFiles)) await writeFile(join(dir, file), text)
+    // launchApp points XDG_CONFIG_HOME at `home`, where WebKitGTK looks up
+    // the Downloads folder: a run saves into a folder of its own.
+    const downloads = join(home, 'Downloads')
+    if (process.platform === 'linux') {
+      await mkdir(downloads)
+      await writeFile(join(home, 'user-dirs.dirs'), `XDG_DOWNLOAD_DIR="${downloads}"\n`)
+    }
     app = await launchApp({ serverUrl: backend.url, env: shell?.env, home })
     const { session } = app
     const page = (code) => session.evaluate(code)
@@ -236,6 +243,23 @@ await runVerify(
     await stillAlive(filer.gid)
     record('a page cannot navigate the panel to a file', true, 'its page kept beating')
     record('and the address does not change', (await address()) === `${site.origin}/file`, await address())
+
+    // A link to a file the site sends as a download: it is saved as the main
+    // window's are, the page says where, and the app and the guest live on.
+    // Without the guest's own download handler, WebView2 showed its own
+    // prompt and the app closed, and WKWebView cancelled the download.
+    if (process.platform === 'linux') {
+      await type(`${site.origin}/download`)
+      const told = await inPage('the page to say the file was downloaded', `[...document.querySelectorAll('.toast')]
+        .map((t) => t.innerText.replace(/\\s+/g, ' ').trim()).find((t) => t.includes(${JSON.stringify(`Downloaded ${DOWNLOAD_NAME}`)}))`, { timeout: 10000 })
+        .catch(() => '')
+      const saved = join(downloads, DOWNLOAD_NAME)
+      record('a download in the panel is announced, with where it went', told.includes(saved), told)
+      const body = await readFile(saved, 'utf-8').catch((err) => `unreadable: ${err.message}`)
+      record('and saved in the Downloads folder, whole', body === DOWNLOAD_BODY, JSON.stringify(body))
+      await stillAlive(filer.gid)
+      record('and the panel keeps the page it was showing', true, 'its page kept beating')
+    } else SKIPPED.push(skip('a download in the panel is saved and announced', 'only Linux lets a run choose its Downloads folder'))
 
     // A page asking for a window, by script: never one. Without a person's
     // click WebKit may not even ask; either way the page stays, nothing is

@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! Where the main webview's downloads went.
+//! Where the app's downloads went: the main webview's and a side panel guest's.
 //!
 //! The webview saves a download under the system's Downloads folder and shows
 //! nothing, so the shell tells the page when one ends and where it is. The page

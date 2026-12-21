@@ -7,7 +7,7 @@
 //! Outside the coverage gate.
 
 use tauri::webview::WebviewBuilder;
-use tauri::Runtime;
+use tauri::{Manager, Runtime};
 
 use super::{page_load, platform, Guest};
 
@@ -17,4 +17,5 @@ pub fn attach<R: Runtime>(builder: WebviewBuilder<R>, guest: Guest<R>) -> Webvie
         .on_navigation(move |url| nav.allows(url.as_str(), platform::click(nav.number)))
         .on_new_window(move |url, _| opener.new_window(url.as_str(), platform::held()))
         .on_page_load(|webview, payload| page_load(webview, payload.event()))
+        .on_download(|webview, event| crate::chrome::on_download(webview.app_handle(), event))
 }
