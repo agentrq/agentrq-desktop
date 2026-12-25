@@ -71,6 +71,9 @@ const clickScript = (fileUrl, { copyText = '' } = {}) => `(async () => {
   // The copy button carries an icon, so the click lands on a child of it —
   // which is the case the handler has to walk up from.
   let icon = null;
+  // The button says "copied" for a moment only, so every label is noted as it
+  // comes: reading the clipboard can outlast it.
+  const labels = [];
   if (copyText) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -79,10 +82,13 @@ const clickScript = (fileUrl, { copyText = '' } = {}) => `(async () => {
     icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     button.append(icon);
     holder.append(button);
+    new MutationObserver(() => {
+      if (button.hasAttribute('data-just-copied')) labels.push(button.getAttribute('aria-label'));
+    }).observe(button, { attributes: true });
   }
   root.appendChild(holder);
 
-  window.__verifyMd = { holder, before: document.body.innerText };
+  window.__verifyMd = { holder, labels, before: document.body.innerText };
   (icon ?? anchor).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   return { hasHref: anchor.hasAttribute('href') };
 })()`
@@ -229,8 +235,16 @@ await runVerify(
       const got = await waitFor('the path on the clipboard', () => readClipboard() === plan, { timeout: 5000 }).catch(() => false)
       record('clicking the copy button copies the path', got === true, String(readClipboard()))
     }
-    const copied = await toast(copy, 'Copied')
-    record('and says what it copied', copied.includes('Copied'), JSON.stringify(copied))
+    let labels = []
+    await waitFor(
+      'the button to say it copied',
+      async () => (labels = await session.evaluate('window.__verifyMd.labels')).includes('Copied'),
+      { timeout: 5000 }
+    ).catch(() => {})
+    record('and the button says it copied', labels.includes('Copied'), JSON.stringify(labels))
+    await answered()
+    const silent = await copy.added()
+    record('with no toast', silent === '', JSON.stringify(silent))
     if (before !== null) writeClipboard(before)
 
     printResults('links in a message body, in a real window', [...results, ...shellChecks])
