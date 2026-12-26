@@ -71,6 +71,13 @@ export function createProfileFetch(rpc) {
   }
 }
 
+/** What the server says of a refusal: `{error: text}` or `{error: {message}}`, '' for neither. */
+async function refusalText(res) {
+  const { error } = (await res.json().catch(() => null)) ?? {}
+  const text = error?.message ?? error
+  return typeof text === 'string' ? text : ''
+}
+
 /** How long the shell's authorisation window may stay open: `core::ext_rpc::AUTH_WINDOW_MS`. */
 export const AUTH_WINDOW_MS = 11 * 60_000
 
@@ -304,11 +311,27 @@ export function createExtensionHost({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ requestId: request.requestId, behavior: verdict.behavior, decidedBy: verdict.by }),
+          // The card answered, left out when agentrq's module names none. A
+          // server that does not know the field goes by the request id.
+          body: JSON.stringify({
+            messageId: request.messageId || undefined,
+            requestId: request.requestId,
+            behavior: verdict.behavior,
+            decidedBy: verdict.by,
+          }),
         },
       )
-      if (!res.ok) return fail(res.status === 410 ? 'already answered' : `server said ${res.status}`)
-      return { ok: true }
+      if (res.ok) return { ok: true }
+      if (res.status === 410) return fail('already answered')
+      const reason = await refusalText(res)
+      // A 409 is about a request that still waits, in words meant for the
+      // person, who does not read the log. Any other refusal may be for a
+      // profile they have left, or say nothing they could act on.
+      if (res.status === 409 && reason) {
+        const { workspaceId, taskId } = request
+        rpc.notify('verdictRefused', { name: verdict.by, reason, workspaceId, taskId })
+      }
+      return fail(reason || `server said ${res.status}`)
     } catch (error) {
       // `profileFetch` throws only `Error`s: the wire's, or the shell's refusal.
       return fail(error.message)

@@ -604,6 +604,7 @@ async fn finish_sign_in<R: Runtime>(window: WebviewWindow<R>, flow: Flow, id: St
 fn extension_host<R: Runtime>(
     app: &AppHandle<R>,
     network: Arc<Network>,
+    notifier: Arc<Notifier>,
     data_dir: std::path::PathBuf,
 ) -> tauri::Result<Arc<ExtHost>> {
     let node = ext_node::Node::new(&data_dir);
@@ -625,6 +626,7 @@ fn extension_host<R: Runtime>(
             "changed" => {
                 let _ = emitter.emit("agentrq:extensions:changed", params);
             }
+            "verdictRefused" => notifier.verdict_refused(params),
             _ => side_panel::host_told(&emitter, method, params),
         }),
         Box::new(move |url, redirect| {
@@ -709,7 +711,8 @@ pub fn run() {
                 network.clone(),
                 Arc::new(TauriDesk(handle.clone())),
             ));
-            let host = extension_host(&handle, network.clone(), data_dir.clone())?;
+            let host =
+                extension_host(&handle, network.clone(), notifier.clone(), data_dir.clone())?;
             let events = Arc::new(events::ToolReviewEvents::new(
                 notifier.clone(),
                 host.clone(),
