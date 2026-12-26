@@ -324,11 +324,14 @@ export function createExtensionHost({
       if (res.ok) return { ok: true }
       if (res.status === 410) return fail('already answered')
       const reason = await refusalText(res)
-      if (!reason) return fail(`server said ${res.status}`)
-      // The log is not where the person looks, and their agent still waits.
-      const { workspaceId, taskId } = request
-      rpc.notify('verdictRefused', { name: verdict.by, reason, workspaceId, taskId })
-      return fail(reason)
+      // A 409 is about a request that still waits, in words meant for the
+      // person, who does not read the log. Any other refusal may be for a
+      // profile they have left, or say nothing they could act on.
+      if (res.status === 409 && reason) {
+        const { workspaceId, taskId } = request
+        rpc.notify('verdictRefused', { name: verdict.by, reason, workspaceId, taskId })
+      }
+      return fail(reason || `server said ${res.status}`)
     } catch (error) {
       // `profileFetch` throws only `Error`s: the wire's, or the shell's refusal.
       return fail(error.message)

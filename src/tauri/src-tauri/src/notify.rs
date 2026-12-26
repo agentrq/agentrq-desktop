@@ -468,7 +468,10 @@ pub(crate) mod tests {
         });
         rig.notifier.verdict_refused(&refused);
         rig.notifier.verdict_refused(&refused);
-        assert_eq!(titles(&rig.desk), ["guardrail's answer was not used"]);
+        assert_eq!(
+            titles(&rig.desk),
+            ["guardrail's answer did not reach the agent"]
+        );
         assert_eq!(lock(&rig.desk.shown)[0].body, "Not reachable.");
         assert!(lock(&rig.desk.unread).is_empty());
         rig.clock.0.store(10_000, Ordering::SeqCst);

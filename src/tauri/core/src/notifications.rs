@@ -247,8 +247,9 @@ pub fn map_event_to_notification(event: &Value, options: &MapOptions) -> Option<
     })
 }
 
-/// The notification for an extension's answer to a permission request that the
-/// server refused, in the server's words: the agent still waits for somebody.
+/// The notification for an extension's answer to a permission request that did
+/// not reach the agent, in the server's words: it may keep the answer for the
+/// agent's next connection, or not have used it.
 /// `None` when the workspace is muted.
 pub fn refused_verdict(refused: &Value, muted_workspaces: &[String]) -> Option<Notification> {
     let text = |key: &str| js_string(refused.get(key));
@@ -257,7 +258,10 @@ pub fn refused_verdict(refused: &Value, muted_workspaces: &[String]) -> Option<N
         return None;
     }
     Some(Notification {
-        title: format!("{}'s answer was not used", truncate(&text("name"), 40)),
+        title: format!(
+            "{}'s answer did not reach the agent",
+            truncate(&text("name"), 40)
+        ),
         body: truncate(&text("reason"), 240),
         route: format!("/workspaces/{workspace_id}/tasks/{task_id}"),
         tag: format!("verdict-refused-{task_id}"),
@@ -1456,7 +1460,7 @@ mod tests {
         assert_eq!(
             refused_verdict(&refused, &["w2".to_string()]),
             Some(Notification {
-                title: "guardrail's answer was not used".into(),
+                title: "guardrail's answer did not reach the agent".into(),
                 body: "Not reachable.".into(),
                 route: "/workspaces/w1/tasks/t1".into(),
                 tag: "verdict-refused-t1".into(),

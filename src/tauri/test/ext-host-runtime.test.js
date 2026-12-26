@@ -768,8 +768,12 @@ describe('tool-call review', () => {
       ])
     }
 
-    // Somebody answered first: nothing to tell. No text: only the status is known.
+    // Somebody answered first, the profile was left, the server failed: only
+    // the log says so, with the status alone where there is no text.
     for (const [answer, reason] of [
+      [json({ error: 'forbidden' }, 403), 'forbidden'],
+      [json({ error: { code: 500, message: 'internal server error' } }, 500), 'internal server error'],
+      [json({}, 409), 'server said 409'],
       [json({ error: 'This action request has expired.' }, 410), 'already answered'],
       [json({ error: { code: 500 } }, 500), 'server said 500'],
       [json(null, 502), 'server said 502'],
