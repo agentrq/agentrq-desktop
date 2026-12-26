@@ -78,8 +78,13 @@ export async function startBackend({ env = process.env } = {}) {
       AGENTRQ_AUTH_JWT_SECRET: randomBytes(32).toString('hex'),
       AGENTRQ_SQLITE_DSN: join(dir, 'agentrq.db'),
       AGENTRQ_STORAGE_DIR: dir,
-      // A new server needs a key of its own, of 32 characters.
+      // A new server needs a key of its own, of 32 characters. The key's old
+      // name is emptied: the server does not start on two different values.
       AGENTRQ_SECRETS_ENCRYPTION_KEY: randomBytes(16).toString('hex'),
+      AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY: '',
+      // The shell's database, if it names one, is not for a key made up here.
+      AGENTRQ_POSTGRES_ENABLED: 'false',
+      AGENTRQ_SQLITE_ENABLED: 'true',
       AGENTRQ_RATELIMIT_ENABLED: 'false',
       AGENTRQ_BASE_URL: url,
     },
