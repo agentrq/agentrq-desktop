@@ -5,7 +5,8 @@
 /**
  * The scratch backend the verify scripts run against, started the way `qa/`
  * starts it: built from `backend/` (read only), on an empty SQLite database in
- * a temp folder, with root login enabled and a throwaway JWT secret.
+ * a temp folder, with root login enabled and a throwaway JWT secret and
+ * encryption key.
  *
  * `npm run verify` builds the server once and hands it to each script as
  * VERIFY_SERVER_BIN; a script run on its own builds it itself.
@@ -77,6 +78,15 @@ export async function startBackend({ env = process.env } = {}) {
       AGENTRQ_AUTH_JWT_SECRET: randomBytes(32).toString('hex'),
       AGENTRQ_SQLITE_DSN: join(dir, 'agentrq.db'),
       AGENTRQ_STORAGE_DIR: dir,
+      // A new server needs a key of its own, of 32 characters. The key's old
+      // name is emptied: the server does not start on two different values.
+      AGENTRQ_SECRETS_ENCRYPTION_KEY: randomBytes(16).toString('hex'),
+      AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY: '',
+      // The shell's database, if it names one, is not for a key made up here.
+      AGENTRQ_POSTGRES_ENABLED: 'false',
+      AGENTRQ_SQLITE_ENABLED: 'true',
+      // A cluster is refused on SQLite.
+      AGENTRQ_CLUSTER_ENABLED: 'false',
       AGENTRQ_RATELIMIT_ENABLED: 'false',
       AGENTRQ_BASE_URL: url,
     },
