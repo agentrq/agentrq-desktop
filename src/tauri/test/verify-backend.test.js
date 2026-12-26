@@ -35,8 +35,13 @@ describe("the verify scripts' backend", () => {
   })
 
   it("never uses the shell's database", async () => {
-    const env = await serverEnv({ AGENTRQ_POSTGRES_ENABLED: 'true', AGENTRQ_SQLITE_ENABLED: 'false' })
+    const env = await serverEnv({
+      AGENTRQ_POSTGRES_ENABLED: 'true',
+      AGENTRQ_SQLITE_ENABLED: 'false',
+      AGENTRQ_CLUSTER_ENABLED: 'true',
+    })
     expect(env.AGENTRQ_POSTGRES_ENABLED).toBe('false')
     expect(env.AGENTRQ_SQLITE_ENABLED).toBe('true')
+    expect(env.AGENTRQ_CLUSTER_ENABLED).toBe('false')
   })
 })

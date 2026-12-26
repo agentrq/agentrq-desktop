@@ -85,6 +85,8 @@ export async function startBackend({ env = process.env } = {}) {
       // The shell's database, if it names one, is not for a key made up here.
       AGENTRQ_POSTGRES_ENABLED: 'false',
       AGENTRQ_SQLITE_ENABLED: 'true',
+      // A cluster is refused on SQLite.
+      AGENTRQ_CLUSTER_ENABLED: 'false',
       AGENTRQ_RATELIMIT_ENABLED: 'false',
       AGENTRQ_BASE_URL: url,
     },
