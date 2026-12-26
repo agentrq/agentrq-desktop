@@ -14,6 +14,20 @@ import { AUTH_WINDOW_MS, createExtensionHost, createProfileFetch } from '../src/
 import { SEALED_PREFIX } from '../src/ext-host/vault.js'
 import { REDIRECT_URI } from '../../agentrq/desktop/src/main/extensions/supervisor-auth.js'
 
+// What the runtime hands the review, so a test can send a verdict for a request
+// of a shape the pinned agentrq does not make yet.
+const reviewDeps = vi.hoisted(() => ({}))
+vi.mock('../../agentrq/desktop/src/main/extensions/tool-calls.js', async (original) => {
+  const actual = await original()
+  return {
+    ...actual,
+    createToolCallReview: (deps) => {
+      Object.assign(reviewDeps, deps)
+      return actual.createToolCallReview(deps)
+    },
+  }
+})
+
 const EXAMPLES = fileURLToPath(new URL('../../agentrq/examples/extensions/', import.meta.url))
 const SERVER = 'http://server.test'
 
@@ -718,6 +732,53 @@ describe('tool-call review', () => {
     h.notifications.context({ serverUrl: '' })
     await h.call('reviewToolCalls', { event: pending('offline') })
     expect(quiet.warn).toHaveBeenCalledWith('[guardrail] verdict not delivered: Not connected to a server.')
+  })
+
+  it('names the card it answers, and leaves the field out when there is none', async () => {
+    const shell = fakeShell()
+    host(shell)
+    const request = { workspaceId: 'ws1', taskId: 't1', requestId: 'r1' }
+    for (const messageId of ['m2', '', undefined]) {
+      expect(await reviewDeps.sendVerdict({ ...request, messageId }, { behavior: 'deny', by: 'guardrail' })).toEqual({ ok: true })
+    }
+    const answer = { requestId: 'r1', behavior: 'deny', decidedBy: 'guardrail' }
+    expect(shell.fetched.map(({ body }) => JSON.parse(Buffer.from(body, 'base64').toString()))).toEqual([
+      { messageId: 'm2', ...answer },
+      answer,
+      answer,
+    ])
+  })
+
+  it('tells the person what the server said when it refuses a verdict', async () => {
+    let refusal
+    const shell = fakeShell({ routes: { '/api/v1/workspaces/ws1/tasks/t1/permission': () => refusal } })
+    host(shell)
+    const send = () =>
+      reviewDeps.sendVerdict({ workspaceId: 'ws1', taskId: 't1', requestId: 'r1' }, { behavior: 'deny', by: 'guardrail' })
+    const told = () => shell.notes.splice(0).filter((note) => note.method === 'verdictRefused')
+
+    for (const error of ['The agent is not reachable.', { code: 409, message: 'The agent is not reachable.' }]) {
+      refusal = json({ error }, 409)
+      expect(await send()).toEqual({ ok: false, reason: 'The agent is not reachable.' })
+      expect(told()).toEqual([
+        {
+          method: 'verdictRefused',
+          params: { name: 'guardrail', reason: 'The agent is not reachable.', workspaceId: 'ws1', taskId: 't1' },
+        },
+      ])
+    }
+
+    // Somebody answered first: nothing to tell. No text: only the status is known.
+    for (const [answer, reason] of [
+      [json({ error: 'This action request has expired.' }, 410), 'already answered'],
+      [json({ error: { code: 500 } }, 500), 'server said 500'],
+      [json(null, 502), 'server said 502'],
+      [{ ok: true, status: 503, headers: [], body: Buffer.from('<html>').toString('base64') }, 'server said 503'],
+    ]) {
+      refusal = answer
+      expect(await send()).toEqual({ ok: false, reason })
+      expect(told()).toEqual([])
+    }
   })
 
   it('counts a reviewer that throws against its extension', async () => {

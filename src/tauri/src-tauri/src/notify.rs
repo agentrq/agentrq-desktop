@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use agentrq_desktop_core::notifications::{
-    map_event_to_notification, task_id_from_self_action_request, BadgeSink, Clock, MapOptions,
-    Notification, NotificationGate, SelfActionGate, SystemClock, UnreadCounter,
+    map_event_to_notification, refused_verdict, task_id_from_self_action_request, BadgeSink, Clock,
+    MapOptions, Notification, NotificationGate, SelfActionGate, SystemClock, UnreadCounter,
 };
 use serde_json::Value;
 use tauri::plugin::Plugin;
@@ -167,6 +167,17 @@ impl Notifier {
         drop(unread);
         if had > 0 {
             self.desk.set_unread(0, generation);
+        }
+    }
+
+    /// An extension's answer to a permission request was refused: said once
+    /// for a task's burst of them. No unread count, as nothing new was sent.
+    pub fn verdict_refused(&self, refused: &Value) {
+        let muted = lock(&self.muted).workspaces.clone();
+        if let Some(notification) = refused_verdict(refused, &muted) {
+            if lock(&self.shown).allow(&notification.tag) {
+                self.desk.show(&notification);
+            }
         }
     }
 
@@ -447,6 +458,23 @@ pub(crate) mod tests {
         rig.notifier.set_muted(muted(1, &["w1"]));
         rig.notifier.on_event(&reply_event("t1", "agent", "m3"));
         assert!(titles(&rig.desk).is_empty());
+    }
+
+    #[tokio::test]
+    async fn tells_of_a_refused_verdict_once_and_counts_nothing_unread() {
+        let rig = rig().await;
+        let refused = json!({
+            "name": "guardrail", "reason": "Not reachable.", "workspaceId": "w1", "taskId": "t1",
+        });
+        rig.notifier.verdict_refused(&refused);
+        rig.notifier.verdict_refused(&refused);
+        assert_eq!(titles(&rig.desk), ["guardrail's answer was not used"]);
+        assert_eq!(lock(&rig.desk.shown)[0].body, "Not reachable.");
+        assert!(lock(&rig.desk.unread).is_empty());
+        rig.clock.0.store(10_000, Ordering::SeqCst);
+        rig.notifier.set_muted(muted(1, &["w1"]));
+        rig.notifier.verdict_refused(&refused);
+        assert_eq!(titles(&rig.desk).len(), 1);
     }
 
     #[tokio::test]
