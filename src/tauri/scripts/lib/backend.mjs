@@ -14,6 +14,7 @@
  * started yourself, as the Electron scripts do. It is then left alone.
  */
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -24,8 +25,8 @@ const REPO = resolve(import.meta.dirname, '../../../agentrq')
 const SERVER_DIR = join(REPO, 'backend/cmd/server')
 const EXE = process.platform === 'win32' ? 'agentrq-server.exe' : 'agentrq-server'
 
-/** The root login token of a scratch backend. */
-export const ROOT_TOKEN = 'agentrq-verify'
+/** The root login token of a scratch backend: the run's own, as agentrq takes no example value. */
+export const ROOT_TOKEN = randomBytes(24).toString('hex')
 
 /**
  * Build the server into `dir`: `backend/` stays as it was found. Asynchronous,
