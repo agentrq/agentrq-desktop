@@ -74,7 +74,7 @@ export async function startBackend({ env = process.env } = {}) {
       PORT: String(port),
       AGENTRQ_AUTH_ROOT_LOGIN_ENABLED: 'true',
       AGENTRQ_AUTH_ROOT_ACCESS_TOKEN: ROOT_TOKEN,
-      AGENTRQ_AUTH_JWT_SECRET: 'agentrq-verify-jwt-secret',
+      AGENTRQ_AUTH_JWT_SECRET: randomBytes(32).toString('hex'),
       AGENTRQ_SQLITE_DSN: join(dir, 'agentrq.db'),
       AGENTRQ_STORAGE_DIR: dir,
       AGENTRQ_RATELIMIT_ENABLED: 'false',
