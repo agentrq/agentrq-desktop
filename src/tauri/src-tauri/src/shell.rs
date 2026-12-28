@@ -19,6 +19,7 @@ use agentrq_desktop_core::links::{
     classify_link, is_allowed_download, LinkOptions, LinkTarget, PLATFORM,
 };
 use agentrq_desktop_core::notifications::badge_for;
+use agentrq_desktop_core::side_panel::child::is_srcdoc;
 use agentrq_desktop_core::tray::{
     action_for_id, build_tray_menu_template, dispatch, new_task_route, RecentWorkspace,
     RecentWorkspaces, TrayActions,
@@ -271,10 +272,9 @@ pub fn dispatch_navigation<R: Runtime>(app: &AppHandle<R>, url: &Url) -> bool {
         return false;
     }
 
-    // WebKitGTK evaluates on_navigation for all frames including subframes; we allow
-    // safe downloads and app-origin URLs to stay in-webview before handing off-origin
-    // URLs to the system opener.
-    if is_allowed_download(url, &app_origin) {
+    // WebKit checks subframe navigations too. HTML previews put the file in
+    // a sandboxed iframe whose document is exactly about:srcdoc.
+    if is_srcdoc(url.as_str()) || is_allowed_download(url, &app_origin) {
         return true;
     }
 
@@ -795,6 +795,16 @@ mod tests {
                 .build()
                 .unwrap();
         handle_window_event(&other_win.as_ref().window(), &WindowEvent::Focused(true));
+    }
+
+    #[test]
+    fn allows_only_the_exact_html_preview_document_among_about_urls() {
+        let (_app, handle) = test_app();
+        let allows = |url| dispatch_navigation(&handle, &Url::parse(url).unwrap());
+        assert!(allows("about:srcdoc"));
+        assert!(!allows("about:blank"));
+        assert!(!allows("about:srcdoc#other"));
+        assert!(!allows("about:srcdoc?other"));
     }
 
     #[test]

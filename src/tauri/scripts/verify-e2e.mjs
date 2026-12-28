@@ -99,6 +99,32 @@ const apiChecksFor = (rootToken) => `(async () => {
   });
   record('SSE stream connects through proxy', sse.pass, sse.detail);
 
+  // Exercise the bundled HTML attachment frame through WebKit's navigation
+  // policy. Only the inner srcdoc can acknowledge that it actually loaded.
+  const preview = await new Promise((resolve) => {
+    const frame = document.createElement('iframe');
+    frame.sandbox = 'allow-scripts';
+    frame.src = '/drawers/html.html';
+    const timer = setTimeout(() => finish(false), 10000);
+    function finish(pass) {
+      clearTimeout(timer);
+      window.removeEventListener('message', receive);
+      frame.remove();
+      resolve(pass);
+    }
+    function receive(event) {
+      if (event.source === frame.contentWindow && event.data?.type === 'ready') {
+        const html = '<script>top.postMessage("preview-loaded", "*")</script>';
+        event.source.postMessage({ type: 'draw', html }, '*');
+      } else if (event.data === 'preview-loaded' && event.origin === 'null') {
+        finish(true);
+      }
+    }
+    window.addEventListener('message', receive);
+    document.body.appendChild(frame);
+  });
+  record('HTML attachment loads inside its sandbox', preview, preview ? 'loaded' : 'no reply');
+
   record('no update banner before there is an update',
     !document.body.textContent.includes('A new version of AgentRQ is available'),
     'banner absent');
