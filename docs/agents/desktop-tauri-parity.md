@@ -63,6 +63,7 @@ CI's `Verify scripts` job).
 | Profiles: add, rename, switch, remove | `core::profiles`, `src-tauri::profiles`, `src-tauri::commands` | M8 | M8 | M8 |
 | Profile storage kept apart | `src-tauri::profiles` | M8 | M8 | M8 |
 | Account names, duplicate accounts | `core::identity`, `core::profiles` | A (unit) | A (unit) | A (unit) |
+| Sandboxed HTML attachment preview | `src-tauri::shell`, `verify-e2e` | A `verify-e2e` | A (unit) | A (unit) |
 | Attachment cache, forgotten with its task | `core::attachment_store`, `src-tauri::commands` | A (unit) | A (unit) | A (unit) |
 
 ### Notifications, tray and links
