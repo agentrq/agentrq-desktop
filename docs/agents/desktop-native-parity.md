@@ -1,0 +1,84 @@
+# Native desktop reference map
+
+Step 01 of the [Rust desktop plan](https://app.agentrq.com/pano/0oTnYsCmw0I).
+This inventory records the Tauri reference. Native implementation, pixel
+comparison and review remain open for every [checklist entry](https://app.agentrq.com/pano/0oTpIFAwab4).
+
+## Reading the map
+
+| Register | How to use it |
+| --- | --- |
+| [Fixtures](../../src/native/fixtures.tsv) | Find one of 603 permanent IDs. Paths start under `src/`. The part names an embedded element, expression, slot or renderer. Follow the screen IDs back to the same table. V001 means shared shell. Consumers include transitive imports and runtime providers, so a screen is a candidate until observed in that state. |
+| [Routes](../../src/native/routes.tsv) | Follow the parent and each outlet to a screen ID. The 69 paths come from the pinned desktop `app.js`, including shell pages and page modes. The connection view V002 mounts separately from `agentrq/desktop/src/renderer/main.js`. The web admin table is excluded. |
+| [Platform](../../src/native/platform.tsv) | Each line number points into the [Tauri checklist](desktop-tauri-parity.md), including its commands, events and manual instructions. Owners are proposed native responsibilities. Port the named test or manual step. Linux, macOS and Windows start open wherever applicable. The matrix covers all 114 rows, including the contract, three Tauri Node download members and both guest members. |
+| [Linux observations](../../src/native/linux.tsv) | Each sample lists the requested route or action, actual matched records, mounted fixture IDs and counts by role, input type or tag. A mounted component may be hidden. The controls column counts DOM elements with layout rectangles, including containers with roles. |
+
+## States to exercise
+
+Run the [indexers](../../src/native/README.md) for each pin. Join each element
+to its owner and each variant to the same ID. Apply the enclosing conditions
+together. For example, the single-line field in C040 needs the field node and
+excludes multiline. Test each loop with zero, one and many items, including
+reordering and duplicate labels. Check supplied, omitted and fallback slots,
+dynamic component changes, enter and leave interruptions and focus restoration
+after a teleport. Capture hover, keyboard focus, pressed, disabled, selected,
+empty, busy, failed and long content together wherever reachable. Cross these
+with narrow and wide layouts, light and dark, and 100%, 150% and 200% scale
+on each OS. Record why an impossible combination is excluded.
+
+The compiler locates 7,849 desktop elements, including 1,986 inside or on
+loops. The 123 location-specific rows cover 34 dynamic components, 47 slots,
+12 teleports, six transitions, five outlets and 19 HTML sites. The input
+matrix enumerates 796 boolean combinations across 298 Vue sources, including
+the empty assignment for a component without flags. Non-boolean declarations,
+template bindings, user data and provider responses require additional cases.
+
+| Surface | Fixtures and transitions |
+| --- | --- |
+| Entry and identity | V002 blank, unreachable and saved server, V016 login and signup, V015 lock, OS006–007 auth and return. Try signed out, resumed callbacks, expired session, multiple profiles, missing account and missing IDs. |
+| Shell and menus | V001, C031, C087, C134, U001–002, U030–034 and OS001–005. Collapse, switch tabs, drag, update, mute and reopen. Check native focus, tray and keyboard behavior against the platform rows. |
+| Navigation and shortcuts | C097 and C022. Cmd/Ctrl+K finds tasks, N creates, W and M switch workspace and machine, P opens Pano, ? opens help. C/T select chat or trajectory. On lists / searches and C creates. In Projects use C and / for projects or issues, S to work on an issue. Check typing targets, dialogs, arrows, Enter and Escape. Test extension contributions via `useExtensionShortcuts.js`. |
+| Desktop keys | OS002 and `tauri/core/src/menu.rs` cover the global Cmd/Ctrl+Shift+N, Cmd/Ctrl+backslash panel toggle, zoom, full screen, edit, reload and window commands. Repeat with guest focus. JS018–027 cover terminal paste, Escape, interrupt, Tab, reverse Tab, arrows and Return. |
+| Nested chat | RV001–005, C080, V026. Open a task under a list or workspace, a board chat, Pano board or document chat and team chat. Change only the task ID, resize across the split breakpoint, navigate back and forward and check scroll and draft retention. |
+| Dialogs and drawers | C069, DY006, TP006 and SL019 cover the shell. Check div and form, panel and standard, anchored and centered, widths, danger, icon, footer, backdrop, dismissal and focus return. Search fixtures for modal, dialog, popover and menu. C033, C034, C036, OS009 and JS002–008 cover Mermaid, math, HTML, zoom and fallback. JS030 covers extension drawers, including missing providers and failure. |
+| Permissions | C013, C083, C133 and D001 cover approvals, consent and grants. C098, C099, U003–008 and U045–051 cover guest loading, permission request, allow, block, timeout, list, revoke, full view and failure. Repeat with an empty list, saved decisions and a removed site. |
+| Generated content | DY018 dispatches the 20 A2UI types in A014. Check unknown type, model update, repeated children, pending and answered actions, failed validation, pinned and embedded cards. X001–017 cover the extension tree, including nested groups, tone, link refusal, changing options and preserved drafts. |
+| Settings | V005 account tabs include general, notifications, presets, connections, profile and danger. V034 workspace tabs include general, automations, notifications, memories, presets, skills, git, Slack, input, storage, danger and contributed tabs. Test initial query, invalid query, explicit tab selection, fork restrictions and dirty navigation. |
+| Server flags | Test all seven bundled add-ons in combination. Projects routes also need Teams. V019 replaces gated screens when off. Public invitations still load and can report refusal. DY019 maps organization and billing, DY030 maps sharing and webhooks. Exercise member, owner and read-only variants. Authz and Limits contribute no desktop route. DY021 and DY023 have no bundled provider here. |
+
+## Linux evidence and remaining work
+
+The reference used desktop `25089db` as inherited by `0291c64`, core
+`8b60e90b` and Pro `82606113`. The debug Tauri shell ran with bundled
+assets on Linux arm64 under Xvfb and WebKitGTK, with isolated SQLite data.
+The 208 samples in task `0oTsMa6j211` comprise two connection states, 89
+requests each against core and the Pro QA server, and 28 additional actions.
+Pro enabled Teams, Projects and Webhooks. The QA server used the pinned
+Playwright setup and its test-only license. No production account was used.
+
+After a fixture settles, import `observe` from `src/native/observe.mjs` and run
+`await session.evaluate('(' + observe.toString() + ')()')` with the
+[driver](../../src/tauri/scripts/lib/webdriver.mjs). Use scratch profiles only.
+Resolve Vue names using the source basename. Inspect the parent chain for
+minified names. In this build `J` under ProjectMark was I013 and TeamBar was
+I014. Exclude Vue router and transition wrappers from the component count.
+
+The scan requested each path in table order with a sample workspace, task and
+team, active filter and placeholder IDs elsewhere. It then tried 20 settings
+queries. Redirects, empty and error states count only as observed outcomes.
+In particular, a query change alone left the workspace General tab mounted.
+Clicking Sharing and Webhooks mounted TM012 and WH006. The two generated cards
+used the pinned `qa/tests/a2ui-inputs.spec.js` choice and form fixtures.
+
+**164 of 298 Vue owners were seen mounted.** The other 134, additional
+combinations for mounted owners, enabled Stripe and organization flows,
+extension contributions, OS-native surfaces and visual, accessibility
+and interaction evidence are still open. No screen is approved by this scan.
+
+## Upstream watch
+
+The same route comparison passed on main `a9cd568` (v0.38.1, core `9a6fe04`,
+Pro `3fa53f2`). Before adopting that pin add a MarkdownFile fixture under
+C015 for busy, loaded, missing and failed Markdown attachments. Revisit C015,
+C065, C145–147, V005, B002, B004, WH002 and the affected styles, asset links
+and renderer branches. Keep these changes out of the v0.38.0 baseline.
