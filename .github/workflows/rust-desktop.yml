@@ -1,0 +1,29 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+name: Native desktop reference
+
+on:
+  push:
+    branches: [rust-desktop]
+  pull_request:
+    branches: [rust-desktop]
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - run: cargo test --locked --manifest-path src/native/Cargo.toml
+      - run: npm ci
+        working-directory: src/agentrq/frontend
+      - run: node --test src/native/template-index.test.mjs
