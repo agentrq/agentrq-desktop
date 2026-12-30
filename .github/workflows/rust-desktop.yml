@@ -23,7 +23,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '26'
-      - run: cargo test --locked --manifest-path src/native/Cargo.toml
       - run: npm ci
         working-directory: src/agentrq/frontend
-      - run: node --test src/native/template-index.test.mjs
+      # Run before the pin assertion so the diff names the new routes.
+      - run: src/agentrq/frontend/node_modules/.bin/vitest run --config src/native/routes.config.mjs
+      - run: node --test src/native/*.test.mjs
+      - run: cargo test --locked --manifest-path src/native/Cargo.toml
