@@ -31,8 +31,47 @@ fn rect(b: Bounds<Pixels>) -> state::Rect {
         height: f32::from(b.size.height) as f64,
     }
 }
+// Read the previous installation only until this app saves its own bounds.
+// The normal display clamp below also handles monitors removed since upgrade.
+fn initial_state(root: &Path, installed: Option<&Path>) -> WindowState {
+    if !cfg!(feature = "preview")
+        && !root.join(state::WINDOW_STATE_FILENAME).exists()
+        && let Some(dir) = installed
+    {
+        return store(dir).load();
+    }
+    store(root).load()
+}
+
+#[test]
+fn existing_bounds_take_precedence_over_import() {
+    let old = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let default = initial_state(root.path(), None);
+    let previous = WindowState {
+        x: Some(100.0),
+        y: Some(80.0),
+        maximized: true,
+        ..default
+    };
+    store(old.path()).save(&previous).unwrap();
+    let read = || initial_state(root.path(), Some(old.path()));
+    assert_eq!(
+        read(),
+        if cfg!(feature = "preview") {
+            default
+        } else {
+            previous
+        }
+    );
+    store(root.path()).save(&default).unwrap();
+    assert_eq!(read(), default);
+    assert_eq!(store(old.path()).load(), previous);
+}
+
 pub fn restore(root: &Path, cx: &App) -> WindowBounds {
-    let s = store(root).load();
+    let installed = super::installed_profiles();
+    let s = initial_state(root, installed.as_deref().and_then(Path::parent));
     let displays = cx
         .displays()
         .iter()

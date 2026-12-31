@@ -7,6 +7,8 @@ mod instance;
 #[cfg(target_os = "macos")]
 mod macos;
 mod menus;
+mod panic_log;
+pub use panic_log::install as install_panic_log;
 mod tray;
 pub mod updates;
 mod window;

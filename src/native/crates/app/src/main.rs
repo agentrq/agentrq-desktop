@@ -64,6 +64,7 @@ fn main() -> std::io::Result<()> {
         return ui::headless::save(&mut cx, window.into(), &file);
     }
     let root = system::directory()?;
+    system::install_panic_log(root.join("logs"));
     let (events, inbox) = system::channel();
     if !system::primary(&root, link.as_deref(), events.clone())? {
         return Ok(());
