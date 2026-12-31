@@ -51,34 +51,54 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         return col().child(o.link("Registration not found · Hooks", "/events/hooks", cx));
     }
     let on = reg["enabled"] == true;
+    let module = list(&o.data["hooks"])
+        .iter()
+        .find(|h| h["id"] == reg["hookId"]);
+    let mut subtitle = s(&reg["hookName"]).to_owned();
+    if let Some(h) = module {
+        subtitle.push_str(&format!(
+            " {} · {}",
+            s(&h["version"]),
+            if h["builtIn"] == true {
+                "built-in"
+            } else {
+                "yours"
+            }
+        ));
+    }
+    subtitle.push_str(&format!(" · id {}", o.id));
+    if reg["hookAvailable"] == false {
+        subtitle.push_str(" · its hook is gone or turned off")
+    }
+    let p = o.p;
+    let heading = col()
+        .flex_1()
+        .child(o.breadcrumb(cx))
+        .child(
+            line()
+                .child(hooks::tile(
+                    module.unwrap_or(&Value::Null),
+                    s(&reg["hookName"]),
+                    false,
+                    p,
+                ))
+                .child(
+                    text(name(&reg), if o.narrow { 18. } else { 24. }, 30., p.button)
+                        .font_weight(FontWeight::BLACK)
+                        .truncate(),
+                ),
+        )
+        .child(text(subtitle, 12., 16., p.quiet).mt(px(2.)).truncate());
     let mut page = col()
         .flex_none()
-        .gap(px(16.))
+        .gap(px(24.))
         .child(
-            wrap()
+            line()
+                .items_start()
+                .child(heading)
+                .when(!o.narrow, |d| d.child(o.tabs(&["Configure", "Runs"], cx)))
                 .child(
-                    col().flex_1().child(o.breadcrumb(cx)).child(
-                        o.title(
-                            name(&reg),
-                            format!(
-                                "{} · id {}{}",
-                                s(&reg["hookName"]),
-                                o.id,
-                                if reg["hookAvailable"] == false {
-                                    " · its hook is gone or turned off"
-                                } else {
-                                    ""
-                                }
-                            ),
-                        )
-                        .flex_none(),
-                    ),
-                )
-                .child(o.action(
-                    "toggle",
-                    if on { "Receiving" } else { "Off" },
-                    cx,
-                    move |o, cx| {
+                    o.action("toggle", "", cx, move |o, cx| {
                         save!(
                             o,
                             cx,
@@ -91,14 +111,35 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             ),
                             move |o, _, _| o.data["registration"]["enabled"] = json!(!on)
                         )
-                    },
-                ))
-                .child(o.action("edit", "Edit", cx, |o, _| {
-                    o.open("Edit", o.data["registration"].clone())
-                }))
+                    })
+                    .aria_label(if on { "Turn off" } else { "Turn on" })
+                    .when(!o.narrow, |d| {
+                        d.child(
+                            text(if on { "Receiving" } else { "Off" }, 11., 16., p.quiet)
+                                .font_weight(FontWeight::BOLD),
+                        )
+                    })
+                    .child(
+                        line()
+                            .w(px(44.))
+                            .h(px(24.))
+                            .px(px(4.))
+                            .rounded_full()
+                            .bg(rgb(if on { p.ink } else { p.rail }))
+                            .when(on, |d| d.justify_end())
+                            .child(div().size(px(16.)).rounded_full().bg(rgb(p.stage))),
+                    ),
+                )
+                .child(
+                    o.action("edit", "", cx, |o, _| {
+                        o.open("Edit", o.data["registration"].clone())
+                    })
+                    .aria_label("Edit registration")
+                    .child(icon(PENCIL, 16., p.muted)),
+                )
                 .child(o.delete(&reg, cx)),
         )
-        .child(o.tabs(&["Configure", "Runs"], cx));
+        .when(o.narrow, |d| d.child(o.tabs(&["Configure", "Runs"], cx)));
     match o.panel.as_str() {
         "Edit" => return page.child(o.registration(true, cx)),
         "Delete" => {
@@ -220,7 +261,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     };
     page = page.child(
         o.card()
-            .child("URL")
+            .child(ui::rows::tracked(
+                "PAYLOAD URL",
+                11.,
+                1.1,
+                p.quiet,
+                FontWeight::BOLD,
+            ))
             .child(
                 wrap()
                     .child(
@@ -233,7 +280,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             .py(px(8.))
                             .child(url.to_owned()),
                     )
-                    .child(o.copy("copy", url.into(), cx))
+                    .child(
+                        o.copy("copy", url.into(), cx)
+                            .h(px(38.))
+                            .px(px(16.))
+                            .bg(rgb(p.ink))
+                            .text_color(rgb(p.stage)),
+                    )
                     .child(o.action("rotate", "Rotate token", cx, |o, _| {
                         o.open("Rotate", Value::Null)
                     })),
@@ -242,7 +295,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 d.child(o.note("Save this URL now. The token is shown only once."))
             }),
     );
-    let mut routes = o.card().child("Routes");
+    let mut routes = o.card().child(ui::rows::tracked(
+        "ROUTES",
+        11.,
+        1.1,
+        p.quiet,
+        FontWeight::BOLD,
+    ));
     if let Some(map) = reg["routes"].as_object() {
         for (event, target) in map {
             let label = list(&o.data["events"])

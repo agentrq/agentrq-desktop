@@ -4,6 +4,46 @@
 
 //! V012 · Registrations and account-owned hook modules.
 use super::*;
+fn svg_bytes(uri: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let encoded = uri.strip_prefix("data:image/svg+xml;base64,")?;
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()
+}
+pub(super) fn tile(hook: &Value, label: &str, small: bool, p: Palette) -> Div {
+    let size = if small { 16. } else { 32. };
+    let tile = line()
+        .size(px(size))
+        .flex_none()
+        .justify_center()
+        .rounded(px(size / 4.))
+        .border_1()
+        .border_color(rgb(p.line))
+        .overflow_hidden();
+    if let Some(bytes) = svg_bytes(s(&hook["icon"])) {
+        tile.bg(rgb(0xffffff)).child(
+            svg()
+                .data(&bytes)
+                .size(px(if small { 12. } else { 18. }))
+                .text_color(rgb(0x27272a)),
+        )
+    } else {
+        tile.bg(rgb(p.hover)).child(
+            text(
+                label
+                    .chars()
+                    .take(if small { 1 } else { 2 })
+                    .collect::<String>()
+                    .to_uppercase(),
+                if small { 8. } else { 10. },
+                14.,
+                p.quiet,
+            )
+            .font_weight(FontWeight::BLACK),
+        )
+    }
+}
 pub(super) fn demo(_: &str) -> Value {
     json!({"allowUserHooks":true,"hooks":[{"id":"h0","name":"Alerts","builtIn":true,"events":[{"name":"alert","description":"An observation is ready"}],"inputs":[{"name":"secret","label":"Signing secret","secret":true,"required":true}]}],"registrations":[{"id":"r0","name":"Night watch","hookId":"h0","hookName":"Alerts","enabled":true,"routes":{"alert":"e0"},"secretsSet":["secret"],"url":"https://example.org/hooks/night","lastDelivery":{"status":"published"}}]})
 }
@@ -124,9 +164,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         for v in group {
             let last = &v["lastDelivery"];
+            let hook = list(&data["hooks"])
+                .iter()
+                .find(|h| h["id"] == v["hookId"])
+                .unwrap_or(&Value::Null);
             rows = rows.child(
                 o.entry(format!("/events/hooks/{}", id(v)), cx)
-                    .child(ui::rows::avatar(s(&v["hookName"]), p, 20., None))
+                    .child(tile(hook, s(&v["hookName"]), true, p))
                     .child(
                         grow()
                             .truncate()
@@ -242,6 +286,15 @@ pub(super) fn compress(mut source: impl std::io::Read) -> std::io::Result<Vec<u8
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn manifest_icons() {
+        assert_eq!(
+            super::svg_bytes("data:image/svg+xml;base64,PHN2Zy8+").unwrap(),
+            b"<svg/>"
+        );
+        assert!(super::svg_bytes("data:image/svg+xml;base64,?").is_none());
+        assert!(super::svg_bytes("https://example.org").is_none());
+    }
     #[test]
     fn compressed_hook() {
         use std::io::Read;

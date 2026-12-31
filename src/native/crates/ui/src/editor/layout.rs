@@ -42,17 +42,20 @@ pub(super) fn rows(
     text: &str,
     width: Pixels,
     mode: super::Mode,
+    code_face: Option<&'static str>,
     color: u32,
     w: &Window,
     cx: &App,
 ) -> Vec<Row> {
     let multiline = mode != super::Mode::Field;
-    let size = px(if mode == super::Mode::Composer {
+    let size = px(if code_face.is_some() {
+        12.
+    } else if mode == super::Mode::Composer {
         13.
     } else {
         14.
     });
-    let mut font = font("Inter");
+    let mut font = font(code_face.unwrap_or("Inter"));
     if mode == super::Mode::Composer {
         font.weight = FontWeight::MEDIUM
     }

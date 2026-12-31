@@ -226,11 +226,12 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             top = top.child(
                 grow().child(
                     text(label, 9., 14., if dark { 0xc4b4ff } else { 0x7008e7 })
+                        .whitespace_nowrap()
                         .px(px(6.))
                         .py(px(1.))
                         .rounded(px(4.))
                         .bg(rgb(if dark { 0x30165e } else { 0xede9fe }))
-                        .w(px(if index == 0 { 80. } else { 45. }))
+                        .w(px(if index == 0 { 82. } else { 46. }))
                         .font_weight(FontWeight::BLACK),
                 ),
             );
@@ -379,15 +380,15 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
             Ops::reload,
         ));
     };
-    let field = o.field("workflow-text", "Workflow text", &initial, 16, cx);
-    let mut panel = o.card().child(field);
+    let field = o.field("workflow-text", "Workflow text", &initial, 18, cx);
+    let mut panel = col().gap(px(12.));
     if o.panel == "Conflict" {
         panel=panel.child("This workflow changed while you were editing. Review the saved text before replacing it.").child(o.note(s(&o.item["text"]).to_owned())).child(wrap()
  .child(o.action("saved","Use saved",cx,|o,_|{o.data["text"]=o.item["text"].clone();o.data["version"]=o.item["version"].clone();o.close()}))
  .child(o.action("mine","Keep mine",cx,|o,_|{o.data["version"]=o.item["version"].clone();o.data["text"]=o.item["text"].clone();o.panel.clear()})));
     }
     panel.child(
-        wrap()
+        wrap().child(grow().child(o.note("Two spaces per level. Every item is - agent:name or - event:name, alternating: an event is consumed by agents, and each agent may emit one event.")))
             .justify_end()
             .child(o.action("discard", "Discard", cx, |o, cx| {
                 o.close();
@@ -451,7 +452,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                     },
                 )
             })),
-    )
+    ).child(field)
 }
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let w = o.data["workflow"].clone();

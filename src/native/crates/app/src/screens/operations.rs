@@ -346,6 +346,16 @@ impl Ops {
             return;
         };
         self.busy = true;
+        // A successful mutation closes the form. Do not let a keystroke
+        // after submission become an unsaved edit in the closing editor.
+        if !self.panel.is_empty() || self.key == "V010" {
+            for field in self.fields.values() {
+                field.update(cx, |e, cx| {
+                    e.disabled = true;
+                    cx.notify()
+                })
+            }
+        }
         let task = cx.background_executor().spawn(async move {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -356,6 +366,14 @@ impl Ops {
             let result = task.await;
             let _ = weak.update(cx, |o, cx| {
                 o.busy = false;
+                for field in o.fields.values() {
+                    if field.read(cx).disabled {
+                        field.update(cx, |e, cx| {
+                            e.disabled = false;
+                            cx.notify()
+                        })
+                    }
+                }
                 match result {
                     Ok(data) => done(o, data, cx),
                     Err(client::api::Error::Network(_) | client::api::Error::Timeout) => {
@@ -502,7 +520,13 @@ impl Ops {
         let weak = cx.weak_entity();
         let key = key.into();
         let mut palette = self.p;
-        if key.starts_with("primary-") {
+        if key.starts_with("primary-")
+            || (self.key == "V011" && key == "copy")
+            || (self.key == "V017"
+                && (self.tab == key
+                    || (self.tab.is_empty() && key == "Sessions")
+                    || key.starts_with("term-")))
+        {
             palette.hover = if palette.stage == ui::theme::DARK.stage {
                 0xe4e4e7
             } else {
@@ -568,6 +592,9 @@ impl Ops {
                         self.p,
                         cx,
                     );
+                    if key == "workflow-text" {
+                        e.code_face = Some(FIXED_FACE)
+                    }
                     e.set_value(initial, cx);
                     e
                 });
@@ -646,19 +673,23 @@ impl Ops {
                     .child(
                         self.link("", path.to_owned(), cx)
                             .aria_label(root.to_owned())
-                            .child(ui::rows::letterspaced(root, -size * 0.025))
+                            .child(ui::rows::letterspaced(root, -size * 0.05))
                             .font_weight(FontWeight::BLACK)
                             .px_0()
                             .h(px(h))
                             .opacity(0.5),
                     )
-                    .child(text("/", size, h, self.p.rail))
+                    .child(text("/", size, h, self.p.rail).font_weight(FontWeight::MEDIUM))
                     .child(
                         grow()
                             .font_family(FIXED_FACE)
                             .font_weight(FontWeight::BLACK)
                             .truncate()
-                            .child(ui::rows::letterspaced(&title, -size * 0.025)),
+                            .child(
+                                ui::rows::letterspaced(&title, -size * 0.045)
+                                    .relative()
+                                    .top(px(2.)),
+                            ),
                     ),
             )
             .when(!description.is_empty(), |d| {

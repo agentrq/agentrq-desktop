@@ -133,6 +133,7 @@ impl Ops {
             .card()
             .p(px(if self.narrow { 16. } else { 24. }))
             .gap(px(24.))
+            .bg(rgb(self.p.stage))
             .shadow_sm()
             .child(
                 col()
@@ -154,16 +155,35 @@ impl Ops {
                 .child(self.link("Back to Hooks", "/events/hooks", cx));
         }
         if !editing {
-            let mut picker = wrap().child("Hook");
+            let mut picker = col()
+                .gap(px(8.))
+                .child(text("Hook *", 12., 16., self.p.ink).font_weight(FontWeight::BOLD));
             for h in hooks {
                 let k = id(h);
                 let selected = self.item["hookId"] == k;
                 picker = picker.child(
-                    self.action(format!("hook-{k}"), name(h), cx, move |o, _| {
+                    self.action(format!("hook-{k}"), "", cx, move |o, _| {
+                        if selected {
+                            return;
+                        }
+                        o.picker.clear();
                         o.fields.retain(|k, _| k == "name");
                         o.secrets.clear();
                         o.item = json!({"hookId":k});
                     })
+                    .aria_label(name(h))
+                    .justify_start()
+                    .h(px(64.))
+                    .border_1()
+                    .border_color(rgb(if selected { self.p.ink } else { self.p.line }))
+                    .rounded(px(8.))
+                    .child(hooks::tile(h, s(&h["name"]), false, self.p))
+                    .child(
+                        col()
+                            .flex_1()
+                            .child(text(name(h), 13., 18., self.p.ink).truncate())
+                            .child(self.note(s(&h["description"]).to_owned()).truncate()),
+                    )
                     .when(selected, |d| d.bg(rgb(self.p.hover))),
                 )
             }
@@ -327,9 +347,12 @@ impl Ops {
             )
     }
     pub(super) fn copy(&self, key: &str, value: String, cx: &Cx) -> Row {
-        self.action(key, "Copy", cx, move |_, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(value.clone()))
-        })
+        self.action(
+            key,
+            if key == "copy" { "COPY URL" } else { "Copy" },
+            cx,
+            move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(value.clone())),
+        )
     }
 }
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {

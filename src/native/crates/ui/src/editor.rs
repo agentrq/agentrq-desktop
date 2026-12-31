@@ -41,6 +41,8 @@ pub struct Editor {
     pub attachments: Vec<String>,
     /// Include the leading slash or at sign in each candidate.
     pub candidates: Vec<String>,
+    /// Optional fixed-width face for source text.
+    pub code_face: Option<&'static str>,
     pub disabled: bool,
     /// A staged handoff may be submitted without a message.
     pub allow_empty: bool,
@@ -67,6 +69,7 @@ impl Editor {
             palette: p,
             attachments: vec![],
             candidates: vec![],
+            code_face: None,
             disabled: false,
             allow_empty: false,
             buffer: Buffer::default(),
@@ -150,7 +153,9 @@ impl Editor {
             .saturating_sub(1)
     }
     fn line_height(&self) -> f32 {
-        if matches!(self.mode, Mode::TextArea(_)) {
+        if self.code_face.is_some() {
+            19.5
+        } else if matches!(self.mode, Mode::TextArea(_)) {
             22.75
         } else {
             LINE
@@ -472,7 +477,15 @@ impl Render for Editor {
         let multi = self.mode != Mode::Field;
         let focus = self.handle.is_focused(w);
         let width = self.bounds.size.width.max(px(1.));
-        self.rows = rows(self.value(), width, self.mode, p.button, w, cx);
+        self.rows = rows(
+            self.value(),
+            width,
+            self.mode,
+            self.code_face,
+            p.button,
+            w,
+            cx,
+        );
         let line_height = self.line_height();
         let total = px(line_height * self.rows.len() as f32);
         let height = if let Mode::TextArea(lines) = self.mode {
@@ -747,6 +760,22 @@ fn input_connection(cx: &mut TestAppContext) {
             assert_eq!(b.top(), v.bounds.top() + px(LINE));
             assert_eq!(v.character_index_for_point(b.origin, w, cx), Some(6));
             v.mode = Mode::TextArea(8);
+            v.code_face = Some("monospace");
+            assert_eq!(v.line_height(), 19.5);
+            assert_eq!(
+                rows(
+                    "ab\ncd",
+                    px(240.),
+                    v.mode,
+                    v.code_face,
+                    v.palette.button,
+                    w,
+                    cx
+                )
+                .len(),
+                2
+            );
+            v.code_face = None;
             v.set_value("a\r\nb", cx);
             assert_eq!(v.value(), "a\nb");
             v.mode = Mode::Field;
