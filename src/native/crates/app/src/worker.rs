@@ -64,6 +64,15 @@ pub fn start(notifications: Option<system::Events>) -> (Sender<Command>, Receive
     std::thread::spawn(move || {
         let run = || -> Result<()> {
             let root = system::directory()?;
+            // Never let an unreadable older install prevent a fresh sign-in.
+            if let Some(source) = system::installed_profiles()
+                && source.is_file()
+                && client::local::import_profiles(&root, &source).is_err()
+            {
+                let _ = out.send_blocking(Update::Notice(
+                    "Could not copy existing profiles. Sign in to continue.".into(),
+                ));
+            }
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;

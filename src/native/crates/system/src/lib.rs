@@ -64,6 +64,27 @@ pub fn directory() -> std::io::Result<PathBuf> {
         .map(|dir| dir.join("agentrq-native"))
         .ok_or_else(|| std::io::Error::other("no local data directory"))
 }
+/// Tauri's app_data_dir uses roaming data on Windows. Keep it read-only.
+pub fn installed_profiles() -> Option<PathBuf> {
+    let id = "com.agentrq.desktop.tauri";
+    dirs::data_dir().map(|dir| {
+        dir.join(id)
+            .join(agentrq_desktop_core::server_config::CONFIG_FILENAME)
+    })
+}
+
+#[test]
+fn installed_profile_location_matches_bundle() {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tauri/src-tauri/tauri.conf.json")).unwrap();
+    let file = installed_profiles().unwrap();
+    assert_eq!(file.file_name().unwrap(), "agentrq-desktop.json");
+    assert_eq!(
+        file.parent().unwrap().file_name().unwrap(),
+        config["identifier"].as_str().unwrap()
+    );
+}
+
 pub fn route(url: &str) -> Option<String> {
     deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME)
         .or_else(|| deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME_TAURI))
