@@ -98,7 +98,7 @@ pub fn renderer(id: &str) -> Outlet {
         "AV013" => return Outlet::Account(team_new::render),
         "AV014" => team_pano_doc::render,
         "AV015" => team_pano::render,
-        "AV016" => team_settings::render,
+        "AV016" => return Outlet::Account(team_settings::render),
         "AV017" => team_workspace_settings::render,
         "V002" => connection::render,
         "V005" => account_settings::render,

@@ -596,3 +596,30 @@ impl Page {
             .child(self.card().flex_1().min_w_0().min_h(px(500.)).child(body))
     }
 }
+
+impl Page {
+    pub fn required(&mut self, key: &str, cx: &Context<Self>) -> Option<String> {
+        let v = self.value(key, cx);
+        if v.is_empty() {
+            self.error = format!("Enter {key}.");
+            None
+        } else {
+            Some(v)
+        }
+    }
+    pub fn confirm(
+        &self,
+        label: &str,
+        id: &str,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Div {
+        if self.mode == id {
+            row()
+                .child(self.choose("Cancel", "", cx))
+                .child(self.button(&format!("Confirm {label}"), cx, move |p, _, cx| act(p, cx)))
+        } else {
+            self.choose(label, id, cx)
+        }
+    }
+}
