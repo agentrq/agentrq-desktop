@@ -154,4 +154,7 @@ The [Step 06 gallery](../../src/native/gallery/README.md#shared-controls)
 separates the pinned controls from upstream sidebar and menu additions.
 Check the per-track interaction report for keyboard overlap at each blocker
 count. Preserve the older wait-menu result when comparing desktop builds.
+For C054 compare selected and disabled tools alongside the open menu.
+For C116 check the bottom edge after five rows, then remove a blocker and
+use Up to reach the last result above the simulated keyboard.
 Leave checklist rows open until visual and interaction review is complete.
