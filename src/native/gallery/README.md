@@ -112,3 +112,50 @@ the GPUI 0.3 platform headless factory returns no Windows renderer.
 Windows initializes DirectWrite for text. macOS uses Metal with font-kit
 and Linux uses WGPU. Check actual Windows presentation
 separately. No installer or updater changes are involved.
+
+## Foundation sheet v1
+
+[Step 05](https://app.agentrq.com/task/0oTsNzLp8gR) compares isolated
+specimens before they enter controls. The rows below are visual probes.
+The GPUI sheet does not open a menu, export data or navigate. The Vue
+reference uses ExportData, MarkdownBody and, where available, SidebarTaskRow
+with a local link adapter and the menu slot from SidebarWorkspaces.
+
+| Track | Core / Pro | Available evidence |
+| --- | --- | --- |
+| Rust desktop gitlinks at 119b7bd | 8b60e90 / 8260611 | Swatches, type, ForkIcon and chat soft breaks. Both paragraphs use the only available break mode. |
+| Desktop main a9cd568 | 9a6fe04 / 3fa53f2 | Also F030 and F031 via ExportData, C065 file mode collapses single newlines. |
+| Upstream preview | a446749 / 7ffbad7 | Also F032, C154 and C158. Pro TeamSidebar consumes the core rows. This mount tests core geometry only. Pro main itself points at core 015c1b3. |
+
+Run from the repository root with the gallery prerequisites, full Git
+history for all three repositories, and a fresh directory. The second
+argument to prepare-theme is the parent of the two source repositories.
+Git archive reads the exact revisions without checking them out.
+
+```sh
+out=$(mktemp -d)
+node src/native/gallery/prepare-theme.mjs "$out" src
+for track in pins desktop preview; do
+  (cd "$out/$track/src/agentrq/frontend" && npm ci && npx vite build --config vite.capture.mjs)
+done
+(cd "$out" && npm install --no-save playwright@1.66.1 && npx playwright install webkit)
+modules="$out/pins/src/agentrq/frontend/node_modules"
+python src/native/gallery/fonts.py "$modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2" "$out/faces" "$modules/@fontsource/jetbrains-mono/files"
+node src/native/gallery/run-theme.mjs "$out" src/native/gallery/target/debug/agentrq-gallery
+```
+
+Windows uses Chromium and the .exe suffix. Include both `[gallery]` and
+`[theme]` in the rust-desktop merge subject to collect the three CI artifacts.
+Each report in `theme-evidence` identifies the sources, engine, device
+scale, state, sample time, hashes and exact pixel differences. The matching
+JSON records computed styles, rectangles, line fragments and baseline
+probes. Inspect the PNGs at device resolution. No threshold grants parity.
+
+The comparison covers 320 and 800 CSS pixels at 1×, 1.5× and 2× in both
+themes. Extra 1× probes bracket the 640 and 768 breakpoints. Touch
+emulates a coarse pointer. Focus follows a keyboard event and explicit
+focus. Hover the menu and link separately. Measure spin and pulse at
+250 ms with and without reduced motion. The latter disables only spin.
+The Linux outline sample is WebKitGTK-specific. Fallback fonts and system
+outlines require inspection on each OS. These frames do not prove keyboard
+traversal, continuous animation, physical touch or assistive technology.
