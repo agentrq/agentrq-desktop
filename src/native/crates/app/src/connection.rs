@@ -24,7 +24,7 @@ pub(super) struct Connection {
     pub team_id: String,
 }
 impl Desktop {
-    pub(super) fn dispatch(&self, cmd: Command) {
+    pub(crate) fn dispatch(&self, cmd: Command) {
         if let Some(tx) = &self.connection.tx {
             let _ = tx.try_send(cmd);
         }

@@ -71,6 +71,7 @@ pub struct Desktop {
     work: work::Pages,
     profile: String,
     pending_file: Option<guest::Attachment>,
+    panel_url: Option<String>,
     request: u64,
     guest: Option<Entity<guest::Panel>>,
 }
@@ -183,6 +184,7 @@ impl Desktop {
             panel: false,
             guest: None,
             pending_file: None,
+            panel_url: None,
             request: 0,
             preview: None,
             connection: Default::default(),
@@ -552,7 +554,18 @@ impl Desktop {
     }
 }
 impl Desktop {
+    pub(crate) fn open_account_page(&mut self, url: String, cx: &mut Context<Self>) {
+        self.close_guest(cx);
+        self.panel_url = Some(url);
+        self.panel = true;
+        cx.notify();
+    }
+    pub(crate) fn reload_account(&self) {
+        self.dispatch(Command::Activate(self.profile.clone()));
+    }
+
     pub(crate) fn close_guest(&mut self, cx: &mut Context<Self>) {
+        self.panel_url = None;
         self.request += 1;
         self.pending_file = None;
         self.connection.login = None;
@@ -582,7 +595,7 @@ impl Desktop {
                 .pending_file
                 .take()
                 .map(guest::Guest::Attachment)
-                .unwrap_or_else(|| guest::Guest::SidePanel(String::new()));
+                .unwrap_or_else(|| guest::Guest::SidePanel(self.panel_url.take().unwrap_or_default()));
             let panel =
                 cx.new(|cx| guest::Panel::new(destination, root, profile, self.dark, w, cx));
             cx.subscribe(&panel, |this, source, _: &guest::Closed, cx| {
