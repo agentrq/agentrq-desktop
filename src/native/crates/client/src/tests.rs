@@ -133,6 +133,19 @@ async fn pinned_server() {
             .iter()
             .any(|w| w.id.as_ref() == Some(&id))
     );
+    let live = crate::live::Live::start(api.clone()).unwrap();
+    let mut frames = live.subscribe();
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let frame = frames.recv().await.unwrap();
+            assert!(frame.errors.is_empty(), "{:?}", frame.errors);
+            if frame.state.workspaces.contains_key(&id) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
     let task=serde_json::from_value(json!({"task":{"title":"trial","body":"scratch","createdBy":"human","assignee":"agent","status":"notstarted"}})).unwrap();
     let task_id = post_workspaces_id_tasks(&id, &task)
         .send(&api)
@@ -146,6 +159,18 @@ async fn pinned_server() {
         .send(&api)
         .await
         .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let frame = frames.recv().await.unwrap();
+            assert!(frame.errors.is_empty(), "{:?}", frame.errors);
+            if frame.state.tasks.contains_key(&task_id) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    drop(live);
     post_auth_refresh().send(&api).await.unwrap();
     delete_workspaces_id(&id).send(&api).await.unwrap();
     post_auth_logout().send(&api).await.unwrap();

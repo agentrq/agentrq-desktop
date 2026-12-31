@@ -1,0 +1,542 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Background stream and immutable, structurally shared snapshots.
+//! Keep one Live per signed-in account. Subscribe once per screen, call
+//! open_task for detail and mark_read when the corresponding thread is seen.
+//! The worker never calls a view, even when reconnecting or decoding history.
+use crate::{
+    api::{Api, Error, Result},
+    routes::{self, Message, Task, ToolCall, Workspace},
+    sse,
+};
+use imbl::{HashMap, HashSet, OrdMap};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    sync::mpsc,
+    time::{sleep, timeout},
+};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Event {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub payload: Value,
+    #[serde(rename = "teamId")]
+    pub team: Option<String>,
+    pub sequence: Option<u64>,
+}
+#[derive(Clone, Default)]
+pub struct Thread {
+    /// Scalars only. Relations live in separate indexes, so updating one tool
+    /// call never copies the message history.
+    pub task: Task,
+    pub messages: HashMap<String, Arc<Message>>,
+    pub calls: HashMap<String, Arc<ToolCall>>,
+    /// Chronological indexes by (createdAt, id).
+    pub message_order: OrdMap<(String, String), ()>,
+    pub call_order: OrdMap<(String, String), ()>,
+    pub unread: usize,
+    pub queued: usize,
+    given: HashSet<String>,
+}
+impl Thread {
+    fn message(&mut self, mut m: Message, notify: bool) {
+        let Some(id) = m.id.clone() else { return };
+        if self.given.contains(&id) {
+            m.waits_for_agent = Some(false);
+            m.not_delivered = Some(false);
+        }
+        if let Some(old) = self.messages.get(&id) {
+            self.queued -= usize::from(old.waits_for_agent == Some(true));
+            m.agent = m.agent.or_else(|| old.agent.clone());
+            m.agent_model = m.agent_model.or_else(|| old.agent_model.clone());
+            m.agent_effort = m.agent_effort.or_else(|| old.agent_effort.clone());
+            self.message_order
+                .remove(&(old.created_at.clone().unwrap_or_default(), id.clone()));
+        } else if notify && m.sender.as_deref() == Some("agent") {
+            self.unread += 1;
+        }
+        self.queued += usize::from(m.waits_for_agent == Some(true));
+        self.message_order
+            .insert((m.created_at.clone().unwrap_or_default(), id.clone()), ());
+        self.messages.insert(id, Arc::new(m));
+    }
+    fn call(&mut self, c: ToolCall) {
+        if let Some(id) = c.id.clone() {
+            if let Some(old) = self.calls.get(&id) {
+                self.call_order
+                    .remove(&(old.created_at.clone().unwrap_or_default(), id.clone()));
+            }
+            self.call_order
+                .insert((c.created_at.clone().unwrap_or_default(), id.clone()), ());
+            self.calls.insert(id, Arc::new(c));
+        }
+    }
+    fn merge(&mut self, mut t: Task, notify: bool) {
+        let late = t.updated_at.is_some() && t.updated_at < self.task.updated_at;
+        for m in t.messages.take().unwrap_or_default() {
+            if !late
+                || !m
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| self.messages.contains_key(id))
+            {
+                self.message(m, notify)
+            }
+        }
+        for c in t.tool_calls.take().unwrap_or_default() {
+            if !late || !c.id.as_ref().is_some_and(|id| self.calls.contains_key(id)) {
+                self.call(c)
+            }
+        }
+        if !late {
+            t.waiting_on = t.waiting_on.or(self.task.waiting_on);
+            t.agent_note = t.agent_note.or_else(|| self.task.agent_note.take());
+            t.tool_call_count = t
+                .tool_call_count
+                .max(self.task.tool_call_count)
+                .max(Some(self.calls.len() as i64));
+            self.task = t;
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Status {
+    #[default]
+    Connecting,
+    Online,
+    Offline,
+    Maintenance,
+    Expired,
+}
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    pub workspaces: HashMap<String, Arc<Workspace>>,
+    pub tasks: HashMap<String, Arc<Thread>>,
+    pub status: Status,
+}
+pub struct Frame {
+    pub state: Snapshot,
+    /// Includes transient output and add-on events in arrival order.
+    pub events: Vec<Event>,
+    pub errors: Vec<Error>,
+}
+type Sender = mpsc::UnboundedSender<Command>;
+pub type Subscription = mpsc::UnboundedReceiver<Arc<Frame>>;
+enum Command {
+    Subscribe(mpsc::UnboundedSender<Arc<Frame>>),
+    Open(String, String),
+    Read(String),
+    Sync(u64, Result<(Vec<Workspace>, Vec<Task>)>),
+    Detail(String, u64, Result<Box<Task>>),
+    Connected,
+    Down(Error),
+    Data(Event),
+    Malformed(Error),
+    Stop,
+}
+pub struct Live(Sender);
+impl Live {
+    pub fn start(api: Api) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let sender = tx.clone();
+        std::thread::Builder::new()
+            .name("client-events".into())
+            .spawn(move || runtime.block_on(worker(api, sender, rx)))?;
+        Ok(Self(tx))
+    }
+    pub fn subscribe(&self) -> Subscription {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let _ = self.0.send(Command::Subscribe(tx));
+        rx
+    }
+    pub fn open_task(&self, workspace: &str, id: &str) {
+        let _ = self.0.send(Command::Open(workspace.into(), id.into()));
+    }
+    pub fn mark_read(&self, id: &str) {
+        let _ = self.0.send(Command::Read(id.into()));
+    }
+}
+impl Drop for Live {
+    fn drop(&mut self) {
+        let _ = self.0.send(Command::Stop);
+    }
+}
+
+#[derive(Default)]
+struct Store {
+    state: Snapshot,
+    seq: Option<u64>,
+    revision: u64,
+    touched: HashMap<String, u64>,
+    opened: HashMap<String, String>,
+}
+impl Store {
+    fn thread(&mut self, id: &str) -> &mut Thread {
+        self.touched.insert(id.into(), self.revision);
+        Arc::make_mut(self.state.tasks.entry(id.into()).or_default())
+    }
+    fn event(&mut self, e: &Event) -> serde_json::Result<bool> {
+        let mut gap = false;
+        if let Some(n) = e.sequence {
+            if self.seq.is_some_and(|s| s >= n) {
+                return Ok(false);
+            }
+            gap = self.seq.is_some_and(|s| n > s + 1);
+            self.seq = Some(n);
+        }
+        if e.team.is_some() {
+            return Ok(gap);
+        }
+        let p = &e.payload;
+        let id = p["id"].as_str();
+        self.revision += 1;
+        match e.kind.as_str() {
+            "workspaces.changed" => gap = true,
+            "workspace.updated" => {
+                if let Some(id) = id {
+                    let mut value = match self.state.workspaces.get(id) {
+                        Some(w) => serde_json::to_value(&**w)?,
+                        None => serde_json::json!({}),
+                    };
+                    if let (Some(v), Some(fields)) = (value.as_object_mut(), p.as_object()) {
+                        v.extend(fields.clone());
+                    }
+                    self.state
+                        .workspaces
+                        .insert(id.into(), Arc::new(serde_json::from_value(value)?));
+                }
+            }
+            "task.deleted" => {
+                if let Some(id) = id {
+                    if self
+                        .state
+                        .tasks
+                        .get(id)
+                        .and_then(|t| t.task.workspace_id.as_ref())
+                        .is_none_or(|w| p["workspaceId"].as_str().is_none_or(|old| w == old))
+                    {
+                        self.touched.insert(id.into(), self.revision);
+                        self.state.tasks.remove(id);
+                        self.opened.remove(id);
+                    }
+                }
+            }
+            "task.created" | "task.updated" | "reply.received" | "respond.ack"
+            | "status.updated" => {
+                if let Some(id) = id {
+                    let task = Task::deserialize(p)?;
+                    let notify = self.state.tasks.contains_key(id) || e.kind == "reply.received";
+                    self.thread(id).merge(task, notify);
+                }
+            }
+            "toolCall.updated" => {
+                let c = ToolCall::deserialize(&p["toolCall"])?;
+                if let Some(id) = c.task_id.clone() {
+                    self.thread(&id).call(c)
+                }
+            }
+            "messages.given" => {
+                if let Some(id) = p["taskId"].as_str() {
+                    let t = self.thread(id);
+                    for key in p["messageIds"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                    {
+                        t.given.insert(key.into());
+                        if let Some(m) = t.messages.get(key) {
+                            t.message((**m).clone(), false);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(gap)
+    }
+    fn reconcile(&mut self, rev: u64, workspaces: Vec<Workspace>, tasks: Vec<Task>) {
+        let ids: HashSet<String> = tasks.iter().filter_map(|t| t.id.clone()).collect();
+        self.state
+            .tasks
+            .retain(|id, _| ids.contains(id) || self.touched.get(id).is_some_and(|n| *n > rev));
+        for task in tasks {
+            if let Some(id) = task.id.clone() {
+                if self.touched.get(&id).is_none_or(|n| *n <= rev) {
+                    self.thread(&id).merge(task, false);
+                }
+            }
+        }
+        if self.revision == rev {
+            self.state.workspaces = workspaces
+                .into_iter()
+                .filter_map(|w| Some((w.id.clone()?, Arc::new(w))))
+                .collect();
+        } else {
+            for w in workspaces {
+                if let Some(id) = w.id.clone() {
+                    self.state.workspaces.entry(id).or_insert(Arc::new(w));
+                }
+            }
+        }
+    }
+}
+
+async fn sync(api: &Api) -> Result<(Vec<Workspace>, Vec<Task>)> {
+    let ws = routes::get_workspaces()
+        .send(api)
+        .await?
+        .workspaces
+        .ok_or(Error::Invalid("no workspaces"))?;
+    let mut tasks = Vec::new();
+    loop {
+        let page = routes::get_tasks()
+            .query("offset", tasks.len())
+            .query("limit", 50)
+            .send(api)
+            .await?
+            .tasks
+            .ok_or(Error::Invalid("no task list"))?;
+        let n = page.len();
+        tasks.extend(page);
+        if n < 50 {
+            break;
+        }
+    }
+    Ok((ws, tasks))
+}
+fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
+    tokio::spawn(async move {
+        let result = routes::get_workspaces_id_tasks_task_id(&w, &id)
+            .send(&api)
+            .await
+            .and_then(|r| r.task.map(Box::new).ok_or(Error::Invalid("missing task")));
+        let _ = tx.send(Command::Detail(id, rev, result));
+    });
+}
+async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) {
+    tokio::spawn(stream(api.clone(), tx.clone()));
+    let mut store = Store::default();
+    let mut subscriptions = vec![];
+    let mut events = vec![];
+    let mut errors = vec![];
+    let mut dirty = false;
+    let mut syncing = false;
+    let mut pending = false;
+    let mut tick = tokio::time::interval(Duration::from_millis(17));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+        _=tick.tick(),if dirty=>{
+        let frame=Arc::new(Frame{state:store.state.clone(),events:std::mem::take(&mut events),errors:std::mem::take(&mut errors)});
+        subscriptions.retain(|s:&mpsc::UnboundedSender<_>|s.send(frame.clone()).is_ok());
+        dirty=false;
+        }
+        cmd=rx.recv()=>{
+        dirty=true;
+        match cmd{
+        None|Some(Command::Stop)=>break,
+        Some(Command::Subscribe(s))=>subscriptions.push(s),
+        Some(Command::Connected)=>{store.state.status=Status::Online;store.seq=None;pending=true;}
+        Some(Command::Down(err))=>{store.state.status=match err{Error::Maintenance(_)=>Status::Maintenance,Error::Expired=>Status::Expired,_=>Status::Offline};errors.push(err);}
+        Some(Command::Malformed(err))=>{errors.push(err);pending=true;}
+        Some(Command::Data(e))=>{
+        match store.event(&e){Ok(gap)=>pending|=gap,Err(err)=>{errors.push(err.into());pending=true;}}
+        events.push(e);
+        }
+        Some(Command::Open(w,id))=>{
+        store.opened.insert(id.clone(),w.clone());
+        detail(api.clone(),tx.clone(),w,id,store.revision);
+        }
+        Some(Command::Read(id))=>if let Some(t)=store.state.tasks.get_mut(&id){Arc::make_mut(t).unread=0;},
+        Some(Command::Detail(id,rev,result))=>match result{
+        Ok(t) if store.touched.get(&id).is_none_or(|n|*n<=rev)=>store.thread(&id).merge(*t,false),
+        Ok(_)=>{},
+        Err(e)=>errors.push(e)
+        },
+        Some(Command::Sync(rev,result))=>{
+        syncing=false;
+        match result{
+        Ok((ws,tasks))=>{store.reconcile(rev,ws,tasks);
+        for (id,w) in &store.opened{detail(api.clone(),tx.clone(),w.clone(),id.clone(),store.revision);}
+        },
+        Err(e)=>errors.push(e)
+        }
+        }
+        }
+        if pending&&!syncing{
+        pending=false;syncing=true;
+        let api=api.clone();let tx=tx.clone();let rev=store.revision;
+        tokio::spawn(async move{let _=tx.send(Command::Sync(rev,sync(&api).await));});
+        }
+        }
+        }
+    }
+}
+async fn stream(api: Api, tx: Sender) {
+    let mut delay = sse::INITIAL_RECONNECT_DELAY;
+    loop {
+        let err = connect(&api, &tx, &mut delay).await.unwrap_err();
+        let stop = matches!(err, Error::Expired);
+        if tx.send(Command::Down(err)).is_err() || stop {
+            return;
+        }
+        sleep(Duration::from_millis(delay)).await;
+        delay = sse::next_reconnect_delay(delay);
+    }
+}
+async fn connect(api: &Api, tx: &Sender, delay: &mut u64) -> Result<()> {
+    let mut retried = false;
+    let network = |e: reqwest::Error| Error::Network(e.without_url().to_string());
+    let mut response = loop {
+        let generation = api.generation().await;
+        let r = timeout(
+            Duration::from_secs(30),
+            api.http
+                .get(format!("{}/api/v1/events/stream", api.server()))
+                .header("accept", sse::ACCEPT)
+                .send(),
+        )
+        .await
+        .map_err(|_| Error::Timeout)?
+        .map_err(network)?;
+        match r.status().as_u16() {
+            200 => break r,
+            401 if !retried => {
+                api.renew(generation).await?;
+                retried = true;
+            }
+            401 => return Err(Error::Expired),
+            503 => return Err(Error::Maintenance(Value::Null)),
+            code => return Err(Error::Http(code, Value::Null)),
+        }
+    };
+    let _ = tx.send(Command::Connected);
+    let mut parser = sse::SseParser::new();
+    let mut utf = sse::Utf8Decoder::new();
+    loop {
+        let chunk = timeout(Duration::from_millis(sse::IDLE_TIMEOUT), response.chunk())
+            .await
+            .map_err(|_| Error::Timeout)?
+            .map_err(network)?
+            .ok_or_else(|| Error::Network("stream ended".into()))?;
+        *delay = sse::INITIAL_RECONNECT_DELAY;
+        for line in parser.feed(&utf.decode(&chunk).replace('\r', "")) {
+            let _ = tx.send(match serde_json::from_str(&line) {
+                Ok(e) => Command::Data(e),
+                Err(err) => Command::Malformed(err.into()),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    fn event(kind: &str, payload: Value) -> Event {
+        Event {
+            kind: kind.into(),
+            payload,
+            team: None,
+            sequence: None,
+        }
+    }
+    #[test]
+    fn burst_preserves_history_and_old_snapshots() {
+        let mut store = Store::default();
+        let messages: Vec<_> = (0..5000)
+            .map(|n| json!({"id":n.to_string(),"sender":"agent","text":"history"}))
+            .collect();
+        store
+            .event(&event(
+                "task.created",
+                json!({"id":"t","messages":messages}),
+            ))
+            .unwrap();
+        let before = store.state.clone();
+        for n in 0..1000 {
+            store
+                .event(&event(
+                    "toolCall.updated",
+                    json!({"toolCall":{"taskId":"t","id":n.to_string()}}),
+                ))
+                .unwrap();
+        }
+        let t = &store.state.tasks["t"];
+        assert_eq!(t.calls.len(), 1000);
+        assert_eq!(t.message_order.len(), 5000);
+        assert_eq!(before.tasks["t"].calls.len(), 0);
+        assert!(Arc::ptr_eq(
+            &before.tasks["t"].messages["2"],
+            &t.messages["2"]
+        ));
+    }
+    #[test]
+    fn duplicates_gaps_delivery_and_late_answers() {
+        let mut s = Store::default();
+        let mut e = event(
+            "task.created",
+            json!({"id":"t","updatedAt":"2","title":"new"}),
+        );
+        e.sequence = Some(1);
+        assert!(!s.event(&e).unwrap());
+        s.event(&event(
+            "messages.given",
+            json!({"taskId":"t","messageIds":["m"]}),
+        ))
+        .unwrap();
+        let mut reply = event(
+            "reply.received",
+            json!({"id":"t","updatedAt":"3","messages":[{"id":"m","waitsForAgent":true,"sender":"agent"},{"id":"b","waitsForAgent":true}]}),
+        );
+        reply.sequence = Some(3);
+        assert!(s.event(&reply).unwrap());
+        assert!(!s.event(&reply).unwrap());
+        reply.sequence = None;
+        s.event(&reply).unwrap();
+        let t = &s.state.tasks["t"];
+        assert_eq!((t.unread, t.queued), (1, 1));
+        assert_eq!(t.messages["m"].waits_for_agent, Some(false));
+        let rev = s.revision;
+        s.event(&event("task.deleted", json!({"id":"t"}))).unwrap();
+        s.reconcile(rev, vec![], vec![Task::deserialize(&e.payload).unwrap()]);
+        assert!(s.state.tasks.is_empty());
+    }
+    #[tokio::test]
+    async fn stream_reconnects_without_losing_a_burst() {
+        use crate::test_server::{TestServer, reply};
+        let server = TestServer::start(|r| match r.target.as_str() {
+            "/api/v1/events/stream" => reply(
+                "200 OK",
+                &["Content-Type: text/event-stream"],
+                &"data: {\"type\":\"tick\",\"payload\":\"é\"}\r\n\r\n".repeat(200),
+            ),
+            "/api/v1/workspaces" => reply("200 OK", &[], r#"{"workspaces":[]}"#),
+            _ => reply("200 OK", &[], r#"{"tasks":[]}"#),
+        })
+        .await;
+        let live = Live::start(Api::new(&server.url).unwrap()).unwrap();
+        let mut frames = live.subscribe();
+        timeout(Duration::from_secs(6), async {
+            let mut seen = 0;
+            while seen < 400 {
+                let f = frames.recv().await.unwrap();
+                assert!(f.errors.iter().all(|e| matches!(e, Error::Network(_))));
+                seen += f.events.len();
+            }
+            assert_eq!(seen, 400);
+        })
+        .await
+        .unwrap();
+    }
+}
