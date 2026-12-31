@@ -65,7 +65,7 @@ On headless Weston with XWayland, resizing 1440×900 to 800×500 resized
 WebKitGTK with the GPUI parent. Typing worked in the page and back in
 the native toolbar with the menu open.
 
-macOS may cache a renderer and shared helpers, so require view release, silent pages, bounded process counts and full exit on quit.
+On macOS return focus before detaching the view. WebKit can cache helpers, so check view release, page silence, bounded counts and full exit on quit.
 
 Provider sign-in reuses the side panel. Only the native login screen can
 supply a client request and a one-shot reply. Use a fresh private store

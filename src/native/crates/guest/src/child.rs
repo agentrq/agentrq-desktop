@@ -240,7 +240,13 @@ impl Child {
 impl Drop for Child {
     fn drop(&mut self) {
         #[cfg(target_os = "macos")]
-        super::macos::forget(&self.web);
+        {
+            // Give up first responder while the view is still attached. Removing
+            // a focused WKWebView can otherwise leave its document running.
+            self.return_focus();
+            let _ = self.web.set_visible(false);
+            super::macos::forget(&self.web);
+        }
         self.dismiss()
     }
 }

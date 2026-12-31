@@ -22,14 +22,17 @@ use wry::WebViewExtMacOS;
 pub struct PageKeys(Retained<AnyObject>);
 impl PageKeys {
     pub fn install(web: &wry::WebView, tx: std::sync::mpsc::Sender<super::Event>) -> Self {
-        let view = web.webview();
+        let view = objc2::rc::Weak::from_retained(&web.webview());
         // SAFETY: AppKit dispatches keyDown on the main thread and copies the
         // block. The token is retained until the child removes its monitor.
         unsafe {
             let handler = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
                 let code: u16 = msg_send![event, keyCode];
                 let flags: usize = msg_send![event, modifierFlags];
-                if code == 97 && flags & (0x7 << 18) == 0 {
+                if code == 97
+                    && flags & (0x7 << 18) == 0
+                    && let Some(view) = view.load()
+                {
                     let window: *mut AnyObject = msg_send![&*view, window];
                     if let Some(window) = window.as_ref() {
                         let mut responder: *mut AnyObject = msg_send![window, firstResponder];
