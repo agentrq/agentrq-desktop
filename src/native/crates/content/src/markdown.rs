@@ -1,0 +1,235 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use std::{ops::Range, sync::Arc};
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Style {
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub mono: bool,
+    pub link: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Line {
+    pub text: String,
+    pub runs: Vec<(Range<usize>, Style)>,
+}
+impl Line {
+    fn push(&mut self, s: &str, style: &Style) {
+        if s.is_empty() {
+            return;
+        }
+        let start = self.text.len();
+        self.text.push_str(s);
+        self.runs.push((start..self.text.len(), style.clone()))
+    }
+    pub fn plain(s: &str) -> Self {
+        let mut line = Self::default();
+        line.push(s, &Style::default());
+        line
+    }
+}
+#[derive(Debug, PartialEq, Default)]
+pub enum Kind {
+    #[default]
+    Body,
+    Heading(u8),
+    Rule,
+    Image(String),
+    Code(String),
+    Table(Vec<Vec<Line>>),
+}
+#[derive(Debug, Default, PartialEq)]
+pub struct Block {
+    pub kind: Kind,
+    pub line: Line,
+    pub indent: usize,
+    pub quote: usize,
+}
+#[derive(Clone, Default, Debug)]
+pub struct Document {
+    source: Arc<str>,
+    // Source starts are shared by all children of a top-level list, quote or table.
+    pub blocks: Vec<(usize, Arc<Block>)>,
+}
+impl Document {
+    pub fn parse(source: &str) -> Self {
+        Self::default().update(source)
+    }
+    /// Stream snapshots append to the last open construct. Reference definitions
+    /// can affect earlier links, so invalidate those snapshots conservatively.
+    pub fn update(&self, source: &str) -> Self {
+        if source == &*self.source {
+            return self.clone();
+        }
+        let mut start = 0;
+        if source.starts_with(&*self.source) && !source.contains("]:") {
+            start = self.blocks.last().map_or(0, |b| b.0)
+        }
+        let mut blocks: Vec<_> = self
+            .blocks
+            .iter()
+            .take_while(|b| b.0 < start)
+            .cloned()
+            .collect();
+        let mut block = Block::default();
+        let mut lists: Vec<Option<u64>> = vec![];
+        let mut style = Style::default();
+        let (mut depth, mut origin, mut quote) = (0usize, start, 0usize);
+        let mut cells = vec![];
+        let mut image = false;
+        let flush = |b: &mut Block, at, blocks: &mut Vec<_>| {
+            if !b.line.text.is_empty() || b.kind != Kind::Body {
+                blocks.push((at, Arc::new(std::mem::take(b))));
+            }
+        };
+        for (e, r) in Parser::new_ext(
+            &source[start..],
+            Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+        )
+        .into_offset_iter()
+        {
+            if depth == 0 {
+                origin = start + r.start
+            }
+            if matches!(e, Event::Start(_)) {
+                depth += 1
+            }
+            if matches!(e, Event::End(_)) {
+                depth -= 1
+            }
+            block.quote = quote;
+            block.indent = lists.len();
+            match e {
+                Event::Start(Tag::Heading { level, .. }) => block.kind = Kind::Heading(level as u8),
+                Event::Start(Tag::BlockQuote(_)) => {
+                    flush(&mut block, origin, &mut blocks);
+                    quote += 1
+                }
+                Event::End(TagEnd::BlockQuote(_)) => {
+                    flush(&mut block, origin, &mut blocks);
+                    quote -= 1
+                }
+                Event::Start(Tag::List(n)) => {
+                    flush(&mut block, origin, &mut blocks);
+                    lists.push(n)
+                }
+                Event::End(TagEnd::List(_)) => {
+                    lists.pop();
+                }
+                Event::Start(Tag::Item) => {
+                    if let Some(Some(n)) = lists.last_mut() {
+                        block.line.push(&format!("{n}. "), &style);
+                        *n = n.saturating_add(1)
+                    } else {
+                        block.line.push("- ", &style)
+                    }
+                }
+                Event::TaskListMarker(done) => {
+                    block.line.push(if done { "☑ " } else { "☐ " }, &style)
+                }
+                Event::Start(Tag::Strong) => style.bold = true,
+                Event::End(TagEnd::Strong) => style.bold = false,
+                Event::Start(Tag::Emphasis) => style.italic = true,
+                Event::End(TagEnd::Emphasis) => style.italic = false,
+                Event::Start(Tag::Strikethrough) => style.strike = true,
+                Event::End(TagEnd::Strikethrough) => style.strike = false,
+                Event::Start(Tag::Link { dest_url, .. }) => style.link = target(&dest_url),
+                Event::End(TagEnd::Link) => style.link = None,
+                Event::Start(Tag::Image { dest_url, .. }) => {
+                    if !matches!(block.kind, Kind::Table(_)) {
+                        flush(&mut block, origin, &mut blocks);
+                        block.kind = Kind::Image(dest_url.into_string());
+                        image = true
+                    }
+                }
+                Event::End(TagEnd::Image) if image => {
+                    image = false;
+                    flush(&mut block, origin, &mut blocks)
+                }
+                Event::Start(Tag::Table(_)) => block.kind = Kind::Table(vec![]),
+                Event::End(TagEnd::TableCell) => cells.push(std::mem::take(&mut block.line)),
+                Event::End(TagEnd::TableHead | TagEnd::TableRow) => {
+                    if let Kind::Table(rows) = &mut block.kind {
+                        rows.push(std::mem::take(&mut cells))
+                    }
+                }
+                Event::Start(Tag::CodeBlock(lang)) => {
+                    flush(&mut block, origin, &mut blocks);
+                    block.kind = Kind::Code(match lang {
+                        CodeBlockKind::Fenced(s) => {
+                            s.split_whitespace().next().unwrap_or("").to_lowercase()
+                        }
+                        _ => String::new(),
+                    });
+                    style.mono = true
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    style.mono = false;
+                    flush(&mut block, origin, &mut blocks)
+                }
+                Event::Text(s) | Event::Html(s) | Event::InlineHtml(s) => {
+                    block.line.push(&s, &style)
+                }
+                Event::Code(s) => block.line.push(
+                    &s,
+                    &Style {
+                        mono: true,
+                        ..style.clone()
+                    },
+                ),
+                Event::SoftBreak | Event::HardBreak => block.line.push("\n", &style),
+                Event::Rule => block.kind = Kind::Rule,
+                Event::End(TagEnd::Item | TagEnd::Paragraph | TagEnd::Heading(_)) => {
+                    flush(&mut block, origin, &mut blocks)
+                }
+                _ => {}
+            }
+            if depth == 0 {
+                flush(&mut block, origin, &mut blocks)
+            }
+        }
+        Self {
+            source: source.into(),
+            blocks,
+        }
+    }
+    pub fn background(&self, source: String, cx: &gpui::App) -> gpui::Task<Self> {
+        let old = self.clone();
+        cx.background_executor()
+            .spawn(async move { old.update(&source) })
+    }
+}
+fn target(s: &str) -> Option<String> {
+    matches!(
+        s.split_once(':')?.0.to_ascii_lowercase().as_str(),
+        "http" | "https" | "mailto" | "tel" | "sms" | "memory" | "skill" | "file" | "attachment"
+    )
+    .then(|| s.to_owned())
+}
+#[test]
+fn streaming() {
+    let a = Document::parse("# Head\n\n- [x] one\n- tw");
+    let next = "# Head\n\n- [x] one\n- two\n\n> ok";
+    let b = a.update(next);
+    assert!(Arc::ptr_eq(&a.blocks[0].1, &b.blocks[0].1));
+    assert_eq!(b.blocks, Document::parse(next).blocks);
+    assert_eq!(b.blocks[1].1.line.text, "- ☑ one");
+    assert_eq!(b.blocks[3].1.quote, 1);
+    assert_eq!(b.update("short").blocks, Document::parse("short").blocks)
+}
+#[test]
+fn rich() {
+    let d = Document::parse(
+        "**a**\nb [c](https://a) `d`\n\n|x|y|\n|-|-|\n|1|2|\n\n![alt](attachment:f)",
+    );
+    assert_eq!(d.blocks[0].1.line.text, "a\nb c d");
+    assert!(d.blocks[0].1.line.runs[0].1.bold);
+    assert!(matches!(&d.blocks[1].1.kind,Kind::Table(r) if r[1][1].text=="2"));
+    assert!(matches!(&d.blocks[2].1.kind,Kind::Image(s) if s=="attachment:f"));
+    assert!(target("javascript:x").is_none());
+}

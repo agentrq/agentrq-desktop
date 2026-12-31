@@ -2,22 +2,314 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! Native Markdown, code, table, attachment and A2UI rendering.
-use gpui::{Div, div, prelude::*};
+//! Immutable parsed documents and local interaction state. Hosts resolve media
+//! and handle navigation, never pass untrusted paths directly to the OS.
+mod markdown;
+use gpui::{prelude::*, *};
+pub use markdown::*;
+use std::{cell::RefCell, ops::Range, rc::Rc};
+use ui::theme::{Palette, face};
 
-/// Plain text until block parsers are implemented.
-pub struct Document(String);
-
-impl Document {
-    pub fn parse(source: &str) -> Self {
-        Self(source.into())
-    }
-    pub fn view(self) -> Div {
-        div().child(self.0)
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    Link(String),
+}
+pub type SendAction = Rc<dyn Fn(Action, &mut Window, &mut App)>;
+pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
+#[derive(Clone)]
+pub struct View {
+    pub palette: Palette,
+    pub send: SendAction,
+    pub image: ResolveImage,
+    focus: FocusHandle,
+    selection: Rc<RefCell<Selection>>,
+}
+#[derive(Default)]
+struct Selection {
+    anchor: usize,
+    end: usize,
+    drag: bool,
+}
+impl Selection {
+    fn range(&self) -> Range<usize> {
+        self.anchor.min(self.end)..self.anchor.max(self.end)
     }
 }
-
-#[test]
-fn literal() {
-    assert_eq!(Document::parse("**text**").0, "**text**");
+impl View {
+    pub fn new(palette: Palette, send: SendAction, cx: &mut App) -> Self {
+        Self {
+            palette,
+            send,
+            image: Rc::new(|_| None),
+            focus: cx.focus_handle(),
+            selection: Default::default(),
+        }
+    }
+}
+struct Page<'a> {
+    view: &'a View,
+    plain: String,
+    layouts: Vec<(usize, TextLayout)>,
+}
+impl Page<'_> {
+    fn text(&mut self, line: &Line, weight: u16, color: u32, sep: &str) -> AnyElement {
+        if !self.plain.is_empty() {
+            self.plain.push_str(sep)
+        }
+        let offset = self.plain.len();
+        self.plain.push_str(&line.text);
+        let sel = self.view.selection.borrow().range();
+        let mut runs = vec![];
+        let mut links = vec![];
+        let mut urls = vec![];
+        for (r, s) in &line.runs {
+            let mut font = face(s.mono, if s.bold { 700 } else { weight });
+            if s.italic {
+                font.style = FontStyle::Italic
+            }
+            if let Some(link) = &s.link {
+                links.push(r.clone());
+                urls.push(link.clone())
+            }
+            let mut x = offset + r.start;
+            let end = offset + r.end;
+            for y in [sel.start.min(end), sel.end.min(end), end] {
+                if y <= x {
+                    continue;
+                }
+                runs.push(TextRun {
+                    len: y - x,
+                    font: font.clone(),
+                    color: rgb(color).into(),
+                    background_color: if sel.contains(&x) {
+                        Some(rgba(0x569aff66).into())
+                    } else if s.mono {
+                        Some(rgb(self.view.palette.hover).into())
+                    } else {
+                        None
+                    },
+                    underline: s.link.as_ref().map(|_| UnderlineStyle {
+                        thickness: px(1.),
+                        ..Default::default()
+                    }),
+                    strikethrough: s.strike.then(|| StrikethroughStyle {
+                        thickness: px(1.),
+                        color: None,
+                    }),
+                });
+                x = y;
+            }
+        }
+        let text = StyledText::new(line.text.clone()).with_runs(runs);
+        self.layouts.push((offset, text.layout().clone()));
+        if links.is_empty() {
+            return text.into_any_element();
+        }
+        let send = self.view.send.clone();
+        InteractiveText::new(("link", offset), text)
+            .on_click(links, move |i, w, cx| {
+                send(Action::Link(urls[i].clone()), w, cx)
+            })
+            .into_any_element()
+    }
+    fn table(&mut self, rows: &[Vec<Line>], i: usize) -> AnyElement {
+        let p = self.view.palette;
+        let n = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+        let mut table = div()
+            .w_full()
+            .min_w(px(n as f32 * 100.))
+            .text_size(px(12.88))
+            .line_height(px(21.25));
+        for (r, row) in rows.iter().enumerate() {
+            let mut tr = div().flex().w_full().when(r == 0, |d| d.bg(rgb(p.hover)));
+            for j in 0..n {
+                let mut td = div()
+                    .w(relative(1. / n as f32))
+                    .min_w_0()
+                    .px(px(11.59))
+                    .py(px(7.73))
+                    .border_color(rgb(p.line))
+                    .when(j > 0, |d| d.border_l_1())
+                    .when(r + 1 < rows.len(), |d| d.border_b_1());
+                if let Some(line) = row.get(j) {
+                    td = td.child(self.text(
+                        line,
+                        if r == 0 { 500 } else { 400 },
+                        if r == 0 { p.quiet } else { p.ink },
+                        if j == 0 { "\n" } else { "\t" },
+                    ))
+                }
+                tr = tr.child(td)
+            }
+            table = table.child(tr)
+        }
+        div()
+            .id(("table", i))
+            .overflow_x_scroll()
+            .child(table)
+            .into_any_element()
+    }
+}
+impl Document {
+    pub fn view(&self, v: &View) -> Div {
+        let p = v.palette;
+        let mut page = Page {
+            view: v,
+            plain: String::new(),
+            layouts: vec![],
+        };
+        let mut root = div()
+            .w_full()
+            .track_focus(&v.focus)
+            .text_color(rgb(p.ink))
+            .text_size(px(14.))
+            .line_height(px(23.1))
+            .cursor_text();
+        let mut bottom: f32 = 0.;
+        for (i, (_, b)) in self.blocks.iter().enumerate() {
+            let mut row = div().w_full();
+            let (mut top, mut after) = (7.7, 7.7);
+            let mut weight = 400;
+            match &b.kind {
+                Kind::Heading(n) => {
+                    let size = match n {
+                        1 => 18.2,
+                        2 => 16.1,
+                        3 => 14.7,
+                        _ => 14.,
+                    };
+                    top = size;
+                    after = size * 0.4;
+                    weight = 700;
+                    row = row.text_size(px(size)).line_height(px(size * 1.3))
+                }
+                Kind::Rule => row = row.border_t_1().border_color(rgb(p.line)),
+                Kind::Table(rows) => {
+                    top = 10.5;
+                    after = top;
+                    row = row.child(page.table(rows, i))
+                }
+                Kind::Image(url) => {
+                    if let Some(src) = (v.image)(url) {
+                        row = row.child(img(src).max_w_full().rounded(px(4.)))
+                    }
+                }
+                Kind::Code(_) => row = row.bg(rgb(p.hover)).p(px(12.)).text_size(px(12.)),
+                _ => {}
+            }
+            if b.indent > 0 {
+                top = if i > 0 && self.blocks[i - 1].1.indent > 0 {
+                    3.5
+                } else {
+                    7.
+                };
+                after = 3.5;
+                row = row.pl(px(21. * b.indent as f32 - 10.))
+            }
+            if b.quote > 0 {
+                top = 8.4;
+                after = top;
+                row = row
+                    .border_l(px(3.))
+                    .border_color(rgb(0xd1d5db))
+                    .pl(px(11.9 * b.quote as f32))
+                    .py(px(4.2))
+            }
+            if !b.line.text.is_empty() {
+                row = row.child(page.text(
+                    &b.line,
+                    weight,
+                    if b.quote > 0 { 0x6b7280 } else { p.ink },
+                    "\n",
+                ))
+            }
+            if i != 0 {
+                row = row.mt(px(bottom.max(top)))
+            }
+            bottom = after;
+            root = root.child(row);
+        }
+        let layouts = Rc::new(page.layouts);
+        let hit = move |pos: Point<Pixels>| {
+            let mut nearest = (f32::MAX, 0);
+            for (start, l) in layouts.iter() {
+                let b = l.bounds();
+                let dx = (b.left() - pos.x).max(pos.x - b.right()).max(px(0.));
+                let dy = (b.top() - pos.y).max(pos.y - b.bottom()).max(px(0.));
+                let dist = f32::from(dx) + f32::from(dy) * 100.;
+                if dist < nearest.0 {
+                    nearest = (
+                        dist,
+                        start + l.index_for_position(pos).unwrap_or_else(|n| n),
+                    )
+                }
+            }
+            nearest.1
+        };
+        let focus = v.focus.clone();
+        let s = v.selection.clone();
+        let down = s.clone();
+        let drag = s.clone();
+        let up = s.clone();
+        let out = s.clone();
+        let begin = hit.clone();
+        root.on_mouse_down(MouseButton::Left, move |e, w, cx| {
+            focus.focus(w, cx);
+            let anchor = begin(e.position);
+            *down.borrow_mut() = Selection {
+                anchor,
+                end: anchor,
+                drag: true,
+            };
+            w.refresh()
+        })
+        .on_mouse_move(move |e, w, _| {
+            if drag.borrow().drag && e.pressed_button == Some(MouseButton::Left) {
+                drag.borrow_mut().end = hit(e.position);
+                w.refresh()
+            }
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, _| {
+            up.borrow_mut().drag = false
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
+            out.borrow_mut().drag = false
+        })
+        .on_key_down(move |e, w, cx| {
+            if e.keystroke.modifiers.control || e.keystroke.modifiers.platform {
+                match e.keystroke.key.as_str() {
+                    "c" => {
+                        if let Some(t) =
+                            page.plain.get(s.borrow().range()).filter(|t| !t.is_empty())
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(t.into()));
+                            cx.stop_propagation()
+                        }
+                    }
+                    "a" => {
+                        *s.borrow_mut() = Selection {
+                            anchor: 0,
+                            end: page.plain.len(),
+                            drag: false,
+                        };
+                        w.refresh();
+                        cx.stop_propagation()
+                    }
+                    _ => {}
+                }
+            }
+        })
+    }
+}
+#[::core::prelude::v1::test]
+fn backwards_selection() {
+    assert_eq!(
+        Selection {
+            anchor: 7,
+            end: 1,
+            drag: false
+        }
+        .range(),
+        1..7
+    )
 }
