@@ -125,13 +125,16 @@ async function capture(track, theme, width, state, scale) {
   const file = join(output, key + '-rust.png')
   execFileSync(binary, [file, theme, 'theme', scale, track, width, state, monospace, join(base, 'faces')].map(String))
   const native = readFileSync(file)
-  const { image, changed, max } = await page.evaluate(compare, {
+  const { image, changed, max, regions } = await page.evaluate(compare, {
     pair: [ref, native].map(buf => 'data:image/png;base64,' + buf.toString('base64')),
     width: width * scale, height: viewport.height * scale,
+    bands: Object.entries({ swatches: 44, inter: 128, mono: 164, icons: 188,
+      markdown: 244, action: 352, sidebar: viewport.height }).map(([name, bottom]) => [name, bottom * scale]),
   })
   writeFileSync(join(output, key + '-diff.png'), Buffer.from(image, 'base64'))
   writeFileSync(join(output, key + '.json'), JSON.stringify(measurements))
-  results.push({ key, track, theme, viewport, state, scale, time, changed, max, reference: hash(ref), native: hash(native) })
+  assert.equal(Object.values(regions).reduce((sum, count) => sum + count, 0), changed)
+  results.push({ key, track, theme, viewport, state, scale, time, changed, max, regions, reference: hash(ref), native: hash(native) })
   console.log(key, changed)
   await page.close()
 }

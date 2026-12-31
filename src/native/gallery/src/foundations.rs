@@ -38,7 +38,7 @@ impl Sheet {
             .line_height(px(LINE_HEIGHT));
         for (i, color) in [
             rgb(p.accent),
-            rgba(p.wash),
+            p.wash_on(rgb(p.stage)),
             rgb(p.ink),
             rgb(p.quiet),
             rgb(p.line),

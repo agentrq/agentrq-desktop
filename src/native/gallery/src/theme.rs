@@ -44,7 +44,7 @@ pub fn face(mono: bool, weight: u16) -> Font {
 pub struct Palette {
     pub stage: u32,
     pub accent: u32,
-    pub wash: u32,
+    pub wash_opacity: f32,
     pub ink: u32,
     pub quiet: u32,
     pub line: u32,
@@ -57,10 +57,21 @@ pub struct Palette {
     pub ring: u32,
     pub menu_hover: u32,
 }
+impl Palette {
+    // CSS composites the accent at fractional opacity. Quantizing 10% to
+    // 26/255 before blending lifts two channels by one on the dark stage.
+    pub fn wash_on(self, background: gpui::Rgba) -> gpui::Rgba {
+        background.blend(gpui::Rgba {
+            a: self.wash_opacity,
+            ..gpui::rgb(self.accent)
+        })
+    }
+}
+
 pub const LIGHT: Palette = Palette {
     stage: 0xffffff,
     accent: 0,
-    wash: 0x0000000d,
+    wash_opacity: 0.05,
     ink: 0x101828,
     quiet: 0x6a7282,
     line: 0xe5e7eb,
@@ -76,7 +87,7 @@ pub const LIGHT: Palette = Palette {
 pub const DARK: Palette = Palette {
     stage: 0x18181b,
     accent: 0xffffff,
-    wash: 0xffffff1a,
+    wash_opacity: 0.10,
     ink: 0xfafafa,
     quiet: 0x9f9fa9,
     line: 0x27272a,
@@ -198,6 +209,17 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn swatches_keep_fractional_alpha() {
+        for (palette, expected) in [(LIGHT, [242, 242, 242]), (DARK, [47, 47, 50])] {
+            let color = palette.wash_on(gpui::rgb(palette.stage));
+            assert_eq!(
+                [color.r, color.g, color.b].map(|c| (c * 255.).round() as u8),
+                expected
+            );
+        }
+    }
+
     #[test]
     fn motion_and_status() {
         assert_eq!(Ongoing.frame(250, false), (90., 1.));
