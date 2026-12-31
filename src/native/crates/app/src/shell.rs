@@ -240,6 +240,11 @@ impl Desktop {
         }
         let k = &event.keystroke;
         let cmd = k.modifiers.control || k.modifiers.platform;
+        if self.note_shortcut(&k.key, cmd, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if !k.modifiers.alt
             && !matches!(k.key.as_str(), "escape" | "tab")
             && (self.work.editing(_w, cx) || self.pages.editing(_w, cx))

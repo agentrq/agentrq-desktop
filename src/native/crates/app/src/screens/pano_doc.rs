@@ -2,10 +2,1789 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V020 · Pano Doc
-use super::Screen;
-use gpui::Div;
+//! V020. Drafts keep their original version until save or an explicit reload.
+use super::{pano::*, *};
+use gpui::EntityInputHandler;
+use std::rc::Rc;
+use ui::editor::{Editor, Mode};
+#[derive(Default)]
+pub(super) struct Article {
+    pub doc: Option<Doc>,
+    pub revision: Option<u64>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub enlarged: bool,
+    editing: bool,
+    preview: bool,
+    conflict: bool,
+    busy: bool,
+    color: String,
+    files: Vec<r::PanoUpload>,
+    pending: Vec<r::PanoUpload>,
+    shares: Vec<r::PanoDocShare>,
+    teams: Vec<r::Team>,
+    share_error: Option<String>,
+    initialized: bool,
+}
+fn classify(e: &Error) -> (bool, String) {
+    match e{
+ Error::Http(409,v) if v["error"]["reason"]=="filesBusy"||v["reason"]=="filesBusy"=>(false,"File processing is busy. Retry when ready.".into()),
+ Error::Http(409,_)=>(true,"This note changed while you were editing. Your draft is still here. Copy it before loading the latest version.".into()),
+ Error::Http(404,_)=>(false,"This note does not exist or has expired.".into()),
+ _=>(false,failure(e))
+ }
+}
+fn link_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut bad = false;
+    for c in name.chars().skip_while(|c| !c.is_ascii_alphanumeric()) {
+        if out.len() == 128 {
+            break;
+        }
+        if c.is_ascii_alphanumeric() || "._-".contains(c) {
+            out.push(c);
+            bad = false
+        } else if !bad {
+            out.push('-');
+            bad = true
+        }
+    }
+    if out.is_empty() { "file".into() } else { out }
+}
+fn link(f: &r::PanoUpload) -> String {
+    let name = f.filename.as_deref().unwrap_or_default();
+    let prefix = if f
+        .mime_type
+        .as_deref()
+        .unwrap_or_default()
+        .starts_with("image/")
+    {
+        "!"
+    } else {
+        ""
+    };
+    format!("{prefix}[{name}]({name})")
+}
+#[derive(Clone, Debug, PartialEq)]
+struct Item {
+    line: usize,
+    at: usize,
+    title: String,
+    done: bool,
+    assigned: bool,
+    manual: bool,
+}
+fn items(source: &str) -> Vec<Item> {
+    let mut fence = None;
+    source
+        .lines()
+        .enumerate()
+        .filter_map(|(line, s)| {
+            let raw = s.trim_start();
+            if raw.starts_with("~~~") || raw.starts_with("\x60\x60\x60") {
+                let ch = raw.as_bytes()[0];
+                if fence == Some(ch) {
+                    fence = None
+                } else if fence.is_none() {
+                    fence = Some(ch)
+                }
+                return None;
+            }
+            if fence.is_some() {
+                return None;
+            }
+            let (marker, rest) = raw.split_once(char::is_whitespace)?;
+            if !matches!(marker, "-" | "*" | "+")
+                && !marker
+                    .strip_suffix(['.', ')'])
+                    .is_some_and(|n| n.parse::<u64>().is_ok())
+            {
+                return None;
+            }
+            let rest = rest.trim_start();
+            let done = match rest.get(..3)? {
+                "[x]" | "[X]" => true,
+                "[ ]" => false,
+                _ => return None,
+            };
+            let at = s.len() - rest.len() + 1;
+            let (title, assigned) = rest[3..]
+                .rsplit_once(" → [@")
+                .filter(|(_, s)| s.contains("](/workspaces/") && s.contains("/tasks/"))
+                .map_or((&rest[3..], false), |(s, _)| (s, true));
+            Some(Item {
+                line,
+                at,
+                title: title.trim().into(),
+                done,
+                assigned,
+                manual: assigned && s.trim_end().ends_with(" manual\")"),
+            })
+        })
+        .collect()
+}
+enum ItemEdit {
+    Toggle,
+    Manual,
+    Assign(String, Key),
+}
+fn rewrite(source: &str, item: &Item, op: ItemEdit) -> String {
+    let mut lines = source.split('\n').map(str::to_owned).collect::<Vec<_>>();
+    let Some(line) = lines.get_mut(item.line) else {
+        return source.into();
+    };
+    let mut done = item.done;
+    match op {
+        ItemEdit::Toggle => done = !done,
+        ItemEdit::Assign(name, k) => {
+            if item.assigned
+                && let Some(pos) = line.rfind(" → [@")
+            {
+                line.truncate(pos)
+            }
+            let name = name.replace(['[', ']', '\n', '\r'], "");
+            line.push_str(&format!(
+                " → [@{name}](/workspaces/{}/tasks/{} \"notstarted\")",
+                k.space, k.id
+            ))
+        }
+        ItemEdit::Manual if item.assigned => {
+            if item.manual {
+                *line = line.replace(" manual\")", "\")");
+                done = line.ends_with("\"completed\")") || line.ends_with("\"done\")")
+            } else if let Some(last) = line.rfind("\")") {
+                line.insert_str(last, " manual")
+            } else if let Some(last) = line.rfind(')') {
+                line.insert_str(last, " \"notstarted manual\"")
+            }
+        }
+        _ => {}
+    }
+    line.replace_range(item.at..item.at + 1, if done { "x" } else { " " });
+    lines.join("\n")
+}
+fn lifetime(value: &str) -> Result<i64> {
+    if value.trim().is_empty() {
+        return Ok(0);
+    }
+    value
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|v| *v > 0)
+        .ok_or(Error::Invalid("Lifetime must be a positive number of days"))
+}
+async fn share(api: &Api, id: &str, team: &str, version: i64, remove: bool) -> Result<()> {
+    if remove {
+        r::delete_pano_id_shares_team_id(id, team)
+            .query("version", version)
+            .send(api)
+            .await?;
+    } else {
+        r::put_pano_id_shares_team_id(
+            id,
+            team,
+            &r::TeamVersionRequest {
+                version: Some(version),
+                ..Default::default()
+            },
+        )
+        .send(api)
+        .await?;
+    }
+    Ok(())
+}
+async fn attach(api: &Api, id: &str, files: &[r::PanoUpload]) -> Result<()> {
+    let req = r::post_pano_id_attachments(
+        id,
+        &r::PostPanoIdAttachmentsBody {
+            files: Some(files.to_vec()),
+            ..Default::default()
+        },
+    );
+    limited(api, req, files).await?.send(api).await?;
+    Ok(())
+}
+async fn comment(api: &Api, id: &str, text: String) -> Result<()> {
+    r::post_pano_id_comments(
+        id,
+        &r::PostPanoIdCommentsBody {
+            body: Some(text),
+            ..Default::default()
+        },
+    )
+    .send(api)
+    .await?;
+    Ok(())
+}
+impl Desktop {
+    fn article(&mut self) -> &mut Article {
+        self.pages
+            .articles
+            .entry(base(&self.path).into())
+            .or_default()
+    }
+    fn reload_doc(&mut self, key: &str) {
+        if let Some(a) = self.pages.articles.get_mut(key) {
+            a.revision = None
+        }
+        self.pages.refresh()
+    }
+    fn start_draft(&mut self, d: &Doc, p: Palette, cx: &mut Cx) {
+        let id = d.id.as_deref().unwrap_or("new");
+        let a = self.article();
+        a.editing = true;
+        a.preview = false;
+        a.conflict = false;
+        a.files.clear();
+        a.error = None;
+        a.color = paper(d.color.as_deref().unwrap_or("")).name.into();
+        let n = &mut self.pages.notes;
+        for (label, value, mode) in [
+            ("Title", d.title.clone().unwrap_or_default(), Mode::Field),
+            (
+                "Write in markdown",
+                d.markdown.clone().unwrap_or_default(),
+                Mode::TextArea(18),
+            ),
+            (
+                "Lives for",
+                d.ttl_days.map(|v| v.to_string()).unwrap_or_default(),
+                Mode::Field,
+            ),
+        ] {
+            let field = n.field(id, label, &value, mode, p, cx);
+            field.update(cx, |e, cx| e.set_value(&value, cx))
+        }
+    }
+    fn load_doc(&mut self, id: &str, p: Palette, cx: &mut Cx) {
+        let key = base(&self.path).to_owned();
+        let revision = self.pages.revision;
+        let edit = id == "new" || suffix(&self.path).contains("edit=1");
+        let offline_demo = self.demo;
+        let a = self.article();
+        if a.loading || a.busy || a.editing || a.revision == Some(revision) {
+            return;
+        }
+        a.revision = Some(revision);
+        let initial = !a.initialized && edit;
+        if offline_demo || id == "new" {
+            if self.demo && !self.pages.notes.loaded {
+                self.pages.notes.docs = demo();
+                self.pages.notes.loaded = true
+            }
+            let d = if id == "new" {
+                let color = suffix(&self.path)
+                    .strip_prefix("?color=")
+                    .unwrap_or("yellow");
+                Doc {
+                    id: Some("new".into()),
+                    color: Some(paper(color).name.into()),
+                    ..Default::default()
+                }
+            } else {
+                self.pages
+                    .notes
+                    .docs
+                    .iter()
+                    .find(|d| d.id.as_deref() == Some(id))
+                    .cloned()
+                    .unwrap_or_else(|| Doc {
+                        id: Some(id.into()),
+                        ..demo().remove(0)
+                    })
+            };
+            let a = self.article();
+            a.doc = Some(d.clone());
+            a.initialized = true;
+            if offline_demo && a.teams.is_empty() {
+                a.teams.push(r::Team {
+                    id: Some("red".into()),
+                    name: Some("Sky survey".into()),
+                    version: Some(1),
+                    ..Default::default()
+                })
+            }
+            if initial {
+                self.start_draft(&d, p, cx)
+            }
+            return;
+        }
+        a.loading = true;
+        let doc_id = id.to_owned();
+        let with_teams = !self.connection.teams.is_empty();
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                let d = read(&api, &doc_id).await?;
+                let sharing = if with_teams {
+                    Some(
+                        async {
+                            let teams = r::get_teams().send(&api).await?.teams.unwrap_or_default();
+                            let shares = r::get_pano_id_shares(&doc_id)
+                                .send(&api)
+                                .await?
+                                .shares
+                                .unwrap_or_default();
+                            Ok::<_, Error>((teams, shares))
+                        }
+                        .await,
+                    )
+                } else {
+                    None
+                };
+                Ok((d, sharing))
+            },
+            move |t, res, cx| {
+                let Some(a) = t.pages.articles.get_mut(&key) else {
+                    return;
+                };
+                a.loading = false;
+                match res {
+                    Ok((d, sharing)) => {
+                        a.doc = Some(d.clone());
+                        a.error = None;
+                        a.initialized = true;
+                        if let Some(sharing) = sharing {
+                            match sharing {
+                                Ok((teams, shares)) => {
+                                    a.teams = teams;
+                                    a.shares = shares;
+                                    a.share_error = None
+                                }
+                                Err(e) => a.share_error = Some(failure(&e)),
+                            }
+                        }
+                        if initial && base(&t.path) == key {
+                            t.start_draft(&d, p, cx)
+                        }
+                    }
+                    Err(e) => a.error = Some(classify(&e).1),
+                }
+            },
+        )
+    }
+    fn save_draft(&mut self, id: &str, cx: &mut Cx) {
+        let key = base(&self.path).to_string();
+        let n = &self.pages.notes;
+        let title = n.value(id, "Title", cx);
+        let md = n.value(id, "Write in markdown", cx);
+        let days = lifetime(&n.value(id, "Lives for", cx));
+        let a = self.article();
+        if a.busy || a.conflict {
+            return;
+        }
+        let days = match days {
+            Ok(v) => v,
+            Err(e) => {
+                a.error = Some(failure(&e));
+                return;
+            }
+        };
+        if title.trim().is_empty() || md.trim().is_empty() {
+            a.error = Some("Enter a title and note text.".into());
+            return;
+        }
+        let Some(mut doc) = a.doc.clone() else { return };
+        doc.title = Some(title.trim().into());
+        doc.markdown = Some(md.clone());
+        doc.excerpt = Some(md);
+        doc.color = Some(a.color.clone());
+        doc.ttl_days = Some(days);
+        let mut data = body(&doc);
+        data.ttl_days = Some(days);
+        data.color = doc.color.clone();
+        data.files = Some(a.files.clone());
+        a.busy = true;
+        a.error = None;
+        let id = id.to_string();
+        if self.demo {
+            if id == "new" {
+                doc.id = Some(format!("d{}", chrono::Utc::now().timestamp_millis()))
+            }
+            self.saved(key, Ok(doc));
+            return;
+        }
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move { save(&api, &id, data).await },
+            move |t, res, _| t.saved(key, res),
+        )
+    }
+    fn saved(&mut self, key: String, res: Result<Doc>) {
+        let Some(a) = self.pages.articles.get_mut(&key) else {
+            return;
+        };
+        a.busy = false;
+        match res {
+            Ok(d) => {
+                let target = format!("/pano/{}", d.id.as_deref().unwrap_or_default());
+                self.pages.notes.write(d);
+                self.pages.articles.remove(&key);
+                self.pages.refresh();
+                if base(&self.path) == key {
+                    self.visit(target)
+                }
+            }
+            Err(e) => {
+                let (conflict, msg) = classify(&e);
+                a.conflict = conflict;
+                a.error = Some(msg)
+            }
+        }
+    }
+    fn note_files(&mut self, draft: bool, cx: &mut Cx) {
+        let key = base(&self.path).to_owned();
+        let id = key.rsplit('/').next().unwrap().to_owned();
+        let a = self.article();
+        if a.busy {
+            return;
+        }
+        a.busy = true;
+        pick(self, cx, move |t, res, cx| {
+            let Some(a) = t.pages.articles.get_mut(&key) else {
+                return;
+            };
+            a.busy = false;
+            let files = match res {
+                Ok(v) => v,
+                Err(e) => {
+                    a.error = Some(failure(&e));
+                    return;
+                }
+            };
+            if files.is_empty() {
+                return;
+            }
+            if draft {
+                let mut md = t.pages.notes.value(&id, "Write in markdown", cx);
+                for mut f in files {
+                    let name = link_name(f.filename.as_deref().unwrap_or_default());
+                    f.filename = Some(name.clone());
+                    if a.files.iter().any(|g| g.filename == f.filename) {
+                        a.error = Some(format!("{name} is already linked"));
+                        continue;
+                    }
+                    md.push_str(&format!("\n\n{}", link(&f)));
+                    a.files.push(f)
+                }
+                t.pages
+                    .notes
+                    .set(&id, "Write in markdown", md.trim_start(), cx)
+            } else {
+                a.pending = files;
+                t.attach_note(key, cx)
+            }
+        })
+    }
+    fn attach_note(&mut self, key: String, cx: &mut Cx) {
+        let Some(a) = self.pages.articles.get_mut(&key) else {
+            return;
+        };
+        let id = key.rsplit('/').next().unwrap().to_owned();
+        if self.demo {
+            if let Some(d) = &mut a.doc {
+                d.attachments
+                    .get_or_insert_default()
+                    .extend(a.pending.drain(..).map(|f| r::PanoFile {
+                        id: f.filename.clone(),
+                        filename: f.filename,
+                        ..Default::default()
+                    }));
+                self.pages.notes.write(d.clone())
+            }
+            return;
+        }
+        a.busy = true;
+        let files = a.pending.clone();
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move { attach(&api, &id, &files).await },
+            move |t, res, _| {
+                if let Some(a) = t.pages.articles.get_mut(&key) {
+                    a.busy = false;
+                    match res {
+                        Ok(()) => {
+                            a.pending.clear();
+                            t.reload_doc(&key)
+                        }
+                        Err(e) => a.error = Some(classify(&e).1),
+                    }
+                }
+            },
+        )
+    }
+    pub(super) fn open_note_file(
+        &mut self,
+        d: Doc,
+        file: r::PanoFile,
+        download: bool,
+        cx: &mut Cx,
+    ) {
+        let id = d.id.unwrap_or_default();
+        let fid = file.id.unwrap_or_default();
+        let name = file.filename.unwrap_or_default();
+        let mime = file.mime_type.unwrap_or_default();
+        let team = self.team().trim_start_matches("/teams/").to_owned();
+        let path = self.path.clone();
+        self.request += 1;
+        let serial = self.request;
+        if self.demo {
+            self.preview = Some((
+                name.clone(),
+                crate::worker::preview(&name, b"Nightly observations\n\nCheck the gain."),
+                false,
+            ));
+            return;
+        }
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                let req = if team.is_empty() {
+                    r::get_pano_id_files_file_id(&id, &fid)
+                } else {
+                    r::get_teams_team_id_pano_doc_id_files_file_id(&team, &id, &fid)
+                };
+                let bytes = req.send(&api).await?;
+                Ok(if download {
+                    Err(bytes)
+                } else {
+                    Ok(crate::attachment::open(name.clone(), &mime, bytes))
+                })
+            },
+            move |t, res, cx| {
+                if t.path != path || serial != t.request {
+                    return;
+                }
+                match res {
+                    Err(e) => t.toast = Some(failure(&e)),
+                    Ok(Ok(display)) => {
+                        if let Some(key) = Key::from_path(&path) {
+                            t.show_file(&key, serial, display)
+                        }
+                    }
+                    Ok(Err(bytes)) => {
+                        let pick =
+                            cx.prompt_for_new_path(std::path::Path::new("."), Some("attachment"));
+                        cx.spawn(async move |this, cx| {
+                            if let Ok(Ok(Some(dest))) = pick.await {
+                                let result = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        use std::io::Write;
+                                        std::fs::File::create_new(dest)?.write_all(&bytes)
+                                    })
+                                    .await;
+                                let _ = this.update(cx, |t, cx| {
+                                    t.toast = Some(match result {
+                                        Ok(()) => "File saved".into(),
+                                        Err(e) => e.to_string(),
+                                    });
+                                    cx.notify()
+                                });
+                            }
+                        })
+                        .detach()
+                    }
+                }
+            },
+        )
+    }
+}
 
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Pano Doc")
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn conflict_and_busy_are_distinct() {
+        assert!(classify(&Error::Http(409, json!({"error":{"message":"changed"}}))).0);
+        assert!(!classify(&Error::Http(409, json!({"error":{"reason":"filesBusy"}}))).0);
+        assert!(classify(&Error::Http(404, json!({}))).1.contains("expired"));
+        assert_eq!(lifetime("").unwrap(), 0);
+        assert_eq!(lifetime("20").unwrap(), 20);
+        assert!(lifetime("-1").is_err());
+        assert_eq!(link_name(" ..a  b @.png"), "a-b-.png");
+        assert_eq!(link_name("----"), "file");
+    }
+    #[test]
+    fn edits_keep_unrelated_text() {
+        let s = "~~~\n- [ ] example\n~~~\n  3. [ ] test α\n";
+        let list = items(s);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].title, "test α");
+        assert_eq!(
+            rewrite(s, &list[0], ItemEdit::Toggle),
+            s.replace("3. [ ]", "3. [x]")
+        );
+        let s = rewrite(
+            s,
+            &list[0],
+            ItemEdit::Assign(
+                "north".into(),
+                Key {
+                    space: "w".into(),
+                    id: "t".into(),
+                },
+            ),
+        );
+        let s = rewrite(&s, &items(&s)[0], ItemEdit::Manual);
+        assert!(items(&s)[0].manual);
+        let s = rewrite(&s, &items(&s)[0], ItemEdit::Manual);
+        assert!(!items(&s)[0].manual);
+    }
+    #[tokio::test]
+    #[ignore = "requires the isolated pinned server"]
+    async fn live_notes() {
+        let api = kanban_board::test_api().await;
+        let file = r::PanoUpload {
+            filename: Some("readings.md".into()),
+            mime_type: Some("text/markdown".into()),
+            data: Some("YWJj".into()),
+            ..Default::default()
+        };
+        let mut draft = r::SavePanoDocRequest {
+            title: Some("Readings".into()),
+            markdown: Some(link(&file)),
+            ttl_days: Some(14),
+            color: Some("yellow".into()),
+            files: Some(vec![file.clone()]),
+            ..Default::default()
+        };
+        let doc = save(&api, "new", draft.clone()).await.unwrap();
+        let id = doc.id.unwrap();
+        let doc = read(&api, &id).await.unwrap();
+        let fid = doc.files.unwrap()[0].id.clone().unwrap();
+        assert_eq!(
+            r::get_pano_id_files_file_id(&id, &fid)
+                .send(&api)
+                .await
+                .unwrap(),
+            b"abc"
+        );
+        draft.version = doc.version;
+        draft.files = None;
+        draft.title = Some("Revised".into());
+        save(&api, &id, draft.clone()).await.unwrap();
+        let err = save(&api, &id, draft).await.unwrap_err();
+        assert!(classify(&err).0, "{err}");
+        comment(&api, &id, "Review".into()).await.unwrap();
+        attach(
+            &api,
+            &id,
+            &[r::PanoUpload {
+                filename: Some("log.md".into()),
+                ..file
+            }],
+        )
+        .await
+        .unwrap();
+        let d = read(&api, &id).await.unwrap();
+        assert_eq!(d.comments.unwrap().len(), 1);
+        assert_eq!(d.attachments.unwrap().len(), 1);
+        r::delete_pano_id(&id).send(&api).await.unwrap();
+    }
+}
+
+impl Desktop {
+    fn post_comment(&mut self, d: Doc, cx: &mut Cx) {
+        let id = d.id.clone().unwrap_or_default();
+        let text = self.pages.notes.value(&id, "Comment", cx);
+        if self.article().busy || text.trim().is_empty() {
+            return;
+        }
+        if self.demo {
+            let mut doc = d;
+            doc.comments.get_or_insert_default().push(r::PanoComment {
+                body: Some(text),
+                ..Default::default()
+            });
+            self.pages.notes.write(doc.clone());
+            self.article().doc = Some(doc);
+            self.pages.notes.set(&id, "Comment", "", cx);
+            return;
+        }
+        let key = base(&self.path).to_owned();
+        let here = id.clone();
+        let mentions = mention_targets(&text, &self.board.spaces);
+        self.article().busy = true;
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                comment(&api, &id, text.clone()).await?;
+                let mut failures = vec![];
+                for (i, (s, target)) in mentions.into_iter().enumerate() {
+                    if i > 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(1100)).await
+                    }
+                    let msg = format!(
+                        "> {text}\n\nYou were mentioned on Pano doc {id}. Read its comments and reply there."
+                    );
+                    let result = if let Some(task) = target.as_deref() {
+                        r::post_workspaces_id_tasks_task_id_respond(
+                            &s.id,
+                            task,
+                            &Default::default(),
+                        )
+                        .json(&json!({"response":{"action":"text","text":msg}}))
+                        .send(&api)
+                        .await
+                        .map(|_| ())
+                    } else {
+                        task(
+                            &api,
+                            &s.id,
+                            &format!("Pano • {}", d.title.as_deref().unwrap_or_default()),
+                            &msg,
+                            json!({}),
+                            &[],
+                            None,
+                        )
+                        .await
+                        .map(|_| ())
+                    };
+                    if result.is_err() {
+                        failures.push(s.name)
+                    }
+                }
+                Ok(failures)
+            },
+            move |t, res, cx| {
+                let Some(a) = t.pages.articles.get_mut(&key) else {
+                    return;
+                };
+                a.busy = false;
+                match res {
+                    Ok(failed) => {
+                        t.pages.notes.set(&here, "Comment", "", cx);
+                        t.reload_doc(&key);
+                        if !failed.is_empty() {
+                            t.toast = Some(format!(
+                                "Saved comment. Could not notify {}",
+                                failed.join(", ")
+                            ))
+                        }
+                    }
+                    Err(e) => a.error = Some(failure(&e)),
+                }
+            },
+        )
+    }
+    fn edit_item(
+        &mut self,
+        doc: Doc,
+        item: Item,
+        assign: Option<Space>,
+        manual: bool,
+        cx: &mut Cx,
+    ) {
+        if self.article().busy {
+            return;
+        }
+        let key = base(&self.path).to_owned();
+        let id = doc.id.clone().unwrap_or_default();
+        let op = if manual {
+            ItemEdit::Manual
+        } else {
+            ItemEdit::Toggle
+        };
+        if self.demo {
+            let mut d = doc;
+            let op = assign.map_or(op, |s| {
+                ItemEdit::Assign(
+                    s.name,
+                    Key {
+                        space: s.id,
+                        id: "t0".into(),
+                    },
+                )
+            });
+            d.markdown = Some(rewrite(
+                d.markdown.as_deref().unwrap_or_default(),
+                &item,
+                op,
+            ));
+            d.excerpt = d.markdown.clone();
+            d.checklist_done = Some(
+                items(d.markdown.as_deref().unwrap())
+                    .iter()
+                    .filter(|i| i.done)
+                    .count() as i64,
+            );
+            self.pages.notes.write(d.clone());
+            self.article().doc = Some(d);
+            return;
+        }
+        self.article().busy = true;
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                let op = if let Some(s) = assign {
+                    let msg = format!(
+                        "{}\n\nRead Pano doc {id} with the pano tool for context, files and comments.",
+                        item.title
+                    );
+                    let k = task(
+                        &api,
+                        &s.id,
+                        &item.title.chars().take(200).collect::<String>(),
+                        &msg,
+                        json!({}),
+                        &[],
+                        None,
+                    )
+                    .await?;
+                    ItemEdit::Assign(s.name, k)
+                } else {
+                    op
+                };
+                let mut data = body(&doc);
+                data.markdown = Some(rewrite(
+                    doc.markdown.as_deref().unwrap_or_default(),
+                    &item,
+                    op,
+                ));
+                save(&api, &id, data).await
+            },
+            move |t, res, _| {
+                if let Some(a) = t.pages.articles.get_mut(&key) {
+                    a.busy = false;
+                    match res {
+                        Ok(_) => t.reload_doc(&key),
+                        Err(e) if classify(&e).0 => {
+                            t.reload_doc(&key);
+                            t.toast = Some("The note changed. Reloaded the latest version.".into())
+                        }
+                        Err(e) => a.error = Some(failure(&e)),
+                    }
+                }
+            },
+        )
+    }
+    fn switch_share(&mut self, id: String, team: r::Team, remove: bool, cx: &mut Cx) {
+        if self.article().busy {
+            return;
+        }
+        let key = base(&self.path).to_owned();
+        let team_id = team.id.unwrap_or_default();
+        if self.demo {
+            let a = self.article();
+            if remove {
+                a.shares.retain(|s| s.team_id.as_ref() != Some(&team_id))
+            } else {
+                a.shares.push(r::PanoDocShare {
+                    team_id: Some(team_id),
+                    ..Default::default()
+                })
+            }
+            return;
+        }
+        self.article().busy = true;
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                share(
+                    &api,
+                    &id,
+                    &team_id,
+                    team.version.ok_or_else(missing)?,
+                    remove,
+                )
+                .await
+            },
+            move |t, res, _| {
+                if let Some(a) = t.pages.articles.get_mut(&key) {
+                    a.busy = false;
+                }
+                t.reload_doc(&key);
+                if let Err(e) = res {
+                    t.toast = Some(if classify(&e).0 {
+                        "Team membership changed. Review the latest settings.".into()
+                    } else {
+                        failure(&e)
+                    })
+                }
+            },
+        )
+    }
+}
+fn format_field(field: &Entity<Editor>, style: &str, w: &mut Window, cx: &mut Cx) {
+    field.update(cx, |e, cx| {
+        let range = e.selected_text_range(false, w, cx).unwrap().range;
+        let selected = e
+            .text_for_range(range.clone(), &mut None, w, cx)
+            .unwrap_or_default();
+        let s = if selected.is_empty() {
+            "text"
+        } else {
+            &selected
+        };
+        let next = match style {
+            "Bold" => format!("**{s}**"),
+            "Italic" => format!("*{s}*"),
+            "Code" => format!("\x60{s}\x60"),
+            _ => {
+                let prefix = if style == "List" { "- " } else { "- [ ] " };
+                s.lines()
+                    .map(|l| format!("{prefix}{l}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        };
+        e.replace_text_in_range(Some(range), &next, w, cx);
+        w.focus(&e.focus_handle(cx), cx)
+    })
+}
+
+impl Desktop {
+    pub(super) fn personal_doc(&mut self, p: Palette, w: &mut Window, cx: &mut Cx) -> Div {
+        let key = base(&self.path).to_owned();
+        if self.path.contains("/chat/") && w.viewport_size().width < px(1024.) {
+            return div();
+        }
+        let id = key.rsplit('/').next().unwrap_or_default();
+        if suffix(&self.path).contains("edit=1")
+            && !self.article().editing
+            && !self.article().loading
+            && self.article().initialized
+            && let Some(d) = self.article().doc.clone()
+        {
+            self.start_draft(&d, p, cx)
+        }
+        self.load_doc(id, p, cx);
+        let a = self.article();
+        let mut bar = row()
+            .w_full()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(
+                button("back-pano", "Pano", p, cx, |t, _, _| {
+                    t.visit("/pano".into())
+                })
+                .child(caps("← Pano", p.quiet).font_weight(FontWeight::BLACK)),
+            )
+            .child(fill());
+        let mut page = column().flex_none().gap(px(24.)).p(px(24.));
+        let editing = a.editing;
+        let busy = a.busy;
+        let conflict = a.conflict;
+        let doc = a.doc.clone();
+        let error = a.error.clone();
+        if let Some(d) = doc.as_ref().filter(|_| !editing) {
+            let edit = d.clone();
+            let delete = d.clone();
+            if width(self, w) >= 1024. {
+                bar = bar.child(chip(
+                    "enlarge",
+                    if self.article().enlarged {
+                        "Reduce"
+                    } else {
+                        "Enlarge"
+                    },
+                    p,
+                    cx,
+                    |t, _, _| {
+                        let a = t.article();
+                        a.enlarged = !a.enlarged
+                    },
+                ))
+            }
+            if d.created_by_workspace_id.is_none() {
+                let d = d.clone();
+                bar = bar.child(chip("task", "Create task", p, cx, move |t, w, cx| {
+                    t.make_task(d.clone(), p, w, cx)
+                }))
+            }
+            bar = bar
+                .child(chip("edit", "Edit", p, cx, move |t, _, cx| {
+                    t.start_draft(&edit, p, cx)
+                }))
+                .child(chip("delete", "Delete", p, cx, move |t, w, cx| {
+                    t.delete_note(delete.clone(), p, w, cx)
+                }))
+        }
+        page = page.child(bar);
+        if busy {
+            page = page.child(text("Working…", 12., 16., p.quiet))
+        }
+        if let Some(error) = error {
+            page = page.child(text(error, 12., 18., 0xe7000b));
+            if conflict {
+                let note = id.to_string();
+                page =
+                    page.child(
+                        row()
+                            .gap(px(8.))
+                            .child(chip("copy", "Copy draft", p, cx, move |t, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    t.pages.notes.value(&note, "Write in markdown", cx),
+                                ))
+                            }))
+                            .child(chip("reload", "Load latest", p, cx, |t, _, _| {
+                                let a = t.article();
+                                a.initialized = false;
+                                a.editing = false;
+                                a.revision = None;
+                                a.conflict = false;
+                            })),
+                    )
+            } else if !editing {
+                page = page.child(chip("retry", "Retry", p, cx, |t, _, cx| {
+                    if t.article().pending.is_empty() {
+                        t.article().revision = None
+                    } else {
+                        t.attach_note(base(&t.path).to_owned(), cx)
+                    }
+                }))
+            }
+        }
+        if let Some(doc) = doc {
+            page = page.child(if editing {
+                self.note_editor(doc, p, cx)
+            } else {
+                self.note_reader(doc, false, p, w, cx)
+            })
+        } else if self.article().loading {
+            page = page.child("Loading the note…")
+        }
+        let handle = self.scrolls.entry(format!("{key}/{editing}")).or_default();
+        column().h_full().flex_1().min_w_0().child(
+            column()
+                .id(key)
+                .track_scroll(handle)
+                .overflow_y_scroll()
+                .size_full()
+                .child(page),
+        )
+    }
+
+    pub(crate) fn note_shortcut(&mut self, key: &str, cmd: bool, cx: &mut Cx) -> bool {
+        let path = base(&self.path);
+        if self.commands.is_some()
+            || self.popup.is_some()
+            || self.preview.is_some()
+            || !self.pages.articles.get(path).is_some_and(|a| a.editing)
+        {
+            return false;
+        }
+        if key == "escape" {
+            self.cancel_edit();
+            true
+        } else if cmd && key == "s" {
+            let id = path.rsplit('/').next().unwrap_or_default().to_owned();
+            self.save_draft(&id, cx);
+            true
+        } else {
+            false
+        }
+    }
+    fn cancel_edit(&mut self) {
+        if self.article().busy {
+            return;
+        }
+        if base(&self.path) == "/pano/new" {
+            self.pages.articles.remove("/pano/new");
+            self.visit("/pano".into())
+        } else {
+            let a = self.article();
+            a.editing = false;
+            a.files.clear();
+            a.error = None;
+            a.conflict = false;
+            a.revision = None;
+            self.path = base(&self.path).into()
+        }
+    }
+    fn note_editor(&mut self, d: Doc, p: Palette, cx: &mut Cx) -> Div {
+        let id = d.id.clone().unwrap_or_default();
+        let a = self.article();
+        let color = paper(&a.color);
+        let preview = a.preview;
+        let disabled = a.busy;
+        let files = a.files.clone();
+        let n = &mut self.pages.notes;
+        let field = |label: &str| n.fields[&(id.clone(), label.into())].clone();
+        let title = field("Title");
+        let md = field("Write in markdown");
+        let ttl = field("Lives for");
+        for f in [&title, &md, &ttl] {
+            if f.read(cx).disabled != disabled {
+                f.update(cx, |e, cx| {
+                    e.disabled = disabled;
+                    cx.notify()
+                })
+            }
+        }
+        let head = row()
+            .px(px(20.))
+            .h(px(72.))
+            .gap(px(12.))
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .child(
+                row()
+                    .size(px(36.))
+                    .justify_center()
+                    .bg(rgb(p.hover))
+                    .rounded(px(8.))
+                    .child(icon(
+                        r#"<path d="M4 20l5-1L21 7l-4-4L5 15zM15 5l4 4"/>"#,
+                        20.,
+                        p.quiet,
+                    )),
+            )
+            .child(
+                column()
+                    .flex_1()
+                    .child(
+                        text(
+                            if id == "new" { "New note" } else { "Edit note" },
+                            18.,
+                            22.,
+                            p.button,
+                        )
+                        .font_weight(FontWeight::BLACK),
+                    )
+                    .child(text(
+                        "Pano · every workspace can read it",
+                        11.,
+                        16.,
+                        p.quiet,
+                    )),
+            )
+            .child(
+                button("close-note", "Cancel", p, cx, |t, _, _| t.cancel_edit())
+                    .size(px(36.))
+                    .justify_center()
+                    .child(text("×", 22., 24., p.quiet)),
+            );
+        let mut choices = row()
+            .w(px(160.))
+            .h(px(39.))
+            .p(px(4.))
+            .gap(px(4.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .rounded(px(8.))
+            .bg(rgb(if self.dark { p.hover } else { 0xf3f4f6 }));
+        for (label, on) in [("Write", false), ("Preview", true)] {
+            choices = choices.child(
+                button(label, label, p, cx, move |t, _, _| t.article().preview = on)
+                    .flex_1()
+                    .justify_center()
+                    .h(px(28.))
+                    .child(
+                        text(
+                            label,
+                            10.,
+                            15.,
+                            if on == preview { p.button } else { p.quiet },
+                        )
+                        .font_weight(FontWeight::BOLD),
+                    )
+                    .when(on == preview, |d| d.shadow_sm().bg(rgb(p.stage))),
+            )
+        }
+        let tabs = row()
+            .child(caps("Note surface", p.muted).font_weight(FontWeight::BOLD))
+            .child(fill())
+            .child(choices);
+        let mut surface = sheet(color)
+            .flex_none()
+            .gap(px(12.))
+            .p(px(24.))
+            .min_h(px(420.));
+        if preview {
+            surface = surface
+                .child(
+                    text(title.read(cx).value().to_owned(), 24., 30., color.ink)
+                        .font_weight(FontWeight::BLACK),
+                )
+                .child(markdown(
+                    &md.read(cx).value().to_owned(),
+                    color,
+                    p,
+                    None,
+                    cx,
+                ))
+        } else {
+            for f in [&title, &md] {
+                f.update(cx, |e, _| {
+                    e.palette = Palette {
+                        stage: color.bg,
+                        button: color.ink,
+                        ink: color.ink,
+                        line: color.bg,
+                        rail: color.bg,
+                        ..p
+                    }
+                })
+            }
+            surface=surface.child(div().relative().pt(px(3.)).child(title.clone()).when(title.read(cx).value().is_empty(),|v|v.child(text("Title",24.,30.,color.ink).opacity(0.4).font_weight(FontWeight::BLACK).absolute().top(px(13.)))))
+ .child(div().relative().border_t_1().border_color(rgba(0x00000019)).child(md.clone()).when(md.read(cx).value().is_empty(),|v|v.child(text("Write in markdown. - [ ] starts a checklist item.\n\nFiles you add are linked here, like ![chart](chart.png).",14.,23.,color.ink).opacity(0.4).absolute().inset_0().pt(px(12.)))))
+        }
+        let mut tools = row().flex_wrap().gap(px(6.));
+        for label in ["Bold", "Italic", "List", "Checklist item", "Code"] {
+            let f = md.clone();
+            tools = tools.child(chip(label, label, p, cx, move |_, w, cx| {
+                format_field(&f, label, w, cx)
+            }))
+        }
+        tools = tools.child(chip("add", "Add file", p, cx, |t, _, cx| {
+            t.note_files(true, cx)
+        }));
+        for (i, f) in files.iter().enumerate() {
+            let key = id.clone();
+            tools = tools.child(chip(
+                ("remove", i),
+                format!("{} ×", f.filename.as_deref().unwrap_or_default()),
+                p,
+                cx,
+                move |t, _, cx| {
+                    let a = t.article();
+                    if a.busy || i >= a.files.len() {
+                        return;
+                    }
+                    let f = a.files.remove(i);
+                    let n = &t.pages.notes;
+                    let value = n
+                        .value(&key, "Write in markdown", cx)
+                        .replace(&link(&f), "");
+                    n.set(&key, "Write in markdown", &value, cx)
+                },
+            ))
+        }
+        let mut colors = row()
+            .gap(px(8.))
+            .flex_wrap()
+            .child(text(color.label, 12., 16., p.quiet));
+        for s in PAPERS {
+            colors = colors.child(
+                button(s.name, s.label, p, cx, move |t, _, _| {
+                    t.article().color = s.name.into()
+                })
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(if color.name == s.name { p.ink } else { p.line }))
+                .child(swatch(s.swatch, 20.)),
+            )
+        }
+        let actions = row()
+            .gap(px(8.))
+            .when(id != "new", |v| {
+                v.child(chip("delete", "Delete", p, cx, move |t, w, cx| {
+                    t.delete_note(d.clone(), p, w, cx)
+                }))
+            })
+            .child(fill())
+            .child(chip("cancel", "Cancel", p, cx, |t, _, _| t.cancel_edit()))
+            .child(
+                chip("save", "Save", p, cx, move |t, _, cx| t.save_draft(&id, cx))
+                    .when(disabled, |s| s.opacity(0.5)),
+            );
+        column()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .child(head)
+            .child(
+                column()
+                    .p(px(20.))
+                    .gap(px(24.))
+                    .bg(rgb(p.hover))
+                    .child(tabs)
+                    .child(surface)
+                    .child(colors)
+                    .child(tools)
+                    .child(
+                        row()
+                            .gap(px(12.))
+                            .child("Lives for")
+                            .child(div().w(px(96.)).child(ttl))
+                            .child("days"),
+                    )
+                    .child(actions),
+            )
+    }
+}
+fn markdown(source: &str, color: Paper, p: Palette, doc: Option<&Doc>, cx: &mut Cx) -> Div {
+    let host = cx.weak_entity();
+    let mut md = source.to_owned();
+    let files: Vec<_> = doc
+        .into_iter()
+        .flat_map(|d| d.files.iter().flatten())
+        .cloned()
+        .collect();
+    for f in &files {
+        let name = f.filename.as_deref().unwrap_or_default();
+        if !name.is_empty() {
+            md = md
+                .replace(&format!("]({name})"), &format!("](attachment:{name})"))
+                .replace("![", "[")
+        }
+    }
+    let note = doc.cloned();
+    let v = content::View::new(
+        Palette {
+            stage: color.bg,
+            ink: color.ink,
+            ..p
+        },
+        Rc::new(move |event, _, cx| {
+            if let content::Action::Link(url) = event {
+                if let Some(name) = url.strip_prefix("attachment:")
+                    && let Some(file) = files.iter().find(|f| f.filename.as_deref() == Some(name))
+                    && let Some(d) = &note
+                {
+                    let _ = host.update(cx, |t, cx| {
+                        t.open_note_file(d.clone(), file.clone(), false, cx)
+                    });
+                } else if url.starts_with("https://") || url.starts_with("http://") {
+                    cx.open_url(&url)
+                }
+            }
+        }),
+        cx,
+    );
+    content::Document::parse(&md).view(&v)
+}
+
+impl Desktop {
+    pub(super) fn note_reader(
+        &mut self,
+        d: Doc,
+        team: bool,
+        p: Palette,
+        w: &Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let color = paper(d.color.as_deref().unwrap_or_default());
+        let id = d.id.clone().unwrap_or_default();
+        let wide = width(self, w) >= 1024. && !self.article().enlarged;
+        let mut sheet = sheet(color)
+            .p(px(if wide { 40. } else { 24. }))
+            .gap(px(12.))
+            .child(
+                text(
+                    d.title.clone().unwrap_or_default(),
+                    if wide { 30. } else { 24. },
+                    37.5,
+                    color.ink,
+                )
+                .font_weight(FontWeight::BLACK),
+            )
+            .child(text(
+                format!("{} · updated {}", owner(&self.board, &d), stamp(&d)),
+                11.,
+                16.,
+                color.ink,
+            ))
+            .child(div().border_t_1().border_color(rgba(0x00000019)).my(px(8.)));
+        let source = d.markdown.as_deref().unwrap_or_default();
+        let checks = if team { Vec::new() } else { items(source) };
+        let lines = source.lines().collect::<Vec<_>>();
+        let mut start = 0;
+        for item in checks {
+            if item.line > start {
+                sheet = sheet.child(markdown(
+                    &lines[start..item.line].join("\n"),
+                    color,
+                    p,
+                    Some(&d),
+                    cx,
+                ))
+            }
+            start = item.line + 1;
+            let doc = d.clone();
+            let i = item.clone();
+            let assign = item.clone();
+            let other = d.clone();
+            let mut check = row()
+                .gap(px(8.))
+                .items_start()
+                .child(
+                    button(
+                        ("check", item.line),
+                        "Toggle item",
+                        p,
+                        cx,
+                        move |t, _, cx| t.edit_item(doc.clone(), i.clone(), None, false, cx),
+                    )
+                    .mt(px(4.))
+                    .size(px(15.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(color.ink))
+                    .justify_center()
+                    .when(item.done, |d| {
+                        d.bg(rgb(color.ink)).child(text("✓", 11., 13., 0xffffff))
+                    }),
+                )
+                .child(fill().child(markdown(&item.title, color, p, Some(&d), cx)));
+            if item.assigned
+                && let Some((_, tail)) = lines[item.line].rsplit_once(" → [@")
+                && let Some((name, link)) = tail.split_once("](")
+            {
+                let path = link.split([' ', ')']).next().unwrap_or_default().to_owned();
+                if path.starts_with("/workspaces/") {
+                    let doc = d.clone();
+                    let i = item.clone();
+                    check = check
+                        .child(
+                            chip(
+                                ("assignee", item.line),
+                                format!("@{name}"),
+                                p,
+                                cx,
+                                move |t, _, _| t.visit(path.clone()),
+                            )
+                            .bg(rgb(color.swatch)),
+                        )
+                        .child(chip(
+                            ("manual", item.line),
+                            if item.manual { "Auto" } else { "Manual" },
+                            p,
+                            cx,
+                            move |t, _, cx| t.edit_item(doc.clone(), i.clone(), None, true, cx),
+                        ))
+                }
+            }
+            sheet = sheet.child(
+                check.child(
+                    button(
+                        ("assign", item.line),
+                        "Assign to workspace",
+                        p,
+                        cx,
+                        move |t, w, cx| {
+                            let spaces = t.board.spaces.clone();
+                            let d = other.clone();
+                            let i = assign.clone();
+                            t.choose(
+                                "Assign to workspace",
+                                spaces.iter().map(|s| s.name.clone()).collect(),
+                                None,
+                                p,
+                                w,
+                                cx,
+                                move |t, j, _, cx| {
+                                    t.edit_item(
+                                        d.clone(),
+                                        i.clone(),
+                                        Some(spaces[j].clone()),
+                                        false,
+                                        cx,
+                                    )
+                                },
+                            )
+                        },
+                    )
+                    .child(text("@", 14., 22., color.ink)),
+                ),
+            )
+        }
+        if start < lines.len() {
+            sheet = sheet.child(markdown(&lines[start..].join("\n"), color, p, Some(&d), cx))
+        }
+        let mut side = column()
+            .gap(px(12.))
+            .min_w_0()
+            .when(wide, |s| s.w(px(304.)))
+            .when(!wide, |s| s.w_full())
+            .child(chip("copy-id", format!("Id   {id}"), p, cx, {
+                let id = id.clone();
+                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))
+            }))
+            .child(text(
+                format!(
+                    "Expires   {}",
+                    d.expires_at
+                        .as_deref()
+                        .and_then(|s| s.get(..10))
+                        .unwrap_or("—")
+                ),
+                12.,
+                16.,
+                p.quiet,
+            ));
+        for (label, files) in [("Linked files", &d.files), ("Attachments", &d.attachments)] {
+            if !team && label == "Attachments" {
+                side = side.child(chip("attach", "Attach files", p, cx, |t, _, cx| {
+                    t.note_files(false, cx)
+                }))
+            }
+            if let Some(files) = files.as_ref().filter(|v| !v.is_empty()) {
+                side = side.child(caps(label, p.quiet));
+                for f in files {
+                    let file = f.clone();
+                    let copy = f.clone();
+                    let doc = d.clone();
+                    let note = d.clone();
+                    let id = format!("{label}{}", f.id.as_deref().unwrap_or_default());
+                    let name = f.filename.clone().unwrap_or_default();
+                    side = side.child(
+                        row()
+                            .gap(px(6.))
+                            .child(
+                                button(id.clone(), name.clone(), p, cx, move |t, _, cx| {
+                                    t.open_note_file(doc.clone(), file.clone(), false, cx)
+                                })
+                                .flex_1()
+                                .min_w_0()
+                                .child(text(name, 12., 18., p.button).underline().truncate()),
+                            )
+                            .child(text(
+                                format!("{} B", f.size.unwrap_or_default()),
+                                10.,
+                                15.,
+                                p.quiet,
+                            ))
+                            .child(chip(
+                                format!("download-{id}"),
+                                "↓",
+                                p,
+                                cx,
+                                move |t, _, cx| {
+                                    t.open_note_file(note.clone(), copy.clone(), true, cx)
+                                },
+                            )),
+                    )
+                }
+            }
+        }
+        if !team {
+            side = side.child(self.personal_side(d, p, cx))
+        }
+        if wide {
+            row().items_start().gap(px(32.)).child(sheet).child(side)
+        } else {
+            column()
+                .gap(px(32.))
+                .child(sheet.flex_none().w_full())
+                .child(side)
+        }
+    }
+    fn personal_side(&mut self, d: Doc, p: Palette, cx: &mut Cx) -> Div {
+        let id = d.id.clone().unwrap_or_default();
+        let mut side = column().gap(px(10.));
+        let a = self.article();
+        if let Some(error) = &a.share_error {
+            side = side.child(chip(
+                "retry-share",
+                format!("{error}   Retry"),
+                p,
+                cx,
+                |t, _, _| t.article().revision = None,
+            ))
+        }
+        if !a.teams.is_empty() {
+            side = side.child(caps("Sharing", p.quiet))
+        }
+        for team in &a.teams {
+            let team = team.clone();
+            let remove = a.shares.iter().any(|s| s.team_id == team.id);
+            let note = id.clone();
+            let title = team.name.clone().unwrap_or_default();
+            side = side.child(chip(
+                format!("team-{title}"),
+                format!(
+                    "{} {title}",
+                    if remove {
+                        "Stop sharing with"
+                    } else {
+                        "Share with"
+                    }
+                ),
+                p,
+                cx,
+                move |t, w, cx| {
+                    let team = team.clone();
+                    let note = note.clone();
+                    if remove {
+                        t.choose(
+                            "Stop sharing this note?",
+                            vec!["Cancel".into(), "Stop sharing".into()],
+                            None,
+                            p,
+                            w,
+                            cx,
+                            move |t, i, _, cx| {
+                                if i == 1 {
+                                    t.switch_share(note.clone(), team.clone(), true, cx)
+                                }
+                            },
+                        )
+                    } else {
+                        t.switch_share(note, team, false, cx)
+                    }
+                },
+            ))
+        }
+        if let Some(tasks) = d.tasks.as_ref().filter(|v| !v.is_empty()) {
+            side = side.child(caps("Related tasks", p.quiet));
+            for task in tasks {
+                let ws = task.workspace_id.clone().unwrap_or_default();
+                let key = Key {
+                    space: ws.clone(),
+                    id: task.task_id.clone().unwrap_or_default(),
+                };
+                let path = key.path(&format!("/pano/{id}/chat"));
+                let name = self.board.space(&ws).map_or(ws.clone(), |s| s.name.clone());
+                side = side.child(
+                    row()
+                        .gap(px(8.))
+                        .child(chip(
+                            format!("task-{}", key.id),
+                            format!(
+                                "{} · {}",
+                                key.id,
+                                task.status.as_deref().unwrap_or_default()
+                            ),
+                            p,
+                            cx,
+                            move |t, _, _| t.visit(path.clone()),
+                        ))
+                        .child(chip(
+                            format!("ws-{}", key.id),
+                            name,
+                            p,
+                            cx,
+                            move |t, _, _| t.visit(format!("/workspaces/{ws}")),
+                        )),
+                )
+            }
+        }
+        side = side.child(caps("Comments", p.quiet));
+        let comments = d.comments.as_deref().unwrap_or_default();
+        if comments.is_empty() {
+            side = side.child(text("No comments yet.", 12., 16., p.quiet))
+        }
+        for c in comments {
+            let name = c
+                .workspace_id
+                .as_deref()
+                .and_then(|v| self.board.space(v))
+                .map_or("You", |s| &s.name);
+            side = side
+                .child(text(name.to_string(), 11., 16., p.quiet).font_weight(FontWeight::BOLD))
+                .child(markdown(
+                    c.body.as_deref().unwrap_or_default(),
+                    Paper {
+                        bg: p.stage,
+                        ink: p.button,
+                        ..PAPERS[0]
+                    },
+                    p,
+                    None,
+                    cx,
+                ))
+        }
+        let input = self
+            .pages
+            .notes
+            .field(&id, "Comment", "", Mode::TextArea(2), p, cx);
+        let raw = input.read(cx).value().to_owned();
+        if let Some((prefix, q)) = raw
+            .rsplit_once(" #")
+            .filter(|(_, q)| !q.contains(char::is_whitespace))
+            && let Some((_, name)) = prefix.rsplit_once('@')
+            && let Some(ws) = self.board.spaces.iter().find(|s| s.name == name)
+        {
+            for task in self
+                .board
+                .tasks
+                .iter()
+                .filter(|task| {
+                    task.key.space == ws.id
+                        && (task.key.id.contains(q)
+                            || task.title.to_lowercase().contains(&q.to_lowercase()))
+                })
+                .take(6)
+            {
+                let next = format!("{prefix} #{} ", task.key.id);
+                let key = id.clone();
+                side = side.child(chip(
+                    format!("mention-task-{}", task.key.id),
+                    format!("#{} {}", task.key.id, task.title),
+                    p,
+                    cx,
+                    move |t, _, cx| t.pages.notes.set(&key, "Comment", &next, cx),
+                ))
+            }
+        }
+        if let Some((prefix, q)) = raw
+            .rsplit_once('@')
+            .filter(|(_, q)| !q.contains(char::is_whitespace))
+        {
+            for space in self
+                .board
+                .spaces
+                .iter()
+                .filter(|s| s.name.to_lowercase().contains(&q.to_lowercase()))
+                .take(5)
+            {
+                let next = format!("{prefix}@{} ", space.name);
+                let key = id.clone();
+                side = side.child(chip(
+                    format!("mention-{}", space.id),
+                    format!("@{}", space.name),
+                    p,
+                    cx,
+                    move |t, _, cx| t.pages.notes.set(&key, "Comment", &next, cx),
+                ))
+            }
+        }
+        side.child(input)
+            .child(chip("comment", "Comment", p, cx, move |t, _, cx| {
+                t.post_comment(d.clone(), cx)
+            }))
+    }
+}
+
+fn mention_targets(text: &str, spaces: &[Space]) -> Vec<(Space, Option<String>)> {
+    let mut targets = vec![];
+    for s in spaces {
+        let mut found = false;
+        let mut ids = HashSet::new();
+        for (start, _) in text.match_indices(&format!("@{}", s.name)) {
+            if start > 0 && !text[..start].ends_with(char::is_whitespace) {
+                continue;
+            }
+            let tail = &text[start + s.name.len() + 1..];
+            if tail.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '-') {
+                continue;
+            }
+            found = true;
+            if let Some(raw) = tail.strip_prefix(" #") {
+                let id = raw
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .next()
+                    .unwrap_or_default();
+                if !id.is_empty() && !raw[id.len()..].starts_with(['-', '_']) && ids.insert(id) {
+                    targets.push((s.clone(), Some(id.into())))
+                }
+            }
+        }
+        if found && ids.is_empty() {
+            targets.push((s.clone(), None))
+        }
+    }
+    targets
+}
+#[test]
+fn mention_requires_an_explicit_task() {
+    let board = Board::demo();
+    let targets = mention_targets(
+        "mail@Observatory @Observatory #t0 @Observatory #t0 @Observatory-north!",
+        &board.spaces,
+    );
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0].1.as_deref(), Some("t0"));
+    assert!(targets[1].1.is_none());
 }

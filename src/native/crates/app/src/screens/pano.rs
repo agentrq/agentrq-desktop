@@ -520,6 +520,7 @@ impl Desktop {
                         .notes
                         .docs
                         .retain(|doc| doc.id.as_deref() != Some(id));
+                    t.pages.articles.remove(&format!("/pano/{id}"));
                     t.pages.notes.fields.retain(|(k, _), _| k != id);
                     t.pages.refresh();
                     if base(&t.path) == format!("/pano/{id}") {

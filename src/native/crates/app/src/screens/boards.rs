@@ -19,10 +19,14 @@ mod kanban;
 #[path = "pano.rs"]
 mod pano;
 
+#[path = "pano_doc.rs"]
+mod pano_doc;
+
 #[derive(Default)]
 pub(super) struct Pages {
     board: kanban_board::State,
     notes: pano::Notes,
+    articles: HashMap<String, pano_doc::Article>,
     revision: u64,
 }
 impl Pages {
@@ -99,6 +103,7 @@ impl Desktop {
             "V013" => self.kanban_page(p, compact, cx),
             "V014" => self.global_board(p, compact, cx),
             "V021" => self.notes_page(p, w, cx),
+            "V020" => self.personal_doc(p, w, cx),
             _ => unreachable!(),
         }
     }

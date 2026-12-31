@@ -24,7 +24,6 @@ mod new_organization;
 mod no_organization;
 mod no_plan;
 mod not_found;
-mod pano_doc;
 pub(crate) mod session_terminal;
 mod skills;
 mod slack_callback;
@@ -106,7 +105,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V017" => return Outlet::Operations("V017"),
         "V018" => return Outlet::Operations("V018"),
         "V019" => return Outlet::Account(not_found::render),
-        "V020" => pano_doc::render,
+        "V020" => return Outlet::Boards,
         "V021" => return Outlet::Boards,
         "V022" => return Outlet::Workspace,
         "V023" => return Outlet::Workspace,
