@@ -503,7 +503,12 @@ impl Render for Editor {
             move |bounds, _, w, cx| {
                 view.update(cx, |this, cx| {
                     if this.bounds.size.width != bounds.size.width {
-                        cx.notify()
+                        // Rows were wrapped at the previous width. A notification
+                        // during paint can be consumed by the current frame.
+                        let editor = view.downgrade();
+                        w.on_next_frame(move |_, cx| {
+                            let _ = editor.update(cx, |_, cx| cx.notify());
+                        });
                     }
                     this.bounds = bounds;
                     this.paint(bounds, w, cx);
