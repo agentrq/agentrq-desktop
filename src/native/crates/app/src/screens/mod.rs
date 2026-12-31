@@ -77,7 +77,7 @@ pub enum Outlet {
 pub fn renderer(id: &str) -> Outlet {
     Outlet::Page(match id {
         "AV001" => return Outlet::Account(invitation::render),
-        "AV002" => new_organization::render,
+        "AV002" => return Outlet::Account(new_organization::render),
         "AV003" => no_organization::render,
         "AV004" => return Outlet::Account(team_issue::render),
         "AV005" => return Outlet::Account(team_project::render),
