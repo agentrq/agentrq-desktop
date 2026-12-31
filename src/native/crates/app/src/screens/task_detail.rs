@@ -679,7 +679,7 @@ impl Desktop {
                     let k = key.clone();
                     let id = m.id.clone();
                     buttons = buttons.child(
-                        button(format!("{action}-{i}"), label, p, cx, move |t, _, _| {
+                        answer(format!("{action}-{i}"), label, p, cx, move |t, _, _| {
                             let Some(m) = t
                                 .threads
                                 .get(&k)
@@ -723,7 +723,7 @@ impl Desktop {
                 let mid = m.id.clone();
                 let req = m.request.clone();
                 block = block.child(
-                    button(
+                    answer(
                         format!("always-{i}"),
                         "Always allow",
                         p,

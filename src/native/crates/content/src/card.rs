@@ -516,7 +516,7 @@ impl Card {
         let selected = v.tabs.borrow().get(&i).copied().unwrap_or_default();
         let button = |key: String, label: String, action: Action| {
             let dispatch = v.send.clone();
-            v.button(SharedString::from(key), label, move |w, cx| {
+            v.answer(SharedString::from(key), label, move |w, cx| {
                 if active {
                     dispatch(action.clone(), w, cx)
                 }

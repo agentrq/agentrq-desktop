@@ -108,17 +108,38 @@ pub(crate) fn pretty(lang: &str, text: &str) -> Option<Line> {
     Some(highlight(lang, &result))
 }
 impl View {
+    /// A button that answers the agent: see [`ui::rows::once`].
+    pub(crate) fn answer(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        self.pressable(id, label, move |e, w, cx| {
+            if e.click_count() <= 1 {
+                click(w, cx)
+            }
+        })
+    }
     pub(crate) fn button(
         &self,
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
+        self.pressable(id, label, move |_, w, cx| click(w, cx))
+    }
+    fn pressable(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
         let p = self.palette;
         let label = label.into();
-        ui::rows::button(id, label.clone(), p, move |_, w, cx| {
+        ui::rows::button(id, label.clone(), p, move |e, w, cx| {
             cx.stop_propagation();
-            click(w, cx)
+            click(e, w, cx)
         })
         .px(px(7.))
         .py(px(5.))

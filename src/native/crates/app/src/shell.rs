@@ -112,6 +112,27 @@ fn button(
     cx: &Context<Desktop>,
     act: impl Fn(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
 ) -> Stateful<Div> {
+    pressable(id, label, p).on_click(cx.listener(move |this, _, window, cx| {
+        act(this, window, cx);
+        cx.notify()
+    }))
+}
+/// A button that answers a card, which a double click must not do twice.
+fn answer(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    cx: &Context<Desktop>,
+    act: impl Fn(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
+) -> Stateful<Div> {
+    pressable(id, label, p).on_click(ui::rows::once(cx.listener(
+        move |this, _, window, cx| {
+            act(this, window, cx);
+            cx.notify()
+        },
+    )))
+}
+fn pressable(id: impl Into<ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
     row()
         .id(id)
         .role(Role::Button)
@@ -122,10 +143,6 @@ fn button(
         .tab_stop(true)
         .hover(move |s| s.bg(rgb(p.line)))
         .focus_visible(move |s| s.bg(rgb(p.line)))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            act(this, window, cx);
-            cx.notify()
-        }))
 }
 // Text tracking for the short, uppercase control labels.
 fn caps(label: &str, color: u32) -> Div {

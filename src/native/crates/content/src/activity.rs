@@ -204,7 +204,7 @@ impl Activity {
                     let id = id.clone();
                     let send = v.send.clone();
                     row = row.child(
-                        v.button(
+                        v.answer(
                             SharedString::from(format!("{id}-{answer:?}")),
                             answer.label(),
                             move |w, cx| {

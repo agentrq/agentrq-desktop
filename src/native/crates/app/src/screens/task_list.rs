@@ -357,7 +357,7 @@ impl Desktop {
                             .as_ref()
                             .map(|q| (q.message.clone(), q.request.clone()));
                         actions = actions.child(
-                            button(format!("{label}-{}", k.id), label, p, cx, move |t, _, _| {
+                            answer(format!("{label}-{}", k.id), label, p, cx, move |t, _, _| {
                                 if let Some((id, req)) = &request {
                                     t.dispatch(Command::Permission(
                                         k.clone(),

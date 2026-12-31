@@ -30,6 +30,19 @@ pub fn button(
         })
         .on_click(click)
 }
+/// Drops the later clicks of a double click. An answered card goes and the
+/// next moves under the pointer, where the second click would answer it too.
+pub fn once(
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |e, w, cx| {
+        if e.click_count() <= 1 {
+            click(e, w, cx)
+        } else {
+            cx.stop_propagation()
+        }
+    }
+}
 pub fn text(label: impl Into<SharedString>, size: f32, line: f32, color: u32) -> Div {
     let label = label.into();
     let body = div()
@@ -605,5 +618,32 @@ impl Feedback {
                 20.,
                 if error { 0xfb2c36 } else { p.quiet },
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::once;
+    use gpui::{ClickEvent, MouseClickEvent, MouseDownEvent, MouseUpEvent, TestAppContext};
+    #[gpui::test]
+    fn a_double_click_answers_once(cx: &mut gpui::TestAppContext) {
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = count.clone();
+        let click = once(move |_, _, _| seen.set(seen.get() + 1));
+        let cx = cx.add_empty_window();
+        for clicks in [1, 2, 3] {
+            let event = ClickEvent::Mouse(MouseClickEvent {
+                down: MouseDownEvent {
+                    click_count: clicks,
+                    ..Default::default()
+                },
+                up: MouseUpEvent {
+                    click_count: clicks,
+                    ..Default::default()
+                },
+            });
+            cx.update(|w, app| click(&event, w, app));
+        }
+        assert_eq!(count.get(), 1);
     }
 }
