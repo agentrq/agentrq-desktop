@@ -139,6 +139,30 @@ impl Local {
         self.cache.forget_all()
     }
 
+    /// Copy the attachment tree of the same legacy profile after checking
+    /// its owner during preference import. Reading the old store through
+    /// AttachmentStore directly would change its LRU timestamps.
+    pub fn import_attachments(&self, source: &Path) -> Result<bool> {
+        let dest = self.dir.join("attachments");
+        if dest.try_exists()? || !self.dir.join("owner-verified-v1").try_exists()? {
+            return Ok(false);
+        }
+        if self.dir.canonicalize()?.starts_with(source.canonicalize()?) {
+            return Err(Error::Invalid("native directory inside source"));
+        }
+        let staging = tempfile::Builder::new()
+            .prefix("attachments-v1-")
+            .tempdir_in(&self.dir)?;
+        let backup = staging.path().join("backup");
+        copy_attachments(source, &backup)?;
+        let restored = staging.path().join("cache");
+        copy_attachments(&backup, &restored)?;
+        fs::rename(restored, dest)?;
+        let _ = staging.keep();
+        self.cache.evict();
+        Ok(true)
+    }
+
     /// First run only. Pass a partition's Local Storage/leveldb directory,
     /// its origin-specific WebKit .localstorage file, or a JSON string map.
     /// The origin filters unrelated sites in a shared partition.
@@ -202,6 +226,9 @@ impl Local {
                 _ => {}
             }
         }
+        if mine {
+            write_private(&self.dir.join("owner-verified-v1"), b"1")?;
+        }
         self.write(&state)?;
         self.settings = state;
         Ok(true)
@@ -239,6 +266,47 @@ fn backup(src: &Path, dir: &Path) -> Result<PathBuf> {
     copy_store(src, &file)?;
     let _ = tmp.keep();
     Ok(file)
+}
+fn copy_attachments(source: &Path, dest: &Path) -> Result<()> {
+    fn entries(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
+        let mut entries = vec![];
+        for entry in fs::read_dir(dir)? {
+            let f = entry?;
+            if f.file_name()
+                .to_str()
+                .is_some_and(|s| s.bytes().all(|b| b.is_ascii_alphanumeric()))
+            {
+                entries.push(f);
+            }
+        }
+        Ok(entries)
+    }
+    fs::create_dir(dest)?;
+    for workspace in entries(source)? {
+        if !workspace.file_type()?.is_dir() {
+            continue;
+        }
+        for task in entries(&workspace.path())? {
+            if !task.file_type()?.is_dir() {
+                continue;
+            }
+            for file in entries(&task.path())? {
+                if !file.file_type()?.is_file() || file.metadata()?.len() > MAX_ATTACHMENT_BYTES {
+                    continue;
+                }
+                let meta = file.path().with_extension("meta");
+                if !meta.is_file() || meta.is_symlink() || meta.metadata()?.len() > 65536 {
+                    continue;
+                }
+                let dir = dest.join(workspace.file_name()).join(task.file_name());
+                fs::create_dir_all(&dir)?;
+                let target = dir.join(file.file_name());
+                fs::copy(file.path(), &target)?;
+                fs::copy(meta, target.with_extension("meta"))?;
+            }
+        }
+    }
+    Ok(())
 }
 fn copy_store(src: &Path, dst: &Path) -> Result<()> {
     let ty = src.symlink_metadata()?.file_type();
@@ -382,11 +450,27 @@ mod tests {
             "text/plain",
             ""
         ));
-        assert!(a.cache(url, b"body", "text/plain", ""));
+        let legacy = root.join("old-cache");
+        let old = AttachmentStore::new(legacy.to_str().unwrap(), DiskFs);
+        assert!(old.write(
+            url,
+            b"body",
+            WriteOptions {
+                content_type: "text/plain",
+                content_disposition: "",
+                size: Some(4)
+            }
+        ));
+        let original = legacy.join("w/t/a");
+        let modified = original.metadata().unwrap().modified().unwrap();
+        assert!(a.import_attachments(&legacy).unwrap());
+        assert_eq!(original.metadata().unwrap().modified().unwrap(), modified);
+        assert!(!a.import_attachments(&legacy).unwrap());
         assert_eq!(a.attachment(url).unwrap().body, b"body");
         let mut b = open(root, "other");
         assert!(b.import(&path, "app://localhost").unwrap());
         assert_eq!(b.settings.queued("w", "t"), 0);
+        assert!(!b.import_attachments(&legacy).unwrap());
         assert!(b.attachment(url).is_none());
         assert!(a.clear_cache());
         assert_eq!(fs::read(&path).unwrap(), before);

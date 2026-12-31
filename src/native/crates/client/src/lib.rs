@@ -3,6 +3,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! UI-independent sign-in, account profiles, typed records and live events.
+//!
+//! * [session::Profiles] owns the server choice and one [session::Session]
+//!   per profile and server. Construct it on a worker using the native data
+//!   directory. A root token signs in through [session::Session::password].
+//! * [routes] builds typed requests. Await [api::Request::send] on a Tokio
+//!   worker, or [api::Request::response] for download metadata. Drop a future
+//!   to cancel it. Bind writes to the selected account with [api::Request::account].
+//! * [live::Live] runs its own network and parsing worker. Keep the handle
+//!   until logout, and drain each subscription on a background task. Forward
+//!   the latest immutable snapshot to the view, processing every event in order.
+//! * [local::Local] keeps per-account drafts, queues and preferences. Use
+//!   [local::import_profiles] before opening Profiles and [local::Local::import]
+//!   before the first save. Both take explicit paths to closed legacy stores.
+//!
+//! ```no_run
+//! # async fn show(api: client::api::Api) -> client::api::Result<()> {
+//! let page = client::routes::get_workspaces_id_tasks("workspace")
+//!     .query("limit", 50).send(&api).await?;
+//! let live = client::live::Live::start(api)?;
+//! let mut frames = live.subscribe();
+//! live.open_task("workspace", "task");
+//! while let Some(frame) = frames.recv().await {
+//!     if let Some(thread) = frame.state.tasks.get("task") {
+//!         println!("{} messages", thread.messages.len());
+//!     }
+//! }
+//! # Ok(()) }
+//! ```
 pub use agentrq_desktop_core::{auth, profiles, sse};
 
 /// A workspace visible to the signed-in profile.
