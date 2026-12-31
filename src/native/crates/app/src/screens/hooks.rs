@@ -29,7 +29,7 @@ fn upload(_o: &mut Ops, key: String, cx: &mut Cx) {
                 o.request(
                     cx,
                     move |api| async move {
-                        let bytes = std::fs::read(path)?;
+                        let bytes = compress(std::fs::File::open(path)?)?;
                         let hook = if key.is_empty() {
                             post_hooks(bytes)
                         } else {
@@ -185,4 +185,26 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         ))
     }
     page.child(rows)
+}
+
+// The client sets Content-Encoding on wasm uploads. Stream from disk so the
+// uncompressed module does not need to be held alongside the upload body.
+pub(super) fn compress(mut source: impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::copy(&mut source, &mut out)?;
+    out.finish()
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn compressed_hook() {
+        use std::io::Read;
+        let wasm = b"\0asm\x01\0\0\0";
+        let zipped = super::compress(&wasm[..]).unwrap();
+        let mut bytes = vec![];
+        flate2::read::GzDecoder::new(&zipped[..])
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, wasm)
+    }
 }

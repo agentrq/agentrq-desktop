@@ -233,7 +233,13 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         body = body
             .child(o.input("name", "Name", &name(&item), 1, cx))
-            .child(o.input("command", "Command", &command_line(&item["command"]), 1, cx));
+            .child(o.input(
+                "command",
+                "Command (full path and arguments)",
+                &command_line(&item["command"]),
+                1,
+                cx,
+            ));
         card = card.child(o.form(o.panel.clone(), body, "Save", cx, |o, cx| {
             let key = if id(&o.item).is_empty() {
                 o.val("id", cx)
@@ -445,9 +451,6 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
             },
         ))
     }
-    let version = selected
-        .and_then(|v| v["version"].as_str())
-        .map(str::to_owned);
     form = form
         .child(o.input("model", "Model", "", 1, cx))
         .child(o.input("effort", "Effort", "", 1, cx));
@@ -497,7 +500,7 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
                     mode: if gateway { optional("mode") } else { None },
                     autocompact: if gateway { None } else { optional("compact") },
                     allow_unverified: Some(unverified && consented(o)),
-                    acp_version: version.clone(),
+
                     cols: Some(100),
                     rows: Some(32),
                     ..Default::default()
