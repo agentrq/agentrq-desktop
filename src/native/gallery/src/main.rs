@@ -5,7 +5,10 @@
 use gpui::{Context, HeadlessAppContext, Role, Toggled, Window, div, prelude::*, px, rgb, size};
 use std::{env, fs::File, io::BufWriter, sync::Arc};
 
+gpui::actions!(gallery, [Next, Previous]);
+
 struct Switch {
+    root: gpui::FocusHandle,
     dark: bool,
     checked: bool,
 }
@@ -26,6 +29,9 @@ impl Render for Switch {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (background, track, border, knob) = self.palette();
         div()
+            .track_focus(&self.root)
+            .on_action(cx.listener(|_, _: &Next, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &Previous, window, cx| window.focus_prev(cx)))
             .size_full()
             .flex()
             .items_center()
@@ -76,6 +82,10 @@ fn main() {
     {
         let smoke = args[0] == "--smoke";
         gpui_platform::application().run(move |cx| {
+            cx.bind_keys([
+                gpui::KeyBinding::new("tab", Next, None),
+                gpui::KeyBinding::new("shift-tab", Previous, None),
+            ]);
             cx.open_window(Default::default(), move |window, cx| {
                 if smoke {
                     window.on_next_frame(|window, cx| {
@@ -86,11 +96,15 @@ fn main() {
                         );
                         cx.quit();
                     });
-                    window.request_animation_frame();
                 }
-                cx.new(|_| Switch {
-                    dark: false,
-                    checked: false,
+                cx.new(|cx| {
+                    let root = cx.focus_handle();
+                    window.focus(&root, cx);
+                    Switch {
+                        root,
+                        dark: false,
+                        checked: false,
+                    }
                 })
             })
             .detach_and_log_err(cx);
@@ -118,7 +132,8 @@ fn main() {
     );
     let window = cx
         .open_window(size(px(192.), px(96.)), |_, cx| {
-            cx.new(|_| Switch {
+            cx.new(|cx| Switch {
+                root: cx.focus_handle(),
                 dark: theme == "dark",
                 checked: state == "on",
             })
