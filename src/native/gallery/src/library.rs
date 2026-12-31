@@ -527,7 +527,7 @@ mod tests {
         cx.update(|_, app| assert_eq!(editor.read(app).value(), ""));
         cx.simulate_keystrokes("ctrl-shift-z shift-enter");
         cx.simulate_input("@S");
-        cx.simulate_keystrokes("enter enter");
+        cx.simulate_keystrokes("enter ctrl-enter");
         cx.update(|_, app| {
             assert_eq!(view.read(app).output, "Hello 👋 مرحبا\n/review \n@Sam ");
             assert!(editor.read(app).value().is_empty());
