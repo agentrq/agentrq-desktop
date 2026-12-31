@@ -20,6 +20,15 @@ const only = process.env.ONLY && new RegExp(process.env.ONLY)
 const test = id => '[data-test="' + id + '"]'
 
 async function exercise(page, sample, log) {
+  // Measure and shoot the same frame. Playwright's screenshot option alone
+  // fast-forwards transitions only after we have already measured the DOM.
+  await page.addStyleTag({ content: `
+    *, *::before, *::after {
+      transition: none !important;
+      animation: none !important;
+      scroll-behavior: auto !important;
+    }
+  ` })
   const { name, isolated, target, kind } = sample
   if (!isolated && /^(workspace|filtered|threshold|fork-|team|archive|no-archive)/.test(name)) {
     const expand = page.locator('[title="Expand sidebar"]')
@@ -82,10 +91,7 @@ async function exercise(page, sample, log) {
   const body = await page.locator('body').innerText()
   assert.doesNotMatch(body, /NaN|undefined|Invalid Date/)
   assert.deepEqual(log.errors, [])
-  log.bounds = await el.boundingBox()
-  log.accessibility = await page.locator('body').ariaSnapshot()
-  Object.assign(log, await page.evaluate(measure))
-  assert.equal(log.dark, sample.theme === 'dark')
+  return el
 }
 
 function measure() {
@@ -128,8 +134,22 @@ async function capture(sample) {
   })
   try {
     const log = await open(page, join(base, track, 'src/agentrq/frontend/dist'), sample)
-    await exercise(page, sample, log)
-    const png = await page.screenshot({ animations: 'disabled', caret: 'hide' })
+    const el = await exercise(page, sample, log)
+    let png
+    // A newly visible scrollbar can move centered text. Retake both the
+    // measurements and the image if layout changed across the screenshot.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      log.bounds = await el.boundingBox()
+      log.accessibility = await page.locator('body').ariaSnapshot()
+      Object.assign(log, await page.evaluate(measure))
+      png = await page.screenshot({ animations: 'disabled', caret: 'hide' })
+      if (JSON.stringify(await el.boundingBox()) === JSON.stringify(log.bounds)) break
+      png = null
+    }
+    assert.ok(png, 'Unstable capture bounds')
+    assert.equal(log.dark, theme === 'dark')
+    assert.deepEqual(log.errors, [])
+    if (!isolated && name === 'workspace') assert.equal(log.bounds.width, 224)
     assert.equal(png.readUInt32BE(16), Math.round(width * scale))
     writeFileSync(file + '.png', png)
     writeFileSync(file + '.json', JSON.stringify({

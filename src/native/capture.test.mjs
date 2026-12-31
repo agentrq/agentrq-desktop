@@ -82,6 +82,7 @@ if (evidence) {
           assert.deepEqual(meta.sample, { ...row, track, width, theme, scale })
           assert.equal(meta.dark, theme === 'dark')
           assert.equal(meta.dpr, scale)
+          if (!row.isolated && row.name === 'workspace') assert.equal(meta.bounds.width, 224)
           if (row.name.endsWith('-account')) assert.match(meta.accessibility, /Type DELETE ALL MY DATA to confirm/)
           assert.equal(bytes.readUInt32BE(16), Math.round(width * scale))
           assert.equal(bytes.readUInt32BE(20), 800 * scale)
