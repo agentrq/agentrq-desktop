@@ -5,6 +5,7 @@
 //! A single non-UI owner for profile state, requests, and document preparation.
 //! The live client batches stream events on its own runtime. Only changed
 //! message ranges cross the channel to the GPUI list.
+use crate::screens::workspace_device as device;
 use crate::{model::*, records};
 use async_channel::{Receiver, Sender};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -22,6 +23,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 pub enum Command {
     Change(Key, crate::shell::actions::Change),
+    Device(serde_json::Value),
     Login(String, String),
     Browser(String, String),
     Activate(String),
@@ -162,6 +164,7 @@ async fn run(
                 Default::default()
             }
         };
+        let local = device::open(&session.id, &session.api, &user).ok();
         let _ = out
             .send(Update::Signed(
                 user.name.or(user.email).unwrap_or_else(|| "Account".into()),
@@ -170,7 +173,7 @@ async fn run(
                 drafts,
             ))
             .await;
-        let next = online(&session, &rx, &out, notifications.as_ref()).await?;
+        let next = online(&session, &rx, &out, notifications.as_ref(), local).await?;
         let _ = out.send(Update::SignedOut(next.is_none())).await;
         match next {
             Some(Command::Activate(id)) => {
@@ -404,6 +407,7 @@ async fn online(
     rx: &Receiver<Command>,
     out: &Sender<Update>,
     notifications: Option<&system::Events>,
+    mut local: Option<client::local::Local>,
 ) -> Result<Option<Command>> {
     let api = &session.api;
     let live = Live::start(api.clone())?;
@@ -414,6 +418,10 @@ async fn online(
         Request(Command),
     }
     let mut last_status = Status::Connecting;
+    let mut muted = local
+        .as_mut()
+        .and_then(|l| device::update(l, serde_json::Value::Null).ok())
+        .unwrap_or_default();
     loop {
         let cmd = tokio::select! {
             frame = events.recv() => match frame { Some(frame) => Input::Live(frame), None => break },
@@ -445,7 +453,7 @@ async fn online(
                                     .and_then(|w| w.name.clone())
                                     .unwrap_or_default()
                             },
-                            &[],
+                            &muted,
                         );
                     }
                 }
@@ -482,6 +490,12 @@ async fn online(
                 }
                 let _ = out.send(Update::Board(state.board(&frame))).await;
                 if let Some(feed) = state.feed(&frame) {
+                    if let (Some(store), Some(key)) = (&mut local, &state.current)
+                        && let Some(thread) = frame.state.tasks.get(&key.id)
+                        && let Err(e) = device::remember(store, &thread.task)
+                    {
+                        let _ = out.send(Update::Notice(e.to_string())).await;
+                    }
                     let _ = out.send(feed).await;
                 }
                 if frame.state.status == Status::Online
@@ -491,6 +505,21 @@ async fn online(
                 }
             }
             Input::Request(cmd) => match cmd {
+                Command::Device(prefs) => {
+                    if let Some(local) = &mut local {
+                        match device::update(local, prefs) {
+                            Ok(ids) => {
+                                muted = ids;
+                                let _ = out
+                                    .send(Update::Notice("Device settings saved".into()))
+                                    .await;
+                            }
+                            Err(e) => {
+                                let _ = out.send(Update::Notice(e.to_string())).await;
+                            }
+                        }
+                    }
+                }
                 Command::Activate(_) | Command::Add | Command::Logout => return Ok(Some(cmd)),
                 Command::Registry => match r::get_acp_registry_agents().send(api).await {
                     Ok(r) => {

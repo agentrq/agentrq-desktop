@@ -33,7 +33,7 @@ mod team_projects;
 mod team_settings;
 mod team_workspace_settings;
 pub(crate) mod webhooks;
-mod workspace_settings;
+pub(crate) mod workspace_device;
 
 pub struct Screen<'a> {
     pub client: &'a client::Client,
@@ -119,7 +119,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V031" => return Outlet::Workspace,
         "V032" => return Outlet::Workspace,
         "V033" => return Outlet::Workspace,
-        "V034" => workspace_settings::render,
+        "V034" => return Outlet::Workspace,
         "V036" => return Outlet::Workspace,
         _ => panic!("unregistered screen {id}"),
     })

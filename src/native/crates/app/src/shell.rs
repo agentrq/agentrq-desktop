@@ -809,7 +809,6 @@ impl Render for Desktop {
                         w,
                         cx,
                     ),
-                    Outlet::Page(_) if id == "V034" && work::memory_route(&self.path) => self.workspace_page(id,p,width,cx),
                     Outlet::Workspace => self.workspace_page(id, p, width, cx),
                     Outlet::Boards => self.board_page(id, p, compact, w, cx),
                     Outlet::Connect | Outlet::Login => self.tasks(p,narrow,cx),

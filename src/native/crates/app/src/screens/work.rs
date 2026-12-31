@@ -41,10 +41,13 @@ mod workspace_analytics;
 mod workspace_detail;
 #[path = "workspace_form.rs"]
 mod workspace_form;
+#[path = "workspace_settings.rs"]
+mod workspace_settings;
 
 #[derive(Default)]
 pub(super) struct Pages {
     stack: bool,
+    features: Option<Value>,
     charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
     files: HashMap<String, Vec<std::path::PathBuf>>,
     schedules: HashMap<String, Entity<ui::forms::ScheduleInput>>,
@@ -76,8 +79,16 @@ impl Pages {
             .values()
             .any(|e| e.focus_handle(cx).is_focused(w))
     }
+    fn scope(&self) -> String {
+        let path = base(&self.route);
+        if path.ends_with("/settings") || path.contains("/skills") {
+            self.route.clone()
+        } else {
+            path.to_string()
+        }
+    }
     fn key(&self, k: &str) -> (String, String) {
-        (base(&self.route).into(), k.into())
+        (self.scope(), k.into())
     }
     fn get(&self, k: &str) -> &str {
         self.values.get(&self.key(k)).map_or("", String::as_str)
@@ -86,7 +97,8 @@ impl Pages {
         self.values.insert(self.key(k), v.into());
     }
     fn clear(&mut self) {
-        let path = base(&self.route);
+        let scope = self.scope();
+        let path = scope.as_str();
         self.files.remove(path);
         self.schedules.remove(path);
         self.originals.remove(path);
@@ -218,14 +230,7 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
-            "V034" => {
-                let ws = segment(&self.path, "workspaces");
-                column().flex_1().child(
-                    scroll("workspace-memories")
-                        .p(px(24.))
-                        .child(memories::render(self, &ws, p, cx)),
-                )
-            }
+            "V034" => workspace_settings::render(self, p, small, cx),
             "AV011" => skills::render(self, p, small, cx),
             "AV012" => team_analytics::render(self, p, small, cx),
             "V031" => workspace_analytics::render(self, p, small, cx),
@@ -570,7 +575,4 @@ fn deep_links() {
     assert_eq!(decode(&encode(name)), name);
     assert_eq!(decode("%zz"), "%zz");
     assert_eq!(query("/x?a=1&b=abc#top", "b"), "abc");
-}
-pub(super) fn memory_route(path: &str) -> bool {
-    query(path, "tab") == "memories"
 }
