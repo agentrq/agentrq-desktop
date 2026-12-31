@@ -1,10 +1,8 @@
-# Native desktop gallery
+# Native desktop
 
 [Open the Step 04 gallery instructions](gallery/README.md) for pinned versus GPUI comparisons.
 
-The gallery starts with a reference inventory. The Tauri app remains the
-visual reference and the shipped application. No native screen is approved
-by these checks.
+[Build and test the Rust desktop app](../../docs/agents/desktop-native.md). Use the pinned frontend for visual checks.
 
 See the [desktop map](../../docs/agents/desktop-native-parity.md) for
 routes, consuming screens, platform owners, state combinations and open
@@ -66,11 +64,6 @@ observations when comparing a new build.
   assets and platform behavior. Reconcile against the running reference.
   Refresh the pins in the inventory test and counts in the template test
   only after reviewing the changed fixtures.
-- Compare matching states at the same scale, theme, size and platform.
-  Require paired screenshots, a diff and interaction evidence before
-  approving each entry in the [component checklist](https://app.agentrq.com/pano/0oTpIFAwab4).
-  Check the [migration plan](https://app.agentrq.com/pano/0oTnYsCmw0I)
-  for sequencing and end-to-end acceptance criteria.
 
 ## Replay the Step 02 renderer fixtures
 

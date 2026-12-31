@@ -143,9 +143,9 @@ CI's `Verify scripts` job).
 
 ## Bridge members
 
-One row per member of `window.agentrq` (`src/bridge/index.js`) and the guest's
-`window.agentrq.panel` (`src/guest/panel.js`). `parity.test.js` holds every row
-to agentrq's `desktop/src/contract.js`: the same members, the same kind and
+One row per supported member of `window.agentrq` in `src/bridge/index.js`.
+The parity test checks the supported subset of `desktop/src/contract.js`
+for matching names, kind and
 arity, the command and payload keys it names, registered in all five places,
 with the arguments named as the command takes them. `verify-e2e` checks on Linux that the whole bridge is there.
 

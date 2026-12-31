@@ -8,9 +8,9 @@ comparison and review remain open for every [checklist entry](https://app.agentr
 
 | Register | How to use it |
 | --- | --- |
-| [Fixtures](../../src/native/fixtures.tsv) | Find one of 603 permanent IDs. Paths start under `src/`. The part names an embedded element, expression, slot or renderer. Follow the screen IDs back to the same table. V001 means shared shell. Consumers include transitive imports and runtime providers, so a screen is a candidate until observed in that state. |
-| [Routes](../../src/native/routes.tsv) | Follow the parent and each outlet to a screen ID. The 69 paths come from the pinned desktop `app.js`, including shell pages and page modes. The connection view V002 mounts separately from `agentrq/desktop/src/renderer/main.js`. The web admin table is excluded. |
-| [Platform](../../src/native/platform.tsv) | Each line number points into the [Tauri checklist](desktop-tauri-parity.md), including its commands, events and manual instructions. Owners are proposed native responsibilities. Port the named test or manual step. Linux, macOS and Windows start open wherever applicable. The matrix covers all 114 rows, including the contract, three Tauri Node download members and both guest members. |
+| [Fixtures](../../src/native/fixtures.tsv) | Find one of 575 permanent IDs. Paths start under `src/`. The part names an embedded element, expression, slot or renderer. Follow the screen IDs back to the same table. V001 means shared shell. Consumers include transitive imports and runtime providers, so a screen is a candidate until observed in that state. |
+| [Routes](../../src/native/routes.tsv) | Follow the parent and each outlet to a screen ID. The 68 paths come from the pinned desktop `app.js`, including shell pages and page modes. The connection view V002 mounts separately from `agentrq/desktop/src/renderer/main.js`. The web admin table is excluded. |
+| [Platform](../../src/native/platform.tsv) | Each line number points into the [Tauri checklist](desktop-tauri-parity.md), including its commands, events and manual instructions. Owners are proposed native responsibilities. Port the named test or manual step. Linux, macOS and Windows start open wherever applicable. The matrix covers the 104 supported rows. |
 | [Linux observations](../../src/native/linux.tsv) | Each sample lists the requested route or action, actual matched records, mounted fixture IDs and counts by role, input type or tag. A mounted component may be hidden. The controls column counts DOM elements with layout rectangles, including containers with roles. |
 | [Isolated states](../../src/native/isolated.tsv) | Join each newly observed owner to its fixture, input source and screenshot digest. Some A2UI children share a card. |
 | [Boolean inputs](../../src/native/boolean.tsv) | Each compiler assignment points to a test observation or a WebKit replay in the task attachment. A dash means no declared Boolean prop. |
@@ -20,8 +20,7 @@ comparison and review remain open for every [checklist entry](https://app.agentr
 
 Run the [indexers](../../src/native/README.md) for each pin. Join each element
 to its owner and each variant to the same ID. Apply the enclosing conditions
-together. For example, the single-line field in C040 needs the field node and
-excludes multiline. Test each loop with zero, one and many items, including
+together. Test each loop with zero, one and many items, including
 reordering and duplicate labels. Check supplied, omitted and fallback slots,
 dynamic component changes, enter and leave interruptions and focus restoration
 after a teleport. Capture hover, keyboard focus, pressed, disabled, selected,
@@ -29,10 +28,8 @@ empty, busy, failed and long content together wherever reachable. Cross these
 with narrow and wide layouts, light and dark, and 100%, 150% and 200% scale
 on each OS. Record why an impossible combination is excluded.
 
-The compiler locates 7,849 desktop elements, including 1,986 inside or on
-loops. The 123 location-specific rows cover 34 dynamic components, 47 slots,
-12 teleports, six transitions, five outlets and 19 HTML sites. The input
-matrix enumerates 796 boolean combinations across 298 Vue sources, including
+The compiler locates 7,686 desktop elements, including 1,872 inside or on
+loops. The historical input matrix retains 790 combinations across 293 Vue sources, including
 the empty assignment for a component without flags. Non-boolean declarations,
 template bindings, user data and provider responses require additional cases.
 
@@ -44,7 +41,7 @@ template bindings, user data and provider responses require additional cases.
 | Desktop keys | OS002 and `tauri/core/src/menu.rs` cover the global Cmd/Ctrl+Shift+N, Cmd/Ctrl+backslash panel toggle, zoom, full screen, edit, reload and window commands. Repeat with guest focus. JS018–027 cover terminal paste, Escape, interrupt, Tab, reverse Tab, arrows and Return. |
 | Nested chat | RV001–005, C080, V026. Open a task under a list or workspace, a board chat, Pano board or document chat and team chat. Change only the task ID, resize across the split breakpoint, navigate back and forward and check scroll and draft retention. |
 | Dialogs and drawers | C069, DY006, TP006 and SL019 cover the shell. Check div and form, panel and standard, anchored and centered, widths, danger, icon, footer, backdrop, dismissal and focus return. Search fixtures for modal, dialog, popover and menu. C033, C034, C036, OS009 and JS002–008 cover Mermaid, math, HTML, zoom and fallback. |
-| Permissions | C013, C083, C133 and D001 cover approvals, consent and grants. C098, C099, U003–008 and U045–051 cover guest loading, permission request, allow, block, timeout, list, revoke, full view and failure. Repeat with an empty list, saved decisions and a removed site. |
+| Permissions | C013, C083 and C133 cover approvals, consent and grants. C098, C099, U003, U005–008 and U045–051 cover guest loading, permission request, allow, block, timeout, list, revoke, full view and failure. Repeat with an empty list, saved decisions and a removed site. |
 | Generated content | DY018 dispatches the 20 A2UI types in A014. Check unknown type, model update, repeated children, pending and answered actions, failed validation, pinned and embedded cards. |
 | Settings | V005 account tabs include general, notifications, presets, connections, profile and danger. V034 workspace tabs include general, automations, notifications, memories, presets, skills, git, Slack, input, storage, danger and contributed tabs. Test initial query, invalid query, explicit tab selection, fork restrictions and dirty navigation. |
 | Server flags | Test all seven bundled add-ons in combination. Projects routes also need Teams. V019 replaces gated screens when off. Public invitations still load and can report refusal. DY019 maps organization and billing, DY030 maps sharing and webhooks. Exercise member, owner and read-only variants. Authz and Limits contribute no desktop route. DY021 and DY023 have no bundled provider here. |
