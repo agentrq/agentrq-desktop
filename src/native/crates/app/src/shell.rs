@@ -54,6 +54,7 @@ pub struct Desktop {
     folded: HashSet<String>,
     focus: Option<FocusHandle>,
     popup: Option<Popup>,
+    commands: Option<Entity<ui::overlay::Overlay>>,
     query: String,
     toast: Option<String>,
     account: String,
@@ -158,6 +159,7 @@ impl Desktop {
             folded: HashSet::new(),
             focus: None,
             popup: None,
+            commands: None,
             query: String::new(),
             toast: None,
             trajectory: false,
@@ -225,6 +227,33 @@ impl Desktop {
             "escape" => {
                 self.preview = None;
                 self.dismiss()
+            }
+            "f10" if self.commands.is_none() => {
+                use ui::overlay::{Kind, Options, Outcome, Overlay};
+                let entries = system::commands(
+                    cx.try_global::<system::updates::Settings>()
+                        .is_some_and(|s| s.enabled),
+                );
+                let options = Options {
+                    kind: Kind::Palette,
+                    title: "Application menu".into(),
+                    description: String::new(),
+                    content: None,
+                    actions: entries.iter().map(|(label, _)| label.clone()).collect(),
+                };
+                let p = if self.dark { theme::DARK } else { theme::LIGHT };
+                let overlay = cx.new(|cx| Overlay::open(options, p, _w, cx));
+                cx.subscribe_in(&overlay, _w, move |this, _, event, _, cx| {
+                    this.commands = None;
+                    if let Outcome::Chosen(index) = event
+                        && let Some(events) = cx.try_global::<system::Events>()
+                    {
+                        events.send(system::Event::Menu(entries[*index].1));
+                    }
+                    cx.notify();
+                })
+                .detach();
+                self.commands = Some(overlay);
             }
             "k" if cmd => self.popup = Some(Popup::Find),
             "left" if k.modifiers.alt => self.back(false),
@@ -633,7 +662,10 @@ impl Render for Desktop {
             panel.update(cx, |panel, cx| {
                 panel.layout(
                     if sidebar { 256. } else { 0. },
-                    self.popup.is_some() || self.menu || self.preview.is_some(),
+                    self.popup.is_some()
+                        || self.menu
+                        || self.commands.is_some()
+                        || self.preview.is_some(),
                     cx,
                 );
             });
@@ -714,7 +746,7 @@ impl Render for Desktop {
         if let Some(popup) = self.popup {
             frame = frame.child(self.overlay(popup, p, cx))
         }
-        frame
+        frame.children(self.commands.clone())
     }
 }
 #[gpui::test]

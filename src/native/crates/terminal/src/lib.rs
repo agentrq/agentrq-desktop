@@ -4,6 +4,7 @@
 
 //! Native session view. Supply a fresh authenticated socket URL per attempt.
 mod session;
+use core::prelude::v1::test;
 use gpui::{prelude::*, *};
 pub use session::Status;
 use session::{Command, Snapshot};
@@ -30,6 +31,31 @@ fn color(c: vt100::Color, default: u32, dark: bool) -> u32 {
             u32::from_be_bytes([0, v(i / 36), v(i / 6 % 6), v(i % 6)])
         }
     }
+}
+fn luminance(rgb: u32) -> f32 {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    let linear = |channel: u8| {
+        let c = channel as f32 / 255.;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+fn contrast(mut ink: u32, paper: u32, minimum: f32) -> u32 {
+    let bg = luminance(paper) + 0.05;
+    let target = if bg > 0.225 { 0 } else { 255 };
+    for _ in 0..64 {
+        let fg = luminance(ink) + 0.05;
+        if fg.max(bg) / fg.min(bg) >= minimum {
+            break;
+        }
+        let blend = |v: u8| ((v as u16 * 9 + target + if target == 0 { 0 } else { 9 }) / 10) as u8;
+        ink = u32::from_be_bytes(ink.to_be_bytes().map(blend)) & 0xffffff;
+    }
+    ink
 }
 fn key(k: &Keystroke, application: bool) -> Option<String> {
     let m = k.modifiers;
@@ -104,7 +130,7 @@ fn selected(s: &Snapshot, (a, b): (Pos, Pos)) -> String {
 
 pub struct Terminal {
     tx: mpsc::Sender<Command>,
-    frame: Snapshot,
+    frame: Rc<Snapshot>,
     focus: FocusHandle,
     _keys: Subscription,
     selection: Option<(Pos, Pos)>,
@@ -154,7 +180,7 @@ impl Terminal {
                 if let Ok(frame) = frames.try_recv() {
                     if weak
                         .update(cx, |this, cx| {
-                            this.frame = frame;
+                            this.frame = Rc::new(frame);
                             cx.notify()
                         })
                         .is_err()
@@ -169,7 +195,7 @@ impl Terminal {
         .detach();
         Self {
             tx,
-            frame,
+            frame: Rc::new(frame),
             focus,
             _keys: keys,
             selection: None,
@@ -291,45 +317,102 @@ impl Render for Terminal {
                 this.selection = None;
                 cx.stop_propagation()
             }));
-        for (r, line) in self.frame.cells.iter().enumerate() {
-            for (c, cell) in line.iter().enumerate() {
-                let cursor = self.frame.cursor == Some((r as u16, c as u16))
-                    && self.focus.is_focused(window);
-                let selected = self
-                    .selection
-                    .is_some_and(|(a, b)| a != b && (a.min(b)..=a.max(b)).contains(&(r, c)));
-                if cell.is_wide_continuation() {
-                    continue;
-                }
-                let mut ink = color(cell.fgcolor(), fg, dark);
-                let mut paper = color(cell.bgcolor(), bg, dark);
-                if cell.inverse() ^ cursor {
-                    std::mem::swap(&mut ink, &mut paper)
-                }
-                if selected {
-                    paper = if dark { 0x404042 } else { 0xd4d4d5 }
-                }
-                if !cell.has_contents() && paper == bg && !cell.underline() {
-                    continue;
-                }
-                grid = grid.child(
-                    div()
-                        .absolute()
-                        .left(px(c as f32 * w))
-                        .top(px(r as f32 * h))
-                        .w(px(if cell.is_wide() { 2. * w } else { w }))
-                        .h(px(h))
-                        .whitespace_nowrap()
-                        .text_color(rgb(ink))
-                        .bg(rgb(paper))
-                        .when(cell.bold(), |el| el.font_weight(FontWeight::BOLD))
-                        .when(cell.italic(), |el| el.italic())
-                        .when(cell.underline(), |el| el.underline())
-                        .when(cell.dim(), |el| el.opacity(0.65))
-                        .child(cell.contents().to_owned()),
-                );
-            }
-        }
+        // Paint the visible grid in one pass. Cache each styled glyph once
+        // per frame and keep double-width and combining cells on the VT grid.
+        let snapshot = self.frame.clone();
+        let selection = self.selection;
+        let focused = self.focus.is_focused(window);
+        grid = grid.child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let mut glyphs = std::collections::HashMap::new();
+                    for (r, line) in snapshot.cells.iter().enumerate() {
+                        for (c, cell) in line.iter().enumerate() {
+                            if cell.is_wide_continuation() {
+                                continue;
+                            }
+                            let cursor = focused && snapshot.cursor == Some((r as u16, c as u16));
+                            let selected = selection.is_some_and(|(a, b)| {
+                                a != b && (a.min(b)..=a.max(b)).contains(&(r, c))
+                            });
+                            let mut ink = color(cell.fgcolor(), fg, dark);
+                            let mut paper = color(cell.bgcolor(), bg, dark);
+                            if cell.inverse() ^ cursor {
+                                std::mem::swap(&mut ink, &mut paper)
+                            }
+                            let origin = bounds.origin + point(px(c as f32 * w), px(r as f32 * h));
+                            let area = Bounds::new(
+                                origin,
+                                size(px(if cell.is_wide() { 2. * w } else { w }), px(h)),
+                            );
+                            if paper != bg {
+                                window.paint_quad(fill(area, rgb(paper)))
+                            }
+                            if selected {
+                                window.paint_quad(fill(
+                                    area,
+                                    rgba(if dark { 0xe4e4e740 } else { 0x27272a2e }),
+                                ))
+                            }
+                            if !cell.has_contents() && !cell.underline() {
+                                continue;
+                            }
+                            let text = if cell.has_contents() {
+                                cell.contents()
+                            } else {
+                                " "
+                            };
+                            let key = (
+                                text,
+                                ink,
+                                cell.bold(),
+                                cell.italic(),
+                                cell.underline(),
+                                cell.dim(),
+                                paper,
+                            );
+                            let glyph = glyphs.entry(key).or_insert_with(|| {
+                                let mut face = font("JetBrains Mono");
+                                if cell.bold() {
+                                    face = face.bold()
+                                }
+                                if cell.italic() {
+                                    face = face.italic()
+                                }
+                                let ink = if dark {
+                                    ink
+                                } else {
+                                    contrast(ink, paper, if cell.dim() { 2.25 } else { 4.5 })
+                                };
+                                let run = TextRun {
+                                    len: text.len(),
+                                    font: face,
+                                    color: rgb(ink)
+                                        .opacity(if cell.dim() { 0.65 } else { 1. })
+                                        .into(),
+                                    underline: cell.underline().then_some(UnderlineStyle {
+                                        thickness: px(1.),
+                                        color: None,
+                                        wavy: false,
+                                    }),
+                                    ..Default::default()
+                                };
+                                window.text_system().shape_line(
+                                    text.to_owned().into(),
+                                    px(13.),
+                                    &[run],
+                                    None,
+                                )
+                            });
+                            let _ = glyph.paint(origin, px(h), TextAlign::Left, None, window, cx);
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
         let status = match self.status() {
             Status::Live => "LIVE",
             Status::Offline => "OFFLINE",
@@ -504,4 +587,30 @@ fn endpoint() {
     );
     assert!(socket_url("https://example.org", "../", "x").is_none());
     assert!(socket_url("https://example.org", "s", "").is_none());
+}
+#[core::prelude::v1::test]
+fn contrast_preserves_readable_ink() {
+    assert_eq!(contrast(0x15803d, 0xfafafa, 4.5), 0x15803d);
+    assert!(luminance(contrast(0xffffff, 0xffffff, 4.5)) < 0.184);
+    assert!(luminance(contrast(0, 0, 4.5)) >= 0.175);
+}
+#[gpui::test]
+fn focus_preempts_shortcuts(cx: &mut TestAppContext) {
+    gpui::actions!(test_terminal, [Close]);
+    let fired = Rc::new(Cell::new(false));
+    let flag = fired.clone();
+    cx.update(|app| {
+        app.bind_keys([KeyBinding::new("ctrl-w", Close, None)]);
+        app.on_action(move |_: &Close, _| flag.set(true));
+    });
+    let (view, cx) = cx.add_window_view(|_, cx| Terminal::offline(false, true, cx));
+    cx.update(|w, app| {
+        w.focus(&view.read(app).focus.clone(), app);
+        w.draw(app).clear(app)
+    });
+    cx.simulate_keystrokes("ctrl-w escape tab ctrl-w");
+    assert!(!fired.get());
+    cx.update(|w, app| w.blur(app));
+    cx.simulate_keystrokes("ctrl-w");
+    assert!(fired.get());
 }

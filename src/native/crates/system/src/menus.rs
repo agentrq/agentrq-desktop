@@ -96,3 +96,48 @@ fn shortcuts() {
             && shortcut(b.clone(), mac) == format!("{prefix}shift-n")));
     }
 }
+
+/// GPUI stores the application menu on Linux and Windows. Expose its
+/// enabled commands to the shell's keyboard-accessible command palette.
+pub fn commands(updates: bool) -> Vec<(String, Command)> {
+    let mut commands = Vec::new();
+    for group in menu::build_menu(options(updates)) {
+        for item in group.items {
+            let (name, command) = match item {
+                menu::MenuItem::Action(a) if a.enabled => {
+                    (a.label.to_owned(), Command::Action(a.id))
+                }
+                menu::MenuItem::Role { label, role } => (label, Command::Standard(role)),
+                _ => continue,
+            };
+            commands.push((format!("{}  ·  {}", group.label, name), command));
+        }
+    }
+    commands
+}
+
+pub(crate) fn edit(command: Command) -> Option<&'static str> {
+    use Command::*;
+    match command {
+        Standard(Role::Copy) => Some("c"),
+        Standard(Role::Cut) => Some("x"),
+        Standard(Role::Paste | Role::PasteAndMatchStyle) => Some("v"),
+        Standard(Role::SelectAll) => Some("a"),
+        Standard(Role::Undo) | Action(ActionId::Undo) => Some("z"),
+        Standard(Role::Redo) | Action(ActionId::Redo) => Some("shift-z"),
+        _ => None,
+    }
+}
+#[test]
+fn update_menu_gate() {
+    for enabled in [false, true] {
+        assert_eq!(
+            commands(enabled)
+                .iter()
+                .any(|(_, c)| *c == Command::Action(ActionId::CheckForUpdates)),
+            enabled
+        );
+    }
+    assert_eq!(edit(Command::Standard(Role::Copy)), Some("c"));
+    assert_eq!(edit(Command::Action(ActionId::Close)), None);
+}

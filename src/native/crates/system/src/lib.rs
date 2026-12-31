@@ -21,7 +21,7 @@ use agentrq_desktop_core::{
     notifications::{Notification, NotificationGate, SystemClock},
 };
 pub use instance::primary;
-pub use menus::{Command, install};
+pub use menus::{Command, commands, install};
 use std::{path::PathBuf, sync::mpsc};
 pub use tray::Tray;
 pub use window::*;
@@ -228,6 +228,27 @@ pub fn listen<T: 'static>(
                         Event::Menu(Standard(Role::Hide)) => cx.hide(),
                         Event::Menu(Standard(Role::HideOthers)) => cx.hide_other_apps(),
                         Event::Menu(Standard(Role::Unhide)) => cx.unhide_other_apps(),
+                        Event::Menu(command) if menus::edit(command).is_some() => {
+                            if let Ok(mut key) =
+                                gpui::Keystroke::parse(menus::edit(command).unwrap())
+                            {
+                                key.modifiers.platform = cfg!(target_os = "macos");
+                                key.modifiers.control = !key.modifiers.platform;
+                                w.dispatch_keystroke(key, cx);
+                            }
+                        }
+                        Event::Menu(Action(ActionId::Delete) | Standard(Role::Delete)) => {
+                            w.dispatch_keystroke(gpui::Keystroke::parse("delete").unwrap(), cx);
+                        }
+                        Event::Menu(Standard(Role::About)) => {
+                            let _ = w.prompt(
+                                gpui::PromptLevel::Info,
+                                "AgentRQ",
+                                Some("Native desktop preview"),
+                                &["OK"],
+                                cx,
+                            );
+                        }
                         Event::Notification(n) => {
                             if delivered.allow(&n.tag) {
                                 count += 1;
