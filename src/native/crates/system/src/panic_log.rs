@@ -19,6 +19,20 @@ pub fn log_file(dir: &Path) -> PathBuf {
     dir.join("panic.log")
 }
 
+/// A panic from `unwrap` or a string slice quotes the value it failed on, which
+/// can be a message's text or an address with a token. People attach this log
+/// to bug reports, so the value is left out.
+fn without_values(message: String) -> String {
+    let end = [" value: ", " of `", "slicing `", " of string "]
+        .iter()
+        .filter_map(|mark| message.find(mark).map(|at| at + mark.len()))
+        .min();
+    match end {
+        Some(end) => format!("{}…", &message[..end]),
+        None => message,
+    }
+}
+
 /// One line per panic: when (Unix seconds), where, and what it said.
 pub fn line(info: &PanicHookInfo<'_>, now: SystemTime) -> String {
     let secs = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -32,6 +46,7 @@ pub fn line(info: &PanicHookInfo<'_>, now: SystemTime) -> String {
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned())
+        .map(without_values)
         .unwrap_or_else(|| "non-string panic payload".to_string());
     format!("{secs} panic at {at}: {message}\n")
 }
@@ -90,6 +105,24 @@ mod tests {
         let n = 7;
         assert!(line_for(move || panic!("formatted {n}")).ends_with(": formatted 7\n"));
         assert!(line_for(|| std::panic::panic_any(5_u8)).ends_with(": non-string panic payload\n"));
+    }
+
+    #[test]
+    fn leaves_out_the_value_a_panic_quotes() {
+        let secret = line_for(|| {
+            Err::<(), _>("https://host/?token=abc").unwrap();
+        });
+        assert!(secret.ends_with("on an `Err` value: …\n"), "{secret}");
+        let text = line_for(|| {
+            let message = String::from("privé message text");
+            let _ = &message[..std::hint::black_box(5)];
+        });
+        assert!(!text.contains("message text"), "{text}");
+        let past = line_for(|| {
+            let message = String::from("private words");
+            let _ = &message[..std::hint::black_box(99)];
+        });
+        assert!(!past.contains("private words"), "{past}");
     }
 
     #[test]
