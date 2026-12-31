@@ -15,7 +15,6 @@ mod billing;
 mod connection;
 mod git_hub_callback;
 mod git_lab_callback;
-mod hook_registration;
 mod invitation;
 mod invitation_accept;
 mod invitations;
@@ -107,7 +106,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V008" => return Outlet::Account(git_hub_callback::render),
         "V009" => return Outlet::Account(git_lab_callback::render),
         "V010" => return Outlet::Operations("V010"),
-        "V011" => hook_registration::render,
+        "V011" => return Outlet::Operations("V011"),
         "V012" => return Outlet::Operations("V012"),
         "V013" => return Outlet::Boards,
         "V014" => return Outlet::Boards,

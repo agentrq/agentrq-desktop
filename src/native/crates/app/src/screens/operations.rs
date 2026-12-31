@@ -89,6 +89,8 @@ mod event_detail;
 mod events;
 #[path = "hook_new.rs"]
 mod hook_new;
+#[path = "hook_registration.rs"]
+mod hook_registration;
 #[path = "hooks.rs"]
 mod hooks;
 
@@ -186,6 +188,7 @@ struct Ops {
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
+        "V011" => hook_registration::load(api, id).await,
         "V010" => hook_new::load(api, id).await,
         "V012" => hooks::load(api, id).await,
         "V006" => event_detail::load(api, id).await,
@@ -249,6 +252,7 @@ impl Ops {
         if self.demo {
             self.data = match key {
                 // Demo page
+                "V011" => hook_registration::demo(&id),
                 "V010" => hook_new::demo(&id),
                 "V012" => hooks::demo(&id),
                 "V006" => event_detail::demo(&id),
@@ -553,6 +557,7 @@ impl Render for Ops {
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
+                "V011" => hook_registration::render(self, cx),
                 "V010" => hook_new::render(self, cx),
                 "V012" => hooks::render(self, cx),
                 "V006" => event_detail::render(self, cx),

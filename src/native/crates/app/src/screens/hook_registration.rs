@@ -2,10 +2,219 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V011 · Hook Registration
-use super::Screen;
-use gpui::Div;
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Hook Registration")
+//! V011 · Registration configuration and delivery history.
+use super::*;
+pub(super) fn demo(key: &str) -> Value {
+    let mut d = hook_new::demo(key);
+    d["registration"] = d["registrations"][0].clone();
+    d["deliveries"] = json!([{"id":"d0","status":"published","attempts":1,"eventNames":["alert"],"durationMs":12,"replayable":true}]);
+    d
+}
+pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
+    let (reg, mut data) = tokio::try_join!(
+        get_hooks_registrations_id(key).send(&api),
+        hook_new::load(api.clone(), key)
+    )?;
+    data["registration"] = json!(reg);
+    match get_hooks_registrations_id_deliveries(key)
+        .query("limit", 50)
+        .send(&api)
+        .await
+    {
+        Ok(page) => data["deliveries"] = json!(page.deliveries),
+        Err(_) => data["failed"] = json!(true),
+    }
+    Ok(data)
+}
+fn more(o: &mut Ops, cx: &mut Cx) {
+    let Some(last) = list(&o.data["deliveries"]).last() else {
+        return;
+    };
+    save!(
+        o,
+        cx,
+        get_hooks_registrations_id_deliveries(&o.id)
+            .query("limit", 50)
+            .query("before", id(last)),
+        |o, d, _| {
+            let next = list(&d["deliveries"]);
+            if let Some(rows) = o.data["deliveries"].as_array_mut() {
+                rows.extend_from_slice(next)
+            }
+            o.data["end"] = json!(next.len() < 50);
+        }
+    )
+}
+pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
+    let reg = o.data["registration"].clone();
+    if reg.is_null() {
+        return col().child(o.link("Registration not found · Hooks", "/events/hooks", cx));
+    }
+    let on = reg["enabled"] == true;
+    let mut page = col()
+        .flex_none()
+        .gap(px(16.))
+        .child(
+            wrap()
+                .child(o.link("← Hooks", "/events/hooks", cx))
+                .child(o.title(name(&reg), s(&reg["hookName"]).to_owned()))
+                .child(o.action(
+                    "toggle",
+                    if on { "Turn off" } else { "Turn on" },
+                    cx,
+                    move |o, cx| {
+                        save!(
+                            o,
+                            cx,
+                            patch_hooks_registrations_id(
+                                &o.id,
+                                &HookRegistrationRequest {
+                                    enabled: Some(!on),
+                                    ..Default::default()
+                                }
+                            ),
+                            move |o, _, _| o.data["registration"]["enabled"] = json!(!on)
+                        )
+                    },
+                ))
+                .child(o.action("edit", "Edit", cx, |o, _| {
+                    o.open("Edit", o.data["registration"].clone())
+                }))
+                .child(o.delete(&reg, cx)),
+        )
+        .child(o.tabs(&["Configure", "Runs"], cx));
+    match o.panel.as_str() {
+        "Edit" => return page.child(o.registration(true, cx)),
+        "Delete" => {
+            return page.child(o.form(
+                "Delete registration",
+                o.note("Requests to this URL will stop working."),
+                "Delete",
+                cx,
+                |o, cx| {
+                    save!(o, cx, delete_hooks_registrations_id(&o.id), |o, _, cx| o
+                        .go("/events/hooks".into(), cx))
+                },
+            ));
+        }
+        "Rotate" => {
+            return page.child(o.form(
+                "Rotate token",
+                o.note("The existing token will immediately stop working."),
+                "Rotate token",
+                cx,
+                |o, cx| {
+                    save!(
+                        o,
+                        cx,
+                        post_hooks_registrations_id_rotate_token(&o.id),
+                        |o, d, _| {
+                            o.close();
+                            if !d.is_null() {
+                                o.data["registration"] = d
+                            }
+                        }
+                    )
+                },
+            ));
+        }
+        _ => {}
+    }
+    if o.tab == "Runs" {
+        if o.data["failed"] == true {
+            return page
+                .child(o.note("Deliveries didn’t load."))
+                .child(o.action("retry-runs", "Try again", cx, Ops::reload));
+        }
+        let query = o.val("search", cx).to_lowercase();
+        page = page.child(o.search("deliveries", cx));
+        let deliveries = list(&o.data["deliveries"]);
+        if deliveries.is_empty() {
+            return page.child(o.note("No deliveries yet."));
+        }
+        for d in deliveries {
+            let key = id(d);
+            let names = list(&d["eventNames"])
+                .iter()
+                .map(s)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let status = s(&d["status"]);
+            if !format!("{names} {status}").to_lowercase().contains(&query) {
+                continue;
+            }
+            page = page.child(
+                wrap()
+                    .child(
+                        grow()
+                            .child(format!("{status}   {names}"))
+                            .child(o.note(s(&d["error"]).to_owned())),
+                    )
+                    .child(o.note(format!(
+                        "{} attempts · {} ms · {}",
+                        count(&d["attempts"]),
+                        count(&d["durationMs"]),
+                        age(&d["receivedAt"])
+                    )))
+                    .when(d["replayable"] == true, |r| {
+                        r.child(
+                            o.action(format!("replay-{key}"), "Replay", cx, move |o, cx| {
+                                save!(
+                                    o,
+                                    cx,
+                                    post_hooks_registrations_id_deliveries_delivery_id_replay(
+                                        &o.id, &key
+                                    ),
+                                    Ops::saved
+                                )
+                            }),
+                        )
+                    }),
+            )
+        }
+        if deliveries.len() % 50 == 0 && o.data["end"] != true {
+            page = page.child(o.action("more", "Load more", cx, more))
+        }
+        return page;
+    }
+    let token = s(&reg["urlWithToken"]);
+    let url = if token.is_empty() {
+        s(&reg["url"])
+    } else {
+        token
+    };
+    page = page.child(
+        o.card()
+            .child("URL")
+            .child(
+                wrap()
+                    .child(grow().child(url.to_owned()))
+                    .child(o.copy("copy", url.into(), cx))
+                    .child(o.action("rotate", "Rotate token", cx, |o, _| {
+                        o.open("Rotate", Value::Null)
+                    })),
+            )
+            .when(!token.is_empty(), |d| {
+                d.child(o.note("Save this URL now. The token is shown only once."))
+            }),
+    );
+    let mut routes = o.card().child("Routes");
+    if let Some(map) = reg["routes"].as_object() {
+        for (event, target) in map {
+            let label = list(&o.data["events"])
+                .iter()
+                .find(|e| e["id"] == *target)
+                .map(name)
+                .unwrap_or_else(|| s(target).into());
+            routes = routes.child(line().child(grow().child(event.clone())).child(o.link(
+                label,
+                format!("/events/{}", s(target)),
+                cx,
+            )))
+        }
+        if map.is_empty() {
+            routes = routes.child(o.note("No events routed."))
+        }
+    }
+    page.child(routes)
 }
