@@ -475,7 +475,7 @@ impl Store {
     }
 }
 
-const PAGE: usize = 50;
+const PAGE: usize = 10;
 fn page_filter(filter: &str) -> (&'static str, &'static str) {
     match filter {
         "completed" => ("status", "completed,rejected"),
@@ -593,7 +593,9 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
     let mut retry = None;
     let mut retry_delay = sse::INITIAL_RECONNECT_DELAY;
     // Unnumbered events cannot reveal a server-side drop. Periodically
-    // reconcile persisted records even on an uninterrupted connection.
+    // reconcile full snapshots even on an uninterrupted connection.
+    // A partial first page cannot reconcile the account. Paged windows
+    // refresh on connection, sequence gaps and explicit reloads instead.
     let mut reconcile = tokio::time::interval(Duration::from_secs(120));
     reconcile.tick().await;
     let frame_interval = Duration::from_millis(17);
@@ -613,7 +615,7 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 dirty=false;
                 continue;
             }
-            _=reconcile.tick(),if store.state.status==Status::Online=>Some(Command::Resync),
+            _=reconcile.tick(),if !paged && store.state.status==Status::Online=>Some(Command::Resync),
             _=sleep_until(retry.unwrap_or_else(Instant::now)),if retry.is_some()=>{
                 retry=None;
                 Some(Command::Resync)

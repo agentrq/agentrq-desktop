@@ -74,7 +74,7 @@ fn base(path: &str) -> &str {
 fn suffix(path: &str) -> &str {
     path.find(['?', '#']).map_or("", |i| &path[i..])
 }
-fn run<T: Send + 'static, F: Future<Output = Result<T>> + Send + 'static>(
+pub(super) fn run<T: Send + 'static, F: Future<Output = Result<T>> + Send + 'static>(
     profile: String,
     cx: &mut Context<Desktop>,
     job: impl FnOnce(Api) -> F + Send + 'static,

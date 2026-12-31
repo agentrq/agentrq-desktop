@@ -107,7 +107,7 @@ impl Desktop {
                 })
                 .map(|(i, _)| i)
                 .collect();
-            if status == "notstarted" {
+            if matches!(status, "notstarted" | "ongoing" | "blocked") {
                 rows.sort_by(|a, b| tasks[*a].order.total_cmp(&tasks[*b].order));
             }
             if rows.is_empty()
@@ -131,12 +131,17 @@ impl Desktop {
             cx.processor(move |this, index: usize, _, cx| {
                 if index == items.len() {
                     let name = crate::model::filter(&this.path).to_owned();
-                    return button("next-page", "Load more", p, cx, move |t, _, _| {
+                    return button("next-page", "Load More", p, cx, move |t, _, _| {
                         t.dispatch(Command::Page(name.clone(), next.unwrap()))
                     })
-                    .p(px(12.))
+                    .mx(px(pad))
+                    .mt(px(8.))
+                    .h(px(29.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(rgb(p.line))
                     .justify_center()
-                    .child("Load more")
+                    .child(text("Load More", 10., 15., p.quiet).font_weight(FontWeight::SEMIBOLD))
                     .into_any_element();
                 }
                 let (status, length, task) = items[index];

@@ -89,6 +89,25 @@ impl Overlay {
             active: 0,
         }
     }
+    pub fn search_field(&self) -> Option<&Entity<Editor>> {
+        self.query.as_ref()
+    }
+    /// Keep selection and scroll stable while more matches arrive.
+    pub fn append(&mut self, actions: Vec<String>, cx: &mut Context<Self>) {
+        let Some(query) = &self.query else { return };
+        let start = self.options.actions.len();
+        let old = self.matches.len();
+        self.matches.extend(
+            filter(&actions, query.read(cx).value())
+                .into_iter()
+                .map(|i| start + i),
+        );
+        self.options.actions.extend(actions);
+        if old != self.matches.len() {
+            self.scroll.splice(old..old, self.matches.len() - old);
+            cx.notify();
+        }
+    }
     fn close(&self, outcome: Outcome, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(handle) = &self.previous {
             w.focus(handle, cx)
