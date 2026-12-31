@@ -12,6 +12,7 @@ use gpui::{App, KeyBinding, Menu, MenuItem, OsAction};
 #[derive(Debug, Clone, Copy, PartialEq, gpui::Action)]
 #[action(no_json)]
 pub enum Command {
+    Print,
     Action(ActionId),
     Standard(Role),
 }
@@ -31,24 +32,27 @@ pub fn options(updates: bool) -> MenuOptions<'static> {
     }
 }
 fn menu(model: menu::Submenu) -> Menu {
-    Menu::new(model.label).items(model.items.into_iter().map(|item| match item {
-        menu::MenuItem::Separator => MenuItem::separator(),
-        menu::MenuItem::Submenu(m) => MenuItem::submenu(menu(m)),
-        menu::MenuItem::Action(a) => {
-            MenuItem::action(a.label, Command::Action(a.id)).disabled(!a.enabled)
-        }
-        menu::MenuItem::Role { role, label } => {
-            let command = Command::Standard(role);
-            match role {
-                Role::Services => MenuItem::os_submenu(label, gpui::SystemMenuType::Services),
-                Role::Cut => MenuItem::os_action(label, command, OsAction::Cut),
-                Role::Copy => MenuItem::os_action(label, command, OsAction::Copy),
-                Role::Paste => MenuItem::os_action(label, command, OsAction::Paste),
-                Role::SelectAll => MenuItem::os_action(label, command, OsAction::SelectAll),
-                _ => MenuItem::action(label, command),
+    let print = (model.label == "File").then(|| MenuItem::action("Print…", Command::Print));
+    Menu::new(model.label).items(print.into_iter().chain(model.items.into_iter().map(|item| {
+        match item {
+            menu::MenuItem::Separator => MenuItem::separator(),
+            menu::MenuItem::Submenu(m) => MenuItem::submenu(menu(m)),
+            menu::MenuItem::Action(a) => {
+                MenuItem::action(a.label, Command::Action(a.id)).disabled(!a.enabled)
+            }
+            menu::MenuItem::Role { role, label } => {
+                let command = Command::Standard(role);
+                match role {
+                    Role::Services => MenuItem::os_submenu(label, gpui::SystemMenuType::Services),
+                    Role::Cut => MenuItem::os_action(label, command, OsAction::Cut),
+                    Role::Copy => MenuItem::os_action(label, command, OsAction::Copy),
+                    Role::Paste => MenuItem::os_action(label, command, OsAction::Paste),
+                    Role::SelectAll => MenuItem::os_action(label, command, OsAction::SelectAll),
+                    _ => MenuItem::action(label, command),
+                }
             }
         }
-    }))
+    })))
 }
 fn shortcut(b: menu_keys::KeyBinding, mac: bool) -> String {
     let mut keys = String::new();
@@ -113,6 +117,7 @@ pub fn commands(updates: bool) -> Vec<(String, Command)> {
             commands.push((format!("{}  ·  {}", group.label, name), command));
         }
     }
+    commands.push(("File  ·  Print…".into(), Command::Print));
     commands
 }
 
