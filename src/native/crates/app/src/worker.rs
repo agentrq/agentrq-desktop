@@ -162,7 +162,10 @@ async fn run(
                 _ => continue,
             }
         };
-        let session = profiles_store.active()?;
+        let mut session = profiles_store.active()?;
+        session.api = session.api.for_account(
+            user.additional.get("accountId").and_then(serde_json::Value::as_str),
+        );
         let _ = out.send(profiles(&profiles_store)).await;
         let drafts = match crate::drafts::Drafts::open(&session, &user, out.clone()) {
             Ok(drafts) => drafts,

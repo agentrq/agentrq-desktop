@@ -612,16 +612,17 @@ async fn connect(api: &Api, tx: &Sender, delay: &mut u64) -> Result<()> {
     let network = |e: reqwest::Error| Error::Network(e.without_url().to_string());
     let mut response = loop {
         let generation = api.generation().await;
-        let r = timeout(
-            Duration::from_secs(30),
-            api.http
-                .get(format!("{}/api/v1/events/stream", api.server()))
-                .header("accept", sse::ACCEPT)
-                .send(),
-        )
-        .await
-        .map_err(|_| Error::Timeout)?
-        .map_err(network)?;
+        let mut stream = api
+            .http
+            .get(format!("{}/api/v1/events/stream", api.server()))
+            .header("accept", sse::ACCEPT);
+        if let Some(id) = &api.page_account {
+            stream = stream.header("x-agentrq-page-account", id);
+        }
+        let r = timeout(Duration::from_secs(30), stream.send())
+            .await
+            .map_err(|_| Error::Timeout)?
+            .map_err(network)?;
         match r.status().as_u16() {
             200 => break r,
             401 if !retried => {

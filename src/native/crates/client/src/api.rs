@@ -71,6 +71,7 @@ pub struct Api {
     pub(crate) base: String,
     pub(crate) http: reqwest::Client,
     generation: Arc<Mutex<u64>>,
+    pub(crate) page_account: Option<String>,
 }
 impl Api {
     pub fn new(server: &str) -> Result<Self> {
@@ -90,10 +91,27 @@ impl Api {
             http,
             base,
             generation: Default::default(),
+            page_account: None,
         })
     }
     pub fn server(&self) -> &str {
         &self.base
+    }
+
+    /// Bind this session clone to the organization selected at sign-in.
+    /// Existing clones keep their page identity across account switches.
+    pub fn for_account(mut self, id: Option<&str>) -> Self {
+        self.page_account = id.filter(|id| !id.is_empty()).map(str::to_owned);
+        self
+    }
+    fn headers(&self, explicit: &[(String, String)]) -> Vec<(String, String)> {
+        let mut headers = explicit.to_vec();
+        if let Some(id) = &self.page_account
+            && !headers.iter().any(|(k, _)| k == "x-agentrq-page-account")
+        {
+            headers.push(("x-agentrq-page-account".into(), id.clone()));
+        }
+        headers
     }
 
     async fn once<T>(&self, req: &Request<T>) -> Result<Response<Vec<u8>>> {
@@ -115,7 +133,7 @@ impl Api {
             Outgoing {
                 method: req.method.clone(),
                 url: url.into(),
-                headers: req.headers.clone(),
+                headers: self.headers(&req.headers),
                 body,
                 timeout_ms: req.timeout_ms,
                 limits: req.limits,
@@ -349,4 +367,15 @@ impl crate::routes::AuthenticatedUser {
         request.upload = total;
         Ok(request)
     }
+}
+
+#[test]
+fn account_scope_does_not_retarget_open_requests() {
+    let base = Api::new("http://localhost:3100").unwrap();
+    let account = base.clone().for_account(Some("active"));
+    let explicit = [("x-agentrq-page-account".to_string(), "previous".to_string())];
+    assert_eq!(account.headers(&explicit), explicit);
+    assert_eq!(account.headers(&[])[0].1, "active");
+    assert!(base.clone().for_account(Some("")).headers(&[]).is_empty());
+    assert!(base.headers(&[]).is_empty());
 }
