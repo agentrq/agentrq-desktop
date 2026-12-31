@@ -51,6 +51,8 @@ enum Popup {
     Emoji,
     Profile,
     Find,
+    Workspaces,
+    Machines,
     Filters,
     Status,
     Help,
@@ -76,7 +78,7 @@ pub struct Desktop {
     pick: Pick,
     registry: Vec<(String, String)>,
     commands: Option<Entity<ui::overlay::Overlay>>,
-    query: String,
+    machines: Option<Vec<(String, String)>>,
     toast: Option<String>,
     account: String,
     trajectory: bool,
@@ -197,7 +199,7 @@ impl Desktop {
             pick: Default::default(),
             registry: vec![],
             commands: None,
-            query: String::new(),
+            machines: None,
             toast: None,
             trajectory: false,
             panel: false,
@@ -222,7 +224,7 @@ impl Desktop {
         self.preview = None;
         self.popup = None;
         self.rename = None;
-        self.query.clear();
+        self.machines = None;
         self.toast = None;
     }
     fn back(&mut self, forward: bool) {
@@ -260,6 +262,16 @@ impl Desktop {
         }
         let k = &event.keystroke;
         let cmd = k.modifiers.control || k.modifiers.platform;
+        if !cmd
+            && !k.modifiers.alt
+            && !matches!(k.key.as_str(), "escape" | "tab")
+            && _w
+                .context_stack()
+                .iter()
+                .any(|ctx| ctx.contains("NativeEditor"))
+        {
+            return;
+        }
         if self.note_shortcut(&k.key, cmd, cx) {
             cx.stop_propagation();
             cx.notify();
@@ -283,18 +295,6 @@ impl Desktop {
             return;
         }
         if !self.demo && !self.connection.signed && k.key != "tab" {
-            return;
-        }
-        if !cmd
-            && !k.modifiers.alt
-            && k.key != "escape"
-            && k.key != "tab"
-            && self.popup.is_none()
-            && Key::from_path(&self.path)
-                .and_then(|key| self.threads.get(&key))
-                .and_then(|thread| thread.editor.as_ref())
-                .is_some_and(|editor| editor.focus_handle(cx).is_focused(_w))
-        {
             return;
         }
         match k.key.as_str() {
@@ -339,30 +339,20 @@ impl Desktop {
             "right" if k.modifiers.alt => self.back(true),
             "tab" if k.modifiers.shift => _w.focus_prev(cx),
             "tab" => _w.focus_next(cx),
-            "enter" if self.popup == Some(Popup::Find) => {
-                if let Some(t) = self
-                    .search_tasks()
-                    .iter()
-                    .find(|t| self.board.matches(t, &self.query.to_lowercase()))
-                {
-                    self.visit(t.key.path(&format!("{}/tasks/active", self.team())));
-                }
-            }
-            _ if self.popup == Some(Popup::Find) => {
-                if k.key == "backspace" {
-                    self.query.pop();
-                } else if let Some(s) = &k.key_char {
-                    self.query.push_str(s)
-                }
-            }
             _ if self.popup.is_some() || cmd || k.modifiers.alt => return,
             "c" | "t" if router::resolve(&self.path).main == "V026" => {
                 self.trajectory = k.key == "t"
             }
-            "/" | "w" => self.popup = Some(Popup::Find),
+            "/" => self.popup = Some(Popup::Find),
+            "w" => self.popup = Some(Popup::Workspaces),
             "?" | "f1" => self.popup = Some(Popup::Help),
             "p" => self.visit("/pano".into()),
-            "m" => self.visit("/machines".into()),
+            "m" if self.demo => self.visit("/machines".into()),
+            "m" => {
+                self.machines = None;
+                self.popup = Some(Popup::Machines);
+                self.dispatch(Command::Machines)
+            }
             "n" if self.path.starts_with("/workspaces/")
                 && self
                     .path
@@ -380,6 +370,70 @@ impl Desktop {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+    fn picker(&mut self, popup: Popup, p: Palette, w: &mut Window, cx: &mut Context<Self>) {
+        use ui::overlay::{Kind, Options, Outcome, Overlay};
+        let mut links = Vec::new();
+        let title = match popup {
+            Popup::Find => {
+                for task in self.search_tasks() {
+                    let space = self
+                        .board
+                        .space(&task.key.space)
+                        .map_or("", |s| s.name.as_str());
+                    links.push((
+                        format!("{}  ·  {space}  ·  {}", task.title, task.key.id),
+                        task.key.path(&format!("{}/tasks/active", self.team())),
+                    ));
+                }
+                "Find a task by title or ID"
+            }
+            Popup::Machines => {
+                let Some(machines) = self.machines.take() else {
+                    return;
+                };
+                links.extend(machines);
+                links.push(("All machines".into(), "/machines".into()));
+                "Switch machine"
+            }
+            Popup::New | Popup::Workspaces => {
+                for space in &self.board.spaces {
+                    let suffix = if popup == Popup::New {
+                        "/tasks/new"
+                    } else {
+                        ""
+                    };
+                    links.push((
+                        space.name.clone(),
+                        format!("/workspaces/{}{suffix}", space.id),
+                    ));
+                }
+                if popup == Popup::New {
+                    "Choose a workspace for the new task"
+                } else {
+                    "Switch workspace"
+                }
+            }
+            _ => return,
+        };
+        self.popup = None;
+        let options = Options {
+            kind: Kind::Palette,
+            title: title.into(),
+            description: String::new(),
+            content: None,
+            actions: links.iter().map(|v| v.0.clone()).collect(),
+        };
+        let overlay = cx.new(|cx| Overlay::open(options, p, w, cx));
+        cx.subscribe_in(&overlay, w, move |t, _, event, _, cx| {
+            t.commands = None;
+            if let Outcome::Chosen(i) = event {
+                t.visit(links[*i].1.clone())
+            }
+            cx.notify()
+        })
+        .detach();
+        self.commands = Some(overlay);
     }
     fn overlay(&self, popup: Popup, p: Palette, cx: &Context<Self>) -> Div {
         let mut panel = column()
@@ -549,56 +603,8 @@ impl Desktop {
                     ))
                 }
             }
-            Popup::Find | Popup::New => {
-                let query = self.query.to_lowercase();
-                if popup == Popup::Find {
-                    panel = panel.child(
-                        text(
-                            if query.is_empty() {
-                                "Find a task or workspace…".into()
-                            } else {
-                                self.query.clone()
-                            },
-                            14.,
-                            32.,
-                            p.button,
-                        )
-                        .border_b_1()
-                        .border_color(rgb(p.line)),
-                    );
-                    for t in self
-                        .search_tasks()
-                        .iter()
-                        .filter(|t| self.board.matches(t, &query))
-                        .take(20)
-                    {
-                        panel = panel.child(link(
-                            t.title.clone(),
-                            t.key.path(&format!("{}/tasks/active", self.team())),
-                        ))
-                    }
-                } else {
-                    panel = panel.child("Choose a workspace for the new task")
-                }
-                for space in self
-                    .board
-                    .spaces
-                    .iter()
-                    .filter(|s| s.name.to_lowercase().contains(&query))
-                {
-                    panel = panel.child(link(
-                        space.name.clone(),
-                        format!(
-                            "/workspaces/{}{}",
-                            space.id,
-                            if popup == Popup::New {
-                                "/tasks/new"
-                            } else {
-                                ""
-                            }
-                        ),
-                    ))
-                }
+            Popup::Find | Popup::New | Popup::Workspaces | Popup::Machines => {
+                panel = panel.child("Loading…")
             }
             Popup::Help => {
                 for line in [
@@ -731,6 +737,9 @@ impl Render for Desktop {
                 f
             })
             .clone();
+        if w.focused(cx).is_none() {
+            w.focus(&focus, cx)
+        }
         self.connect(p, cx);
         let route = router::resolve(&self.path);
         let surface = if self.dark && compact {
@@ -768,12 +777,26 @@ impl Render for Desktop {
             if self.connection.config.is_none() {
                 return frame.child(self.server_form(p, cx));
             }
-            return frame.child(self.sign_in(p,!compact,cx));
+            return frame.child(self.sign_in(p, !compact, cx));
         }
-        if self.demo && route.main=="V002"{return frame.child(self.server_form(p,cx))}
-        if self.demo && route.main=="V016"{return frame.child(self.sign_in(p,!compact,cx))}
-        if matches!(route.main,"V015"|"AV001"|"AV002"|"AV003"|"AV009") && let Outlet::Account(draw)=screens::renderer(route.main){
-            return frame.child(screens::account::mount(draw,&self.path,&self.profile,self.demo,self.dark,w,cx));
+        if self.demo && route.main == "V002" {
+            return frame.child(self.server_form(p, cx));
+        }
+        if self.demo && route.main == "V016" {
+            return frame.child(self.sign_in(p, !compact, cx));
+        }
+        if matches!(route.main, "V015" | "AV001" | "AV002" | "AV003" | "AV009")
+            && let Outlet::Account(draw) = screens::renderer(route.main)
+        {
+            return frame.child(screens::account::mount(
+                draw,
+                &self.path,
+                &self.profile,
+                self.demo,
+                self.dark,
+                w,
+                cx,
+            ));
         }
         if sidebar {
             frame = frame.child(self.sidebar(p, cx))
@@ -789,7 +812,17 @@ impl Render for Desktop {
                 });
             for id in [Some(route.main), route.chat.filter(|_| compact)].into_iter().flatten() {
                 let body = match screens::renderer(id) {
-                    _ if id == "V034" && screens::webhooks::selected(&self.path) => screens::account::mount(screens::webhooks::render, &self.path, &self.profile, self.demo, self.dark, w, cx),
+                    _ if id == "V034" && screens::webhooks::selected(&self.path) => {
+                        screens::account::mount(
+                            screens::webhooks::render,
+                            &self.path,
+                            &self.profile,
+                            self.demo,
+                            self.dark,
+                            w,
+                            cx,
+                        )
+                    }
                     Outlet::Account(draw) => screens::account::mount(
                         draw,
                         &self.path,
@@ -811,7 +844,7 @@ impl Render for Desktop {
                     ),
                     Outlet::Workspace => self.workspace_page(id, p, width, cx),
                     Outlet::Boards => self.board_page(id, p, compact, w, cx),
-                    Outlet::Connect | Outlet::Login => self.tasks(p,narrow,cx),
+                    Outlet::Connect | Outlet::Login => self.tasks(p, narrow, cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
                     Outlet::Conversation => self.conversation(p, narrow, cx),
                     Outlet::Page(render) => render(&Screen {
@@ -917,6 +950,9 @@ impl Render for Desktop {
                     .shadow_md()
                     .child(s.clone()),
             )
+        }
+        if let Some(popup) = self.popup {
+            self.picker(popup, p, w, cx)
         }
         if let Some(popup) = self.popup {
             frame = frame.child(self.overlay(popup, p, cx))

@@ -161,6 +161,7 @@ impl Desktop {
                 self.connection.signed = false;
                 self.connection.drafts = Default::default();
                 self.connection.busy = false;
+                self.commands = None;
                 self.threads.clear();
                 self.registry.clear();
                 self.pages = Default::default();
@@ -250,6 +251,7 @@ impl Desktop {
                     self.visit(format!("/sessions/{id}"));
                 }
             }
+            Update::Machines(machines) => self.machines = Some(machines),
             Update::Registry(agents) => self.registry = agents,
             Update::Yolo(k, value) => {
                 if let Some(t) = self.board.tasks.iter_mut().find(|t| t.key == k) {

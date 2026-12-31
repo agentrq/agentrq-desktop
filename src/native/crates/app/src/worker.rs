@@ -32,10 +32,12 @@ pub enum Command {
     Open(Option<Key>),
     Reply(Key, String, Vec<Upload>),
     Registry,
+    Machines,
     Yolo(Key, bool),
     Configure(Key, Pick),
     Handoff(Key, Pick, String, bool),
     Permission(Key, String, String, bool),
+    AlwaysAllow(Key, String, String),
     Card(Key, serde_json::Value),
     File(Key, u64, Attachment),
     Team(String),
@@ -58,6 +60,7 @@ pub enum Update {
     Suggestions(Key, Vec<String>),
     Sent(Key, bool),
     Registry(Vec<(String, String)>),
+    Machines(Vec<(String, String)>),
     Yolo(Key, bool),
     Terminal(Key, String),
     Failed(Option<Key>, String),
@@ -523,6 +526,21 @@ async fn online(
                     }
                 }
                 Command::Activate(_) | Command::Add | Command::Logout => return Ok(Some(cmd)),
+                Command::Machines => {
+                    let machines = match r::get_machines().send(api).await {
+                        Ok(m) => m
+                            .machines
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter_map(|m| Some((m.name?, format!("/machines/{}", m.id?))))
+                            .collect(),
+                        Err(e) => {
+                            let _ = out.send(Update::Notice(e.to_string())).await;
+                            vec![]
+                        }
+                    };
+                    let _ = out.send(Update::Machines(machines)).await;
+                }
                 Command::Registry => match r::get_acp_registry_agents().send(api).await {
                     Ok(r) => {
                         let _ = out
@@ -679,6 +697,7 @@ async fn online(
                 | Command::Configure(ref key, ..)
                 | Command::Handoff(ref key, ..)
                 | Command::Reply(ref key, ..)
+                | Command::AlwaysAllow(ref key, ..)
                 | Command::Permission(ref key, ..)
                 | Command::Card(ref key, ..) => {
                     let k = key.clone();
@@ -893,6 +912,11 @@ async fn start_agent(api: &Api, space: &str, agent: &str) -> Result<()> {
     Ok(())
 }
 pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
+    let behavior = match &cmd {
+        Command::Permission(_, _, _, true) => "allow",
+        Command::AlwaysAllow(..) => "allow_always",
+        _ => "deny",
+    };
     match cmd {
         Command::Configure(k, pick) => {
             let agent = (!pick.agent.is_empty()).then_some(pick.agent);
@@ -983,14 +1007,14 @@ pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
             .send(api)
             .await?;
         }
-        Command::Permission(k, msg, req, allow) => {
+        Command::Permission(k, msg, req, _) | Command::AlwaysAllow(k, msg, req) => {
             r::post_workspaces_id_tasks_task_id_permission(
                 &k.space,
                 &k.id,
                 &r::PostWorkspacesIdTasksTaskIdPermissionBody {
                     message_id: Some(msg),
                     request_id: Some(req),
-                    behavior: Some(if allow { "allow" } else { "deny" }.into()),
+                    behavior: Some(behavior.into()),
                     ..Default::default()
                 },
             )

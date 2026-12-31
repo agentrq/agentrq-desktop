@@ -525,7 +525,8 @@ impl Render for Editor {
             .aria_label(self.label.clone())
             .aria_value(self.value().to_owned())
             .when(!self.disabled, |d| {
-                d.track_focus(&self.handle)
+                d.key_context("NativeEditor")
+                    .track_focus(&self.handle)
                     .cursor_text()
                     .on_key_down(cx.listener(Self::key))
                     .on_scroll(cx.listener(move |v, e: &ScrollEvent, _, cx| {

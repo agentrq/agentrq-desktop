@@ -216,20 +216,46 @@ impl Desktop {
             div().p(px(16.)).child("Team conversation")
         };
         if self.trajectory {
+            let target = key.clone();
             let v = View::new(
                 p,
-                std::rc::Rc::new(cx.processor(|t, action, _, cx| {
+                std::rc::Rc::new(cx.processor(move |t, action, _, cx| {
                     if let Action::Inspect(id) = action {
-                        t.toast = Some(id);
+                        if let Some(thread) = t.threads.get_mut(&target) {
+                            thread.inspected =
+                                (thread.inspected.as_ref() != Some(&id)).then_some(id);
+                        }
                         cx.notify()
                     }
                 })),
                 cx,
             );
-            let body = self.threads[&key]
+            let mut body = self.threads[&key]
                 .activity
                 .as_ref()
                 .map_or_else(|| div().child("No tool calls yet"), |a| a.view(&v));
+            let thread = &self.threads[&key];
+            if let Some(content::activity::Activity::Trajectory(steps)) = &thread.activity {
+                if steps.is_empty() {
+                    body = body.child("No tool calls yet")
+                }
+                if let Some(tool) = steps
+                    .iter()
+                    .find(|tool| Some(&tool.id) == thread.inspected.as_ref())
+                {
+                    body = body.child(
+                        column()
+                            .p(px(10.))
+                            .bg(rgb(p.hover))
+                            .child(
+                                text(tool.name.clone(), 13., 20., p.button)
+                                    .font_weight(FontWeight::BOLD),
+                            )
+                            .child(tool.input.clone())
+                            .child(tool.result.clone().unwrap_or_default()),
+                    )
+                }
+            }
             return column()
                 .size_full()
                 .child(header)
@@ -299,6 +325,26 @@ impl Desktop {
             .bg(rgb(if self.dark { 0x121214 } else { 0xfbfbfc }))
             .text_size(px(13.))
             .line_height(px(20.));
+        let raw = thread.raw.contains(&m.id);
+        let target = key.clone();
+        let message_id = m.id.clone();
+        let mode = button(
+            format!("mode-{i}"),
+            "Toggle Markdown",
+            p,
+            cx,
+            move |t, _, _| {
+                if let Some(thread) = t.threads.get_mut(&target) {
+                    if !thread.raw.remove(&message_id) {
+                        thread.raw.insert(message_id.clone());
+                    }
+                    thread.list.remeasure_items(i..i + 1);
+                }
+            },
+        )
+        .child(
+            text(if raw { "TXT" } else { "MD" }, 9., 14., p.button).font_weight(FontWeight::BOLD),
+        );
         if i == 0 {
             let target = key.clone();
             let copy = button("copy", "Copy task", p, cx, move |this, _, cx| {
@@ -350,7 +396,7 @@ impl Desktop {
                             0xf3f4f6
                         }))
                     })
-                    .child(text("MD", 9., 14., p.button).font_weight(FontWeight::BOLD))
+                    .child(mode)
                     .child(copy)
                     .child(toggle),
             );
@@ -358,12 +404,82 @@ impl Desktop {
                 return body.child(block);
             }
         } else {
+            let copy = m.text.clone();
+            let quote = copy
+                .lines()
+                .map(|l| format!("> {l}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n\n";
+            let editor = thread.editor.clone();
+            let k = key.clone();
+            let mid = m.id.clone();
             block = block.mt(px(10.)).child(
-                text(if m.mine { "You" } else { "Agent" }, 11., 18., p.quiet)
-                    .font_weight(FontWeight::SEMIBOLD),
+                row()
+                    .gap(px(8.))
+                    .flex_wrap()
+                    .child(
+                        text(if m.mine { "You" } else { "Agent" }, 11., 18., p.quiet)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(fill())
+                    .child(mode)
+                    .child(
+                        button(format!("copy-{i}"), "Copy", p, cx, move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                        })
+                        .child(text("Copy", 11., 16., p.quiet)),
+                    )
+                    .when(self.connection.team_id.is_empty(), |d| {
+                        d.child(
+                            button(
+                                format!("quote-{i}"),
+                                "Quote in reply",
+                                p,
+                                cx,
+                                move |_, w, cx| {
+                                    use gpui::EntityInputHandler;
+                                    if let Some(e) = &editor {
+                                        e.update(cx, |v, cx| {
+                                            v.replace_text_in_range(None, &quote, w, cx);
+                                            w.focus(&v.focus_handle(cx), cx);
+                                        })
+                                    }
+                                },
+                            )
+                            .child(text("Quote", 11., 16., p.quiet)),
+                        )
+                        .child(
+                            button(
+                                format!("fork-{i}"),
+                                "Fork from message",
+                                p,
+                                cx,
+                                move |t, _, _| {
+                                    t.dispatch(Command::Change(
+                                        k.clone(),
+                                        Change::Fork(mid.clone()),
+                                    ))
+                                },
+                            )
+                            .child(text("Fork", 11., 16., p.quiet)),
+                        )
+                    }),
             );
+            if m.waiting {
+                let k = key.clone();
+                let mid = m.id.clone();
+                block = block.child(
+                    button(format!("deliver-{i}"), "Send now", p, cx, move |t, _, _| {
+                        t.dispatch(Command::Change(k.clone(), Change::Deliver(mid.clone())))
+                    })
+                    .child("Send now"),
+                )
+            }
         }
-        if m.document.is_some() || m.activity.is_some() || m.card.is_some() {
+        if raw {
+            block = block.child(m.text.clone())
+        } else if m.document.is_some() || m.activity.is_some() || m.card.is_some() {
             let view = thread.views.entry(i).or_insert_with(|| {
                 let target = key.clone();
                 let id = m.id.clone();
@@ -388,6 +504,90 @@ impl Desktop {
             };
         } else {
             block = block.child(m.text.clone())
+        }
+        if !raw && m.metadata["status"] == "pending" && self.connection.team_id.is_empty() {
+            if m.metadata["type"] == "elicitation_request" && m.metadata["mode"] != "a2ui" {
+                let mut buttons = row().flex_wrap().gap(px(8.));
+                if m.metadata["mode"] == "form" {
+                    block = block.child(m.text.clone());
+                }
+                if let Some(link) = m.metadata["url"]
+                    .as_str()
+                    .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+                {
+                    let url = link.to_owned();
+                    block = block.child(
+                        button(format!("url-{i}"), "Open link", p, cx, move |_, _, cx| {
+                            cx.open_url(&url)
+                        })
+                        .child(link.to_owned()),
+                    )
+                }
+                for (label, action) in [
+                    ("Accept", "accept"),
+                    ("Decline", "decline"),
+                    ("Cancel", "cancel"),
+                ] {
+                    let k = key.clone();
+                    let id = m.id.clone();
+                    buttons = buttons.child(
+                        button(format!("{action}-{i}"), label, p, cx, move |t, _, _| {
+                            let Some(m) = t
+                                .threads
+                                .get(&k)
+                                .and_then(|v| v.messages.iter().find(|m| m.id == id))
+                            else {
+                                return;
+                            };
+                            let values = if action == "accept" && m.metadata["mode"] == "form" {
+                                let Some(surface) = &m.surface else { return };
+                                match crate::questions::answer(&m.metadata, &surface.model) {
+                                    Ok(v) => Some(v),
+                                    Err(e) => {
+                                        t.toast = Some(e);
+                                        return;
+                                    }
+                                }
+                            } else {
+                                None
+                            };
+                            let req = m.request.clone();
+                            t.dispatch(Command::Change(
+                                k.clone(),
+                                Change::Elicit(req, action.into(), values),
+                            ))
+                        })
+                        .p(px(6.))
+                        .bg(rgb(p.line))
+                        .child(label),
+                    )
+                }
+                block = block.child(buttons)
+            }
+            if let Some(content::activity::Activity::Permission {
+                complete: true,
+                input,
+                ..
+            }) = &m.activity
+                && !input.is_empty()
+            {
+                let k = key.clone();
+                let mid = m.id.clone();
+                let req = m.request.clone();
+                block = block.child(
+                    button(
+                        format!("always-{i}"),
+                        "Always allow",
+                        p,
+                        cx,
+                        move |t, _, _| {
+                            t.dispatch(Command::AlwaysAllow(k.clone(), mid.clone(), req.clone()))
+                        },
+                    )
+                    .p(px(6.))
+                    .child("Always allow"),
+                )
+            }
         }
         body = body.child(block);
         if !m.files.is_empty() {
@@ -686,6 +886,9 @@ impl Desktop {
                     self.file(key.clone(), file, cx)
                 }
             }
+            Action::Decide{answer:Decision::Open,..}=>{
+                self.toast=Some("The request preview is incomplete. Ask the agent for the full command before approving.".into())
+            }
             Action::Decide {
                 answer: answer @ (Decision::Allow | Decision::Deny),
                 ..
@@ -696,7 +899,7 @@ impl Desktop {
                         key.clone(),
                         id.into(),
                         req,
-                        answer == Decision::Allow,
+                        answer==Decision::Allow,
                     ))
                 }
             }
@@ -708,6 +911,12 @@ impl Desktop {
                 message,
                 model,
             }) => {
+                if m.metadata["type"]=="elicitation_request"{
+                    let request=m.request.clone();
+                    let content=serde_json::json!({"name":name,"context":context,"dataModel":model});
+                    self.dispatch(Command::Change(key.clone(),Change::Elicit(request,"accept".into(),Some(content))));
+                    return;
+                }
                 let payload = serde_json::json!({
                     "messageId":id, "surfaceId":surface, "name":name,
                     "sourceComponentId":component, "context":context,

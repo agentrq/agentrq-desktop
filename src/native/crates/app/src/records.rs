@@ -253,7 +253,14 @@ pub fn surface(meta: &Value) -> Option<Surface> {
         components: components.into_values().collect(),
         model,
         status: if answer.is_some() {
-            Status::Answered("Answered".into())
+            Status::Answered(
+                answer
+                    .and_then(|a| a["name"].as_str())
+                    .unwrap_or("Answered")
+                    .into(),
+            )
+        } else if meta["type"] == "elicitation_request" && meta["status"] != "pending" {
+            Status::ReadOnly
         } else {
             Status::Ready
         },
@@ -286,14 +293,14 @@ pub fn message(m: api::Message) -> Message {
             reason: field("reason", "description"),
             state: match meta["status"].as_str() {
                 Some("pending") => State::Waiting,
-                Some("allow") => State::Answered(Decision::Allow),
+                Some("allow" | "allow_always") => State::Answered(Decision::Allow),
                 _ => State::Answered(Decision::Deny),
             },
         })
     } else {
         None
     };
-    let surface = surface(&meta);
+    let surface = surface(&meta).or_else(|| crate::questions::form(&meta));
     let card = surface.as_ref().map(Surface::compile);
     Message {
         id,
