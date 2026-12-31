@@ -48,6 +48,9 @@ pub fn summary(t: api::Task) -> Option<Task> {
         },
         status,
         pending,
+        human: t.assignee.as_deref() == Some("human"),
+        yolo: t.allow_all_commands.unwrap_or_default(),
+        chosen: t.chosen_agent.unwrap_or_default(),
         title: t
             .title
             .filter(|s| !s.is_empty())
@@ -76,7 +79,28 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         .get("agentCommands")
         .map(|v| commands(&v["commands"]))
         .unwrap_or_default();
+    let mut agents: Vec<_> = w
+        .additional
+        .get("agents")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(agent)
+        .collect();
+    if agents.is_empty()
+        && w.agent_connected == Some(true)
+        && let Some(mut entry) = w
+            .additional
+            .get("agentClient")
+            .cloned()
+            .filter(Value::is_object)
+    {
+        entry["models"] = json!(w.agent_models);
+        entry["effort"] = json!(w.agent_effort);
+        agents.extend(agent(&entry));
+    }
     Some(Space {
+        agents,
         id: w.id?,
         name: w.name?,
         parent: w.fork_of_id.unwrap_or_default(),
@@ -85,6 +109,58 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         asking: w.agent_asking.unwrap_or(false),
         commands,
     })
+}
+fn agent(v: &Value) -> Option<Agent> {
+    let alias = v["name"].as_str().unwrap_or_default();
+    let id = v["agent"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(alias);
+    if id.is_empty() {
+        return None;
+    }
+    let options = |report: &Value, key: &str| {
+        if report["canSet"] != true {
+            return Vec::new();
+        }
+        report[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|o| {
+                let id = o["id"].as_str().filter(|s| !s.is_empty())?;
+                Some((id.to_owned(), o["name"].as_str().unwrap_or(id).to_owned()))
+            })
+            .collect()
+    };
+    Some(Agent {
+        id: id.into(),
+        alias: alias.into(),
+        name: v["title"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id)
+            .into(),
+        models: options(&v["models"], "models"),
+        efforts: options(&v["effort"], "efforts"),
+        model: v["models"]["currentModel"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+        effort: v["effort"]["currentEffort"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    })
+}
+#[test]
+fn picks_follow_the_tasks_agent() {
+    let s=workspace(serde_json::from_value(json!({"id":"w","name":"Workspace","agents":[{"agent":"a"},{"agent":"b","name":"alias","models":{"canSet":true,"currentModel":"m","models":[{"id":"m"}]},"effort":{"canSet":false,"efforts":[{"id":"e"}]}}]})).unwrap()).unwrap();
+    assert_eq!(s.current("").unwrap().id, "a");
+    let b = s.current("alias").unwrap();
+    assert_eq!(b.models[0].0, b.model);
+    assert!(b.efforts.is_empty());
+    assert!(s.current("stopped").is_none());
 }
 pub fn commands(value: &Value) -> Vec<String> {
     value

@@ -28,6 +28,10 @@ pub enum Command {
     Logout,
     Open(Option<Key>),
     Reply(Key, String, Vec<PathBuf>),
+    Registry,
+    Yolo(Key, bool),
+    Configure(Key, Pick),
+    Handoff(Key, Pick, String, bool),
     Permission(Key, String, String, bool),
     Card(Key, serde_json::Value),
     File(Key, u64, Attachment),
@@ -46,7 +50,9 @@ pub enum Update {
     Teams(Vec<(String, String)>),
     Feed(Key, usize, Vec<Message>, Activity),
     Suggestions(Key, Vec<String>),
-    Sent(Key),
+    Sent(Key, bool),
+    Registry(Vec<(String, String)>),
+    Yolo(Key, bool),
     Terminal(Key, String),
     Failed(Option<Key>, String),
     Preview(Key, u64, crate::attachment::Display),
@@ -436,6 +442,25 @@ async fn online(
             }
             Input::Request(cmd) => match cmd {
                 Command::Activate(_) | Command::Add | Command::Logout => return Ok(Some(cmd)),
+                Command::Registry => match r::get_acp_registry_agents().send(api).await {
+                    Ok(r) => {
+                        let _ = out
+                            .send(Update::Registry(
+                                r.agents
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .filter_map(|a| {
+                                        let id = a.id?;
+                                        Some((id.clone(), a.name.unwrap_or(id)))
+                                    })
+                                    .collect(),
+                            ))
+                            .await;
+                    }
+                    Err(e) => {
+                        let _ = out.send(Update::Notice(e.to_string())).await;
+                    }
+                },
                 Command::Team(id) => {
                     state.team = id.clone();
                     if !id.is_empty() {
@@ -545,22 +570,46 @@ async fn online(
                     let _ = out.send(result).await;
                 }
                 Command::Status(ref key, _)
+                | Command::Yolo(ref key, ..)
+                | Command::Configure(ref key, ..)
+                | Command::Handoff(ref key, ..)
                 | Command::Reply(ref key, ..)
                 | Command::Permission(ref key, ..)
                 | Command::Card(ref key, ..) => {
                     let k = key.clone();
-                    let sent = matches!(cmd, Command::Reply(..));
+                    let handoff = matches!(cmd, Command::Handoff(..));
+                    let sent = handoff || matches!(cmd, Command::Reply(..));
+                    let start = match &cmd {
+                        Command::Handoff(_, pick, _, true) => Some(pick.agent.clone()),
+                        _ => None,
+                    };
+                    let yolo = match &cmd {
+                        Command::Yolo(_, value) => Some(*value),
+                        _ => None,
+                    };
                     match post(api, cmd).await {
                         Ok(()) => {
                             if state.current.as_ref() == Some(&k) {
                                 live.open_task(&k.space, &k.id);
                             }
                             if sent {
-                                let _ = out.send(Update::Sent(k)).await;
+                                let _ = out.send(Update::Sent(k.clone(), handoff)).await;
+                            }
+                            if let Some(value) = yolo {
+                                let _ = out.send(Update::Yolo(k.clone(), value)).await;
+                            }
+                            if let Some(agent) = start
+                                && let Err(e) = start_agent(api, &k.space, &agent).await
+                            {
+                                let _ = out
+                                    .send(Update::Notice(format!("Task handed over. {e}")))
+                                    .await;
                             }
                         }
                         Err(e) => {
-                            let _ = out.send(Update::Failed(Some(k), e.to_string())).await;
+                            let _ = out
+                                .send(Update::Failed(sent.then_some(k), e.to_string()))
+                                .await;
                         }
                     }
                 }
@@ -612,8 +661,152 @@ pub(crate) fn uploads(paths: Vec<PathBuf>) -> Result<Vec<r::Attachment>> {
         })
         .collect()
 }
+fn running(s: &r::SessionView) -> bool {
+    matches!(s.status.as_deref(), Some("starting" | "running"))
+}
+fn machine(sessions: &[r::SessionView], machines: &[r::MachineView]) -> Option<String> {
+    let available: Vec<_> = machines
+        .iter()
+        .filter(|m| {
+            m.enabled == Some(true) && m.online == Some(true) && m.needs_confirmation != Some(true)
+        })
+        .filter_map(|m| m.id.as_ref())
+        .collect();
+    sessions
+        .iter()
+        .filter(|s| running(s))
+        .filter_map(|s| s.machine_id.as_ref())
+        .find(|id| available.contains(id))
+        .cloned()
+        .or_else(|| match available.as_slice() {
+            [id] => Some((*id).clone()),
+            _ => None,
+        })
+}
+#[test]
+fn handoff_uses_a_live_neighbour_or_the_only_online_machine() {
+    let mut a = r::MachineView {
+        id: Some("a".into()),
+        enabled: Some(true),
+        online: Some(true),
+        ..Default::default()
+    };
+    let b = r::MachineView {
+        id: Some("b".into()),
+        ..a.clone()
+    };
+    let both = [a.clone(), b.clone()];
+    assert_eq!(machine(&[], &both), None);
+    let session = r::SessionView {
+        machine_id: a.id.clone(),
+        status: Some("running".into()),
+        ..Default::default()
+    };
+    assert_eq!(machine(&[session], &both), a.id);
+    a.needs_confirmation = Some(true);
+    assert_eq!(machine(&[], &[a, b.clone()]), b.id);
+}
+async fn start_agent(api: &Api, space: &str, agent: &str) -> Result<()> {
+    let report = r::get_workspaces_id_session(space).send(api).await?;
+    let sessions = report
+        .sessions
+        .unwrap_or_else(|| report.session.into_iter().collect());
+    if sessions
+        .iter()
+        .any(|s| running(s) && s.agent.as_deref() == Some(agent))
+    {
+        return Ok(());
+    }
+    let machines = r::get_machines()
+        .send(api)
+        .await?
+        .machines
+        .unwrap_or_default();
+    let machine_id = machine(&sessions, &machines).ok_or(Error::Invalid(
+        "Choose a machine in the workspace to start the agent.",
+    ))?;
+    let terminal = agent == "claude-code";
+    r::post_workspaces_id_agent(
+        space,
+        &r::LaunchAgent {
+            machine_id: Some(machine_id),
+            kind: Some(
+                if terminal {
+                    "claude-code"
+                } else {
+                    "acp-gateway"
+                }
+                .into(),
+            ),
+            agent: (!terminal).then(|| agent.into()),
+            cols: Some(100),
+            rows: Some(30),
+            ..Default::default()
+        },
+    )
+    .send(api)
+    .await?;
+    Ok(())
+}
 async fn post(api: &Api, cmd: Command) -> Result<()> {
     match cmd {
+        Command::Configure(k, pick) => {
+            let agent = (!pick.agent.is_empty()).then_some(pick.agent);
+            if !pick.model.is_empty() {
+                r::post_workspaces_id_agent_model(
+                    &k.space,
+                    &r::PostWorkspacesIdAgentModelBody {
+                        agent: agent.clone(),
+                        model_id: Some(pick.model),
+                        ..Default::default()
+                    },
+                )
+                .send(api)
+                .await?;
+            }
+            if !pick.effort.is_empty() {
+                r::post_workspaces_id_agent_effort(
+                    &k.space,
+                    &r::PostWorkspacesIdAgentEffortBody {
+                        agent,
+                        effort: Some(pick.effort),
+                        ..Default::default()
+                    },
+                )
+                .send(api)
+                .await?;
+            }
+        }
+        Command::Handoff(k, pick, text, _) => {
+            r::post_workspaces_id_tasks_task_id_handoff(
+                &k.space,
+                &k.id,
+                &r::PostWorkspacesIdTasksTaskIdHandoffBody {
+                    agent: Some(pick.agent),
+                    model: Some(pick.model),
+                    effort: Some(pick.effort),
+                    text: Some(text),
+                    ..Default::default()
+                },
+            )
+            .send(api)
+            .await?;
+        }
+        Command::Yolo(k, value) => {
+            r::patch_workspaces_id_tasks_task_id_allow_all(
+                &k.space,
+                &k.id,
+                &r::PatchWorkspacesIdTasksTaskIdAllowAllBody {
+                    allow_all: Some(r::PatchWorkspacesIdTasksTaskIdAllowAllBodyAllowAll {
+                        value: Some(value),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .send(api)
+            .await?;
+        }
         Command::Reply(k, text, paths) => {
             r::post_workspaces_id_tasks_task_id_respond(
                 &k.space,

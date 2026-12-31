@@ -112,6 +112,7 @@ impl Desktop {
                 self.connection.signed = false;
                 self.connection.busy = false;
                 self.threads.clear();
+                self.registry.clear();
                 self.pages = Default::default();
                 self.board = Board::default();
                 self.scrolls.clear();
@@ -194,14 +195,36 @@ impl Desktop {
                     self.visit(format!("/sessions/{id}"));
                 }
             }
-            Update::Sent(k) => {
+            Update::Registry(agents) => self.registry = agents,
+            Update::Yolo(k, value) => {
+                if let Some(t) = self.board.tasks.iter_mut().find(|t| t.key == k) {
+                    t.yolo = value;
+                }
+                self.toast = Some(
+                    if value {
+                        "YOLO active. Commands run without approval."
+                    } else {
+                        "YOLO disabled. Sensitive commands require approval."
+                    }
+                    .into(),
+                );
+            }
+            Update::Sent(k, handoff) => {
                 if let Some(t) = self.threads.get_mut(&k) {
                     t.sending = false;
                     t.empty = true;
-                    t.uploads.clear();
+                    t.staged = None;
+                    if !handoff {
+                        t.uploads.clear();
+                    } else if !t.uploads.is_empty() {
+                        self.toast = Some("Files kept for your next message.".into());
+                    }
                     if let Some(e) = &t.editor {
                         e.update(cx, |e, cx| {
-                            e.attachments.clear();
+                            if !handoff {
+                                e.attachments.clear();
+                            }
+                            e.allow_empty = false;
                             e.disabled = false;
                             e.set_value("", cx)
                         })

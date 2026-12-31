@@ -19,6 +19,8 @@ use ui::{
     theme::{self, Palette, Tone},
 };
 
+#[path = "composer.rs"]
+mod composer;
 #[path = "connection.rs"]
 mod connection;
 use crate::worker::Command;
@@ -38,6 +40,8 @@ const PLUS: &str = r#"<path d="M5 12h14m-7-7v14"/>"#;
 const SEARCH: &str = r#"<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/>"#;
 #[derive(Clone, Copy, PartialEq)]
 enum Popup {
+    Agent,
+    Emoji,
     Profile,
     Find,
     Filters,
@@ -60,6 +64,8 @@ pub struct Desktop {
     folded: HashSet<String>,
     focus: Option<FocusHandle>,
     popup: Option<Popup>,
+    pick: Pick,
+    registry: Vec<(String, String)>,
     commands: Option<Entity<ui::overlay::Overlay>>,
     query: String,
     toast: Option<String>,
@@ -177,6 +183,8 @@ impl Desktop {
             folded: HashSet::new(),
             focus: None,
             popup: None,
+            pick: Default::default(),
+            registry: vec![],
             commands: None,
             query: String::new(),
             toast: None,
@@ -362,6 +370,9 @@ impl Desktop {
             .border_1()
             .border_color(rgb(p.line))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if this.popup == Some(Popup::Agent) {
+                    this.apply_pick(cx)
+                }
                 this.dismiss();
                 cx.notify()
             }));
@@ -374,6 +385,33 @@ impl Desktop {
             .child(text(s, 13., 18., p.button).truncate())
         };
         match popup {
+            Popup::Agent => panel = panel.child(self.agent_menu(p, cx)),
+            Popup::Emoji => {
+                let mut options = row().flex_wrap();
+                for emoji in [
+                    "👍", "👎", "❤️", "🎉", "🚀", "👀", "✅", "🙏", "😀", "🤔", "🔥", "💯",
+                ] {
+                    options = options.child(
+                        button(emoji, emoji, p, cx, move |t, w, cx| {
+                            t.dismiss();
+                            if let Some(editor) = Key::from_path(&t.path)
+                                .and_then(|k| t.threads.get(&k))
+                                .and_then(|t| t.editor.clone())
+                            {
+                                editor.update(cx, |e, cx| {
+                                    use gpui::EntityInputHandler;
+                                    e.replace_text_in_range(None, emoji, w, cx);
+                                    w.focus(&e.focus_handle(cx), cx)
+                                });
+                            }
+                        })
+                        .size(px(40.))
+                        .justify_center()
+                        .child(emoji),
+                    );
+                }
+                panel = panel.child(options)
+            }
             Popup::Profile => {
                 if self.team().is_empty()
                     && router::resolve(&self.path).main == "V026"
@@ -616,7 +654,12 @@ impl Desktop {
     }
 
     fn show_file(&mut self, key: &Key, request: u64, display: crate::attachment::Display) {
-        let source = self.path.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
+        let source = self
+            .path
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('/');
         let owner = source.strip_suffix("/instances").unwrap_or(source);
         if request != self.request || Key::from_path(owner).as_ref() != Some(key) {
             return;
@@ -703,7 +746,15 @@ impl Render for Desktop {
                 });
             for id in [Some(route.main), route.chat].into_iter().flatten() {
                 let body = match screens::renderer(id) {
-                    Outlet::Account(draw) => screens::account::mount(draw, &self.path, &self.profile, self.demo, self.dark, w, cx),
+                    Outlet::Account(draw) => screens::account::mount(
+                        draw,
+                        &self.path,
+                        &self.profile,
+                        self.demo,
+                        self.dark,
+                        w,
+                        cx,
+                    ),
                     Outlet::Page(_) if id == "V024" => screens::session_terminal::session(
                         &Screen {
                             client: &self.client,

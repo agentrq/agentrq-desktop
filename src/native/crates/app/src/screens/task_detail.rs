@@ -381,38 +381,44 @@ impl Desktop {
         body
     }
     fn composer(&self, field: Entity<Editor>, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
-        let attached = !field.read(cx).attachments.is_empty();
+        let key = Key::from_path(&self.path).unwrap();
+        let task = self.board.task(&key);
+        let staged = self.threads.get(&key).and_then(|t| t.staged.as_ref());
+        let agent = staged
+            .map(|p| p.agent.as_str())
+            .or_else(|| task.map(|t| t.chosen.as_str()))
+            .unwrap_or_default();
+        let name = self
+            .board
+            .space(&key.space)
+            .and_then(|s| s.current(agent))
+            .map(|a| a.name.as_str())
+            .or_else(|| {
+                self.registry
+                    .iter()
+                    .find(|a| a.0 == agent)
+                    .map(|a| a.1.as_str())
+            })
+            .unwrap_or(if agent.is_empty() { "Agent" } else { agent });
+        let yolo = task.is_some_and(|t| t.yolo);
+        let human = task.is_some_and(|t| t.human);
         let empty = field.read(cx).value().is_empty();
-        let controls = row()
-            .absolute()
-            .bottom(px(9.))
-            .left(px(13.))
-            .gap(px(10.))
-            .child(
-                button("attach", "Attach files", p, cx, |t, _, cx| t.attach(cx))
-                    .size(px(24.))
-                    .justify_center()
-                    .child(icon(CLIP, 14., p.quiet)),
-            )
-            .when(!attached, |d| {
-                d.child(icon(
-                    r#"<circle cx="12" cy="12" r="10"/><path d="M8 14q4 5 8 0M9 9h.1M15 9h.1"/>"#,
-                    14.,
-                    p.quiet,
-                ))
-                .child(
-                    bar(p)
-                        .h(px(24.))
-                        .px(px(8.))
-                        .child(text("◎  YOLO", 9., 14., p.muted).font_weight(FontWeight::BOLD)),
-                )
-                .child(bar(p).h(px(24.)).px(px(6.)).child(text(
-                    if narrow { "A" } else { "A   Agent  ˅" },
-                    10.,
-                    15.,
-                    p.button,
-                )))
-            });
+        let chip = if self.dark { 0x29292d } else { 0xf3f4f6 };
+        let ink = if yolo { 0xffffff } else { p.muted };
+        let controls = row().absolute().bottom(px(9.)).left(px(13.)).gap(px(8.))
+            .child(button("attach", "Attach files", p, cx, |t, _, cx| t.attach(cx)).size(px(24.)).justify_center().child(icon(CLIP, 14., p.quiet)))
+            .child(button("emoji","Emoji",p,cx,|t,_,_|t.popup=Some(Popup::Emoji)).size(px(24.)).justify_center().child(icon(
+                    r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>"#,14.,p.quiet)))
+            .child(button("yolo",if yolo{"Disable YOLO"}else{"Enable YOLO and skip command approval"},p,cx,move |t,_,_|{
+                if t.demo{if let Some(row)=t.board.tasks.iter_mut().find(|v|v.key==key){row.yolo=!yolo}}
+                else{t.dispatch(Command::Yolo(key.clone(),!yolo))}
+            }).h(px(24.)).rounded(px(4.)).px(px(9.)).gap(px(4.)).bg(rgb(if yolo{0x4b5563}else{chip}))
+            .child(icon(icons::FLAME,12.,ink)).child(text("YOLO",9.,14.,ink).font_weight(FontWeight::BOLD)))
+            .when(!human,|d|d.child(button("pick-agent","Choose agent, model and effort",p,cx,|t,_,_|t.pick_agent())
+                .rounded(px(4.)).h(px(24.)).px(px(5.)).gap(px(6.)).bg(rgb(chip))
+                .child(text(name.chars().next().unwrap_or('A').to_string(),9.,14.,p.button).w(px(14.)).text_center().font_weight(FontWeight::BOLD).rounded(px(3.)).bg(rgb(p.line)))
+                .when(!narrow,|d|d.child(text(name.to_owned(),10.,15.,p.button).font_weight(FontWeight::SEMIBOLD).max_w(px(130.)).truncate())
+                .child(icon(r#"<path d="M5 9l7 7 7-7"/>"#,10.,p.muted)))));
         let inner = div()
             .relative()
             .shadow_sm()
@@ -420,7 +426,11 @@ impl Desktop {
             .when(empty, |d| {
                 d.child(
                     text(
-                        "Type instructions… (Cmd ⌘ + Enter to send)",
+                        if staged.is_some() {
+                            format!("Hand this task to {name}…")
+                        } else {
+                            "Type instructions… (Cmd ⌘ + Enter to send)".to_owned()
+                        },
                         13.,
                         20.,
                         if self.dark { 0x89898d } else { 0x8d96a4 },
@@ -456,6 +466,16 @@ impl Desktop {
             .border_t_1()
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
             .child(inner)
+            .when(staged.is_some(), |d| {
+                d.child(text(
+                    format!(
+                        "Send hands this task to {name}. Files stay here for the next message."
+                    ),
+                    12.,
+                    18.,
+                    p.quiet,
+                ))
+            })
     }
     fn attach(&mut self, cx: &mut Context<Self>) {
         let Some(key) = Key::from_path(&self.path) else {
@@ -511,7 +531,7 @@ impl Desktop {
             return;
         }
         let text = field.read(cx).value().to_owned();
-        if text.trim().is_empty() && thread.uploads.is_empty() {
+        if thread.staged.is_none() && text.trim().is_empty() && thread.uploads.is_empty() {
             return;
         }
         if !self.demo {
@@ -521,7 +541,16 @@ impl Desktop {
                 e.disabled = true;
                 cx.notify()
             });
-            self.dispatch(Command::Reply(key.clone(), text, paths));
+            let cmd = if let Some(pick) = thread.staged.clone() {
+                let stopped = self
+                    .board
+                    .space(&key.space)
+                    .is_some_and(|s| s.current(&pick.agent).is_none());
+                Command::Handoff(key.clone(), pick, text, stopped)
+            } else {
+                Command::Reply(key.clone(), text, paths)
+            };
+            self.dispatch(cmd);
             return;
         }
         let files = std::mem::take(&mut thread.uploads)

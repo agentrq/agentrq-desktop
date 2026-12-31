@@ -41,6 +41,8 @@ pub struct Editor {
     /// Include the leading slash or at sign in each candidate.
     pub candidates: Vec<String>,
     pub disabled: bool,
+    /// A staged handoff may be submitted without a message.
+    pub allow_empty: bool,
     buffer: Buffer,
     rows: Vec<Row>,
     bounds: Bounds<Pixels>,
@@ -65,6 +67,7 @@ impl Editor {
             attachments: vec![],
             candidates: vec![],
             disabled: false,
+            allow_empty: false,
             buffer: Buffer::default(),
             rows: vec![],
             bounds: Default::default(),
@@ -131,6 +134,7 @@ impl Editor {
         !self.disabled
             && self.buffer.marked.is_none()
             && (self.mode == Mode::Field
+                || self.allow_empty
                 || !self.value().trim().is_empty()
                 || !self.attachments.is_empty())
     }
@@ -646,6 +650,7 @@ impl Render for Editor {
                             .min_w_0()
                             .flex()
                             .flex_wrap()
+                            .when(!self.attachments.is_empty(), |d| d.pb(px(30.)))
                             .gap(px(8.))
                             .children(self.attachments.iter().enumerate().map(|(i, file)| {
                                 button(

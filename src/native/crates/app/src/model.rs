@@ -35,6 +35,33 @@ impl Key {
     }
 }
 
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Pick {
+    pub agent: String,
+    pub model: String,
+    pub effort: String,
+}
+#[derive(Default, Clone)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    pub alias: String,
+    pub models: Vec<(String, String)>,
+    pub efforts: Vec<(String, String)>,
+    pub model: String,
+    pub effort: String,
+}
+impl Space {
+    pub fn current(&self, chosen: &str) -> Option<&Agent> {
+        if chosen.is_empty() {
+            self.agents.first()
+        } else {
+            self.agents
+                .iter()
+                .find(|a| a.id == chosen || a.alias == chosen)
+        }
+    }
+}
 #[derive(Clone, Default)]
 pub struct Space {
     pub id: String,
@@ -44,6 +71,7 @@ pub struct Space {
     pub connected: bool,
     pub asking: bool,
     pub commands: Vec<String>,
+    pub agents: Vec<Agent>,
 }
 #[derive(Clone, Default)]
 pub struct Task {
@@ -53,6 +81,9 @@ pub struct Task {
     pub owner: String,
     pub age: String,
     pub pending: bool,
+    pub human: bool,
+    pub yolo: bool,
+    pub chosen: String,
 }
 impl Task {
     pub fn tone(&self) -> Tone {
@@ -94,6 +125,7 @@ pub struct Thread {
     pub messages: Vec<Message>,
     pub list: ListState,
     pub editor: Option<gpui::Entity<ui::editor::Editor>>,
+    pub staged: Option<Pick>,
     pub uploads: Vec<std::path::PathBuf>,
 }
 impl Default for Thread {
@@ -112,6 +144,7 @@ impl Default for Thread {
             messages: vec![Message::default()],
             editor: None,
             uploads: vec![],
+            staged: None,
         }
     }
 }
@@ -147,6 +180,7 @@ impl Board {
             connected: i != 2,
             asking: i == 3,
             commands: vec!["/review".into(), "/help".into()],
+            ..Default::default()
         })
         .collect();
         let tasks = [
@@ -156,7 +190,7 @@ impl Board {
             "Verify timestamps",
         ]
             .into_iter().enumerate().map(|(i,title)|Task{key:Key{space:format!("w{i}"),id:format!("t{i}")},title:title.into(),
-            status:if i==1{"blocked"}else{"ongoing"}.into(),owner:if i%2==0{"Kai Patel"}else{"Ola Chen"}.into(),age:"1h".into(),pending:i==1,
+            status:if i==1{"blocked"}else{"ongoing"}.into(),owner:if i%2==0{"Kai Patel"}else{"Ola Chen"}.into(),age:"1h".into(),pending:i==1,..Default::default()
         }).collect();
         Self { spaces, tasks }
     }
