@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Native desktop entry point. The OS owns the title bar and window controls.
+mod model;
 mod options;
 mod router;
 mod screens;

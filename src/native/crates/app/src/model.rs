@@ -1,0 +1,314 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! The identity of a conversation includes its workspace. Lists, search results
+//! and sidebar links share one history and one draft per conversation.
+use gpui::{FollowMode, ListAlignment, ListState, px};
+use ui::theme::Tone;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub space: String,
+    pub id: String,
+}
+impl Key {
+    pub fn path(&self, base: &str) -> String {
+        format!("{base}/{}/{}", self.space, self.id)
+    }
+    pub fn from_path(path: &str) -> Option<Self> {
+        let path = path.split(['?', '#']).next()?.trim_end_matches('/');
+        let mut parts = path.rsplit('/');
+        let id = parts.next()?;
+        let space = match parts.next()? {
+            "tasks" => parts.next()?,
+            "chat" if path.contains("/board/chat/") => {
+                parts.next()?;
+                parts.next()?
+            }
+            id => id,
+        };
+        Some(Self {
+            space: space.into(),
+            id: id.into(),
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Space {
+    pub id: String,
+    pub name: String,
+    pub parent: String,
+    pub queued: usize,
+    pub connected: bool,
+    pub asking: bool,
+}
+#[derive(Clone, Default)]
+pub struct Task {
+    pub key: Key,
+    pub title: String,
+    pub status: String,
+    pub owner: String,
+    pub age: String,
+    pub pending: bool,
+}
+impl Task {
+    pub fn tone(&self) -> Tone {
+        match self.status.as_str() {
+            "ongoing" => Tone::Ongoing,
+            "blocked" => Tone::Blocked,
+            "completed" | "rejected" => Tone::Completed,
+            _ => Tone::NotStarted,
+        }
+    }
+}
+#[derive(Clone, Default)]
+pub struct Attachment {
+    pub id: String,
+    pub filename: String,
+}
+
+#[derive(Default)]
+pub struct Message {
+    pub mine: bool,
+    pub text: String,
+    pub files: Vec<Attachment>,
+}
+pub struct Thread {
+    pub messages: Vec<Message>,
+    pub list: ListState,
+    pub draft: String,
+}
+impl Default for Thread {
+    fn default() -> Self {
+        // Task body and agent activity are the first and last list items.
+        let list = ListState::new(2, ListAlignment::Top, px(100.));
+        list.set_follow_mode(FollowMode::Tail);
+        Self {
+            list,
+            messages: vec![Message::default()],
+            draft: String::new(),
+        }
+    }
+}
+impl Thread {
+    pub fn append(&mut self, message: Message) {
+        let i = self.messages.len();
+        self.messages.push(message);
+        self.list.splice(i..i, 1);
+    }
+}
+
+#[derive(Default)]
+pub struct Board {
+    pub spaces: Vec<Space>,
+    pub tasks: Vec<Task>,
+}
+impl Board {
+    pub fn demo() -> Self {
+        let spaces = [
+            "Observatory",
+            "Observatory-north",
+            "Observatory-east",
+            "Observatory-west",
+            "Observatory-south",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| Space {
+            id: format!("w{i}"),
+            name: name.into(),
+            parent: if i == 0 { "" } else { "w0" }.into(),
+            queued: if i == 4 { 0 } else { 2 },
+            connected: i != 2,
+            asking: i == 3,
+        })
+        .collect();
+        let tasks=["Compare nightly observations","Check the northern field for outliers before the next calibration and publish the corrected long exposure measurements","Review the catalogue","Verify timestamps"]
+            .into_iter().enumerate().map(|(i,title)|Task{key:Key{space:format!("w{i}"),id:format!("t{i}")},title:title.into(),
+            status:if i==1{"blocked"}else{"ongoing"}.into(),owner:if i%2==0{"Kai Patel"}else{"Ola Chen"}.into(),age:"1h".into(),pending:i==1}).collect();
+        Self { spaces, tasks }
+    }
+    pub fn space(&self, id: &str) -> Option<&Space> {
+        self.spaces.iter().find(|w| w.id == id)
+    }
+    pub fn task(&self, key: &Key) -> Option<&Task> {
+        self.tasks.iter().find(|t| t.key == *key)
+    }
+    pub fn matches(&self, task: &Task, query: &str) -> bool {
+        query.is_empty()
+            || [&task.title, &task.owner, &task.key.id]
+                .iter()
+                .any(|s| s.to_lowercase().contains(query))
+            || self
+                .space(&task.key.space)
+                .is_some_and(|w| w.name.to_lowercase().contains(query))
+    }
+    pub fn children(&self, parent: &Space) -> Vec<(&Space, Option<&Task>, Tone)> {
+        let mut children: Vec<_> = self
+            .spaces
+            .iter()
+            .filter(|w| w.id == parent.id || w.parent == parent.id)
+            .map(|w| {
+                let task = self
+                    .tasks
+                    .iter()
+                    .filter(|t| t.key.space == w.id)
+                    .min_by_key(|t| match t.status.as_str() {
+                        "ongoing" | "blocked" => 0,
+                        "notstarted" => 1,
+                        _ => 2,
+                    });
+                let tone = if task.is_some() && !w.connected {
+                    Tone::Stalled
+                } else if w.asking {
+                    Tone::Pending
+                } else {
+                    task.map_or(Tone::Idle, Task::tone)
+                };
+                (w, task, tone)
+            })
+            .collect();
+        children.sort_by_key(|(w, _, _)| (w.id != parent.id, !w.connected, w.asking));
+        children
+    }
+}
+
+pub fn filter(path: &str) -> &str {
+    path.split("/tasks/")
+        .nth(1)
+        .and_then(|s| s.split(['/', '?', '#']).next())
+        .unwrap_or("active")
+}
+pub fn groups(filter: &str) -> &'static [&'static str] {
+    match filter {
+        "completed" => &["completed", "rejected"],
+        "pending" => &["pending"],
+        "scheduled" => &["cron"],
+        "ongoing" => &["ongoing", "blocked"],
+        "notstarted" => &["notstarted"],
+        _ => &["ongoing", "blocked", "notstarted", "cron"],
+    }
+}
+pub fn label(status: &str) -> &'static str {
+    match status {
+        "notstarted" => "Not Started",
+        "ongoing" => "Ongoing",
+        "blocked" => "Blocked",
+        "completed" => "Completed",
+        "rejected" => "Rejected",
+        "pending" => "Pending on Me",
+        "cron" | "scheduled" => "Scheduled",
+        _ => "Active",
+    }
+}
+pub fn demo_thread(key: &Key) -> Thread {
+    let mut t = Thread::default();
+    if key.id == "t0" {
+        t.messages[0] = Message {
+            text: "Compare readings.".into(),
+            files: [("markdown", "md"), ("csv", "csv"), ("text", "txt")]
+                .into_iter()
+                .map(|(id, suffix)| Attachment {
+                    id: id.into(),
+                    filename: format!("readings.{suffix}"),
+                })
+                .collect(),
+            mine: false,
+        };
+    }
+    t
+}
+
+#[derive(Default)]
+pub struct History {
+    past: Vec<String>,
+    future: Vec<String>,
+}
+impl History {
+    pub fn visit(&mut self, path: &mut String, next: String) {
+        if *path != next {
+            self.past.push(std::mem::replace(path, next));
+            self.future.clear();
+        }
+    }
+    pub fn travel(&mut self, path: &mut String, forward: bool) -> bool {
+        let (src, dst) = if forward {
+            (&mut self.future, &mut self.past)
+        } else {
+            (&mut self.past, &mut self.future)
+        };
+        let Some(next) = src.pop() else { return false };
+        dst.push(std::mem::replace(path, next));
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paths_and_history() {
+        let mut history = History::default();
+        let mut path = "/tasks/active".to_owned();
+        let key = Key {
+            space: "w0".into(),
+            id: "t0".into(),
+        };
+        for url in [
+            key.path(&path),
+            "/teams/t/workspaces/w0/tasks/t0/?a".into(),
+            "/workspaces/w0/board/chat/t0".into(),
+        ] {
+            assert_eq!(Key::from_path(&url), Some(key.clone()));
+        }
+        let next = key.path(&path);
+        history.visit(&mut path, next.clone());
+        history.visit(&mut path, next.clone());
+        assert!(history.travel(&mut path, false));
+        assert_eq!(filter(&path), "active");
+        assert!(!history.travel(&mut path, false));
+        assert!(history.travel(&mut path, true));
+        assert_eq!(path, next);
+        history.travel(&mut path, false);
+        history.visit(&mut path, "/teams/t/tasks/pending".into());
+        assert_eq!(filter(&path), "pending");
+        assert!(!history.travel(&mut path, true));
+    }
+    #[test]
+    fn fork_order_and_filters() {
+        let b = Board::demo();
+        let rows = b.children(&b.spaces[0]);
+        assert_eq!(
+            rows.iter()
+                .map(|(s, _, _)| s.id.as_str())
+                .collect::<Vec<_>>(),
+            ["w0", "w1", "w4", "w3", "w2"]
+        );
+        assert_eq!(rows[2].2, Tone::Idle);
+        assert_eq!(rows[3].2, Tone::Pending);
+        assert_eq!(rows[4].2, Tone::Stalled);
+        assert!(b.matches(&b.tasks[1], "north"));
+        assert!(b.matches(&b.tasks[0], "kai"));
+        assert!(!b.matches(&b.tasks[0], "missing"));
+        assert_eq!(groups("completed"), ["completed", "rejected"]);
+        assert_eq!(groups("ongoing"), ["ongoing", "blocked"]);
+        assert_eq!(groups("scheduled"), ["cron"]);
+        assert_eq!(groups("notstarted"), ["notstarted"]);
+        for id in groups("active") {
+            assert_ne!(label(id), "Active");
+        }
+    }
+    #[test]
+    fn append_respects_reader() {
+        let mut t = demo_thread(&Board::demo().tasks[0].key);
+        assert_eq!(t.messages[0].files.len(), 3);
+        t.append(Message::default());
+        assert!(t.list.is_following_tail());
+        t.list.pause_following_tail();
+        t.append(Message::default());
+        assert!(!t.list.is_following_tail());
+        assert_eq!(t.list.item_count(), 4);
+    }
+}
