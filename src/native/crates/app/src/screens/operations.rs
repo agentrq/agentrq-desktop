@@ -26,6 +26,13 @@ type Cx<'a> = Context<'a, Ops>;
 type Row = Stateful<Div>;
 const PENCIL: &str = r#"<path d="M15 5l4 4M4 16 17 3a2.8 2.8 0 0 1 4 4L8 20l-5 1z"/>"#;
 const BIN: &str = r#"<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/>"#;
+const FIXED_FACE: &str = if cfg!(target_os = "linux") {
+    "DejaVu Sans Mono"
+} else if cfg!(target_os = "macos") {
+    "Menlo"
+} else {
+    "Consolas"
+};
 const PLUS: &str = r#"<path d="M12 4v16m8-8H4" stroke-width="3"/>"#;
 
 fn col() -> Div {
@@ -222,18 +229,22 @@ pub(crate) fn page(
             drag: None,
             secrets: HashMap::new(),
             fields: HashMap::new(),
-            folded: [
-                "Completed",
-                "Rejected",
-                "Issues · Completed",
-                "Issues · Rejected",
-                "Published",
-                "Ignored",
-                "Duplicate",
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect(),
+            folded: if matches!(key, "V006" | "V029" | "V011") {
+                [
+                    "Completed",
+                    "Rejected",
+                    "Issues · Completed",
+                    "Issues · Rejected",
+                    "Published",
+                    "Ignored",
+                    "Duplicate",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect()
+            } else {
+                HashSet::new()
+            },
             selected: 0,
             links: vec![],
             scroll: ScrollHandle::new(),
@@ -585,6 +596,7 @@ impl Ops {
         col()
             .flex_1()
             .gap(px(2.))
+            .mr(px(4.))
             .child(
                 text(
                     title,
@@ -634,7 +646,13 @@ impl Ops {
                             .opacity(0.5),
                     )
                     .child(text("/", size, h, self.p.rail))
-                    .child(grow().font_family("monospace").truncate().child(title)),
+                    .child(
+                        grow()
+                            .font_family(FIXED_FACE)
+                            .font_weight(FontWeight::BOLD)
+                            .truncate()
+                            .child(title),
+                    ),
             )
             .when(!description.is_empty(), |d| {
                 d.child(text(description.to_owned(), 12., 16., self.p.quiet).truncate())
@@ -718,7 +736,11 @@ impl Ops {
                 14.,
                 p.muted,
             ))
-            .child(grow().mr(px(-2.)).ml(px(-4.)).child(editor))
+            .child(
+                grow()
+                    .overflow_hidden()
+                    .child(div().mx(px(-4.)).child(editor)),
+            )
             .when(empty, |d| {
                 d.child(
                     text("Search", 12., 16., p.muted)
@@ -763,9 +785,22 @@ impl Ops {
             )
             .child(text(hint.to_owned(), 11., 16., self.p.muted).truncate())
     }
+    fn compact_count(&self, n: usize, shape: &'static str) -> Div {
+        line().flex_none().gap(px(3.)).when(n > 0, |r| {
+            r.child(self.note(n.to_string()))
+                .child(icon(shape, 12., self.p.muted))
+        })
+    }
+    fn list_delete(&self, v: &Value, cx: &Cx) -> Row {
+        self.delete(v, cx)
+            .when(self.links.len() != self.selected, |d| {
+                d.opacity(0.).group_hover("ops-row", |d| d.opacity(1.))
+            })
+    }
     fn entry(&mut self, path: String, cx: &Cx) -> Row {
         self.links.push(path.clone());
         self.link("", path, cx)
+            .group("ops-row")
             .justify_start()
             .gap(px(12.))
             .font_weight(FontWeight::NORMAL)

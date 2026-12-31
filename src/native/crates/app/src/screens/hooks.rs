@@ -142,9 +142,30 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             line()
                 .justify_between()
                 .child(o.group("Your hooks", own.len(), "WebAssembly modules you added", cx))
-                .child(o.action("upload", "Upload", cx, |o, cx| upload(o, String::new(), cx))),
+                .child(
+                    o.action("upload", "", cx, |o, cx| upload(o, String::new(), cx))
+                        .aria_label("Upload hook")
+                        .mt(px(14.))
+                        .mr(px(8.))
+                        .size(px(24.))
+                        .px_0()
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .child(icon(
+                            r#"<path d="M12 16V3m-5 5 5-5 5 5M3 15v5h18v-5"/>"#,
+                            14.,
+                            p.ink,
+                        )),
+                ),
         );
         if !o.folded.contains("Your hooks") {
+            if own.is_empty() && query.is_empty() {
+                rows = rows.child(
+                    o.note("None yet. Upload a .wasm module to register it like a built-in hook.")
+                        .mx(px(8.))
+                        .mt(px(12.)),
+                )
+            }
             for h in own {
                 let key = id(h);
                 rows = rows.child(

@@ -128,7 +128,7 @@ fn step_form(o: &mut Ops, cx: &mut Cx) -> Div {
     )
 }
 fn step_buttons(o: &Ops, step: &Value, cx: &Cx) -> Div {
-    let mut row = line().gap_0();
+    let mut row = line().gap_0().mr(px(-4.));
     for (title, glyph, panel) in [
         (
             "Stop firing",
@@ -243,12 +243,17 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             if !node.external {
                 let event = node.event.clone();
                 top = top.child(
-                    o.action(format!("add-{event}"), "+", cx, move |o, _| {
+                    o.action(format!("add-{event}"), "", cx, move |o, _| {
                         o.open("Step", json!({"eventId":event,"assignee":"agent"}))
                     })
                     .aria_label("Add step")
-                    .size(px(24.))
-                    .text_size(px(17.)),
+                    .px_0()
+                    .size(px(16.))
+                    .child(icon(
+                        PLUS,
+                        14.,
+                        if dark { 0xa684ff } else { 0x8e51ff },
+                    )),
                 )
             }
             node.label.clone()
@@ -289,7 +294,9 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                 )
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate()
-                .when(is_event, |d| d.font_family("monospace")),
+                .when(is_event, |d| {
+                    d.font_family(FIXED_FACE).font_weight(FontWeight::BOLD)
+                }),
             );
         if narrow {
             card = card

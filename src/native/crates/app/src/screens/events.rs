@@ -154,14 +154,18 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             continue;
         }
         for v in group {
-            let mut row=o.entry(format!("/events/{}",id(v)),cx).child(line().flex_1().gap(px(10.)).child(icon(r#"<path d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z"/>"#,16.,p.muted)).child(text(name(v),13.,20.,p.ink).font_family("monospace").truncate()).when(!o.narrow,|d|d.child(o.note(s(&v["payloadGuidelines"]).lines().next().unwrap_or_default().to_owned()).flex_1().truncate())));
+            let mut row = o.entry(format!("/events/{}",id(v)),cx).child(
+                line().flex_1().gap(px(10.)).child(icon(
+                    r#"<path d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z"/>"#,
+                    16.,p.muted))
+                .child(text(name(v),13.,20.,p.ink).font_family(FIXED_FACE).truncate())
+                .when(!o.narrow,|d|d.child(o.note(s(&v["payloadGuidelines"]).lines().next().unwrap_or_default().to_owned()).flex_1().truncate())));
             for (k, w) in [("triggerCount", 64.), ("workflowCount", 80.)] {
                 let n = count(&v[k]);
-                if !o.narrow || n > 0 {
-                    row = row.child(slot(
-                        if n > 0 { n.to_string() } else { String::new() },
-                        if o.narrow { 16. } else { w },
-                    ))
+                if !o.narrow {
+                    row = row.child(slot(if n > 0 { n.to_string() } else { String::new() }, w))
+                } else if n > 0 {
+                    row=row.child(o.compact_count(n,if k=="triggerCount"{r#"<path d="M13 2 2 14h8l-1 8 13-13h-9z"/>"#}else{r#"<circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="4" r="2.5"/><circle cx="19" cy="20" r="2.5"/><path d="m7 11 10-6M7 13l10 6"/>"#}))
                 }
             }
             if !o.narrow {
@@ -175,7 +179,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .child(slot(hooks, 64.))
                     .child(slot(age(&v["updatedAt"]), 64.))
             }
-            rows = rows.child(row.child(o.delete(v, cx)));
+            rows = rows.child(row.child(o.list_delete(v, cx)));
         }
     }
     page.child(rows)
