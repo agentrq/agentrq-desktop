@@ -728,12 +728,14 @@ impl Desktop {
             && matches!(t.status.as_str(), "notstarted" | "blocked")
             && space.is_some_and(|s| s.parent.is_empty());
         let path = scope.chat(k, &self.path);
-        let mut top = row().gap(px(8.)).mb(px(8.)).w_full().child(icon(
-            if c.human { PERSON } else { BOT },
-            14.,
-            p.quiet,
-        ));
-        let mut identity = row().min_w_0().flex_1().gap(px(6.));
+        let mut top = row()
+            .gap(px(8.))
+            .mb(px(8.))
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .child(icon(if c.human { PERSON } else { BOT }, 14., p.quiet).flex_none());
+        let mut identity = row().min_w_0().flex_1().overflow_hidden().gap(px(6.));
         if scope.workspace.is_empty() || k.space != scope.workspace {
             let name = space.map_or(k.space.clone(), |s| {
                 if !scope.workspace.is_empty() {
@@ -746,16 +748,34 @@ impl Desktop {
                     s.name.clone()
                 }
             });
-            identity=identity.child(if !scope.team.is_empty(){text(t.owner.chars().next().unwrap_or('?').to_string(),10.,15.,p.quiet)}
- else if !scope.workspace.is_empty(){div().child(icon(r#"<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/><path d="M6 7v3q0 2 6 2t6-2V7m-6 5v5"/>"#,12.,p.quiet))}
- else{div().size(px(6.)).rounded_full().bg(rgb(if space.is_some_and(|s|s.connected){0x00c950}else{p.rail}))})
- .child(text(name,10.,15.,p.quiet).truncate())
+            identity = identity
+                .child(if !scope.team.is_empty() {
+                    text(
+                        t.owner.chars().next().unwrap_or('?').to_string(),
+                        10.,
+                        15.,
+                        p.quiet,
+                    )
+                    .flex_none()
+                } else if !scope.workspace.is_empty() {
+                    div().flex_none().child(icon(icons::FORK, 12., p.quiet))
+                } else {
+                    let color = match (space.is_some_and(|s| s.connected), self.dark) {
+                        (true, true) => 0x05df72,
+                        (true, false) => 0x00c950,
+                        (false, true) => 0x52525c,
+                        (false, false) => p.rail,
+                    };
+                    div().size(px(6.)).flex_none().rounded_full().bg(rgb(color))
+                })
+                .child(text(name, 10., 15., p.quiet).min_w_0().flex_1().truncate());
         }
         top = top.child(identity);
+        let mut details = row().flex_none().gap(px(4.));
         if spin {
             let key = k.clone();
             let title = t.title.clone();
-            top = top.child(
+            details = details.child(
                 button(
                     format!("spin-{}", k.id),
                     "Spin up in a fork",
@@ -766,6 +786,9 @@ impl Desktop {
                         t.spin(key.clone(), title.clone(), p, cx)
                     },
                 )
+                .w(px(22.))
+                .justify_center()
+                .flex_none()
                 .opacity(0.)
                 .group_hover("card", |s| s.opacity(1.))
                 .child(icon(
@@ -780,13 +803,17 @@ impl Desktop {
             "paused" => "Paused".into(),
             _ => t.age.clone(),
         };
-        top = top.child(
-            row().flex_none().gap(px(0.5)).children(
-                age.to_uppercase()
-                    .chars()
-                    .map(|s| text(s.to_string(), 10., 15., p.quiet)),
-            ),
-        );
+        top = top.child(details.child(ui::rows::tracked(
+            &age.to_uppercase(),
+            10.,
+            0.5,
+            if t.status == "paused" {
+                0xf54900
+            } else {
+                p.quiet
+            },
+            FontWeight::MEDIUM,
+        )));
         let accent = match t.status.as_str() {
             "paused" => 0xff8904,
             "rejected" => 0xfb2c36,
@@ -802,6 +829,8 @@ impl Desktop {
             move |t, _, _| t.visit(path.clone()),
         )
         .group("card")
+        .min_w_0()
+        .overflow_hidden()
         .relative()
         .flex_col()
         .items_start()

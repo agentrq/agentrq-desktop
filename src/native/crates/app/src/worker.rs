@@ -312,6 +312,7 @@ async fn login_user(
 }
 #[derive(Default)]
 struct Stream {
+    overview: Option<HashMap<String, Overview>>,
     current: Option<Key>,
     previous: Vec<Arc<r::Message>>,
 
@@ -413,7 +414,14 @@ impl Stream {
             .filter_map(|w| records::workspace((**w).clone()))
             .collect();
         for w in &mut spaces {
-            w.queued = queued.get(w.id.as_str()).copied().unwrap_or_default();
+            w.overview = self
+                .overview
+                .as_ref()
+                .map(|map| map.get(&w.id).cloned().unwrap_or_default());
+            w.queued = w.overview.as_ref().map_or_else(
+                || queued.get(w.id.as_str()).copied().unwrap_or_default(),
+                |o| o.queued,
+            );
         }
         spaces.sort_by_cached_key(|s| s.name.to_lowercase());
         let mut tasks: Vec<_> = f
@@ -461,18 +469,50 @@ async fn online(
         Live(Arc<Frame>),
         Request(Command),
     }
+    // One request in flight, plus one refresh if another event arrived.
+    let mut previews = tokio::task::JoinSet::new();
+    let mut refresh = false;
+    let mut latest: Option<Arc<Frame>> = None;
     let mut last_status = Status::Connecting;
     let mut muted = local
         .as_mut()
         .and_then(|l| device::update(l, serde_json::Value::Null).ok())
         .unwrap_or_default();
     loop {
+        if refresh && previews.is_empty() {
+            refresh = false;
+            let api = api.clone();
+            previews.spawn(async move { r::get_tasks_overview().send(&api).await });
+        }
         let cmd = tokio::select! {
+            result = previews.join_next(), if !previews.is_empty() => {
+                if let Some(Ok(Ok(reply))) = result {
+                    state.overview = reply.workspaces.map(|v| v.into_iter().filter_map(records::overview).collect());
+                    if let Some(frame) = &latest {
+                        let _ = out.send(Update::Board(state.board(frame))).await;
+                    }
+                }
+                continue;
+            }
             frame = events.recv() => match frame { Some(frame) => Input::Live(frame), None => break },
             cmd = rx.recv() => match cmd { Ok(cmd) => Input::Request(cmd), Err(_) => break },
         };
         match cmd {
             Input::Live(frame) => {
+                refresh |= frame.state.status == Status::Online
+                    && (last_status != Status::Online
+                        || frame.events.iter().any(|e| {
+                            e.kind.starts_with("task.")
+                                || matches!(
+                                    e.kind.as_str(),
+                                    "status.updated"
+                                        | "reply.received"
+                                        | "respond.ack"
+                                        | "workspaces.changed"
+                                        | "messages.given"
+                                )
+                        }));
+                latest = Some(frame.clone());
                 if !state.team.is_empty()
                     && frame
                         .events
@@ -1160,6 +1200,49 @@ mod tests {
         frame
     }
 
+    #[test]
+    fn overview_prefers_running_task_but_reports_urgent_activity() {
+        let item = |tasks: serde_json::Value, counts: serde_json::Value| {
+            records::overview(
+                serde_json::from_value(json!({"workspaceId":"w","tasks":tasks,"counts":counts}))
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let mut state = Stream::default();
+        state.overview = Some(HashMap::from([item(
+            json!([{"status":"blocked","id":"b"},{"status":"ongoing","id":"a"},{"status":"ongoing","id":"z"}]),
+            json!({"blocked":1,"ongoing":2,"queued":3}),
+        )]));
+        let mut board = state.board(&frame());
+        assert_eq!(board.spaces[0].queued, 3);
+        assert_eq!(
+            board.spaces[0].overview.as_ref().unwrap().activity,
+            Some(ui::theme::Tone::Blocked)
+        );
+        let row = board.children(&board.spaces[0])[0];
+        assert_eq!(row.1.unwrap().key.id, "a");
+        assert_eq!(row.2, ui::theme::Tone::Stalled);
+        for (status, expected) in [
+            ("notstarted", Some("first")),
+            ("completed", Some("first")),
+            ("rejected", None),
+        ] {
+            board.spaces[0].overview = Some(
+                item(
+                    json!([{"status":status,"id":"first"},{"status":status,"id":"last"}]),
+                    json!({"pending":1}),
+                )
+                .1,
+            );
+            board.spaces[0].parent.clear();
+            assert!(board.children(&board.spaces[0])[0].1.is_none());
+            board.spaces[0].parent = "p".into();
+            let row = board.children(&board.spaces[0])[0];
+            assert_eq!(row.1.map(|t| t.key.id.as_str()), expected);
+            assert_eq!(row.2, ui::theme::Tone::Pending);
+        }
+    }
     #[test]
     fn live_counts_and_slash_commands() {
         let mut f = frame();

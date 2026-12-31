@@ -11,6 +11,7 @@ use content::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use ui::theme::Tone;
 
 pub(crate) fn relative(seconds: i64) -> String {
     match seconds {
@@ -80,6 +81,41 @@ pub fn summary(t: api::Task) -> Option<Task> {
             .to_owned(),
     })
 }
+/// Preserve the server's queue and recency order within each status.
+pub fn overview(item: api::GetTasksOverviewReplyWorkspacesItem) -> Option<(String, Overview)> {
+    let space = item.workspace_id?;
+    let counts = item.counts.unwrap_or_default();
+    let count = |key: &str| counts[key].as_u64().unwrap_or_default() as usize;
+    let tasks = item.tasks.unwrap_or_default();
+    let first = |statuses: [&str; 2]| {
+        statuses.into_iter().find_map(|status| {
+            let task = tasks.iter().find(|t| t.status.as_deref() == Some(status))?;
+            Some(Task {
+                key: Key {
+                    space: space.clone(),
+                    id: task.id.clone()?,
+                },
+                title: task.title.clone().unwrap_or_default(),
+                status: status.into(),
+                ..Default::default()
+            })
+        })
+    };
+    let overview = Overview {
+        current: first(["ongoing", "blocked"]),
+        next: first(["notstarted", "completed"]),
+        queued: count("queued"),
+        activity: [
+            ("pending", Tone::Pending),
+            ("blocked", Tone::Blocked),
+            ("ongoing", Tone::Ongoing),
+        ]
+        .into_iter()
+        .find_map(|(key, tone)| (count(key) > 0).then_some(tone)),
+    };
+    Some((space, overview))
+}
+
 pub fn workspace(w: api::Workspace) -> Option<Space> {
     if w.archived_at.is_some() {
         return None;
@@ -110,6 +146,7 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         agents.extend(agent(&entry));
     }
     Some(Space {
+        overview: None,
         supports_stop: w.agent_supports_stop.unwrap_or(false),
         ends_turns: w.agent_ends_turns.unwrap_or(false),
         agents,

@@ -9,6 +9,42 @@ const DOWN: &str = r#"<path d="M6 9l6 6 6-6"/>"#;
 const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
 const FLOW: &str = r#"<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 11l10-5M7 13l10 5"/>"#;
 const MACHINE: &str = r#"<path d="M3 14l3-9h12l3 9v5H3zM3 14h18"/>"#;
+fn sidebar_name(raw: &str) -> String {
+    raw.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_ascii_lowercase()
+}
+
+fn member_path(w: &Space, task: Option<&Task>) -> String {
+    if let Some(t) = task {
+        return format!("/workspaces/{}/tasks/{}", w.id, t.key.id);
+    }
+    let id = if w.connected && !w.parent.is_empty() {
+        &w.parent
+    } else {
+        &w.id
+    };
+    format!("/workspaces/{id}")
+}
+
+#[std::prelude::v1::test]
+fn fork_links_choose_the_task_or_the_available_workspace() {
+    assert_eq!(sidebar_name(" --North / Field_2 "), "north-field-2");
+    let mut w = Space {
+        id: "fork".into(),
+        parent: "parent".into(),
+        ..Default::default()
+    };
+    let mut t = Task::default();
+    t.key.id = "task".into();
+    assert_eq!(member_path(&w, None), "/workspaces/fork");
+    w.connected = true;
+    assert_eq!(member_path(&w, None), "/workspaces/parent");
+    assert_eq!(member_path(&w, Some(&t)), "/workspaces/fork/tasks/task");
+}
+
 fn section(path: &str, target: &str) -> bool {
     let path = path
         .split(['?', '#'])
@@ -129,8 +165,7 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .mt(px(12.))
-            .child(group("Overview").h(px(20.)).mb(px(10.)))
+            .child(group("Overview").h(px(40.)))
             .child(link("Pano", &format!("{}/pano", self.team()), PANO))
             .child(link(
                 "Tasks",
@@ -150,27 +185,52 @@ impl Desktop {
                         .child(icon(PLUS, 14., p.quiet)),
                     ),
             );
-        for parent in self.board.spaces.iter().filter(|w| w.parent.is_empty()) {
-            let children = self.board.children(parent);
+        for parent in self.board.roots() {
+            let mut children = self.board.children(parent);
             let path = format!("/workspaces/{}", parent.id);
             let folded = self.folded.contains(&parent.id);
             let id = parent.id.clone();
-            let leader = div().relative().child(icon(VIEWS_ICON, 12., p.muted)).when(
-                parent.connected,
-                |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom(px(-6.))
-                            .right(px(-6.))
-                            .size(px(8.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgb(p.stage))
-                            .bg(rgb(Tone::Ongoing.color(p))),
-                    )
-                },
-            );
+            let activity = parent
+                .overview
+                .as_ref()
+                .and_then(|o| o.activity)
+                .unwrap_or(children[0].2);
+            let dot = match activity {
+                _ if parent.asking || activity == Tone::Pending => 0xfdc700,
+                Tone::Blocked | Tone::Stalled => 0xfb2c36,
+                Tone::Ongoing if !parent.connected => 0xfb2c36,
+                Tone::Ongoing => 0x00c950,
+                _ if parent.connected => {
+                    if self.dark {
+                        0x05df72
+                    } else {
+                        0x00c950
+                    }
+                }
+                _ => {
+                    if self.dark {
+                        0x52525c
+                    } else {
+                        p.rail
+                    }
+                }
+            };
+            let leader = div()
+                .relative()
+                .size(px(12.))
+                .child(icon(VIEWS_ICON, 12., p.muted))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(-8.))
+                        .right(px(-8.))
+                        .size(px(10.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
+                        .bg(rgb(dot)),
+                );
+            let name = sidebar_name(&parent.name);
             let nested_task = children.iter().any(|(space, task, _)| {
                 space.id == parent.id
                     && task.is_some_and(|task| {
@@ -179,7 +239,7 @@ impl Desktop {
                     })
             });
             let header = WorkspaceRow {
-                name: &parent.name.to_lowercase(),
+                name: &name,
                 working: children.iter().filter(|r| r.2 == Tone::Ongoing).count(),
                 total: children.len(),
                 queued: parent.queued,
@@ -194,43 +254,53 @@ impl Desktop {
                     cx.notify()
                 }),
             )
-            .child(
-                button(
-                    format!("fold-{id}"),
-                    "Toggle forks",
-                    p,
-                    cx,
-                    move |t, _, cx| {
-                        if !t.folded.remove(&id) {
-                            t.folded.insert(id.clone());
-                        }
-                        cx.stop_propagation()
-                    },
+            .when(children.len() > 1, |d| {
+                d.child(
+                    button(
+                        format!("fold-{id}"),
+                        "Toggle forks",
+                        p,
+                        cx,
+                        move |t, _, cx| {
+                            if !t.folded.remove(&id) {
+                                t.folded.insert(id.clone());
+                            }
+                            cx.stop_propagation()
+                        },
+                    )
+                    .size(px(18.))
+                    .justify_center()
+                    .flex_none()
+                    .child(icon(
+                        if folded {
+                            r#"<path stroke-width="2.5" d="m9 5 7 7-7 7"/>"#
+                        } else {
+                            r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#
+                        },
+                        12.,
+                        p.muted,
+                    )),
                 )
-                .size(px(18.))
-                .child(icon(if folded { PLUS } else { DOWN }, 14., p.muted)),
-            );
+            });
             nav = nav.child(header);
 
-            for (i, (w, task, tone)) in children.iter().enumerate() {
-                if (folded && !w.parent.is_empty())
-                    || (w.parent.is_empty()
-                        && !task
-                            .is_some_and(|t| matches!(t.status.as_str(), "blocked" | "ongoing")))
-                {
-                    continue;
+            children.retain(|(w, task, _)| {
+                if w.id == parent.id {
+                    task.is_some_and(|t| matches!(t.status.as_str(), "blocked" | "ongoing"))
+                } else {
+                    !folded
                 }
-                let path = task.map_or_else(
-                    || format!("/workspaces/{}", w.id),
-                    |t| format!("/workspaces/{}/tasks/{}", w.id, t.key.id),
-                );
-                let fork = !w.parent.is_empty();
+            });
+            for (i, (w, task, tone)) in children.iter().enumerate() {
+                let path = member_path(w, *task);
+                let fork = w.id != parent.id;
+                let label = sidebar_name(&w.name);
                 nav = nav.child(
                     MemberRow {
-                        name: w
-                            .name
-                            .strip_prefix(&format!("{}-", parent.name))
-                            .unwrap_or(&w.name),
+                        name: label
+                            .strip_prefix(&format!("{name}-"))
+                            .filter(|v| !v.is_empty())
+                            .unwrap_or(&label),
                         task: task.map_or("", |t| &t.title),
                         tone: *tone,
                         queued: if fork { w.queued } else { 0 },
@@ -254,6 +324,7 @@ impl Desktop {
                     ),
                 )
             }
+            nav = nav.child(div().h(px(6.)).flex_none());
         }
         if self.board.has_archived {
             nav = nav.child(
@@ -266,7 +337,7 @@ impl Desktop {
             );
         }
         nav = nav
-            .child(group("Advanced").mt(px(10.)).mb(px(4.)))
+            .child(group("Advanced").h(px(40.)))
             .child(link("Events", "/events", EVENTS))
             .child(link("Workflows", "/workflows", FLOW))
             .child(link("Machines", "/machines", MACHINE));
@@ -351,7 +422,7 @@ impl Desktop {
             .child(footer)
     }
 }
-const VIEWS_ICON: &str = r#"<circle cx="7" cy="7" r="3"/><circle cx="17" cy="7" r="3"/><circle cx="7" cy="17" r="3"/><circle cx="17" cy="17" r="3"/>"#;
+const VIEWS_ICON: &str = r#"<rect x="4" y="4" width="6" height="6" rx="2"/><rect x="14" y="4" width="6" height="6" rx="2"/><rect x="4" y="14" width="6" height="6" rx="2"/><rect x="14" y="14" width="6" height="6" rx="2"/>"#;
 const LOGO: &str = r#"<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
 const PANO: &str = r#"<path stroke-width="1.5" transform="rotate(-5 12 12)" d="M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4"/>"#;
 const TASKS: &str = r#"<path stroke-width="1.5" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z"/>"#;

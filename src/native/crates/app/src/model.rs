@@ -51,6 +51,31 @@ pub struct Agent {
     pub model: String,
     pub effort: String,
 }
+#[derive(Clone, Default)]
+pub struct Overview {
+    pub current: Option<Task>,
+    pub next: Option<Task>,
+    pub activity: Option<Tone>,
+    pub queued: usize,
+}
+
+fn natural_name(name: &str) -> String {
+    let mut key = String::new();
+    for run in name
+        .as_bytes()
+        .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
+    {
+        let token = std::str::from_utf8(run).unwrap();
+        if run[0].is_ascii_digit() {
+            let digits = token.trim_start_matches('0');
+            key.push_str(&format!("0{:03}{digits}", digits.len()));
+        } else {
+            key.push_str(&token.to_lowercase());
+        }
+    }
+    key
+}
+
 impl Space {
     pub fn current(&self, chosen: &str) -> Option<&Agent> {
         if chosen.is_empty() {
@@ -64,6 +89,7 @@ impl Space {
 }
 #[derive(Clone, Default)]
 pub struct Space {
+    pub overview: Option<Overview>,
     pub supports_stop: bool,
     pub ends_turns: bool,
     pub id: String,
@@ -261,22 +287,53 @@ impl Board {
                 .space(&task.key.space)
                 .is_some_and(|w| w.name.to_lowercase().contains(query))
     }
+    pub fn roots(&self) -> Vec<&Space> {
+        let mut roots: Vec<_> = self
+            .spaces
+            .iter()
+            .filter(|w| w.parent.is_empty() || self.space(&w.parent).is_none())
+            .collect();
+        roots.sort_by_cached_key(|w| {
+            let supervisor = w.name == "supervisor" && w.parent.is_empty();
+            let online = w.connected
+                || self
+                    .spaces
+                    .iter()
+                    .any(|fork| fork.parent == w.id && fork.connected);
+            (!supervisor, !online, natural_name(&w.name))
+        });
+        roots
+    }
     pub fn children(&self, parent: &Space) -> Vec<(&Space, Option<&Task>, Tone)> {
         let mut children: Vec<_> = self
             .spaces
             .iter()
             .filter(|w| w.id == parent.id || w.parent == parent.id)
             .map(|w| {
-                let task = self
-                    .tasks
-                    .iter()
-                    .filter(|t| t.key.space == w.id)
-                    .min_by_key(|t| match t.status.as_str() {
-                        "ongoing" | "blocked" => 0,
-                        "notstarted" => 1,
-                        _ => 2,
-                    });
-                let tone = if w.asking {
+                let fork = !w.parent.is_empty();
+                let task = if let Some(o) = &w.overview {
+                    o.current
+                        .as_ref()
+                        .or_else(|| o.next.as_ref().filter(|_| fork))
+                } else {
+                    // Before the overview arrives, keep the live board usable.
+                    self.tasks
+                        .iter()
+                        .filter(|t| t.key.space == w.id)
+                        .filter(|t| {
+                            matches!(t.status.as_str(), "ongoing" | "blocked")
+                                || fork && matches!(t.status.as_str(), "notstarted" | "completed")
+                        })
+                        .min_by_key(|t| match t.status.as_str() {
+                            "ongoing" => 0,
+                            "blocked" => 1,
+                            "notstarted" => 2,
+                            _ => 3,
+                        })
+                };
+                let tone = if w.asking
+                    || w.overview.as_ref().and_then(|o| o.activity) == Some(Tone::Pending)
+                {
                     Tone::Pending
                 } else if !w.connected && task.is_some_and(|t| t.status == "ongoing") {
                     Tone::Stalled
@@ -286,7 +343,9 @@ impl Board {
                 (w, task, tone)
             })
             .collect();
-        children.sort_by_key(|(w, _, _)| (w.id != parent.id, !w.connected, w.asking));
+        children.sort_by_cached_key(|(w, _, _)| {
+            (w.id != parent.id, !w.connected, natural_name(&w.name))
+        });
         children
     }
 }
@@ -422,6 +481,38 @@ mod tests {
         history.visit(&mut path, "/teams/t/tasks/pending".into());
         assert_eq!(filter(&path), "pending");
         assert!(!history.travel(&mut path, true));
+    }
+    #[test]
+    fn sidebar_orders_online_families_numerically_and_retains_orphans() {
+        let mut b = Board::default();
+        for (id, parent, connected) in [
+            ("z10", "", true),
+            ("z2", "", false),
+            ("z2-10", "z2", true),
+            ("z2-2", "z2", true),
+            ("z2-1", "z2", false),
+            ("supervisor", "", false),
+            ("a", "gone", false),
+        ] {
+            b.spaces.push(Space {
+                name: id.into(),
+                id: id.into(),
+                parent: parent.into(),
+                connected,
+                ..Default::default()
+            });
+        }
+        assert_eq!(
+            b.roots().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["supervisor", "z2", "z10", "a"]
+        );
+        assert_eq!(
+            b.children(&b.spaces[1])
+                .iter()
+                .map(|r| r.0.id.as_str())
+                .collect::<Vec<_>>(),
+            ["z2", "z2-2", "z2-10", "z2-1"]
+        );
     }
     #[test]
     fn fork_order_and_filters() {
