@@ -41,7 +41,6 @@ mod team_project;
 mod team_projects;
 mod team_settings;
 mod team_workspace_settings;
-mod workflow_detail;
 mod workspace_analytics;
 mod workspace_settings;
 
@@ -122,7 +121,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V026" => return Outlet::Conversation,
         "V027" => task_form::render,
         "V028" => return Outlet::Tasks,
-        "V029" => workflow_detail::render,
+        "V029" => return Outlet::Operations("V029"),
         "V030" => return Outlet::Operations("V030"),
         "V031" => workspace_analytics::render,
         "V032" => return Outlet::Workspace,

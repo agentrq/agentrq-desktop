@@ -2,10 +2,506 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V029 · Workflow Detail
-use super::Screen;
-use gpui::Div;
+//! V029 · Editable native graph, versioned workflow text and run history.
+use super::*;
+#[path = "workflow_graph.rs"]
+mod graph;
+use graph::Graph;
 
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Workflow Detail")
+pub(super) fn demo(key: &str) -> Value {
+    let mut d = workflows::demo("");
+    d["workflow"] = d["workflows"][usize::from(key == "wf1")].clone();
+    d["workspaces"] = json!([{"id":"w0","name":"Observatory"}]);
+    d["steps"] = json!([{"id":"s0","workspaceId":"w0","eventId":"e0","emitEventId":"e1","title":"Review the observation","assignee":"agent"},{"id":"s1","workspaceId":"w0","eventId":"e1","title":"Publish notes","assignee":"human"}]);
+    d["tasks"] = event_detail::demo("e0")["tasks"].take();
+    d["text"] = json!(
+        "nightly_review\n  observation_ready → Observatory → sky_clear\n  sky_clear → Observatory"
+    );
+    d
+}
+pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
+    let (w, steps, events, spaces, runs) = tokio::try_join!(
+        get_workflows_id(key).send(&api),
+        get_workflows_id_steps(key).send(&api),
+        get_events().send(&api),
+        get_workspaces().send(&api),
+        get_workflows_id_tasks(key).send(&api)
+    )?;
+    let mut d = json!({"workflow":w.workflow,"steps":steps.workflow_steps,"events":events.events,"workspaces":spaces.workspaces,"tasks":runs.tasks});
+    d["positions"] = match &d["workflow"]["layout"] {
+        Value::String(raw) => serde_json::from_str(raw).unwrap_or_default(),
+        v => v.clone(),
+    };
+    if !d["positions"].is_object() {
+        d["positions"] = json!({})
+    }
+    if let Ok(t) = get_workflows_id_text(key).send(&api).await {
+        d["text"] = json!(t.text);
+        d["version"] = json!(t.version)
+    }
+    let mut frontier = vec![s(&d["workflow"]["startEventId"]).to_owned()];
+    for step in list(&d["steps"]) {
+        frontier.push(s(&step["emitEventId"]).into())
+    }
+    let mut triggers = vec![];
+    let mut seen = HashSet::new();
+    while let Some(event) = frontier.pop() {
+        if event.is_empty() || !seen.insert(event.clone()) {
+            continue;
+        }
+        match get_events_id_triggers(&event).send(&api).await {
+            Ok(resp) => {
+                for trigger in resp.event_triggers.unwrap_or_default() {
+                    if let Some(next) = &trigger.emit_event_id {
+                        frontier.push(next.clone())
+                    }
+                    triggers.push(trigger)
+                }
+            }
+            Err(_) => d["partial"] = json!(true),
+        }
+    }
+    d["triggers"] = json!(triggers);
+    Ok(d)
+}
+fn persist(o: &mut Ops, cx: &mut Cx) {
+    let patch = PatchWorkflowsIdBody {
+        layout: Some(json!(o.data["positions"].to_string())),
+        ..Default::default()
+    };
+    save!(o, cx, patch_workflows_id(&o.id, &patch), |_, _, _| {})
+}
+fn step_form(o: &mut Ops, cx: &mut Cx) -> Div {
+    let editing = !id(&o.item).is_empty();
+    let body = o.task_form(cx);
+    o.form(
+        if editing { "Edit step" } else { "Add step" },
+        body,
+        "Save step",
+        cx,
+        |o, cx| {
+            let Some(mut payload) = o.task_input(cx) else {
+                return;
+            };
+            let step = id(&o.item);
+            let event = s(&o.item["eventId"]);
+            if graph::cycle(
+                list(&o.data["steps"]),
+                &step,
+                event,
+                s(&payload["emitEventId"]),
+            ) {
+                o.error = "Choose a different event. This would create a cycle.".into();
+                return;
+            }
+            if o.demo {
+                payload["eventId"] = json!(event);
+                let steps = o.data["steps"].as_array_mut().unwrap();
+                if let Some(v) = steps.iter_mut().find(|v| id(v) == step) {
+                    payload["id"] = json!(step);
+                    *v = payload
+                } else {
+                    payload["id"] = json!(format!("new-{}", steps.len()));
+                    steps.push(payload)
+                }
+                o.close();
+                return;
+            }
+            if step.is_empty() {
+                payload["eventId"] = json!(event);
+                save!(
+                    o,
+                    cx,
+                    post_workflows_id_steps(&o.id, &Default::default()).json(&payload),
+                    Ops::saved
+                )
+            } else {
+                save!(
+                    o,
+                    cx,
+                    patch_workflows_id_steps_step_id(&o.id, &step, &Default::default())
+                        .json(&payload),
+                    Ops::saved
+                )
+            }
+        },
+    )
+}
+fn step_buttons(o: &Ops, step: &Value, cx: &Cx) -> Div {
+    let mut row = line().gap_0();
+    for (title, glyph, panel) in [
+        ("Stop firing", "×", "Clear"),
+        ("Edit step", "✎", "Step"),
+        ("Remove step", "−", "Remove"),
+    ] {
+        if panel == "Clear" && s(&step["emitEventId"]).is_empty() {
+            continue;
+        }
+        let v = step.clone();
+        row = row.child(
+            o.action(format!("{panel}-{}", id(step)), glyph, cx, move |o, _| {
+                o.open(panel, v.clone())
+            })
+            .aria_label(title)
+            .size(px(24.))
+            .px_0(),
+        )
+    }
+    row
+}
+fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
+    let p = o.p;
+    let narrow = o.narrow;
+    let width = g.width;
+    let dark = p.stage == ui::theme::DARK.stage;
+    let mut chart = col().relative().flex_none();
+    if !narrow {
+        let w = g.nodes.iter().map(|n| n.x + width + 32.).fold(0., f32::max);
+        let h = g.nodes.iter().map(|n| n.y + 100.).fold(0., f32::max);
+        let curves: Vec<_> = g
+            .edges
+            .iter()
+            .map(|&(a, b)| {
+                let (u, v) = (&g.nodes[a], &g.nodes[b]);
+                (
+                    u.x + width,
+                    u.y + 34.,
+                    v.x,
+                    v.y + 34.,
+                    u.external || v.external,
+                )
+            })
+            .collect();
+        chart = chart.w(px(w)).h(px(h)).child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    for &(x, y, u, v, dashed) in &curves {
+                        let at = |x, y| bounds.origin + point(px(x), px(y));
+                        let bend = ((u - x) / 2.).max(30.);
+                        let stroke = PathBuilder::stroke(px(1.5));
+                        let mut path = if dashed {
+                            stroke.dash_array(&[px(4.), px(4.)])
+                        } else {
+                            stroke
+                        };
+                        path.move_to(at(x, y));
+                        path.cubic_bezier_to(at(u, v), at(x + bend, y), at(u - bend, v));
+                        path.move_to(at(u - 6., v - 4.));
+                        path.line_to(at(u, v));
+                        path.line_to(at(u - 6., v + 4.));
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, rgb(if dark { 0x52525b } else { 0xd1d5dc }))
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+    }
+    for (index, node) in g.nodes.iter().enumerate() {
+        let is_event = node.task.is_none();
+        let mut top = line().h(px(20.));
+        let title = if let Some(task) = &node.task {
+            top = top.child(o.note(node.label.clone()).truncate().flex_1());
+            if node.external {
+                top = top.child(
+                    o.link("Global", format!("/events/{}", node.event), cx)
+                        .h(px(22.)),
+                )
+            } else {
+                top = top.child(step_buttons(o, task, cx))
+            }
+            s(&task["title"]).to_owned()
+        } else {
+            let label = if index == 0 { "START" } else { "EVENT" };
+            top = top.child(
+                grow().child(
+                    text(label, 9., 14., if dark { 0xc4b4ff } else { 0x7008e7 })
+                        .font_weight(FontWeight::BLACK),
+                ),
+            );
+            if !node.external {
+                let event = node.event.clone();
+                top = top.child(
+                    o.action(format!("add-{event}"), "+", cx, move |o, _| {
+                        o.open("Step", json!({"eventId":event,"assignee":"agent"}))
+                    })
+                    .aria_label("Add step")
+                    .size(px(24.))
+                    .text_size(px(17.)),
+                )
+            }
+            node.label.clone()
+        };
+        let key = node.key.clone();
+        let mut card = col()
+            .flex_none()
+            .h(px(68.))
+            .px(px(14.))
+            .justify_center()
+            .gap(px(4.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(rgb(if is_event {
+                if dark { 0x432084 } else { 0xddd6ff }
+            } else {
+                p.line
+            }))
+            .bg(rgb(if is_event {
+                if dark { 0x261c3d } else { 0xf5f3ff }
+            } else {
+                p.stage
+            }))
+            .when(node.external, |d| d.border_dashed())
+            .child(top)
+            .child(
+                text(title, 13., 18., p.ink)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .when(is_event, |d| d.font_family("monospace")),
+            );
+        if narrow {
+            card = card.mt(px(16.)).ml(px(24. * node.depth.min(5) as f32))
+        } else {
+            let origin = point(px(node.x), px(node.y));
+            card = card
+                .absolute()
+                .left(origin.x)
+                .top(origin.y)
+                .w(px(width))
+                .cursor_move()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |o, e: &MouseDownEvent, _, _| {
+                        o.drag = Some((key.clone(), e.position, origin, false));
+                    }),
+                )
+        }
+        chart = chart.child(card)
+    }
+    div().child(
+        div()
+            .id("graph")
+            .overflow_x_scroll()
+            .child(chart)
+            .on_mouse_move(cx.listener(|o, e: &MouseMoveEvent, _, cx| {
+                if e.dragging()
+                    && let Some((key, start, origin, moved)) = &mut o.drag
+                {
+                    let delta = e.position - *start;
+                    if delta.x.abs() + delta.y.abs() < px(4.) && !*moved {
+                        return;
+                    }
+                    *moved = true;
+                    let pos = *origin + delta;
+                    o.data["positions"][&*key] =
+                        json!({"x":pos.x.as_f32().max(0.),"y":pos.y.as_f32().max(0.)});
+                    cx.notify()
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|o, _, _, cx| {
+                    if let Some((_, _, _, true)) = o.drag.take() {
+                        persist(o, cx);
+                        cx.notify()
+                    }
+                }),
+            ),
+    )
+}
+fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
+    let Some(initial) = o.data["text"].as_str().map(str::to_owned) else {
+        return o.card().child("Workflow text didn’t load.").child(o.action(
+            "retry-text",
+            "Try again",
+            cx,
+            Ops::reload,
+        ));
+    };
+    let field = o.field("workflow-text", "Workflow text", &initial, 16, cx);
+    let mut panel = o.card().child(field);
+    if o.panel == "Conflict" {
+        panel=panel.child("This workflow changed while you were editing. Review the saved text before replacing it.").child(o.note(s(&o.item["text"]).to_owned())).child(wrap()
+ .child(o.action("saved","Use saved",cx,|o,_|{o.data["text"]=o.item["text"].clone();o.data["version"]=o.item["version"].clone();o.close()}))
+ .child(o.action("mine","Keep mine",cx,|o,_|{o.data["version"]=o.item["version"].clone();o.panel.clear()})));
+    }
+    panel.child(
+        wrap()
+            .justify_end()
+            .child(o.action("discard", "Discard", cx, |o, cx| {
+                o.close();
+                o.reload(cx)
+            }))
+            .child(o.primary("Save", cx, |o, cx| {
+                let written = o.fields["workflow-text"].read(cx).value().to_owned();
+                let key = o.id.clone();
+                let version = o.data["version"].clone();
+                if o.demo {
+                    o.data["text"] = json!(written);
+                    return;
+                }
+                o.request(
+                    cx,
+                    move |api| async move {
+                        let now = get_workflows_id_text(&key).send(&api).await?;
+                        if json!(now.version) != version {
+                            return Ok(json!(now));
+                        }
+                        put_workflows_id_text(
+                            &key,
+                            &PutWorkflowsIdTextBody {
+                                text: Some(written),
+                                version: now.version,
+                                ..Default::default()
+                            },
+                        )
+                        .send(&api)
+                        .await?;
+                        Ok(Value::Null)
+                    },
+                    |o, d, cx| {
+                        if d.is_null() {
+                            o.saved(d, cx)
+                        } else {
+                            o.panel = "Conflict".into();
+                            o.item = d
+                        }
+                    },
+                )
+            })),
+    )
+}
+pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
+    let w = o.data["workflow"].clone();
+    if w.is_null() {
+        return col().child(o.link("Workflow not found · Workflows", "/workflows", cx));
+    }
+    let mut header = wrap()
+        .child(o.link("Workflows /", "/workflows", cx))
+        .child(o.title(name(&w), s(&w["description"]).to_owned()));
+    if !o.narrow
+        && o.data["positions"]
+            .as_object()
+            .is_some_and(|p| !p.is_empty())
+    {
+        header = header.child(o.action("reset", "Reset layout", cx, |o, cx| {
+            o.data["positions"] = json!({});
+            persist(o, cx)
+        }))
+    }
+    let tabs = o.tabs(&["Graph", "Text", "Runs"], cx);
+    if !o.narrow {
+        header = header.child(tabs)
+    }
+    header = header
+        .child(o.action("edit", "Edit", cx, |o, _| {
+            o.open("Edit workflow", o.data["workflow"].clone())
+        }))
+        .child(o.delete(&w, cx));
+    let mut page = col().flex_none().gap(px(24.)).child(header);
+    if o.narrow {
+        page = page.child(o.tabs(&["Graph", "Text", "Runs"], cx))
+    }
+    match o.panel.as_str() {
+        "Edit workflow" => return page.child(workflows::editor(o, cx)),
+        "Delete" => return page.child(workflows::remove(o, cx)),
+        "Step" => return page.child(step_form(o, cx)),
+        "Remove" | "Clear" => {
+            let remove = o.panel == "Remove";
+            return page.child(o.form(
+                if remove {
+                    "Remove step?"
+                } else {
+                    "Stop firing this event?"
+                },
+                o.note(s(&o.item["title"]).to_owned()),
+                "Confirm",
+                cx,
+                move |o, cx| {
+                    let key = id(&o.item);
+                    if o.demo {
+                        if let Some(rows) = o.data["steps"].as_array_mut() {
+                            if remove {
+                                rows.retain(|v| id(v) != key)
+                            } else if let Some(v) = rows.iter_mut().find(|v| id(v) == key) {
+                                v["emitEventId"] = json!("")
+                            }
+                        }
+                        o.close();
+                        return;
+                    }
+                    if remove {
+                        save!(
+                            o,
+                            cx,
+                            delete_workflows_id_steps_step_id(&o.id, &key),
+                            Ops::saved
+                        )
+                    } else {
+                        save!(
+                            o,
+                            cx,
+                            patch_workflows_id_steps_step_id(
+                                &o.id,
+                                &key,
+                                &PatchWorkflowsIdStepsStepIdBody {
+                                    emit_event_id: Some(String::new()),
+                                    ..Default::default()
+                                }
+                            ),
+                            Ops::saved
+                        )
+                    }
+                },
+            ));
+        }
+        _ => {}
+    }
+    if o.tab == "Runs" {
+        return page.child(o.runs(cx));
+    }
+    if s(&w["startEventId"]).is_empty() {
+        let mut picker = o
+            .card()
+            .child("Pick a start event")
+            .child(o.note("A run begins when this event fires."));
+        for v in list(&o.data["events"]) {
+            let key = id(v);
+            picker = picker.child(o.action(key.clone(), name(v), cx, move |o, cx| {
+                let patch = PatchWorkflowsIdBody {
+                    start_event_id: Some(key.clone()),
+                    ..Default::default()
+                };
+                let value = key.clone();
+                save!(o, cx, patch_workflows_id(&o.id, &patch), move |o, d, cx| {
+                    o.data["workflow"]["startEventId"] = json!(value);
+                    o.saved(d, cx)
+                })
+            }))
+        }
+        return page.child(picker.child(o.link("Manage events", "/events", cx)));
+    }
+    if o.tab == "Text" {
+        return page.child(workflow_text(o, cx));
+    }
+    if o.data["partial"] == true {
+        page = page
+            .child(o.note("Some global triggers couldn’t be loaded."))
+            .child(o.action("retry-global", "Try again", cx, Ops::reload))
+    }
+    let graph = Graph::layout(&o.data);
+    page = page.child(graph_view(o, &graph, cx));
+    for v in list(&o.data["steps"]) {
+        if !graph.contains(&format!("step:{}", id(v))) {
+            page = page.child(
+                wrap()
+                    .child(format!("Unreachable step · {}", s(&v["title"])))
+                    .child(step_buttons(o, v, cx)),
+            )
+        }
+    }
+    page
 }

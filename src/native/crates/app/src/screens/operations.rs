@@ -93,6 +93,8 @@ mod hook_new;
 mod hook_registration;
 #[path = "hooks.rs"]
 mod hooks;
+#[path = "workflow_detail.rs"]
+mod workflow_detail;
 #[path = "workflows.rs"]
 mod workflows;
 
@@ -140,6 +142,7 @@ pub(crate) fn page(
             tab: String::new(),
             panel: String::new(),
             item: Value::Null,
+            drag: None,
             secrets: HashMap::new(),
             fields: HashMap::new(),
             folded: HashSet::new(),
@@ -180,6 +183,7 @@ struct Ops {
     tab: String,
     panel: String,
     item: Value,
+    drag: Option<(String, Point<Pixels>, Point<Pixels>, bool)>,
     secrets: HashMap<String, (FocusHandle, String, bool)>,
     fields: HashMap<String, Entity<Editor>>,
     folded: HashSet<String>,
@@ -190,6 +194,7 @@ struct Ops {
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
+        "V029" => workflow_detail::load(api, id).await,
         "V030" => workflows::load(api, id).await,
         "V011" => hook_registration::load(api, id).await,
         "V010" => hook_new::load(api, id).await,
@@ -255,6 +260,7 @@ impl Ops {
         if self.demo {
             self.data = match key {
                 // Demo page
+                "V029" => workflow_detail::demo(&id),
                 "V030" => workflows::demo(&id),
                 "V011" => hook_registration::demo(&id),
                 "V010" => hook_new::demo(&id),
@@ -562,6 +568,7 @@ impl Render for Ops {
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
+                "V029" => workflow_detail::render(self, cx),
                 "V030" => workflows::render(self, cx),
                 "V011" => hook_registration::render(self, cx),
                 "V010" => hook_new::render(self, cx),
