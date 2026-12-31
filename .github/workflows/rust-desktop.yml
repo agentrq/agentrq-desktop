@@ -165,6 +165,13 @@ jobs:
             export VK_LOADER_DEBUG=error,warn
           fi
           node src/native/gallery/run.mjs gallery src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Verify an isolated WebKit child and popup on GPUI
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y python3-gi gir1.2-webkit2-4.1 xdotool xvfb xauth dbus-x11
+          export GDK_BACKEND=x11
+          timeout 90s xvfb-run -a -s "-screen 0 1600x1200x24" dbus-run-session -- \
+            /usr/bin/python3 src/native/gallery/guest.py src/native/gallery/target/debug/agentrq-gallery gallery/evidence
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
