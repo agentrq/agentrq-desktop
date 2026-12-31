@@ -29,7 +29,7 @@ impl Line {
         self.text.push_str(s);
         self.runs.push((start..self.text.len(), style.clone()))
     }
-    fn list_item(&self) -> Option<(Line, Line)> {
+    pub(super) fn list_item(&self) -> Option<(Line, Line)> {
         let (first, rest) = self.runs.split_first()?;
         let marker = &self.text[first.0.clone()];
         if marker != "- "

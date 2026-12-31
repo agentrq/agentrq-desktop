@@ -2,8 +2,11 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-use super::*;
+use super::{Card, Status, V, View, edit, json, string, valid_date};
 use chrono::{Datelike, Duration, Months, NaiveDate, NaiveTime};
+use gpui::{
+    App, Context, Entity, Subscription, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+};
 use std::{cell::RefCell, rc::Rc};
 use ui::{
     overlay::{Kind, Options, Outcome, Overlay},
