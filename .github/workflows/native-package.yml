@@ -1,0 +1,77 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+name: Native desktop packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [rust-desktop]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[package]'))
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux, arch: x64 }
+          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
+          - { os: macos-latest, platform: macos, arch: arm64, target: aarch64-apple-darwin }
+          - { os: macos-latest, platform: macos, arch: x64, target: x86_64-apple-darwin }
+          - { os: windows-latest, platform: windows, arch: x64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - run: node src/tauri/scripts/check-versions.mjs
+      - run: node --test src/native/package.test.mjs
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xwayland
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          (Get-ChildItem "$kits\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
+      - name: Install the pinned bundler
+        working-directory: src/tauri
+        run: npm ci --ignore-scripts
+      - name: Build and bundle the GPUI binary
+        run: node src/native/package.mjs ${{ matrix.arch }}
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+      - if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          cd src/native/target/packages
+          dpkg-deb -f *.deb Depends | grep -F libwebkit2gtk-4.1-0 | grep -F xwayland
+          dpkg-deb -x *.deb "$RUNNER_TEMP/installed"
+          grep -F x-scheme-handler/agentrq-tauri "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
+          "$RUNNER_TEMP/installed/usr/bin/agentrq-tauri" --screenshot /login "$RUNNER_TEMP/login.png"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-${{ matrix.platform }}-${{ matrix.arch }}
+          path: src/native/target/packages/AgentRQ-Tauri-*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: symbols-${{ matrix.platform }}-${{ matrix.arch }}
+          path: src/native/target/symbols/
+          if-no-files-found: error
+          retention-days: 14

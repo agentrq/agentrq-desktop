@@ -62,3 +62,14 @@ Provider sign-in reuses the side panel. Only the native login screen can
 supply a client request and a one-shot reply. Use a fresh private store
 for each attempt, return only the server session cookies (including the
 path-scoped refresh cookie), then let the profile worker verify the session.
+
+## Preview packages
+
+On `rust-desktop`, put `[package]` in the tip commit message to run Native
+desktop packages. For one host run `npm ci --ignore-scripts --prefix src/tauri`
+then `node src/native/package.mjs` (Windows needs the SDK's rc.exe on PATH).
+Installers and symbols land separately in `src/native/target/{packages,symbols}`.
+Linux needs WebKitGTK 4.1, XWayland and Vulkan. Windows setup installs WebView2.
+These replace the current app. Test with a copy of your data. A release owner
+must authorize updater signing, Developer ID signing and notarization, and
+Windows code signing. Preview builds publish nothing and leave updates off.
