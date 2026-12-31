@@ -576,7 +576,9 @@ impl Desktop {
     }
 
     fn show_file(&mut self, key: &Key, request: u64, display: crate::attachment::Display) {
-        if request != self.request || Key::from_path(&self.path).as_ref() != Some(key) {
+        let source = self.path.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
+        let owner = source.strip_suffix("/instances").unwrap_or(source);
+        if request != self.request || Key::from_path(owner).as_ref() != Some(key) {
             return;
         }
         match display {

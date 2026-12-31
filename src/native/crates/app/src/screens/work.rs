@@ -23,6 +23,8 @@ macro_rules! call {
 }
 #[path = "paused_work.rs"]
 mod paused_work;
+#[path = "scheduled_task_instances.rs"]
+mod scheduled_task_instances;
 #[path = "workspace_form.rs"]
 mod workspace_form;
 
@@ -193,6 +195,7 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
+            "V023" => scheduled_task_instances::render(self, p, small, cx),
             "V022" => paused_work::render(self, p, small, cx),
             _ => unreachable!(),
         })
@@ -344,4 +347,27 @@ impl Desktop {
         })
         .detach();
     }
+}
+fn document(body: &str, raw: bool, p: Palette, cx: &mut Cx) -> Div {
+    if raw {
+        return text(body.to_owned(), 13., 20., p.button);
+    }
+    let desktop = cx.weak_entity();
+    let view = content::View::new(
+        p,
+        Rc::new(move |action, _, cx| {
+            if let content::Action::Link(path) = action {
+                if path.starts_with('/') && !path.starts_with("//") {
+                    let _ = desktop.update(cx, |t, cx| {
+                        t.visit(path);
+                        cx.notify()
+                    });
+                } else if path.starts_with("https://") || path.starts_with("http://") {
+                    cx.open_url(&path)
+                }
+            }
+        }),
+        cx,
+    );
+    content::Document::parse(body).view(&view)
 }
