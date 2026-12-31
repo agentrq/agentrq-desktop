@@ -159,6 +159,7 @@ impl Pages {
     }
     fn refresh(&mut self) {
         self.charts.clear();
+        self.set("hover-period", "");
         self.revision += 1;
         self.loading = false;
         self.error.clear();

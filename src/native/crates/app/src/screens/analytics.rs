@@ -5,6 +5,7 @@
 //! V036 · Account totals are supplied by the server, including forks exactly once.
 use super::*;
 use chrono::{Days, Local, NaiveDate};
+use gpui::{PathBuilder, canvas, point, relative};
 use ui::charts::{Chart, ChartSvg, Granularity, HeatmapChart, Plot, Sample, Scale};
 pub(super) const RANGES: [(&str, &str); 6] = [
     ("1d", "1D"),
@@ -113,17 +114,19 @@ fn demo(range: &Range, account: bool) -> Value {
 fn number(d: &Value, k: &str) -> u64 {
     d[k].as_u64().unwrap_or_default()
 }
-fn panel(title: &str, color: u32, p: Palette) -> Div {
+fn panel(title: &str, subtitle: &str, color: u32, p: Palette) -> Div {
     card(p)
         .rounded(px(4.))
-        .shadow_none()
+        .shadow_sm()
         .p(px(24.))
-        .gap(px(16.))
+        .gap(px(24.))
         .child(
             row()
                 .gap(px(8.))
                 .child(div().size(px(8.)).rounded_full().bg(rgb(color)))
-                .child(caps(title, p.ink).font_weight(FontWeight::BLACK)),
+                .child(tag(title, 11., p.ink).h(px(17.)))
+                .child(fill())
+                .child(tag(subtitle, 9., p.muted)),
         )
 }
 fn chart(
@@ -161,7 +164,7 @@ fn chart(
                     end,
                     granularity: if map["granularity"] == "hour" {
                         Granularity::Hour {
-                            weekday_labels: true,
+                            weekday_labels: range.key == "week",
                         }
                     } else {
                         Granularity::Day
@@ -195,67 +198,450 @@ fn chart(
             cx.new(|cx| Chart::new(title, plot, p, cx))
         })
         .clone();
-    panel(title, color, p).child(view)
+    let subtitle = if heat {
+        if data["heatmap"]["granularity"] == "hour" {
+            "By hour"
+        } else {
+            "By day"
+        }
+    } else if key == "messages" {
+        "Total messages"
+    } else {
+        "Daily trend"
+    };
+    panel(title, subtitle, color, p).child(div().h(px(224.)).child(view))
 }
-fn breakdown(data: &Value, color: u32, p: Palette, cx: &Cx) -> Div {
-    let mut rows = panel("By workspace", color, p).child(
-        row()
-            .gap(px(14.))
-            .child(hint("WORKSPACE", p).flex_1())
-            .child(hint("COMPLETED", p))
-            .child(hint("MESSAGES", p)),
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',')
+        }
+        out.push(c);
+    }
+    out
+}
+fn activity(ws: &Value) -> u64 {
+    number(ws, "tasksCompleted").saturating_add(number(ws, "messages"))
+}
+fn share(ws: &Value, busiest: u64) -> f32 {
+    if busiest == 0 {
+        0.
+    } else {
+        (100. * activity(ws) as f64 / busiest as f64).round() as f32 / 100.
+    }
+}
+fn tag(label: &str, size: f32, color: u32) -> Div {
+    ui::rows::tracked(
+        &label.to_uppercase(),
+        size,
+        size / 10.,
+        color,
+        FontWeight::BLACK,
+    )
+}
+fn breakdown(data: &Value, color: u32, compact: bool, p: Palette, cx: &Cx) -> Div {
+    let workspaces = list(data, "workspaces");
+    let busiest = workspaces.iter().map(activity).max().unwrap_or(0);
+    let section = panel("By workspace", "Busiest first", color, p);
+    if workspaces.is_empty() {
+        return section.child(
+            row()
+                .justify_center()
+                .py(px(32.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .child(tag("No activity in this range", 10., p.muted)),
+        );
+    }
+    let line = || {
+        row().px(px(8.)).gap(px(16.)).border_b_1().border_color(rgb(
+            if p.stage == theme::LIGHT.stage {
+                0xf3f4f6
+            } else {
+                p.line
+            },
+        ))
+    };
+    let mut rows = column().child(
+        line()
+            .pb(px(8.))
+            .child(tag("Workspace", 9., p.muted).h(px(14.)).flex_1())
+            .children(
+                ["Completed", "Messages"].map(|s| tag(s, 9., p.muted).w(px(80.)).justify_end()),
+            )
+            .when(!compact, |d| d.child(tag("Share", 9., p.muted).w(px(112.))))
+            .child(div().w(px(16.))),
     );
-    for ws in list(data, "workspaces") {
-        let line = row()
-            .gap(px(12.))
-            .h(px(40.))
-            .border_t_1()
-            .border_color(rgb(p.line))
+    for ws in workspaces {
+        let name = string(ws, "name");
+        let deleted = name.is_empty();
+        let line = line()
+            .h(px(42.))
+            .w_full()
             .child(
-                caption(
-                    ws["name"]
-                        .as_str()
-                        .unwrap_or("Deleted workspace")
-                        .to_owned(),
-                    p,
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .size(px(6.))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(rgb(if deleted { p.rail } else { color })),
+                    )
+                    .child(
+                        text(
+                            if deleted { "Deleted workspace" } else { name }.to_owned(),
+                            11.,
+                            16.5,
+                            if deleted { p.muted } else { p.button },
+                        )
+                        .font_weight(FontWeight::BLACK)
+                        .truncate()
+                        .when(deleted, |d| d.italic()),
+                    ),
+            )
+            .children(["tasksCompleted", "messages"].map(|key| {
+                text(grouped(number(ws, key)), 11., 16.5, p.ink)
+                    .w(px(80.))
+                    .text_right()
+                    .font_weight(FontWeight::BLACK)
+            }))
+            .when(!compact, |d| {
+                d.child(
+                    div()
+                        .w(px(112.))
+                        .h(px(6.))
+                        .bg(rgb(if p.stage == theme::LIGHT.stage {
+                            0xf3f4f6
+                        } else {
+                            p.line
+                        }))
+                        .rounded(px(3.))
+                        .child(
+                            div()
+                                .w(relative(share(ws, busiest)))
+                                .h_full()
+                                .rounded(px(3.))
+                                .bg(rgb(color)),
+                        ),
                 )
-                .truncate()
-                .flex_1(),
-            )
-            .child(
-                caption(number(ws, "tasksCompleted").to_string(), p)
-                    .w(px(64.))
-                    .text_right(),
-            )
-            .child(
-                caption(number(ws, "messages").to_string(), p)
-                    .w(px(72.))
-                    .text_right(),
-            );
-        let id = string(ws, "workspaceId");
-        rows = if string(ws, "name").is_empty() {
+            })
+            .child(row().w(px(16.)).justify_end().when(!deleted, |d| {
+                d.child(icon(r#"<path d="M9 5l7 7-7 7"/>"#, 14., p.rail))
+            }));
+        rows = if deleted {
             rows.child(line)
         } else {
-            let to = format!("/workspaces/{id}/analytics");
+            let to = format!("/workspaces/{}/analytics", string(ws, "workspaceId"));
             rows.child(
                 button(
                     to.clone(),
-                    string(ws, "name").to_owned(),
+                    format!("Analytics for {name}"),
                     p,
                     cx,
                     move |t, _, _| t.visit(to.clone()),
                 )
-                .child(line.flex_1().child("›")),
+                .role(Role::Link)
+                .child(line),
             )
         }
     }
-    rows
+    section.child(rows)
+}
+
+const METRICS: [(&str, &str); 4] = [
+    ("startToClose", "Start → close"),
+    ("worked", "Worked"),
+    ("blocked", "Blocked"),
+    ("needsInput", "Needs input"),
+];
+fn minutes(point: &Value, key: &str) -> Option<f64> {
+    point[key]["seconds"].as_f64().map(|n| n / 60.)
+}
+fn duration(value: Option<f64>) -> String {
+    match value {
+        None => "—".into(),
+        Some(v) if v < 10. => ((v * 10.).round() / 10.).to_string(),
+        Some(v) => grouped(v.round() as u64),
+    }
+}
+fn scale(max: f64) -> (f64, usize) {
+    if max <= 0. {
+        return (0.25, 4);
+    }
+    let raw = max / 5.;
+    let base = 10f64.powf(raw.log10().floor());
+    let step = [1., 2., 5., 10.]
+        .map(|n| n * base)
+        .into_iter()
+        .find(|s| *s >= raw)
+        .unwrap_or(base * 10.);
+    (step, (max / step - 1e-9).ceil() as usize)
+}
+fn bucket(point: &Value, granularity: &str) -> String {
+    let Some(d) = chrono::DateTime::from_timestamp(number(point, "periodStart") as i64, 0) else {
+        return String::new();
+    };
+    match granularity {
+        "hour" => d.with_timezone(&Local).format("%H:%M").to_string(),
+        "month" => d.format("%b %Y").to_string(),
+        _ => d.format("%b %-d").to_string(),
+    }
+}
+// Positions are fractions of the available plot. Reserve 9% between labels.
+fn spread(labels: &mut [(f32, String)]) {
+    labels.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut floor = 0f32;
+    for (y, _) in labels.iter_mut() {
+        *y = y.max(floor);
+        floor = *y + 0.09;
+    }
+    let mut ceiling = 1f32;
+    for (y, _) in labels.iter_mut().rev() {
+        *y = y.min(ceiling);
+        ceiling = *y - 0.09;
+    }
+}
+fn plot(t: &Desktop, latency: &Value, colors: [u32; 4], p: Palette, cx: &Cx) -> Div {
+    let points = list(latency, "points");
+    let n = points.len();
+    let x = |i: usize| (i as f32 + 0.5) / n as f32;
+    let values = METRICS.map(|(key, _)| points.iter().map(|v| minutes(v, key)).collect::<Vec<_>>());
+    let (step, ticks) = scale(
+        values
+            .iter()
+            .flatten()
+            .flatten()
+            .copied()
+            .fold(0., f64::max),
+    );
+    let y = |v: f64| 1. - (v / (step * ticks as f64)) as f32;
+    let active = t
+        .work
+        .get("hover-period")
+        .parse::<usize>()
+        .ok()
+        .filter(|i| *i < n);
+    let mut legend = row().flex_wrap().gap_x(px(16.)).gap_y(px(4.));
+    let mut graph = div().relative().h(px(224.)).w_full();
+    for i in 0..=ticks {
+        let v = step * i as f64;
+        graph = graph.child(
+            div()
+                .absolute()
+                .top(relative(y(v)))
+                .w_full()
+                .h(px(1.))
+                .bg(rgb(if i == 0 {
+                    p.rail
+                } else if t.dark {
+                    p.line
+                } else {
+                    0xf3f4f6
+                }))
+                .child(
+                    text(duration(Some(v)), 9., 9., p.muted)
+                        .absolute()
+                        .right_full()
+                        .w(px(40.))
+                        .text_right()
+                        .whitespace_nowrap()
+                        .mr(px(8.))
+                        .mt(px(-4.5))
+                        .font_weight(FontWeight::BLACK),
+                ),
+        );
+    }
+    let mut ends = vec![];
+    for (idx, (_, label)) in METRICS.iter().enumerate() {
+        let color = colors[idx];
+        let dashed = idx >= 2;
+        let mark = row().w(px(16.)).gap(px(3.)).children(
+            (0..if dashed { 3 } else { 1 }).map(|_| div().flex_1().h(px(2.)).bg(rgb(color))),
+        );
+        legend = legend.child(
+            row()
+                .gap(px(6.))
+                .child(mark)
+                .child(tag(label, 10., p.quiet)),
+        );
+        let line = &values[idx];
+        if let Some(&last) = line.iter().rev().flatten().next() {
+            ends.push((y(last), duration(Some(last))))
+        }
+        let mut segments = Vec::new();
+        let mut prev = false;
+        for (i, val) in line.iter().enumerate() {
+            let Some(val) = val else {
+                prev = false;
+                continue;
+            };
+            let (a, b) = (x(i), y(*val));
+            let next = line.get(i + 1).is_some_and(Option::is_some);
+            if active == Some(i) || (!prev && !next) {
+                graph = graph.child(
+                    div()
+                        .absolute()
+                        .left(relative(a))
+                        .top(relative(b))
+                        .ml(px(-6.))
+                        .mt(px(-6.))
+                        .size(px(12.))
+                        .rounded_full()
+                        .bg(rgb(color))
+                        .border_2()
+                        .border_color(rgb(p.stage)),
+                );
+            }
+            if prev || next {
+                segments.push((a, b, prev))
+            }
+            prev = true;
+        }
+        if !segments.is_empty() {
+            graph = graph.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, w, _| {
+                        let mut path = PathBuilder::stroke(px(2.));
+                        if dashed {
+                            path = path.dash_array(&[px(6.), px(4.)]);
+                        }
+                        for &(a, b, join) in &segments {
+                            let pos = bounds.origin
+                                + point(bounds.size.width * a, bounds.size.height * b);
+                            if join {
+                                path.line_to(pos)
+                            } else {
+                                path.move_to(pos)
+                            }
+                        }
+                        if let Ok(path) = path.build() {
+                            w.paint_path(path, rgb(color))
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        }
+    }
+    if ends.is_empty() {
+        graph = graph.child(
+            row().size_full().justify_center().child(
+                text("NO CLOSED TASKS IN THIS RANGE", 10., 15., p.muted)
+                    .italic()
+                    .font_weight(FontWeight::BLACK),
+            ),
+        );
+    } else if !t.work.compact {
+        spread(&mut ends);
+        for (pos, label) in ends {
+            graph = graph.child(
+                text(label, 9., 13., p.quiet)
+                    .absolute()
+                    .left_full()
+                    .w(px(40.))
+                    .whitespace_nowrap()
+                    .ml(px(8.))
+                    .top(relative(pos))
+                    .mt(px(-6.5))
+                    .font_weight(FontWeight::BLACK),
+            );
+        }
+    }
+    let mut labels = div().relative().h(px(16.)).mt(px(4.));
+    for (i, v) in points.iter().enumerate() {
+        let date = bucket(v, string(latency, "granularity"));
+        if (n - 1 - i) % n.div_ceil(6) == 0 {
+            labels = labels.child(
+                text(date.to_uppercase(), 9., 14., p.muted)
+                    .font_weight(FontWeight::BLACK)
+                    .absolute()
+                    .left(relative(x(i)))
+                    .w(px(60.))
+                    .ml(px(-30.))
+                    .text_center(),
+            );
+        }
+        let title = format!("{date} · {} closed", number(v, "closed"));
+        let rows = METRICS.map(|(key, label)| {
+            let val = minutes(v, key);
+            format!(
+                "{label}  {}{}",
+                duration(val),
+                if val.is_some() { " min" } else { "" }
+            )
+        });
+        graph = graph.child(
+            div()
+                .id(("period", i))
+                .role(Role::Group)
+                .aria_label(format!("{title}, {}", rows.join(", ")))
+                .absolute()
+                .left(relative(i as f32 / n as f32))
+                .w(relative(1. / n as f32))
+                .h_full()
+                .on_hover(cx.listener(move |t, inside, _, cx| {
+                    if *inside {
+                        t.work.set("hover-period", i.to_string());
+                    } else if t.work.get("hover-period") == i.to_string() {
+                        t.work.set("hover-period", "");
+                    }
+                    cx.notify();
+                })),
+        );
+        if active == Some(i) {
+            graph = graph.child(
+                div()
+                    .absolute()
+                    .left(relative(x(i)))
+                    .h_full()
+                    .w(px(1.))
+                    .bg(rgb(p.rail))
+                    .child(
+                        column()
+                            .absolute()
+                            .ml(px(if x(i) > 0.6 { -176. } else { 8. }))
+                            .w(px(168.))
+                            .bg(rgb(0x101828))
+                            .rounded(px(4.))
+                            .p(px(9.))
+                            .child(text(title, 10., 16., 0xffffff).font_weight(FontWeight::BLACK))
+                            .children(rows.into_iter().enumerate().map(|(j, s)| {
+                                row()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .size(px(8.))
+                                            .rounded_full()
+                                            .bg(rgb(colors[j]))
+                                            .border_1()
+                                            .border_color(rgb(0xffffff)),
+                                    )
+                                    .child(text(s, 10., 16., 0xffffff))
+                            })),
+                    ),
+            );
+        }
+    }
+    column().min_w_0().gap(px(12.)).child(legend).child(
+        column()
+            .ml(px(48.))
+            .when(!t.work.compact, |d| d.mr(px(40.)))
+            .child(graph)
+            .child(labels),
+    )
 }
 fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let summary = &data["latency"]["summary"];
     let green = if t.dark { 0xaec477 } else { 0x27272a };
     let violet = if t.dark { 0xa8a3d9 } else { 0x71717a };
-    let mut tabs = bar(p);
+    let mut tabs = bar(p).h(px(39.)).p(px(4.)).flex_none();
     for key in ["p50", "min", "max"] {
         let on = t.work.or("aggregate", "p50") == key;
         tabs = tabs.child(
@@ -280,25 +666,22 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
             ),
         )
     }
-    let mut body = card(p)
+    let body = card(p)
         .rounded(px(4.))
-        .shadow_none()
+        .shadow_sm()
         .p(px(24.))
         .gap(px(24.))
         .child(
             actions()
-                .gap(px(10.))
+                .gap(px(8.))
+                .gap_y(px(12.))
                 .child(div().size(px(8.)).rounded_full().bg(rgb(green)))
-                .child(caps("Task latency", p.ink).font_weight(FontWeight::BLACK))
-                .child(
-                    text(
-                        format!("MINUTES · {} CLOSED", number(summary, "closed")),
-                        9.,
-                        14.,
-                        p.muted,
-                    )
-                    .font_weight(FontWeight::BLACK),
-                )
+                .child(tag("Task latency", 11., p.ink))
+                .child(tag(
+                    &format!("Minutes · {} closed", grouped(number(summary, "closed"))),
+                    9.,
+                    p.muted,
+                ))
                 .child(fill())
                 .child(tabs),
         );
@@ -307,97 +690,78 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
             t.work.refresh()
         }));
     }
-    let metrics = [
-        ("startToClose", "Start → close", green),
-        ("worked", "Worked", violet),
-        ("blocked", "Blocked", green),
-        ("needsInput", "Needs input", violet),
-    ];
-    let mut grid = column().gap(px(12.));
-    let chosen = t.work.or("metric", "startToClose").to_string();
-    for chunk in metrics.chunks(if t.work.stack { 2 } else { 4 }) {
-        let mut band = row().gap(px(12.));
-        for &(key, name, color) in chunk {
+    let colors = [green, violet, green, violet];
+    let mut grid = column().gap(px(12.)).min_w_0();
+    for i in [0, 2] {
+        let mut band = row().items_stretch().gap(px(12.));
+        for j in i..i + 2 {
+            let (key, label) = METRICS[j];
             let count = number(&summary[key], "count");
-            let value = if count == 0 {
-                "—".into()
-            } else {
-                format!("{:.1}", number(&summary[key], "seconds") as f64 / 60.)
-            };
-            let item = column()
-                .gap(px(4.))
-                .child(
-                    row()
-                        .gap(px(6.))
-                        .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
-                        .child(
-                            text(name.to_uppercase(), 10., 14., p.quiet)
-                                .font_weight(FontWeight::BLACK),
-                        ),
-                )
-                .child(text(value, 24., 28., p.ink).font_weight(FontWeight::BLACK))
-                .child(
-                    text(format!("{count} TASKS"), 9., 14., p.muted).font_weight(FontWeight::BOLD),
-                );
+            let value = minutes(summary, key);
             band = band.child(
-                button(key, name, p, cx, move |t, _, _| t.work.set("metric", key))
+                column()
                     .flex_1()
                     .min_w_0()
+                    .gap(px(6.))
                     .p(px(16.))
-                    .h(px(96.))
                     .border_1()
                     .border_color(rgb(p.line))
-                    .child(item),
-            )
+                    .rounded(px(4.))
+                    .child(
+                        row()
+                            .items_start()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .size(px(8.))
+                                    .mt(px(2.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(rgb(colors[j])),
+                            )
+                            .child(
+                                text(label.to_uppercase(), 10., 12.5, p.muted)
+                                    .font_weight(FontWeight::BLACK)
+                                    .min_w_0(),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .items_baseline()
+                            .gap(px(4.))
+                            .child(
+                                text(duration(value), 24., 24., p.ink)
+                                    .font_weight(FontWeight::BLACK),
+                            )
+                            .when(value.is_some(), |d| {
+                                d.child(
+                                    text("min", 10., 15., p.muted).font_weight(FontWeight::BLACK),
+                                )
+                            }),
+                    )
+                    .child(tag(
+                        &format!(
+                            "{} task{}",
+                            grouped(count),
+                            if count == 1 { "" } else { "s" }
+                        ),
+                        9.,
+                        p.muted,
+                    )),
+            );
         }
-        grid = grid.child(band)
+        grid = grid.child(band);
     }
-    body = body.child(grid);
-    let points = list(&data["latency"], "points");
-    if number(summary, "closed") == 0 || points.is_empty() {
-        return body.child(
-            column()
-                .h(px(168.))
-                .justify_center()
-                .items_center()
-                .child(hint("NO CLOSED TASKS IN THIS RANGE", p)),
-        );
-    }
-    let (_, name, color) = metrics
-        .iter()
-        .find(|m| m.0 == chosen)
-        .copied()
-        .unwrap_or(metrics[0]);
-    let chart = t
-        .work
-        .charts
-        .entry((format!("latency-{chosen}"), t.dark))
-        .or_insert_with(|| {
-            let data = points
-                .iter()
-                .map(|point| Sample {
-                    label: chrono::DateTime::from_timestamp(number(point, "periodStart") as i64, 0)
-                        .map(|d| d.format("%b %d %H:%M").to_string())
-                        .unwrap_or_default(),
-                    count: number(&point[&chosen], "seconds"),
-                })
-                .collect();
-            cx.new(|cx| {
-                Chart::new(
-                    name,
-                    Plot::Line(ChartSvg {
-                        data,
-                        color,
-                        fixed: None,
-                    }),
-                    p,
-                    cx,
-                )
-            })
-        })
-        .clone();
-    body.child(hint(format!("{name} · seconds"), p))
-        .child(chart)
+    let graph = plot(t, &data["latency"], colors, p, cx);
+    let stack = t.work.stack;
+    body.child(
+        div()
+            .flex()
+            .gap(px(24.))
+            .when(stack, |d| d.flex_col())
+            .child(grid.when(!stack, |d| d.flex_1()))
+            .child(graph.when(!stack, |d| d.flex_1().flex_grow(2.2))),
+    )
 }
 pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     t: &mut Desktop,
@@ -411,6 +775,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
 ) -> Div {
     let selected = t.work.or("range", "7d").to_owned();
     let mut tabs = row()
+        .bg(rgb(if t.dark { 0x09090b } else { 0xf3f4f6 }))
         .border_1()
         .border_color(rgb(p.line))
         .rounded(px(8.))
@@ -446,7 +811,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     }
     let mut page = scroll("analytics")
         .gap(px(32.))
-        .child(row().child(tabs.w(px(366.)).max_w_full()));
+        .child(row().child(tabs.w(px(368.)).max_w_full()));
     let custom = selected == "custom";
     if custom {
         let a = t.field("From", "", 1, p, cx);
@@ -472,8 +837,8 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     let shell = column()
         .size_full()
         .px(px(if small { 24. } else { 16. }))
-        .pt(px(if small { 24. } else { 8. }))
-        .pr(px(if small { 30. } else { 22. }))
+        .pt(px(if small { 24. } else { 16. }))
+        .pr(px(if small { 24. } else { 16. }))
         .child(header);
     let Some(range) = Range::new(
         &selected,
@@ -526,7 +891,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
         for &(key, label, color) in chunk {
             band = band.child(
                 card(p)
-                    .shadow_none()
+                    .shadow_sm()
                     .flex_1()
                     .min_w_0()
                     .h(px(93.))
@@ -537,10 +902,10 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
                         row()
                             .gap(px(6.))
                             .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
-                            .child(caps(label, p.quiet).font_weight(FontWeight::BLACK)),
+                            .child(tag(label, 10., p.muted)),
                     )
                     .child(
-                        text(number(&data["summary"], key).to_string(), 30., 30., p.ink)
+                        text(grouped(number(&data["summary"], key)), 30., 30., p.ink)
                             .font_weight(FontWeight::BLACK),
                     ),
             )
@@ -550,8 +915,8 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     if data["summary"].is_object() {
         page = page.child(cards)
     }
-    if account && !list(&data, "workspaces").is_empty() {
-        page = page.child(breakdown(&data, green, p, cx))
+    if account {
+        page = page.child(breakdown(&data, green, t.work.compact, p, cx))
     }
     if !team {
         page = page.child(latency(t, &data, p, cx))
@@ -623,4 +988,31 @@ fn date_windows() {
         assert_eq!(demo(&range, true)["summary"]["tasksCompleted"], 12);
         assert!(demo(&range, false)["workspaces"].is_null());
     }
+}
+
+#[test]
+fn dashboard_display() {
+    assert_eq!(share(&json!({}), 0), 0.);
+    assert_eq!(share(&json!({"tasksCompleted":1,"messages":1}), 3), 0.67);
+    assert_eq!(
+        duration(minutes(&json!({"worked":{"seconds":null}}), "worked")),
+        "—"
+    );
+    assert_eq!(
+        duration(minutes(&json!({"worked":{"seconds":93.5}}), "worked")),
+        "1.6"
+    );
+    assert_eq!(duration(Some(12345.6)), "12,346");
+    assert_eq!(duration(Some(0.)), "0");
+    assert_eq!(scale(0.), (0.25, 4));
+    assert_eq!(scale(19.), (5., 4));
+    assert_eq!(bucket(&json!({}), "day"), "Jan 1");
+    assert_eq!(bucket(&json!({}), "month"), "Jan 1970");
+    let mut labels = [
+        (1., String::new()),
+        (1., String::new()),
+        (0., String::new()),
+    ];
+    spread(&mut labels);
+    assert_eq!(labels.map(|v| (v.0 * 100.).round()), [0., 91., 100.]);
 }
