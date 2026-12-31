@@ -192,7 +192,9 @@ Set `CONTROLS_A11Y` to a directory for native trees and tab traversal.
 The input runs exercise each of F009–F019. On hosted macOS, WebKit can
 cycle through just the four text fields and page boundary with Tab.
 The report records Option+Tab separately in that mode. Check both routes
-before comparing with the GPUI tab sequence.
+before comparing with the GPUI tab sequence. For the short picker,
+`clickFocus` and `afterClickKey` describe typing after a click. The separate
+keyboard check opens with ArrowDown after the typeahead timeout.
 The two tabs use the chat radio group in F022–F023.
 The wait capture isolates the trigger and menu at 20 blockers. The browser
 interaction run mounts the row with the other tools and changes the count,

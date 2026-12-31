@@ -10,6 +10,7 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { open } from '../capture/browser.mjs'
 import { compare } from './compare.mjs'
+import { now } from '../capture/data.mjs'
 
 const base = resolve(process.argv[2])
 const binary = resolve(process.argv[3])
@@ -202,6 +203,7 @@ async function exercise(track, touch) {
     assert.equal(await button.getAttribute('data-hit'), '3')
     record.buttons.push(await button.boundingBox())
   }
+  await page.locator('#form').fill('An edited workspace')
   await page.locator('label[for=form]').click()
   assert(await focused(page.locator('#form')))
   await page.locator('#check').focus()
@@ -216,6 +218,9 @@ async function exercise(track, touch) {
   await page.getByRole('radio').first().focus()
   await key('ArrowRight')
   assert(await page.getByRole('radio').last().isChecked())
+  assert.equal(await page.locator('#form').inputValue(), 'An edited workspace')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+  assert(await page.locator('#check').isChecked())
   await picker.focus()
   await key('ArrowDown')
   await search.waitFor()
@@ -256,10 +261,32 @@ async function exercise(track, touch) {
   await page.close()
 
   const small = await mount(track, 'form', 'default', 320, 'light', 1, 8)
-  await test(small.page, 'picker').click()
+  // Clicking a button need not give it keyboard focus in WebKit. Capture
+  // the mixed-input route before starting a separate keyboard-only walk.
+  const short = test(small.page, 'picker')
+  const menu = test(small.page, 'picker-menu')
+  await short.click()
+  await menu.waitFor()
   assert.equal(await test(small.page, 'picker-search').count(), 0)
+  record.clickFocus = await small.page.evaluate(() => {
+    const el = document.activeElement
+    return el.dataset.test || el.tagName
+  })
+  await press(small.page, 'a')
+  record.afterClickKey = await small.page.locator('[data-active=true]').getAttribute('data-value')
+  if (record.clickFocus === 'picker') assert.equal(record.afterClickKey, '1')
+  await short.click()
+  await menu.waitFor({ state: 'hidden' })
+  // A short menu keeps the preceding typeahead prefix for 600 ms.
+  await small.page.clock.setFixedTime(new Date(Date.parse(now) + 601))
+  await short.focus()
+  await press(small.page, 'ArrowDown')
+  await menu.waitFor()
+  assert(await focused(short))
   for (const k of ['End', 'Home', 'a', 'Enter']) await press(small.page, k)
-  assert.match(await test(small.page, 'picker').innerText(), /very long/)
+  assert.match(await short.innerText(), /very long/)
+  assert(await focused(short))
+  assert.deepEqual(small.log.errors, [])
   await small.page.close()
   interactions.push(record)
 }
@@ -305,7 +332,7 @@ async function waitMenu(track, width) {
   }
   await test(page, 'blocker-search').focus()
   // Vue rejects bubbled events time-stamped at the ancestor listener’s attachment time.
-  await page.clock.setFixedTime(new Date('2026-10-14T12:00:00.001Z'))
+  await page.clock.setFixedTime(new Date(Date.parse(now) + 1))
   await press(page, 'Escape')
   assert(await trigger.evaluate(el => document.activeElement === el))
   assert.deepEqual(log.errors, [])
