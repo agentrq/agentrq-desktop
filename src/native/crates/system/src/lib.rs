@@ -235,6 +235,7 @@ pub fn listen<T: 'static>(
 ) {
     use Command::*;
     updates::schedule(window, cx);
+    let shortcut = menus::register_global(events.clone());
     let mut tray = Tray::new(events.clone());
     let mut count = 0;
     let mut delivered = NotificationGate::new(SystemClock);
@@ -262,6 +263,7 @@ pub fn listen<T: 'static>(
         }
     });
     cx.spawn_in(window, async move |weak, cx| {
+        let _shortcut = shortcut;
         while let Ok(item) = inbox.receiver.recv().await {
             if let Some(event) = inbox.accept(item) {
                 if cx
@@ -327,7 +329,12 @@ pub fn listen<T: 'static>(
                             }
                         }
                         other => {
-                            if matches!(other, Event::Navigate(_) | Event::Reopen) {
+                            if matches!(
+                                other,
+                                Event::Navigate(_)
+                                    | Event::Reopen
+                                    | Event::Menu(Action(ActionId::NewTask))
+                            ) {
                                 cx.activate(true);
                                 w.activate_window();
                                 count = 0;

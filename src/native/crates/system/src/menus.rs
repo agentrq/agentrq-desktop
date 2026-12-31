@@ -141,3 +141,46 @@ fn update_menu_gate() {
     assert_eq!(edit(Command::Standard(Role::Copy)), Some("c"));
     assert_eq!(edit(Command::Action(ActionId::Close)), None);
 }
+
+use global_hotkey::{
+    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
+    hotkey::{CMD_OR_CTRL, Code, HotKey, Modifiers},
+};
+
+fn quick_create() -> HotKey {
+    HotKey::new(Some(CMD_OR_CTRL | Modifiers::SHIFT), Code::KeyN)
+}
+
+fn dispatch_global(events: &Events, event: GlobalHotKeyEvent) {
+    if event.id == quick_create().id() && event.state == HotKeyState::Pressed {
+        events.send(Event::Menu(Command::Action(ActionId::NewTask)));
+    }
+}
+
+// Keep the in-window key binding when another application owns this chord.
+pub(crate) fn register_global(events: Events) -> Option<GlobalHotKeyManager> {
+    if cfg!(feature = "preview") {
+        return None;
+    }
+    let manager = GlobalHotKeyManager::new().ok()?;
+    manager.register(quick_create()).ok()?;
+    GlobalHotKeyEvent::set_event_handler(Some(move |event| dispatch_global(&events, event)));
+    Some(manager)
+}
+
+#[test]
+fn quick_create_only_fires_on_press() {
+    let (events, mut inbox) = super::channel();
+    let id = quick_create().id();
+    for (id, state) in [
+        (id, HotKeyState::Pressed),
+        (id, HotKeyState::Released),
+        (id + 1, HotKeyState::Pressed),
+    ] {
+        dispatch_global(&events, GlobalHotKeyEvent { id, state });
+    }
+    assert_eq!(
+        inbox.drain().collect::<Vec<_>>(),
+        [Event::Menu(Command::Action(ActionId::NewTask))]
+    );
+}
