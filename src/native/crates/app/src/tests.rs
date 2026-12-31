@@ -180,6 +180,7 @@ fn application_palette_selects_every_entry(cx: &mut TestAppContext) {
         w.draw(cx).clear(cx);
     });
     for (i, (name, _)) in system::commands(false).iter().enumerate() {
+        eprintln!("Selecting {i} {name}");
         cx.simulate_keystrokes("f10");
         let chosen = std::rc::Rc::new(std::cell::Cell::new(None));
         let _overlay = cx.update(|w, cx| {

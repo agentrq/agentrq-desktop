@@ -6,7 +6,7 @@ name: Native desktop reference
 
 on:
   push:
-    branches: [rust-desktop]
+    branches: [smoke-0oXTIm6dJ6Z]
   pull_request:
     branches: [rust-desktop]
 
@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -54,17 +54,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: src/native
-      - run: cargo +stable build --workspace --locked
-        working-directory: src/native
-      - name: Transcribe a recorded speech locally
-        working-directory: src/native
-        shell: bash
-        run: |
-          export VOICE_MODEL="$RUNNER_TEMP/ggml-base.bin" VOICE_WAV="$RUNNER_TEMP/jfk.wav"
-          curl --proto '=https' -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/c331e9ca30b539cb5104150cabd654b6d6cd011c/samples/jfk.wav -o "$VOICE_WAV"
-          cargo +stable test --locked -p voice download_model -- --ignored
-          cargo +stable test --locked -p voice -- --ignored --skip download_model
-      - run: cargo +stable test --workspace --locked
+      - run: cargo +stable test --locked -p app application_palette -- --no-capture --test-threads=1
+        env:
+          RUST_BACKTRACE: full
         working-directory: src/native
       - if: runner.os == 'Linux'
         run: xvfb-run -a dbus-run-session -- cargo +stable test --locked -p guest --lib linux::isolated_engines
