@@ -29,6 +29,8 @@ mod paused_work;
 mod scheduled_task_instances;
 #[path = "task_form.rs"]
 mod task_form;
+#[path = "workspace_analytics.rs"]
+mod workspace_analytics;
 #[path = "workspace_detail.rs"]
 mod workspace_detail;
 #[path = "workspace_form.rs"]
@@ -209,6 +211,7 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
+            "V031" => workspace_analytics::render(self, p, small, cx),
             "V036" => analytics::render(self, p, small, cx),
             "V027" => task_form::render(self, p, small, cx),
             "V032" => workspace_detail::render(self, p, small, cx),

@@ -38,7 +38,6 @@ mod team_project;
 mod team_projects;
 mod team_settings;
 mod team_workspace_settings;
-mod workspace_analytics;
 mod workspace_settings;
 
 pub struct Screen<'a> {
@@ -120,7 +119,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V028" => return Outlet::Tasks,
         "V029" => return Outlet::Operations("V029"),
         "V030" => return Outlet::Operations("V030"),
-        "V031" => workspace_analytics::render,
+        "V031" => return Outlet::Workspace,
         "V032" => return Outlet::Workspace,
         "V033" => return Outlet::Workspace,
         "V034" => workspace_settings::render,
