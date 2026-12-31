@@ -4,8 +4,9 @@
 
 //! V002 · Native first-run connection. Probe before asking for credentials.
 use super::*;
-pub(super) const MARK: &str = r#"<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
+pub(super) const MARK: &str = r#"<path stroke-width="2" d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
 pub(super) fn brand(p: Palette, subtitle: &str) -> Div {
+    let dark = p.stage == theme::DARK.stage;
     column()
         .items_center()
         .text_center()
@@ -14,13 +15,17 @@ pub(super) fn brand(p: Palette, subtitle: &str) -> Div {
                 .size(px(64.))
                 .rounded(px(16.))
                 .justify_center()
-                .bg(rgb(p.accent))
                 .shadow_lg()
-                .child(icon(MARK, 40., p.stage)),
+                .child(icon(
+                    r#"<rect x="1.3333" y="1.3333" width="21.3333" height="21.3333" rx="5.3333" fill="black" stroke="none" transform="rotate(3 12 12)"/>"#,
+                    72.,
+                    if dark { 0xffffff } else { 0 },
+                ).absolute().left(px(-4.)).top(px(-4.)))
+                .child(icon(&format!(r#"<g transform="rotate(3 12 12)">{MARK}</g>"#), 40., if dark { 0 } else { 0xffffff })),
         )
         .child(
-            text("AgentRQ", 30., 36., p.ink)
-                .font_weight(FontWeight::BLACK)
+            ui::rows::tracked("AgentRQ", 30., -0.75, p.ink, FontWeight::BLACK)
+                .line_height(px(36.))
                 .mt(px(24.)),
         )
         .child(text(subtitle.to_owned(), 14., 22.75, p.quiet).mt(px(8.)))
