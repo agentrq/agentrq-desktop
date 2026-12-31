@@ -2101,6 +2101,7 @@ impl Desktop {
             }
         }
         let submit = d.clone();
+        let disabled = raw.trim().is_empty() || self.article().busy;
         side.child(column().relative().id("note-comment").capture_key_down(cx.listener(move |t,e:&KeyDownEvent,_,cx|{
             let key=e.keystroke.key.as_str();
             let cmd=e.keystroke.modifiers.platform || e.keystroke.modifiers.control;
@@ -2118,7 +2119,7 @@ impl Desktop {
         })).child(input)
         .when(raw.is_empty(),|s|s.child(text("Comment, @ a workspace to ping its agent, # after it for one of its tasks (⌘ + Enter to send)",13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
         .child(button("comment", "Comment", p, cx, move |t, _, cx|t.post_comment(d.clone(),cx))
-            .absolute().bottom(px(10.)).right(px(12.)).rounded_full().size(px(24.)).justify_center().bg(rgb(if raw.is_empty(){p.muted}else{p.accent})).child(icon(r#"<path d="M12 20V4m-6 6 6-6 6 6"/>"#,16.,0xffffff))))
+            .absolute().bottom(px(10.)).right(px(12.)).rounded_full().size(px(24.)).justify_center().bg(rgb(p.accent)).when(disabled,|d|d.opacity(0.3)).child(icon(r#"<path d="M12 20V4m-6 6 6-6 6 6"/>"#,16.,p.stage))))
     }
 }
 
