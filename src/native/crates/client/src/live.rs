@@ -41,7 +41,9 @@ pub struct Thread {
     pub message_order: OrdMap<(String, String), ()>,
     pub call_order: OrdMap<(String, String), ()>,
     pub unread: usize,
+    /// Sent but waiting for the agent, plus this device's unsent queue.
     pub queued: usize,
+    local_queue: usize,
     given: HashSet<String>,
 }
 impl Thread {
@@ -52,10 +54,14 @@ impl Thread {
             m.not_delivered = Some(false);
         }
         if let Some(old) = self.messages.get(&id) {
-            self.queued -= usize::from(old.waits_for_agent == Some(true));
             m.agent = m.agent.or_else(|| old.agent.clone());
             m.agent_model = m.agent_model.or_else(|| old.agent_model.clone());
             m.agent_effort = m.agent_effort.or_else(|| old.agent_effort.clone());
+            // Consumers reuse the unchanged prefix by Arc identity.
+            if old.as_ref() == &m {
+                return;
+            }
+            self.queued -= usize::from(old.waits_for_agent == Some(true));
             self.message_order
                 .remove(&(old.created_at.clone().unwrap_or_default(), id.clone()));
         } else if notify && m.sender.as_deref() == Some("agent") {
@@ -69,6 +75,9 @@ impl Thread {
     fn call(&mut self, c: ToolCall) {
         if let Some(id) = c.id.clone() {
             if let Some(old) = self.calls.get(&id) {
+                if old.as_ref() == &c {
+                    return;
+                }
                 self.call_order
                     .remove(&(old.created_at.clone().unwrap_or_default(), id.clone()));
             }
@@ -78,7 +87,9 @@ impl Thread {
         }
     }
     fn merge(&mut self, mut t: Task, notify: bool) {
-        let late = t.updated_at.is_some() && t.updated_at < self.task.updated_at;
+        // The server emits UTC with optional fractional seconds.
+        let time = |v: &Option<String>| v.as_deref().map(|s| s.trim_end_matches('Z').to_string());
+        let late = t.updated_at.is_some() && time(&t.updated_at) < time(&self.task.updated_at);
         for m in t.messages.take().unwrap_or_default() {
             if !late
                 || !m
@@ -132,6 +143,9 @@ enum Command {
     Subscribe(mpsc::UnboundedSender<Arc<Frame>>),
     Open(String, String),
     Read(String),
+    Closed(String),
+    Queue(String, usize),
+    Resync,
     Sync(u64, Result<(Vec<Workspace>, Vec<Task>)>),
     Detail(String, u64, Result<Box<Task>>),
     Connected,
@@ -161,6 +175,17 @@ impl Live {
     pub fn open_task(&self, workspace: &str, id: &str) {
         let _ = self.0.send(Command::Open(workspace.into(), id.into()));
     }
+    /// Stop refetching a closed thread on each reconciliation.
+    pub fn close_task(&self, id: &str) {
+        let _ = self.0.send(Command::Closed(id.into()));
+    }
+    /// Publish Settings::queued after loading, editing or delivering a queue.
+    pub fn set_queued(&self, id: &str, n: usize) {
+        let _ = self.0.send(Command::Queue(id.into(), n));
+    }
+    pub fn reload(&self) {
+        let _ = self.0.send(Command::Resync);
+    }
     pub fn mark_read(&self, id: &str) {
         let _ = self.0.send(Command::Read(id.into()));
     }
@@ -178,6 +203,8 @@ struct Store {
     revision: u64,
     touched: HashMap<String, u64>,
     opened: HashMap<String, String>,
+    workspace_changes: HashMap<String, u64>,
+    reads: HashMap<String, u64>,
 }
 impl Store {
     fn thread(&mut self, id: &str) -> &mut Thread {
@@ -203,6 +230,7 @@ impl Store {
             "workspaces.changed" => gap = true,
             "workspace.updated" => {
                 if let Some(id) = id {
+                    self.workspace_changes.insert(id.into(), self.revision);
                     let mut value = match self.state.workspaces.get(id) {
                         Some(w) => serde_json::to_value(&**w)?,
                         None => serde_json::json!({}),
@@ -227,6 +255,7 @@ impl Store {
                     self.touched.insert(id.into(), self.revision);
                     self.state.tasks.remove(id);
                     self.opened.remove(id);
+                    self.reads.remove(id);
                 }
             }
             "task.created" | "task.updated" | "reply.received" | "respond.ack"
@@ -275,16 +304,43 @@ impl Store {
                 self.thread(&id).merge(task, false);
             }
         }
-        if self.revision == rev {
-            self.state.workspaces = workspaces
-                .into_iter()
-                .filter_map(|w| Some((w.id.clone()?, Arc::new(w))))
-                .collect();
-        } else {
-            for w in workspaces {
-                if let Some(id) = w.id.clone() {
-                    self.state.workspaces.entry(id).or_insert(Arc::new(w));
+        self.state
+            .workspaces
+            .retain(|id, _| self.workspace_changes.get(id).is_some_and(|n| *n > rev));
+        for w in workspaces {
+            if let Some(id) = w.id.clone() {
+                self.state.workspaces.entry(id).or_insert(Arc::new(w));
+            }
+        }
+    }
+    fn fetch(&mut self, api: &Api, tx: &Sender, w: String, id: String) {
+        self.revision += 1;
+        self.reads.insert(id.clone(), self.revision);
+        detail(api.clone(), tx.clone(), w, id, self.revision);
+    }
+    fn answer(&mut self, id: &str, rev: u64, mut task: Task) {
+        if self.reads.get(id) != Some(&rev) {
+            return;
+        }
+        self.reads.remove(id);
+        if self.touched.get(id).is_none_or(|n| *n <= rev) {
+            self.thread(id).merge(task, false);
+        } else if let Some(t) = self.state.tasks.get_mut(id) {
+            // A tool event may have won the race against the initial read.
+            // Keep its live values and backfill history absent from the event.
+            let t = Arc::make_mut(t);
+            for m in task.messages.take().unwrap_or_default() {
+                if m.id.as_ref().is_some_and(|k| !t.messages.contains_key(k)) {
+                    t.message(m, false);
                 }
+            }
+            for c in task.tool_calls.take().unwrap_or_default() {
+                if c.id.as_ref().is_some_and(|k| !t.calls.contains_key(k)) {
+                    t.call(c);
+                }
+            }
+            if t.task.id.is_none() {
+                t.task = task;
             }
         }
     }
@@ -331,53 +387,115 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
     let mut dirty = false;
     let mut syncing = false;
     let mut pending = false;
-    let mut tick = tokio::time::interval(Duration::from_millis(17));
+    // Unnumbered events cannot reveal a server-side drop. Periodically
+    // reconcile persisted records even on an uninterrupted connection.
+    let mut reconcile = tokio::time::interval(Duration::from_secs(120));
+    reconcile.tick().await;
+    let frame_interval = Duration::from_millis(17);
+    let mut tick = tokio::time::interval(frame_interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        tokio::select! {
-        _=tick.tick(),if dirty=>{
-        let frame=Arc::new(Frame{state:store.state.clone(),events:std::mem::take(&mut events),errors:std::mem::take(&mut errors)});
-        subscriptions.retain(|s:&mpsc::UnboundedSender<_>|s.send(frame.clone()).is_ok());
-        dirty=false;
+        let cmd = tokio::select! {
+            _=tick.tick(),if dirty=>{
+                let frame=Arc::new(Frame{
+                    state:store.state.clone(),
+                    events:std::mem::take(&mut events),
+                    errors:std::mem::take(&mut errors),
+                });
+                subscriptions.retain(|s:&mpsc::UnboundedSender<_>|s.send(frame.clone()).is_ok());
+                tick.reset();
+                dirty=false;
+                continue;
+            }
+            _=reconcile.tick(),if store.state.status==Status::Online=>Some(Command::Resync),
+            cmd=rx.recv()=>cmd,
+        };
+        dirty = true;
+        match cmd {
+            None | Some(Command::Stop) => break,
+            Some(Command::Subscribe(s)) => subscriptions.push(s),
+            Some(Command::Connected) => {
+                store.state.status = Status::Online;
+                store.seq = None;
+                pending = true;
+            }
+            Some(Command::Resync) => pending = true,
+            Some(Command::Down(err)) => {
+                store.state.status = match err {
+                    Error::Maintenance(_) => Status::Maintenance,
+                    Error::Expired => Status::Expired,
+                    _ => Status::Offline,
+                };
+                errors.push(err);
+            }
+            Some(Command::Malformed(err)) => {
+                errors.push(err);
+                pending = true;
+            }
+            Some(Command::Data(e)) => {
+                if e.sequence
+                    .zip(store.seq)
+                    .is_some_and(|(new, last)| new <= last)
+                {
+                    continue;
+                }
+                match store.event(&e) {
+                    Ok(gap) => pending |= gap,
+                    Err(err) => {
+                        errors.push(err.into());
+                        pending = true;
+                    }
+                }
+                events.push(e);
+            }
+            Some(Command::Open(w, id)) => {
+                store.opened.insert(id.clone(), w.clone());
+                store.fetch(&api, &tx, w, id);
+            }
+            Some(Command::Closed(id)) => {
+                store.opened.remove(&id);
+                store.reads.remove(&id);
+            }
+            Some(Command::Read(id)) => {
+                if let Some(t) = store.state.tasks.get_mut(&id) {
+                    Arc::make_mut(t).unread = 0;
+                }
+            }
+            Some(Command::Queue(id, n)) => {
+                let thread = Arc::make_mut(store.state.tasks.entry(id).or_default());
+                thread.queued = thread.queued - thread.local_queue + n;
+                thread.local_queue = n;
+            }
+            Some(Command::Detail(id, rev, result)) => match result {
+                Ok(t) => store.answer(&id, rev, *t),
+                Err(e) if store.reads.get(&id) == Some(&rev) => {
+                    store.reads.remove(&id);
+                    errors.push(e);
+                }
+                Err(_) => {}
+            },
+            Some(Command::Sync(rev, result)) => {
+                syncing = false;
+                match result {
+                    Ok((ws, tasks)) => {
+                        store.reconcile(rev, ws, tasks);
+                        for (id, w) in store.opened.clone() {
+                            store.fetch(&api, &tx, w, id);
+                        }
+                    }
+                    Err(e) => errors.push(e),
+                }
+            }
         }
-        cmd=rx.recv()=>{
-        dirty=true;
-        match cmd{
-        None|Some(Command::Stop)=>break,
-        Some(Command::Subscribe(s))=>subscriptions.push(s),
-        Some(Command::Connected)=>{store.state.status=Status::Online;store.seq=None;pending=true;}
-        Some(Command::Down(err))=>{store.state.status=match err{Error::Maintenance(_)=>Status::Maintenance,Error::Expired=>Status::Expired,_=>Status::Offline};errors.push(err);}
-        Some(Command::Malformed(err))=>{errors.push(err);pending=true;}
-        Some(Command::Data(e))=>{
-        match store.event(&e){Ok(gap)=>pending|=gap,Err(err)=>{errors.push(err.into());pending=true;}}
-        events.push(e);
-        }
-        Some(Command::Open(w,id))=>{
-        store.opened.insert(id.clone(),w.clone());
-        detail(api.clone(),tx.clone(),w,id,store.revision);
-        }
-        Some(Command::Read(id))=>if let Some(t)=store.state.tasks.get_mut(&id){Arc::make_mut(t).unread=0;},
-        Some(Command::Detail(id,rev,result))=>match result{
-        Ok(t) if store.touched.get(&id).is_none_or(|n|*n<=rev)=>store.thread(&id).merge(*t,false),
-        Ok(_)=>{},
-        Err(e)=>errors.push(e)
-        },
-        Some(Command::Sync(rev,result))=>{
-        syncing=false;
-        match result{
-        Ok((ws,tasks))=>{store.reconcile(rev,ws,tasks);
-        for (id,w) in &store.opened{detail(api.clone(),tx.clone(),w.clone(),id.clone(),store.revision);}
-        },
-        Err(e)=>errors.push(e)
-        }
-        }
-        }
-        if pending&&!syncing{
-        pending=false;syncing=true;
-        let api=api.clone();let tx=tx.clone();let rev=store.revision;
-        tokio::spawn(async move{let _=tx.send(Command::Sync(rev,sync(&api).await));});
-        }
-        }
+        if pending && !syncing {
+            pending = false;
+            syncing = true;
+            let api = api.clone();
+            let tx = tx.clone();
+            let rev = store.revision;
+            tokio::spawn(async move {
+                let _ = tx.send(Command::Sync(rev, sync(&api).await));
+            });
         }
     }
 }
@@ -480,6 +598,12 @@ mod tests {
             ))
             .unwrap();
         let before = store.state.clone();
+        store
+            .event(&event(
+                "task.updated",
+                json!({"id":"t","messages":messages}),
+            ))
+            .unwrap();
         for n in 0..1000 {
             store
                 .event(&event(
@@ -526,6 +650,30 @@ mod tests {
         let rev = s.revision;
         s.event(&event("task.deleted", json!({"id":"t"}))).unwrap();
         s.reconcile(rev, vec![], vec![Task::deserialize(&e.payload).unwrap()]);
+        assert!(s.state.tasks.is_empty());
+    }
+    #[test]
+    fn late_history_keeps_live_tool_output_and_cannot_resurrect_a_deleted_task() {
+        let mut s = Store {
+            revision: 1,
+            ..Default::default()
+        };
+        s.reads.insert("t".into(), 1);
+        s.event(&event(
+            "toolCall.updated",
+            json!({"toolCall":{"id":"c","taskId":"t","output":"done"}}),
+        ))
+        .unwrap();
+        let response=Task::deserialize(json!({"id":"t","title":"original","messages":[{"id":"a"}],"toolCalls":[{"id":"c","output":"pending"}]})).unwrap();
+        s.answer("t", 1, response.clone());
+        assert_eq!(
+            s.state.tasks["t"].calls["c"].output.as_deref(),
+            Some("done")
+        );
+        assert_eq!(s.state.tasks["t"].messages.len(), 1);
+        s.reads.insert("t".into(), 3);
+        s.event(&event("task.deleted", json!({"id":"t"}))).unwrap();
+        s.answer("t", 3, response);
         assert!(s.state.tasks.is_empty());
     }
     #[tokio::test]

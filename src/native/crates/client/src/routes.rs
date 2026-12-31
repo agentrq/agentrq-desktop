@@ -11,15 +11,17 @@ use http::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 macro_rules! record {
- ($name:ident {$($key:ident: $ty:ty = $wire:literal),*$(,)?}) => {
- #[derive(Default,Clone,Debug,Serialize,Deserialize)]
- pub struct $name {
- $(#[serde(rename=$wire,default,skip_serializing_if="Option::is_none")]
- pub $key: Option<$ty>,)*
- #[serde(flatten)]
- pub additional: serde_json::Map<String,Value>,
- }
- };
+    ($name:ident { $($key:ident: $ty:ty = $wire:literal),* $(,)? }) => {
+        #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
+        pub struct $name {
+            $(
+                #[serde(rename = $wire, default, skip_serializing_if = "Option::is_none")]
+                pub $key: Option<$ty>,
+            )*
+            #[serde(flatten)]
+            pub additional: serde_json::Map<String, Value>,
+        }
+    };
 }
 record!(GitLabConnection {
     host: String = "host",

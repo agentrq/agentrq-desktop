@@ -235,3 +235,37 @@ async fn addon_and_file_contracts() {
         Err(Error::TooLarge)
     ));
 }
+
+#[tokio::test]
+async fn cancellation_and_maintenance_while_renewing() {
+    use std::time::Duration;
+    let server = TestServer::start(|r| match r.target.as_str() {
+        "/api/v1/auth/refresh" => reply("503 Unavailable", &[], "{}"),
+        "/api/v1/workspaces" => reply("401 Unauthorized", &[], ""),
+        _ => vec![crate::test_server::Step::Wait(5000)],
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    assert!(matches!(
+        get_workspaces().send(&api).await,
+        Err(Error::Maintenance(_))
+    ));
+    let session = api.clone();
+    let pending = tokio::spawn(async move { get_machines().send(&session).await });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while server.requests().len() < 3 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    assert!(matches!(
+        get_machines()
+            .timeout(Duration::from_millis(20))
+            .send(&api)
+            .await,
+        Err(Error::Timeout)
+    ));
+}

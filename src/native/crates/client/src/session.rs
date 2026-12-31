@@ -32,7 +32,7 @@ impl ConfigFile for Config {
 }
 pub struct Profiles {
     root: PathBuf,
-    config: ServerConfigStore<Config>,
+
     locked: Option<String>,
     sessions: HashMap<PathBuf, Session>,
 }
@@ -47,26 +47,53 @@ impl Profiles {
             .map(|s| normalize_server_url(s).map_err(Error::Invalid))
             .transpose()?;
         Ok(Self {
-            config: ServerConfigStore::new(Config(root.join(CONFIG_FILENAME))),
             root,
             locked,
             sessions: HashMap::new(),
         })
     }
+    // The core store owns a non-Send id factory. Keep it local to each
+    // operation so Profiles may move between worker tasks.
+    fn config(&self) -> ServerConfigStore<Config> {
+        ServerConfigStore::new(Config(self.root.join(CONFIG_FILENAME)))
+    }
     pub fn locked_server(&self) -> Option<&str> {
         self.locked.as_deref()
     }
     pub fn list(&self) -> ServerConfig {
-        self.config.load()
+        self.config().load()
     }
     pub fn add(&mut self, label: &str) -> Result<ServerConfig> {
-        Ok(self.config.add_profile(label)?)
+        Ok(self.config().add_profile(label)?)
     }
     pub fn activate(&mut self, id: &str) -> Result<ServerConfig> {
-        Ok(self.config.activate_profile(id)?)
+        Ok(self.config().activate_profile(id)?)
+    }
+    /// Drop a profile after closing its workers. The final profile stays.
+    pub fn remove(&mut self, id: &str, fallback: &str) -> Result<ServerConfig> {
+        let old = self.list();
+        if !crate::profiles::is_valid_profile_id(id) || !old.profiles.iter().any(|p| p.id == id) {
+            return Ok(old);
+        }
+        let next = self.config().remove_profile(id, fallback)?;
+        if !next.profiles.iter().any(|p| p.id == id) {
+            self.sessions.retain(|_, session| {
+                if session.id == id {
+                    session.jar.clear();
+                    false
+                } else {
+                    true
+                }
+            });
+            let dir = self.root.join("sessions").join(id);
+            if dir.try_exists()? {
+                fs::remove_dir_all(dir)?;
+            }
+        }
+        Ok(next)
     }
     pub fn rename(&mut self, id: &str, label: &str) -> Result<ServerConfig> {
-        Ok(self.config.rename_profile(id, label)?)
+        Ok(self.config().rename_profile(id, label)?)
     }
     pub async fn choose(&mut self, input: &str) -> Result<GetAuthConfigReply> {
         if self.locked.is_some() {
@@ -74,14 +101,14 @@ impl Profiles {
         }
         let api = Api::new(input)?;
         let config = probe(&api).await?;
-        self.config.save(api.server()).map_err(|e| match e {
+        self.config().save(api.server()).map_err(|e| match e {
             SaveError::Invalid(s) => Error::Invalid(s),
             SaveError::Io(e) => Error::Io(e),
         })?;
         Ok(config)
     }
     pub fn active(&mut self) -> Result<Session> {
-        let p = self.config.active();
+        let p = self.config().active();
         let url = self.locked.as_deref().unwrap_or(&p.server_url);
         let base = normalize_server_url(url).map_err(Error::Invalid)?;
         let dir = self.root.join("sessions").join(&p.id).join(digest(&base));
@@ -112,7 +139,7 @@ impl Profiles {
             .timeout(Duration::from_millis(identity::IDENTITY_TIMEOUT_MS))
             .send(&session.api)
             .await?;
-        self.config
+        self.config()
             .remember_account(&session.id, &serde_json::to_value(&user)?)?;
         Ok(user)
     }
@@ -165,6 +192,23 @@ impl Session {
         open: impl FnOnce(&Url) -> io::Result<()>,
     ) -> Result<AuthenticatedUser> {
         let config = probe(&self.api).await?;
+        if region.is_some() && config.sign_ups_off == Some(true) {
+            return Err(Error::Invalid("sign-ups are closed"));
+        }
+        // A previously signed-in account must never masquerade as the
+        // result of the new browser flow.
+        if !self
+            .jar
+            .sent_to(
+                &Url::parse(&format!("{}/api/v1/auth/user", self.api.server()))
+                    .map_err(|_| Error::Invalid(REASON_INVALID))?,
+            )
+            .is_empty()
+        {
+            return Err(Error::Invalid(
+                "use a signed-out profile for browser sign-in",
+            ));
+        }
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
         let addr = listener.local_addr()?.to_string();
         if !config
@@ -267,10 +311,14 @@ mod tests {
         first.password("xyz").await.unwrap();
         assert!(!first.memory_only());
         assert_eq!(p.identify().await.unwrap().id.unwrap(), "a");
-        p.add("Second").unwrap();
+        let other = p.add("Second").unwrap().active_profile_id;
+        p.rename(&other, "Another").unwrap();
         p.choose(&server.url).await.unwrap();
         assert!(matches!(p.identify().await, Err(Error::Expired)));
         p.activate(&first.id).unwrap();
+        assert_eq!(p.remove(&other, &first.id).unwrap().profiles.len(), 1);
+        assert_eq!(p.remove(&first.id, "").unwrap().profiles.len(), 1);
+        assert!(!root.join("sessions").join(&other).exists());
         let mut p = Profiles::with_lock(root, Some(&server.url)).unwrap();
         assert!(p.choose("other").await.is_err());
         assert_eq!(p.identify().await.unwrap().name.unwrap(), "Alice");
