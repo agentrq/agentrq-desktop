@@ -2,16 +2,506 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! Terminal emulation and its native view.
-use gpui::{Div, div, prelude::*};
+//! Native session view. Supply a fresh authenticated socket URL per attempt.
+mod session;
+use gpui::{prelude::*, *};
+pub use session::Status;
+use session::{Command, Snapshot};
+use std::{cell::Cell, rc::Rc, sync::mpsc, time::Duration};
 
-/// Inert session until the emulator is connected.
-#[derive(Default)]
-pub struct Terminal;
-
-impl Terminal {
-    pub fn feed(&mut self, _bytes: &[u8]) {}
-    pub fn view(&self) -> Div {
-        div().child("Terminal")
+const LIGHT: [u32; 16] = [
+    0x3f3f46, 0xb91c1c, 0x15803d, 0xb45309, 0x1d4ed8, 0x7e22ce, 0x0e7490, 0x52525b, 0x71717a,
+    0xdc2626, 0x166534, 0x92400e, 0x2563eb, 0x9333ea, 0x155e75, 0x18181b,
+];
+const DARK: [u32; 16] = [
+    0x27272a, 0xf87171, 0x4ade80, 0xfbbf24, 0x60a5fa, 0xc084fc, 0x22d3ee, 0xd4d4d8, 0x52525b,
+    0xfca5a5, 0x86efac, 0xfcd34d, 0x93c5fd, 0xd8b4fe, 0x67e8f9, 0xfafafa,
+];
+fn color(c: vt100::Color, default: u32, dark: bool) -> u32 {
+    use vt100::Color::*;
+    match c {
+        Default => default,
+        Rgb(r, g, b) => u32::from_be_bytes([0, r, g, b]),
+        Idx(n @ 0..16) => (if dark { DARK } else { LIGHT })[n as usize],
+        Idx(n @ 232..) => 0x010101 * (8 + 10 * (n as u32 - 232)),
+        Idx(n) => {
+            let i = n - 16;
+            let v = |x: u8| [0, 95, 135, 175, 215, 255][x as usize];
+            u32::from_be_bytes([0, v(i / 36), v(i / 6 % 6), v(i % 6)])
+        }
     }
+}
+fn key(k: &Keystroke, application: bool) -> Option<String> {
+    let m = k.modifiers;
+    let value = match k.key.as_str() {
+        "escape" => "\x1b",
+        "enter" | "return" => "\r",
+        "tab" if m.shift => "\x1b[Z",
+        "tab" => "\t",
+        "backspace" => "\x7f",
+        "delete" => "\x1b[3~",
+        "space" => " ",
+        a @ ("up" | "down" | "right" | "left" | "home" | "end") => {
+            let end = match a {
+                "up" => "A",
+                "down" => "B",
+                "right" => "C",
+                "left" => "D",
+                "home" => "H",
+                _ => "F",
+            };
+            return Some(format!("\x1b{}{end}", if application { "O" } else { "[" }));
+        }
+        s if m.control && s.len() == 1 && s.is_ascii() => {
+            return Some(((s.as_bytes()[0] & 31) as char).to_string());
+        }
+        _ if m.platform => return None,
+        s => k
+            .key_char
+            .as_deref()
+            .or_else(|| (s.chars().count() == 1).then_some(s))?,
+    };
+    Some(if m.alt {
+        format!("\x1b{value}")
+    } else {
+        value.into()
+    })
+}
+fn paste(text: &str, bracket: bool) -> String {
+    let text = text.replace("\r\n", "\r").replace('\n', "\r");
+    if bracket {
+        format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', ""))
+    } else {
+        text
+    }
+}
+type Pos = (usize, usize);
+fn selected(s: &Snapshot, (a, b): (Pos, Pos)) -> String {
+    let ((r, c), (y, x)) = (a.min(b), a.max(b));
+    s.cells
+        .iter()
+        .enumerate()
+        .take(y + 1)
+        .skip(r)
+        .map(|(i, line)| {
+            line.iter()
+                .enumerate()
+                .filter(|(j, _)| (i, *j) >= (r, c) && (i, *j) <= (y, x))
+                .map(|(_, cell)| {
+                    if !cell.has_contents() && !cell.is_wide_continuation() {
+                        " "
+                    } else {
+                        cell.contents()
+                    }
+                })
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub struct Terminal {
+    tx: mpsc::Sender<Command>,
+    frame: Snapshot,
+    focus: FocusHandle,
+    _keys: Subscription,
+    selection: Option<(Pos, Pos)>,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    dark: bool,
+}
+impl Terminal {
+    pub fn connect(
+        dark: bool,
+        url: impl FnMut() -> Option<String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(dark, Some(Box::new(url)), false, cx)
+    }
+    pub fn offline(dark: bool, demo: bool, cx: &mut Context<Self>) -> Self {
+        Self::new(dark, None, demo, cx)
+    }
+    fn new(dark: bool, url: Option<session::Ticket>, demo: bool, cx: &mut Context<Self>) -> Self {
+        let mut p = session::parser();
+        let status = if demo {
+            p.process("\x1b[32m✓\x1b[0m Observatory\r\n$ ".as_bytes());
+            Status::Live
+        } else if url.is_some() {
+            Status::Connecting
+        } else {
+            Status::Offline
+        };
+        let frame = Snapshot::capture(&p, status);
+        let (tx, frames) = session::start(p, status, url);
+        let focus = cx.focus_handle();
+        let weak = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            if let Some(view) = weak
+                .upgrade()
+                .filter(|v| v.read(cx).focus.is_focused(window))
+            {
+                cx.stop_propagation();
+                window.prevent_default();
+                view.update(cx, |this, cx| this.input(&event.keystroke, cx));
+            }
+        });
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                if let Ok(frame) = frames.try_recv() {
+                    if weak
+                        .update(cx, |this, cx| {
+                            this.frame = frame;
+                            cx.notify()
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                } else if weak.upgrade().is_none() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self {
+            tx,
+            frame,
+            focus,
+            _keys: keys,
+            selection: None,
+            bounds: Default::default(),
+            dark,
+        }
+    }
+    pub fn feed(&self, bytes: &[u8]) {
+        let _ = self.tx.send(Command::Feed(bytes.to_vec()));
+    }
+    pub fn status(&self) -> Status {
+        self.frame.status
+    }
+    pub fn set_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
+        if dark != self.dark {
+            self.dark = dark;
+            cx.notify()
+        }
+    }
+    fn input(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
+        let clip = k.modifiers.platform || k.modifiers.control && k.modifiers.shift;
+        if k.key == "c"
+            && (clip || k.modifiers.control && self.selection.is_some_and(|(a, b)| a != b))
+        {
+            if let Some(pair) = self.selection.take() {
+                cx.write_to_clipboard(ClipboardItem::new_string(selected(&self.frame, pair)));
+                cx.notify()
+            }
+            return;
+        }
+        if self.status() != Status::Live {
+            return;
+        }
+        let bytes = if k.key == "v" && (clip || k.modifiers.control) {
+            cx.read_from_clipboard()
+                .and_then(|v| v.text())
+                .map(|v| paste(&v, self.frame.paste))
+        } else {
+            key(k, self.frame.application)
+        };
+        if let Some(bytes) = bytes {
+            self.selection = None;
+            let _ = self.tx.send(Command::Input(bytes));
+        }
+    }
+}
+impl Focusable for Terminal {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+impl Render for Terminal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = self.dark;
+        let (bg, fg, edge, bar, dot, label) = if dark {
+            (0x09090b, 0xe4e4e7, 0x27272a, 0x111113, 0x3f3f46, 0xa1a1aa)
+        } else {
+            (0xfafafa, 0x27272a, 0xe4e4e7, 0xf4f4f5, 0xd4d4d8, 0x71717a)
+        };
+        let compact = window.viewport_size().width < px(768.);
+        let ts = cx.text_system();
+        let w = f32::from(ts.layout_width(ts.resolve_font(&font("JetBrains Mono")), px(13.), 'M'))
+            .round()
+            .max(1.);
+        let h = 16.;
+        let bounds = self.bounds.clone();
+        let tx = self.tx.clone();
+        let pos = {
+            let bounds = bounds.clone();
+            move |p: Point<Pixels>| {
+                let d = p - bounds.get().origin;
+                ((f32::from(d.y) / h) as usize, (f32::from(d.x) / w) as usize)
+            }
+        };
+        let mut grid = div()
+            .relative()
+            .flex_1()
+            .overflow_hidden()
+            .font_family("JetBrains Mono")
+            .text_size(px(13.))
+            .line_height(px(h))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, _, _| {
+                        if bounds.replace(b).size != b.size {
+                            let rows = (f32::from(b.size.height) / h) as u16;
+                            let cols = ((f32::from(b.size.width) - 15.) / w) as u16;
+                            let _ = tx.send(Command::Size(rows.clamp(1, 512), cols.clamp(2, 1024)));
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener({
+                    let pos = pos.clone();
+                    move |this, e: &MouseDownEvent, window, cx| {
+                        window.focus(&this.focus, cx);
+                        let p = pos(e.position);
+                        this.selection = Some((p, p));
+                        cx.notify()
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                if e.dragging()
+                    && let Some((a, _)) = this.selection
+                {
+                    this.selection = Some((a, pos(e.position)));
+                    cx.notify()
+                }
+            }))
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+                let n = f32::from(e.delta.pixel_delta(px(16.)).y) / 16.;
+                let _ = this.tx.send(Command::Scroll(n.round() as i32));
+                this.selection = None;
+                cx.stop_propagation()
+            }));
+        for (r, line) in self.frame.cells.iter().enumerate() {
+            for (c, cell) in line.iter().enumerate() {
+                let cursor = self.frame.cursor == Some((r as u16, c as u16))
+                    && self.focus.is_focused(window);
+                let selected = self
+                    .selection
+                    .is_some_and(|(a, b)| a != b && (a.min(b)..=a.max(b)).contains(&(r, c)));
+                if cell.is_wide_continuation() {
+                    continue;
+                }
+                let mut ink = color(cell.fgcolor(), fg, dark);
+                let mut paper = color(cell.bgcolor(), bg, dark);
+                if cell.inverse() ^ cursor {
+                    std::mem::swap(&mut ink, &mut paper)
+                }
+                if selected {
+                    paper = if dark { 0x404042 } else { 0xd4d4d5 }
+                }
+                if !cell.has_contents() && paper == bg && !cell.underline() {
+                    continue;
+                }
+                grid = grid.child(
+                    div()
+                        .absolute()
+                        .left(px(c as f32 * w))
+                        .top(px(r as f32 * h))
+                        .w(px(if cell.is_wide() { 2. * w } else { w }))
+                        .h(px(h))
+                        .whitespace_nowrap()
+                        .text_color(rgb(ink))
+                        .bg(rgb(paper))
+                        .when(cell.bold(), |el| el.font_weight(FontWeight::BOLD))
+                        .when(cell.italic(), |el| el.italic())
+                        .when(cell.underline(), |el| el.underline())
+                        .when(cell.dim(), |el| el.opacity(0.65))
+                        .child(cell.contents().to_owned()),
+                );
+            }
+        }
+        let status = match self.status() {
+            Status::Live => "LIVE",
+            Status::Offline => "OFFLINE",
+            Status::Connecting => "CONNECTING",
+            Status::Reconnecting => "RECONNECTING",
+            Status::Ended => "SESSION ENDED",
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .track_focus(&self.focus)
+            .bg(rgb(bg))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(rgb(edge))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px(px(12.))
+                    .h(px(33.))
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(rgb(edge))
+                    .bg(rgb(bar))
+                    .children(
+                        (0..3).map(|_| div().size(px(10.)).mr(px(6.)).rounded_full().bg(rgb(dot))),
+                    )
+                    .child(
+                        div()
+                            .size(px(8.))
+                            .ml(px(2.))
+                            .mr(px(8.))
+                            .rounded_full()
+                            .bg(rgb(if self.status() == Status::Live {
+                                0x00bc7d
+                            } else {
+                                dot
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(label))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::BLACK)
+                            .child(status),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .py(px(6.))
+                    .px(px(if compact { 8. } else { 12. }))
+                    .child(grid),
+            )
+    }
+}
+pub fn register_font(cx: &App) {
+    let _ = cx
+        .text_system()
+        .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
+            "../fonts/mono.ttf"
+        ))]);
+}
+#[core::prelude::v1::test]
+fn input_modes() {
+    for (name, bytes) in [
+        ("escape", "\x1b"),
+        ("ctrl-c", "\x03"),
+        ("tab", "\t"),
+        ("enter", "\r"),
+        ("up", "\x1b[A"),
+        ("down", "\x1b[B"),
+        ("right", "\x1b[C"),
+        ("left", "\x1b[D"),
+        ("x", "x"),
+    ] {
+        assert_eq!(
+            key(&Keystroke::parse(name).unwrap(), false).as_deref(),
+            Some(bytes)
+        );
+    }
+    assert_eq!(
+        key(&Keystroke::parse("left").unwrap(), true).unwrap(),
+        "\x1bOD"
+    );
+    assert_eq!(paste("a\r\nb\nc", false), "a\rb\rc");
+    assert_eq!(paste("hi\x1b", true), "\x1b[200~hi\x1b[201~");
+}
+#[core::prelude::v1::test]
+fn cell_modes_and_selection() {
+    let mut p = session::parser();
+    p.process(b"abc\r\ndef\x1b[?2004h\x1b[?1h");
+    let s = Snapshot::capture(&p, Status::Live);
+    assert!(s.application && s.paste);
+    assert_eq!(selected(&s, ((1, 1), (0, 1))), "bc\nde");
+    assert_eq!(color(vt100::Color::Idx(1), 0, false), 0xb91c1c);
+    assert_eq!(color(vt100::Color::Idx(1), 0, true), 0xf87171);
+    assert_eq!(color(vt100::Color::Idx(231), 0, true), 0xffffff);
+    assert_eq!(color(vt100::Color::Idx(232), 0, true), 0x080808);
+}
+
+/// Install the signed-in profile on the app, and remove it on logout.
+#[derive(Clone)]
+pub struct SessionClient(pub client::api::Api);
+impl Global for SessionClient {}
+fn socket_url(server: &str, id: &str, ticket: &str) -> Option<String> {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) || ticket.is_empty() {
+        return None;
+    }
+    let mut url = url::Url::parse(server).ok()?;
+    let scheme = match url.scheme() {
+        "https" => "wss",
+        "http" => "ws",
+        _ => return None,
+    };
+    url.set_scheme(scheme).ok()?;
+    url.set_path(&format!("/api/v1/sessions/{id}/terminal"));
+    url.query_pairs_mut().clear().append_pair("ticket", ticket);
+    Some(url.into())
+}
+impl Terminal {
+    pub fn session(id: String, dark: bool, demo: bool, cx: &mut Context<Self>) -> Self {
+        if !demo && let Some(SessionClient(api)) = cx.try_global::<SessionClient>().cloned() {
+            return Self::connect(
+                dark,
+                move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .ok()?;
+                    let result = runtime
+                        .block_on(client::routes::post_sessions_id_terminal_ticket(&id).send(&api))
+                        .ok()?;
+                    socket_url(api.server(), &id, result["ticket"].as_str()?)
+                },
+                cx,
+            );
+        }
+        Self::offline(dark, demo, cx)
+    }
+    pub fn stop(&self, id: String, demo: bool, cx: &App) {
+        if demo {
+            let _ = self.tx.send(Command::End);
+        } else if let Some(SessionClient(api)) = cx.try_global::<SessionClient>().cloned() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    && rt
+                        .block_on(client::routes::delete_sessions_id(&id).send(&api))
+                        .is_ok()
+                {
+                    let _ = tx.send(Command::End);
+                }
+            });
+        }
+    }
+}
+#[core::prelude::v1::test]
+fn endpoint() {
+    assert_eq!(
+        socket_url("https://example.org", "s1", "a&b").unwrap(),
+        "wss://example.org/api/v1/sessions/s1/terminal?ticket=a%26b"
+    );
+    assert!(socket_url("https://example.org", "../", "x").is_none());
+    assert!(socket_url("https://example.org", "s", "").is_none());
 }

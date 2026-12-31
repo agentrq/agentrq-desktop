@@ -1,0 +1,258 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! The socket and parser share one worker. A slow renderer can skip frames,
+//! but never drops bytes or queues a redraw for every packet.
+use std::{
+    io::ErrorKind,
+    num::NonZeroU16,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+use tungstenite::{Error, Message, stream::MaybeTlsStream};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Status {
+    Offline,
+    Connecting,
+    Live,
+    Reconnecting,
+    Ended,
+}
+
+pub(crate) enum Command {
+    End,
+    Input(String),
+    Size(u16, u16),
+    Scroll(i32),
+    Feed(Vec<u8>),
+}
+pub(crate) struct Snapshot {
+    pub cells: Vec<Vec<vt100::Cell>>,
+    pub cursor: Option<(u16, u16)>,
+    pub paste: bool,
+    pub application: bool,
+    pub status: Status,
+}
+impl Snapshot {
+    pub fn capture(parser: &vt100::Parser, status: Status) -> Self {
+        let s = parser.screen();
+        let (rows, cols) = s.size();
+        Self {
+            cells: (0..rows.get())
+                .map(|r| {
+                    (0..cols.get())
+                        .map(|c| s.cell(r, c).unwrap().clone())
+                        .collect()
+                })
+                .collect(),
+            cursor: (!s.hide_cursor() && s.scrollback() == 0).then(|| s.cursor_position()),
+            paste: s.bracketed_paste(),
+            application: s.application_cursor(),
+            status,
+        }
+    }
+}
+pub(crate) fn parser() -> vt100::Parser {
+    vt100::Parser::new(24.try_into().unwrap(), 80.try_into().unwrap(), 5000)
+}
+fn packet(kind: u8, data: &[u8]) -> Message {
+    let mut bytes = vec![0; 9];
+    bytes[0] = kind;
+    bytes.extend_from_slice(data);
+    Message::Binary(bytes.into())
+}
+fn resize(p: &vt100::Parser) -> Message {
+    let (rows, cols) = p.screen().size();
+    packet(3, format!(r#"{{"cols":{cols},"rows":{rows}}}"#).as_bytes())
+}
+fn receive(p: &mut vt100::Parser, data: &[u8]) -> bool {
+    if let Some(payload) = data.get(9..) {
+        match data[0] {
+            5 => {
+                let (r, c) = p.screen().size();
+                *p = vt100::Parser::new(r, c, 5000);
+                p.process(payload)
+            }
+            2 => p.process(payload),
+            4 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+fn backoff(n: u32) -> Duration {
+    Duration::from_millis((500 << n.min(5)).min(15000))
+}
+pub(crate) type Ticket = Box<dyn FnMut() -> Option<String> + Send>;
+pub(crate) fn start(
+    mut p: vt100::Parser,
+    mut status: Status,
+    mut url: Option<Ticket>,
+) -> (mpsc::Sender<Command>, mpsc::Receiver<Snapshot>) {
+    let (tx, rx) = mpsc::channel();
+    let (frames, view) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut next = Instant::now();
+        let mut publish = next;
+        let mut dirty = true;
+        let mut attempt = 0;
+        let mut pending = None;
+        let mut socket: Option<tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>> = None;
+        loop {
+            if dirty && Instant::now() >= publish {
+                dirty = frames.try_send(Snapshot::capture(&p, status)).is_err();
+                publish = Instant::now() + Duration::from_millis(16);
+            }
+            let wait = if socket.is_some() {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(if dirty { 8 } else { 100 })
+            };
+            match rx.recv_timeout(wait) {
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(_) => {}
+                Ok(command) => {
+                    dirty = true;
+                    match command {
+                        Command::Size(r, c) => {
+                            if let (Some(r), Some(c)) = (NonZeroU16::new(r), NonZeroU16::new(c)) {
+                                p.set_size(r, c);
+                                pending = Some(Instant::now() + Duration::from_millis(150));
+                            }
+                        }
+                        Command::Scroll(n) => {
+                            let y = p.screen().scrollback().saturating_add_signed(n as isize);
+                            p.screen_mut().set_scrollback(y)
+                        }
+                        Command::End => {
+                            socket = None;
+                            url = None;
+                            status = Status::Ended;
+                        }
+                        Command::Feed(data) => p.process(&data),
+                        Command::Input(s) => {
+                            p.screen_mut().set_scrollback(0);
+                            if let Some(ws) = socket.as_mut() {
+                                if ws.send(packet(1, s.as_bytes())).is_err() {
+                                    socket = None;
+                                    status = Status::Reconnecting
+                                }
+                            } else if url.is_none() && status == Status::Live {
+                                p.process(s.replace('\r', "\r\n").as_bytes())
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(ws) = socket.as_mut() {
+                let send_size = pending.is_some_and(|when| Instant::now() >= when);
+                if send_size {
+                    pending = None;
+                }
+                match (if send_size {
+                    ws.send(resize(&p))
+                } else {
+                    Ok(())
+                })
+                .and_then(|_| ws.read())
+                {
+                    Ok(Message::Binary(data)) => {
+                        dirty = true;
+                        if receive(&mut p, &data) {
+                            status = Status::Ended;
+                            socket = None;
+                            url = None;
+                        }
+                    }
+                    Err(Error::Io(e))
+                        if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {}
+                    Ok(Message::Close(_)) | Err(_) => {
+                        socket = None;
+                        status = Status::Reconnecting;
+                        dirty = true;
+                        next = Instant::now() + backoff(attempt);
+                        attempt += 1;
+                    }
+                    _ => {}
+                }
+            } else if let Some(ticket) = url.as_mut().filter(|_| Instant::now() >= next) {
+                socket = ticket().and_then(|u| {
+                    let (mut ws, _) = tungstenite::connect(u).ok()?;
+                    let tcp = match ws.get_ref() {
+                        MaybeTlsStream::Plain(s) => s,
+                        MaybeTlsStream::NativeTls(s) => s.get_ref(),
+                        _ => return None,
+                    };
+                    tcp.set_read_timeout(Some(Duration::from_millis(10))).ok()?;
+                    tcp.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
+                    ws.send(resize(&p)).ok()?;
+                    Some(ws)
+                });
+                dirty = true;
+                if socket.is_some() {
+                    status = Status::Live;
+                    attempt = 0;
+                    pending = None
+                } else {
+                    status = Status::Reconnecting;
+                    next = Instant::now() + backoff(attempt);
+                    attempt += 1;
+                }
+            }
+        }
+    });
+    (tx, view)
+}
+
+#[test]
+fn wire() {
+    let mut p = parser();
+    assert_eq!(resize(&p).into_data()[9..], *br#"{"cols":80,"rows":24}"#);
+    assert_eq!(&packet(1, b"x").into_data()[..], b"\x01\0\0\0\0\0\0\0\0x");
+    for (kind, value) in [(2, "old"), (5, "new"), (2, "!"), (90, "ignored")] {
+        assert!(!receive(
+            &mut p,
+            &packet(kind, value.as_bytes()).into_data()
+        ));
+    }
+    assert_eq!(p.screen().contents(), "new!");
+    assert!(!receive(&mut p, &[4]));
+    assert!(receive(&mut p, &packet(4, b"").into_data()));
+    assert_eq!(backoff(22).as_secs(), 15);
+}
+#[test]
+fn socket_reconnect() {
+    use std::net::TcpListener;
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = server.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        for n in 0..2 {
+            let mut ws = tungstenite::accept(server.accept().unwrap().0).unwrap();
+            assert_eq!(ws.read().unwrap(), resize(&parser()));
+            if n == 0 {
+                ws.close(None).unwrap();
+                continue;
+            }
+            ws.send(packet(5, b"ready")).unwrap();
+            assert_eq!(ws.read().unwrap(), packet(1, b"x"));
+            ws.send(packet(4, b"")).unwrap();
+        }
+    });
+    let (tx, rx) = start(
+        parser(),
+        Status::Connecting,
+        Some(Box::new(move || Some(format!("ws://{addr}")))),
+    );
+    loop {
+        let f = rx.recv_timeout(Duration::from_secs(4)).unwrap();
+        if f.status == Status::Ended {
+            break;
+        }
+        if f.cells[0][0].contents() == "r" {
+            tx.send(Command::Input("x".into())).unwrap();
+        }
+    }
+    handle.join().unwrap();
+}

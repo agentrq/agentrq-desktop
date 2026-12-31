@@ -33,7 +33,7 @@ mod pano;
 mod pano_doc;
 mod paused_work;
 mod scheduled_task_instances;
-mod session_terminal;
+pub(crate) mod session_terminal;
 mod skills;
 mod slack_callback;
 mod task_detail;

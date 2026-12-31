@@ -11,3 +11,8 @@ publish.workspace = true
 
 [dependencies]
 gpui.workspace = true
+vt100 = "0.18.1"
+tungstenite = { version = "0.30.0", features = ["native-tls"] }
+client = { path = "../client" }
+tokio = { version = "1.55.1", features = ["rt"] }
+url = "2.5.9"

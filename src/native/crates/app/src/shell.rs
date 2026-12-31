@@ -24,6 +24,7 @@ pub struct Desktop {
     client: Client,
     dark: bool,
     menu: bool,
+    demo: bool,
 }
 
 fn row() -> Div {
@@ -41,6 +42,7 @@ impl Desktop {
             },
             dark,
             menu: false,
+            demo,
         }
     }
 
@@ -184,7 +186,9 @@ impl Render for Desktop {
             .when(!compact, |el| {
                 el.border_1().border_color(rgb(p.line)).rounded(px(4.))
             })
-            .child(screens::renderer(route.main)(&screen));
+            .child(if route.main == "V024" {
+                screens::session_terminal::session(&screen, self.dark, self.demo, window, cx)
+            } else { screens::renderer(route.main)(&screen) });
         if let Some(chat) = route.chat {
             page = page.child(screens::renderer(chat)(&screen));
         }
