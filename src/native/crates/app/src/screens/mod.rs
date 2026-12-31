@@ -28,7 +28,6 @@ mod pano_doc;
 pub(crate) mod session_terminal;
 mod skills;
 mod slack_callback;
-mod team_analytics;
 mod team_issue;
 mod team_new;
 mod team_pano;
@@ -85,7 +84,7 @@ pub fn renderer(id: &str) -> Outlet {
         "AV009" => return Outlet::Account(invitation_accept::render),
         "AV010" => return Outlet::Account(invitations::render),
         "AV011" => skills::render,
-        "AV012" => team_analytics::render,
+        "AV012" => return Outlet::Workspace,
         "AV013" => return Outlet::Account(team_new::render),
         "AV014" => team_pano_doc::render,
         "AV015" => team_pano::render,
