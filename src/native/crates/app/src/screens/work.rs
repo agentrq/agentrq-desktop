@@ -27,6 +27,8 @@ mod analytics;
 mod paused_work;
 #[path = "scheduled_task_instances.rs"]
 mod scheduled_task_instances;
+#[path = "skills.rs"]
+mod skills;
 #[path = "task_form.rs"]
 mod task_form;
 #[path = "team_analytics.rs"]
@@ -213,6 +215,7 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
+            "AV011" => skills::render(self, p, small, cx),
             "AV012" => team_analytics::render(self, p, small, cx),
             "V031" => workspace_analytics::render(self, p, small, cx),
             "V036" => analytics::render(self, p, small, cx),
@@ -484,4 +487,76 @@ impl Pages {
             v => v,
         }
     }
+}
+fn encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+fn decode(value: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut iter = value.bytes();
+    while let Some(b) = iter.next() {
+        if b == b'%' {
+            let Some(a) = iter.next().and_then(|v| (v as char).to_digit(16)) else {
+                return value.into();
+            };
+            let Some(b) = iter.next().and_then(|v| (v as char).to_digit(16)) else {
+                return value.into();
+            };
+            bytes.push((a * 16 + b) as u8)
+        } else {
+            bytes.push(if b == b'+' { b' ' } else { b })
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| value.into())
+}
+fn confirm(
+    t: &Desktop,
+    id: &str,
+    label: &str,
+    p: Palette,
+    cx: &Cx,
+    run: impl Fn(&mut Desktop, &mut Cx) + 'static,
+) -> Div {
+    let key = id.to_owned();
+    let mut line = actions().id(format!("confirm-{id}"));
+    if t.work.get("confirm") == id {
+        line = line
+            .child(chip("Cancel", false, p, cx, |t, _, _| {
+                t.work.set("confirm", "")
+            }))
+            .child(chip(
+                format!("Confirm {label}"),
+                true,
+                p,
+                cx,
+                move |t, _, cx| {
+                    t.work.set("confirm", "");
+                    run(t, cx)
+                },
+            ))
+    } else {
+        line = line.child(chip(label, false, p, cx, move |t, _, _| {
+            t.work.set("confirm", &key)
+        }))
+    }
+    div().child(line)
+}
+fn saved(t: &mut Desktop, _: Value, _: &mut Cx) {
+    t.toast = Some("Saved".into())
+}
+#[test]
+fn deep_links() {
+    let name = "Sky + 星 & tasks";
+    assert_eq!(decode(&encode(name)), name);
+    assert_eq!(decode("%zz"), "%zz");
+    assert_eq!(query("/x?a=1&b=abc#top", "b"), "abc");
 }

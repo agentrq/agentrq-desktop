@@ -25,7 +25,6 @@ mod no_organization;
 mod no_plan;
 mod not_found;
 pub(crate) mod session_terminal;
-mod skills;
 mod slack_callback;
 mod team_issue;
 mod team_new;
@@ -81,7 +80,7 @@ pub fn renderer(id: &str) -> Outlet {
         "AV008" => return Outlet::Account(no_plan::render),
         "AV009" => return Outlet::Account(invitation_accept::render),
         "AV010" => return Outlet::Account(invitations::render),
-        "AV011" => skills::render,
+        "AV011" => return Outlet::Workspace,
         "AV012" => return Outlet::Workspace,
         "AV013" => return Outlet::Account(team_new::render),
         "AV014" => team_pano_doc::render,
