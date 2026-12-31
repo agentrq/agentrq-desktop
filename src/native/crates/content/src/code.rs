@@ -56,8 +56,56 @@ pub(crate) fn pretty(lang: &str, text: &str) -> Option<Line> {
     if lang != "json" || text.len() > 256 * 1024 {
         return None;
     }
-    let data: serde_json::Value = serde_json::from_str(text).ok()?;
-    Some(highlight(lang, &serde_json::to_string_pretty(&data).ok()?))
+    // Validate, then change whitespace only. Parsing back through a map
+    // would silently reorder keys and discard duplicate fields.
+    serde_json::from_str::<serde_json::Value>(text).ok()?;
+    let mut depth: usize = 0;
+    let mut result = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut previous = ' ';
+    for c in text.chars() {
+        if quoted {
+            result.push(c);
+            if escaped {
+                escaped = false
+            } else if c == '\\' {
+                escaped = true
+            } else if c == '"' {
+                quoted = false;
+                previous = c
+            }
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        let close = matches!(c, ']' | '}');
+        if close {
+            depth = depth.checked_sub(1)?
+        }
+        if previous == ',' || matches!(previous, '[' | '{') != close {
+            result.push('\n');
+            result.extend(std::iter::repeat_n(' ', depth * 2));
+        }
+        result.push(c);
+        match c {
+            '"' => quoted = true,
+            ':' => result.push(' '),
+            '[' | '{' => {
+                depth += 1;
+                if depth > 100 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        previous = c;
+        if result.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+    }
+    Some(highlight(lang, &result))
 }
 impl View {
     pub(crate) fn button(
@@ -182,4 +230,15 @@ fn json_modes() {
     assert_eq!(l.text, "{\n  \"n\": 12\n}");
     assert!(l.runs.iter().any(|(_, s)| s.colors.is_some()));
     assert_eq!(highlight("unknown", "1\n2").text, "1\n2");
+}
+
+#[::core::prelude::v1::test]
+fn json_preserves_tokens() {
+    let input = r#"{"z":9007199254740993,"z":"a, \"b","a":[{},[]]}"#;
+    let line = pretty("json", input).unwrap();
+    assert_eq!(
+        line.text,
+        "{\n  \"z\": 9007199254740993,\n  \"z\": \"a, \\\"b\",\n  \"a\": [\n    {},\n    []\n  ]\n}"
+    );
+    assert!(pretty("json", &format!("{}{}", "[".repeat(101), "]".repeat(101))).is_none())
 }

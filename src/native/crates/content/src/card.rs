@@ -8,6 +8,8 @@ use crate::{Action, Document, View};
 use gpui::{prelude::*, *};
 use serde_json::{Value as V, json};
 use std::collections::HashMap;
+use ui::editor::{Editor, EditorEvent, Mode};
+pub(crate) type Editors = HashMap<(String, String), (Entity<Editor>, Subscription)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Interaction {
@@ -279,7 +281,17 @@ impl Card {
                     .map(|o| string(&o["label"]))
                     .collect::<Vec<_>>();
                 if !labels.is_empty() {
-                    picks.push(format!("{}: {}", string(&p["label"]), labels.join(", ")))
+                    let label = string(&p["label"]);
+                    let label = label.trim();
+                    picks.push(format!(
+                        "- {}{}",
+                        if label.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{label}: ")
+                        },
+                        labels.join(", ")
+                    ))
                 }
             }
         }
@@ -326,7 +338,49 @@ fn fraction(value: &V, max: &V) -> f32 {
 }
 
 impl Card {
-    pub fn view(&self, v: &View) -> Div {
+    pub fn view(&self, v: &View, w: &mut Window, cx: &mut App) -> Div {
+        let mut editors = v.editors.borrow_mut();
+        for n in &self.nodes {
+            let c = &n.props;
+            if !matches!(c["component"].as_str(), Some("TextField" | "DateTimeInput"))
+                || matches!(
+                    c["variant"].as_str(),
+                    Some("obscured" | "number" | "longText")
+                )
+            {
+                continue;
+            }
+            let key = (n.id.clone(), n.path.clone());
+            let (editor, _) = editors.entry(key.clone()).or_insert_with(|| {
+                let editor =
+                    cx.new(|cx| Editor::new(Mode::Field, string(&c["label"]), v.palette, cx));
+                let send = v.send.clone();
+                let sub = w.subscribe(&editor, cx, move |e, event, w, cx| {
+                    if matches!(event, EditorEvent::Changed) {
+                        let value = json!(e.read(cx).value());
+                        send(
+                            Action::Card(Interaction::Edit {
+                                component: key.0.clone(),
+                                path: key.1.clone(),
+                                value,
+                            }),
+                            w,
+                            cx,
+                        )
+                    }
+                });
+                (editor, sub)
+            });
+            let value = string(&c["value"]);
+            editor.update(cx, |e, cx| {
+                e.disabled = self.status != Status::Ready;
+                e.palette = v.palette;
+                if e.value() != value {
+                    e.set_value(&value, cx)
+                }
+            });
+        }
+        drop(editors);
         div()
             .text_size(px(14.))
             .text_color(rgb(v.palette.ink))
@@ -359,7 +413,7 @@ impl Card {
         match name {
             "Text" => {
                 if let Some(doc) = &n.document {
-                    d = d.child(doc.view(v))
+                    d = d.child(div().id(("text", i)).child(doc.view(v)))
                 }
             }
             "Column" | "Row" | "List" => {
@@ -536,73 +590,82 @@ impl Card {
                 )
             }
             "TextField" | "DateTimeInput" => {
-                let value = string(val);
-                let display = if value.is_empty() {
-                    string(&c["placeholder"])
-                } else if c["variant"] == "obscured" {
-                    "•".repeat(value.chars().count())
+                if !matches!(
+                    c["variant"].as_str(),
+                    Some("obscured" | "number" | "longText")
+                ) && let Some((e, _)) = v.editors.borrow().get(&(n.id.clone(), n.path.clone()))
+                {
+                    d = d.child(label).child(e.clone());
                 } else {
-                    value.clone()
-                };
-                let component = n.id.clone();
-                let path = n.path.clone();
-                let multiline = c["variant"] == "longText";
-                let number = c["variant"] == "number";
-                let field = div()
-                    .id(("input", i))
-                    .border_1()
-                    .border_color(rgb(p.rail))
-                    .rounded(px(6.))
-                    .min_h(px(if multiline { 72. } else { 32. }))
-                    .p(px(6.))
-                    .child(display);
-                d = d.child(label).child(field.when(active, |f| {
-                    f.focusable()
-                        .tab_stop(true)
-                        .cursor_text()
-                        .focus(move |s| s.border_color(rgb(p.ink)))
-                        .on_key_down(move |e, w, cx| {
-                            let key = &e.keystroke;
-                            let mut value = value.clone();
-                            match key.key.as_str() {
-                                "backspace" => {
-                                    value.pop();
-                                }
-                                "enter" if multiline => value.push('\n'),
-                                "v" if key.modifiers.control || key.modifiers.platform => {
-                                    if let Some(t) = cx.read_from_clipboard().and_then(|x| x.text())
-                                    {
-                                        value.push_str(&t)
+                    let value = string(val);
+                    let display = if value.is_empty() {
+                        string(&c["placeholder"])
+                    } else if c["variant"] == "obscured" {
+                        "•".repeat(value.chars().count())
+                    } else {
+                        value.clone()
+                    };
+                    let component = n.id.clone();
+                    let path = n.path.clone();
+                    let multiline = c["variant"] == "longText";
+                    let number = c["variant"] == "number";
+                    let field = div()
+                        .id(("input", i))
+                        .border_1()
+                        .border_color(rgb(p.rail))
+                        .rounded(px(6.))
+                        .min_h(px(if multiline { 72. } else { 32. }))
+                        .p(px(6.))
+                        .child(display);
+                    d = d.child(label).child(field.when(active, |f| {
+                        f.focusable()
+                            .tab_stop(true)
+                            .cursor_text()
+                            .focus(move |s| s.border_color(rgb(p.ink)))
+                            .on_key_down(move |e, w, cx| {
+                                let key = &e.keystroke;
+                                let mut value = value.clone();
+                                match key.key.as_str() {
+                                    "backspace" => {
+                                        value.pop();
                                     }
-                                }
-                                _ if !key.modifiers.control && !key.modifiers.platform => {
-                                    if let Some(s) = &key.key_char {
-                                        value.push_str(s)
-                                    } else {
-                                        return;
+                                    "enter" if multiline => value.push('\n'),
+                                    "v" if key.modifiers.control || key.modifiers.platform => {
+                                        if let Some(t) =
+                                            cx.read_from_clipboard().and_then(|x| x.text())
+                                        {
+                                            value.push_str(&t)
+                                        }
                                     }
+                                    _ if !key.modifiers.control && !key.modifiers.platform => {
+                                        if let Some(s) = &key.key_char {
+                                            value.push_str(s)
+                                        } else {
+                                            return;
+                                        }
+                                    }
+                                    _ => return,
                                 }
-                                _ => return,
-                            }
-                            if number
-                                && !value
-                                    .chars()
-                                    .all(|c| c.is_ascii_digit() || ".-".contains(c))
-                            {
-                                return;
-                            }
-                            send(
-                                Action::Card(Interaction::Edit {
-                                    component: component.clone(),
-                                    path: path.clone(),
-                                    value: json!(value),
-                                }),
-                                w,
-                                cx,
-                            );
-                            cx.stop_propagation()
-                        })
-                }))
+                                if number
+                                    && !value
+                                        .chars()
+                                        .all(|c| c.is_ascii_digit() || ".-".contains(c))
+                                {
+                                    return;
+                                }
+                                send(
+                                    Action::Card(Interaction::Edit {
+                                        component: component.clone(),
+                                        path: path.clone(),
+                                        value: json!(value),
+                                    }),
+                                    w,
+                                    cx,
+                                );
+                                cx.stop_propagation()
+                            })
+                    }))
+                }
             }
             "Icon" => {
                 let path = crate::icons::path(&string(&c["name"]));
@@ -679,7 +742,7 @@ fn chart(c: &V, p: ui::theme::Palette) -> Div {
         .iter()
         .filter_map(|x| Some((x["label"].as_str()?, x["value"].as_f64()?)))
         .filter(|(s, x)| !s.is_empty() && *x >= 0.)
-        .take(366)
+        .take(744)
         .collect::<Vec<_>>();
     let max = points
         .iter()
@@ -689,10 +752,12 @@ fn chart(c: &V, p: ui::theme::Palette) -> Div {
     let color = c["color"]
         .as_str()
         .and_then(|s| u32::from_str_radix(s.strip_prefix('#')?, 16).ok())
-        .unwrap_or(if c["color"] == "messages" {
-            0x8b5cf6
+        .unwrap_or(if p.stage != ui::theme::DARK.stage {
+            0x27272a
+        } else if c["color"] == "messages" {
+            0xa8a3d9
         } else {
-            0x3b82f6
+            0xaec477
         });
     let values = points
         .iter()

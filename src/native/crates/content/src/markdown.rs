@@ -12,6 +12,7 @@ pub struct Style {
     pub italic: bool,
     pub strike: bool,
     pub mono: bool,
+    pub inline: bool,
     pub link: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,6 +28,34 @@ impl Line {
         let start = self.text.len();
         self.text.push_str(s);
         self.runs.push((start..self.text.len(), style.clone()))
+    }
+    fn prose(&mut self, text: &str, style: &Style) {
+        static URL: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r#"(?i)\bhttps?://[^\s<>"']+"#).unwrap());
+        if style.link.is_some() || style.mono || !text.contains("://") {
+            return self.push(text, style);
+        }
+        let mut start = 0;
+        for found in URL.find_iter(text) {
+            let url = found
+                .as_str()
+                .trim_end_matches(['.', ',', ':', ';', '!', '?']);
+            let url = if url.matches(')').count() > url.matches('(').count() {
+                url.trim_end_matches(')')
+            } else {
+                url
+            };
+            self.push(&text[start..found.start()], style);
+            self.push(
+                url,
+                &Style {
+                    link: Some(url.into()),
+                    ..style.clone()
+                },
+            );
+            start = found.start() + url.len();
+        }
+        self.push(&text[start..], style);
     }
     pub fn plain(s: &str) -> Self {
         let mut line = Self::default();
@@ -79,7 +108,10 @@ impl Document {
         }
         let mut start = 0;
         if source.starts_with(&*self.source) && !source.contains("]:") {
-            start = self.blocks.last().map_or(0, |b| b.0)
+            start = self.blocks.last().map_or(0, |b| b.0);
+            if start > 0 && !source[..start].ends_with('\n') {
+                start = source[..start].rfind('\n').map_or(0, |i| i + 1);
+            }
         }
         let mut blocks: Vec<_> = self
             .blocks
@@ -195,9 +227,8 @@ impl Document {
                     }
                     flush(&mut block, origin, &mut blocks)
                 }
-                Event::Text(s) | Event::Html(s) | Event::InlineHtml(s) => {
-                    block.line.push(&s, &style)
-                }
+                Event::Text(s) => block.line.prose(&s, &style),
+                Event::Html(s) | Event::InlineHtml(s) => block.line.push(&s, &style),
                 Event::InlineMath(s) | Event::DisplayMath(s) => {
                     if matches!(block.kind, Kind::Table(_)) {
                         block.line.push(&s, &style)
@@ -212,6 +243,7 @@ impl Document {
                     &s,
                     &Style {
                         mono: true,
+                        inline: true,
                         ..style.clone()
                     },
                 ),
@@ -274,4 +306,16 @@ fn formula_source() {
     assert_eq!(d.blocks[1].1.line.text, "x^2");
     assert!(matches!(&d.blocks[3].1.kind,Kind::Code(lang) if lang=="mermaid"));
     assert_eq!(d.blocks[3].1.line.text, "A --> B");
+}
+
+#[test]
+fn stream_matches_full_parse() {
+    let text = "   # Title\n\n  1. start\n  2. test\n\n> result\n\n(https://agentrq.com).";
+    let mut doc = Document::default();
+    for n in 1..=text.len() {
+        doc = doc.update(&text[..n]);
+        assert_eq!(doc.blocks, Document::parse(&text[..n]).blocks)
+    }
+    let last = &doc.blocks.last().unwrap().1.line;
+    assert_eq!(last.runs[1].1.link.as_deref(), Some("https://agentrq.com"));
 }

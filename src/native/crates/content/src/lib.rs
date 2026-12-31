@@ -35,6 +35,7 @@ pub type SendAction = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 #[derive(Clone)]
 pub struct View {
+    editors: Rc<RefCell<card::Editors>>,
     tabs: Rc<RefCell<std::collections::HashMap<usize, usize>>>,
     raw: Rc<RefCell<std::collections::HashSet<usize>>>,
     pub palette: Palette,
@@ -60,6 +61,7 @@ impl View {
             palette,
             send,
             tabs: Default::default(),
+            editors: Default::default(),
             raw: Default::default(),
             image: Rc::new(|_| None),
             focus: cx.focus_handle(),
@@ -71,6 +73,7 @@ struct Page<'a> {
     view: &'a View,
     plain: String,
     layouts: Vec<(usize, TextLayout)>,
+    controls: Vec<Range<usize>>,
 }
 impl Page<'_> {
     fn text(&mut self, line: &Line, weight: u16, color: u32, sep: &str) -> AnyElement {
@@ -78,22 +81,25 @@ impl Page<'_> {
             self.plain.push_str(sep)
         }
         let offset = self.plain.len();
-        self.plain.push_str(&line.text);
+        let mut display = String::new();
+        let mut icons = vec![];
         let sel = self.view.selection.borrow().range();
         let mut runs = vec![];
         let mut links = vec![];
         let mut urls = vec![];
-        for (r, s) in &line.runs {
+        for (idx, (r, s)) in line.runs.iter().enumerate() {
+            let start = display.len();
+            display.push_str(&line.text[r.clone()]);
             let mut font = face(s.mono, if s.bold { 700 } else { weight });
             if s.italic {
                 font.style = FontStyle::Italic
             }
             if let Some(link) = &s.link {
-                links.push(r.clone());
-                urls.push(link.clone())
+                links.push(start..display.len());
+                urls.push((false, link.clone()))
             }
-            let mut x = offset + r.start;
-            let end = offset + r.end;
+            let mut x = offset + start;
+            let end = offset + display.len();
             for y in [sel.start.min(end), sel.end.min(end), end] {
                 if y <= x {
                     continue;
@@ -123,17 +129,85 @@ impl Page<'_> {
                 });
                 x = y;
             }
+            let last_link = s.link.is_some()
+                && line.runs.get(idx + 1).and_then(|r| r.1.link.as_ref()) != s.link.as_ref();
+            if last_link || s.inline {
+                let at = display.len();
+                // Reserve a nonbreaking inline box. Exclude this range from clipboard text.
+                display.push_str("\u{a0}\u{2003}\u{a0}");
+                icons.push(at);
+                self.controls.push(offset + at..offset + display.len());
+                links.push(at..display.len());
+                urls.push((
+                    true,
+                    s.link
+                        .clone()
+                        .unwrap_or_else(|| line.text[r.clone()].into()),
+                ));
+                runs.push(TextRun {
+                    len: display.len() - at,
+                    font: face(false, 400),
+                    color: rgb(color).into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                });
+            }
         }
-        let text = StyledText::new(line.text.clone()).with_runs(runs);
-        self.layouts.push((offset, text.layout().clone()));
+        self.plain.push_str(&display);
+        let text = StyledText::new(display).with_runs(runs);
+        let layout = text.layout().clone();
+        self.layouts.push((offset, layout.clone()));
         if links.is_empty() {
             return text.into_any_element();
         }
         let send = self.view.send.clone();
-        InteractiveText::new(("link", offset), text)
-            .on_click(links, move |i, w, cx| {
-                send(Action::Link(urls[i].clone()), w, cx)
-            })
+        let content =
+            InteractiveText::new(("link", offset), text).on_click(links, move |i, w, cx| {
+                if urls[i].0 {
+                    cx.write_to_clipboard(ClipboardItem::new_string(urls[i].1.clone()))
+                } else {
+                    send(Action::Link(urls[i].1.clone()), w, cx)
+                }
+            });
+        div()
+            .relative()
+            .child(content)
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, w, _| {
+                        let ink = rgba((color << 8) | 0x66);
+                        for &at in &icons {
+                            if let Some(pt) = layout.position_for_index(at) {
+                                let x = pt.x + px(6.);
+                                let y = pt.y + layout.line_height() * 0.5 - px(5.);
+                                w.paint_quad(
+                                    outline(
+                                        Bounds::new(
+                                            point(x + px(3.), y + px(3.)),
+                                            size(px(7.), px(7.)),
+                                        ),
+                                        ink,
+                                        BorderStyle::Solid,
+                                    )
+                                    .corner_radii(px(1.)),
+                                );
+                                w.paint_quad(fill(
+                                    Bounds::new(point(x, y), size(px(7.), px(1.))),
+                                    ink,
+                                ));
+                                w.paint_quad(fill(
+                                    Bounds::new(point(x, y), size(px(1.), px(7.))),
+                                    ink,
+                                ));
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
             .into_any_element()
     }
     fn table(&mut self, rows: &[Vec<Line>], i: usize) -> AnyElement {
@@ -181,6 +255,7 @@ impl Document {
             view: v,
             plain: String::new(),
             layouts: vec![],
+            controls: vec![],
         };
         let mut root = div()
             .w_full()
@@ -194,6 +269,7 @@ impl Document {
             let mut row = div().w_full();
             let (mut top, mut after) = (7.7, 7.7);
             let mut weight = 400;
+            let mut show_label = true;
             match &b.kind {
                 Kind::Heading(n) => {
                     let size = match n {
@@ -215,6 +291,7 @@ impl Document {
                 }
                 Kind::Image(url) => {
                     if let Some(src) = (v.image)(url) {
+                        show_label = false;
                         row = row.child(img(src).max_w_full().rounded(px(4.)))
                     }
                 }
@@ -232,18 +309,26 @@ impl Document {
                     7.
                 };
                 after = 3.5;
-                row = row.pl(px(21. * b.indent as f32 - 10.))
+                let marker = if b.line.text.starts_with("- ") {
+                    11.
+                } else if b.line.text.starts_with(|ch: char| ch.is_ascii_digit()) {
+                    top += 0.65;
+                    16.
+                } else {
+                    0.
+                };
+                row = row.pl(px(21. * b.indent as f32 - marker))
             }
             if b.quote > 0 {
-                top = 8.4;
+                top = 8.9;
                 after = top;
                 row = row
                     .border_l(px(3.))
                     .border_color(rgb(0xd1d5db))
                     .pl(px(11.9 * b.quote as f32))
-                    .py(px(4.2))
+                    .py(px(4.35))
             }
-            if !b.line.text.is_empty() && !matches!(b.kind, Kind::Code(_)) {
+            if show_label && !b.line.text.is_empty() && !matches!(b.kind, Kind::Code(_)) {
                 row = row.child(page.text(
                     &b.line,
                     weight,
@@ -258,6 +343,7 @@ impl Document {
             root = root.child(row);
         }
         let layouts = Rc::new(page.layouts);
+        let controls = page.controls;
         let hit = move |pos: Point<Pixels>| {
             let mut nearest = (f32::MAX, 0);
             for (start, l) in layouts.iter() {
@@ -307,10 +393,9 @@ impl Document {
             if e.keystroke.modifiers.control || e.keystroke.modifiers.platform {
                 match e.keystroke.key.as_str() {
                     "c" => {
-                        if let Some(t) =
-                            page.plain.get(s.borrow().range()).filter(|t| !t.is_empty())
-                        {
-                            cx.write_to_clipboard(ClipboardItem::new_string(t.into()));
+                        let t = selected_text(&page.plain, s.borrow().range(), &controls);
+                        if !t.is_empty() {
+                            cx.write_to_clipboard(ClipboardItem::new_string(t));
                             cx.stop_propagation()
                         }
                     }
@@ -340,4 +425,26 @@ fn backwards_selection() {
         .range(),
         1..7
     )
+}
+
+fn selected_text(text: &str, range: Range<usize>, controls: &[Range<usize>]) -> String {
+    let mut result = String::new();
+    let mut start = range.start;
+    for skip in controls {
+        if skip.end <= start {
+            continue;
+        }
+        if skip.start >= range.end {
+            break;
+        }
+        result.push_str(text.get(start..skip.start).unwrap_or_default());
+        start = skip.end;
+    }
+    result.push_str(text.get(start..range.end).unwrap_or_default());
+    result
+}
+#[::core::prelude::v1::test]
+fn copy_ignores_controls() {
+    assert_eq!(selected_text("url___\nnext", 1..10, &[3..6]), "rl\nnex");
+    assert_eq!(selected_text("url___", 2..4, &[3..6]), "l");
 }
