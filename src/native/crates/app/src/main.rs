@@ -26,7 +26,7 @@ fn main() -> std::io::Result<()> {
         cx.simulate_window_scale_factor_change(window.into(), 1.);
         return ui::headless::save(&mut cx, window.into(), &file);
     }
-    gpui_platform::application().run(move |cx| {
+    guest::application(gpui_platform::application()).run(move |cx| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {

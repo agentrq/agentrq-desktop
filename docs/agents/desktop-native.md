@@ -20,7 +20,7 @@ cd native
 git submodule update --init --depth 1
 box=native-$(date +%s)
 docker run -d --name "$box" -e CARGO_TARGET_DIR=/target -w /repo/src/native rust:1.100.1-trixie sleep infinity
-docker exec "$box" sh -c 'apt-get update && apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev fonts-inter xvfb xdotool'
+docker exec "$box" sh -c 'apt-get update && apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev fonts-inter xvfb xdotool'
 tar --owner=0 --group=0 -cf - . | docker cp - "$box":/repo
 docker exec "$box" cargo build --workspace --locked
 docker exec "$box" cargo test --workspace --locked
@@ -46,3 +46,14 @@ Find the outlet ID in `routes.tsv`, then its module in
 `crates/app/src/screens/mod.rs`. Replace just that screen's `render` stub.
 For a new pinned screen register its module and renderer there. The router
 reads the TSV directly. Run the workspace tests and capture a concrete path.
+
+## Guest windows
+
+On Wayland use XWayland for the whole window. When DISPLAY is present,
+guest::application selects GPUI X11 and the guest selects GDK X11. XCB and
+Xlib address the same child by XID. A native Wayland-only session can run
+the shell but needs XWayland for guests. Keep the OS child in sync with
+the painted GPUI slot and hide it while a native menu covers the page.
+On headless Weston with XWayland, resizing 1440×900 to 800×500 resized
+WebKitGTK with the GPUI parent. Typing worked in the page and back in
+the native toolbar with the menu open.
