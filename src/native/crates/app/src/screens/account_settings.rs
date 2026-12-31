@@ -56,14 +56,25 @@ fn general(p: &Page, cx: &Ctx<Page>) -> View {
                 .h(px(29.))
                 .rounded(px(6.))
                 .when(on, |d| {
-                    d.bg(rgb(p.p.stage))
+                    d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
                         .border_1()
-                        .border_color(rgb(p.p.line))
+                        .border_color(rgb(if p.dark { 0x3f3f46 } else { p.p.line }))
                         .shadow_sm()
                 })
                 .child(
-                    line(name, 11., 16., if on { p.p.ink } else { p.p.quiet })
-                        .font_weight(FontWeight::SEMIBOLD),
+                    line(
+                        name,
+                        10.,
+                        15.,
+                        if on {
+                            p.p.ink
+                        } else if p.dark {
+                            0x71717b
+                        } else {
+                            p.p.quiet
+                        },
+                    )
+                    .font_weight(FontWeight::SEMIBOLD),
                 )
                 .on_click(cx.listener(move |p, _, _, cx| {
                     let patch = json!({"display":{"timeFormat":key}});
@@ -87,9 +98,18 @@ fn general(p: &Page, cx: &Ctx<Page>) -> View {
         .gap(px(8.))
         .child(line("Time Format", 12., 16., p.p.button).font_weight(FontWeight::BOLD))
         .child(row().child(track))
-        .child(p.help(format!(
-            "Every time in the app is shown this way. It is now {clock}."
-        )))
+        .child(
+            row()
+                .gap(px(3.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(line(
+                    "Every time in the app is shown this way. It is now",
+                    11.,
+                    16.,
+                    p.p.quiet,
+                ))
+                .child(line(format!("{clock}."), 11., 16., p.p.ink)),
+        )
 }
 fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let Some(data) = p.read(
@@ -245,6 +265,31 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         )))
     }
     b = b.child(p.export(None, cx));
+    let open = p.checked("left-behind", false);
+    b = b.child(p.toggle(
+        "left-behind",
+        "What does not come along, and what to do about it",
+        open,
+        cx,
+    ));
+    if open {
+        for (title, body) in [
+            (
+                "Before you leave the old server",
+                "Save your machine’s custom agents, keys and gateway settings before enrolling it again. Export each team separately. Keep this server running until attachments and Pano files have transferred. Keep your export private because it contains links to them.",
+            ),
+            (
+                "Set up again on the new server",
+                "Reconnect machines and services, select each workspace’s machine and agent, and set up Git Sync again. Recreate hooks with their new URLs and tokens. Review allowed tools and command permissions.",
+            ),
+            (
+                "Stays behind",
+                "Tool calls, plans, message cards, Pano comments, author details, manual task ordering and statistics stay here.",
+            ),
+        ] {
+            b = b.child(p.heading(title)).child(p.help(body))
+        }
+    }
     if user["closed"].is_null() {
         b = b.child(p.import(false, cx))
     }
@@ -255,9 +300,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if (has(&user, "authn") || has(&user, "stripe")) && p.accounts(cx).is_none() {
         return p.wait(cx);
     }
+    let connected = p.query("demo") != "core";
     let Some(gh) = p.read(
         "github",
-        json!({"enabled":true,"installations":[{"account":"Studio","installationId":33}]}),
+        json!({"enabled":connected,"installations":[{"account":"Studio","installationId":33}]}),
         |api, _| async move {
             Ok(serde_json::to_value(
                 r::get_github().send(&api).await.unwrap_or_default(),
@@ -269,7 +315,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     };
     let Some(gl) = p.read(
         "gitlab",
-        json!({"enabled":true,"username":"kai"}),
+        json!({"enabled":connected,"username":"kai"}),
         |api, _| async move {
             Ok(serde_json::to_value(
                 r::get_gitlab().send(&api).await.unwrap_or_default(),
@@ -324,6 +370,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 !list(&user["exportsOff"]).iter().any(|v| v == "account"),
                 |d| d.child(p.link("Export from Profile", "/settings?tab=profile", cx)),
             )
+            .when(user["accountId"].is_string(), |d| d.child(p.help("This export contains the account you are working in. Switch to your own account to export that one too.")))
             .child(p.choose("Delete my account", "delete", cx)),
         _ => general(p, cx),
     };

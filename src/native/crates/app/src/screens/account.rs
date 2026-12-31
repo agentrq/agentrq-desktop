@@ -4,7 +4,7 @@
 
 //! Route-local account state, dropped on navigation or profile switch.
 use crate::shell::Desktop;
-use gpui::{Context, Div, FontWeight, Role, WeakEntity, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, FontWeight, Role, WeakEntity, Window, div, rgb};
 use ui::theme::{self, Palette};
 
 macro_rules! request {
@@ -28,6 +28,8 @@ pub(crate) struct Page {
     pub p: Palette,
     pub dark: bool,
     pub small: bool,
+    compact: bool,
+    tight: bool,
     pub path: String,
     pub profile: String,
     pub demo: bool,
@@ -57,6 +59,8 @@ pub(crate) fn mount(
         p: theme::LIGHT,
         dark,
         small: false,
+        compact: false,
+        tight: false,
         path: path.to_owned(),
         profile: profile.to_owned(),
         demo,
@@ -73,6 +77,8 @@ pub(crate) fn mount(
     view.update(cx, |page, _| {
         page.dark = dark;
         page.p = if dark { theme::DARK } else { theme::LIGHT };
+        page.compact = window.viewport_size().width < px(1024.);
+        page.tight = window.viewport_size().width < px(640.);
         page.small = window.viewport_size().width < px(768.);
     });
     div().size_full().child(view)
@@ -82,8 +88,12 @@ impl Render for Page {
         self.serial.set(0);
         let id = crate::router::resolve(&self.path).main;
         if !matches!(id, "V019" | "V015" | "V002" | "V016") {
-            let Some(user) = self.read("user", demo_user(), request!(r::get_auth_user()), cx)
-            else {
+            let demo = if self.demo && self.query("demo") == "core" {
+                json!({"id":"root","name":"Root"})
+            } else {
+                demo_user()
+            };
+            let Some(user) = self.read("user", demo, request!(r::get_auth_user()), cx) else {
                 return self.wait(cx);
             };
             if user["license"]["locked"] == true {
@@ -179,6 +189,24 @@ pub fn list(v: &Value) -> &[Value] {
 }
 pub fn has(user: &Value, addon: &str) -> bool {
     list(&user["addons"]).iter().any(|a| a == addon)
+}
+/// Only redirect to native, enabled recovery pages. Never treat server
+/// strings as navigation targets.
+pub(crate) fn landing(user: &r::AuthenticatedUser) -> Option<&'static str> {
+    let has = |name: &str| user.addons.iter().flatten().any(|v| v == name);
+    if user
+        .additional
+        .get("license")
+        .is_some_and(|v| v["locked"] == true)
+    {
+        Some("/license-locked")
+    } else if has("authn") && user.no_account.is_some() {
+        Some("/no-organization")
+    } else if has("stripe") && user.additional.get("closed").is_some_and(Value::is_object) {
+        Some("/billing")
+    } else {
+        None
+    }
 }
 fn enabled(id: &str, user: &Value) -> bool {
     match id {
@@ -319,20 +347,29 @@ impl Page {
             })
     }
     pub fn center(&self, body: Div) -> Div {
-        col()
-            .size_full()
-            .p(px(16.))
-            .items_center()
-            .justify_center()
-            .bg(rgb(if self.dark { 0x09090b } else { 0xfafafa }))
-            .child(self.card().max_w(px(448.)).rounded(px(12.)).child(body))
+        col().size_full().child(
+            col()
+                .size_full()
+                .id("account-dialog")
+                .overflow_y_scroll()
+                .p(px(16.))
+                .items_center()
+                .bg(rgb(if self.dark { 0x09090b } else { 0xfafafa }))
+                .child(
+                    self.card()
+                        .my_auto()
+                        .max_w(px(448.))
+                        .rounded(px(12.))
+                        .child(body),
+                ),
+        )
     }
     pub fn card(&self) -> Div {
         col()
             .w_full()
             .flex_shrink_0()
             .gap(px(16.))
-            .p(px(if self.small { 16. } else { 32. }))
+            .p(px(if self.tight { 16. } else { 32. }))
             .bg(rgb(self.p.stage))
             .border_1()
             .border_color(rgb(if self.dark { self.p.line } else { 0xf3f4f6 }))
@@ -349,31 +386,54 @@ impl Page {
         line(t, 14., 20., self.p.ink).font_weight(FontWeight::BOLD)
     }
     pub fn layout(&self, title: &str, subtitle: &str, body: Div) -> Div {
-        col().size_full().min_h_0().child(
-            col()
-                .id("account-scroll")
-                .overflow_y_scroll()
-                .size_full()
-                .px(px(16.))
-                .pt(px(8.))
-                .pb(px(80.))
-                .child(
-                    line(
-                        title.to_owned(),
-                        if self.small { 18. } else { 24. },
-                        if self.small { 22.5 } else { 30. },
-                        self.p.button,
+        col()
+            .size_full()
+            .min_h_0()
+            .when(self.compact, |d| d.pb(px(24.)))
+            .child(
+                col()
+                    .id("account-scroll")
+                    .overflow_y_scroll()
+                    .size_full()
+                    .px(px(if self.compact { 24. } else { 16. }))
+                    .pt(px(if self.compact { 24. } else { 16. }))
+                    .pb(px(80.))
+                    .child(
+                        line(
+                            title.to_owned(),
+                            if self.small { 18. } else { 24. },
+                            if self.small { 23. } else { 30. },
+                            self.p.button,
+                        )
+                        .font_weight(FontWeight::BLACK),
                     )
-                    .font_weight(FontWeight::BLACK),
-                )
-                .child(self.help(subtitle.to_owned()).mt(px(2.)).mb(px(32.)))
-                .child(body.flex_shrink_0()),
-        )
+                    .child(self.help(subtitle.to_owned()).mt(px(2.)).mb(px(32.)))
+                    .child(body.flex_shrink_0()),
+            )
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_pages() {
+        let target = |v| landing(&serde_json::from_value(v).unwrap());
+        assert_eq!(target(json!({"closed":{},"noAccount":{}})), None);
+        assert_eq!(
+            target(json!({"addons":["stripe"],"closed":{}})),
+            Some("/billing")
+        );
+        assert_eq!(
+            target(
+                json!({"addons":["authn","stripe"],"closed":{},"noAccount":{"pages":["https://example.org"]}})
+            ),
+            Some("/no-organization")
+        );
+        assert_eq!(
+            target(json!({"addons":["authn"],"noAccount":{},"license":{"locked":true}})),
+            Some("/license-locked")
+        );
+    }
     #[test]
     fn gates() {
         for id in [
@@ -498,6 +558,8 @@ impl Page {
         self.mode = mode.into();
         self.error.clear();
         self.message.clear();
+        self.choices
+            .retain(|k, _| matches!(k.as_str(), "q" | "period" | "skill" | "path"));
         self.fields.clear()
     }
     pub fn choose(&self, label: &str, mode: &str, cx: &Context<Self>) -> Div {
@@ -586,7 +648,14 @@ impl Page {
                         .shadow_sm()
                     })
                     .child(ui::icons::icon(&format!("<path d=\"{svg}\"/>"), 16., ink))
-                    .child(line(name.to_uppercase(), 10., 15., ink).font_weight(FontWeight::BOLD))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(1.))
+                            .children(name.to_uppercase().chars().map(|ch| {
+                                line(ch.to_string(), 10., 15., ink).font_weight(FontWeight::BOLD)
+                            })),
+                    )
                     .on_click(cx.listener(move |p, _, _, cx| p.go(&target, cx))),
             );
         }

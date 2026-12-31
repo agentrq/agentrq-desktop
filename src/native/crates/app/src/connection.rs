@@ -110,13 +110,16 @@ impl Desktop {
                 self.connection.busy = false;
                 self.toast = message;
             }
-            Update::Signed(name, api, id, drafts) => {
+            Update::Signed(name, api, id, drafts, landing) => {
                 self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
                 if let Some((profile, path)) = self.connection.resume.take()
                     && profile == id
                 {
                     self.path = path;
+                }
+                if let Some(path) = landing {
+                    self.path = path.into();
                 }
                 self.profile = id;
                 self.account = name;

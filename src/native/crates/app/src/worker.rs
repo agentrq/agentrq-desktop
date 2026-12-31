@@ -47,7 +47,7 @@ pub enum Update {
     Profiles(String, Vec<(String, String)>, bool),
     Browser(guest::SignIn),
     LoginEnded(Option<String>),
-    Signed(String, Api, String, crate::drafts::Drafts),
+    Signed(String, Api, String, crate::drafts::Drafts, Option<&'static str>),
     SignedOut(bool),
     Reconnected,
     TeamChanged(String),
@@ -165,12 +165,14 @@ async fn run(
             }
         };
         let local = device::open(&session.id, &session.api, &user).ok();
+        let landing = crate::screens::account::landing(&user);
         let _ = out
             .send(Update::Signed(
                 user.name.or(user.email).unwrap_or_else(|| "Account".into()),
                 session.api.clone(),
                 session.id.clone(),
                 drafts,
+                landing,
             ))
             .await;
         let next = online(&session, &rx, &out, notifications.as_ref(), local).await?;
