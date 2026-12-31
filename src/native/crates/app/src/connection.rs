@@ -216,7 +216,7 @@ impl Desktop {
                 self.connection.teams = teams;
             }
             Update::Feed(key, start, changes, activity) => {
-                let t = self.threads.entry(key).or_default();
+                let t = self.threads.entry(key.clone()).or_default();
                 let end = t.messages.len();
                 if start <= end {
                     if end != start || !changes.is_empty() {
@@ -228,9 +228,42 @@ impl Desktop {
                         }
                         t.messages.truncate(start);
                         t.messages.extend(changes);
+                        let old = std::mem::take(&mut t.chat.badges);
+                        let latest = t.chat.latest;
+                        t.chat.fold(&t.messages);
+                        for i in old
+                            .keys()
+                            .chain(t.chat.badges.keys())
+                            .copied()
+                            .chain(latest)
+                            .chain(t.chat.latest)
+                        {
+                            if i < start {
+                                t.list.remeasure_items(i..i + 1);
+                            }
+                        }
                         t.views.retain(|i, _| *i < start);
                     }
-                    t.activity = Some(activity)
+                    t.activity = Some(activity);
+                    let was = t.chat.queue.working;
+                    t.chat.queue.working = self
+                        .board
+                        .task(&key)
+                        .is_some_and(|task| task.status == "ongoing" && !task.human)
+                        && self.board.space(&key.space).is_some_and(|s| {
+                            s.supports_stop && t.turn_active(s.connected, s.ends_turns)
+                        });
+                    if was && !t.chat.queue.working {
+                        self.drain_reply(&key);
+                    }
+                }
+            }
+            Update::QueueResult(k, error) => {
+                if let Some(t) = self.threads.get_mut(&k) {
+                    t.chat.queue.finish(error.is_none());
+                    if let Some(error) = error {
+                        self.toast = Some(error);
+                    }
                 }
             }
             Update::Suggestions(key, skills) => {

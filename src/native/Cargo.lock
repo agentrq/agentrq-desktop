@@ -260,11 +260,13 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "guest",
+ "icu_properties",
  "serde_json",
  "system",
  "terminal",
  "tokio",
  "ui",
+ "unicode-segmentation",
 ]
 
 [[package]]

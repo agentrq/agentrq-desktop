@@ -207,7 +207,7 @@ impl Desktop {
         &mut self,
         page: Div,
         p: Palette,
-        w: &Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, canvas};
@@ -249,7 +249,7 @@ impl Desktop {
                     .bg(rgb(p.stage))
                     .px(px(8.))
                     .pb(px(8.))
-                    .child(self.conversation(p, true, cx)),
+                    .child(self.conversation(p, true, w, cx)),
             )
             .child(handle)
             .child(page.flex_1().min_w_0());

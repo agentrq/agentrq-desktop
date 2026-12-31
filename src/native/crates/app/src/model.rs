@@ -64,6 +64,8 @@ impl Space {
 }
 #[derive(Clone, Default)]
 pub struct Space {
+    pub supports_stop: bool,
+    pub ends_turns: bool,
     pub id: String,
     pub name: String,
     pub parent: String,
@@ -116,6 +118,7 @@ pub struct Attachment {
 
 #[derive(Default)]
 pub struct Message {
+    pub created: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub id: String,
     pub request: String,
     pub metadata: serde_json::Value,
@@ -142,6 +145,7 @@ impl Upload {
     }
 }
 pub struct Thread {
+    pub chat: crate::conversation::Chat,
     pub views: std::collections::HashMap<usize, content::View>,
     pub activity: Option<content::activity::Activity>,
     pub skills: Vec<String>,
@@ -163,6 +167,7 @@ impl Default for Thread {
         list.set_follow_mode(FollowMode::Tail);
         Self {
             list,
+            chat: Default::default(),
             views: Default::default(),
             activity: None,
             skills: vec![],

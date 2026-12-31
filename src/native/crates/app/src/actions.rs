@@ -246,7 +246,7 @@ impl Desktop {
                 .board
                 .tasks
                 .iter()
-                .filter(|t| t.status == "notstarted")
+                .filter(|t| t.status == "notstarted" && t.key.space == key.space)
                 .collect::<Vec<_>>();
             tasks.sort_by(|a, b| a.order.total_cmp(&b.order));
             for (name, dir) in [("Move up", -1), ("Move down", 1)] {

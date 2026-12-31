@@ -30,6 +30,7 @@ pub enum Command {
     Add,
     Logout,
     Open(Option<Key>),
+    Queued(Key, String, Vec<Upload>),
     Reply(Key, String, Vec<Upload>),
     Registry,
     Machines,
@@ -45,6 +46,7 @@ pub enum Command {
     Terminal(Key, String, u64),
 }
 pub enum Update {
+    QueueResult(Key, Option<String>),
     Changed(Key, String),
     Profiles(String, Vec<(String, String)>, bool),
     Browser(guest::SignIn),
@@ -165,7 +167,9 @@ async fn run(
         };
         let mut session = profiles_store.active()?;
         session.api = session.api.for_account(
-            user.additional.get("accountId").and_then(serde_json::Value::as_str),
+            user.additional
+                .get("accountId")
+                .and_then(serde_json::Value::as_str),
         );
         let _ = out.send(profiles(&profiles_store)).await;
         let drafts = match crate::drafts::Drafts::open(&session, &user, out.clone()) {
@@ -703,6 +707,18 @@ async fn online(
                         Err(e) => Update::Notice(e.to_string()),
                     };
                     let _ = out.send(result).await;
+                }
+                Command::Queued(k, text, files) => {
+                    let result = post(api, Command::Reply(k.clone(), text, files)).await;
+                    if matches!(result, Err(Error::Expired)) {
+                        break;
+                    }
+                    if result.is_ok() && state.current.as_ref() == Some(&k) {
+                        live.open_task(&k.space, &k.id);
+                    }
+                    let _ = out
+                        .send(Update::QueueResult(k, result.err().map(|e| e.to_string())))
+                        .await;
                 }
                 Command::Status(ref key, _)
                 | Command::Yolo(ref key, ..)

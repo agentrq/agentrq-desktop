@@ -5,6 +5,7 @@
 //! V026 • Only visible messages are laid out. Each task retains its editor and
 //! list anchor when the user moves to another route.
 use super::*;
+use crate::conversation::Chat;
 use content::{Action, View, activity::Decision, card::Interaction};
 use ui::editor::{Editor, EditorEvent, Mode};
 const CHAT: &str = r#"<path d="M4 17a9 8 0 1 1 4 2l-5 2zM8 12h.1M12 12h.1M16 12h.1"/>"#;
@@ -13,7 +14,13 @@ const PANEL: &str = r#"<rect x="3" y="5" width="18" height="14" rx="1"/><path d=
 const FILE: &str = r#"<path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>"#;
 const CLIP: &str = r#"<path d="M20 12l-9 9a6 6 0 01-8-8L14 2a4 4 0 016 6l-9 9a2 2 0 01-3-3l8-8"/>"#;
 impl Desktop {
-    pub(super) fn conversation(&mut self, p: Palette, narrow: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn conversation(
+        &mut self,
+        p: Palette,
+        narrow: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let Some(key) = Key::from_path(&self.path) else {
             return div().child("Task unavailable");
         };
@@ -28,6 +35,9 @@ impl Desktop {
             .editor
             .get_or_insert_with(|| {
                 let candidates = self.board.candidates(&key, &thread.skills);
+                if let Some(saved) = self.connection.drafts.take(&Chat::storage(&key)) {
+                    thread.chat.restore(&saved);
+                }
                 let draft = self.connection.drafts.take(&key).unwrap_or_default();
                 thread.empty = draft.is_empty();
                 let editor = cx.new(|cx| {
@@ -257,6 +267,57 @@ impl Desktop {
                 )
                 .child(composer);
         }
+        let thread = &mut self.threads.get_mut(&key).unwrap();
+        let pin = thread.chat.pinned.as_ref().and_then(|id| {
+            thread
+                .messages
+                .iter()
+                .position(|m| &m.id == id && m.metadata["type"] == "a2ui")
+        });
+        let mut pinned = None;
+        if let Some(i) = pin {
+            let m = &thread.messages[i];
+            if let Some(card) = &m.card {
+                let k = key.clone();
+                let id = m.id.clone();
+                let view = thread.views.entry(usize::MAX).or_insert_with(|| {
+                    View::new(
+                        p,
+                        std::rc::Rc::new(
+                            cx.processor(move |t, a, _, cx| t.interact(&k, &id, a, cx)),
+                        ),
+                        cx,
+                    )
+                });
+                view.palette = p;
+                let fold = format!("pinned:{}", m.id);
+                let collapsed = thread.chat.collapsed.contains(&fold);
+                pinned = Some(
+                    column()
+                        .id("pinned-card")
+                        .mx(px(pad))
+                        .max_h(px(if collapsed { 92. } else { 210. }))
+                        .overflow_hidden()
+                        .child(
+                            row()
+                                .gap(px(10.))
+                                .justify_end()
+                                .child(card_button(
+                                    &key,
+                                    i,
+                                    &fold,
+                                    false,
+                                    if collapsed { "Expand" } else { "Collapse" },
+                                    p,
+                                    cx,
+                                ))
+                                .child(card_button(&key, i, &m.id, true, "Unpin", p, cx)),
+                        )
+                        .child(card.view(view, w, cx)),
+                );
+            }
+        }
+        let queued = self.queued(&key, p, cx);
         let feed = list(
             list_state,
             cx.processor(move |this, index, w, cx| {
@@ -272,7 +333,9 @@ impl Desktop {
             .size_full()
             .min_w_0()
             .child(header)
+            .children(pinned)
             .child(feed)
+            .child(queued)
             .child(composer)
     }
     fn message(
@@ -285,6 +348,19 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         let thread = self.threads.get_mut(key).unwrap();
+        if thread.chat.hidden.contains(&i) {
+            return div().h(px(0.));
+        }
+        if thread.views.len() >= 96 {
+            thread.views.retain(|index, _| {
+                index.abs_diff(i) < 32
+                    || *index == usize::MAX
+                    || thread
+                        .messages
+                        .get(*index)
+                        .is_some_and(|m| m.card.is_some())
+            });
+        }
         let mut body = column().px(px(if narrow { 14. } else { 16. })).w_full();
         let Some(m) = thread.messages.get(i) else {
             if self.board.task(key).is_some_and(|t| t.status == "ongoing") {
@@ -415,6 +491,45 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(fill())
+                    .when(m.metadata["type"] == "a2ui", |d| {
+                        d.child(card_button(
+                            key,
+                            i,
+                            &m.id,
+                            true,
+                            if thread.chat.pinned.as_ref() == Some(&m.id) {
+                                "Unpin"
+                            } else {
+                                "Pin"
+                            },
+                            p,
+                            cx,
+                        ))
+                        .child(card_button(
+                            key,
+                            i,
+                            &m.id,
+                            false,
+                            if thread.chat.collapsed.contains(&m.id) {
+                                "Expand"
+                            } else {
+                                "Collapse"
+                            },
+                            p,
+                            cx,
+                        ))
+                    })
+                    .when(
+                        thread.chat.latest == Some(i) && self.connection.team_id.is_empty(),
+                        |d| {
+                            d.child(
+                                button(format!("react-{i}"), "React", p, cx, |t, _, _| {
+                                    t.popup = Some(Popup::React)
+                                })
+                                .child(text("React", 11., 16., p.quiet)),
+                            )
+                        },
+                    )
                     .child(mode)
                     .child(
                         button(format!("copy-{i}"), "Copy", p, cx, move |_, _, cx| {
@@ -491,7 +606,13 @@ impl Desktop {
             block = if let Some(activity) = &m.activity {
                 block.child(activity.view(view))
             } else if let Some(card) = &m.card {
-                block.child(card.view(view, w, cx))
+                block.child(
+                    div()
+                        .when(thread.chat.collapsed.contains(&m.id), |d| {
+                            d.max_h(px(92.)).overflow_hidden()
+                        })
+                        .child(card.view(view, w, cx)),
+                )
             } else if let Some(doc) = &m.document {
                 block.child(doc.view(view))
             } else {
@@ -585,6 +706,27 @@ impl Desktop {
             }
         }
         body = body.child(block.id(("message", i)));
+        if let Some(badges) = thread.chat.badges.get(&i) {
+            body = body.child(row().justify_end().gap(px(4.)).mt(px(-4.)).children(
+                badges.iter().map(|(emoji, count)| {
+                    text(
+                        if *count == 1 {
+                            emoji.clone()
+                        } else {
+                            format!("{emoji} {count}")
+                        },
+                        13.,
+                        18.,
+                        p.button,
+                    )
+                    .rounded_full()
+                    .px(px(6.))
+                    .bg(rgb(p.stage))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                }),
+            ));
+        }
         if !m.files.is_empty() {
             let mut chips =
                 div()
@@ -852,6 +994,177 @@ impl Desktop {
             cx.notify();
         }
     }
+    pub(super) fn queue_reply(
+        &mut self,
+        key: &Key,
+        text: String,
+        files: Vec<Upload>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(t) = self.threads.get_mut(key) else {
+            return;
+        };
+        if self.demo && !t.chat.queue.working {
+            t.append(Message {
+                text,
+                mine: true,
+                ..Default::default()
+            });
+            t.chat.fold(&t.messages);
+        } else {
+            t.chat.queue.items.push(crate::conversation::Pending {
+                text,
+                files,
+                editor: None,
+            });
+            if t.chat.queue.items.len() == 1 {
+                self.drain_reply(key);
+            }
+        }
+        cx.notify();
+    }
+    pub(super) fn drain_reply(&mut self, key: &Key) {
+        if let Some((text, files)) = self.threads.get_mut(key).and_then(|t| t.chat.queue.next()) {
+            self.dispatch(Command::Queued(key.clone(), text, files));
+        }
+    }
+    fn queued(&self, key: &Key, p: Palette, cx: &Context<Self>) -> Div {
+        let q = &self.threads[key].chat.queue;
+        let mut area = column().flex_none();
+        if q.working {
+            let k = key.clone();
+            area = area.child(
+                row()
+                    .mx(px(16.))
+                    .gap(px(8.))
+                    .child(text(
+                        "Agent working · Replies will queue",
+                        11.,
+                        18.,
+                        p.quiet,
+                    ))
+                    .child(
+                        button("stop-turn", "Stop agent", p, cx, move |t, _, _| {
+                            t.dispatch(Command::Change(k.clone(), Change::Stop))
+                        })
+                        .child(text("Stop", 12., 18., p.button)),
+                    ),
+            );
+        }
+        if q.items.is_empty() {
+            return area;
+        }
+        let mut items = column()
+            .id("queued")
+            .overflow_y_scroll()
+            .max_h(px(180.))
+            .gap(px(6.))
+            .mx(px(16.));
+        for (i, item) in q.items.iter().enumerate() {
+            let sending = i == 0 && q.sending;
+            let mut bubble = column()
+                .relative()
+                .flex_none()
+                .p(px(10.))
+                .gap(px(5.))
+                .child(ui::rows::dashed_outline(p.line, 12.))
+                .child(text(
+                    if sending {
+                        "Sending…"
+                    } else if i == 0 {
+                        "Queued · Next"
+                    } else {
+                        "Queued · Sends after the one before it"
+                    },
+                    10.,
+                    15.,
+                    p.quiet,
+                ));
+            if let Some(field) = &item.editor {
+                bubble = bubble.child(field.clone());
+            } else {
+                bubble = bubble.child(text(item.text.clone(), 13., 20., p.button));
+            }
+            for file in &item.files {
+                bubble = bubble.child(text(file.name(), 11., 16., p.quiet));
+            }
+            if !sending {
+                let mut buttons = row().gap(px(10.)).justify_end();
+                let actions: &[&'static str] = if item.editor.is_some() {
+                    &["Cancel", "Save"]
+                } else {
+                    &["Delete", "Edit", "Send Now"]
+                };
+                for &label in actions {
+                    let k = key.clone();
+                    buttons = buttons.child(
+                        button(
+                            format!("queue-{label}-{i}"),
+                            label,
+                            p,
+                            cx,
+                            move |t, w, cx| {
+                                let Some(thread) = t.threads.get_mut(&k) else {
+                                    return;
+                                };
+                                let q = &mut thread.chat.queue;
+                                if (i == 0 && q.sending) || i >= q.items.len() {
+                                    return;
+                                }
+                                match label {
+                                    "Delete" => {
+                                        q.items.remove(i);
+                                    }
+                                    "Edit" => {
+                                        let editor = cx.new(|cx| {
+                                            let mut e = Editor::new(
+                                                Mode::TextArea(60),
+                                                "Queued message",
+                                                p,
+                                                cx,
+                                            );
+                                            e.set_value(&q.items[i].text, cx);
+                                            e
+                                        });
+                                        w.focus(&editor.focus_handle(cx), cx);
+                                        q.items[i].editor = Some(editor);
+                                        return;
+                                    }
+                                    "Cancel" => q.items[i].editor = None,
+                                    "Save" => {
+                                        if let Some(e) = &q.items[i].editor {
+                                            let value = e.read(cx).value().to_owned();
+                                            if value.trim().is_empty()
+                                                && q.items[i].files.is_empty()
+                                            {
+                                                return;
+                                            }
+                                            q.items[i].text = value;
+                                            q.items[i].editor = None;
+                                        }
+                                    }
+                                    _ => {
+                                        let next = q.items.remove(i);
+                                        q.items.insert(usize::from(q.sending), next);
+                                        if q.working {
+                                            t.dispatch(Command::Change(k.clone(), Change::Stop));
+                                            return;
+                                        }
+                                    }
+                                }
+                                t.drain_reply(&k);
+                            },
+                        )
+                        .child(text(label, 12., 18., p.button)),
+                    );
+                }
+                bubble = bubble.child(buttons);
+            }
+            items = items.child(bubble);
+        }
+        area.child(items)
+    }
+
     fn send(&mut self, key: &Key, cx: &mut Context<Self>) {
         if Key::from_path(&self.path).as_ref() != Some(key) {
             return;
@@ -867,6 +1180,19 @@ impl Desktop {
         }
         let text = field.read(cx).value().to_owned();
         if thread.staged.is_none() && text.trim().is_empty() && thread.uploads.is_empty() {
+            return;
+        }
+        if thread.staged.is_none()
+            && (thread.chat.queue.working || !thread.chat.queue.items.is_empty())
+        {
+            let files = std::mem::take(&mut thread.uploads);
+            thread.empty = true;
+            field.update(cx, |e, cx| {
+                e.attachments.clear();
+                e.set_value("", cx);
+            });
+            self.connection.drafts.write(key, "");
+            self.queue_reply(key, text, files, cx);
             return;
         }
         if !self.demo {
@@ -907,6 +1233,7 @@ impl Desktop {
             files,
             ..Default::default()
         });
+        thread.chat.fold(&thread.messages);
         field.update(cx, |f, cx| {
             f.attachments.clear();
             f.set_value("", cx)
@@ -1073,4 +1400,27 @@ impl Desktop {
         }
         cx.notify()
     }
+}
+
+fn card_button(
+    key: &Key,
+    i: usize,
+    id: &str,
+    pin: bool,
+    label: &'static str,
+    p: Palette,
+    cx: &Context<Desktop>,
+) -> Stateful<Div> {
+    let (k, id) = (key.clone(), id.to_owned());
+    button(format!("{label}-{id}"), label, p, cx, move |t, _, _| {
+        if let Some(thread) = t.threads.get_mut(&k) {
+            let saved = thread.chat.toggle(&id, pin);
+            t.connection.drafts.write(&Chat::storage(&k), &saved);
+            if pin {
+                thread.views.remove(&usize::MAX);
+            }
+            thread.list.remeasure_items(i..i + 1);
+        }
+    })
+    .child(text(label, 11., 16., p.quiet))
 }

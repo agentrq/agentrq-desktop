@@ -110,6 +110,8 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         agents.extend(agent(&entry));
     }
     Some(Space {
+        supports_stop: w.agent_supports_stop.unwrap_or(false),
+        ends_turns: w.agent_ends_turns.unwrap_or(false),
         agents,
         id: w.id?,
         name: w.name?,
@@ -369,7 +371,10 @@ pub fn message(m: api::Message) -> Message {
     let card = surface.as_ref().map(Surface::compile);
     Message {
         id,
-        mine: matches!(m.sender.as_deref(), Some("user" | "human")),
+        created: m
+            .created_at
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok()),
+        mine: m.sender.as_deref() != Some("agent"),
         document: Some(content::Document::parse(&text)),
         text,
         files: m

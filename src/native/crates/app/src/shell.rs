@@ -49,6 +49,7 @@ enum Popup {
     Rename,
     Agent,
     Emoji,
+    React,
     Profile,
     Find,
     Workspaces,
@@ -454,14 +455,18 @@ impl Desktop {
                 panel = panel.child(self.task_menu(p, cx))
             }
             Popup::Agent => panel = panel.child(self.agent_menu(p, cx)),
-            Popup::Emoji => {
+            Popup::Emoji | Popup::React => {
                 let mut options = row().flex_wrap();
-                for emoji in [
-                    "👍", "👎", "❤️", "🎉", "🚀", "👀", "✅", "🙏", "😀", "🤔", "🔥", "💯",
-                ] {
+                for emoji in ["👍", "❤️", "😂", "😮", "🙏", "✅", "👀", "🎉"] {
                     options = options.child(
                         button(emoji, emoji, p, cx, move |t, w, cx| {
                             t.dismiss();
+                            if popup == Popup::React {
+                                if let Some(k) = Key::from_path(&t.path) {
+                                    t.queue_reply(&k, emoji.into(), vec![], cx);
+                                }
+                                return;
+                            }
                             if let Some(editor) = Key::from_path(&t.path)
                                 .and_then(|k| t.threads.get(&k))
                                 .and_then(|t| t.editor.clone())
@@ -841,7 +846,7 @@ impl Render for Desktop {
                     Outlet::Boards => self.board_page(id, p, compact, w, cx),
                     Outlet::Connect | Outlet::Login => self.tasks(p, narrow, cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
-                    Outlet::Conversation => self.conversation(p, narrow, cx),
+                    Outlet::Conversation => self.conversation(p, narrow, w, cx),
                     Outlet::Page(render) => render(&Screen {
                         client: &self.client,
                         path: &self.path,

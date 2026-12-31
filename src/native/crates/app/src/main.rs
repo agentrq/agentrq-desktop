@@ -5,6 +5,7 @@
 //! Native desktop entry point. The OS owns the title bar and window controls.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod attachment;
+mod conversation;
 mod drafts;
 mod model;
 mod options;
