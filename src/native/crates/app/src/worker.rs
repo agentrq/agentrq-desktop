@@ -30,7 +30,7 @@ pub enum Command {
     Reply(Key, String, Vec<PathBuf>),
     Permission(Key, String, String, bool),
     Card(Key, serde_json::Value),
-    File(Key, Attachment),
+    File(Key, u64, Attachment),
     Team(String),
     Status(Key, String),
     Terminal(Key),
@@ -49,7 +49,7 @@ pub enum Update {
     Sent(Key),
     Terminal(Key, String),
     Failed(Option<Key>, String),
-    Preview(Key, String, Preview),
+    Preview(Key, u64, crate::attachment::Display),
     Notice(String),
 }
 pub fn start(notifications: Option<system::Events>) -> (Sender<Command>, Receiver<Update>) {
@@ -518,7 +518,7 @@ async fn online(
                     };
                     let _ = out.send(result).await;
                 }
-                Command::File(key, file) => {
+                Command::File(key, request, file) => {
                     let bytes = if state.team.is_empty() {
                         r::get_workspaces_id_tasks_task_id_attachments_attachment_id(
                             &key.space, &key.id, &file.id,
@@ -537,8 +537,8 @@ async fn online(
                     let result = match bytes {
                         Ok(bytes) => Update::Preview(
                             key,
-                            file.filename.clone(),
-                            preview(&file.filename, &bytes),
+                            request,
+                            crate::attachment::open(file.filename, &file.mime, bytes),
                         ),
                         Err(e) => Update::Notice(e.to_string()),
                     };

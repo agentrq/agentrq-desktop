@@ -224,6 +224,7 @@ pub fn message(m: api::Message) -> Message {
                     selected: None,
                     id: f.id?,
                     filename: f.filename?,
+                    mime: f.mime_type.unwrap_or_default(),
                 })
             })
             .collect(),

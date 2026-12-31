@@ -358,16 +358,7 @@ impl Desktop {
                         file.filename.clone(),
                         p,
                         cx,
-                        move |t, _, cx| {
-                            if matches!(
-                                target.filename.rsplit('.').next(),
-                                Some("pdf" | "html" | "htm")
-                            ) {
-                                t.preview_file(target.clone(), cx)
-                            } else {
-                                t.file(key.clone(), target.clone(), cx)
-                            }
-                        },
+                        move |t, _, cx| t.file(key.clone(), target.clone(), cx),
                     )
                     .h(px(42.))
                     .px(px(20.))
@@ -537,6 +528,7 @@ impl Desktop {
             .into_iter()
             .map(|path| Attachment {
                 selected: Some(path.clone()),
+                mime: String::new(),
                 id: path.to_string_lossy().into(),
                 filename: path
                     .file_name()
@@ -560,29 +552,41 @@ impl Desktop {
     }
 
     pub(super) fn file(&mut self, key: Key, file: Attachment, cx: &mut Context<Self>) {
-        if self.demo {
-            let data = match file.id.as_str() {
-                "markdown" => "# Field notes\n\nCompare **north** and south",
-                "csv" => "Region,Drift,Notes\nNorth,2,clear\nEast,1,late",
-                "text" => "Field notes\n01:00 North\n02:00 East",
-                _ => "Local attachment",
-            };
-            cx.spawn(async move |view, cx| {
-                let parsed = cx
-                    .background_executor()
-                    .spawn(async move { crate::worker::preview(&file.filename, data.as_bytes()) })
-                    .await;
-                let _ = view.update(cx, |t, cx| {
-                    if Key::from_path(&t.path) == Some(key) {
-                        t.preview = Some((file.id, parsed, false));
-                        cx.notify()
-                    }
-                });
-            })
-            .detach();
-        } else {
-            self.dispatch(Command::File(key, file))
+        self.request += 1;
+        let request = self.request;
+        if !self.demo {
+            self.dispatch(Command::File(key, request, file));
+            return;
         }
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if let Some(path) = file.selected {
+                        return crate::attachment::local(&path);
+                    }
+                    let data = match file.id.as_str() {
+                        "markdown" => "# Field notes\n\nCompare **north** and south",
+                        "csv" => "Region,Drift,Notes\nNorth,2,clear\nEast,1,late",
+                        _ => "Field notes\n01:00 North\n02:00 East",
+                    };
+                    Ok(crate::attachment::open(
+                        file.filename,
+                        &file.mime,
+                        data.as_bytes().to_vec(),
+                    ))
+                })
+                .await;
+            let _ = view.update(cx, |t, cx| {
+                match result {
+                    Ok(display) => t.show_file(&key, request, display),
+                    Err(e) if request == t.request => t.toast = Some(e.to_string()),
+                    Err(_) => return,
+                }
+                cx.notify()
+            });
+        })
+        .detach();
     }
     fn interact(&mut self, key: &Key, id: &str, action: Action, cx: &mut Context<Self>) {
         if Key::from_path(&self.path).as_ref() != Some(key) {
@@ -673,19 +677,17 @@ impl Desktop {
                 .detach();
             }
             Action::AttachmentPreview { language, source } => {
+                self.request += 1;
+                let request = self.request;
                 let key = key.clone();
                 cx.spawn(async move |view, cx| {
-                    let preview = cx
+                    let display = cx
                         .background_executor()
-                        .spawn(
-                            async move { crate::worker::preview("source.txt", source.as_bytes()) },
-                        )
+                        .spawn(async move { crate::attachment::diagram(&language, &source) })
                         .await;
                     let _ = view.update(cx, |t, cx| {
-                        if Key::from_path(&t.path) == Some(key) {
-                            t.preview = Some((language, preview, false));
-                            cx.notify()
-                        }
+                        t.show_file(&key, request, display);
+                        cx.notify()
                     });
                 })
                 .detach();

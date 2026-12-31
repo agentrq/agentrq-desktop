@@ -568,76 +568,20 @@ impl Desktop {
         }
     }
 
-    fn preview_file(&mut self, file: Attachment, cx: &mut Context<Self>) {
-        let mime = match file
-            .filename
-            .rsplit('.')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "html" | "htm" => "text/html",
-            "pdf" => "application/pdf",
-            "md" | "txt" | "json" | "csv" | "png" | "jpg" | "jpeg" | "gif" => {
-                if let Some(key) = Key::from_path(&self.path) {
-                    self.file(key, file, cx)
-                }
-                return;
-            }
-            _ => "text/plain",
-        };
-        let Some(key) = Key::from_path(&self.path) else {
+    fn show_file(&mut self, key: &Key, request: u64, display: crate::attachment::Display) {
+        if request != self.request || Key::from_path(&self.path).as_ref() != Some(key) {
             return;
-        };
-        let profile = self.profile.clone();
-        let api = cx
-            .try_global::<terminal::SessionClient>()
-            .map(|a| a.0.clone());
-        self.request += 1;
-        let request = self.request;
-        cx.spawn(async move |this, cx| {
-            let data = cx
-                .background_executor()
-                .spawn(async move {
-                    // Only the file picker supplies a path. A server ID is never a path.
-                    if let Some(path) = file.selected {
-                        use std::io::Read;
-                        let mut bytes = Vec::new();
-                        std::fs::File::open(path)
-                            .ok()?
-                            .take(32 * 1024 * 1024 + 1)
-                            .read_to_end(&mut bytes)
-                            .ok()?;
-                        return (bytes.len() <= 32 * 1024 * 1024).then_some(bytes);
-                    }
-                    let api = api?;
-                    let get =
-                        client::routes::get_workspaces_id_tasks_task_id_attachments_attachment_id(
-                            &key.space, &key.id, &file.id,
-                        );
-                    tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .ok()?
-                        .block_on(get.send(&api))
-                        .ok()
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if request != this.request || profile != this.profile {
-                    return;
-                }
-                if let Some(bytes) = data {
-                    this.pending_file = Some(guest::Attachment::new(file.filename, mime, bytes));
-                    this.panel = true;
-                } else {
-                    this.toast = Some("Cannot preview this attachment".into());
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        }
+        match display {
+            crate::attachment::Display::Panel(file) => {
+                self.preview = None;
+                self.pending_file = Some(file);
+                self.panel = true;
+            }
+            crate::attachment::Display::Native(name, preview) => {
+                self.preview = Some((name, preview, false));
+            }
+        }
     }
 }
 

@@ -69,6 +69,7 @@ pub struct Attachment {
     pub selected: Option<std::path::PathBuf>,
     pub id: String,
     pub filename: String,
+    pub mime: String,
 }
 
 #[derive(Default)]
@@ -253,6 +254,7 @@ pub fn demo_thread(key: &Key) -> Thread {
                 .into_iter()
                 .map(|(id, suffix)| Attachment {
                     selected: None,
+                    mime: String::new(),
                     id: id.into(),
                     filename: format!("readings.{suffix}"),
                 })

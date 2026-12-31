@@ -28,11 +28,16 @@ const PDF_CSP: &str = concat!(
 );
 const CSP: &str = "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'";
 
+// The media controls use the engine’s own scripts. Only a fixed, locally
+// generated document may use them. Page scripts and network loads stay denied.
+const MEDIA_CSP: &str = "sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; media-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'";
+
 #[derive(Clone)]
 pub struct Attachment {
     pub name: String,
     mime: &'static str,
     body: Arc<[u8]>,
+    media: bool,
 }
 impl Attachment {
     /// Only bytes already fetched by the caller. Never take a path or authenticated URL.
@@ -49,7 +54,29 @@ impl Attachment {
             name,
             mime,
             body: body.into(),
+            media: false,
         }
+    }
+    pub fn media(name: String, mime: &str, encoded: String) -> Self {
+        let tag = if mime.starts_with("audio/") {
+            "audio"
+        } else {
+            "video"
+        };
+        if !(mime.starts_with("audio/") || mime.starts_with("video/"))
+            || !mime.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'/')
+            || !encoded
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='))
+        {
+            return Self::new(name, "text/plain", b"Invalid media".to_vec());
+        }
+        let html = format!(
+            r#"<!doctype html><meta name="viewport" content="width=device-width"><style>body{{margin:0;background:#101114;display:grid;place-items:center;height:100vh}}{tag}{{width:100%;max-height:100vh}}</style><{tag} controls playsinline preload="metadata" src="data:{mime};base64,{encoded}">Unsupported media format.</{tag}>"#
+        );
+        let mut file = Self::new(name, "text/html", html.into_bytes());
+        file.media = true;
+        file
     }
     fn linux_pdf(&self) -> bool {
         cfg!(target_os = "linux") && self.mime == "application/pdf"
@@ -61,7 +88,13 @@ impl Attachment {
             .header("Content-Type", self.mime)
             .header(
                 "Content-Security-Policy",
-                if self.linux_pdf() { PDF_CSP } else { CSP },
+                if self.media {
+                    MEDIA_CSP
+                } else if self.linux_pdf() {
+                    PDF_CSP
+                } else {
+                    CSP
+                },
             )
             .header("X-Content-Type-Options", "nosniff")
             .header("Cache-Control", "no-store")
@@ -72,7 +105,7 @@ impl Attachment {
     pub fn configure<'a>(&self, builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
         let file = self.clone();
         // The built-in Linux PDF viewer needs its own scripts to paint pages.
-        let builder = if self.linux_pdf() {
+        let builder = if self.linux_pdf() || self.media {
             builder
         } else {
             builder.with_javascript_disabled()
@@ -135,4 +168,17 @@ fn pdf_policy_is_local_and_requires_pdf_bytes() {
         b"<script>1</script>".to_vec(),
     );
     assert!(!spoof.linux_pdf());
+}
+
+#[test]
+fn player_accepts_only_embedded_bytes() {
+    let file = Attachment::media("demo".into(), "video/mp4", "PHNjcmlwdD4=".into());
+    let html = std::str::from_utf8(&file.body).unwrap();
+    assert!(
+        html.contains("<video controls") && html.contains("data:video/mp4;base64,PHNjcmlwdD4=")
+    );
+    assert!(!html.contains("<script>") && !html.contains("autoplay"));
+    assert!(!Attachment::media("demo".into(), "audio/wav", "<script>".into()).media);
+    assert!(!Attachment::media("demo".into(), "audio/wav;url", "".into()).media);
+    assert!(!Attachment::new("demo".into(), "text/html", file.body.to_vec()).media);
 }

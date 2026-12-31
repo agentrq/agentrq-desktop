@@ -52,6 +52,7 @@ impl Desktop {
         }));
     }
     pub(super) fn route_changed(&mut self) {
+        self.request += 1;
         self.preview = None;
         self.trajectory = false;
         let team = self.team().trim_start_matches("/teams/").to_string();
@@ -218,11 +219,7 @@ impl Desktop {
                 }
                 self.toast = Some(error);
             }
-            Update::Preview(k, name, view) => {
-                if Key::from_path(&self.path).as_ref() == Some(&k) {
-                    self.preview = Some((name, view, false))
-                }
-            }
+            Update::Preview(k, request, display) => self.show_file(&k, request, display),
             Update::Notice(error) => self.toast = Some(error),
         }
     }
