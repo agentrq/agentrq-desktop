@@ -270,11 +270,11 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
     };
     let mut body = col().gap(px(12.));
     if list(&data["workspaces"]).is_empty() {
-        return p.help("No workspaces to share.");
+        body = body.child(p.help("No workspaces to share."));
     }
     for w in list(&data["workspaces"])
         .iter()
-        .filter(|w| w["forkOf"].is_null())
+        .filter(|w| s(&w["forkOfId"]).is_empty())
     {
         let id = s(&w["id"]).to_owned();
         body = body.child(
@@ -307,25 +307,20 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
             values[k] = json!(on);
             body = body.child(p.toggle(&key, label, on, cx))
         }
-        if let Some(share) = existing {
+        if existing.is_some() {
             let remove = id.clone();
-            body = body.child(p.confirm("Unshare", &format!("unshare-{id}"), cx, move |p, cx| {
-                p.run(
-                    request!(
-                        r::delete_workspaces_id_shares_team_id(&remove, &p.segment(2))
-                            .query("version", version)
-                    ),
-                    Page::saved,
-                    cx,
-                )
-            }));
-            if let Some(tw) = share["teamWorkspaceId"].as_str() {
-                body = body.child(p.link(
-                    "Settings",
-                    format!("/teams/{team}/team-workspaces/{tw}/settings"),
-                    cx,
-                ))
-            }
+            body = body.child(
+                p.confirm("Unshare", &format!("unshare-{id}"), cx, move |p, cx| {
+                    p.run(
+                        request!(
+                            r::delete_workspaces_id_shares_team_id(&remove, &p.segment(2))
+                                .query("version", version)
+                        ),
+                        Page::saved,
+                        cx,
+                    )
+                }),
+            );
         }
         body = body.child(p.button("Save sharing", cx, move |p, _, cx| {
             p.run(
@@ -338,5 +333,56 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
             )
         }))
     }
+    let Some(shared) = p.read(
+        "shared",
+        json!({"workspaces":[{"name":"Studio","teamWorkspaceId":"studio"}]}),
+        request!(r::get_teams_team_id_workspaces(team)),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let names = shared_names(&shared["workspaces"]);
+    body = body
+        .child(p.heading("Team workspaces"))
+        .child(p.help("Open settings to edit the team’s mission, self-learning note and skills."));
+    if names.is_empty() {
+        body = body.child(p.help("No workspace is shared with the team yet."))
+    }
+    for (name, id) in names {
+        body = body.child(
+            row()
+                .justify_between()
+                .child(p.heading(name.to_owned()))
+                .child(p.link(
+                    "Settings",
+                    format!("/teams/{team}/team-workspaces/{id}/settings"),
+                    cx,
+                )),
+        );
+    }
     body
+}
+
+fn shared_names(workspaces: &Value) -> Vec<(&str, &str)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut names = Vec::new();
+    for w in list(workspaces) {
+        let id = s(&w["teamWorkspaceId"]);
+        if !id.is_empty() && seen.insert(id) {
+            let name = w["sharedName"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(s(&w["name"]));
+            names.push((name, id));
+        }
+    }
+    names.sort_by_key(|(name, _)| name.to_lowercase());
+    names
+}
+
+#[test]
+fn group_shared_workspaces() {
+    let spaces = json!([{"name":"Duplicate","sharedName":"Search","teamWorkspaceId":"1"},{"name":"Tools","teamWorkspaceId":"1"},{"name":"Build","teamWorkspaceId":"2"},{"name":"Private"}]);
+    assert_eq!(shared_names(&spaces), [("Build", "2"), ("Search", "1")]);
+    assert!(shared_names(&Value::Null).is_empty());
 }
