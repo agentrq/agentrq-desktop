@@ -7,7 +7,7 @@
  *
  * Source: `frontend/public/large-icon.png` (the 1024x1024 source sharing the mark
  * with `favicon.svg` from `generate-icons.mjs`).
- * Writes to `src-tauri/icons/` and keeps only the desktop icon formats.
+ * Writes to `bundle/icons/` and keeps only the desktop icon formats.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -17,15 +17,15 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const TAURI_ROOT = join(__dirname, '..')
+const NATIVE_ROOT = join(__dirname, '..')
 // The agentrq submodule beside this folder: the frontend lives there.
-const AGENTRQ_ROOT = join(TAURI_ROOT, '..', 'agentrq')
+const AGENTRQ_ROOT = join(NATIVE_ROOT, '..', 'agentrq')
 const SOURCE_ICON = join(AGENTRQ_ROOT, 'frontend', 'public', 'large-icon.png')
-const OUTPUT_DIR = join(TAURI_ROOT, 'src-tauri', 'icons')
+const OUTPUT_DIR = join(NATIVE_ROOT, 'bundle', 'icons')
 
 export async function generateIcons() {
   const r = spawnSync('npx', ['tauri', 'icon', SOURCE_ICON, '-o', OUTPUT_DIR], {
-    cwd: TAURI_ROOT,
+    cwd: NATIVE_ROOT,
     stdio: 'inherit',
   })
   if (r.status !== 0) {

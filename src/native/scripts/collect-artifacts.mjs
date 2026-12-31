@@ -15,8 +15,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const TAURI_ROOT = join(__dirname, '..')
-const REPO_ROOT = join(TAURI_ROOT, '..')
+const NATIVE_ROOT = join(__dirname, '..')
+const REPO_ROOT = join(NATIVE_ROOT, '..')
 
 // Only the top level of each target dir: the rest of `bundle/` is the bundler's
 // working files (the AppDir, the deb staging dir, the dmg scripts).
@@ -47,7 +47,7 @@ const UPDATER_PLATFORMS = {
 }
 
 function tauriVersion() {
-  return JSON.parse(readFileSync(join(TAURI_ROOT, 'src-tauri', 'tauri.conf.json'), 'utf8')).version
+  return JSON.parse(readFileSync(join(NATIVE_ROOT, 'bundle', 'tauri.conf.json'), 'utf8')).version
 }
 
 function topLevelFiles(dir) {
@@ -58,7 +58,7 @@ function topLevelFiles(dir) {
 }
 
 export function collectArtifacts({
-  bundleDir = join(TAURI_ROOT, 'src-tauri', 'target', 'release', 'bundle'),
+  bundleDir = join(NATIVE_ROOT, 'bundle', 'target', 'release', 'bundle'),
   outDir = join(REPO_ROOT, 'tauri-release'),
   version = tauriVersion(),
   platform,

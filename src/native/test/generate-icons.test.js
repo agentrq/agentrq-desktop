@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/generate-icons.mjs', import.meta.url))
-const ICONS = path.join(path.dirname(SCRIPT), '..', 'src-tauri', 'icons')
+const ICONS = path.join(path.dirname(SCRIPT), '..', 'bundle', 'icons')
 
 const spawnSync = vi.fn()
 const rm = vi.fn(async () => {})

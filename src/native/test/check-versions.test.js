@@ -9,9 +9,9 @@ import { VERSION_FILES, cargoVersion, check, versionOf } from '../scripts/check-
 
 const files = (version, overrides = {}) => ({
   'package.json': JSON.stringify({ version }),
-  'src-tauri/tauri.conf.json': JSON.stringify({ version }),
-  'src-tauri/Cargo.toml': `[package]\nname = "a"\nversion = "${version}"\n`,
-  'core/Cargo.toml': `[package]\nversion = "${version}"\n`,
+  'bundle/tauri.conf.json': JSON.stringify({ version }),
+  'Cargo.toml': `[workspace.package]\nname = "a"\nversion = "${version}"\n`,
+  'crates/core/Cargo.toml': `[package]\nversion = "${version}"\n`,
   ...overrides,
 })
 
@@ -32,9 +32,9 @@ describe('check-versions', () => {
   })
 
   it('names a file with no version, and versions that differ', () => {
-    expect(check(files('1.0.0', { 'core/Cargo.toml': '' }))).toEqual(['core/Cargo.toml has no version'])
+    expect(check(files('1.0.0', { 'crates/core/Cargo.toml': '' }))).toEqual(['crates/core/Cargo.toml has no version'])
     expect(check(files('1.0.0', { 'package.json': '{"version": "1.0.1"}' }))).toEqual([
-      'versions differ: package.json 1.0.1, src-tauri/tauri.conf.json 1.0.0, src-tauri/Cargo.toml 1.0.0, core/Cargo.toml 1.0.0',
+      'versions differ: package.json 1.0.1, bundle/tauri.conf.json 1.0.0, Cargo.toml 1.0.0, crates/core/Cargo.toml 1.0.0',
     ])
   })
 

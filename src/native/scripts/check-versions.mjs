@@ -14,14 +14,14 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 /** Where each version lives, relative to this app's folder. */
-export const VERSION_FILES = ['package.json', 'src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml', 'core/Cargo.toml']
+export const VERSION_FILES = ['package.json', 'bundle/tauri.conf.json', 'Cargo.toml', 'crates/core/Cargo.toml']
 
 /** The package's own version from a Cargo.toml: only the `[package]` table counts. */
-export function cargoVersion(contents) {
+export function cargoVersion(contents, table = '[package]') {
   let inPackage = false
   for (const raw of contents.split('\n')) {
     const line = raw.trim()
-    if (line.startsWith('[')) inPackage = line === '[package]'
+    if (line.startsWith('[')) inPackage = line === table
     else if (inPackage) {
       const match = /^version\s*=\s*"([^"]+)"/.exec(line)
       if (match) return match[1]
@@ -32,7 +32,7 @@ export function cargoVersion(contents) {
 
 /** The version a file carries, or null. */
 export function versionOf(file, contents) {
-  if (file.endsWith('.toml')) return cargoVersion(contents)
+  if (file.endsWith('.toml')) return cargoVersion(contents, file === 'Cargo.toml' ? '[workspace.package]' : '[package]')
   try {
     const version = JSON.parse(contents).version
     return typeof version === 'string' && version !== '' ? version : null

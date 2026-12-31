@@ -4,7 +4,7 @@
 
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { addOnNames, agentrqFromPro } from '../tauri/scripts/link-addons.mjs'
+import { addOnNames, agentrqFromPro } from './scripts/link-addons.mjs'
 
 const src = fileURLToPath(new URL('../', import.meta.url))
 const frontend = src + 'agentrq/frontend'

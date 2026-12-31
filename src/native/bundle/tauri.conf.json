@@ -4,19 +4,14 @@
   "mainBinaryName": "agentrq-tauri",
   "version": "0.39.3",
   "identifier": "com.agentrq.desktop.tauri",
-  "build": {
-    "beforeDevCommand": "npm run dev:renderer",
-    "devUrl": "http://localhost:5175",
-    "beforeBuildCommand": "npm run build:renderer",
-    "frontendDist": "../dist/renderer"
-  },
-  "app": {
-    "windows": [],
-    "security": { "csp": null }
-  },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage", "nsis", "dmg"],
+    "targets": [
+      "deb",
+      "appimage",
+      "nsis",
+      "dmg"
+    ],
     "createUpdaterArtifacts": true,
     "category": "DeveloperTool",
     "copyright": "Copyright © 2026 Contextual, Inc.",
@@ -46,9 +41,15 @@
       "deb": {
         "section": "devel",
         "priority": "optional",
-        "depends": ["libayatana-appindicator3-1"],
-        "conflicts": ["agent-rq-tauri"],
-        "replaces": ["agent-rq-tauri"]
+        "depends": [
+          "libayatana-appindicator3-1"
+        ],
+        "conflicts": [
+          "agent-rq-tauri"
+        ],
+        "replaces": [
+          "agent-rq-tauri"
+        ]
       }
     }
   },

@@ -12,7 +12,7 @@ import { collectArtifacts, generateManifest, run } from '../scripts/collect-arti
 const SCRIPT = fileURLToPath(new URL('../scripts/collect-artifacts.mjs', import.meta.url))
 const FIXTURES = fileURLToPath(new URL('./fixtures/tauri-bundles/', import.meta.url))
 const VERSION = JSON.parse(
-  fs.readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8')
+  fs.readFileSync(new URL('../bundle/tauri.conf.json', import.meta.url), 'utf8')
 ).version
 const RELEASE = 'https://github.com/agentrq/agentrq-desktop/releases/download/v0.13.4'
 

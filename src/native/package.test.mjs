@@ -7,11 +7,11 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import test from 'node:test'
-import { packagePlan, previewConfig, stagePreview, windowsResource } from './package.mjs'
+import { packagePlan, previewConfig, stageBundle, windowsResource } from './package.mjs'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const manifest = read('Cargo.toml')
-const app = JSON.parse(read('../tauri/src-tauri/tauri.conf.json'))
+const app = JSON.parse(read('bundle/tauri.conf.json'))
 
 test('only native release targets, no shell resources or updater signatures', () => {
   for (const arch of ['arm64', 'x64']) {
@@ -66,7 +66,7 @@ test('Preview has no shell associations, migration hooks or updater', () => {
 test('a staging directory under the native workspace owns its Cargo metadata', () => {
   const stage = mkdtempSync(join(import.meta.dirname, 'bundle-'))
   try {
-    const cwd = stagePreview(stage, () => {})
+    const cwd = stageBundle(stage, () => {}, true)
     const metadata = execFileSync('cargo', ['metadata', '--no-deps', '--format-version=1'], { cwd })
     const { workspace_root, packages } = JSON.parse(metadata)
     assert.equal(realpathSync(workspace_root), realpathSync(cwd))
@@ -79,9 +79,26 @@ test('a staging directory under the native workspace owns its Cargo metadata', (
 })
 
 test('both macOS variants describe microphone use and allow audio input', () => {
-  const info = read('../tauri/src-tauri/Info.plist')
-  const entitlements = read('../tauri/src-tauri/entitlements.mac.plist')
+  const info = read('bundle/Info.plist')
+  const entitlements = read('bundle/entitlements.mac.plist')
   assert.match(info, /NSMicrophoneUsageDescription<\/key>\s*<string>[^<]*microphone/)
   assert.match(entitlements, /com.apple.security.device.audio-input<\/key>\s*<true\/>/)
   assert.equal(previewConfig().bundle.macOS.entitlements, app.bundle.macOS.entitlements)
+})
+
+test('release staging keeps the installed identity, feed and signing settings', () => {
+  const stage = mkdtempSync(join(import.meta.dirname, 'bundle-'))
+  try {
+    const project = stageBundle(stage)
+    assert.deepEqual(JSON.parse(readFileSync(join(project, 'tauri.conf.json'))), app)
+    assert.equal(app.build, undefined)
+    assert.ok(readFileSync(join(project, app.bundle.windows.nsis.installerHooks)).length)
+    for (const os of ['darwin', 'linux', 'win32']) {
+      const { bundle } = packagePlan(os, 'x64', manifest, true, true)
+      assert.equal(bundle.createUpdaterArtifacts, true)
+      assert.equal(bundle.macOS?.signingIdentity, undefined)
+    }
+  } finally {
+    rmSync(stage, { recursive: true })
+  }
 })

@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { link } from '../../tauri/scripts/link-addons.mjs'
+import { link } from '../scripts/link-addons.mjs'
 
 export const desktop = fileURLToPath(new URL('../../../', import.meta.url))
 export const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -23,7 +23,7 @@ export function archive(base, track, source, repositories = join(desktop, 'src')
     execFileSync('tar', ['-xf', '../../' + name + '.tar'], { cwd: folder })
   }
   const root = join(src, 'agentrq/frontend')
-  copyFileSync(new URL('../../tauri/scripts/link-addons.mjs', import.meta.url), join(root, 'link-addons.mjs'))
+  copyFileSync(new URL('../scripts/link-addons.mjs', import.meta.url), join(root, 'link-addons.mjs'))
   link(src, { exclude: () => join(src, 'exclude') })
   const html = readFileSync(join(src, 'agentrq/desktop/src/renderer/index.html'), 'utf8')
   writeFileSync(join(root, 'index.html'), html.replace('/main.js', '/entry.mjs'))
