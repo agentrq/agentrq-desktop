@@ -6,7 +6,7 @@
 //! exactly the checked bytes, even if the selected file has since changed.
 use super::account::*;
 use std::{
-    io::{Read, Write},
+    io::Read,
     path::Path,
     sync::Arc,
 };
@@ -80,8 +80,7 @@ impl Page {
                                     }
                                     .response(&api)
                                     .await?;
-                                    let mut file = std::fs::File::create_new(path)?;
-                                    file.write_all(&reply.body)?;
+                                    crate::attachment::save(&path, &reply.body)?;
                                     Ok(json!(
                                         reply
                                             .notes

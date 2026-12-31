@@ -601,6 +601,7 @@ impl Desktop {
         let fid = file.id.unwrap_or_default();
         let name = file.filename.unwrap_or_default();
         let mime = file.mime_type.unwrap_or_default();
+        let suggested = name.clone();
         let team = self.team().trim_start_matches("/teams/").to_owned();
         let path = self.path.clone();
         self.request += 1;
@@ -641,16 +642,15 @@ impl Desktop {
                         }
                     }
                     Ok(Err(bytes)) => {
-                        let pick =
-                            cx.prompt_for_new_path(std::path::Path::new("."), Some("attachment"));
+                        let pick = cx.prompt_for_new_path(
+                            std::path::Path::new("."),
+                            Some(&crate::attachment::save_name(&suggested)),
+                        );
                         cx.spawn(async move |this, cx| {
                             if let Ok(Ok(Some(dest))) = pick.await {
                                 let result = cx
                                     .background_executor()
-                                    .spawn(async move {
-                                        use std::io::Write;
-                                        std::fs::File::create_new(dest)?.write_all(&bytes)
-                                    })
+                                    .spawn(async move { crate::attachment::save(&dest, &bytes) })
                                     .await;
                                 let _ = this.update(cx, |t, cx| {
                                     t.toast = Some(match result {

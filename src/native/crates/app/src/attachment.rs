@@ -6,8 +6,38 @@
 //! attachment guest receives one inert document, never a path or signed URL.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use content::preview::Preview;
-use std::io::Read;
+use std::io::{Read, Write};
 
+/// Write over a path the save dialog already confirmed. An older file stays
+/// whole when this fails.
+pub fn save(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".{}.part", std::process::id()));
+    let part = std::path::PathBuf::from(part);
+    std::fs::File::create(&part)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&part, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&part);
+        })
+}
+/// The name to offer for a file the server named: never a path.
+pub fn save_name(name: &str) -> String {
+    let name: String = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control() && !r#":*?"<>|"#.contains(*c))
+        .collect();
+    match name.trim_matches([' ', '.']) {
+        "" => "attachment".into(),
+        _ => name,
+    }
+}
 pub enum Display {
     Native(String, Preview),
     Panel(guest::Attachment),
@@ -139,6 +169,28 @@ pub fn diagram(language: &str, source: &str) -> Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saving_replaces_the_confirmed_file() {
+        let dir = std::env::temp_dir().join(format!("agentrq-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("export.gz");
+        save(&file, b"old").unwrap();
+        save(&file, b"new").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        // A folder cannot be replaced, and nothing is left behind.
+        assert!(save(&dir, b"x").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn a_suggested_name_is_never_a_path() {
+        assert_eq!(save_name("report.pdf"), "report.pdf");
+        assert_eq!(save_name("../../.ssh/config"), "config");
+        assert_eq!(save_name("a\\b:\u{7}c.txt"), "bc.txt");
+        for bad in ["", "..", "dir/", " . "] {
+            assert_eq!(save_name(bad), "attachment");
+        }
+    }
     #[test]
     fn media_is_local_and_inert() {
         assert!(media("video/mp4\" onplay=\"").is_none());
