@@ -220,6 +220,8 @@ impl Thread {
     }
 }
 
+type Member<'a> = (&'a Space, Option<&'a Task>, Tone);
+
 #[derive(Default)]
 pub struct Board {
     pub pages: std::collections::HashMap<String, Option<usize>>,
@@ -303,66 +305,79 @@ impl Board {
                 .space(&task.key.space)
                 .is_some_and(|w| w.name.to_lowercase().contains(query))
     }
-    pub fn roots(&self) -> Vec<&Space> {
-        let mut roots: Vec<_> = self
-            .spaces
-            .iter()
-            .filter(|w| w.parent.is_empty() || self.space(&w.parent).is_none())
-            .collect();
+    /// Group each space and its fallback task once, including while the
+    /// overview is loading. Preserve input order for equal sort keys.
+    pub fn families(&self) -> Vec<(&Space, Vec<Member<'_>>)> {
+        use std::collections::{HashMap, HashSet};
+        let ids: HashSet<_> = self.spaces.iter().map(|w| w.id.as_str()).collect();
+        let mut forks: HashMap<&str, Vec<&Space>> = HashMap::new();
+        let mut roots = Vec::new();
+        for w in &self.spaces {
+            if w.parent.is_empty() || !ids.contains(w.parent.as_str()) {
+                roots.push(w);
+            } else {
+                forks.entry(&w.parent).or_default().push(w);
+            }
+        }
+        let mut fallback = HashMap::new();
+        if self.spaces.iter().any(|w| w.overview.is_none()) {
+            for task in &self.tasks {
+                let rank = match task.status.as_str() {
+                    "ongoing" => 0,
+                    "blocked" => 1,
+                    "notstarted" => 2,
+                    "completed" => 3,
+                    _ => continue,
+                };
+                let best = fallback
+                    .entry(task.key.space.as_str())
+                    .or_insert((rank, task));
+                if rank < best.0 {
+                    *best = (rank, task);
+                }
+            }
+        }
         roots.sort_by_cached_key(|w| {
             let supervisor = w.name == "supervisor" && w.parent.is_empty();
             let online = w.connected
-                || self
-                    .spaces
-                    .iter()
-                    .any(|fork| fork.parent == w.id && fork.connected);
+                || forks
+                    .get(w.id.as_str())
+                    .is_some_and(|members| members.iter().any(|v| v.connected));
             (!supervisor, !online, natural_name(&w.name))
         });
         roots
-    }
-    pub fn children(&self, parent: &Space) -> Vec<(&Space, Option<&Task>, Tone)> {
-        let mut children: Vec<_> = self
-            .spaces
-            .iter()
-            .filter(|w| w.id == parent.id || w.parent == parent.id)
-            .map(|w| {
-                let fork = !w.parent.is_empty();
-                let task = if let Some(o) = &w.overview {
-                    o.current
-                        .as_ref()
-                        .or_else(|| o.next.as_ref().filter(|_| fork))
-                } else {
-                    // Before the overview arrives, keep the live board usable.
-                    self.tasks
-                        .iter()
-                        .filter(|t| t.key.space == w.id)
-                        .filter(|t| {
-                            matches!(t.status.as_str(), "ongoing" | "blocked")
-                                || fork && matches!(t.status.as_str(), "notstarted" | "completed")
-                        })
-                        .min_by_key(|t| match t.status.as_str() {
-                            "ongoing" => 0,
-                            "blocked" => 1,
-                            "notstarted" => 2,
-                            _ => 3,
-                        })
-                };
-                let tone = if w.asking
-                    || w.overview.as_ref().and_then(|o| o.activity) == Some(Tone::Pending)
-                {
-                    Tone::Pending
-                } else if !w.connected && task.is_some_and(|t| t.status == "ongoing") {
-                    Tone::Stalled
-                } else {
-                    task.map_or(Tone::Idle, Task::tone)
-                };
-                (w, task, tone)
+            .into_iter()
+            .map(|parent| {
+                let mut members = forks.remove(parent.id.as_str()).unwrap_or_default();
+                members.sort_by_cached_key(|w| (!w.connected, natural_name(&w.name)));
+                let children = std::iter::once(parent)
+                    .chain(members)
+                    .map(|w| {
+                        let fork = !w.parent.is_empty();
+                        let task = if let Some(o) = &w.overview {
+                            o.current
+                                .as_ref()
+                                .or_else(|| o.next.as_ref().filter(|_| fork))
+                        } else {
+                            fallback
+                                .get(w.id.as_str())
+                                .and_then(|&(rank, t)| (rank < 2 || fork).then_some(t))
+                        };
+                        let tone = if w.asking
+                            || w.overview.as_ref().and_then(|o| o.activity) == Some(Tone::Pending)
+                        {
+                            Tone::Pending
+                        } else if !w.connected && task.is_some_and(|t| t.status == "ongoing") {
+                            Tone::Stalled
+                        } else {
+                            task.map_or(Tone::Idle, Task::tone)
+                        };
+                        (w, task, tone)
+                    })
+                    .collect();
+                (parent, children)
             })
-            .collect();
-        children.sort_by_cached_key(|(w, _, _)| {
-            (w.id != parent.id, !w.connected, natural_name(&w.name))
-        });
-        children
+            .collect()
     }
 }
 
@@ -519,11 +534,15 @@ mod tests {
             });
         }
         assert_eq!(
-            b.roots().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            b.families()
+                .iter()
+                .map(|(s, _)| s.id.as_str())
+                .collect::<Vec<_>>(),
             ["supervisor", "z2", "z10", "a"]
         );
         assert_eq!(
-            b.children(&b.spaces[1])
+            b.families()[1]
+                .1
                 .iter()
                 .map(|r| r.0.id.as_str())
                 .collect::<Vec<_>>(),
@@ -531,9 +550,35 @@ mod tests {
         );
     }
     #[test]
+    fn sidebar_uses_the_first_highest_priority_task_until_overview_arrives() {
+        let mut b = Board::demo();
+        let mut task = b.tasks[0].clone();
+        b.tasks.clear();
+        for status in [
+            "completed",
+            "rejected",
+            "notstarted",
+            "blocked",
+            "ongoing",
+            "ongoing",
+        ] {
+            task.key.id = b.tasks.len().to_string();
+            task.status = status.into();
+            b.tasks.push(task.clone());
+        }
+        assert_eq!(b.families()[0].1[0].1.unwrap().key.id, "4");
+        b.tasks.truncate(3);
+        assert!(b.families()[0].1[0].1.is_none());
+        for t in &mut b.tasks {
+            t.key.space = "w1".into();
+        }
+        assert_eq!(b.families()[0].1[1].1.unwrap().key.id, "2");
+    }
+
+    #[test]
     fn fork_order_and_filters() {
         let b = Board::demo();
-        let rows = b.children(&b.spaces[0]);
+        let rows = &b.families()[0].1;
         assert_eq!(
             rows.iter()
                 .map(|(s, _, _)| s.id.as_str())

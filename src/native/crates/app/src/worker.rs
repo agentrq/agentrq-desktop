@@ -1368,7 +1368,7 @@ mod tests {
             board.spaces[0].overview.as_ref().unwrap().activity,
             Some(ui::theme::Tone::Blocked)
         );
-        let row = board.children(&board.spaces[0])[0];
+        let row = board.families()[0].1[0];
         assert_eq!(row.1.unwrap().key.id, "a");
         assert_eq!(row.2, ui::theme::Tone::Stalled);
         for (status, expected) in [
@@ -1384,9 +1384,9 @@ mod tests {
                 .1,
             );
             board.spaces[0].parent.clear();
-            assert!(board.children(&board.spaces[0])[0].1.is_none());
+            assert!(board.families()[0].1[0].1.is_none());
             board.spaces[0].parent = "p".into();
-            let row = board.children(&board.spaces[0])[0];
+            let row = board.families()[0].1[0];
             assert_eq!(row.1.map(|t| t.key.id.as_str()), expected);
             assert_eq!(row.2, ui::theme::Tone::Pending);
         }

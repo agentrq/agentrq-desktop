@@ -203,8 +203,7 @@ impl Desktop {
                         )
                     }),
             );
-        for parent in self.board.roots() {
-            let mut children = self.board.children(parent);
+        for (parent, mut children) in self.board.families() {
             let path = format!("/workspaces/{}", parent.id);
             let folded = self.folded.contains(&parent.id);
             let height = if children.len() > 1 { 38. } else { 28. };
