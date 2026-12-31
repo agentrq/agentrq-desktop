@@ -6,11 +6,11 @@
 use super::*;
 pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
     let team = segment(&t.path, "teams");
-    let ws = query(&t.path, "workspace").to_owned();
+    let ws = decode(query(&t.path, "workspace"));
     let suffix = if ws.is_empty() {
         String::new()
     } else {
-        format!("?workspace={ws}")
+        format!("?workspace={}", encode(&ws))
     };
     let mut header = column().mb(px(32.)).gap(px(4.)).child(heading(
         if ws.is_empty() {
@@ -47,7 +47,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             if !name.is_empty() && shown.insert(name) {
                 links = links.child(link(
                     name,
-                    format!("/teams/{team}/analytics?workspace={name}"),
+                    format!("/teams/{team}/analytics?workspace={}", encode(name)),
                     p,
                     cx,
                 ))
