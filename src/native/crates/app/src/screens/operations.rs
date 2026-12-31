@@ -93,6 +93,8 @@ mod hook_new;
 mod hook_registration;
 #[path = "hooks.rs"]
 mod hooks;
+#[path = "workflows.rs"]
+mod workflows;
 
 pub(crate) fn page(
     key: &'static str,
@@ -188,6 +190,7 @@ struct Ops {
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
+        "V030" => workflows::load(api, id).await,
         "V011" => hook_registration::load(api, id).await,
         "V010" => hook_new::load(api, id).await,
         "V012" => hooks::load(api, id).await,
@@ -252,6 +255,7 @@ impl Ops {
         if self.demo {
             self.data = match key {
                 // Demo page
+                "V030" => workflows::demo(&id),
                 "V011" => hook_registration::demo(&id),
                 "V010" => hook_new::demo(&id),
                 "V012" => hooks::demo(&id),
@@ -524,6 +528,7 @@ impl Ops {
         } else if key == "c" && e.keystroke.modifiers == Modifiers::default() {
             match self.key {
                 "V007" => self.open("New event", Value::Null),
+                "V030" => self.open("New workflow", json!({})),
                 "V012" => self.go("/events/hooks/new".into(), cx),
                 _ => return,
             }
@@ -557,6 +562,7 @@ impl Render for Ops {
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
+                "V030" => workflows::render(self, cx),
                 "V011" => hook_registration::render(self, cx),
                 "V010" => hook_new::render(self, cx),
                 "V012" => hooks::render(self, cx),

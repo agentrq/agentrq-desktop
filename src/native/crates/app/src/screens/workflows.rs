@@ -2,10 +2,181 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V030 · Workflows
-use super::Screen;
-use gpui::Div;
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Workflows")
+//! V030 · Workflows grouped by configuration status.
+use super::*;
+pub(super) fn demo(_: &str) -> Value {
+    json!({"events":events::demo("")["events"],"workflows":[{"id":"wf0","name":"nightly_review","description":"Review observations and publish notes","startEventId":"e0","stepCount":2,"workspaceCount":1},{"id":"wf1","name":"weather_watch","description":"Notify the next shift"}]})
+}
+pub(super) async fn load(api: Api, _: &str) -> Result<Value> {
+    let (w, e) = tokio::try_join!(get_workflows().send(&api), get_events().send(&api))?;
+    Ok(json!({"workflows":w.workflows,"events":e.events}))
+}
+pub(super) fn lookup(data: &Value, source: &str, key: &str) -> String {
+    list(&data[source])
+        .iter()
+        .find(|v| v["id"] == key)
+        .map(name)
+        .unwrap_or_else(|| key.to_owned())
+}
+pub(super) fn editor(o: &mut Ops, cx: &mut Cx) -> Div {
+    let w = o.item.clone();
+    let edit = !id(&w).is_empty();
+    let body = col()
+        .gap(px(12.))
+        .child(o.input("name", "Workflow name", s(&w["name"]), 1, cx))
+        .child(o.input("description", "Description", s(&w["description"]), 3, cx))
+        .child(o.options("startEventId", "Start event", "events", true, cx));
+    o.form(if edit{"Edit workflow"}else{"New workflow"},body,if edit{"Save changes"}else{"Create workflow"},cx,move|o,cx|{
+ let Some(name)=identifier(&o.val("name",cx))else{o.error="Start with a letter and use up to 129 characters.".into();return};
+ let payload=json!({"name":name,"description":o.val("description",cx),"startEventId":s(&o.item["startEventId"])});
+ if edit{save!(o,cx,patch_workflows_id(&o.id,&Default::default()).json(&payload),move|o,d,cx|{if o.demo{for(k,v) in payload.as_object().unwrap(){o.data["workflow"][k]=v.clone()}}o.saved(d,cx)})}
+ else{save!(o,cx,post_workflows(&Default::default()).json(&payload),|o,d,cx|o.go(format!("/workflows/{}",d["workflow"]["id"].as_str().unwrap_or("wf0")),cx))}
+ })
+}
+pub(super) fn remove(o: &Ops, cx: &Cx) -> Div {
+    o.form(
+        "Delete workflow",
+        o.note(format!(
+            "Delete {} and its steps? Tasks already created will remain.",
+            name(&o.item)
+        )),
+        "Delete",
+        cx,
+        |o, cx| {
+            let key = id(&o.item);
+            save!(o, cx, delete_workflows_id(&key), move |o, d, cx| {
+                if o.key == "V029" {
+                    o.go("/workflows".into(), cx)
+                } else {
+                    if let Some(rows) = o.data["workflows"].as_array_mut() {
+                        rows.retain(|w| id(w) != key)
+                    }
+                    o.saved(d, cx)
+                }
+            })
+        },
+    )
+}
+fn configured(w: &Value) -> bool {
+    !s(&w["startEventId"]).is_empty() && count(&w["stepCount"]) > 0
+}
+pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
+    let p = o.p;
+    let data = o.data.clone();
+    let new = |o: &mut Ops, _: &mut Cx| o.open("New workflow", json!({}));
+    let mut page = col()
+        .flex_none()
+        .child(
+            line()
+                .items_start()
+                .mb(px(24.))
+                .child(o.title(
+                    "Workflows",
+                    "Events and workspaces chained into one named pipeline.",
+                ))
+                .child(
+                    o.primary(if o.narrow { "+" } else { "+  New workflow" }, cx, new)
+                        .aria_label("New workflow"),
+                ),
+        )
+        .child(line().justify_end().child(o.search("workflows", cx)));
+    if o.panel == "New workflow" {
+        page = page.child(editor(o, cx))
+    }
+    if o.panel == "Delete" {
+        page = page.child(remove(o, cx))
+    }
+    let q = o.val("search", cx).to_lowercase();
+    let all = list(&data["workflows"]);
+    if all.is_empty() {
+        return page.child(
+            col()
+                .items_center()
+                .gap(px(12.))
+                .py(px(64.))
+                .child("No workflows yet")
+                .child(o.note("Chain events and workspaces into a named pipeline."))
+                .child(o.primary("+  New workflow", cx, new)),
+        );
+    }
+    let slot = |t: String, w: f32| text(t, 12., 16., p.quiet).truncate().w(px(w)).text_right();
+    let mut rows = col().mx(px(-8.));
+    if !o.narrow {
+        rows = rows.child(
+            line()
+                .mt(px(16.))
+                .px(px(8.))
+                .h(px(24.))
+                .gap(px(12.))
+                .child(grow().pl(px(26.)).child("Name"))
+                .children(
+                    [
+                        ("Start event", 160.),
+                        ("Steps", 56.),
+                        ("Workspaces", 96.),
+                        ("Updated", 64.),
+                        ("", 32.),
+                    ]
+                    .map(|(t, w)| {
+                        slot(t.into(), w)
+                            .text_size(px(11.))
+                            .when(w == 160., |d| d.text_left())
+                    }),
+                )
+                .text_size(px(11.))
+                .text_color(rgb(p.muted)),
+        )
+    }
+    for (ready, label, hint) in [
+        (true, "Set up", ""),
+        (false, "Not set up yet", "Needs a start event and a step"),
+    ] {
+        let mut group: Vec<_> = all
+            .iter()
+            .filter(|v| {
+                configured(v) == ready
+                    && format!("{} {}", name(v), s(&v["description"]))
+                        .to_lowercase()
+                        .contains(&q)
+            })
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        group.sort_by_key(|v| name(v));
+        rows = rows.child(o.group(label, group.len(), hint, cx));
+        if o.folded.contains(label) {
+            continue;
+        }
+        for v in group {
+            let start = lookup(&data, "events", s(&v["startEventId"]));
+            let mut row=o.entry(format!("/workflows/{}",id(v)),cx).child(line().flex_1().child(icon(r#"<circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 11 6-5m-6 7 6 5"/>"#,16.,p.muted)).child(text(name(v),13.,20.,p.ink).font_family("monospace").truncate()).when(!o.narrow,|r|r.child(o.note(s(&v["description"]).to_owned()).flex_1().truncate())));
+            if !o.narrow {
+                row = row
+                    .child(slot(start, 160.).text_left())
+                    .child(slot(count(&v["stepCount"]).to_string(), 56.))
+                    .child(slot(count(&v["workspaceCount"]).to_string(), 96.))
+                    .child(slot(age(&v["updatedAt"]), 64.))
+            } else {
+                row = row.child(o.note(format!("{} steps", count(&v["stepCount"]))))
+            }
+            rows = rows.child(row.child(o.delete(v, cx)))
+        }
+    }
+    if o.links.is_empty() && o.folded.is_empty() {
+        rows = rows.child(o.note(format!("No workflow matches “{q}”.")))
+    }
+    page.child(rows)
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn needs_start_and_steps() {
+        let mut v = serde_json::json!({"stepCount":1});
+        assert!(!super::configured(&v));
+        v["startEventId"] = "evt".into();
+        assert!(super::configured(&v));
+        v["stepCount"] = 0.into();
+        assert!(!super::configured(&v))
+    }
 }
