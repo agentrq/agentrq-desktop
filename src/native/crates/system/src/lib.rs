@@ -316,7 +316,7 @@ pub fn listen<T: 'static>(
                             let _ = w.prompt(
                                 gpui::PromptLevel::Info,
                                 PRODUCT,
-                                Some("Native desktop preview"),
+                                Some(env!("CARGO_PKG_VERSION")),
                                 &["OK"],
                                 cx,
                             );

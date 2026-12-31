@@ -77,7 +77,7 @@ export function packagePlan(os, cpu, manifest, signed = false, certificate = fal
   const bundle = { resources: null, createUpdaterArtifacts: signed }
   if (os === 'linux') {
     // The bundler adds GTK and WebKitGTK. GPUI also needs a Vulkan driver.
-    bundle.linux = { deb: { depends: ['xwayland', 'libvulkan1', 'libxkbcommon-x11-0', 'libx11-xcb1'] } }
+    bundle.linux = { deb: { depends: ['xwayland', 'libvulkan1', 'libxkbcommon-x11-0', 'libx11-xcb1', 'cups-client'] } }
   } else if (os === 'darwin') {
     if (!certificate) bundle.macOS = { signingIdentity: '-' }
   } else {

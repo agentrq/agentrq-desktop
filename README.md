@@ -75,6 +75,12 @@ installs for the current user only, so it needs no administrator rights, and
 adds a Start menu entry. If SmartScreen warns about an unrecognised app, choose **More info** →
 **Run anyway**. Uninstall it from **Settings → Apps**.
 
+## Printing
+
+Choose **File → Print** from the application menu (F10) and confirm to send
+the visible window as one image to the default printer. On Linux this needs
+X11 or XWayland and the `lp` command from `cups-client`.
+
 ## Upgrading and going back
 
 Quit all running copies before upgrading. On first launch AgentRQ reads the
