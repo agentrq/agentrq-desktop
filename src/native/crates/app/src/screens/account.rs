@@ -53,26 +53,8 @@ pub(crate) fn mount(
     cx: &mut Context<Desktop>,
 ) -> Div {
     let desktop = cx.weak_entity();
-    let view = window.use_keyed_state(format!("account-{profile}-{path}"), cx, |_, _| Page {
-        desktop,
-        draw,
-        p: theme::LIGHT,
-        dark,
-        small: false,
-        compact: false,
-        tight: false,
-        path: path.to_owned(),
-        profile: profile.to_owned(),
-        demo,
-        data: json!({}),
-        upload_bytes: None,
-        error: String::new(),
-        message: String::new(),
-        busy: false,
-        mode: String::new(),
-        fields: Default::default(),
-        choices: Default::default(),
-        serial: Default::default(),
+    let view = window.use_keyed_state(format!("account-{profile}-{path}"), cx, |_, _| {
+        Page::new(desktop, draw, path, profile, demo, dark)
     });
     view.update(cx, |page, _| {
         page.dark = dark;
@@ -82,6 +64,38 @@ pub(crate) fn mount(
         page.small = window.viewport_size().width < px(768.);
     });
     div().size_full().child(view)
+}
+impl Page {
+    fn new(
+        desktop: WeakEntity<Desktop>,
+        draw: Draw,
+        path: &str,
+        profile: &str,
+        demo: bool,
+        dark: bool,
+    ) -> Self {
+        Page {
+            desktop,
+            draw,
+            p: theme::LIGHT,
+            dark,
+            small: false,
+            compact: false,
+            tight: false,
+            path: path.to_owned(),
+            profile: profile.to_owned(),
+            demo,
+            data: json!({}),
+            upload_bytes: None,
+            error: String::new(),
+            message: String::new(),
+            busy: false,
+            mode: String::new(),
+            fields: Default::default(),
+            choices: Default::default(),
+            serial: Default::default(),
+        }
+    }
 }
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -757,3 +771,7 @@ impl Page {
             .any(|a| a["accountId"] == *id && a["role"] == "member")
     }
 }
+
+#[cfg(test)]
+#[path = "account_qa.rs"]
+mod qa;

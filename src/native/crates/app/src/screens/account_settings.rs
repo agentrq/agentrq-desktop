@@ -452,7 +452,10 @@ async fn pinned_account() -> client::api::Result<()> {
     let gitlab = r::get_gitlab().send(api).await?;
     assert_eq!(github.enabled, Some(false));
     assert_eq!(gitlab.enabled, Some(false));
-    assert!(!has(&user, "teams"));
+    for addon in ["authn", "teams", "stripe", "projects", "webhook"] {
+        assert!(!has(&user, addon));
+    }
+    assert_eq!(tabs(&user, false, false).len(), 5);
     assert!(matches!(
         r::get_teams().send(api).await,
         Err(Error::Http(404, _))
