@@ -4,6 +4,73 @@
 
 //! V023 · A schedule owns instances in its workspace even when opened from a filtered list.
 use super::*;
+use chrono::{DateTime, Datelike, Days, Local, Utc};
+
+// The form sends five numeric UTC fields. Expand lists, strides and ranges
+// once so a yearly schedule need only walk dates, not hundreds of thousands of minutes.
+fn values(field: &str, lo: u32, hi: u32) -> Option<Vec<u32>> {
+    let mut set = std::collections::BTreeSet::new();
+    for item in field.split(',') {
+        let (range, step) = item.split_once('/').unwrap_or((item, "1"));
+        let step = step.parse::<usize>().ok().filter(|&v| v > 0)?;
+        let (start, end) = if range == "*" {
+            (lo, hi)
+        } else if let Some((a, b)) = range.split_once('-') {
+            (a.parse().ok()?, b.parse().ok()?)
+        } else {
+            let n = range.parse().ok()?;
+            (n, if item.contains('/') { hi } else { n })
+        };
+        if start < lo || end > hi || end < start {
+            return None;
+        }
+        set.extend((start..=end).step_by(step));
+    }
+    Some(set.into_iter().collect())
+}
+fn next_run(schedule: &str, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let fields = schedule.split_whitespace().collect::<Vec<_>>();
+    let [min, hour, dom, month, dow] = fields.as_slice() else {
+        return None;
+    };
+    let (minutes, hours, dates, months, weekdays) = (
+        values(min, 0, 59)?,
+        values(hour, 0, 23)?,
+        values(dom, 1, 31)?,
+        values(month, 1, 12)?,
+        values(dow, 0, 7)?,
+    );
+    for i in 0..=366 * 8 {
+        let day = after.date_naive().checked_add_days(Days::new(i))?;
+        if !months.contains(&day.month()) {
+            continue;
+        }
+        let weekday = day.weekday().num_days_from_sunday();
+        let by_week = weekdays.contains(&weekday) || weekday == 0 && weekdays.contains(&7);
+        let by_date = dates.contains(&day.day());
+        let matches = if dom.starts_with('*') || dow.starts_with('*') {
+            by_date && by_week
+        } else {
+            by_date || by_week
+        };
+        if matches {
+            for &h in &hours {
+                for &m in &minutes {
+                    let run = day.and_hms_opt(h, m, 0)?.and_utc();
+                    if run > after {
+                        return Some(run);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+fn local_date(s: &str) -> String {
+    DateTime::parse_from_rfc3339(s)
+        .map(|d| d.with_timezone(&Local).format("%b %-d, %H:%M").to_string())
+        .unwrap_or_else(|_| s.to_string())
+}
 
 fn paths(url: &str, parent: &str) -> Option<(Key, String, String)> {
     let path = base(url).strip_suffix("/instances")?;
@@ -57,6 +124,7 @@ fn recent<'a>(data: &'a Value, id: &str) -> Vec<&'a Value> {
         .filter(|v| string(v, "parentId") == id)
         .collect::<Vec<_>>();
     items.sort_by(|a, b| string(b, "createdAt").cmp(string(a, "createdAt")));
+    items.truncate(24);
     items
 }
 pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
@@ -67,8 +135,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     let parent = ws.map_or("", |s| &s.parent);
     let (_, back, _) = paths(&t.path, parent).unwrap();
     let name = ws.map_or(&key.space, |s| &s.name).clone();
-    let demo = json!({"tasks":[{"id":key.id,"title":"Compare nightly observations","cronSchedule":"0 9 * * *","body":"Check the northern field for outliers before the next calibration."},
-    {"id":"t2","parentId":key.id,"status":"completed","createdAt":"2026-12-30T09:00:00Z"},{"id":"t3","parentId":key.id,"status":"ongoing","createdAt":"2026-12-31T09:00:00Z"}]});
+    let demo = if key.id == "t0" {
+        json!({"tasks":[{"id":"t0","title":"Compare nightly observations"}]})
+    } else {
+        json!({"tasks":[{"id":key.id,"title":"Compare nightly observations","cronSchedule":"0 9 * * *","body":"Check the northern field for outliers before the next calibration."},
+    {"id":"t2","parentId":key.id,"status":"completed","createdAt":"2026-12-30T09:00:00Z"},{"id":"t3","parentId":key.id,"status":"ongoing","createdAt":"2026-12-31T09:00:00Z"}]})
+    };
     let space = key.space.clone();
     let scope = team.clone();
     let Some(data) = t.load(
@@ -84,22 +156,44 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     ) else {
         return t.pending(p);
     };
-    let mut page = scroll("instances").p(px(16.)).gap(px(16.)).child(
-        actions()
-            .child(link("‹ Back to tasks", back, p, cx))
-            .child(caption(name, p)),
-    );
+    let mut page = scroll("instances")
+        .p(px(if small { 24. } else { 16. }))
+        .gap(px(4.));
+    let back_button = button("back", "Back to tasks", p, cx, move |t, _, _| {
+        t.visit(back.clone())
+    })
+    .h(px(28.))
+    .child(icon(r#"<path d="M15 19l-7-7 7-7"/>"#, 18., p.quiet));
     let Some(task) = list(&data, "tasks")
         .iter()
         .find(|v| string(v, "id") == key.id)
     else {
-        return column().child(page.child(hint("Schedule not found", p)));
+        return column().child(page.child(back_button).child(hint("Schedule not found", p)));
     };
     let schedule = string(task, "cronSchedule");
-    let mut meta = actions().child(caps(&format!("Runs {schedule}"), p.quiet));
+    let clock = r#"<circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/>"#;
+    let next = if let Some(missed) = task["missedAt"].as_str().filter(|v| !v.is_empty()) {
+        format!("Missed {}", local_date(missed))
+    } else {
+        let when = next_run(schedule, Utc::now())
+            .map(|d| d.with_timezone(&Local).format("%b %-d, %H:%M").to_string())
+            .unwrap_or_default();
+        format!("Next run: {when}")
+    };
+    let mut meta = actions().gap(px(12.)).child(icon(
+        r#"<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5M17 3v5M3 10h18"/>"#,
+        14.,
+        p.muted,
+    ));
     if task["status"] == "paused" {
         meta = meta.child(link("Paused · Review paused work", "/tasks/paused", p, cx))
-    } else if team.is_empty() {
+    } else {
+        meta = meta.child(text(next.to_uppercase(), 9., 14., p.muted).font_weight(FontWeight::BOLD))
+    }
+    meta = meta
+        .child(icon(r#"<path d="M10 4L6 20M18 4l-4 16"/>"#, 14., p.muted))
+        .child(text(name.to_uppercase(), 9., 14., p.muted).font_weight(FontWeight::BOLD));
+    if team.is_empty() && !schedule.is_empty() {
         meta = meta.child(link(
             "Edit",
             format!("/workspaces/{}/tasks/{}/edit", key.space, key.id),
@@ -108,7 +202,36 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         ))
     }
     page = page
-        .child(heading(string(task, "title").to_owned(), small, p))
+        .child(
+            row()
+                .gap(px(12.))
+                .child(back_button)
+                .child(
+                    text(
+                        string(task, "title").to_owned(),
+                        if small { 18. } else { 20. },
+                        25.,
+                        p.button,
+                    )
+                    .font_weight(FontWeight::BLACK)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+                )
+                .child(
+                    row()
+                        .h(px(32.))
+                        .px(px(16.))
+                        .gap(px(8.))
+                        .rounded(px(4.))
+                        .bg(rgb(p.line))
+                        .child(icon(clock, 14., p.button))
+                        .child(
+                            text(format!("RUNS {schedule}"), 10., 14., p.button)
+                                .font_weight(FontWeight::BLACK),
+                        ),
+                ),
+        )
         .child(meta);
     let body = strip_note(string(task, "body")).to_owned();
     if !body.is_empty() {
@@ -160,16 +283,27 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         ))
     }
     let items = recent(&data, &key.id);
-    page = page.child(files).child(
-        row()
-            .gap(px(8.))
-            .child(caps("Recent Instances", p.ink))
-            .child(badge(items.len(), p)),
-    );
+    page = page
+        .when(!list(task, "attachments").is_empty(), |d| d.child(files))
+        .child(
+            row()
+                .gap(px(8.))
+                .mt(px(27.))
+                .mb(px(28.))
+                .child(text("RECENT INSTANCES", 12., 16., p.ink).font_weight(FontWeight::BLACK))
+                .child(badge(items.len(), p)),
+        );
     if items.is_empty() {
         page = page.child(
             card(p)
-                .p(px(24.))
+                .border_dashed()
+                .rounded(px(24.))
+                .h(px(263.))
+                .items_center()
+                .justify_center()
+                .gap(px(10.))
+                .opacity(0.6)
+                .child(icon(clock, 40., p.quiet))
                 .child(caption("No instances yet", p))
                 .child(hint("This scheduled task hasn't run yet.", p)),
         )
@@ -194,7 +328,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .border_1()
             .border_color(rgb(p.line))
             .gap(px(12.))
-            .child(caption(date.to_owned(), p).flex_1())
+            .child(caption(local_date(date), p).flex_1())
             .child(hint(string(item, "status").to_owned(), p))
             .child(hint(format!("#{id}"), p)),
         );
@@ -219,4 +353,29 @@ fn schedule_paths() {
     let data = json!({"tasks":[{"id":"1","parentId":"w","createdAt":"a"},{"parentId":"z"},{"id":"2","parentId":"w","createdAt":"b"}]});
     assert_eq!(recent(&data, "w").len(), 2);
     assert_eq!(recent(&data, "w")[0]["id"], "2");
+}
+
+#[test]
+fn schedule_boundaries() {
+    let start = "2026-12-31T23:59:00Z".parse().unwrap();
+    for (spec, stamp) in [
+        ("*/15 * * * *", "2027-01-01T00:00:00Z"),
+        ("0 9,21 * * 1-5", "2027-01-01T09:00:00Z"),
+        ("0 0 29 2 *", "2028-02-29T00:00:00Z"),
+        ("0 0 * * 7", "2027-01-03T00:00:00Z"),
+    ] {
+        assert_eq!(next_run(spec, start), Some(stamp.parse().unwrap()))
+    }
+    for invalid in [
+        "*/0 * * * *",
+        "bad",
+        "0 25 * * *",
+        "0 0 31 2 *",
+        "0 1 * * 6-1",
+    ] {
+        assert!(next_run(invalid, start).is_none())
+    }
+    assert_eq!(local_date("unknown"), "unknown");
+    let data = json!({"tasks":vec![json!({"parentId":"p"});30]});
+    assert_eq!(recent(&data, "p").len(), 24)
 }
