@@ -4,7 +4,7 @@
 
 //! V024 · Session Terminal
 use super::Screen;
-use gpui::{Div,Focusable};
+use gpui::{Div, Focusable};
 
 pub(super) fn render(screen: &Screen) -> Div {
     screen.heading("Session Terminal")
@@ -42,8 +42,8 @@ pub(crate) fn session(
         .flex()
         .flex_col()
         .px(px(if compact { 8. } else { 16. }))
-        .pt(px(if compact { 24. } else { 16. }))
-        .pb(px(if compact {48.} else {16.}))
+        .pt(px(if compact { 24. } else { 8. }))
+        .pb(px(if compact { 48. } else { 16. }))
         .child(
             div()
                 .flex()
@@ -53,11 +53,13 @@ pub(crate) fn session(
                 .when(compact, |el| el.px(px(16.)))
                 .child(
                     div()
+                        .flex()
+                        .flex_col()
                         .font_weight(FontWeight::BLACK)
                         .child(
                             div()
                                 .text_size(px(11.))
-                                .line_height(px(17.))
+                                .line_height(px(16.5))
                                 .text_color(rgb(if dark { 0x71717a } else { 0x9ca3af }))
                                 .child("← MACHINE"),
                         )

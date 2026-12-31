@@ -26,11 +26,14 @@ pub(crate) enum Command {
     Input(String),
     Size(u16, u16),
     Scroll(i32),
+    Offset(usize),
     Feed(Vec<u8>),
 }
 pub(crate) struct Snapshot {
     pub cells: Vec<Vec<vt100::Cell>>,
     pub cursor: Option<(u16, u16)>,
+    pub history: usize,
+    pub offset: usize,
     pub paste: bool,
     pub application: bool,
     pub status: Status,
@@ -48,6 +51,8 @@ impl Snapshot {
                 })
                 .collect(),
             cursor: (!s.hide_cursor() && s.scrollback() == 0).then(|| s.cursor_position()),
+            history: s.scrollback_len(),
+            offset: s.scrollback(),
             paste: s.bracketed_paste(),
             application: s.application_cursor(),
             status,
@@ -122,6 +127,7 @@ pub(crate) fn start(
                                 pending = Some(Instant::now() + Duration::from_millis(150));
                             }
                         }
+                        Command::Offset(y) => p.screen_mut().set_scrollback(y),
                         Command::Scroll(n) => {
                             let y = p.screen().scrollback().saturating_add_signed(n as isize);
                             p.screen_mut().set_scrollback(y)

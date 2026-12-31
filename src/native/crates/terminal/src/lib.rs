@@ -128,7 +128,31 @@ fn selected(s: &Snapshot, (a, b): (Pos, Pos)) -> String {
         .join("\n")
 }
 
+fn thumb(height: f32, rows: usize, history: usize, offset: usize) -> (f32, f32) {
+    let len = (height * rows as f32 / (history + rows) as f32)
+        .max(18.)
+        .min(height);
+    let travel = height - len;
+    (
+        travel * history.saturating_sub(offset) as f32 / history.max(1) as f32,
+        len,
+    )
+}
+fn offset(y: f32, travel: f32, history: usize) -> usize {
+    ((1. - y / travel.max(1.)).clamp(0., 1.) * history as f32).round() as usize
+}
+#[core::prelude::v1::test]
+fn scroll_positions() {
+    assert_eq!(thumb(100., 24, 0, 0), (0., 100.));
+    assert_eq!(thumb(100., 24, 24, 12), (25., 50.));
+    assert_eq!(thumb(100., 24, 5000, 5000), (0., 18.));
+    assert_eq!(offset(-2., 50., 24), 24);
+    assert_eq!(offset(25., 50., 24), 12);
+    assert_eq!(offset(60., 50., 24), 0);
+}
 pub struct Terminal {
+    drag: Option<f32>,
+    blink: bool,
     tx: mpsc::Sender<Command>,
     frame: Rc<Snapshot>,
     focus: FocusHandle,
@@ -193,7 +217,28 @@ impl Terminal {
             }
         })
         .detach();
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(600))
+                    .await;
+                if weak
+                    .update(cx, |this, cx| {
+                        if this.status() == Status::Live && this.frame.cursor.is_some() {
+                            this.blink = !this.blink;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
+            drag: None,
+            blink: true,
             tx,
             frame: Rc::new(frame),
             focus,
@@ -237,6 +282,7 @@ impl Terminal {
             key(k, self.frame.application)
         };
         if let Some(bytes) = bytes {
+            self.blink = true;
             self.selection = None;
             let _ = self.tx.send(Command::Input(bytes));
         }
@@ -283,7 +329,7 @@ impl Render for Terminal {
                     move |b, _, _, _| {
                         if bounds.replace(b).size != b.size {
                             let rows = (f32::from(b.size.height) / h) as u16;
-                            let cols = ((f32::from(b.size.width) - 15.) / w) as u16;
+                            let cols = ((f32::from(b.size.width) - 10.) / w) as u16;
                             let _ = tx.send(Command::Size(rows.clamp(1, 512), cols.clamp(2, 1024)));
                         }
                     },
@@ -297,6 +343,31 @@ impl Render for Terminal {
                     let pos = pos.clone();
                     move |this, e: &MouseDownEvent, window, cx| {
                         window.focus(&this.focus, cx);
+                        let bounds = this.bounds.get();
+                        this.drag = None;
+                        if e.position.x >= bounds.right() - px(10.) && this.frame.history > 0 {
+                            let y = f32::from(e.position.y - bounds.origin.y);
+                            let height = f32::from(bounds.size.height);
+                            let (top, len) = thumb(
+                                height,
+                                this.frame.cells.len(),
+                                this.frame.history,
+                                this.frame.offset,
+                            );
+                            let grab = if (top..top + len).contains(&y) {
+                                y - top
+                            } else {
+                                len / 2.
+                            };
+                            this.drag = Some(grab);
+                            this.selection = None;
+                            let _ = this.tx.send(Command::Offset(offset(
+                                y - grab,
+                                height - len,
+                                this.frame.history,
+                            )));
+                            return;
+                        }
                         let p = pos(e.position);
                         this.selection = Some((p, p));
                         cx.notify()
@@ -305,6 +376,18 @@ impl Render for Terminal {
             )
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
                 if e.dragging()
+                    && let Some(grab) = this.drag
+                {
+                    let bounds = this.bounds.get();
+                    let height = f32::from(bounds.size.height);
+                    let (_, len) = thumb(height, this.frame.cells.len(), this.frame.history, 0);
+                    let y = f32::from(e.position.y - bounds.origin.y);
+                    let _ = this.tx.send(Command::Offset(offset(
+                        y - grab,
+                        height - len,
+                        this.frame.history,
+                    )));
+                } else if e.dragging()
                     && let Some((a, _)) = this.selection
                 {
                     this.selection = Some((a, pos(e.position)));
@@ -322,6 +405,7 @@ impl Render for Terminal {
         let snapshot = self.frame.clone();
         let selection = self.selection;
         let focused = self.focus.is_focused(window);
+        let blink = self.blink;
         grid = grid.child(
             canvas(
                 |_, _, _| (),
@@ -332,13 +416,13 @@ impl Render for Terminal {
                             if cell.is_wide_continuation() {
                                 continue;
                             }
-                            let cursor = focused && snapshot.cursor == Some((r as u16, c as u16));
+
                             let selected = selection.is_some_and(|(a, b)| {
                                 a != b && (a.min(b)..=a.max(b)).contains(&(r, c))
                             });
                             let mut ink = color(cell.fgcolor(), fg, dark);
                             let mut paper = color(cell.bgcolor(), bg, dark);
-                            if cell.inverse() ^ cursor {
+                            if cell.inverse() {
                                 std::mem::swap(&mut ink, &mut paper)
                             }
                             let origin = bounds.origin + point(px(c as f32 * w), px(r as f32 * h));
@@ -407,6 +491,36 @@ impl Render for Terminal {
                             });
                             let _ = glyph.paint(origin, px(h), TextAlign::Left, None, window, cx);
                         }
+                    }
+                    if let Some((r, c)) =
+                        snapshot.cursor.filter(|_| snapshot.status == Status::Live)
+                    {
+                        let origin = bounds.origin + point(px(c as f32 * w), px(r as f32 * h));
+                        if focused && blink {
+                            window.paint_quad(fill(
+                                Bounds::new(origin, size(px(1.), px(h))),
+                                rgb(fg),
+                            ));
+                        } else if !focused {
+                            window.paint_quad(outline(
+                                Bounds::new(origin, size(px(w), px(h))),
+                                rgb(fg),
+                                gpui::BorderStyle::Solid,
+                            ));
+                        }
+                    }
+                    if snapshot.history > 0 {
+                        let (top, len) = thumb(
+                            f32::from(bounds.size.height),
+                            snapshot.cells.len(),
+                            snapshot.history,
+                            snapshot.offset,
+                        );
+                        let origin = point(bounds.right() - px(10.), bounds.origin.y + px(top));
+                        window.paint_quad(
+                            fill(Bounds::new(origin, size(px(10.), px(len))), rgb(0x3f3f46))
+                                .corner_radii(px(5.)),
+                        );
                     }
                 },
             )
