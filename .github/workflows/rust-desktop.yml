@@ -42,11 +42,14 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11
       - run: rustup update stable
       - run: cargo +stable build --workspace --locked
         working-directory: src/native
       - run: cargo +stable test --workspace --locked
+        working-directory: src/native
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a dbus-run-session -- cargo +stable test --locked -p guest --lib linux::isolated_engines
         working-directory: src/native
 
   captures:

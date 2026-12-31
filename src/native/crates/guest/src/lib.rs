@@ -406,3 +406,48 @@ mod tests {
         store.forget();
     }
 }
+
+#[cfg(test)]
+mod state_tests {
+    use super::{Event, Guest, Panel};
+    #[gpui::test]
+    fn session_and_navigation_events(cx: &mut gpui::TestAppContext) {
+        for next in [None, Some("bob")] {
+            let (panel, cx) = cx.add_window_view(|w, cx| {
+                Panel::new(
+                    Guest::SidePanel(String::new()),
+                    std::env::temp_dir().join("guest-state-test"),
+                    "alice".into(),
+                    false,
+                    w,
+                    cx,
+                )
+            });
+            cx.update(|w, app| {
+                panel.update(app, |panel, cx| {
+                    assert!(panel.child.is_none());
+                    panel.session_changed(Some("alice"), cx);
+                    assert!(!panel.closed);
+                    panel.event(Event::Open("file:///token".into()), w, cx);
+                    assert!(panel.url.is_empty());
+                    let url = "https://site.test/";
+                    panel.event(Event::Open(url.into()), w, cx);
+                    panel.event(Event::Loading(url.into()), w, cx);
+                    assert!(panel.loading);
+                    panel.event(Event::Ready(url.into()), w, cx);
+                    assert!(!panel.loading);
+                    assert_eq!(panel.address.read(cx).text(), url);
+                    panel.event(Event::Count(panel.generation - 1, 42), w, cx);
+                    assert_eq!(panel.found.total, 0);
+                    panel.event(Event::Failed("offline".into()), w, cx);
+                    assert_eq!(panel.error.as_deref(), Some("offline"));
+                    panel.event(Event::Crashed, w, cx);
+                    assert!(panel.child.is_none());
+                    assert_eq!(panel.url, url);
+                    panel.session_changed(next, cx);
+                    assert!(panel.closed);
+                })
+            });
+        }
+    }
+}

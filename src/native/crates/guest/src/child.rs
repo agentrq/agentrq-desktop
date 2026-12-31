@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use super::{Guest, policy};
-use gpui::Window;
+use raw_window_handle::HasWindowHandle;
 use std::{
     collections::VecDeque,
     path::Path,
@@ -68,7 +68,7 @@ pub struct Child {
 }
 impl Child {
     pub fn new(
-        w: &Window,
+        w: &impl HasWindowHandle,
         b: Rect,
         guest: &Guest,
         dir: &Path,
@@ -184,5 +184,38 @@ impl Drop for Child {
         #[cfg(target_os = "macos")]
         super::macos::forget(&self.web);
         self.dismiss()
+    }
+}
+
+#[test]
+fn platform_requests_are_bound_to_live_origins() {
+    use agentrq_desktop_core::side_panel::platform_permissions::{webview2_ask, wk_media_ask};
+    let queue = Queue::default();
+    let url = "https://site.test/request";
+    let (send, events) = mpsc::channel();
+    let answer = || {
+        let send = send.clone();
+        move |allowed| send.send(allowed).unwrap()
+    };
+    ask(None, url, NativeAsk::Granted, answer());
+    ask(
+        Some(queue.clone()),
+        "file:///secret",
+        NativeAsk::Granted,
+        answer(),
+    );
+    ask(Some(queue.clone()), url, NativeAsk::Refused, answer());
+    ask(Some(queue.clone()), url, NativeAsk::Granted, answer());
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [false, false, false, true]
+    );
+    for native in [webview2_ask(2, url), wk_media_ask(0, url)] {
+        ask(Some(queue.clone()), url, native, answer());
+        let q = queue.borrow_mut().pop_front().unwrap();
+        assert_eq!(q.origin, "https://site.test");
+        assert_eq!(q.keys, ["camera"]);
+        q.answer(false);
+        assert!(!events.try_recv().unwrap());
     }
 }

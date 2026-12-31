@@ -6,7 +6,7 @@ use gtk::{gdk, prelude::*};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle};
 use wry::WebViewExtUnix;
 
-pub fn parent(w: &gpui::Window) -> Result<(gdkx11::X11Window, WindowHandle<'_>), String> {
+pub fn parent(w: &impl HasWindowHandle) -> Result<(gdkx11::X11Window, WindowHandle<'_>), String> {
     let raw = HasWindowHandle::window_handle(w).map_err(|e| e.to_string())?;
     let RawWindowHandle::Xcb(id) = raw.as_raw() else {
         return Err("Side panel requires X11 or XWayland".into());
@@ -122,4 +122,113 @@ pub fn watch(
         );
         true
     });
+}
+
+/// Run with a real X11 or XWayland display. The server sees only loopback
+/// requests. Neither its page nor the preview is given a native IPC handler.
+#[test]
+fn isolated_engines() {
+    use super::{Attachment, Guest, child::Child, policy};
+    use raw_window_handle::XcbWindowHandle;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+    if std::env::var_os("DISPLAY").is_none() {
+        return;
+    }
+    gdk::set_allowed_backends("x11");
+    gtk::init().unwrap();
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.show_all();
+    let xid = window
+        .window()
+        .unwrap()
+        .downcast::<gdkx11::X11Window>()
+        .unwrap()
+        .xid();
+    // SAFETY: the parent outlives both children in this test.
+    let parent = unsafe {
+        WindowHandle::borrow_raw(RawWindowHandle::Xcb(XcbWindowHandle::new(
+            (xid as u32).try_into().unwrap(),
+        )))
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let root = std::env::temp_dir().join(format!(
+        "guest-{}-{}",
+        std::process::id(),
+        listener.local_addr().unwrap().port()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let secret = root.join("token");
+    std::fs::write(&secret, "app-token").unwrap();
+    let site = format!("http://{}/", listener.local_addr().unwrap());
+    let html = format!(
+        r#"<title>waiting</title><script>
+    (async()=>{{
+      let leak = !!(window.ipc || window.agentrq || window.__TAURI_INTERNALS__ || document.cookie || localStorage.token);
+      try {{ await (await fetch('file://{}')).text(); leak=true }} catch {{}}
+      document.title = leak ? 'leak' : 'isolated';
+    }})()</script>"#,
+        secret.display()
+    );
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            assert!(
+                !String::from_utf8_lossy(&buf[..n])
+                    .to_lowercase()
+                    .contains("authorization:")
+            );
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",html.len(),html).unwrap();
+        }
+    });
+    let wait = |child: &Child, title: &str| {
+        let start = Instant::now();
+        loop {
+            pump();
+            let current = child.web.webview().title().unwrap_or_default();
+            if current.as_str() == title {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(8),
+                "waiting for {title}, got {current}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let open = |guest: Guest, id: &str, url: &str| {
+        Child::new(
+            &parent,
+            wry::Rect {
+                size: wry::dpi::PhysicalSize::new(320u32, 200u32).into(),
+                ..Default::default()
+            },
+            &guest,
+            &policy::storage(&root, id).unwrap(),
+            id,
+            url,
+        )
+        .unwrap()
+    };
+    let first = open(Guest::SidePanel(site.clone()), "alice", &site);
+    wait(&first, "isolated");
+    first.web.evaluate_script("document.cookie='at=private';localStorage.token='secret';if(document.cookie && localStorage.token)document.title='seeded'").unwrap();
+    wait(&first, "seeded");
+    let second = open(Guest::SidePanel(site.clone()), "bob", &site);
+    wait(&second, "isolated");
+    let file = Attachment::new(
+        "test.html".into(),
+        "text/html",
+        b"<script>document.write('<title>leak</title>')</script><title>static</title>".to_vec(),
+    );
+    let preview = open(Guest::Attachment(file), "bob", super::preview::URL);
+    wait(&preview, "static");
+    drop((preview, second, first));
+    pump();
+    let _ = std::fs::remove_dir_all(root);
 }
