@@ -162,6 +162,7 @@ fn connect(url: &str) -> Option<Socket> {
     let tcp = addresses
         .iter()
         .find_map(|address| TcpStream::connect_timeout(address, HANDSHAKE).ok())?;
+    tcp.set_nodelay(true).ok()?;
     tcp.set_read_timeout(Some(HANDSHAKE)).ok()?;
     tcp.set_write_timeout(Some(HANDSHAKE)).ok()?;
     let (ws, _) = tungstenite::client_tls(url, tcp).ok()?;
