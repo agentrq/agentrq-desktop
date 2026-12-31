@@ -6,6 +6,15 @@
 use super::account::*;
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let (team, ws) = (p.segment(2), p.segment(4));
+    // Text and Git writes use the team's version, not the workspace timestamp.
+    let Some(current) = p.read(
+        "team",
+        json!({"version":1}),
+        request!(r::get_teams_team_id(&team)),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
     let Some(data) = p.read(
         "detail",
         json!({"name":"Studio","mission":"Design and ship the new dashboard.","version":1}),
@@ -35,7 +44,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         .iter()
         .find(|t| t.0 == p.query("tab"))
         .map_or("general", |t| t.0);
-    let v = data["version"].as_i64().unwrap_or_default();
+    let v = current["version"].as_i64().unwrap_or_default();
     let mut body = col().gap(px(16.));
     match tab {
         "skills" => body = skills(p, &team, &ws, cx),
@@ -93,7 +102,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             };
             for w in list(&spaces["workspaces"])
                 .iter()
-                .filter(|w| w["teamWorkspaceId"] == ws)
+                .filter(|w| w["teamWorkspaceId"] == ws && s(&w["forkOfId"]).is_empty())
             {
                 let id = s(&w["id"]).to_owned();
                 body = body.child(p.confirm(
