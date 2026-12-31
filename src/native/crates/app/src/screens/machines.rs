@@ -2,10 +2,292 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V018 · Machines
-use super::Screen;
-use gpui::Div;
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Machines")
+//! V018 · Device enrolment and machine health.
+use super::*;
+pub(super) fn demo(_: &str) -> Value {
+    json!({"machines":[{"id":"m0","name":"Station","hostname":"station","enabled":true,"online":true,"os":"linux","arch":"arm64","version":"0.39.2","sessions":1,"metrics":{"cpuPercent":12.0,"memTotal":17179869184u64,"memAvailable":10737418240u64}}]})
+}
+pub(super) async fn load(api: Api, _: &str) -> Result<Value> {
+    let mut d = json!(get_machines().send(&api).await?);
+    if list(&d["machines"]).is_empty() {
+        d["enrol"] = json!(post_machines_codes().send(&api).await?)
+    }
+    Ok(d)
+}
+fn code(o: &mut Ops, cx: &mut Cx) {
+    save!(o, cx, post_machines_codes(), |o, d, _| o.data["enrol"] =
+        if o.demo { json!({"code":"demo"}) } else { d })
+}
+fn platform() -> &'static str {
+    if cfg!(windows) {
+        "Windows"
+    } else if cfg!(target_os = "macos") {
+        "macOS"
+    } else {
+        "Linux"
+    }
+}
+fn guide(o: &Ops, cx: &Cx) -> Div {
+    let server = o.api.as_ref().map_or("https://example.org", Api::server);
+    let code_value = s(&o.data["enrol"]["code"]);
+    let selected = if o.tab.is_empty() { platform() } else { &o.tab };
+    let mut tabs = wrap();
+    for os in ["Linux", "macOS", "Windows"] {
+        tabs = tabs.child(
+            o.action(os, os, cx, move |o, _| o.tab = os.into())
+                .when(os == selected, |d| d.bg(rgb(o.p.hover))),
+        )
+    }
+    let mut panel=o.card().child(wrap().child(grow().child("Run these on the machine itself. The code is single-use and expires shortly.")).child(o.action("done","Done",cx,|o,_|o.data["enrol"]=Value::Null)))
+ .child(o.note("Enrolling this machine lets this account start agents, open terminals and run commands as the user who starts the daemon."))
+ .child(o.action("docs","What this means",cx,|_,cx|cx.open_url("https://agentrq.com/docs/daemon"))).child(tabs);
+    let install = if selected == "Windows" {
+        "irm https://agentrq.com/install-agentrqd.ps1 | iex"
+    } else {
+        "curl -fsSL https://agentrq.com/install-agentrqd.sh | sh"
+    };
+    for (title, cmd) in [
+        ("Install it", install.to_string()),
+        (
+            "Enrol this machine",
+            format!(
+                "agentrqd enroll --server {server} --code {code_value} --npm-registry https://registry.npmjs.org --pypi-index https://pypi.org/simple"
+            ),
+        ),
+        ("After a restart", "agentrqd serve".into()),
+    ] {
+        panel = panel.child(title).child(
+            line()
+                .child(grow().font_family("monospace").child(cmd.clone()))
+                .child(o.copy(title, cmd, cx)),
+        )
+    }
+    panel.child(o.action("another", "Get a new code", cx, code))
+}
+fn meter(percent: f64) -> usize {
+    (percent.clamp(0., 100.) / 10.).round() as usize
+}
+pub(super) fn metrics(m: &Value, p: Palette) -> Div {
+    let cpu = m["cpuPercent"].as_f64().unwrap_or_default();
+    let free = m["memAvailable"].as_f64().unwrap_or_default() / 1e9;
+    let total = m["memTotal"].as_f64().unwrap_or_default() / 1e9;
+    let dark = p.stage == ui::theme::DARK.stage;
+    let mut tiles = line().items_stretch();
+    for (title, value, percent) in [
+        ("CPU", format!("{cpu:.1}%"), cpu),
+        (
+            "MEMORY",
+            format!("{free:.1} GB"),
+            if total > 0. {
+                100. - free / total * 100.
+            } else {
+                0.
+            },
+        ),
+    ] {
+        let cells = meter(percent);
+        let bar = line().gap(px(4.)).mt(px(6.)).children((0..10).map(|i| {
+            grow().rounded_full().h(px(6.)).bg(rgb(if i < cells {
+                if dark {
+                    0xaec477
+                } else if percent > 90. {
+                    0
+                } else {
+                    p.quiet
+                }
+            } else if dark {
+                p.rail
+            } else {
+                p.line
+            }))
+        }));
+        tiles = tiles.child(
+            col()
+                .flex_1()
+                .p(px(12.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
+                .bg(rgb(if dark { 0x1d1d20 } else { 0xfbfcfd }))
+                .child(text(title, 10., 15., p.muted).font_weight(FontWeight::BLACK))
+                .child(
+                    text(
+                        value,
+                        16.,
+                        24.,
+                        if percent >= 95. { 0xb91c1c } else { p.ink },
+                    )
+                    .font_weight(FontWeight::BOLD),
+                )
+                .child(bar)
+                .when(title == "MEMORY", |d| {
+                    d.child(text(format!("free of {total:.1} GB"), 11., 16.5, p.muted).mt(px(4.)))
+                }),
+        )
+    }
+    tiles
+}
+pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
+    let p = o.p;
+    let title = col()
+        .flex_1()
+        .gap(px(2.))
+        .child(
+            text(
+                "Machines",
+                if o.narrow { 18. } else { 24. },
+                if o.narrow { 22.5 } else { 30. },
+                p.button,
+            )
+            .font_weight(FontWeight::BLACK),
+        )
+        .child(text(
+            "Computers running agentrqd that can host agents for your workspaces.",
+            12.,
+            16.,
+            p.quiet,
+        ));
+    let mut page = col().flex_none().gap(px(12.)).child(
+        line()
+            .gap(px(16.))
+            .items_start()
+            .mb(px(20.))
+            .child(title)
+            .child(o.primary("+   Add machine", cx, code).w(px(129.))),
+    );
+    if o.data["enrol"]["code"].is_string() {
+        page = page.child(guide(o, cx))
+    }
+    let machines = list(&o.data["machines"]);
+    if machines.is_empty() {
+        return page.child(
+            o.card()
+                .items_center()
+                .child("No machines yet")
+                .child(
+                    o.note("Enrol a computer running agentrqd to start agents in your workspaces."),
+                )
+                .child(o.action("learn", "Learn more", cx, |_, cx| {
+                    cx.open_url("https://agentrq.com/docs/daemon")
+                })),
+        );
+    }
+    let dark = p.stage == ui::theme::DARK.stage;
+    let edge = if dark { p.line } else { 0xf3f4f6 };
+    let n = if o.narrow { 1 } else { 2 };
+    for chunk in machines.chunks(n) {
+        let mut row = line().gap(px(12.)).items_stretch();
+        for m in chunk {
+            let sessions = count(&m["sessions"]);
+            let online = m["online"] == true;
+            let title = if name(m).is_empty() {
+                s(&m["hostname"]).to_owned()
+            } else {
+                name(m)
+            };
+            let mut card =
+                o.link("", format!("/machines/{}", id(m)), cx)
+                    .aria_label(title.clone())
+                    .flex_col()
+                    .items_stretch()
+                    .justify_start()
+                    .h_auto()
+                    .flex_1()
+                    .gap_0()
+                    .font_weight(FontWeight::NORMAL)
+                    .rounded(px(12.))
+                    .p(px(16.))
+                    .bg(rgb(p.stage))
+                    .border_1()
+                    .border_color(rgb(edge))
+                    .child(
+                        line()
+                            .justify_between()
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .gap(px(4.))
+                                    .child(
+                                        line()
+                                            .child(
+                                                div().size(px(8.)).rounded_full().bg(rgb(
+                                                    if online { 0x00bc7d } else { p.rail },
+                                                )),
+                                            )
+                                            .child(
+                                                text(title, 14., 20., p.ink)
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .truncate(),
+                                            ),
+                                    )
+                                    .child(
+                                        text(
+                                            format!(
+                                                "{}/{} · agentrqd {}",
+                                                s(&m["os"]),
+                                                s(&m["arch"]),
+                                                s(&m["version"])
+                                            ),
+                                            11.,
+                                            16.5,
+                                            p.quiet,
+                                        )
+                                        .truncate(),
+                                    ),
+                            )
+                            .child(
+                                col()
+                                    .items_end()
+                                    .child(
+                                        text(sessions.to_string(), 18., 28., p.ink)
+                                            .font_weight(FontWeight::BLACK),
+                                    )
+                                    .child(
+                                        text(
+                                            if sessions == 1 { "AGENT" } else { "AGENTS" },
+                                            10.,
+                                            15.,
+                                            p.muted,
+                                        )
+                                        .font_weight(FontWeight::BLACK),
+                                    ),
+                            ),
+                    );
+            if m["needsConfirmation"] == true {
+                card = card.child(o.note("Confirmation needed"))
+            } else if m["enabled"] == false {
+                card = card.child(o.note("Disabled"))
+            }
+            if !online || m["metrics"].is_object() {
+                card = card.child(
+                    div()
+                        .mt(px(12.))
+                        .pt(px(12.))
+                        .border_t_1()
+                        .border_color(rgb(edge))
+                        .child(if !online {
+                            o.note("Offline. Run agentrqd serve on it to bring it back online.")
+                        } else {
+                            metrics(&m["metrics"], p)
+                        }),
+                )
+            }
+            row = row.child(card)
+        }
+        if chunk.len() < n {
+            row = row.child(grow())
+        }
+        page = page.child(row)
+    }
+    page
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn usage() {
+        assert_eq!(super::meter(-1.), 0);
+        assert_eq!(super::meter(12.), 1);
+        assert_eq!(super::meter(37.5), 4);
+        assert_eq!(super::meter(150.), 10)
+    }
 }

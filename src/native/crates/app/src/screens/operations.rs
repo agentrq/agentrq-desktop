@@ -93,6 +93,8 @@ mod hook_new;
 mod hook_registration;
 #[path = "hooks.rs"]
 mod hooks;
+#[path = "machines.rs"]
+mod machines;
 #[path = "workflow_detail.rs"]
 mod workflow_detail;
 #[path = "workflows.rs"]
@@ -194,6 +196,7 @@ struct Ops {
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
+        "V018" => machines::load(api, id).await,
         "V029" => workflow_detail::load(api, id).await,
         "V030" => workflows::load(api, id).await,
         "V011" => hook_registration::load(api, id).await,
@@ -260,6 +263,7 @@ impl Ops {
         if self.demo {
             self.data = match key {
                 // Demo page
+                "V018" => machines::demo(&id),
                 "V029" => workflow_detail::demo(&id),
                 "V030" => workflows::demo(&id),
                 "V011" => hook_registration::demo(&id),
@@ -555,8 +559,8 @@ impl Render for Ops {
             .id("operations")
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
-            .px(px(16.))
-            .pt(px(8.))
+            .px(px(if self.narrow { 24. } else { 16. }))
+            .pt(px(if self.narrow { 24. } else { 16. }))
             .pb(px(if self.narrow { 80. } else { 32. }));
         if !self.error.is_empty() {
             page = page.child(
@@ -568,6 +572,7 @@ impl Render for Ops {
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
+                "V018" => machines::render(self, cx),
                 "V029" => workflow_detail::render(self, cx),
                 "V030" => workflows::render(self, cx),
                 "V011" => hook_registration::render(self, cx),
