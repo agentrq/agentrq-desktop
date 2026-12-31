@@ -5500,6 +5500,10 @@ pub fn get_admin_v1_addons_stripe_free_organizations() -> Request<FreeListRespon
 pub fn post_admin_v1_addons_stripe_free_find(body: &FindRequest) -> Request<FindResponse> {
     Request::new(Method::POST, "/admin/v1/addons/stripe/free/find", &[]).json(body)
 }
+/// Read the current plan without initiating a refresh.
+pub fn get_billing() -> Request<Billing> {
+    Request::new(Method::GET, "/api/v1/billing", &[])
+}
 /// POST /api/v1/billing/refresh
 pub fn post_billing_refresh() -> Request<Billing> {
     Request::new(Method::POST, "/api/v1/billing/refresh", &[])
