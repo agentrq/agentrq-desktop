@@ -444,7 +444,7 @@ impl Render for Editor {
             self.scroll.y = self.scroll.y.min(caret.y).max(caret.y + px(LINE) - height);
         }
         self.scroll.y = self.scroll.y.clamp(px(0.), (total - height).max(px(0.)));
-        self.scroll.x = if multi {
+        self.scroll.x = if multi || !focus || self.rows[0].line.width < width {
             px(0.)
         } else {
             self.scroll.x.min(caret.x).max(caret.x + px(1.) - width)

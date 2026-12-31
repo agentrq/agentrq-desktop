@@ -1,0 +1,697 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Standalone fields and controlled toggles. Schedule values are local wall times.
+//! The owner supplies today's date and handles timezone conversion on submit.
+use crate::{
+    editor::{Editor, EditorEvent, Mode},
+    icons::{AGENT, icon},
+    picker::{Picker, place},
+    rows::{button, text},
+    theme::{DARK, Palette},
+};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use gpui::{prelude::*, *};
+use std::{rc::Rc, time::Instant};
+
+fn toggled(on: bool) -> Toggled {
+    if on { Toggled::True } else { Toggled::False }
+}
+pub enum Toggle {
+    Switch,
+    CheckBox,
+}
+impl Toggle {
+    pub fn render(
+        self,
+        id: impl Into<ElementId>,
+        label: &str,
+        on: bool,
+        p: Palette,
+        change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let dark = p.stage == DARK.stage;
+        let accent = if dark { p.accent } else { p.ink };
+        let (role, control) = match self {
+            Self::Switch => (
+                Role::Switch,
+                div()
+                    .relative()
+                    .w(px(44.))
+                    .h(px(24.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(if on {
+                        accent
+                    } else if dark {
+                        p.idle
+                    } else {
+                        p.rail
+                    }))
+                    .bg(rgb(if on {
+                        accent
+                    } else if dark {
+                        p.rail
+                    } else {
+                        p.line
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(if on { 23. } else { 3. }))
+                            .top(px(3.))
+                            .rounded_full()
+                            .size(px(16.))
+                            .bg(rgb(if dark && !on { p.quiet } else { p.stage })),
+                    ),
+            ),
+            Self::CheckBox => (
+                Role::CheckBox,
+                div()
+                    .size(px(16.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(if on { accent } else { p.rail }))
+                    .when(on, |d| {
+                        d.bg(rgb(accent))
+                            .child(icon(r#"<path d="M5 13l4 4L19 7"/>"#, 14., p.stage))
+                    }),
+            ),
+        };
+        button(id, label.to_owned(), p, move |_, w, cx| change(!on, w, cx))
+            .role(role)
+            .aria_toggled(toggled(on))
+            .gap(px(8.))
+            .min_h(px(28.))
+            .child(control)
+            .child(text(label.to_owned(), 13., 20., p.ink))
+    }
+}
+
+pub fn radios(
+    id: impl Into<ElementId>,
+    label: &str,
+    choices: &[&str],
+    selected: usize,
+    p: Palette,
+    change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let change = Rc::new(change);
+    let n = choices.len();
+    div()
+        .id(id)
+        .role(Role::RadioGroup)
+        .aria_label(label.to_owned())
+        .flex()
+        .flex_wrap()
+        .gap(px(12.))
+        .children(choices.iter().enumerate().map(|(i, name)| {
+            let select = change.clone();
+            let arrow = change.clone();
+            let on = selected == i;
+            button(i, name.to_string(), p, move |_, w, cx| select(i, w, cx))
+                .role(Role::RadioButton)
+                .aria_toggled(toggled(on))
+                .gap(px(6.))
+                .min_h(px(28.))
+                .on_key_down(move |e, w, cx| {
+                    let j = match e.keystroke.key.as_str() {
+                        "left" | "up" => {
+                            if i == 0 {
+                                for _ in 1..n {
+                                    w.focus_next(cx)
+                                }
+                            } else {
+                                w.focus_prev(cx)
+                            }
+                            (i + n - 1) % n
+                        }
+                        "right" | "down" => {
+                            if i + 1 == n {
+                                for _ in 1..n {
+                                    w.focus_prev(cx)
+                                }
+                            } else {
+                                w.focus_next(cx)
+                            }
+                            (i + 1) % n
+                        }
+                        _ => return,
+                    };
+                    arrow(j, w, cx);
+                    cx.stop_propagation()
+                })
+                .child(
+                    div()
+                        .size(px(16.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(if on { p.ink } else { p.rail }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(on, |d| {
+                            d.child(div().size(px(8.)).rounded_full().bg(rgb(p.ink)))
+                        }),
+                )
+                .child(text(name.to_string(), 13., 20., p.ink))
+        }))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum SelectKind {
+    Select,
+    Agent,
+    Model,
+}
+#[derive(Clone)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+}
+#[derive(Debug, PartialEq)]
+pub struct Picked(pub String);
+impl EventEmitter<Picked> for Select {}
+pub struct Select {
+    kind: SelectKind,
+    label: String,
+    items: Vec<Choice>,
+    picker: Picker,
+    handle: FocusHandle,
+    search: Entity<Editor>,
+    anchor: Bounds<Pixels>,
+    scroll: ScrollHandle,
+    p: Palette,
+}
+impl Select {
+    pub fn new(
+        kind: SelectKind,
+        label: &str,
+        items: Vec<Choice>,
+        selected: &str,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| Editor::new(Mode::Field, format!("Search {label}"), p, cx));
+        cx.subscribe(&search, |this, search, event, cx| {
+            if matches!(event, EditorEvent::Changed) {
+                this.picker.query = search.read(cx).value().to_owned();
+                this.picker.active = (!this.picker.rows().is_empty()).then_some(0);
+                this.scroll.scroll_to_item(0);
+                cx.notify()
+            }
+        })
+        .detach();
+        let mut picker = Picker::default();
+        picker.items = items.iter().map(|item| item.name.clone()).collect();
+        picker.selected = items
+            .iter()
+            .position(|item| item.id == selected)
+            .unwrap_or(items.len());
+        Self {
+            kind,
+            label: label.into(),
+            items,
+            picker,
+            handle: cx.focus_handle().tab_stop(true),
+            search,
+            anchor: Default::default(),
+            scroll: ScrollHandle::new(),
+            p,
+        }
+    }
+    pub fn selected(&self) -> Option<&Choice> {
+        self.items.get(self.picker.selected)
+    }
+    fn searchable(&self) -> bool {
+        self.picker.searchable() || self.kind != SelectKind::Select
+    }
+    fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.open {
+            self.picker.open = false;
+            w.focus(&self.handle, cx)
+        } else {
+            self.picker.show();
+            self.search.update(cx, |s, cx| s.set_value("", cx));
+            self.scroll.scroll_to_item(self.picker.active.unwrap_or(0));
+            if self.searchable() {
+                w.focus(&self.search.focus_handle(cx), cx)
+            } else {
+                w.focus(&self.handle, cx)
+            }
+        }
+        cx.notify()
+    }
+    fn pick(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.picker.pick(i);
+        w.focus(&self.handle, cx);
+        cx.emit(Picked(self.items[i].id.clone()));
+        cx.notify()
+    }
+    fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let k = e.keystroke.key.as_str();
+        if !self.picker.open {
+            if !matches!(k, "up" | "down") {
+                return;
+            }
+            self.toggle(w, cx)
+        } else {
+            match k {
+                "escape" => self.toggle(w, cx),
+                "enter" => {
+                    if let Some((i, _)) = self
+                        .picker
+                        .active
+                        .and_then(|a| self.picker.rows().get(a).copied())
+                    {
+                        self.pick(i, w, cx)
+                    }
+                }
+                "up" | "down" => {
+                    self.picker.key(k, Instant::now());
+                    self.scroll.scroll_to_item(self.picker.active.unwrap_or(0))
+                }
+                _ if !self.searchable() && k != "space" => {
+                    self.picker.key(k, Instant::now());
+                    self.scroll.scroll_to_item(self.picker.active.unwrap_or(0))
+                }
+                _ => return,
+            }
+        }
+        cx.stop_propagation();
+        w.prevent_default();
+        cx.notify()
+    }
+}
+impl Render for Select {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        let view = cx.entity();
+        let mut root = div()
+            .id("select")
+            .relative()
+            .w_full()
+            .capture_key_down(cx.listener(Self::key))
+            .on_action(cx.listener(|v, _: &crate::Next, _, cx| {
+                v.picker.open = false;
+                cx.notify();
+                cx.propagate()
+            }))
+            .on_action(cx.listener(|v, _: &crate::Previous, _, cx| {
+                v.picker.open = false;
+                cx.notify();
+                cx.propagate()
+            }))
+            .child(
+                button(
+                    "trigger",
+                    self.label.clone(),
+                    p,
+                    cx.listener(|v, _, w, cx| v.toggle(w, cx)),
+                )
+                .track_focus(&self.handle)
+                .role(Role::ComboBox)
+                .aria_expanded(self.picker.open)
+                .aria_value(self.picker.label())
+                .h(px(42.))
+                .w_full()
+                .px(px(12.))
+                .border_1()
+                .border_color(rgb(p.rail))
+                .rounded(px(8.))
+                .gap(px(8.))
+                .when(self.kind == SelectKind::Agent, |d| {
+                    d.child(icon(AGENT, 16., p.quiet))
+                })
+                .child(
+                    text(self.picker.label(), 14., 20., p.ink)
+                        .flex_1()
+                        .truncate(),
+                )
+                .child(icon(r#"<path d="M6 9l6 6 6-6"/>"#, 14., p.quiet)),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, _, cx| {
+                        view.update(cx, |v, cx| {
+                            if v.anchor != bounds {
+                                v.anchor = bounds;
+                                if v.picker.open {
+                                    cx.notify()
+                                }
+                            }
+                        })
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        if self.picker.open {
+            let rows = self.picker.rows();
+            let search = self.searchable();
+            let area = place(
+                self.anchor,
+                Bounds::new(point(px(0.), px(0.)), w.viewport_size()),
+                size(
+                    px(if search { 320. } else { 180. }),
+                    px(16. + if search { 42. } else { 0. } + rows.len().max(1) as f32 * 38.),
+                ),
+                None,
+                false,
+            );
+            let mut list = div()
+                .id("choices")
+                .role(Role::ListBox)
+                .aria_label(self.label.clone())
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .min_h_0();
+            if rows.is_empty() {
+                list = list.child(text("No match", 11., 18., p.muted))
+            }
+            for (pos, (i, label)) in rows.into_iter().enumerate() {
+                let item = &self.items[i];
+                list = list.child(
+                    button(
+                        i,
+                        item.name.clone(),
+                        p,
+                        cx.listener(move |v, _, w, cx| v.pick(i, w, cx)),
+                    )
+                    .role(Role::ListBoxOption)
+                    .aria_selected(self.picker.selected == i)
+                    .tab_stop(false)
+                    .when(Some(pos) == self.picker.active, |d| {
+                        d.bg(p.wash_on(rgb(p.stage)))
+                    })
+                    .px(px(8.))
+                    .h(px(38.))
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                text(label.to_owned(), 11., 16., p.ink)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate(),
+                            )
+                            .when(!item.detail.is_empty(), |d| {
+                                d.child(text(item.detail.clone(), 10., 14., p.quiet).truncate())
+                            }),
+                    )
+                    .when(self.picker.selected == i, |d| {
+                        d.child(text("●", 9., 14., p.ink))
+                    }),
+                )
+            }
+            let panel = div()
+                .id("popup")
+                .occlude()
+                .flex()
+                .flex_col()
+                .w(area.size.width)
+                .max_h(area.size.height)
+                .bg(rgb(p.stage))
+                .border_1()
+                .border_color(rgb(p.line))
+                .rounded(px(12.))
+                .shadow_lg()
+                .p(px(8.))
+                .on_mouse_down_out(cx.listener(|v, e: &MouseDownEvent, _, cx| {
+                    if !v.anchor.contains(&e.position) {
+                        v.picker.open = false;
+                        cx.notify()
+                    }
+                }))
+                .when(search, |d| d.child(self.search.clone()))
+                .child(list);
+            root = root.child(deferred(
+                anchored()
+                    .position(area.origin)
+                    .snap_to_window()
+                    .child(panel),
+            ))
+        }
+        root
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Schedule {
+    None,
+    Once(NaiveDateTime),
+    Daily(NaiveTime),
+    Weekly { time: NaiveTime, days: [bool; 7] },
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Invalid {
+    Date,
+    Time,
+    Days,
+}
+pub struct ScheduleInput {
+    pub date: Entity<Editor>,
+    pub time: Entity<Editor>,
+    pub today: NaiveDate,
+    frequency: usize,
+    days: [bool; 7],
+    p: Palette,
+}
+pub type ScheduleValue = Result<Schedule, Invalid>;
+impl EventEmitter<ScheduleValue> for ScheduleInput {}
+fn schedule(
+    date: &str,
+    time: &str,
+    today: NaiveDate,
+    frequency: usize,
+    days: [bool; 7],
+) -> ScheduleValue {
+    if frequency == 0 {
+        return Ok(Schedule::None);
+    }
+    let time = if time.is_empty() {
+        NaiveTime::MIN
+    } else {
+        NaiveTime::parse_from_str(time, "%H:%M").map_err(|_| Invalid::Time)?
+    };
+    match frequency {
+        1 => {
+            let date = if date.is_empty() {
+                today
+            } else {
+                date.parse().map_err(|_| Invalid::Date)?
+            };
+            Ok(Schedule::Once(date.and_time(time)))
+        }
+        2 => Ok(Schedule::Daily(time)),
+        _ if days.contains(&true) => Ok(Schedule::Weekly { time, days }),
+        _ => Err(Invalid::Days),
+    }
+}
+impl ScheduleInput {
+    pub fn new(value: Schedule, today: NaiveDate, p: Palette, cx: &mut Context<Self>) -> Self {
+        let mut days = [false, true, true, true, true, true, false];
+        let (frequency, date, time) = match value {
+            Schedule::None => (0, None, None),
+            Schedule::Once(t) => (1, Some(t.date()), Some(t.time())),
+            Schedule::Daily(t) => (2, None, Some(t)),
+            Schedule::Weekly {
+                time,
+                days: selected,
+            } => {
+                days = selected;
+                (3, None, Some(time))
+            }
+        };
+        let date = cx.new(|cx| {
+            let mut v = Editor::new(Mode::Field, "Date", p, cx);
+            if let Some(d) = date {
+                v.set_value(&d.to_string(), cx)
+            }
+            v
+        });
+        let time = cx.new(|cx| {
+            let mut v = Editor::new(Mode::Field, "Time", p, cx);
+            if let Some(t) = time {
+                v.set_value(&t.format("%H:%M").to_string(), cx)
+            }
+            v
+        });
+        for field in [&date, &time] {
+            cx.subscribe(field, |v, _, event, cx| {
+                if matches!(event, EditorEvent::Changed) {
+                    v.changed(cx)
+                }
+            })
+            .detach()
+        }
+        Self {
+            date,
+            time,
+            today,
+            frequency,
+            days,
+            p,
+        }
+    }
+    pub fn value(&self, cx: &App) -> ScheduleValue {
+        schedule(
+            self.date.read(cx).value(),
+            self.time.read(cx).value(),
+            self.today,
+            self.frequency,
+            self.days,
+        )
+    }
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        cx.emit(self.value(cx));
+        cx.notify()
+    }
+}
+impl Render for ScheduleInput {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let p = self.p;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(radios(
+                "frequency",
+                "Schedule",
+                &["None", "Once", "Daily", "Weekly"],
+                self.frequency,
+                p,
+                move |i, _, cx| {
+                    entity.update(cx, |v, cx| {
+                        v.frequency = i;
+                        v.changed(cx)
+                    })
+                },
+            ))
+            .when(self.frequency > 0, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .when(self.frequency == 1, |d| {
+                            d.child(
+                                div()
+                                    .flex_1()
+                                    .child(text("Date (YYYY-MM-DD)", 12., 18., p.quiet))
+                                    .child(self.date.clone()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(text("Time (HH:MM)", 12., 18., p.quiet))
+                                .child(self.time.clone()),
+                        ),
+                )
+            })
+            .when(self.frequency == 3, |d| {
+                d.child(
+                    div().flex().flex_wrap().gap(px(8.)).children(
+                        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, name)| {
+                                let entity = cx.entity();
+                                Toggle::CheckBox.render(
+                                    i,
+                                    name,
+                                    self.days[i],
+                                    p,
+                                    move |on, _, cx| {
+                                        entity.update(cx, |v, cx| {
+                                            v.days[i] = on;
+                                            v.changed(cx)
+                                        })
+                                    },
+                                )
+                            }),
+                    ),
+                )
+            })
+            .when_some(self.value(cx).err(), |d, e| {
+                d.child(text(
+                    match e {
+                        Invalid::Date => "Enter a valid date",
+                        Invalid::Time => "Enter a valid time",
+                        Invalid::Days => "Select a day",
+                    },
+                    12.,
+                    18.,
+                    0xfb2c36,
+                ))
+            })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Invalid, NaiveDate, NaiveTime, Schedule, schedule};
+    #[test]
+    fn wall_time() {
+        let today = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+        let days = [false; 7];
+        let parse = |d, t, f| schedule(d, t, today, f, days);
+        assert_eq!(parse("", "", 0), Ok(Schedule::None));
+        assert_eq!(
+            parse("", "", 1),
+            Ok(Schedule::Once(today.and_time(NaiveTime::MIN)))
+        );
+        assert_eq!(parse("2025-02-29", "", 1), Err(Invalid::Date));
+        assert_eq!(parse("", "24:00", 2), Err(Invalid::Time));
+        assert_eq!(parse("", "00:00", 2), Ok(Schedule::Daily(NaiveTime::MIN)));
+        assert_eq!(parse("", "12:01", 3), Err(Invalid::Days));
+        assert!(matches!(
+            schedule("", "12:01", today, 3, [true; 7]),
+            Ok(Schedule::Weekly { .. })
+        ))
+    }
+}
+
+#[cfg(test)]
+mod navigation {
+    use super::{Choice, Select, SelectKind};
+    #[gpui::test]
+    fn searchable_models(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            Select::new(
+                SelectKind::Model,
+                "Model",
+                ["Fast", "Default"]
+                    .into_iter()
+                    .map(|name| Choice {
+                        id: name.into(),
+                        name: name.into(),
+                        detail: String::new(),
+                    })
+                    .collect(),
+                "Fast",
+                crate::theme::LIGHT,
+                cx,
+            )
+        });
+        cx.update(|w, app| w.draw(app).clear(app));
+        cx.simulate_click(
+            gpui::point(gpui::px(12.), gpui::px(12.)),
+            Default::default(),
+        );
+        cx.update(|w, app| w.draw(app).clear(app));
+        cx.update(|_, app| assert!(view.read(app).picker.open));
+        cx.simulate_input("def");
+        cx.update(|_, app| assert_eq!(view.read(app).picker.rows(), vec![(1, "Default")]));
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, app| {
+            let v = view.read(app);
+            assert_eq!(v.selected().unwrap().id, "Default");
+            assert!(!v.picker.open)
+        })
+    }
+}

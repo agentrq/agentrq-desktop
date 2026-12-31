@@ -4,10 +4,11 @@
 
 use gpui::{prelude::*, *};
 use ui::editor::{Editor, EditorEvent, Mode};
+use ui::forms::{Choice, Schedule, ScheduleInput, Select, SelectKind, Toggle};
 use ui::overlay::{Kind, Options, Overlay, Tooltip, toast};
 use ui::{Next, Previous, icons::*, rows::*, theme::*, virtual_list::VirtualList};
 
-/// --library [light|dark] [rows|sidebar|composer|overlays] [output.png width height]
+/// --library [light|dark] [rows|sidebar|composer|overlays|forms] [output.png width height]
 pub fn run(args: &[String]) -> bool {
     if args.first().map(String::as_str) != Some("--library") {
         return false;
@@ -47,6 +48,10 @@ struct Library {
     editor: Entity<Editor>,
     output: String,
     overlay: Option<Entity<Overlay>>,
+    field: Entity<Editor>,
+    selects: Vec<Entity<Select>>,
+    schedule: Entity<ScheduleInput>,
+    flags: [bool; 2],
 }
 impl Library {
     fn new(panel: String, dark: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -82,7 +87,55 @@ impl Library {
             cx.notify()
         })
         .detach();
+        let p = if dark { DARK } else { LIGHT };
+        let field = cx.new(|cx| {
+            let mut field = Editor::new(Mode::Field, "Workspace", p, cx);
+            field.set_value("Design", cx);
+            field
+        });
+        let selects = [
+            (SelectKind::Select, "Visibility", ["Private", "Team"]),
+            (
+                SelectKind::Agent,
+                "Agent",
+                ["Workspace agent", "Build agent"],
+            ),
+            (SelectKind::Model, "Model", ["Default", "Fast"]),
+        ]
+        .into_iter()
+        .map(|(kind, label, items)| {
+            cx.new(|cx| {
+                Select::new(
+                    kind,
+                    label,
+                    items
+                        .into_iter()
+                        .map(|name| Choice {
+                            id: name.into(),
+                            name: name.into(),
+                            detail: String::new(),
+                        })
+                        .collect(),
+                    items[0],
+                    p,
+                    cx,
+                )
+            })
+        })
+        .collect();
+        let schedule = cx.new(|cx| {
+            ScheduleInput::new(
+                Schedule::Once("2026-12-31T09:00:00".parse().unwrap()),
+                "2026-12-31".parse().unwrap(),
+                p,
+                cx,
+            )
+        });
         Self {
+            field,
+            selects,
+            schedule,
+            flags: [true, false],
             editor,
             output: String::new(),
             overlay: None,
@@ -146,6 +199,44 @@ impl Library {
                     }),
                 )
             }))
+    }
+    fn forms(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        div()
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(text("Workspace", 12., 16., p.ink).font_weight(FontWeight::BOLD))
+            .child(self.field.clone())
+            .children(
+                ["Visibility", "Agent", "Model"]
+                    .into_iter()
+                    .zip(&self.selects)
+                    .map(|(label, select)| {
+                        div()
+                            .child(text(label, 12., 18., p.ink).font_weight(FontWeight::BOLD))
+                            .child(select.clone())
+                    }),
+            )
+            .children(
+                [
+                    (Toggle::Switch, "Notifications"),
+                    (Toggle::CheckBox, "Clear context"),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (toggle, name))| {
+                    let view = cx.entity();
+                    toggle.render(i, name, self.flags[i], p, move |on, _, cx| {
+                        view.update(cx, |v, cx| {
+                            v.flags[i] = on;
+                            cx.notify()
+                        })
+                    })
+                }),
+            )
+            .child(self.schedule.clone())
     }
     fn overlays(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let p = self.p;
@@ -330,6 +421,7 @@ impl Render for Library {
             .on_action(cx.listener(|_, _: &Next, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &Previous, w, cx| w.focus_prev(cx)))
             .child(match self.panel.as_str() {
+                "forms" => self.forms(cx),
                 "overlays" => self.overlays(w, cx),
                 "composer" => div()
                     .p(px(16.))

@@ -15,6 +15,7 @@ gpui_platform.workspace = true
 png.workspace = true
 unicode-segmentation = "1.14.0"
 unicode-bidi = "0.3.18"
+chrono = {version = "0.4.46", default-features = false, features = ["std"]}
 
 # GPUI's platform factory has no Windows headless renderer in 0.3.
 [target.'cfg(target_os = "windows")'.dependencies]
