@@ -26,6 +26,7 @@ pub(super) struct Connection {
     pub(super) login: Option<guest::SignIn>,
     profiles: Vec<(String, String)>,
     pub signed: bool,
+    resume: Option<(String, String)>,
     pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
     pub team_tasks: Vec<Task>,
@@ -112,6 +113,11 @@ impl Desktop {
             Update::Signed(name, api, id, drafts) => {
                 self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
+                if let Some((profile, path)) = self.connection.resume.take()
+                    && profile == id
+                {
+                    self.path = path;
+                }
                 self.profile = id;
                 self.account = name;
                 self.connection.signed = true;
@@ -119,13 +125,36 @@ impl Desktop {
                 self.dismiss();
                 self.route_changed()
             }
-            Update::SignedOut => {
+            Update::TeamChanged(id) => {
+                if self.connection.team_id == id {
+                    self.dispatch(Command::Team(id));
+                    if router::resolve(&self.path).main == "V026" {
+                        self.dispatch(Command::Open(Key::from_path(&self.path)));
+                    }
+                }
+            }
+            Update::Reconnected => {
+                if self.toast.as_deref() == Some("Disconnected. Reconnecting…") {
+                    self.toast = None;
+                }
+                if !self.connection.team_id.is_empty() {
+                    self.dispatch(Command::Team(self.connection.team_id.clone()));
+                    if router::resolve(&self.path).main == "V026" {
+                        self.dispatch(Command::Open(Key::from_path(&self.path)));
+                    }
+                }
+            }
+            Update::SignedOut(expired) => {
+                self.connection.resume = expired.then(|| (self.profile.clone(), self.path.clone()));
                 self.work = Default::default();
                 self.close_guest(cx);
                 if cx.has_global::<terminal::SessionClient>() {
                     cx.remove_global::<terminal::SessionClient>();
                 }
                 self.dismiss();
+                if expired {
+                    self.toast = Some("Session expired. Sign in again to continue.".into())
+                }
                 self.connection.signed = false;
                 self.connection.drafts = Default::default();
                 self.connection.busy = false;

@@ -228,6 +228,52 @@ impl Store {
         self.revision += 1;
         match e.kind.as_str() {
             "workspaces.changed" => gap = true,
+            "agent.connected" | "agent.asking" | "agent.agents" | "agent.models"
+            | "agent.effort" | "agent.mode" | "agent.commands" | "agent.noAnswer" => {
+                let Some(id) = p["workspaceId"].as_str() else {
+                    return Ok(gap);
+                };
+                let Some(workspace) = self.state.workspaces.get_mut(id) else {
+                    return Ok(true);
+                };
+                let w = Arc::make_mut(workspace);
+                match e.kind.as_str() {
+                    "agent.connected" => {
+                        w.agent_connected = p["connected"].as_bool();
+                        if w.agent_connected == Some(false) {
+                            w.agent_asking = Some(false);
+                            w.agent_models = None;
+                            w.agent_effort = None;
+                            for key in ["agents", "agentClient", "agentCommands"] {
+                                w.additional.remove(key);
+                            }
+                        }
+                    }
+                    "agent.asking" => w.agent_asking = p["asking"].as_bool(),
+                    "agent.models" => w.agent_models = Some(serde_json::from_value(p.clone())?),
+                    "agent.effort" => w.agent_effort = Some(serde_json::from_value(p.clone())?),
+                    "agent.commands" => {
+                        w.additional.insert(
+                            "agentCommands".into(),
+                            serde_json::json!({"commands":p["commands"]}),
+                        );
+                    }
+                    "agent.agents" => {
+                        w.agent_supports_stop = p["supportsStop"].as_bool();
+                        w.agent_ends_turns = p["endsTurns"].as_bool();
+                    }
+                    "agent.noAnswer" => {
+                        w.no_answer_since = p["noAnswerSince"].as_str().map(str::to_owned);
+                        w.no_answer_task_ids =
+                            serde_json::from_value(p["noAnswerTaskIds"].clone())?;
+                    }
+                    _ => {}
+                }
+                if p["agents"].is_array() {
+                    w.additional.insert("agents".into(), p["agents"].clone());
+                }
+                self.workspace_changes.insert(id.into(), self.revision);
+            }
             "workspace.updated" => {
                 if let Some(id) = id {
                     self.workspace_changes.insert(id.into(), self.revision);
@@ -371,10 +417,19 @@ async fn sync(api: &Api) -> Result<(Vec<Workspace>, Vec<Task>)> {
 }
 fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
     tokio::spawn(async move {
-        let result = routes::get_workspaces_id_tasks_task_id(&w, &id)
+        let mut result = routes::get_workspaces_id_tasks_task_id(&w, &id)
             .send(&api)
             .await
             .and_then(|r| r.task.map(Box::new).ok_or(Error::Invalid("missing task")));
+        if let Ok(task) = &mut result
+            && task.tool_call_count.unwrap_or_default()
+                > task.tool_calls.as_ref().map_or(0, Vec::len) as i64
+            && let Ok(calls) = routes::get_workspaces_id_tasks_task_id_tool_calls(&w, &id)
+                .send(&api)
+                .await
+        {
+            task.tool_calls = calls.tool_calls;
+        }
         let _ = tx.send(Command::Detail(id, rev, result));
     });
 }
@@ -572,7 +627,13 @@ mod tests {
     fn ignore_stream_ping_only() {
         assert!(super::decode_event(" {} ").unwrap().is_none());
         assert!(super::decode_event(r#"{"other":1}"#).is_err());
-        assert_eq!(super::decode_event(r#"{"type":"message.created"}"#).unwrap().unwrap().kind, "message.created");
+        assert_eq!(
+            super::decode_event(r#"{"type":"message.created"}"#)
+                .unwrap()
+                .unwrap()
+                .kind,
+            "message.created"
+        );
     }
 
     use super::*;
@@ -584,6 +645,62 @@ mod tests {
             team: None,
             sequence: None,
         }
+    }
+    #[test]
+    fn presence_and_agent_choices_survive_inflight_snapshot_only() {
+        let mut s = Store::default();
+        let w = Workspace {
+            id: Some("w".into()),
+            ..Default::default()
+        };
+        s.reconcile(0, vec![w.clone()], vec![]);
+        for (kind, p) in [
+            (
+                "agent.connected",
+                json!({"workspaceId":"w","connected":true}),
+            ),
+            ("agent.asking", json!({"workspaceId":"w","asking":true})),
+            (
+                "agent.models",
+                json!({"workspaceId":"w","currentModel":"m","agents":[{"agent":"new"}]}),
+            ),
+            (
+                "agent.effort",
+                json!({"workspaceId":"w","currentEffort":"high"}),
+            ),
+            (
+                "agent.commands",
+                json!({"workspaceId":"w","commands":["help"]}),
+            ),
+        ] {
+            assert!(!s.event(&event(kind, p)).unwrap());
+        }
+        s.reconcile(0, vec![w.clone()], vec![]);
+        let row = &s.state.workspaces["w"];
+        assert_eq!(row.agent_connected, Some(true));
+        assert_eq!(row.agent_asking, Some(true));
+        assert_eq!(
+            row.agent_models.as_ref().unwrap().current_model.as_deref(),
+            Some("m")
+        );
+        assert_eq!(
+            row.agent_effort.as_ref().unwrap().current_effort.as_deref(),
+            Some("high")
+        );
+        assert_eq!(row.additional["agents"][0]["agent"], "new");
+        s.event(&event(
+            "agent.connected",
+            json!({"workspaceId":"w","connected":false}),
+        ))
+        .unwrap();
+        assert_eq!(s.state.workspaces["w"].agent_asking, Some(false));
+        assert!(
+            !s.state.workspaces["w"]
+                .additional
+                .contains_key("agentCommands")
+        );
+        s.reconcile(s.revision, vec![w], vec![]);
+        assert_eq!(s.state.workspaces["w"].agent_connected, None);
     }
     #[test]
     fn burst_preserves_history_and_old_snapshots() {

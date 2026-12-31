@@ -46,7 +46,9 @@ pub enum Update {
     Browser(guest::SignIn),
     LoginEnded(Option<String>),
     Signed(String, Api, String, crate::drafts::Drafts),
-    SignedOut,
+    SignedOut(bool),
+    Reconnected,
+    TeamChanged(String),
     Board(Board),
     Team(String, Vec<Task>),
     Teams(Vec<(String, String)>),
@@ -169,7 +171,7 @@ async fn run(
             ))
             .await;
         let next = online(&session, &rx, &out, notifications.as_ref()).await?;
-        let _ = out.send(Update::SignedOut).await;
+        let _ = out.send(Update::SignedOut(next.is_none())).await;
         match next {
             Some(Command::Activate(id)) => {
                 profiles_store.activate(&id)?;
@@ -288,7 +290,7 @@ async fn login_user(
 struct Stream {
     current: Option<Key>,
     previous: Vec<Arc<r::Message>>,
-    commands: HashMap<String, Vec<String>>,
+
     first: bool,
     team: String,
 }
@@ -354,15 +356,6 @@ impl Stream {
         ))
     }
     fn board(&mut self, f: &Frame) -> Board {
-        for event in &f.events {
-            if event.team.is_none()
-                && event.kind == "agent.commands"
-                && let Some(id) = event.payload["workspaceId"].as_str()
-            {
-                self.commands
-                    .insert(id.to_owned(), records::commands(&event.payload["commands"]));
-            }
-        }
         // Workspace badges count tasks waiting for the agent, independently
         // of the per-thread messages waiting for delivery.
         let mut queued = HashMap::new();
@@ -384,9 +377,6 @@ impl Stream {
             .collect();
         for w in &mut spaces {
             w.queued = queued.get(w.id.as_str()).copied().unwrap_or_default();
-            if let Some(options) = self.commands.get(&w.id) {
-                w.commands.clone_from(options);
-            }
         }
         spaces.sort_by_cached_key(|s| s.name.to_lowercase());
         let mut tasks: Vec<_> = f
@@ -431,6 +421,14 @@ async fn online(
         };
         match cmd {
             Input::Live(frame) => {
+                if !state.team.is_empty()
+                    && frame
+                        .events
+                        .iter()
+                        .any(|e| e.team.as_ref() == Some(&state.team))
+                {
+                    let _ = out.send(Update::TeamChanged(state.team.clone())).await;
+                }
                 if let Some(sender) = notifications {
                     for event in &frame.events {
                         if crate::screens::account_notifications::muted(&session.id, &event.kind) {
@@ -451,10 +449,16 @@ async fn online(
                         );
                     }
                 }
-                if frame.state.status == Status::Expired {
+                if frame.state.status == Status::Expired
+                    || frame.errors.iter().any(|e| matches!(e, Error::Expired))
+                {
                     break;
                 }
                 if frame.state.status != last_status {
+                    if frame.state.status == Status::Online && last_status != Status::Connecting {
+                        state.first = false;
+                        let _ = out.send(Update::Reconnected).await;
+                    }
                     last_status = frame.state.status.clone();
                     if matches!(last_status, Status::Offline | Status::Maintenance) {
                         let _ = out
@@ -462,7 +466,7 @@ async fn online(
                             .await;
                     }
                 }
-                if !state.first && !frame.state.workspaces.is_empty() {
+                if !state.first && frame.state.status == Status::Online {
                     state.first = true;
                     if let Ok(team) = r::get_teams().send(api).await {
                         let _ = out
@@ -480,7 +484,9 @@ async fn online(
                 if let Some(feed) = state.feed(&frame) {
                     let _ = out.send(feed).await;
                 }
-                if let Some(error) = frame.errors.first() {
+                if frame.state.status == Status::Online
+                    && let Some(error) = frame.errors.first()
+                {
                     let _ = out.send(Update::Notice(error.to_string())).await;
                 }
             }
@@ -589,7 +595,18 @@ async fn online(
                 Command::Terminal(key) => {
                     let result = match r::get_workspaces_id_session(&key.space).send(api).await {
                         Ok(reply) => {
-                            match reply.session.and_then(|s| s.id).filter(|s| !s.is_empty()) {
+                            let agent =
+                                state.previous.iter().rev().find_map(|m| m.agent.as_deref());
+                            let sessions = reply
+                                .sessions
+                                .unwrap_or_else(|| reply.session.into_iter().collect());
+                            match sessions
+                                .into_iter()
+                                .filter(running)
+                                .min_by_key(|s| s.agent.as_deref() != agent)
+                                .and_then(|s| s.id)
+                                .filter(|s| !s.is_empty())
+                            {
                                 Some(id) => Update::Terminal(key, id),
                                 None => {
                                     Update::Notice("No terminal session in this workspace".into())
@@ -666,6 +683,7 @@ async fn online(
                                     .await;
                             }
                         }
+                        Err(Error::Expired) => break,
                         Err(e) => {
                             let _ = out
                                 .send(Update::Failed(sent.then_some(k), e.to_string()))
@@ -1000,10 +1018,12 @@ mod tests {
     fn live_counts_and_slash_commands() {
         let mut f = frame();
         let mut s = Stream::default();
-        let agent_commands=serde_json::from_value(json!({
-            "type":"agent.commands", "payload":{"workspaceId":"w","commands":[{"name":"review"},"/reset"]}
-        })).unwrap();
-        f.events.push(agent_commands);
+        Arc::make_mut(f.state.workspaces.get_mut("w").unwrap())
+            .additional
+            .insert(
+                "agentCommands".into(),
+                json!({"commands":[{"name":"review"},"/reset"]}),
+            );
         let board = s.board(&f);
         assert_eq!(board.spaces[0].queued, 1);
         let k = &board.tasks[0].key;
