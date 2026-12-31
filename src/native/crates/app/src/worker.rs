@@ -55,6 +55,7 @@ pub enum Update {
         String,
         crate::drafts::Drafts,
         Option<&'static str>,
+        Vec<String>,
     ),
     SignedOut(bool),
     Reconnected,
@@ -186,6 +187,7 @@ async fn run(
                 session.id.clone(),
                 drafts,
                 landing,
+                user.addons.unwrap_or_default(),
             ))
             .await;
         let next = online(&session, &rx, &out, notifications.as_ref(), local).await?;

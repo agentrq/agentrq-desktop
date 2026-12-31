@@ -775,3 +775,50 @@ impl Page {
 #[cfg(test)]
 #[path = "account_qa.rs"]
 mod qa;
+
+pub(crate) fn team_path(path: &str) -> &str {
+    let Some(rest) = path.strip_prefix("/teams/") else {
+        return "";
+    };
+    let Some((id, _)) = rest.split_once('/') else {
+        return "";
+    };
+    if id.is_empty() {
+        return "";
+    }
+    &path[.."/teams/".len() + id.len()]
+}
+
+pub(crate) fn menu(team: &str, addons: &[String], demo: bool) -> Vec<(&'static str, String)> {
+    let enabled = |key: &str| demo || addons.iter().any(|a| a == key);
+    let mut links = vec![];
+    if enabled("teams") {
+        links.push(("Create a team", "/team/new".into()));
+        links.push(("Invitations", "/invitations".into()));
+        if !team.is_empty() {
+            links.push(("Team settings", format!("{team}/settings")));
+            if enabled("projects") {
+                links.push(("Projects", format!("{team}/projects")));
+            }
+        }
+    }
+    links
+}
+
+#[test]
+fn team_menu_follows_the_selected_team_and_server() {
+    let team = team_path("/teams/t/issues/DES-1?tab=history");
+    assert_eq!(team, "/teams/t");
+    assert_eq!(team_path("/teams/t/settings"), team);
+    assert_eq!(team_path("/teams//tasks"), "");
+    assert_eq!(team_path("/invitations"), "");
+    assert_eq!(team_path("/teams/t"), "");
+    assert!(menu(team, &[], false).is_empty());
+    assert_eq!(menu("", &["teams".into()], false).len(), 2);
+    assert_eq!(menu(team, &["teams".into()], false).len(), 3);
+    assert_eq!(
+        menu(team, &["teams".into(), "projects".into()], false)[3].1,
+        "/teams/t/projects"
+    );
+    assert_eq!(menu(team, &[], true).len(), 4);
+}

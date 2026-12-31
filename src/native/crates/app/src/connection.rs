@@ -26,6 +26,7 @@ pub(super) struct Connection {
     pub(super) login: Option<guest::SignIn>,
     profiles: Vec<(String, String)>,
     pub signed: bool,
+    pub(super) addons: Vec<String>,
     resume: Option<(String, String)>,
     pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
@@ -110,7 +111,8 @@ impl Desktop {
                 self.connection.busy = false;
                 self.toast = message;
             }
-            Update::Signed(name, api, id, drafts, landing) => {
+            Update::Signed(name, api, id, drafts, landing, addons) => {
+                self.connection.addons = addons;
                 self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
                 if let Some((profile, path)) = self.connection.resume.take()
@@ -170,6 +172,7 @@ impl Desktop {
                 self.history = History::default();
                 self.path = "/tasks/active".into();
                 self.client = client::Client::default();
+                self.connection.addons.clear();
                 self.connection.teams.clear();
                 self.connection.team_tasks.clear();
                 self.connection.team_id.clear();

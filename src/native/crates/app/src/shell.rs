@@ -237,15 +237,7 @@ impl Desktop {
         }
     }
     fn team(&self) -> &str {
-        if self.path.starts_with("/teams/") {
-            self.path
-                .split_once("/tasks")
-                .or_else(|| self.path.split_once("/kanban"))
-                .or_else(|| self.path.split_once("/pano"))
-                .map_or("", |v| v.0)
-        } else {
-            ""
-        }
+        screens::account::team_path(&self.path)
     }
     fn key(&mut self, event: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
         if self
@@ -518,6 +510,11 @@ impl Desktop {
                         panel =
                             panel.child(link(name.clone(), format!("/teams/{id}/tasks/active")));
                     }
+                }
+                for (name, path) in
+                    screens::account::menu(self.team(), &self.connection.addons, self.demo)
+                {
+                    panel = panel.child(link(name.into(), path));
                 }
                 panel = panel
                     .child(
