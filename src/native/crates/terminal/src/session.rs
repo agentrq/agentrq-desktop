@@ -32,6 +32,7 @@ pub(crate) enum Command {
 }
 pub(crate) struct Snapshot {
     pub cells: Vec<Vec<vt100::Cell>>,
+    pub wrapped: Vec<bool>,
     pub cursor: Option<(u16, u16)>,
     pub viewers: String,
     pub auth: bool,
@@ -53,6 +54,7 @@ impl Snapshot {
                         .collect()
                 })
                 .collect(),
+            wrapped: (0..rows.get()).map(|r| s.row_wrapped(r)).collect(),
             cursor: (!s.hide_cursor() && s.scrollback() == 0).then(|| s.cursor_position()),
             viewers: String::new(),
             auth: false,

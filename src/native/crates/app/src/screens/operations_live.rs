@@ -52,6 +52,39 @@ async fn pinned_operations() -> Result<()> {
         .unwrap();
     let detail = load("V006", api.clone(), &ev).await?;
     assert_eq!(id(&detail["triggers"][0]), trigger);
+    let peer = Api::new(&std::env::var("CLIENT_TEST_SERVER").unwrap())?;
+    post_auth_root_login(&PostAuthRootLoginBody {
+        root_token: Some(std::env::var("CLIENT_TEST_TOKEN").unwrap()),
+        ..Default::default()
+    })
+    .send(&peer)
+    .await?;
+    let base = &detail["triggers"][0];
+    let mut mine = super::event_detail::fields(base);
+    mine["body"] = json!("local edit");
+    patch_events_id_triggers_trigger_id(&ev, &trigger, &Default::default())
+        .json(&json!({"keepOmitted":true,"title":"Peer title"}))
+        .send(&peer)
+        .await?;
+    let current = get_events_id_triggers(&ev).send(&api).await?;
+    assert_eq!(current.updates_keep_omitted, Some(true));
+    let saved = &json!(current.event_triggers)[0];
+    let patch = super::event_detail::reconcile(base, &mut mine, saved, false).unwrap();
+    assert_eq!(patch, json!({"keepOmitted":true,"body":"local edit"}));
+    let reply = patch_events_id_triggers_trigger_id(&ev, &trigger, &Default::default())
+        .json(&patch)
+        .send(&api)
+        .await?;
+    let updated = json!(reply.event_trigger);
+    assert_eq!(updated["title"], "Peer title");
+    assert_eq!(updated["body"], "local edit");
+    let mut concurrent = super::event_detail::fields(base);
+    concurrent["title"] = json!("different title");
+    assert_eq!(
+        super::event_detail::reconcile(base, &mut concurrent, &updated, false).unwrap_err(),
+        json!({"title":"Peer title"})
+    );
+    assert_eq!(concurrent["title"], "different title");
     delete_events_id_triggers_trigger_id(&ev, &trigger)
         .send(&api)
         .await?;

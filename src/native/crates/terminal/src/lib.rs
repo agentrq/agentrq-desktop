@@ -138,28 +138,27 @@ fn paste(text: &str, bracket: bool) -> String {
 type Pos = (usize, usize);
 fn selected(s: &Snapshot, (a, b): (Pos, Pos)) -> String {
     let ((r, c), (y, x)) = (a.min(b), a.max(b));
-    s.cells
-        .iter()
-        .enumerate()
-        .take(y + 1)
-        .skip(r)
-        .map(|(i, line)| {
-            line.iter()
-                .enumerate()
-                .filter(|(j, _)| (i, *j) >= (r, c) && (i, *j) <= (y, x))
-                .map(|(_, cell)| {
-                    if !cell.has_contents() && !cell.is_wide_continuation() {
-                        " "
-                    } else {
-                        cell.contents()
-                    }
-                })
-                .collect::<String>()
-                .trim_end()
-                .to_owned()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut text = String::new();
+    for (i, line) in s.cells.iter().enumerate().take(y + 1).skip(r) {
+        let start = text.len();
+        for (j, cell) in line.iter().enumerate() {
+            if (i, j) < (r, c) || (i, j) > (y, x) {
+                continue;
+            }
+            if !cell.has_contents() && !cell.is_wide_continuation() {
+                text.push(' ');
+            } else {
+                text.push_str(cell.contents())
+            }
+        }
+        if i == y || !s.wrapped[i] {
+            text.truncate(start + text[start..].trim_end().len());
+            if i < y {
+                text.push('\n')
+            }
+        }
+    }
+    text
 }
 
 fn thumb(height: f32, rows: usize, history: usize, offset: usize) -> (f32, f32) {
@@ -715,6 +714,10 @@ fn cell_modes_and_selection() {
     let s = Snapshot::capture(&p, Status::Live);
     assert!(s.application && s.paste);
     assert_eq!(selected(&s, ((1, 1), (0, 1))), "bc\nde");
+    p.process(&[b'x'; 90]);
+    let wrapped = Snapshot::capture(&p, Status::Live);
+    assert_eq!(selected(&wrapped, ((1, 78), (2, 2))), "xxxxx");
+    assert_eq!(selected(&wrapped, ((2, 2), (1, 78))), "xxxxx");
     assert_eq!(color(vt100::Color::Idx(1), 0, false), 0xb91c1c);
     assert_eq!(color(vt100::Color::Idx(1), 0, true), 0xf87171);
     assert_eq!(color(vt100::Color::Idx(231), 0, true), 0xffffff);

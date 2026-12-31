@@ -56,7 +56,11 @@ pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
 }
 fn task_body(item: &Value, title: String, body: String) -> Option<Value> {
     let workspace = s(&item["workspaceId"]);
-    let who = item["assignee"].as_str().unwrap_or("agent");
+    let who = if item["assignee"] == "human" {
+        "human"
+    } else {
+        "agent"
+    };
     if workspace.is_empty() || title.is_empty() || title.chars().count() > 255 {
         return None;
     }
@@ -68,7 +72,175 @@ fn task_body(item: &Value, title: String, body: String) -> Option<Value> {
         json!({"cronSchedule":s(&item["cronSchedule"]),"workspaceId":workspace,"title":title,"body":body,"assignee":who,"allowAllCommands":who=="agent"&&item["allowAllCommands"]==true,"emitEventId":s(&item["emitEventId"])}),
     )
 }
+// Compare destinations as one field, including when moving between a
+// workspace and a project. Missing fields have the form's default values.
+pub(super) fn fields(row: &Value) -> Value {
+    let target = if row["targetKind"] == "project" {
+        format!("project:{}", s(&row["targetId"]))
+    } else {
+        s(&row["workspaceId"]).to_owned()
+    };
+    json!({"workspaceId":target, "assignee":if row["assignee"]=="human" {"human"} else {"agent"},
+        "allowAllCommands":row["allowAllCommands"]==true,"emitEventId":s(&row["emitEventId"]),
+        "title":s(&row["title"]), "body":s(&row["body"])})
+}
+
+pub(super) fn reconcile(
+    base: &Value,
+    mine: &mut Value,
+    saved: &Value,
+    step: bool,
+) -> std::result::Result<Value, Value> {
+    let base = fields(base);
+    let saved = fields(saved);
+    let moving = mine["workspaceId"] != base["workspaceId"] || mine["assignee"] != base["assignee"];
+    let granting = mine["allowAllCommands"] == true && base["allowAllCommands"] != true;
+    let runs = ["assignee", "allowAllCommands", "emitEventId"]
+        .iter()
+        .any(|k| mine[*k] != base[*k]);
+    let mut clashes = json!({});
+    for (k, v) in saved.as_object().unwrap() {
+        let held = match k.as_str() {
+            "workspaceId" => granting || (runs && s(&saved[k]).starts_with("project:")),
+            "assignee" => granting,
+            "allowAllCommands" => moving,
+            _ => false,
+        };
+        if !held && mine[k] == base[k] {
+            mine[k] = v.clone()
+        } else if *v != base[k] && mine[k] != *v {
+            clashes[k] = v.clone()
+        }
+    }
+    if clashes != json!({}) {
+        return Err(clashes);
+    }
+    let mut patch = json!({});
+    let changed = |k: &str| mine[k] != saved[k];
+    for k in ["title", "body"] {
+        if changed(k) {
+            patch[k] = mine[k].clone()
+        }
+    }
+    if let Some(project) = s(&mine["workspaceId"]).strip_prefix("project:") {
+        if changed("workspaceId") {
+            patch["targetKind"] = json!("project");
+            patch["targetId"] = json!(project);
+        }
+    } else {
+        if changed("workspaceId") {
+            patch["workspaceId"] = mine["workspaceId"].clone()
+        }
+        if changed("workspaceId") || changed("assignee") {
+            patch["assignee"] = mine["assignee"].clone()
+        }
+        if !patch["assignee"].is_null() || changed("allowAllCommands") {
+            patch["allowAllCommands"] =
+                json!(mine["assignee"] == "agent" && mine["allowAllCommands"] == true);
+            if patch["allowAllCommands"] == true {
+                patch["workspaceId"] = mine["workspaceId"].clone()
+            }
+        }
+        if changed("emitEventId") {
+            patch["emitEventId"] = mine["emitEventId"].clone()
+        }
+    }
+    if !step && patch != json!({}) {
+        patch["keepOmitted"] = json!(true)
+    }
+    Ok(patch)
+}
+
 impl Ops {
+    fn apply_task_fields(&mut self, values: &Value, cx: &mut Cx) {
+        for (key, value) in values.as_object().unwrap() {
+            self.item[key] = value.clone();
+            if let Some(editor) = self.fields.get(key)
+                && editor.read(cx).value() != s(value)
+            {
+                editor.update(cx, |e, cx| e.set_value(s(value), cx))
+            }
+        }
+    }
+    pub(super) fn update_task(&mut self, cx: &mut Cx) {
+        let step = self.key == "V029";
+        let key = id(&self.item);
+        let parent = self.id.clone();
+        self.request(
+            cx,
+            move |api| async move {
+                if step {
+                    Ok(json!(get_workflows_id_steps(&parent).send(&api).await?))
+                } else {
+                    Ok(json!(get_events_id_triggers(&parent).send(&api).await?))
+                }
+            },
+            move |o, response, cx| {
+                let (rows, source, noun) = if step {
+                    ("steps", "workflowSteps", "step")
+                } else {
+                    ("triggers", "eventTriggers", "trigger")
+                };
+                let Some(saved) = list(&response[source]).iter().find(|v| id(v) == key) else {
+                    o.data[rows] = response[source].clone();
+                    o.error = format!(
+                        "This {noun} was deleted somewhere else. Copy your draft before closing."
+                    );
+                    return;
+                };
+                let mut mine = fields(&o.item);
+                mine["title"] = json!(o.val("title", cx));
+                mine["body"] = json!(o.fields["body"].read(cx).value());
+                let base = if o.item["opened"].is_object() {
+                    &o.item["opened"]
+                } else {
+                    let Some(row) = list(&o.data[rows]).iter().find(|v| id(v) == key) else {
+                        return;
+                    };
+                    row
+                };
+                let result = reconcile(base, &mut mine, saved, step);
+                o.apply_task_fields(&mine, cx);
+                o.item["opened"] = fields(saved);
+                o.data[rows] = response[source].clone();
+                let patch = match result {
+                    Err(clashes) => {
+                        o.item["clashes"] = clashes;
+                        return;
+                    }
+                    Ok(v) => v,
+                };
+                if patch == json!({}) {
+                    o.saved(Value::Null, cx);
+                    return;
+                }
+                if response["updatesKeepOmitted"] != true {
+                    o.error =
+                        "This server cannot safely save partial edits. Your draft is still here."
+                            .into();
+                    return;
+                }
+                if step {
+                    save!(
+                        o,
+                        cx,
+                        patch_workflows_id_steps_step_id(&o.id, &key, &Default::default())
+                            .json(&patch),
+                        Ops::saved
+                    )
+                } else {
+                    save!(
+                        o,
+                        cx,
+                        patch_events_id_triggers_trigger_id(&o.id, &key, &Default::default())
+                            .json(&patch),
+                        Ops::saved
+                    )
+                }
+            },
+        )
+    }
+
     pub(super) fn choice(
         &self,
         key: &str,
@@ -111,6 +283,7 @@ impl Ops {
     ) -> Div {
         let mut choices: Vec<_> = list(&self.data[source])
             .iter()
+            .filter(|v| key != "emitEventId" || self.key != "V006" || id(v) != self.id)
             .map(|v| (id(v), name(v)))
             .collect();
         if empty {
@@ -145,6 +318,7 @@ impl Ops {
         let item = self.item.clone();
         let mut targets: Vec<_> = list(&self.data["workspaces"])
             .iter()
+            .filter(|w| s(&w["forkOfId"]).is_empty())
             .map(|w| (id(w), name(w)))
             .collect();
         let mut label = "Workspace";
@@ -162,17 +336,61 @@ impl Ops {
             .child(self.choice("workspaceId", label, targets, cx))
             .child(self.input("title", "Title", s(&item["title"]), 1, cx))
             .child(self.input("body", "Details", s(&item["body"]), 6, cx));
+        if let Some(clashes) = item["clashes"].as_object() {
+            for (key, value) in clashes {
+                let keep = key.clone();
+                let use_key = key.clone();
+                let saved = value.clone();
+                form = form.child(
+                    col()
+                        .child(self.note(format!("{key} changed elsewhere. Saved value: {value}")))
+                        .child(
+                            wrap()
+                                .child(self.action(
+                                    format!("keep-{key}"),
+                                    "Keep mine",
+                                    cx,
+                                    move |o, _| {
+                                        o.item["clashes"].as_object_mut().unwrap().remove(&keep);
+                                    },
+                                ))
+                                .child(self.action(
+                                    format!("use-{key}"),
+                                    "Use saved",
+                                    cx,
+                                    move |o, cx| {
+                                        o.apply_task_fields(&json!({(use_key.clone()):saved}), cx);
+                                        o.item["clashes"].as_object_mut().unwrap().remove(&use_key);
+                                    },
+                                )),
+                        ),
+                );
+            }
+        }
         let mut insert = wrap();
         for (key, what, token) in [
             ("title", "Event subject", "{{EVENT_SUBJECT}}"),
             ("body", "Event payload", "{{EVENT_PAYLOAD}}"),
             ("body", "Event FAQ", "{{EVENT_FAQ}}"),
         ] {
-            insert = insert.child(self.action(token, what, cx, move |o, cx| {
-                o.fields[key].update(cx, |e, cx| {
-                    e.set_value(&format!("{}{token}", e.value()), cx)
+            let editor = self.fields[key].clone();
+            insert = insert.child(
+                button(token, what, self.p, move |_, w, cx| {
+                    cx.stop_propagation();
+                    editor.update(cx, |e, cx| e.replace_text_in_range(None, token, w, cx));
+                    w.focus(&editor.focus_handle(cx), cx)
                 })
-            }))
+                .px(px(6.))
+                .py(px(2.))
+                .font_family(FIXED_FACE)
+                .text_size(px(10.))
+                .text_color(rgb(if self.p.stage == ui::theme::DARK.stage {
+                    0xa684ff
+                } else {
+                    0x7f22fe
+                }))
+                .child(what),
+            );
         }
         if s(&item["workspaceId"]).starts_with("project:") {
             return form.child(insert);
@@ -196,7 +414,18 @@ impl Ops {
         form.child(self.options("emitEventId", "Event on completion", "events", true, cx))
     }
     pub(super) fn task_input(&mut self, cx: &Cx) -> Option<Value> {
-        let result = task_body(&self.item, self.val("title", cx), self.val("body", cx));
+        if self.item["clashes"]
+            .as_object()
+            .is_some_and(|v| !v.is_empty())
+        {
+            self.error = "Resolve the fields changed elsewhere before saving.".into();
+            return None;
+        }
+        let result = task_body(
+            &self.item,
+            self.val("title", cx),
+            self.fields["body"].read(cx).value().to_owned(),
+        );
         if result.is_none() {
             self.error = "Choose a destination and enter a title of up to 255 characters.".into()
         }
@@ -373,17 +602,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                 Ops::saved
                             )
                         } else {
-                            save!(
-                                o,
-                                cx,
-                                patch_events_id_triggers_trigger_id(
-                                    &o.id,
-                                    &key,
-                                    &Default::default()
-                                )
-                                .json(&payload),
-                                Ops::saved
-                            )
+                            o.update_task(cx)
                         }
                     },
                 ));
@@ -405,6 +624,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 let project = v["targetKind"] == "project";
                 if project {
                     item["workspaceId"] = json!(format!("project:{}", s(&v["targetId"])));
+                    item["targetKind"] = Value::Null;
                 }
                 let ws = list(&o.data[if project { "projects" } else { "workspaces" }])
                     .iter()
@@ -465,6 +685,70 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
 }
 #[cfg(test)]
 mod tests {
+    use super::{fields, reconcile};
+    use serde_json::json;
+
+    #[test]
+    fn concurrent_edits() {
+        let base = json!({"workspaceId":"w","title":"a","body":"b"});
+        let mut mine = fields(&base);
+        mine["body"] = json!("  draft\n");
+        let mut saved = base.clone();
+        saved["title"] = json!("remote");
+        assert_eq!(
+            reconcile(&base, &mut mine, &saved, false).unwrap(),
+            json!({"keepOmitted":true,"body":"  draft\n"})
+        );
+        assert_eq!(mine["title"], "remote");
+        saved["body"] = json!("elsewhere");
+        assert_eq!(
+            reconcile(&base, &mut mine, &saved, true).unwrap_err(),
+            json!({"body":"elsewhere"})
+        );
+        assert_eq!(
+            reconcile(&saved, &mut mine, &saved, true).unwrap(),
+            json!({"body":"  draft\n"})
+        );
+        assert_eq!(
+            reconcile(&base, &mut fields(&saved), &saved, true).unwrap(),
+            json!({})
+        );
+    }
+
+    #[test]
+    fn permissions_and_destinations_move_together() {
+        let base = json!({"workspaceId":"w"});
+        let moved = json!({"workspaceId":"z","assignee":"human"});
+        let mut mine = fields(&base);
+        mine["allowAllCommands"] = json!(true);
+        assert_eq!(
+            reconcile(&base, &mut mine, &moved, true).unwrap_err(),
+            moved
+        );
+        assert_eq!(
+            reconcile(&base, &mut mine, &base, true).unwrap(),
+            json!({"workspaceId":"w","allowAllCommands":true})
+        );
+        assert_eq!(
+            reconcile(&base, &mut fields(&moved), &mine, true).unwrap_err(),
+            json!({"allowAllCommands":true})
+        );
+        assert_eq!(
+            reconcile(&base, &mut fields(&moved), &base, true).unwrap(),
+            json!({"workspaceId":"z","assignee":"human","allowAllCommands":false})
+        );
+        let project = json!({"targetKind":"project","targetId":"p"});
+        assert_eq!(
+            reconcile(&base, &mut fields(&project), &base, false).unwrap(),
+            json!({"targetKind":"project","targetId":"p","keepOmitted":true})
+        );
+        mine["emitEventId"] = json!("e");
+        assert!(reconcile(&base, &mut mine, &project, false).is_err());
+        assert_eq!(
+            reconcile(&base, &mut mine, &base, true).unwrap()["emitEventId"],
+            "e"
+        );
+    }
     #[test]
     fn project_issues_never_carry_workspace_permissions() {
         let item = serde_json::json!({"workspaceId":"project:abc","assignee":"agent","allowAllCommands":true,"emitEventId":"e"});

@@ -154,7 +154,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 line().flex_1().child(icon(
                     r#"<circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 11 6-5m-6 7 6 5"/>"#,
                     16.,p.muted))
-                .child(text(name(v),13.,20.,p.ink).font_family(FIXED_FACE).truncate())
+                .child(text(name(v),13.,20.,p.ink).font_family(FIXED_FACE).font_weight(FontWeight::MEDIUM).truncate())
                 .when(!o.narrow,|r|r.child(o.note(s(&v["description"]).to_owned()).flex_1().truncate())));
             if !o.narrow {
                 row = row
