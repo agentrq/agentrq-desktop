@@ -710,6 +710,7 @@ impl Render for Desktop {
                 });
             for id in [Some(route.main), route.chat].into_iter().flatten() {
                 let body = match screens::renderer(id) {
+                    Outlet::Account(draw) => screens::account::mount(draw, &self.path, &self.profile, self.dark, w, cx),
                     Outlet::Page(_) if id == "V024" => screens::session_terminal::session(
                         &Screen {
                             client: &self.client,

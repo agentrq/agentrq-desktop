@@ -5,6 +5,7 @@
 //! Dispatch the fixture IDs used by routes.tsv to independent screen modules.
 use gpui::{Div, FontWeight, div, prelude::*, px};
 
+pub(crate) mod account;
 mod account_settings;
 pub(crate) mod operations;
 mod analytics;
@@ -79,6 +80,7 @@ impl Screen<'_> {
 
 pub enum Outlet {
     Operations(&'static str),
+    Account(account::Draw),
     Tasks,
     Conversation,
     Page(fn(&Screen) -> Div),
@@ -117,7 +119,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V016" => login::render,
         "V017" => machine_detail::render,
         "V018" => machines::render,
-        "V019" => not_found::render,
+        "V019" => return Outlet::Account(not_found::render),
         "V020" => pano_doc::render,
         "V021" => pano::render,
         "V022" => paused_work::render,
