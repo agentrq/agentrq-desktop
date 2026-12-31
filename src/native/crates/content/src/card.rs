@@ -148,6 +148,31 @@ fn format_date(s: &str, pattern: &str) -> String {
         })
         .into_owned()
 }
+/// The longest text `formatString` builds: a card's values are an agent's.
+const MAX_FORMATTED: usize = 64 * 1024;
+/// Fill each `${path}` of the template once. A value's own placeholders stay
+/// text, or a few nested ones would multiply until the memory ran out.
+fn substitute(template: &str, model: &V, scope: &str) -> String {
+    let mut parts = template.split("${");
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let found = part
+            .split_once('}')
+            .and_then(|(key, rest)| Some((model.pointer(&path(key, scope))?, rest)));
+        if let Some((value, rest)) = found {
+            text.push_str(&string(value));
+            text.push_str(rest);
+        } else {
+            text.push_str("${");
+            text.push_str(part);
+        }
+        if text.len() > MAX_FORMATTED {
+            text.truncate(text.floor_char_boundary(MAX_FORMATTED));
+            break;
+        }
+    }
+    text
+}
 fn resolve(v: &V, model: &V, scope: &str) -> V {
     if let Some(s) = v["@path"].as_str() {
         return model.pointer(&path(s, scope)).cloned().unwrap_or_default();
@@ -198,17 +223,7 @@ fn resolve(v: &V, model: &V, scope: &str) -> V {
                         .and_then(|s| s.parse::<usize>().ok())
                 );
             }
-            "formatString" => {
-                let mut text = string(&a["value"]);
-                for part in text.clone().split("${").skip(1) {
-                    if let Some((key, _)) = part.split_once('}') {
-                        if let Some(value) = model.pointer(&path(key, scope)) {
-                            text = text.replace(&format!("${{{key}}}"), &string(value))
-                        }
-                    }
-                }
-                return V::String(text);
-            }
+            "formatString" => return V::String(substitute(&string(&a["value"]), model, scope)),
             "formatNumber" | "formatCurrency" => {
                 let digits = a["decimals"].as_u64().unwrap_or(2).min(12) as usize;
                 return V::String(format!(
@@ -1123,6 +1138,23 @@ mod tests {
         assert_eq!(toggle(&json!(["a"]), &json!("a"), true), json!([]));
         assert_eq!(toggle(&json!(["a"]), &json!("b"), false), json!(["b"]));
         assert_eq!(fraction(&json!(150), &json!(0)), 1.);
+    }
+    #[test]
+    fn format_string_substitutes_once_and_is_bounded() {
+        let model = json!({"a":"${/b}${/b}","b":"${/c}","c":"x","big":"y".repeat(10_000)});
+        let format = |value: &str| {
+            resolve(
+                &json!({"@call":"formatString","args":{"value":value}}),
+                &model,
+                "",
+            )
+        };
+        assert_eq!(
+            format("${/a}|${/b}|${/missing}|${/c"),
+            "${/b}${/b}|${/c}|${/missing}|${/c"
+        );
+        let long = format(&"${/big}".repeat(1_000));
+        assert!(long.as_str().unwrap().len() <= super::MAX_FORMATTED);
     }
     #[test]
     fn bounded_templates() {
