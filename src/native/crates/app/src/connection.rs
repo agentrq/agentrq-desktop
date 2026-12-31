@@ -43,8 +43,15 @@ impl Desktop {
         if self.demo || self.connection.tx.is_some() {
             return;
         }
-        self.connection.address =
-            Some(cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx)));
+        let address = cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx));
+        cx.subscribe(&address, |desktop, _, event, cx| {
+            if matches!(event, ui::editor::EditorEvent::Submit(_)) {
+                desktop.probe_server(cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        self.connection.address = Some(address);
         self.connection.secret = Some(cx.focus_handle().tab_stop(true));
         let (tx, updates) = worker::start(cx.try_global::<system::Events>().cloned());
         self.connection.tx = Some(tx);
@@ -91,8 +98,9 @@ impl Desktop {
                     .is_none_or(|a| a.read(cx).value() != url)
                 {
                     self.connection.config = None;
+                    self.connection.password.clear();
+                    self.connection.signup = false;
                 }
-                self.connection.password.clear();
                 self.connection.profiles = profiles;
                 self.connection.locked = locked;
                 if let Some(addr) = &self.connection.address {
@@ -112,6 +120,8 @@ impl Desktop {
                 self.toast = message;
             }
             Update::Signed(name, api, id, drafts, landing, addons) => {
+                self.connection.password.clear();
+                self.connection.signup = false;
                 self.connection.addons = addons;
                 self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
@@ -366,13 +376,14 @@ impl Desktop {
             self.toast = Some("Enter the server URL".into());
             return;
         }
-        if provider.is_none() && self.connection.password.is_empty() {
+        if provider.is_none() && self.connection.password.trim().is_empty() {
             self.toast = Some("Paste the root access token.".into());
             return;
         }
         self.connection.busy = true;
         self.toast = None;
-        let secret = std::mem::take(&mut self.connection.password);
+        // Keep the draft for a retry on this server only.
+        let secret = self.connection.password.trim().to_owned();
         self.dispatch(if let Some(provider) = provider {
             Command::Browser(url, provider.into())
         } else {
@@ -389,7 +400,12 @@ impl Desktop {
                     label.clone(),
                     p,
                     cx,
-                    move |t, _, _| t.dispatch(Command::Activate(id.clone())),
+                    move |t, _, _| {
+                        if !t.connection.busy {
+                            t.connection.password.clear();
+                            t.dispatch(Command::Activate(id.clone()))
+                        }
+                    },
                 )
                 .p(px(8.))
                 .child(label.clone()),
@@ -397,7 +413,10 @@ impl Desktop {
         }
         menu.child(
             button("add-profile", "Add profile", p, cx, |t, _, _| {
-                t.dispatch(Command::Add)
+                if !t.connection.busy {
+                    t.connection.password.clear();
+                    t.dispatch(Command::Add)
+                }
             })
             .p(px(8.))
             .child("Add profile"),
@@ -472,4 +491,25 @@ fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
         });
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn failed_login_keeps_the_token_only_on_the_same_server(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let app = cx.new(|_| Desktop::new("/login".into(), false, false));
+    app.update(cx, |d, cx| {
+        let addr = cx.new(|cx| Editor::new(Mode::Field, "server", theme::LIGHT, cx));
+        addr.update(cx, |e, cx| e.set_value("https://a.test", cx));
+        d.connection.address = Some(addr);
+        d.connection.password = " retry ".into();
+        let (tx, rx) = async_channel::unbounded();
+        d.connection.tx = Some(tx);
+        d.login(None, cx);
+        assert!(matches!(rx.try_recv(),Ok(Command::Login(_,s)) if s=="retry"));
+        d.receive(Update::LoginEnded(Some("Disconnected".into())), cx);
+        d.receive(Update::Profiles("https://a.test".into(), vec![], false), cx);
+        assert_eq!(d.connection.password, " retry ");
+        d.receive(Update::Profiles("https://b.test".into(), vec![], false), cx);
+        assert!(d.connection.password.is_empty());
+    });
 }

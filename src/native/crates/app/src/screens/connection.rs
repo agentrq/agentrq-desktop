@@ -95,16 +95,7 @@ impl Desktop {
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
             .shadow_lg()
             .child(brand(p, "Connect to your workspace server").mb(px(40.)))
-            .child(
-                div()
-                    .child(addr)
-                    .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
-                        if e.keystroke.key == "enter" {
-                            t.probe_server(cx);
-                            cx.notify()
-                        }
-                    })),
-            );
+            .child(addr);
         if let Some(message) = &self.toast {
             card = card.child(text(message.clone(), 14., 20., 0xef4444).mt(px(16.)))
         }

@@ -4,6 +4,33 @@
 
 //! V016 · Only configured identity providers leave the native form.
 use super::*;
+use ui::rows::tracked;
+const KEY: &str = r#"<path stroke-width="1.5" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/>"#;
+fn legal_links(
+    terms: Option<String>,
+    privacy: Option<String>,
+) -> [(&'static str, Option<String>); 2] {
+    if terms.as_deref().is_none_or(str::is_empty) {
+        [
+            ("Terms", Some("https://agentrq.com/tos".into())),
+            ("Privacy", Some("https://agentrq.com/privacy".into())),
+        ]
+    } else {
+        [("Terms", terms), ("Privacy", privacy)]
+    }
+}
+#[test]
+fn links_follow_server_policy() {
+    assert_eq!(
+        legal_links(Some(String::new()), None)[1].1.as_deref(),
+        Some("https://agentrq.com/privacy")
+    );
+    assert_eq!(
+        legal_links(Some("https://tenant.test".into()), None)[1].1,
+        None
+    );
+}
+
 impl Desktop {
     pub(crate) fn sign_in(&mut self, p: Palette, wide: bool, cx: &mut Context<Self>) -> Div {
         let secret = self
@@ -12,7 +39,11 @@ impl Desktop {
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone();
         let focus = secret.clone();
+        let dark = self.dark;
+        let divider = if dark { 0x27272a } else { 0xf3f4f6 };
         let password = row()
+            .justify_center()
+            .bg(rgb(if dark { 0x212124 } else { 0xf9fafb }))
             .id("token")
             .role(Role::TextInput)
             .aria_label("Root access token")
@@ -23,10 +54,13 @@ impl Desktop {
             .px(px(12.))
             .rounded(px(16.))
             .border_1()
-            .border_color(rgb(p.rail))
+            .border_color(rgb(if dark { 0x303033 } else { 0xf3f4f6 }))
             .focus(move |s| s.border_color(rgb(p.accent)))
             .on_click(cx.listener(move |_, _, w, cx| w.focus(&focus, cx)))
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
+                if t.connection.busy {
+                    return;
+                }
                 let k = &e.keystroke;
                 match k.key.as_str() {
                     "backspace" => {
@@ -52,7 +86,7 @@ impl Desktop {
                 cx.notify();
             }))
             .child(if self.connection.password.is_empty() {
-                text("Paste access token...", 14., 18., p.muted)
+                text("Paste access token...", 16., 24., 0x6a7282)
             } else {
                 text(
                     "•".repeat(self.connection.password.len().min(32)),
@@ -102,7 +136,20 @@ impl Desktop {
                     )
             })
             .when(wide || signup, |d| {
-                d.child(text(title, 26., 32.5, p.ink).font_weight(FontWeight::BOLD))
+                if wide {
+                    d.child(
+                        tracked(title, 26., -0.65, p.ink, FontWeight::BOLD)
+                            .line_height(px(32.5))
+                            .mb(px(if closed { 16. } else { -8. })),
+                    )
+                } else {
+                    d.child(
+                        text(title, 18., 28., p.ink)
+                            .text_center()
+                            .font_weight(FontWeight::BOLD)
+                            .mb(px(8.)),
+                    )
+                }
             })
             .when(wide && !closed, |d| {
                 d.child(
@@ -139,6 +186,9 @@ impl Desktop {
                             p,
                             cx,
                             move |t, _, cx| {
+                                if t.connection.busy {
+                                    return;
+                                }
                                 if let Some(addr) = &t.connection.address {
                                     addr.update(cx, |e, cx| e.set_value(&url, cx))
                                 }
@@ -183,17 +233,35 @@ impl Desktop {
                     )
                     .justify_center()
                     .border_1()
-                    .border_color(rgb(p.line))
-                    .h(px(56.))
+                    .border_color(rgb(if dark { 0x3f3f46 } else { 0xe5e7eb }))
+                    .bg(rgb(if dark { 0x27272a } else { 0xffffff }))
+                    .shadow_sm()
+                    .gap(px(12.))
+                    .h(px(58.))
                     .rounded(px(16.))
-                    .child(text(label, 14., 20., p.ink).font_weight(FontWeight::BOLD)),
+                    .child(icon(KEY, 20., p.ink))
+                    .child(
+                        text(label, 16., 24., if dark { 0xe4e4e7 } else { 0x364153 })
+                            .font_weight(FontWeight::BOLD),
+                    ),
                 );
             }
             if config.root_login_closed == Some(true) {
                 form=form.child(text("Root sign-in is closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN.",14.,20.,p.quiet))
             } else if config.root_login_enabled == Some(true) {
                 if any {
-                    form = form.child(text("or use token", 12., 16., p.quiet).text_center())
+                    let rule = || div().flex_1().h(px(1.)).bg(rgb(divider));
+                    form = form.child(
+                        row()
+                            .py(px(16.))
+                            .gap(px(8.))
+                            .child(rule())
+                            .child(
+                                text("or use token", 12., 16., 0x6a7282)
+                                    .font_weight(FontWeight::BOLD),
+                            )
+                            .child(rule()),
+                    )
                 }
                 form = form.child(password).child(
                     button("sign-in", "Access Pipeline", p, cx, |t, _, cx| {
@@ -202,7 +270,8 @@ impl Desktop {
                     .h(px(56.))
                     .rounded(px(16.))
                     .justify_center()
-                    .bg(rgb(p.ink))
+                    .bg(rgb(if dark { 0x27272a } else { 0x101828 }))
+                    .shadow_sm()
                     .child(
                         text(
                             if self.connection.busy {
@@ -212,7 +281,7 @@ impl Desktop {
                             },
                             16.,
                             24.,
-                            p.stage,
+                            if dark { 0xe4e4e7 } else { 0xffffff },
                         )
                         .font_weight(FontWeight::BOLD),
                     ),
@@ -246,6 +315,10 @@ impl Desktop {
             };
             form = form.child(
                 button("signup", label, p, cx, move |t, _, _| {
+                    if t.connection.busy {
+                        return;
+                    }
+                    t.toast = None;
                     t.connection.password.clear();
                     t.connection.signup = !signup;
                     if t.demo {
@@ -253,6 +326,11 @@ impl Desktop {
                     }
                 })
                 .justify_center()
+                .child(if signup {
+                    "Already have an account? "
+                } else {
+                    "New to AgentRQ? "
+                })
                 .child(label),
             )
         }
@@ -261,18 +339,28 @@ impl Desktop {
             .mt(px(16.))
             .pt(px(24.))
             .border_t_1()
-            .border_color(rgb(p.line));
-        for (label, url) in [("Terms", config.terms_url), ("Privacy", config.privacy_url)] {
+            .border_color(rgb(divider))
+            .font_weight(FontWeight::BOLD)
+            .text_size(px(11.))
+            .line_height(px(16.5))
+            .text_color(rgb(if dark { 0x71717b } else { 0x6a7282 }));
+        let mut links = row().gap(px(16.));
+        for (label, url) in legal_links(config.terms_url, config.privacy_url) {
             if let Some(url) = url.filter(|s| s.starts_with("https://")) {
-                footer = footer.child(
+                links = links.child(
                     button(label, label, p, cx, move |_, _, cx| cx.open_url(&url)).child(label),
-                )
+                );
             }
         }
+        footer = footer.child(links);
         if !self.connection.locked {
             footer = footer.child(
                 button("server", "Change server", p, cx, |t, _, _| {
+                    if t.connection.busy {
+                        return;
+                    }
                     t.connection.password.clear();
+                    t.connection.signup = false;
                     t.connection.config = None;
                     t.toast = None;
                     if t.demo {
@@ -280,16 +368,35 @@ impl Desktop {
                     }
                 })
                 .child("Change server"),
-            )
+            );
         }
-        form = form.child(footer);
-        let background = if self.dark { 0x09090b } else { 0xffffff };
-        div().flex().size_full().bg(rgb(background)).when(wide,|d|d.child(column().w(gpui::relative(0.54)).flex_shrink_0().p(px(48.)).justify_between().bg(rgb(0x09090b))
- .child(row().gap(px(10.)).child(row().size(px(28.)).rounded(px(6.)).justify_center().bg(rgb(0xffffff)).child(icon(server::MARK,20.,0))).child(text("AgentRQ",14.,20.,0xfafafa).font_weight(FontWeight::BOLD)))
- .child(column().child(text("Claude Code · ACP · MCP",10.,15.,0x9f9fa9).font_weight(FontWeight::BOLD))
- .child(text("Task manager and orchestrator for AI agents.",40.,42.,0xfafafa).max_w(px(352.)).font_weight(FontWeight::BOLD).mt(px(14.)).mb(px(16.)))
- .child(text("Self-learning, with distributed memory, shared skills and built-in project management.",15.,24.,0x9f9fa9).max_w(px(432.))))
- .child(text("you → task → agent → you",12.,16.,0x71717b))))
- .child(column().id("sign-in-page").overflow_y_scroll().flex_1().min_w_0().p(px(16.)).items_center().child(form))
+        form = form.child(footer.child(div().opacity(0.4).child("© 2026 AgentRQ")));
+        let background = if dark {
+            0x09090b
+        } else if wide {
+            0xffffff
+        } else {
+            0xf9fafb
+        };
+        div().flex().size_full().bg(rgb(background)).when(wide,|d|d.child(
+            column().relative().w(gpui::relative(0.54)).flex_shrink_0().p(px(48.)).justify_between().bg(rgb(0x09090b)).overflow_hidden()
+            .child(gpui::canvas(|_,_,_|(),|bounds,_,window,_|{
+                let mut x=bounds.left();
+                while x<bounds.right(){
+                    window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(x,bounds.top()),gpui::size(px(1.),bounds.size.height)),rgba(0xffffff0d)));
+                    x+=px(32.);
+                }
+                let mut y=bounds.top();
+                while y<bounds.bottom(){
+                    window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(bounds.left(),y),gpui::size(bounds.size.width,px(1.))),rgba(0xffffff0d)));
+                    y+=px(32.);
+                }
+            }).absolute().inset_0())
+            .child(row().gap(px(10.)).child(row().size(px(28.)).rounded(px(6.)).justify_center().bg(rgb(0xffffff)).child(icon(server::MARK,20.,0))).child(text("AgentRQ",14.,20.,0xfafafa).font_weight(FontWeight::BOLD)))
+            .child(column().child(tracked("CLAUDE CODE · ACP · MCP",10.,1.8,0x9f9fa9,FontWeight::EXTRA_BOLD))
+            .child(column().mt(px(14.)).mb(px(16.)).children(["Task manager and","orchestrator for","AI agents."].map(|s|tracked(s,40.,-1.,0xfafafa,FontWeight::BOLD).line_height(px(42.)))))
+            .child(text("Self-learning, with distributed memory, shared skills and built-in project management.",15.,24.375,0x9f9fa9).max_w(px(432.))))
+            .child(text("you → task → agent → you",12.,16.,0x71717b).font_family("monospace"))))
+        .child(column().id("sign-in-page").overflow_y_scroll().flex_1().min_w_0().when(wide,|d|d.p(px(16.))).items_center().child(form))
     }
 }
