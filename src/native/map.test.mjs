@@ -4,6 +4,8 @@
 
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { members } from '../agentrq/desktop/src/contract.js'
 
@@ -75,4 +77,56 @@ test('both Linux reference runs sampled every route, with separate connection an
     assert.ok(controls)
   }
   for (const id of ['V002', 'A006', 'A018', 'C099', 'TM012', 'PR027', 'WH006']) assert.ok(observed.has(id), id)
+})
+
+// CI checks the registers without downloading the task attachments.
+// A reviewer with the extracted evidence can also verify the PNG bytes.
+function checkCapture(path, digest) {
+  assert.match(digest, /^[a-f0-9]{64}$/)
+  if (process.env.REFERENCE_CAPTURES) {
+    const bytes = readFileSync(join(process.env.REFERENCE_CAPTURES, path))
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), digest, path)
+  }
+}
+
+test('each owner missing from the original route scan has a separate Linux fixture capture', () => {
+  const original = new Set(rows('linux').slice(1).flatMap(row => row[3].split(',')))
+  const additional = rows('isolated').slice(1)
+  const missing = rows('components').filter(([id]) => !original.has(id)).map(([id]) => id)
+  assert.deepEqual(additional.map(row => row[0]), missing.sort())
+  const captures = new Map()
+  for (const [id, fixture, replay, image, digest, source] of additional) {
+    assert.equal(fixture, byId.get(id)[1])
+    assert.match(replay, /^[A-Z]+[0-9]{3}-[0-9]+$/)
+    const host = replay.split('-')[0]
+    // A card can render multiple controls in one capture.
+    assert.ok(host === id || (host === 'A019' && id.startsWith('A')), id)
+    assert.equal(image, 'gallery/' + replay + '.png')
+    checkCapture(image, digest)
+    if (captures.has(image)) assert.equal(captures.get(image), digest)
+    captures.set(image, digest)
+    assert.ok(existsSync(file('../' + source)), source)
+  }
+  assert.equal(captures.size, 134)
+})
+
+test('billing captures distinguish the server, injected responses and recovery', () => {
+  const states = new Map(rows('billing').slice(1).map(([name, path, owners, controls, digest]) => {
+    assert.ok(rows('routes').some(row => row[0] === path))
+    for (const owner of owners.split(',')) assert.ok(byId.has(owner), owner)
+    assert.ok(Number(controls) > 0)
+    assert.match(name, /^[a-z-]+$/)
+    checkCapture(name + '.png', digest)
+    return [name, { path, owners, controls, digest }]
+  }))
+  assert.equal(rows('billing').length, 9)
+  assert.equal(states.size, 8)
+  assert.equal(states.get('billing').path, '/billing')
+  assert.deepEqual(states.get('admin-redirect'), states.get('billing'))
+  assert.equal(states.get('organization').path, '/settings')
+  assert.equal(states.get('fixture-member-no-plan').path, '/no-plan')
+  assert.equal(states.get('fixture-member-no-plan').owners, 'AV008')
+  assert.ok(states.get('fixture-offer').owners.split(',').includes('B004'))
+  assert.notEqual(states.get('fixture-billing-error').digest, states.get('billing-tab').digest)
+  assert.deepEqual(states.get('billing-recovered'), states.get('billing-tab'))
 })

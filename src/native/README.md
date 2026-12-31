@@ -30,6 +30,16 @@ one record per boolean prop combination, with the input declarations for
 other cases. The combinations are candidates, including some a parent
 may never request.
 
+## Verify the Linux captures
+
+Extract `desktop-step01-linux.zip` from task `0oTsMa6j211` and run
+`REFERENCE_CAPTURES=/path/to/extracted/files node --test src/native/map.test.mjs`.
+This also checks the PNGs against `isolated.tsv` and `billing.tsv`.
+Join each owner in `boolean.tsv` to `components.tsv`. A test path names a
+Vue mount or update in that suite. A `flags.json` reference names an isolated
+WebKit replay by ID and zero-based index. Keep replays separate from route
+observations when comparing a new build.
+
 ## Updating the reference
 
 - Run the route test on every pin. It loads the shared desktop table and

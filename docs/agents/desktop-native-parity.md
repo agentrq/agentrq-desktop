@@ -12,6 +12,9 @@ comparison and review remain open for every [checklist entry](https://app.agentr
 | [Routes](../../src/native/routes.tsv) | Follow the parent and each outlet to a screen ID. The 69 paths come from the pinned desktop `app.js`, including shell pages and page modes. The connection view V002 mounts separately from `agentrq/desktop/src/renderer/main.js`. The web admin table is excluded. |
 | [Platform](../../src/native/platform.tsv) | Each line number points into the [Tauri checklist](desktop-tauri-parity.md), including its commands, events and manual instructions. Owners are proposed native responsibilities. Port the named test or manual step. Linux, macOS and Windows start open wherever applicable. The matrix covers all 114 rows, including the contract, three Tauri Node download members and both guest members. |
 | [Linux observations](../../src/native/linux.tsv) | Each sample lists the requested route or action, actual matched records, mounted fixture IDs and counts by role, input type or tag. A mounted component may be hidden. The controls column counts DOM elements with layout rectangles, including containers with roles. |
+| [Isolated states](../../src/native/isolated.tsv) | Join each newly observed owner to its fixture, input source and screenshot digest. Some A2UI children share a card. |
+| [Boolean inputs](../../src/native/boolean.tsv) | Each compiler assignment points to a test observation or a WebKit replay in the task attachment. A dash means no declared Boolean prop. |
+| [Billing and organization](../../src/native/billing.tsv) | The requested case, matched path, extra owners, visible control count and image digest distinguish real and simulated responses. |
 
 ## States to exercise
 
@@ -70,15 +73,33 @@ In particular, a query change alone left the workspace General tab mounted.
 Clicking Sharing and Webhooks mounted TM012 and WH006. The two generated cards
 used the pinned `qa/tests/a2ui-inputs.spec.js` choice and form fixtures.
 
-**164 of 298 Vue owners were seen mounted.** The other 134, additional
-combinations for mounted owners, enabled Stripe and organization flows,
-extension contributions, OS-native surfaces and visual, accessibility
-and interaction evidence are still open. No screen is approved by this scan.
+The initial scan mounted 164 of 298 Vue owners. A second run at `7d595fc`
+used the same pins with Authn and Stripe enabled in an isolated Pro QA server.
+The owner saw billing, the organization tab and the billing tab. Opening
+`/no-plan` as owner returned to `/billing`. The `fixture-` samples inject a
+billing error, an offer and a closed member account. Retry restored the real
+tab. No payment or subscription was created.
+
+The Linux archive on task `0oTsMa6j211` also covers the other 134 Vue owners
+and JS001 in a Tauri test window. It replays test inputs with fixture
+providers, including generated A2UI children and the extension form. Of
+773 replays, 737 had layout boxes. Hidden states count as mounts. For the
+796 Boolean assignments, 472 were observed by instrumenting Vue mounts and
+updates in the pinned test suites and 324 by separate WebKit replays.
+These counts describe reference coverage. They do not prove every backend
+transition or provide native, accessibility or cross-platform approval.
+Follow the [verification steps](../../src/native/README.md) to check the images.
 
 ## Upstream watch
 
-The same route comparison passed on main `a9cd568` (v0.38.1, core `9a6fe04`,
-Pro `3fa53f2`). Before adopting that pin add a MarkdownFile fixture under
-C015 for busy, loaded, missing and failed Markdown attachments. Revisit C015,
-C065, C145–147, V005, B002, B004, WH002 and the affected styles, asset links
-and renderer branches. Keep these changes out of the v0.38.0 baseline.
+Check each pin against the route test in CI. Desktop main `a9cd568` added
+MarkdownFile. The separate planning preview at core `cb7b3de` and Pro
+`cb1257e` has 70 patterns, including account analytics. It replaces the
+Markdown-only preview with TextFile, adds CSV and plain text, and changes
+archive visibility and task creation from forks. See the checklist for
+the other additions. Keep those IDs separate from this v0.38.0 baseline.
+
+Desktop registers add-ons alphabetically. Pro tests its Teams-first list.
+The route suite checks both lists across all 128 server selections for
+identical WebMCP tool names, input schemas and annotations after sorting.
+Preserve desktop order when comparing behavior.

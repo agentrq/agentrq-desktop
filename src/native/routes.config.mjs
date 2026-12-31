@@ -11,7 +11,7 @@ const frontend = src + 'agentrq/frontend'
 const names = addOnNames(src + 'agentrq-pro')
 const vue = createRequire(frontend + '/package.json')('@vitejs/plugin-vue').default
 
-const realComponents = /\/(ExtensionNode|ModalShell)\.vue$/
+const realComponents = /\/(ExtensionNode|ExtensionViewPanel|ModalShell|NoPlanView)\.vue$/
 
 export default {
   root: src + 'native',
