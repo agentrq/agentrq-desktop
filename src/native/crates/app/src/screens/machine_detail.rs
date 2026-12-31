@@ -2,10 +2,706 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V017 · Machine Detail
-use super::Screen;
-use gpui::Div;
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Machine Detail")
+//! V017 · Machine sessions, launch, custom agents and machine settings.
+use super::*;
+pub(super) fn demo(_: &str) -> Value {
+    json!({"machine":machines::demo("")["machines"][0],"workspaces":[{"name":"Observatory","id":"w0"},{"name":"Southern field","id":"w1"}],"sessions":[{"id":"s0","machineId":"m0","machineName":"Station","workspaceName":"Observatory","workspaceId":"w0","kind":"acp-gateway","agent":"observer","status":"running","cols":100,"rows":32}],"custom":{"agents":[{"id":"observer","name":"Observer","command":["observer","--stdio"]}]},"agents":[{"name":"Observer","id":"observer"}]})
+}
+pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
+    let (machine, sessions, spaces) = tokio::try_join!(
+        get_machines_id(key).send(&api),
+        get_machines_id_sessions(key).send(&api),
+        get_workspaces().send(&api)
+    )?;
+    let mut d = json!({"machine":machine.machine,"sessions":sessions.sessions,"workspaces":spaces.workspaces});
+    if d["machine"]["online"] == true {
+        let (agents, custom, gateway) = tokio::join!(
+            get_machines_id_acp_agents(key).send(&api),
+            get_machines_id_custom_agents(key).send(&api),
+            get_machines_id_acp_gateway(key).send(&api)
+        );
+        if let Ok(agents) = agents {
+            d["agents"] = json!(agents.agents)
+        }
+        d["custom"] = custom
+            .map(|c| json!(c))
+            .unwrap_or_else(|_| json!({"error":"Custom agents didn’t load."}));
+        d["gateway"] = gateway
+            .map(|c| json!(c))
+            .unwrap_or_else(|_| json!({"error":"Gateway settings didn’t load."}));
+    }
+    Ok(d)
+}
+pub(super) fn live(v: &Value) -> bool {
+    matches!(s(&v["status"]), "running" | "starting")
+}
+pub(super) fn can_restart(v: &Value) -> bool {
+    ["id", "workspaceId", "machineId", "kind"]
+        .iter()
+        .all(|k| !s(&v[*k]).is_empty())
+}
+fn opened(o: &mut Ops, d: Value, cx: &mut Cx) {
+    let key = if o.demo {
+        "s0".into()
+    } else {
+        id(&d["session"])
+    };
+    if key.is_empty() {
+        o.error = "The server did not return a session.".into()
+    } else {
+        o.go(format!("/sessions/{key}"), cx)
+    }
+}
+pub(super) fn confirm_session(o: &Ops, cx: &Cx) -> Div {
+    let restart = o.panel == "Restart";
+    let action = if restart { "Restart" } else { "Stop" };
+    o.form(
+        format!("{action} this session?"),
+        o.note(format!(
+            "The current process in {} will end.",
+            s(&o.item["workspaceName"])
+        )),
+        action,
+        cx,
+        move |o, cx| {
+            let key = id(&o.item);
+            if restart {
+                let size = TerminalSize {
+                    cols: o.item["cols"].as_i64(),
+                    rows: o.item["rows"].as_i64(),
+                    ..Default::default()
+                };
+                save!(o, cx, post_sessions_id_restart(&key, &size), opened)
+            } else {
+                save!(o, cx, delete_sessions_id(&key), move |o, d, cx| {
+                    if o.demo {
+                        if let Some(rows) = o.data["sessions"].as_array_mut() {
+                            rows.retain(|v| id(v) != key)
+                        } else {
+                            o.data["session"]["status"] = json!("ended")
+                        }
+                    }
+                    o.saved(d, cx)
+                })
+            }
+        },
+    )
+}
+fn sessions(o: &Ops, cx: &Cx) -> Div {
+    let mut page = col().gap(px(10.));
+    let rows = list(&o.data["sessions"]);
+    if rows.is_empty() {
+        return page.child(o.note("No sessions yet.")).child(o.action(
+            "new",
+            "New Session",
+            cx,
+            |o, _| o.tab = "New Session".into(),
+        ));
+    }
+    for session in rows {
+        let k = id(session);
+        let space = s(&session["workspaceId"]);
+        let title = session["workspaceName"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .unwrap_or(space);
+        let mut row = wrap().child(
+            grow()
+                .child(o.link(title.to_owned(), format!("/workspaces/{space}"), cx))
+                .child(o.note(format!(
+                    "{} · {} · {}",
+                    session["agent"].as_str().unwrap_or(s(&session["kind"])),
+                    s(&session["status"]),
+                    age(&session["startedAt"])
+                ))),
+        );
+        if live(session) {
+            row = row.child(o.link("Terminal", format!("/sessions/{k}"), cx));
+            for action in ["Restart", "Stop"] {
+                if action == "Restart" && !can_restart(session) {
+                    continue;
+                }
+                let item = session.clone();
+                row = row.child(o.action(format!("{action}-{k}"), action, cx, move |o, _| {
+                    o.open(action, item.clone())
+                }))
+            }
+        }
+        page = page.child(row.border_b_1().border_color(rgb(o.p.line)).pb(px(12.)))
+    }
+    page
+}
+fn valid_id(v: &str) -> bool {
+    v.len() <= 128
+        && v.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+fn words(line: &str) -> Option<Vec<String>> {
+    let mut args = vec![];
+    let mut quote = None;
+    let mut word = String::new();
+    for c in line.chars() {
+        if Some(c) == quote {
+            quote = None
+        } else if quote.is_none() && word.is_empty() && matches!(c, '\'' | '"') {
+            quote = Some(c)
+        } else if quote.is_none() && c.is_whitespace() {
+            if !word.is_empty() {
+                args.push(std::mem::take(&mut word))
+            }
+        } else {
+            word.push(c)
+        }
+    }
+    if !word.is_empty() {
+        args.push(word)
+    }
+    (quote.is_none() && !args.is_empty()).then_some(args)
+}
+fn command_line(v: &Value) -> String {
+    list(v)
+        .iter()
+        .map(|x| {
+            let w = s(x);
+            if w.contains(char::is_whitespace) {
+                if w.contains('"') {
+                    format!("'{w}'")
+                } else {
+                    format!("\"{w}\"")
+                }
+            } else {
+                w.into()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
+    let data = o.data.clone();
+    let mut page = col().gap(px(16.));
+    for k in ["custom", "gateway"] {
+        for issue in ["error", "unavailable"] {
+            if !s(&data[k][issue]).is_empty() {
+                page = page
+                    .child(o.note(s(&data[k][issue]).to_owned()))
+                    .child(o.action(format!("retry-{k}"), "Retry", cx, Ops::reload))
+            }
+        }
+    }
+    if o.panel == "Delete" {
+        return page.child(o.form(
+            "Remove custom agent",
+            o.note(format!("Remove {} from this machine?", name(&o.item))),
+            "Remove",
+            cx,
+            |o, cx| {
+                save!(
+                    o,
+                    cx,
+                    delete_machines_id_custom_agents_agent(&o.id, &id(&o.item)),
+                    Ops::saved
+                )
+            },
+        ));
+    }
+    let mut card = o.card().child("Custom agents");
+    for v in list(&data["custom"]["agents"]) {
+        let agent = v.clone();
+        card = card.child(
+            wrap()
+                .child(
+                    grow()
+                        .child(name(v))
+                        .child(o.note(command_line(&v["command"]))),
+                )
+                .child(
+                    o.action(format!("edit-{}", id(v)), "Edit", cx, move |o, _| {
+                        o.open("Edit agent", agent.clone())
+                    }),
+                )
+                .child(o.delete(v, cx)),
+        )
+    }
+    if matches!(o.panel.as_str(), "Edit agent" | "New agent") {
+        let item = o.item.clone();
+        let mut body = col().gap(px(12.));
+        if id(&item).is_empty() {
+            body = body.child(o.input("id", "Agent ID", "", 1, cx))
+        } else {
+            body = body.child(id(&item))
+        }
+        body = body
+            .child(o.input("name", "Name", &name(&item), 1, cx))
+            .child(o.input("command", "Command", &command_line(&item["command"]), 1, cx));
+        card = card.child(o.form(o.panel.clone(), body, "Save", cx, |o, cx| {
+            let key = if id(&o.item).is_empty() {
+                o.val("id", cx)
+            } else {
+                id(&o.item)
+            };
+            if !valid_id(&key) {
+                o.error = "Enter a valid agent ID of up to 128 characters.".into();
+                return;
+            }
+            let Some(command) = words(&o.val("command", cx)) else {
+                o.error = "Enter a command with balanced quotes.".into();
+                return;
+            };
+            let body = SaveMachineCustomAgentRequest {
+                name: Some(o.val("name", cx)),
+                command: Some(command),
+                ..Default::default()
+            };
+            save!(
+                o,
+                cx,
+                put_machines_id_custom_agents_agent(&o.id, &key, &body),
+                Ops::saved
+            )
+        }))
+    } else {
+        card = card.child(o.primary("+ Add agent", cx, |o, _| o.open("New agent", json!({}))))
+    }
+    page.child(card).child(
+        o.card()
+            .child("ACP Gateway")
+            .child(o.input(
+                "program",
+                "Gateway program",
+                s(&data["gateway"]["program"]),
+                1,
+                cx,
+            ))
+            .child(
+                wrap()
+                    .child(o.action("reset", "Use default", cx, |o, cx| {
+                        gateway(o, String::new(), cx)
+                    }))
+                    .child(o.primary("Save", cx, |o, cx| gateway(o, o.val("program", cx), cx))),
+            ),
+    )
+}
+fn gateway(o: &mut Ops, program: String, cx: &mut Cx) {
+    save!(
+        o,
+        cx,
+        put_machines_id_acp_gateway(
+            &o.id,
+            &SetMachineAcpGatewayRequest {
+                program: Some(program),
+                ..Default::default()
+            }
+        ),
+        Ops::saved
+    )
+}
+fn sign_in(o: &mut Ops, cx: &mut Cx) {
+    let agent = s(&o.item["agent"]);
+    if agent.is_empty() {
+        o.error = "Select an agent.".into();
+        return;
+    }
+    save!(
+        o,
+        cx,
+        get_machines_id_agent_sign_in(&o.id).query("agent", agent),
+        |o, d, _| {
+            o.panel = "Sign in".into();
+            o.data["signIn"] = d
+        }
+    )
+}
+fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
+    let mut panel = o.card().child("Sign in");
+    let ways = list(&o.data["signIn"]["ways"]).to_vec();
+    if ways.is_empty() {
+        panel = panel.child(o.note("No sign-in methods available."))
+    }
+    for v in ways {
+        let way = id(&v);
+        let agent = s(&o.item["agent"]).to_owned();
+        panel = panel.child(name(&v));
+        if v["kind"] == "key" {
+            let link = s(&v["keyLink"]).to_owned();
+            if link.starts_with("https://") {
+                panel = panel.child(
+                    o.action(format!("link-{way}"), "Get key", cx, move |_, cx| {
+                        cx.open_url(&link)
+                    }),
+                )
+            }
+            panel = panel.child(o.secret(
+                way.clone(),
+                v["keyLabel"].as_str().unwrap_or("API key"),
+                false,
+                cx,
+            ));
+            for remove in [false, true] {
+                if remove && v["saved"] != true {
+                    continue;
+                }
+                let way = way.clone();
+                let agent = agent.clone();
+                panel = panel.child(o.action(
+                    format!("key-{way}-{remove}"),
+                    if remove { "Remove key" } else { "Save key" },
+                    cx,
+                    move |o, cx| {
+                        let key = if remove {
+                            String::new()
+                        } else {
+                            o.secrets[&way].1.trim().into()
+                        };
+                        if !remove && key.is_empty() {
+                            o.error = "Enter a key.".into();
+                            return;
+                        }
+                        let body = SaveAgentKeyRequest {
+                            agent: Some(agent.clone()),
+                            key: Some(key),
+                            way: Some(way.clone()),
+                            ..Default::default()
+                        };
+                        save!(
+                            o,
+                            cx,
+                            put_machines_id_agent_sign_in_key(&o.id, &body),
+                            Ops::saved
+                        )
+                    },
+                ))
+            }
+        } else if v["kind"] == "link" {
+            panel =
+                panel.child(
+                    o.action(format!("login-{way}"), "Start sign-in", cx, move |o, cx| {
+                        let body = StartAgentSignInRequest {
+                            machine_id: Some(o.id.clone()),
+                            agent: Some(agent.clone()),
+                            way: Some(way.clone()),
+                            allow_unverified: Some(consented(o)),
+                            ..Default::default()
+                        };
+                        save!(
+                            o,
+                            cx,
+                            post_workspaces_id_agent_sign_in(s(&o.item["workspaceId"]), &body),
+                            opened
+                        )
+                    }),
+                )
+        }
+    }
+    panel.child(o.action("close", "Cancel", cx, |o, _| {
+        o.panel.clear();
+        o.secrets.clear()
+    }))
+}
+fn consented(o: &Ops) -> bool {
+    o.item["consent"] == true && o.item["consentFor"] == o.item["agent"]
+}
+fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
+    if o.panel == "Sign in" {
+        return ways(o, cx);
+    }
+    let mut form = o.card().child("Start an agent").child(o.options(
+        "workspaceId",
+        "Workspace",
+        "workspaces",
+        false,
+        cx,
+    ));
+    let agents = list(&o.data["agents"]);
+    let mut choices = vec![("claude-code".into(), "Claude Code".into())];
+    for v in agents {
+        choices.push((id(v), name(v)))
+    }
+    form = form.child(o.choice("agent", "Agent", choices, cx));
+    let agent = s(&o.item["agent"]).to_owned();
+    let gateway = agent != "claude-code";
+    let selected = agents.iter().find(|v| v["id"] == agent);
+    let unverified = selected.is_some_and(|v| v["unverified"] == true);
+    if unverified {
+        let selected = agent.clone();
+        form = form.child(o.action(
+            "allow",
+            if consented(o) {
+                "✓ Allow installation of this unverified agent"
+            } else {
+                "○ Allow installation of this unverified agent"
+            },
+            cx,
+            move |o, _| {
+                o.item["consent"] = json!(!consented(o));
+                o.item["consentFor"] = json!(selected)
+            },
+        ))
+    }
+    let version = selected
+        .and_then(|v| v["version"].as_str())
+        .map(str::to_owned);
+    form = form
+        .child(o.input("model", "Model", "", 1, cx))
+        .child(o.input("effort", "Effort", "", 1, cx));
+    if gateway {
+        form = form.child(o.input("mode", "Session mode", "", 1, cx))
+    } else {
+        form = form.child(o.input("compact", "Auto-compact", "", 1, cx))
+    }
+    form.child(
+        wrap()
+            .justify_end()
+            .child(o.action("sign-in", "Sign in", cx, sign_in))
+            .child(o.primary("Start agent", cx, move |o, cx| {
+                let space = s(&o.item["workspaceId"]);
+                if space.is_empty() || agent.is_empty() {
+                    o.error = "Choose a workspace and an agent.".into();
+                    return;
+                }
+                if unverified && !consented(o) {
+                    o.error = "Review the unverified agent before starting it.".into();
+                    return;
+                }
+                if list(&o.data["sessions"])
+                    .iter()
+                    .any(|v| v["workspaceId"] == space && live(v))
+                {
+                    o.error = "This workspace already has a live session.".into();
+                    return;
+                }
+                let optional = |k| {
+                    let v = o.val(k, cx);
+                    (!v.is_empty()).then_some(v)
+                };
+                let body = LaunchAgent {
+                    machine_id: Some(o.id.clone()),
+                    kind: Some(
+                        if gateway {
+                            "acp-gateway"
+                        } else {
+                            "claude-code"
+                        }
+                        .into(),
+                    ),
+                    agent: gateway.then(|| agent.clone()),
+                    model: optional("model"),
+                    effort: optional("effort"),
+                    mode: if gateway { optional("mode") } else { None },
+                    autocompact: if gateway { None } else { optional("compact") },
+                    allow_unverified: Some(unverified && consented(o)),
+                    acp_version: version.clone(),
+                    cols: Some(100),
+                    rows: Some(32),
+                    ..Default::default()
+                };
+                save!(o, cx, post_workspaces_id_agent(space, &body), opened)
+            })),
+    )
+}
+fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
+    let m = o.data["machine"].clone();
+    let enabled = m["enabled"] == true;
+    let mut body = o
+        .card()
+        .child(o.input("machine", "Machine name", &name(&m), 1, cx))
+        .child(
+            o.input(
+                "limit",
+                "Maximum sessions",
+                &m["maxSessions"]
+                    .as_i64()
+                    .map(|v| v.to_string())
+                    .unwrap_or_default(),
+                1,
+                cx,
+            ),
+        );
+    body = body.child(o.primary("Save changes", cx, |o, cx| {
+        let limit = o.val("limit", cx);
+        let n = limit.parse::<u32>().ok();
+        if !limit.is_empty() && n.is_none() {
+            o.error = "Use a non-negative whole number.".into();
+            return;
+        }
+        let patch = json!({"name":o.val("machine",cx),"maxSessions":n});
+        save!(
+            o,
+            cx,
+            patch_machines_id(&o.id, &Default::default()).json(&patch),
+            Ops::saved
+        )
+    }));
+    body.child(
+        wrap()
+            .child(o.action(
+                "enable",
+                if enabled { "Disable" } else { "Enable" },
+                cx,
+                move |o, cx| {
+                    save!(
+                        o,
+                        cx,
+                        patch_machines_id(
+                            &o.id,
+                            &MachineChanges {
+                                enabled: Some(!enabled),
+                                ..Default::default()
+                            }
+                        ),
+                        move |o, d, cx| {
+                            o.data["machine"]["enabled"] = json!(!enabled);
+                            o.saved(d, cx)
+                        }
+                    )
+                },
+            ))
+            .child(o.action("restart-machine", "Restart daemon", cx, |o, _| {
+                o.open("Daemon", o.data["machine"].clone())
+            }))
+            .child(o.action("delete", "Delete machine", cx, |o, _| {
+                o.open("Remove machine", o.data["machine"].clone())
+            })),
+    )
+}
+pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
+    let machine = o.data["machine"].clone();
+    if machine.is_null() {
+        return col().child(o.link("Machine not found · Machines", "/machines", cx));
+    }
+    let online = machine["online"] == true;
+    let mut page = col().flex_none().gap(px(16.)).child(
+        wrap()
+            .child(o.link("← Machines", "/machines", cx))
+            .child(o.title(name(&machine), if online { "Online" } else { "Offline" }))
+            .child(o.action("refresh", "Refresh", cx, Ops::reload)),
+    );
+    if machine["needsConfirmation"] == true {
+        page = page.child(
+            o.card()
+                .child(format!(
+                    "Verify that this is your machine at {} before allowing commands.",
+                    s(&machine["connectedFrom"])
+                ))
+                .child(o.primary("Confirm machine", cx, |o, cx| {
+                    let req = MachineConfirmation {
+                        connected_from: Some(s(&o.data["machine"]["connectedFrom"]).into()),
+                        ..Default::default()
+                    };
+                    save!(o, cx, post_machines_id_confirm(&o.id, &req), Ops::saved)
+                })),
+        )
+    }
+    if machine["availableVersion"].is_string() && !s(&machine["availableVersion"]).is_empty() {
+        page = page.child(o.action("update", "Update and restart", cx, |o, _| {
+            o.open("Daemon", o.data["machine"].clone())
+        }))
+    }
+    match o.panel.as_str() {
+        "Stop" | "Restart" => return page.child(confirm_session(o, cx)),
+        "Daemon" => {
+            return page.child(o.form(
+                "Restart daemon?",
+                o.note("This can interrupt active sessions."),
+                "Restart",
+                cx,
+                |o, cx| {
+                    let req = RestartMachine {
+                        version: Some(s(&o.item["availableVersion"]).into()),
+                        ..Default::default()
+                    };
+                    save!(o, cx, post_machines_id_restart(&o.id, &req), Ops::saved)
+                },
+            ));
+        }
+        "Remove machine" => {
+            return page.child(o.form(
+                "Delete machine?",
+                o.note("This removes the machine’s enrolment. You will need to enrol it again."),
+                "Delete",
+                cx,
+                |o, cx| {
+                    save!(o, cx, delete_machines_id(&o.id), |o, _, cx| o
+                        .go("/machines".into(), cx))
+                },
+            ));
+        }
+        _ => {}
+    }
+    if o.tab.is_empty() && list(&o.data["sessions"]).is_empty() {
+        o.tab = "New Session".into()
+    }
+    page = page.child(div().id("sections").overflow_x_scroll().child(o.tabs(
+        &[
+            "Sessions",
+            "New Session",
+            "Custom Agents",
+            "Machine Info",
+            "Settings",
+        ],
+        cx,
+    )));
+    page.child(match o.tab.as_str() {
+        "New Session" | "Custom Agents"
+            if !online || machine["enabled"] == false || machine["needsConfirmation"] == true =>
+        {
+            o.note("Connect and enable this machine first.")
+        }
+        "New Session" => launch(o, cx),
+        "Custom Agents" => custom(o, cx),
+        "Machine Info" => {
+            let mut info = o.card().child(machines::metrics(&machine["metrics"], o.p));
+            for (k, label) in [
+                ("hostname", "Host"),
+                ("os", "Operating system"),
+                ("arch", "Architecture"),
+                ("version", "Agent daemon"),
+                ("connectedFrom", "Connected from"),
+                ("lastSeenAt", "Last seen"),
+                ("sessionLimit", "Session limit"),
+            ] {
+                if !machine[k].is_null() {
+                    info = info.child(
+                        wrap().child(grow().child(label)).child(
+                            o.note(
+                                machine[k]
+                                    .as_str()
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| machine[k].to_string()),
+                            ),
+                        ),
+                    )
+                }
+            }
+            info
+        }
+        "Settings" => settings(o, cx),
+        _ => sessions(o, cx),
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::{can_restart, command_line, live, valid_id, words};
+    use serde_json::json;
+    #[test]
+    fn command_parsing() {
+        let args = json!(["bin", "two words", "--flag"]);
+        assert_eq!(json!(words(&command_line(&args)).unwrap()), args);
+        assert!(words("'unfinished").is_none());
+        assert!(words("").is_none());
+        for bad in ["../run", "a b", "", "-x"] {
+            assert!(!valid_id(bad))
+        }
+        assert!(valid_id("user.agent-1"))
+    }
+    #[test]
+    fn controls() {
+        let mut v = json!({"id":"a","workspaceId":"w","machineId":"m","status":"running"});
+        assert!(live(&v));
+        assert!(!can_restart(&v));
+        v["kind"] = "acp-gateway".into();
+        assert!(can_restart(&v));
+        v["status"] = "ended".into();
+        assert!(!live(&v))
+    }
 }

@@ -93,6 +93,8 @@ mod hook_new;
 mod hook_registration;
 #[path = "hooks.rs"]
 mod hooks;
+#[path = "machine_detail.rs"]
+mod machine_detail;
 #[path = "machines.rs"]
 mod machines;
 #[path = "workflow_detail.rs"]
@@ -141,7 +143,14 @@ pub(crate) fn page(
             data: Value::Null,
             busy: false,
             error: String::new(),
-            tab: String::new(),
+            tab: match path.split_once("#").map(|(_, v)| v) {
+                Some("info") => "Machine Info",
+                Some("settings") => "Settings",
+                Some("custom-agents") => "Custom Agents",
+                Some("new-session") => "New Session",
+                _ => "",
+            }
+            .into(),
             panel: String::new(),
             item: Value::Null,
             drag: None,
@@ -196,6 +205,7 @@ struct Ops {
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
+        "V017" => machine_detail::load(api, id).await,
         "V018" => machines::load(api, id).await,
         "V029" => workflow_detail::load(api, id).await,
         "V030" => workflows::load(api, id).await,
@@ -263,6 +273,7 @@ impl Ops {
         if self.demo {
             self.data = match key {
                 // Demo page
+                "V017" => machine_detail::demo(&id),
                 "V018" => machines::demo(&id),
                 "V029" => workflow_detail::demo(&id),
                 "V030" => workflows::demo(&id),
@@ -572,6 +583,7 @@ impl Render for Ops {
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
+                "V017" => machine_detail::render(self, cx),
                 "V018" => machines::render(self, cx),
                 "V029" => workflow_detail::render(self, cx),
                 "V030" => workflows::render(self, cx),

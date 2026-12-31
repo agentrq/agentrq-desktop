@@ -20,7 +20,6 @@ mod invitation_accept;
 mod invitations;
 mod license_locked;
 mod login;
-mod machine_detail;
 mod new_organization;
 mod no_organization;
 mod no_plan;
@@ -105,7 +104,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V014" => return Outlet::Boards,
         "V015" => return Outlet::Account(license_locked::render),
         "V016" => login::render,
-        "V017" => machine_detail::render,
+        "V017" => return Outlet::Operations("V017"),
         "V018" => return Outlet::Operations("V018"),
         "V019" => return Outlet::Account(not_found::render),
         "V020" => pano_doc::render,
