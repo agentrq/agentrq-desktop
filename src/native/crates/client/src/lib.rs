@@ -58,6 +58,7 @@ mod tests;
 #[allow(dead_code)]
 mod cookie_jar;
 pub mod live;
+pub mod local;
 pub mod session;
 #[path = "../../../../tauri/src-tauri/src/vault.rs"]
 mod vault;
