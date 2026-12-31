@@ -16,6 +16,9 @@ const binary = resolve(process.argv[3])
 const output = join(base, process.argv.includes('--interactions') ? 'input-evidence' : 'controls-evidence')
 mkdirSync(output, { recursive: true })
 const engine = process.platform === 'win32' || process.argv.includes('--chromium') ? 'chromium' : 'webkit'
+// Hosted macOS WebKit defaults to text fields only. Record the unmodified
+// keyboard route separately from Option+Tab and explicit activation below.
+const macWebKit = process.platform === 'darwin' && engine === 'webkit'
 const browser = await createRequire(join(base, 'package.json'))('playwright')[engine].launch()
 const tracks = JSON.parse(readFileSync(join(base, 'tracks.json')))
 const results = [], interactions = [], states = []
@@ -140,9 +143,9 @@ async function inspectStates(track, theme, width) {
     if (id === '#actions') assert.equal(item.focus.opacity, '1')
     states.push(item)
   }
-  await page.locator('#form').focus()
+  await page.locator(macWebKit ? '#compact' : '#form').focus()
   await press(page, 'Shift+Tab')
-  assert(await page.locator('#b10').evaluate(e => e.matches(':focus')))
+  assert(await page.locator(macWebKit ? '#form' : '#b10').evaluate(e => e.matches(':focus')))
   assert.deepEqual(log.errors, [])
   await page.close()
 }
@@ -155,15 +158,33 @@ async function exercise(track, touch) {
   const list = page.getByRole('listbox')
   const key = k => press(page, k)
   const focused = el => el.evaluate(el => el === document.activeElement)
+  const focusName = () => page.evaluate(() => {
+    const el = document.activeElement
+    return el.id || el.dataset.test || el.ariaLabel || el.tagName
+  })
+  const fields = ['form', 'compact', 'chat', 'readonly']
+  const all = [...Array.from({ length: 11 }, (_, i) => 'b' + i), ...fields,
+    'check', 'Notifications', 'A', 'INPUT', 'picker']
   for (let i = 0; i < 24; i++) {
     await key('Tab')
-    record.tab.push(await page.evaluate(() => {
-      const el = document.activeElement
-      return el.id || el.dataset.test || el.ariaLabel || el.tagName
-    }))
+    record.tab.push(await focusName())
   }
-  assert.deepEqual(record.tab.slice(0, 20), [...Array.from({ length: 11 }, (_, i) => 'b' + i),
-    'form', 'compact', 'chat', 'readonly', 'check', 'Notifications', 'A', 'INPUT', 'picker'])
+  if (macWebKit && record.tab[0] === 'form') {
+    const cycle = [...fields, 'BODY']
+    assert.deepEqual(record.tab, record.tab.map((_, i) => cycle[i % cycle.length]))
+    await key('Tab')
+    assert.equal(await focusName(), 'BODY')
+    record.optionTab = []
+    for (let i = 0; i < 24; i++) {
+      await key('Alt+Tab')
+      record.optionTab.push(await focusName())
+    }
+    // macOS Keyboard Navigation can exclude buttons even with Option held.
+    assert.deepEqual(record.optionTab.filter(id => fields.includes(id)).slice(0, 4), fields)
+    if (record.optionTab[0] === 'b0') assert.deepEqual(record.optionTab.slice(0, all.length), all)
+  } else {
+    assert.deepEqual(record.tab.slice(0, all.length), all)
+  }
   for (let i = 0; i < 11; i++) {
     const button = page.locator('#b' + i)
     await button.focus()
@@ -292,12 +313,26 @@ async function waitMenu(track, width) {
   await page.close()
 }
 
+// Preserve screenshots and independent input traces if one keyboard route
+// fails. Report all failures and still fail the job after collecting evidence.
+const failures = []
+async function probe(fn, ...args) {
+  try {
+    await fn(...args)
+  } catch (error) {
+    const name = [fn.name, ...args].join(' ')
+    console.error(name, error)
+    failures.push({ name, error: error.stack })
+    for (const context of browser.contexts()) await context.close()
+  }
+}
+
 try {
   for (const track of Object.keys(tracks)) {
-    for (const touch of [false, true]) await exercise(track, touch)
-    for (const width of [320, 800]) await waitMenu(track, width)
+    for (const touch of [false, true]) await probe(exercise, track, touch)
+    for (const width of [320, 800]) await probe(waitMenu, track, width)
     for (const theme of ['light', 'dark']) {
-      for (const width of [320, 800]) await inspectStates(track, theme, width)
+      for (const width of [320, 800]) await probe(inspectStates, track, theme, width)
     }
     if (process.argv.includes('--interactions')) continue
     for (const theme of ['light', 'dark']) {
@@ -312,9 +347,10 @@ try {
       }
     }
   }
+  assert.deepEqual(failures, [])
 } finally {
   writeFileSync(join(output, 'report.json'), JSON.stringify({
-    engine, browser: browser.version(), os: process.platform, arch: process.arch, tracks, results, interactions, states,
+    engine, browser: browser.version(), os: process.platform, arch: process.arch, tracks, results, interactions, states, failures,
   }, null, 2))
   await browser.close()
 }
