@@ -32,6 +32,8 @@ pub(crate) enum Command {
 pub(crate) struct Snapshot {
     pub cells: Vec<Vec<vt100::Cell>>,
     pub cursor: Option<(u16, u16)>,
+    pub viewers: String,
+    pub auth: bool,
     pub history: usize,
     pub offset: usize,
     pub paste: bool,
@@ -51,6 +53,8 @@ impl Snapshot {
                 })
                 .collect(),
             cursor: (!s.hide_cursor() && s.scrollback() == 0).then(|| s.cursor_position()),
+            viewers: String::new(),
+            auth: false,
             history: s.scrollback_len(),
             offset: s.scrollback(),
             paste: s.bracketed_paste(),
@@ -90,6 +94,60 @@ fn receive(p: &mut vt100::Parser, data: &[u8]) -> bool {
 fn backoff(n: u32) -> Duration {
     Duration::from_millis((500 << n.min(5)).min(15000))
 }
+#[derive(Default)]
+struct Notices {
+    viewers: String,
+    tail: Vec<u8>,
+    auth: bool,
+}
+impl Notices {
+    fn receive(&mut self, data: &[u8]) {
+        let Some(payload) = data.get(9..) else { return };
+        match data[0] {
+            0 => {
+                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(payload)
+                    && v["op"] == "presence"
+                {
+                    let body = &v["body"];
+                    let me = body["you"].as_u64().unwrap_or(0) as usize;
+                    self.viewers = body["viewers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                        .filter(|(i, _)| *i != me)
+                        .filter_map(|(_, v)| v.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                }
+            }
+            2 | 5 if !self.auth => {
+                self.tail.extend_from_slice(payload);
+                let text = String::from_utf8_lossy(&self.tail);
+                self.auth = text.contains("[auth] Authentication failed")
+                    || text.contains("[auth] The agent requires authentication");
+                self.tail.drain(..self.tail.len().saturating_sub(64));
+            }
+            _ => {}
+        }
+    }
+}
+#[test]
+fn presence_and_split_notices() {
+    let mut n = Notices::default();
+    n.receive(
+        &packet(
+            0,
+            br#"{"op":"presence","body":{"you":1,"viewers":["Alex","Me","Jo"]}}"#,
+        )
+        .into_data(),
+    );
+    assert_eq!(n.viewers, "Alex, Jo");
+    n.receive(&packet(2, b"[auth] The agent requires ").into_data());
+    assert!(!n.auth);
+    n.receive(&packet(2, b"authentication").into_data());
+    assert!(n.auth);
+}
 pub(crate) type Ticket = Box<dyn FnMut() -> Option<String> + Send>;
 pub(crate) fn start(
     mut p: vt100::Parser,
@@ -102,12 +160,16 @@ pub(crate) fn start(
         let mut next = Instant::now();
         let mut publish = next;
         let mut dirty = true;
+        let mut notices = Notices::default();
         let mut attempt = 0;
         let mut pending = None;
         let mut socket: Option<tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>> = None;
         loop {
             if dirty && Instant::now() >= publish {
-                dirty = frames.try_send(Snapshot::capture(&p, status)).is_err();
+                let mut frame = Snapshot::capture(&p, status);
+                frame.viewers = notices.viewers.clone();
+                frame.auth = notices.auth;
+                dirty = frames.try_send(frame).is_err();
                 publish = Instant::now() + Duration::from_millis(16);
             }
             let wait = if socket.is_some() {
@@ -166,6 +228,7 @@ pub(crate) fn start(
                 {
                     Ok(Message::Binary(data)) => {
                         dirty = true;
+                        notices.receive(&data);
                         if receive(&mut p, &data) {
                             status = Status::Ended;
                             socket = None;
@@ -198,6 +261,7 @@ pub(crate) fn start(
                 });
                 dirty = true;
                 if socket.is_some() {
+                    notices.viewers.clear();
                     status = Status::Live;
                     attempt = 0;
                     pending = None

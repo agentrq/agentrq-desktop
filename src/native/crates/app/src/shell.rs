@@ -755,17 +755,6 @@ impl Render for Desktop {
                         w,
                         cx,
                     ),
-                    Outlet::Page(_) if id == "V024" => screens::session_terminal::session(
-                        &Screen {
-                            client: &self.client,
-                            path: &self.path,
-                            compact,
-                        },
-                        self.dark,
-                        self.demo,
-                        w,
-                        cx,
-                    ),
                     Outlet::Operations(key) => screens::operations::page(
                         key,
                         &self.path,

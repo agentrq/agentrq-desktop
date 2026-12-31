@@ -251,6 +251,9 @@ impl Terminal {
     pub fn feed(&self, bytes: &[u8]) {
         let _ = self.tx.send(Command::Feed(bytes.to_vec()));
     }
+    pub fn needs_auth(&self) -> bool {
+        self.frame.auth
+    }
     pub fn status(&self) -> Status {
         self.frame.status
     }
@@ -576,7 +579,23 @@ impl Render for Terminal {
                             .text_size(px(11.))
                             .font_weight(FontWeight::BLACK)
                             .child(status),
-                    ),
+                    )
+                    .when(!self.frame.viewers.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_right()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::BLACK)
+                                .text_color(rgb(if dark { 0xffb900 } else { 0xbb4d00 }))
+                                .child(format!(
+                                    "SHARED WITH {}",
+                                    self.frame.viewers.to_uppercase()
+                                )),
+                        )
+                    }),
             )
             .child(
                 div()

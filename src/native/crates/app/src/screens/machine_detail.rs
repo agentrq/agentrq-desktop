@@ -296,7 +296,14 @@ fn gateway(o: &mut Ops, program: String, cx: &mut Cx) {
         Ops::saved
     )
 }
-fn sign_in(o: &mut Ops, cx: &mut Cx) {
+fn machine_key(o: &Ops) -> String {
+    if o.key == "V024" {
+        s(&o.data["session"]["machineId"]).into()
+    } else {
+        o.id.clone()
+    }
+}
+pub(super) fn sign_in(o: &mut Ops, cx: &mut Cx) {
     let agent = s(&o.item["agent"]);
     if agent.is_empty() {
         o.error = "Select an agent.".into();
@@ -305,14 +312,14 @@ fn sign_in(o: &mut Ops, cx: &mut Cx) {
     save!(
         o,
         cx,
-        get_machines_id_agent_sign_in(&o.id).query("agent", agent),
+        get_machines_id_agent_sign_in(&machine_key(o)).query("agent", agent),
         |o, d, _| {
             o.panel = "Sign in".into();
             o.data["signIn"] = d
         }
     )
 }
-fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
+pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
     let mut panel = o.card().child("Sign in");
     let ways = list(&o.data["signIn"]["ways"]).to_vec();
     if ways.is_empty() {
@@ -366,7 +373,7 @@ fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                         save!(
                             o,
                             cx,
-                            put_machines_id_agent_sign_in_key(&o.id, &body),
+                            put_machines_id_agent_sign_in_key(&machine_key(o), &body),
                             Ops::saved
                         )
                     },
@@ -377,7 +384,7 @@ fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                 panel.child(
                     o.action(format!("login-{way}"), "Start sign-in", cx, move |o, cx| {
                         let body = StartAgentSignInRequest {
-                            machine_id: Some(o.id.clone()),
+                            machine_id: Some(machine_key(o)),
                             agent: Some(agent.clone()),
                             way: Some(way.clone()),
                             allow_unverified: Some(consented(o)),

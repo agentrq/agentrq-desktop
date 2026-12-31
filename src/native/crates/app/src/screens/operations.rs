@@ -97,6 +97,8 @@ mod hooks;
 mod machine_detail;
 #[path = "machines.rs"]
 mod machines;
+#[path = "session_terminal.rs"]
+mod session_terminal;
 #[path = "workflow_detail.rs"]
 mod workflow_detail;
 #[path = "workflows.rs"]
@@ -153,6 +155,8 @@ pub(crate) fn page(
             .into(),
             panel: String::new(),
             item: Value::Null,
+            term: None,
+            auth: false,
             drag: None,
             secrets: HashMap::new(),
             fields: HashMap::new(),
@@ -194,6 +198,8 @@ struct Ops {
     tab: String,
     panel: String,
     item: Value,
+    term: Option<Entity<terminal::Terminal>>,
+    auth: bool,
     drag: Option<(String, Point<Pixels>, Point<Pixels>, bool)>,
     secrets: HashMap<String, (FocusHandle, String, bool)>,
     fields: HashMap<String, Entity<Editor>>,
@@ -205,6 +211,7 @@ struct Ops {
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
+        "V024" => session_terminal::load(api, id).await,
         "V017" => machine_detail::load(api, id).await,
         "V018" => machines::load(api, id).await,
         "V029" => workflow_detail::load(api, id).await,
@@ -273,6 +280,7 @@ impl Ops {
         if self.demo {
             self.data = match key {
                 // Demo page
+                "V024" => session_terminal::demo(&id),
                 "V017" => machine_detail::demo(&id),
                 "V018" => machines::demo(&id),
                 "V029" => workflow_detail::demo(&id),
@@ -561,8 +569,12 @@ impl Ops {
     }
 }
 impl Render for Ops {
-    fn render(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         self.links.clear();
+        let terminal = self.key == "V024";
+        if terminal {
+            session_terminal::prepare(self, window, cx)
+        }
         let mut page = col()
             .size_full()
             .track_focus(&self.focus)
@@ -573,6 +585,11 @@ impl Render for Ops {
             .px(px(if self.narrow { 24. } else { 16. }))
             .pt(px(if self.narrow { 24. } else { 16. }))
             .pb(px(if self.narrow { 80. } else { 32. }));
+        if terminal {
+            page = page
+                .px(px(if self.narrow { 8. } else { 16. }))
+                .pb(px(if self.narrow { 48. } else { 16. }));
+        }
         if !self.error.is_empty() {
             page = page.child(
                 wrap()
@@ -583,6 +600,7 @@ impl Render for Ops {
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
+                "V024" => session_terminal::render(self, cx),
                 "V017" => machine_detail::render(self, cx),
                 "V018" => machines::render(self, cx),
                 "V029" => workflow_detail::render(self, cx),

@@ -2,111 +2,195 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V024 · Session Terminal
-use super::Screen;
-use gpui::{Div, Focusable};
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Session Terminal")
+//! V024 · Bind the session to this profile and keep its socket through prompts.
+use super::*;
+use terminal::{Status, Terminal};
+pub(super) fn demo(_: &str) -> Value {
+    json!({"session":machine_detail::demo("")["sessions"][0]})
 }
-
-use gpui::{App, FontWeight, Window, div, prelude::*, px, rgb};
-pub(crate) fn session(
-    screen: &Screen,
-    dark: bool,
-    demo: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> Div {
-    let id = screen
-        .path
-        .split(['?', '#'])
-        .next()
-        .unwrap()
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap()
-        .to_owned();
-    let view = window.use_keyed_state(screen.path.to_owned(), cx, |window, cx| {
-        terminal::register_font(cx);
-        let view = terminal::Terminal::session(id.clone(), dark, demo, cx);
-        window.focus(&view.focus_handle(cx), cx);
-        view
-    });
-    view.update(cx, |term, cx| term.set_dark(dark, cx));
-    let target = view.clone();
-    let compact = screen.compact;
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .px(px(if compact { 8. } else { 16. }))
-        .pt(px(if compact { 24. } else { 8. }))
-        .pb(px(if compact { 48. } else { 16. }))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .mb(px(12.))
-                .when(compact, |el| el.px(px(16.)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .font_weight(FontWeight::BLACK)
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .line_height(px(16.5))
-                                .text_color(rgb(if dark { 0x71717a } else { 0x9ca3af }))
-                                .child("← MACHINE"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(if compact { 18. } else { 20. }))
-                                .line_height(px(28.))
-                                .child("Terminal"),
-                        ),
-                )
-                .when(view.read(cx).status() == terminal::Status::Live, |el| {
-                    el.child(
-                        div()
-                            .id("stop-session")
-                            .cursor_pointer()
-                            .size(px(38.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(rgb(if dark { 0x522323 } else { 0xffc9c9 }))
-                            .bg(rgb(if dark { 0x18181b } else { 0xffffff }))
-                            .flex()
-                            .justify_center()
-                            .items_center()
-                            .child(div().size(px(10.)).rounded(px(1.)).bg(rgb(if dark {
-                                0xff6467
-                            } else {
-                                0xe7000b
-                            })))
-                            .on_click(move |_, window, cx| {
-                                let confirmation = window.prompt(
-                                    gpui::PromptLevel::Warning,
-                                    "Stop this session?",
-                                    None,
-                                    &["Stop", "Cancel"],
-                                    cx,
-                                );
-                                let target = target.clone();
-                                let id = id.clone();
-                                cx.spawn(async move |cx| {
-                                    if confirmation.await == Ok(0) {
-                                        let _ = cx.update(|cx| target.read(cx).stop(id, demo, cx));
-                                    }
-                                })
-                                .detach()
-                            }),
-                    )
-                }),
+pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
+    match get_sessions_id(key).send(&api).await {
+        Ok(reply) => Ok(json!(reply)),
+        Err(client::api::Error::Http(404, _)) => Ok(json!({"session":null})),
+        Err(e) => Err(e),
+    }
+}
+fn reason(v: &Value) -> String {
+    if v.is_null() {
+        return "This session has ended and is no longer on the machine.".into();
+    }
+    match s(&v["status"]) {
+        "failed" => format!("This agent failed to start. {}", s(&v["error"])),
+        "killed" | "ended" => "This session was stopped.".into(),
+        _ => match v["exitCode"].as_i64() {
+            Some(code) if code != 0 => format!("This agent exited with code {code}."),
+            _ => "This session has ended.".into(),
+        },
+    }
+}
+pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
+    let v = o.data["session"].clone();
+    let p = o.p;
+    let machine = if s(&v["machineId"]).is_empty() {
+        "/machines".into()
+    } else {
+        format!("/machines/{}", s(&v["machineId"]))
+    };
+    let workspace = s(&v["workspaceId"]);
+    let ws = format!("/workspaces/{workspace}");
+    let label = s(&v["workspaceName"]);
+    let title = if label.is_empty() {
+        v["kind"].as_str().unwrap_or("Terminal")
+    } else {
+        label
+    };
+    let machine_label = v["machineName"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .unwrap_or("Machine");
+    let mut crumb = line().child(
+        o.link(
+            format!("← {}", machine_label.to_uppercase()),
+            machine.clone(),
+            cx,
         )
-        .child(view)
+        .px_0()
+        .h(px(16.5))
+        .text_size(px(11.))
+        .text_color(rgb(p.muted))
+        .font_weight(FontWeight::BLACK),
+    );
+    if !workspace.is_empty() && label.is_empty() {
+        crumb = crumb.child(o.link("WORKSPACE", ws.clone(), cx).h(px(16.5)))
+    }
+    let mut heading = col().flex_1().child(crumb);
+    if !workspace.is_empty() && !label.is_empty() {
+        heading = heading
+            .child(
+                o.link(title.to_owned(), ws.clone(), cx)
+                    .h(px(28.))
+                    .px_0()
+                    .justify_start()
+                    .font_weight(FontWeight::BLACK)
+                    .text_size(px(if o.narrow { 18. } else { 20. })),
+            )
+            .child(text(s(&v["kind"]).to_string(), 11., 16.5, p.quiet))
+    } else {
+        heading =
+            heading.child(text(title.to_owned(), 20., 28., p.ink).font_weight(FontWeight::BLACK))
+    }
+    let mut header = line()
+        .flex_none()
+        .when(o.narrow, |d| d.px(px(16.)))
+        .child(heading);
+    let ended = v.is_null()
+        || matches!(s(&v["status"]), "exited" | "killed" | "failed" | "ended")
+        || o.term
+            .as_ref()
+            .is_some_and(|t| t.read(cx).status() == Status::Ended);
+    if !ended {
+        for (label, glyph) in [("Restart", "↻"), ("Stop", "■")] {
+            if label == "Restart" && !machine_detail::can_restart(&v) {
+                continue;
+            }
+            header = header.child(
+                o.action(label, glyph, cx, move |o, _| {
+                    o.open(label, o.data["session"].clone())
+                })
+                .aria_label(format!("{label} this session"))
+                .size(px(38.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(if label == "Stop" { 0xd69494 } else { p.line }))
+                .text_size(px(18.))
+                .text_color(rgb(if label == "Stop" { 0xe7000b } else { p.ink })),
+            )
+        }
+    }
+    let mut page = col().flex_1().min_h_0().gap(px(12.)).child(header);
+    if matches!(o.panel.as_str(), "Restart" | "Stop") {
+        page = page.child(machine_detail::confirm_session(o, cx))
+    }
+    if o.panel == "Sign in" {
+        return page.child(machine_detail::ways(o, cx));
+    }
+    if o.auth || s(&v["error"]).contains("[auth]") {
+        page = page.child(
+            wrap()
+                .child(o.note("This agent needs to sign in."))
+                .child(o.action("auth", "Sign in", cx, |o, cx| {
+                    o.item = o.data["session"].clone();
+                    machine_detail::sign_in(o, cx)
+                }))
+                .child(o.link("Machine settings", format!("{machine}#settings"), cx)),
+        )
+    }
+    if ended {
+        o.term = None;
+        return page.child(
+            o.card()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .child(reason(&v))
+                .child(o.note("Start a new session on the machine to continue."))
+                .child(
+                    wrap()
+                        .child(o.link("Back to machine", machine, cx))
+                        .when(!workspace.is_empty(), |d| {
+                            d.child(o.link("Open workspace", ws, cx))
+                        }),
+                ),
+        );
+    }
+    let dark = p.stage == ui::theme::DARK.stage;
+    let term = o.term.as_ref().unwrap().clone();
+    term.update(cx, |t, cx| t.set_dark(dark, cx));
+    page.child(term)
+}
+pub(super) fn prepare(o: &mut Ops, w: &mut Window, cx: &mut Cx) {
+    let v = &o.data["session"];
+    if !v.is_null()
+        && !matches!(s(&v["status"]), "exited" | "killed" | "failed" | "ended")
+        && o.term.is_none()
+    {
+        terminal::register_font(cx);
+        let term = cx.new(|cx| {
+            Terminal::session(o.id.clone(), o.p.stage == ui::theme::DARK.stage, o.demo, cx)
+        });
+        w.focus(&term.focus_handle(cx), cx);
+        cx.observe(&term, |o, t, cx| {
+            let auth = t.read(cx).needs_auth();
+            if auth != o.auth || t.read(cx).status() == Status::Ended {
+                o.auth = auth;
+                cx.notify()
+            }
+        })
+        .detach();
+        o.term = Some(term)
+    }
+    if !o.panel.is_empty()
+        && o.term
+            .as_ref()
+            .is_some_and(|t| t.focus_handle(cx).is_focused(w))
+    {
+        w.focus(&o.focus, cx)
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn explains_exit() {
+        for (v, expected) in [
+            (serde_json::json!(null), "no longer"),
+            (serde_json::json!({"exitCode":3}), "code 3"),
+            (serde_json::json!({"status":"killed"}), "stopped"),
+            (
+                serde_json::json!({"status":"failed","error":"no key"}),
+                "no key",
+            ),
+        ] {
+            assert!(super::reason(&v).contains(expected))
+        }
+    }
 }

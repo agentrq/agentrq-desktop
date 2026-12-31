@@ -7197,6 +7197,7 @@ version = "0.39.2"
 dependencies = [
  "client",
  "gpui",
+ "serde_json",
  "tokio",
  "tungstenite",
  "url",
