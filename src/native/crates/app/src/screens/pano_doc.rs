@@ -52,9 +52,26 @@ pub(super) fn doc_action(
         .size(px(36.))
         .justify_center()
         .border_1()
-        .border_color(rgb(p.line))
+        .bg(rgb(if p.stage == ui::theme::DARK.stage {
+            p.line
+        } else {
+            p.stage
+        }))
+        .border_color(rgb(if p.stage == ui::theme::DARK.stage {
+            p.rail
+        } else {
+            p.line
+        }))
         .rounded(px(8.))
-        .child(icon(path, 16., p.quiet))
+        .child(icon(
+            path,
+            16.,
+            if p.stage == ui::theme::DARK.stage {
+                0xd4d4d8
+            } else {
+                0x4a5565
+            },
+        ))
 }
 fn classify(e: &Error) -> (bool, String) {
     match e{

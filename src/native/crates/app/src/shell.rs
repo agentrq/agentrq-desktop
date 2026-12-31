@@ -269,10 +269,34 @@ fn bar(p: Palette) -> Div {
         .rounded(px(6.))
         .p(px(2.))
 }
+// Resolve the team landing route before choosing the sidebar and read-only controls.
+fn landing(mut path: String) -> String {
+    let end = path.find(['?', '#']).unwrap_or(path.len());
+    let base = path[..end].trim_end_matches('/');
+    if let Some(id) = base.strip_prefix("/teams/")
+        && !id.is_empty()
+        && !id.contains('/')
+    {
+        path.replace_range(base.len()..end, "/tasks/active");
+    }
+    path
+}
+#[test]
+fn team_landing_preserves_query_and_fragment() {
+    for (from, to) in [
+        ("/teams/sky", "/teams/sky/tasks/active"),
+        ("/teams/sky/?q=x#top", "/teams/sky/tasks/active?q=x#top"),
+        ("/teams/sky/pano", "/teams/sky/pano"),
+        ("/teams/", "/teams/"),
+        ("/", "/"),
+    ] {
+        assert_eq!(landing(from.into()), to);
+    }
+}
 impl Desktop {
     pub fn new(path: String, demo: bool, dark: bool) -> Self {
         Self {
-            path,
+            path: landing(path),
             #[cfg(feature = "voice")]
             voice: None,
             #[cfg(feature = "voice")]
@@ -334,7 +358,7 @@ impl Desktop {
         }
     }
     pub(crate) fn visit(&mut self, path: String) {
-        self.history.visit(&mut self.path, path);
+        self.history.visit(&mut self.path, landing(path));
         self.route_changed();
         self.dismiss();
     }

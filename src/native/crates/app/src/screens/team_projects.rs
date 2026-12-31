@@ -240,30 +240,32 @@ async fn projects(api: Api, account: String, team: String) -> client::api::Resul
     }
 }
 
+// Project and issue states share a hexagonal silhouette. Draw in the
+// standard 24-unit icon space, with a one-pixel outline at 14 px.
 fn status_mark(p: &Page, status: &str) -> gpui::Svg {
-    use ui::theme::Tone;
-    let tone = match status {
-        "ongoing" => Tone::Ongoing,
-        "blocked" => Tone::Blocked,
-        "notstarted" => Tone::NotStarted,
-        "completed" => Tone::Completed,
-        "archived" => {
+    let (shape, ink) = match status {
+        "ongoing" => (r#"<path fill="black" d="M10 9v6l5-3z"/>"#, 0x00c950),
+        "blocked" => (r#"<path stroke-width="3" d="M8 12h8"/>"#, 0xfb2c36),
+        "notstarted" => ("", p.p.muted),
+        "completed" => (
+            r#"<path stroke-width="2.5" d="m7.5 12 3 3 6-6"/>"#,
+            0x00c950,
+        ),
+        "archived" => (r#"<path d="M3 6h18M10 10h4"/>"#, p.p.muted),
+        "rejected" => (
+            r#"<path stroke-width="2.5" d="m9 9 6 6m0-6-6 6"/>"#,
+            if p.dark { 0xcc2e39 } else { 0xff6467 },
+        ),
+        _ => {
             return icon(
-                r#"<path d="M3 4h18v5H3zM5 9v11h14V9m-10 4h6"/>"#,
+                r#"<path stroke-width="1.75" d="M2.5 6v12l9.5 4 9.5-4V6"/>"#,
                 14.,
                 p.p.muted,
             );
         }
-        "rejected" => {
-            return icon(
-                r#"<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>"#,
-                14.,
-                p.p.muted,
-            );
-        }
-        _ => return icon(r#"<path d="M3 5v12l9 4 9-4V5"/>"#, 14., p.p.muted),
     };
-    ui::icons::mark(tone, p.p, 0, true).size(px(14.))
+    let frame = r#"<path stroke-width="1.75" d="m12 2 9.5 4v12L12 22l-9.5-4V6z"/>"#;
+    icon(&format!("{frame}{shape}"), 14., ink)
 }
 
 fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
