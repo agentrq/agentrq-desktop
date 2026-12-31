@@ -222,6 +222,7 @@ pub(crate) fn page(
                 _ => "",
             }
             .into(),
+            picker: String::new(),
             panel: String::new(),
             item: Value::Null,
             term: None,
@@ -245,6 +246,7 @@ pub(crate) fn page(
             } else {
                 HashSet::new()
             },
+            columns: 1,
             selected: 0,
             links: vec![],
             scroll: ScrollHandle::new(),
@@ -293,6 +295,7 @@ struct Ops {
     busy: bool,
     error: String,
     tab: String,
+    picker: String,
     panel: String,
     item: Value,
     term: Option<Entity<terminal::Terminal>>,
@@ -301,6 +304,7 @@ struct Ops {
     secrets: HashMap<String, (FocusHandle, String, bool)>,
     fields: HashMap<String, Entity<Editor>>,
     folded: HashSet<String>,
+    columns: usize,
     selected: usize,
     links: Vec<String>,
     scroll: ScrollHandle,
@@ -475,6 +479,7 @@ impl Ops {
         });
     }
     fn close(&mut self) {
+        self.picker.clear();
         self.panel.clear();
         self.secrets.clear();
         self.item = Value::Null;
@@ -607,7 +612,7 @@ impl Ops {
                 .font_weight(FontWeight::BLACK)
                 .truncate(),
             )
-            .child(text(sub, 12., 16., self.p.quiet).truncate())
+            .child(text(sub, 12., 16., self.p.quiet).when(!self.narrow, |d| d.truncate()))
     }
     fn card(&self) -> Div {
         col()
@@ -639,7 +644,9 @@ impl Ops {
                     .text_size(px(size))
                     .line_height(px(h))
                     .child(
-                        self.link(root.to_owned(), path.to_owned(), cx)
+                        self.link("", path.to_owned(), cx)
+                            .aria_label(root.to_owned())
+                            .child(ui::rows::letterspaced(root, -size * 0.025))
                             .font_weight(FontWeight::BLACK)
                             .px_0()
                             .h(px(h))
@@ -651,7 +658,7 @@ impl Ops {
                             .font_family(FIXED_FACE)
                             .font_weight(FontWeight::BLACK)
                             .truncate()
-                            .child(title),
+                            .child(ui::rows::letterspaced(&title, -size * 0.025)),
                     ),
             )
             .when(!description.is_empty(), |d| {
@@ -701,7 +708,15 @@ impl Ops {
                     }
                 })
                 .h(px(if events { 24. } else { 29. }))
-                .min_w(px(if events { 75. } else { 71.7 }))
+                .min_w(px(if events {
+                    75.
+                } else if t == "Configure" {
+                    107.
+                } else if t == "Triggers" {
+                    96.
+                } else {
+                    71.7
+                }))
                 .text_size(px(if events { 11. } else { 10. }))
                 .text_color(rgb(if active { self.p.ink } else { self.p.quiet }))
                 .when(active, |d| {
@@ -844,7 +859,9 @@ impl Ops {
             return;
         }
         if key == "escape" {
-            if !self.panel.is_empty() && !self.workflow_dirty(cx) {
+            if !self.picker.is_empty() {
+                self.picker.clear()
+            } else if !self.panel.is_empty() && !self.workflow_dirty(cx) {
                 self.close();
             }
             w.focus(&self.focus, cx)
@@ -880,6 +897,11 @@ impl Ops {
 }
 impl Render for Ops {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        self.columns = match f32::from(window.viewport_size().width) {
+            w if w >= 1280. => 3,
+            w if w >= 960. => 2,
+            _ => 1,
+        };
         self.links.clear();
         let terminal = self.key == "V024";
         if terminal {

@@ -248,7 +248,53 @@ impl Ops {
         choices: Vec<(String, String)>,
         cx: &Cx,
     ) -> Div {
-        let mut row = wrap().child(self.note(label.to_owned()));
+        let segmented = key == "assignee";
+        let mut form = col()
+            .gap(px(5.))
+            .child(text(label.to_owned(), 12., 16., self.p.ink).font_weight(FontWeight::BOLD));
+        let open = self.picker == key;
+        if !segmented {
+            let current = choices
+                .iter()
+                .find(|(v, _)| v == s(&self.item[key]))
+                .map(|(_, title)| title.clone())
+                .unwrap_or_else(|| format!("Choose {}", label.to_lowercase()));
+            let picker = key.to_owned();
+            form = form.child(
+                self.action(format!("select-{key}"), "", cx, move |o, _| {
+                    o.picker = if open { String::new() } else { picker.clone() }
+                })
+                .aria_label(format!("{label}: {current}"))
+                .border_1()
+                .border_color(rgb(self.p.line))
+                .rounded(px(8.))
+                .px(px(12.))
+                .h(px(42.))
+                .child(
+                    grow()
+                        .truncate()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::NORMAL)
+                        .child(current),
+                )
+                .child(icon(r#"<path d="m6 9 6 6 6-6"/>"#, 14., self.p.muted)),
+            );
+            if !open {
+                return form;
+            }
+        }
+        let mut row = if segmented {
+            line()
+        } else {
+            col()
+                .border_1()
+                .border_color(rgb(self.p.line))
+                .rounded(px(8.))
+        };
+        if choices.is_empty() {
+            row = row.child(self.note("No options available."))
+        }
+
         for (v, title) in choices {
             let k = key.to_owned();
             let active = s(&self.item[key]) == v;
@@ -262,8 +308,10 @@ impl Ops {
                         }
                         o.item["suggestions"] = Value::Null;
                     }
+                    o.picker.clear();
                     o.item[&k] = json!(v)
                 })
+                .when(!segmented, |d| d.justify_start().truncate())
                 .when(active, |d| {
                     d.bg(rgb(self.p.hover))
                         .border_1()
@@ -271,7 +319,17 @@ impl Ops {
                 }),
             )
         }
-        row
+        if segmented {
+            form.child(row)
+        } else {
+            form.child(
+                div()
+                    .id(format!("options-{key}"))
+                    .max_h(px(192.))
+                    .overflow_y_scroll()
+                    .child(row),
+            )
+        }
     }
     pub(super) fn options(
         &self,
@@ -670,14 +728,27 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 }))
             } else {
                 page.child(
-                    o.card()
-                        .child("Payload guidelines")
+                    col()
+                        .child(
+                            text("Payload guidelines", 14., 20., o.p.ink)
+                                .font_weight(FontWeight::BOLD),
+                        )
+                        .child(o.note(
+                            "What an agent includes in the payload when it publishes this event.",
+                        ))
                         .when(value.is_empty(), |d| {
                             d.child(o.action("add-guide", "Add guidelines", cx, |o, _| {
                                 o.open("Guidelines", Value::Null)
                             }))
                         })
-                        .when(!value.is_empty(), |d| d.child(o.markdown(value, cx))),
+                        .when(!value.is_empty(), |d| {
+                            d.child(
+                                o.card()
+                                    .mt(px(12.))
+                                    .py(px(12.))
+                                    .child(o.markdown(value, cx)),
+                            )
+                        }),
                 )
             }
         }

@@ -56,11 +56,27 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         .gap(px(16.))
         .child(
             wrap()
-                .child(o.link("← Hooks", "/events/hooks", cx))
-                .child(o.title(name(&reg), s(&reg["hookName"]).to_owned()))
+                .child(
+                    col().flex_1().child(o.breadcrumb(cx)).child(
+                        o.title(
+                            name(&reg),
+                            format!(
+                                "{} · id {}{}",
+                                s(&reg["hookName"]),
+                                o.id,
+                                if reg["hookAvailable"] == false {
+                                    " · its hook is gone or turned off"
+                                } else {
+                                    ""
+                                }
+                            ),
+                        )
+                        .flex_none(),
+                    ),
+                )
                 .child(o.action(
                     "toggle",
-                    if on { "Turn off" } else { "Turn on" },
+                    if on { "Receiving" } else { "Off" },
                     cx,
                     move |o, cx| {
                         save!(
@@ -207,7 +223,16 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child("URL")
             .child(
                 wrap()
-                    .child(grow().child(url.to_owned()))
+                    .child(
+                        grow()
+                            .font_family(FIXED_FACE)
+                            .text_size(px(12.))
+                            .bg(rgb(o.p.hover))
+                            .rounded(px(8.))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .child(url.to_owned()),
+                    )
                     .child(o.copy("copy", url.into(), cx))
                     .child(o.action("rotate", "Rotate token", cx, |o, _| {
                         o.open("Rotate", Value::Null)

@@ -129,13 +129,28 @@ impl Ops {
     pub(super) fn registration(&mut self, editing: bool, cx: &mut Cx) -> Div {
         let data = self.data.clone();
         let reg = &data["registration"];
-        let mut form =
-            self.card()
-                .child(self.input("name", "Registration name", s(&reg["name"]), 1, cx));
+        let mut form = self
+            .card()
+            .p(px(if self.narrow { 16. } else { 24. }))
+            .gap(px(24.))
+            .shadow_sm()
+            .child(
+                col()
+                    .gap(px(6.))
+                    .child(text("Name *", 12., 16., self.p.ink).font_weight(FontWeight::BOLD))
+                    .child(self.field("name", "agentrq/agentrq CI", s(&reg["name"]), 1, cx))
+                    .child(text(
+                        "Yours to tell registrations apart. The provider never sees it.",
+                        11.,
+                        16.,
+                        self.p.quiet,
+                    )),
+            );
         let hooks = list(&data["hooks"]);
         if hooks.is_empty() {
             return form
-                .child(self.note("There are no hooks available."))
+                .child(col().gap(px(6.)).child(text("Hook *",12.,16.,self.p.ink).font_weight(FontWeight::BOLD))
+                .child(self.note("No hook is available yet. Your server’s operator adds the built-in ones.")))
                 .child(self.link("Back to Hooks", "/events/hooks", cx));
         }
         if !editing {
@@ -292,6 +307,25 @@ impl Ops {
                 )),
         )
     }
+    pub(super) fn breadcrumb(&self, cx: &Cx) -> Div {
+        line()
+            .gap(px(3.))
+            .text_size(px(11.))
+            .text_color(rgb(self.p.muted))
+            .child(
+                self.link("Events", "/events", cx)
+                    .px_0()
+                    .h(px(16.5))
+                    .font_weight(FontWeight::NORMAL),
+            )
+            .child("/")
+            .child(
+                self.link("Hooks", "/events/hooks", cx)
+                    .px_0()
+                    .h(px(16.5))
+                    .font_weight(FontWeight::NORMAL),
+            )
+    }
     pub(super) fn copy(&self, key: &str, value: String, cx: &Cx) -> Row {
         self.action(key, "Copy", cx, move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(value.clone()))
@@ -299,19 +333,15 @@ impl Ops {
     }
 }
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
-    let mut page = col()
-        .flex_none()
-        .gap(px(16.))
-        .child(
-            line()
-                .child(o.link("Events", "/events", cx))
-                .child("/")
-                .child(o.link("Hooks", "/events/hooks", cx)),
-        )
-        .child(o.title(
-            "New registration",
-            "Pick a hook, fill in its inputs, and map its events to yours.",
-        ));
+    let mut page = col().flex_none().gap(px(24.)).child(
+        col().child(o.breadcrumb(cx)).child(
+            o.title(
+                "New registration",
+                "Pick a hook, fill in its inputs, and map its events to yours.",
+            )
+            .flex_none(),
+        ),
+    );
     let created = &o.data["created"];
     if !created.is_null() {
         let url = created["urlWithToken"]

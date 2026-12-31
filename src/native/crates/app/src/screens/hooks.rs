@@ -81,16 +81,31 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         page = page.child(
             col()
                 .items_center()
-                .py(px(64.))
-                .gap(px(12.))
-                .child("No registrations yet")
-                .child(o.note("Register a hook to get a URL and route requests to events."))
-                .child(o.primary("+  New registration", cx, new)),
+                .py(px(48.))
+                .gap(px(4.))
+                .child(text("No hooks registered",14.,20.,p.button).font_weight(FontWeight::SEMIBOLD))
+                .child(o.note("A registration gives a hook a URL of its own. Point your CI or any service at it, and each request it sends fires the events you route it to.").max_w(px(448.)).text_center().line_height(px(20.)))
+                .child(o.primary("+  New registration", cx, new).mt(px(16.))),
         )
     } else if !regs.iter().any(matches) {
         page = page.child(o.note(format!("No registration matches “{query}”.")))
     }
     let mut rows = col().mx(px(-8.));
+    if !o.narrow && !regs.is_empty() {
+        rows = rows.child(
+            line()
+                .mt(px(16.))
+                .gap(px(12.))
+                .px(px(8.))
+                .h(px(24.))
+                .text_size(px(11.))
+                .text_color(rgb(p.muted))
+                .child(grow().pl(px(26.)).child("Name"))
+                .child(div().w(px(128.)).child("Hook"))
+                .child(div().w(px(64.)).text_right().child("Routes"))
+                .child(div().w(px(144.)).pl(px(12.)).child("Last request")),
+        );
+    }
     for (on, label, hint) in [
         (true, "On", ""),
         (false, "Off", "Requests to their URL are refused"),
@@ -118,26 +133,49 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name(v)),
                     )
-                    .child(o.note(s(&v["hookName"]).to_owned()))
                     .when(!o.narrow, |r| {
-                        r.child(
-                            o.note(format!(
-                                "{} routes",
-                                v["routes"].as_object().map_or(0, |r| r.len())
-                            ))
-                            .w(px(96.)),
-                        )
-                        .child(o.note(s(&last["status"]).to_owned()).w(px(100.)))
-                        .child(o.note(age(&last["receivedAt"])).w(px(56.)))
-                    }),
+                        r.child(o.note(s(&v["hookName"]).to_owned()).w(px(128.)).truncate())
+                    })
+                    .child(
+                        o.note(v["routes"].as_object().map_or(0, |r| r.len()).to_string())
+                            .text_right()
+                            .w(px(if o.narrow { 24. } else { 64. })),
+                    )
+                    .child(
+                        line()
+                            .w(px(if o.narrow { 96. } else { 144. }))
+                            .when(!o.narrow, |r| r.pl(px(12.)))
+                            .when(last.is_null(), |r| {
+                                r.child(text("No request yet", 11., 16., p.muted))
+                            })
+                            .when(!last.is_null(), |r| {
+                                r.child(div().size(px(6.)).rounded_full().bg(rgb(
+                                    if last["status"] == "published" {
+                                        0x00bc7d
+                                    } else {
+                                        p.muted
+                                    },
+                                )))
+                                .when(!o.narrow, |r| {
+                                    r.child(o.note(s(&last["status"]).to_owned()).truncate())
+                                })
+                                .child(text(
+                                    age(&last["receivedAt"]),
+                                    11.,
+                                    16.,
+                                    p.muted,
+                                ))
+                            }),
+                    ),
             )
         }
     }
     if data["allowUserHooks"] == true {
-        let own: Vec<_> = list(&data["hooks"])
+        let mut own: Vec<_> = list(&data["hooks"])
             .iter()
             .filter(|h| h["builtIn"] == false && matches(h))
             .collect();
+        own.sort_by_key(|h| name(h).to_lowercase());
         rows = rows.child(
             line()
                 .justify_between()
