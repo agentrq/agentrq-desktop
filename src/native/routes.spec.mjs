@@ -142,3 +142,10 @@ test('desktop and Teams-first registration expose the same WebMCP tool schemas',
     expect(tools, user.addons.join(',')).toEqual(schemas(addOnsOn(user, pro)))
   }
 })
+
+test('the sidebar and toolbar use the pinned Analytics geometry', async () => {
+  const { TOOLBAR_ICONS } = await import('../agentrq/frontend/src/utils/toolbarIcons.js')
+  for (const file of ['ui/src/icons.rs', 'app/src/sidebar.rs']) {
+    expect(readFileSync(import.meta.dirname + '/crates/' + file, 'utf8')).toContain('d="' + TOOLBAR_ICONS.analytics + '"')
+  }
+})

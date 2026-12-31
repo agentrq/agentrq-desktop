@@ -1413,11 +1413,7 @@ impl Desktop {
                 )
                 .child(group);
             for (label, part, svg) in [
-                (
-                    "Analytics",
-                    "analytics",
-                    r#"<path d="M3 4h18M5 4v13h14V4M8 13l3-3 2 2 3-4M10 17l-3 4m7-4 3 4"/>"#,
-                ),
+                ("Analytics", "analytics", ui::icons::ANALYTICS),
                 (
                     "Skills",
                     "settings?tab=skills",

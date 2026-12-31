@@ -7,6 +7,7 @@
 use crate::theme::{MARK, Palette, Tone};
 use gpui::{Svg, prelude::*, px, rgb, svg};
 
+pub const ANALYTICS: &str = r#"<path stroke-width="2" d="M4 20V10m5.33 10V4m5.34 16v-7M20 20V8"/>"#;
 pub const FLAME: &str = r#"<g stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343A7.99 7.99 0 0120 13a7.98 7.98 0 01-2.343 5.657z" /><path stroke-linecap="round" stroke-linejoin="round" d="M9.879 16.121A3 3 0 1012.015 11L11 14l2.015-2.879z" /></g>"#;
 pub const FORK: &str = r#"<circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="12" cy="19" r="2.5"/><path d="M6 7.5v1.5a3 3 0 003 3h6a3 3 0 003-3V7.5M12 12v4.5"/>"#;
 pub const PERSON: &str =
