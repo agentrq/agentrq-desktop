@@ -29,6 +29,22 @@ impl Line {
         self.text.push_str(s);
         self.runs.push((start..self.text.len(), style.clone()))
     }
+    fn list_item(&self) -> Option<(Line, Line)> {
+        let (first, rest) = self.runs.split_first()?;
+        let marker = &self.text[first.0.clone()];
+        if marker != "- "
+            && !marker
+                .strip_suffix(". ")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+        {
+            return None;
+        }
+        let mut body = Line::default();
+        for (r, s) in rest {
+            body.push(&self.text[r.clone()], s)
+        }
+        Some((Line::plain(marker), body))
+    }
     fn prose(&mut self, text: &str, style: &Style) {
         static URL: std::sync::LazyLock<regex::Regex> =
             std::sync::LazyLock::new(|| regex::Regex::new(r#"(?i)\bhttps?://[^\s<>"']+"#).unwrap());
@@ -318,4 +334,16 @@ fn stream_matches_full_parse() {
     }
     let last = &doc.blocks.last().unwrap().1.line;
     assert_eq!(last.runs[1].1.link.as_deref(), Some("https://agentrq.com"));
+}
+
+#[test]
+fn hanging_markers_preserve_styles_and_offsets() {
+    let doc = Document::parse("123. **first** café\n124. next");
+    let (m, b) = doc.blocks[0].1.line.list_item().unwrap();
+    assert_eq!(m.text, "123. ");
+    assert_eq!(b.text, "first café");
+    assert!(b.runs[0].1.bold);
+    assert_eq!(b.runs[0].0, 0..5);
+    assert!(Line::plain("3 blind mice").list_item().is_none());
+    assert!(Line::default().list_item().is_none());
 }

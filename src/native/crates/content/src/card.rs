@@ -41,11 +41,15 @@ pub struct Surface {
     pub model: V,
     pub status: Status,
 }
+mod dialog;
+pub(crate) use dialog::DialogSlot;
+#[derive(Clone)]
 pub struct Card {
     model: V,
     nodes: Vec<Node>,
     status: Status,
 }
+#[derive(Clone)]
 struct Node {
     id: String,
     props: V,
@@ -473,7 +477,9 @@ impl Card {
             });
         }
         drop(editors);
+        let overlay = dialog::layer(self, v, w, cx);
         div()
+            .children(overlay)
             .text_size(px(14.))
             .text_color(rgb(v.palette.ink))
             .line_height(px(21.))
@@ -558,25 +564,26 @@ impl Card {
             "Tabs" | "Modal" => {
                 let mut head = div().flex().gap(px(6.));
                 if name == "Modal" {
-                    let tabs = v.tabs.clone();
-                    head = head.child(
-                        ui::rows::button(("modal", i), "Toggle details", p, move |_, w, cx| {
-                            tabs.borrow_mut().insert(i, usize::from(selected == 0));
-                            w.refresh();
-                            cx.stop_propagation()
-                        })
-                        .children(child(0)),
-                    );
-                    d = d.child(head).when(selected > 0, |d| {
-                        d.child(
-                            div()
-                                .bg(rgb(p.stage))
-                                .border_1()
-                                .border_color(rgb(p.line))
-                                .p(px(14.))
-                                .children(child(1)),
-                        )
-                    })
+                    if let [trigger, content, ..] = n.children.as_slice() {
+                        let key = *content;
+                        let trigger = &self.nodes[*trigger];
+                        let inner = if trigger.props["component"] == "Button" {
+                            trigger.children.first().copied()
+                        } else {
+                            n.children.first().copied()
+                        };
+                        let slot = v.dialog.clone();
+                        d = d.child(
+                            ui::rows::button(("modal", i), "Open details", p, move |_, w, cx| {
+                                dialog::request(&slot, key, w, cx)
+                            })
+                            .border_1()
+                            .border_color(rgb(p.line))
+                            .px(px(12.))
+                            .py(px(6.))
+                            .children(inner.map(|j| self.draw(j, v, cx))),
+                        );
+                    }
                 } else {
                     for (k, t) in array(&c["tabs"]).iter().enumerate() {
                         let tabs = v.tabs.clone();
@@ -781,7 +788,44 @@ impl Card {
                     Some("obscured" | "number" | "longText")
                 ) && let Some((e, _)) = v.editors.borrow().get(&(n.id.clone(), n.path.clone()))
                 {
-                    d = d.child(label).child(e.clone());
+                    if name == "DateTimeInput" {
+                        let slot = v.dialog.clone();
+                        d = d
+                            .child(if label.is_empty() {
+                                "Date".into()
+                            } else {
+                                label
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(div().flex_1().child(e.clone()))
+                                    .when(active, |d| {
+                                        d.child(
+                                            ui::rows::button(
+                                                ("pick-date", i),
+                                                "Choose date or time",
+                                                p,
+                                                move |_, w, cx| dialog::request(&slot, i, w, cx),
+                                            )
+                                            .p(px(6.))
+                                            .child(
+                                                if c["enableTime"] == true
+                                                    && c["enableDate"] != true
+                                                {
+                                                    "Clock"
+                                                } else {
+                                                    "Calendar"
+                                                },
+                                            ),
+                                        )
+                                    }),
+                            );
+                    } else {
+                        d = d.child(label).child(e.clone());
+                    }
                 } else {
                     let value = string(val);
                     let display = if value.is_empty() {

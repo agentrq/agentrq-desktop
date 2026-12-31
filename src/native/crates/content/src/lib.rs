@@ -36,6 +36,7 @@ pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 #[derive(Clone)]
 pub struct View {
     editors: Rc<RefCell<card::Editors>>,
+    dialog: card::DialogSlot,
     tabs: Rc<RefCell<std::collections::HashMap<usize, usize>>>,
     raw: Rc<RefCell<std::collections::HashSet<usize>>>,
     pub palette: Palette,
@@ -60,6 +61,7 @@ impl View {
         Self {
             palette,
             send,
+            dialog: Default::default(),
             tabs: Default::default(),
             editors: Default::default(),
             raw: Default::default(),
@@ -134,7 +136,7 @@ impl Page<'_> {
             if last_link || s.inline {
                 let at = display.len();
                 // Reserve a nonbreaking inline box. Exclude this range from clipboard text.
-                display.push_str("\u{a0}\u{2003}\u{a0}");
+                display.push_str("\u{a0}\u{2003}\u{2009}");
                 icons.push(at);
                 self.controls.push(offset + at..offset + display.len());
                 links.push(at..display.len());
@@ -270,11 +272,13 @@ impl Document {
             let (mut top, mut after) = (7.7, 7.7);
             let mut weight = 400;
             let mut show_label = true;
+            let mut body = &b.line;
+            let unmarked;
             match &b.kind {
                 Kind::Heading(n) => {
                     let size = match n {
                         1 => 18.2,
-                        2 => 16.1,
+                        2 => 16.35,
                         3 => 14.7,
                         _ => 14.,
                     };
@@ -308,33 +312,53 @@ impl Document {
                 } else {
                     7.
                 };
-                after = 3.5;
-                let marker = if b.line.text.starts_with("- ") {
-                    11.
-                } else if b.line.text.starts_with(|ch: char| ch.is_ascii_digit()) {
-                    top += 0.65;
-                    16.
+                after = if self
+                    .blocks
+                    .get(i + 1)
+                    .is_some_and(|(_, next)| next.indent > 0)
+                {
+                    3.5
                 } else {
-                    0.
+                    7.
                 };
-                row = row.pl(px(21. * b.indent as f32 - marker))
+                let indent = 21. * b.indent as f32;
+                if let Some((marker, rest)) = b.line.list_item() {
+                    unmarked = rest;
+                    body = &unmarked;
+                    // List markers sit outside the wrapping box, including multi-digit numbers.
+                    row = row.flex().child(
+                        div()
+                            .w(px(indent))
+                            .flex_none()
+                            .text_right()
+                            .whitespace_nowrap()
+                            .child(page.text(&marker, weight, p.ink, "\n")),
+                    );
+                } else {
+                    row = row.pl(px(indent));
+                }
             }
             if b.quote > 0 {
-                top = 8.9;
+                top = 8.4;
                 after = top;
                 row = row
                     .border_l(px(3.))
                     .border_color(rgb(0xd1d5db))
                     .pl(px(11.9 * b.quote as f32))
-                    .py(px(4.35))
+                    .py(px(4.2))
             }
             if show_label && !b.line.text.is_empty() && !matches!(b.kind, Kind::Code(_)) {
-                row = row.child(page.text(
-                    &b.line,
+                let item = page.text(
+                    body,
                     weight,
                     if b.quote > 0 { 0x6b7280 } else { p.ink },
-                    "\n",
-                ))
+                    if std::ptr::eq(body, &b.line) {
+                        "\n"
+                    } else {
+                        ""
+                    },
+                );
+                row = row.child(div().flex_1().min_w_0().child(item))
             }
             if i != 0 {
                 row = row.mt(px(bottom.max(top)))
