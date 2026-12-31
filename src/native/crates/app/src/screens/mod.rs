@@ -115,7 +115,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V012" => hooks::render,
         "V013" => kanban_board::render,
         "V014" => kanban::render,
-        "V015" => license_locked::render,
+        "V015" => return Outlet::Account(license_locked::render),
         "V016" => login::render,
         "V017" => machine_detail::render,
         "V018" => machines::render,
