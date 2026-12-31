@@ -219,21 +219,15 @@ fn link(label: impl Into<String>, to: impl Into<String>, p: Palette, cx: &Cx) ->
     chip(label, false, p, cx, move |t, _, _| t.visit(path.clone()))
 }
 fn heading(name: impl Into<SharedString>, small: bool, p: Palette) -> Div {
-    text(
-        name,
-        if small { 18. } else { 24. },
-        if small { 23. } else { 30. },
-        p.button,
-    )
-    .font_weight(FontWeight::BLACK)
-    .min_w_0()
-    .truncate()
+    ui::typography::page_title(name, small, true, p)
+        .min_w_0()
+        .truncate()
 }
 fn caption(name: impl Into<SharedString>, p: Palette) -> Div {
-    text(name, 12., 16., p.button).font_weight(FontWeight::BOLD)
+    ui::typography::Style::Label.text(name, p)
 }
 fn hint(name: impl Into<SharedString>, p: Palette) -> Div {
-    text(name, 11., 16., p.quiet).font_weight(FontWeight::MEDIUM)
+    ui::typography::Style::Help.text(name, p)
 }
 fn card(p: Palette) -> Div {
     column()

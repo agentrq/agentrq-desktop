@@ -168,11 +168,7 @@ pub(super) fn col() -> Div {
     div().flex().flex_col()
 }
 pub(super) fn line(s: impl Into<gpui::SharedString>, size: f32, height: f32, color: u32) -> Div {
-    div()
-        .text_size(px(size))
-        .line_height(px(height))
-        .text_color(rgb(color))
-        .child(s.into())
+    ui::rows::text(s, size, height, color)
 }
 impl Page {
     pub fn go(&self, path: &str, cx: &mut Context<Self>) {
@@ -489,13 +485,7 @@ impl Page {
         )
     }
     pub fn page_title(&self, title: &str) -> Div {
-        line(
-            title.to_owned(),
-            if self.small { 18. } else { 24. },
-            if self.small { 23. } else { 30. },
-            self.p.button,
-        )
-        .font_weight(FontWeight::BLACK)
+        ui::typography::page_title(title.to_owned(), self.small, false, self.p)
     }
     pub fn with_header(&self, header: Div, body: Div) -> Div {
         col()

@@ -4,12 +4,12 @@
 
 //! V016 · Only configured identity providers leave the native form.
 use super::*;
-use ui::rows::tracked;
+use ui::typography::Style;
 const KEY: &str = r#"<path stroke-width="1.5" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/>"#;
 
 // LoginView.vue provider artwork. GPUI tints each SVG as a single mask.
 fn provider_icon(key: &str, color: u32) -> Div {
-    let mark = div().relative().size(px(20.));
+    let mark = div().flex_none().relative().size(px(20.));
     match key {
         "google" => mark.children([
             (r#"<path stroke="none" fill="black" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>"#, 0x4285F4),
@@ -59,7 +59,11 @@ impl Desktop {
         let divider = if dark { 0x27272a } else { 0xf3f4f6 };
         let password = row()
             .justify_center()
-            .bg(rgb(if dark { 0x212124 } else { 0xf9fafb }))
+            .bg(rgb(if dark {
+                if wide { 0x18181b } else { 0x202023 }
+            } else {
+                0xf9fafb
+            }))
             .id("token")
             .role(Role::PasswordInput)
             .aria_label("Root access token")
@@ -67,11 +71,18 @@ impl Desktop {
             .track_focus(&secret)
             .tab_stop(true)
             .h(px(58.))
-            .px(px(12.))
+            .px(px(16.))
             .rounded(px(16.))
             .border_1()
-            .border_color(rgb(if dark { 0x303033 } else { 0xf3f4f6 }))
-            .focus(move |s| s.border_color(rgb(p.accent)))
+            .border_color(rgb(if dark {
+                if wide { 0x27272b } else { 0x2f2f34 }
+            } else {
+                0xf3f4f6
+            }))
+            .focus(move |s| {
+                s.border_color(rgb(p.accent))
+                    .shadow(theme::ring(if dark { 0xffffff1a } else { 0x0000000d }, 4.))
+            })
             .on_click(cx.listener(move |_, _, w, cx| w.focus(&focus, cx)))
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
                 if t.connection.busy {
@@ -144,10 +155,10 @@ impl Desktop {
             .when(!wide, |d| {
                 d.bg(rgb(p.stage))
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(rgb(divider))
                     .p(px(32.))
                     .rounded(px(24.))
-                    .shadow_lg()
+                    .shadow_2xl()
                     .child(
                         server::brand(p, "Task manager and orchestrator for AI agents").mb(px(24.)),
                     )
@@ -155,8 +166,8 @@ impl Desktop {
             .when(wide || signup, |d| {
                 if wide {
                     d.child(
-                        tracked(title, 26., -0.65, p.ink, FontWeight::BOLD)
-                            .line_height(px(32.5))
+                        Style::Login
+                            .text(title, p)
                             .mb(px(if closed { 16. } else { -8. })),
                     )
                 } else {
@@ -235,7 +246,7 @@ impl Desktop {
         if !closed {
             for (key, name) in providers {
                 let label = format!("Continue with {name}");
-                let logo = provider_icon(&key, p.ink);
+                let logo = provider_icon(&key, if dark { 0xf4f4f5 } else { p.ink });
                 let region = if signup {
                     config.region.clone().unwrap_or_default()
                 } else {
@@ -245,7 +256,10 @@ impl Desktop {
                     button(
                         format!("provider-{key}"),
                         label.clone(),
-                        p,
+                        Palette {
+                            hover: if dark { p.rail } else { p.hover },
+                            ..p
+                        },
                         cx,
                         move |t, _, cx| t.login(Some(&format!("{key}?{region}")), cx),
                     )
@@ -255,7 +269,12 @@ impl Desktop {
                     .bg(rgb(if dark { 0x27272a } else { 0xffffff }))
                     .shadow_sm()
                     .gap(px(12.))
-                    .h(px(58.))
+                    .min_h(px(58.))
+                    .px(px(24.))
+                    .py(px(16.))
+                    .text_center()
+                    .active(|s| s.opacity(0.85))
+                    .when(self.connection.busy, |d| d.opacity(0.5))
                     .rounded(px(16.))
                     .child(logo)
                     .child(
@@ -282,10 +301,19 @@ impl Desktop {
                     )
                 }
                 form = form.child(password).child(
-                    button("sign-in", "Access Pipeline", p, cx, |t, _, cx| {
-                        t.login(None, cx)
-                    })
+                    button(
+                        "sign-in",
+                        "Access Pipeline",
+                        Palette {
+                            hover: if dark { p.rail } else { 0 },
+                            ..p
+                        },
+                        cx,
+                        |t, _, cx| t.login(None, cx),
+                    )
                     .h(px(56.))
+                    .active(|s| s.opacity(0.85))
+                    .when(self.connection.busy, |d| d.opacity(0.5))
                     .rounded(px(16.))
                     .justify_center()
                     .bg(rgb(if dark { 0x27272a } else { 0x101828 }))
@@ -323,8 +351,7 @@ impl Desktop {
         if signup
             || (any
                 && (config.sign_ups_off == Some(true)
-                    || config.region.as_ref().is_some_and(|s| !s.is_empty())
-                    || self.demo))
+                    || config.region.as_ref().is_some_and(|s| !s.is_empty())))
         {
             let label = if signup {
                 "Sign in"
@@ -360,6 +387,8 @@ impl Desktop {
             )
         }
         let mut footer = row()
+            .flex_wrap()
+            .gap_y(px(8.))
             .justify_between()
             .mt(px(16.))
             .pt(px(24.))
@@ -392,7 +421,7 @@ impl Desktop {
                         t.visit("/connection".into())
                     }
                 })
-                .child("Change server"),
+                .child(Style::Footer.text("Change server", p)),
             );
         }
         form = form.child(footer.child(div().opacity(0.4).child("© 2026 AgentRQ")));
@@ -404,7 +433,7 @@ impl Desktop {
             0xf9fafb
         };
         div().flex().size_full().bg(rgb(background)).when(wide,|d|d.child(
-            column().relative().w(gpui::relative(0.54)).flex_shrink_0().p(px(48.)).justify_between().bg(rgb(0x09090b)).overflow_hidden()
+            column().relative().w(gpui::relative(0.54)).flex_shrink_0().border_r_1().border_color(rgb(0x27272a)).p(px(48.)).justify_between().bg(rgb(0x09090b)).overflow_hidden()
             .child(gpui::canvas(|_,_,_|(),|bounds,_,window,_|{
                 let mut x=bounds.left();
                 while x<bounds.right(){
@@ -416,11 +445,11 @@ impl Desktop {
                     window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(bounds.left(),y),gpui::size(bounds.size.width,px(1.))),rgba(0xffffff0d)));
                     y+=px(32.);
                 }
-            }).absolute().inset_0())
+            }).absolute().inset_0().size_full())
             .child(row().gap(px(10.)).child(row().size(px(28.)).rounded(px(6.)).justify_center().bg(rgb(0xffffff)).child(icon(server::MARK,20.,0))).child(text("AgentRQ",14.,20.,0xfafafa).font_weight(FontWeight::BOLD)))
-            .child(column().child(tracked("CLAUDE CODE · ACP · MCP",10.,1.8,0x9f9fa9,FontWeight::EXTRA_BOLD))
-            .child(column().mt(px(14.)).mb(px(16.)).children(["Task manager and","orchestrator for","AI agents."].map(|s|tracked(s,40.,-1.,0xfafafa,FontWeight::BOLD).line_height(px(42.)))))
-            .child(text("Self-learning, with distributed memory, shared skills and built-in project management.",15.,24.375,0x9f9fa9).max_w(px(432.))))
+            .child(column().child(Style::Eyebrow.text("CLAUDE CODE · ACP · MCP", p))
+            .child(column().mt(px(14.)).mb(px(16.)).children(["Task manager and","orchestrator for","AI agents."].map(|s|Style::Headline.text(s,p))))
+            .child(text("Self-learning, with distributed memory, shared skills\nand built-in project management.",15.,24.375,0x9f9fa9).max_w(px(432.))))
             .child(text("you → task → agent → you",12.,16.,0x71717b).font_family(ui::fonts::system_mono()))))
         .child(column().id("sign-in-page").overflow_y_scroll().flex_1().min_w_0().when(wide,|d|d.p(px(16.))).items_center().child(form))
     }

@@ -10,6 +10,7 @@ pub mod headless;
 pub mod icons;
 pub mod picker;
 pub mod theme;
+pub mod typography;
 
 gpui::actions!(gallery, [Next, Previous]);
 

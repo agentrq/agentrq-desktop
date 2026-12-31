@@ -1179,15 +1179,7 @@ pub(super) fn heading(size: f32, subtitle: &str, p: Palette) -> Div {
         .pt(px(if size < 768. { 16. } else { 8. }))
         .pb(px(24.))
         .gap(px(2.))
-        .child(
-            text(
-                "Pano",
-                if size < 768. { 18. } else { 24. },
-                if size < 768. { 23. } else { 30. },
-                p.button,
-            )
-            .font_weight(FontWeight::BLACK),
-        )
+        .child(ui::typography::page_title("Pano", size < 768., false, p))
         .child(text(subtitle.to_owned(), 12., 16., p.quiet))
 }
 #[cfg(test)]

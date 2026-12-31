@@ -116,22 +116,119 @@ fn short_control_labels_keep_tracking_out_of_body_text() {
     assert!(!control_label("TITLE", 18.));
 }
 
+// Shape once with the inherited face. Rounding each character's advance
+// separately loses kerning and can add a whole word's width to a heading.
+#[derive(IntoElement)]
+struct SpacedLine {
+    label: SharedString,
+    spacing: f32,
+}
+
+fn space_line(line: &mut ShapedLine, spacing: f32) {
+    // Detach the window's cached layout before moving any glyphs.
+    let len = line.len();
+    *line = std::mem::take(line).with_len(len);
+    let layout = std::sync::Arc::get_mut(&mut **line).expect("fresh line layout");
+    let mut offset = px(0.);
+    for run in &mut layout.runs {
+        let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
+        for glyph in &mut glyphs {
+            glyph.position.x += offset;
+            offset += px(spacing);
+        }
+        run.glyphs = ShapedGlyphs::from_vec(glyphs);
+    }
+    layout.width += offset;
+}
+
+impl RenderOnce for SpacedLine {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let height = style.line_height_in_pixels(window.rem_size());
+        let shape = |label: SharedString| {
+            let run = style.to_run(label.len());
+            window.text_system().shape_line(label, size, &[run], None)
+        };
+        let mut line = shape(self.label);
+        space_line(&mut line, self.spacing);
+        let dots = shape("…".into());
+        let width = line.width();
+        div()
+            .w(width)
+            .max_w_full()
+            .h(height)
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        let paint = |line: &ShapedLine, x, window: &mut Window, cx: &mut App| {
+                            let _ = line.paint(
+                                point(x, bounds.top()),
+                                height,
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        };
+                        if bounds.size.width >= width.floor() {
+                            paint(&line, bounds.left(), window, cx);
+                        } else {
+                            let end = line
+                                .index_for_x((bounds.size.width - dots.width()).max(px(0.)))
+                                .unwrap_or(0);
+                            let (prefix, _) = line.split_at(end);
+                            paint(&prefix, bounds.left(), window, cx);
+                            paint(&dots, bounds.left() + prefix.width(), window, cx);
+                        }
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
 pub fn letterspaced(label: &str, spacing: f32) -> Div {
     let body = div().flex().items_center().overflow_hidden();
-    if !label
-        .chars()
-        .all(|c| c.is_ascii() || matches!(c, '←' | '→' | '·' | '⌘'))
+    // Leave joining scripts, combining marks and multiline prose in GPUI's
+    // regular text layout. These must never be split at a glyph boundary.
+    if label.is_empty()
+        || !label
+            .chars()
+            .all(|c| c.is_ascii_graphic() || matches!(c, ' ' | '←' | '→' | '·' | '⌘'))
     {
         return body.child(label.to_owned());
     }
-    body.children(label.chars().enumerate().map(move |(i, c)| {
-        // GPUI rounds each gap at 1×. Distribute fractional tracking
-        // across the label so rounding does not accumulate.
-        let total = |n: usize| (n as f32 * spacing).round();
-        let shift = total(i) - total(i.saturating_sub(1));
-        div().flex_none().ml(px(shift)).child(c.to_string())
-    }))
+    body.child(SpacedLine {
+        label: label.to_owned().into(),
+        spacing,
+    })
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[std::prelude::v1::test]
+fn tracking_changes_advances_without_mutating_the_cached_line() {
+    let cx = crate::headless::context();
+    let original = WindowTextSystem::new(cx.text_system().clone()).shape_line(
+        "AVATAR".into(),
+        px(24.),
+        &[TextStyle::default().to_run(6)],
+        None,
+    );
+    for spacing in [-0.6, 1.1] {
+        let mut line = original.clone();
+        space_line(&mut line, spacing);
+        assert!((line.width() - original.width() - px(6. * spacing)).abs() < px(0.001));
+        for i in 0..6 {
+            assert!(
+                (line.x_for_index(i) - original.x_for_index(i) - px(i as f32 * spacing)).abs()
+                    < px(0.001)
+            );
+        }
+    }
+}
+
 fn title(label: &str, color: u32) -> Div {
     text(label.to_owned(), 12., 16., color)
         .flex_1()

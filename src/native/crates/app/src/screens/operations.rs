@@ -735,16 +735,7 @@ impl Ops {
             .flex_1()
             .gap(px(2.))
             .mr(px(4.))
-            .child(
-                text(
-                    title,
-                    if self.narrow { 18. } else { 24. },
-                    if self.narrow { 23. } else { 30. },
-                    self.p.button,
-                )
-                .font_weight(FontWeight::BLACK)
-                .truncate(),
-            )
+            .child(ui::typography::page_title(title, self.narrow, false, self.p).truncate())
             .child(text(sub, 12., 16., self.p.quiet).when(!self.narrow, |d| d.truncate()))
     }
     fn card(&self) -> Div {

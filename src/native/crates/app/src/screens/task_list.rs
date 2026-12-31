@@ -146,6 +146,8 @@ impl Desktop {
                 }
                 let (status, length, task) = items[index];
                 let mut section = column()
+                    .w_full()
+                    .min_w_0()
                     .px(px(pad))
                     .when(narrow && index + 1 == count, |d| d.pb(px(80.)));
                 if let Some(i) = task {
@@ -172,57 +174,44 @@ impl Desktop {
                                 (if narrow {
                                     text(name.to_owned(), 11., 16., p.quiet)
                                 } else {
-                                    ui::rows::tracked(
-                                        &name.to_uppercase(),
-                                        9.6,
-                                        0.48,
-                                        p.quiet,
-                                        FontWeight::MEDIUM,
-                                    )
+                                    ui::typography::Style::Workspace.text(name.to_uppercase(), p)
                                 })
                                 .min_w_0()
                                 .truncate(),
                             )
                     };
                     let path = task.key.path(&format!("{}/tasks/{filter}", this.team()));
-                    let line = row()
-                        .w_full()
-                        .h(px(20.))
-                        .gap(px(if narrow { 10. } else { 12. }))
-                        .child(ui::rows::task_dot(task.tone(), p))
-                        .when(!narrow, |d| d.child(workspace()))
-                        .child(
-                            text(
-                                task.title.clone(),
-                                13.,
-                                20.,
-                                if this.dark { 0xe4e4e7 } else { 0x364153 },
+                    let line =
+                        row()
+                            .w_full()
+                            .h(px(20.))
+                            .gap(px(if narrow { 10. } else { 12. }))
+                            .child(ui::rows::task_dot(task.tone(), p))
+                            .when(!narrow, |d| d.child(workspace()))
+                            .child(
+                                ui::typography::Style::Task
+                                    .text(task.title.clone(), p)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate(),
                             )
-                            .font_weight(FontWeight::MEDIUM)
-                            .flex_1()
-                            .min_w_0()
-                            .truncate(),
-                        )
-                        .when(!this.team().is_empty(), |d| {
-                            d.child(text(task.owner.clone(), 11., 16., p.quiet))
-                        })
-                        .child(if narrow {
-                            text(task.age.clone(), 11., 16., p.quiet)
-                                .font_weight(FontWeight::MEDIUM)
-                        } else {
-                            let age = if task.age.is_empty() {
-                                String::new()
+                            .when(!this.team().is_empty(), |d| {
+                                d.child(text(task.owner.clone(), 11., 16., p.quiet))
+                            })
+                            .child(if narrow {
+                                text(task.age.clone(), 11., 16., p.quiet)
+                                    .flex_none()
+                                    .font_weight(FontWeight::MEDIUM)
                             } else {
-                                format!("{} AGO", task.age.to_uppercase())
-                            };
-                            row().w(px(114.)).justify_end().child(ui::rows::tracked(
-                                &age,
-                                10.,
-                                0.45,
-                                p.quiet,
-                                FontWeight::MEDIUM,
-                            ))
-                        });
+                                let age = if task.age.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("{} AGO", task.age.to_uppercase())
+                                };
+                                row().flex_none().w(px(114.)).justify_end().child(
+                                    ui::rows::tracked(&age, 10., 0.45, p.quiet, FontWeight::MEDIUM),
+                                )
+                            });
                     let selected = task.key.clone();
                     let swipe = task.key.clone();
                     let menu_key = task.key.clone();
@@ -435,14 +424,10 @@ impl Desktop {
                     .pb(px(32.))
                     .gap(px(16.))
                     .child(
-                        div()
+                        ui::typography::page_title(heading, narrow, false, p)
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(if narrow { 18. } else { 24. }))
-                            .line_height(px(if narrow { 23. } else { 30. }))
-                            .font_weight(FontWeight::BLACK)
-                            .truncate()
-                            .child(heading),
+                            .truncate(),
                     )
                     .child(toolbar),
             )

@@ -71,6 +71,11 @@ impl Palette {
     }
 }
 
+pub fn ring(color: u32, width: f32) -> Vec<gpui::BoxShadow> {
+    use gpui::{BoxShadow, px, rgba};
+    vec![BoxShadow::new(px(0.), px(0.), rgba(color).into()).spread_radius(px(width))]
+}
+
 pub const LIGHT: Palette = Palette {
     stage: 0xffffff,
     accent: 0,

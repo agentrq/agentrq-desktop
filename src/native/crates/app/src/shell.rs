@@ -190,7 +190,7 @@ fn pressable(
         .rounded(px(6.))
         .focusable()
         .tab_stop(true)
-        .hover(move |s| s.bg(rgb(p.line)))
+        .hover(move |s| s.bg(rgb(p.hover)))
         .focus_visible(ui::rows::focus_ring)
 }
 // Text tracking for the short, uppercase control labels.

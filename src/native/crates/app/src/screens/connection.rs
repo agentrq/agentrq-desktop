@@ -15,7 +15,7 @@ pub(super) fn brand(p: Palette, subtitle: &str) -> Div {
                 .size(px(64.))
                 .rounded(px(16.))
                 .justify_center()
-                .shadow_lg()
+                .shadow_xl()
                 .child(icon(
                     r#"<rect x="1.3333" y="1.3333" width="21.3333" height="21.3333" rx="5.3333" fill="black" stroke="none" transform="rotate(3 12 12)"/>"#,
                     72.,
@@ -24,8 +24,7 @@ pub(super) fn brand(p: Palette, subtitle: &str) -> Div {
                 .child(icon(&format!(r#"<g transform="rotate(3 12 12)">{MARK}</g>"#), 40., if dark { 0 } else { 0xffffff })),
         )
         .child(
-            ui::rows::tracked("AgentRQ", 30., -0.75, p.ink, FontWeight::BLACK)
-                .line_height(px(36.))
+            ui::typography::Style::Brand.text("AgentRQ", p)
                 .mt(px(24.)),
         )
         .child(text(subtitle.to_owned(), 14., 22.75, p.quiet).mt(px(8.)))
@@ -98,7 +97,7 @@ impl Desktop {
             .rounded(px(24.))
             .border_1()
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-            .shadow_lg()
+            .shadow_2xl()
             .child(brand(p, "Connect to your workspace server").mb(px(40.)))
             .child(addr);
         if let Some(message) = &self.toast {
