@@ -55,10 +55,9 @@ fn main() -> std::io::Result<()> {
     let args = std::env::args().skip(1).filter(|s| {
         if system::route(s).is_some() {
             link = Some(s.clone());
-            false
-        } else {
-            true
         }
+        // A link to nothing known still opens the app, not the usage line.
+        !system::is_link(s)
     });
     let opts = options::parse(args).unwrap_or_else(|message| {
         eprintln!("{message}");
@@ -86,6 +85,9 @@ fn main() -> std::io::Result<()> {
         ui::fonts::install(cx.text_system());
         let updates = system::updates::Settings::installed(opts.demo);
         cx.set_global(updates);
+        if updates.enabled {
+            system::register_links();
+        }
         system::install(cx, events.clone(), updates.enabled);
         cx.set_global(events.clone());
         cx.on_window_closed(|cx, _| cx.quit()).detach();

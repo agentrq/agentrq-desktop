@@ -4,6 +4,7 @@
 
 //! Desktop services. All UI work, including tray creation, stays on the main thread.
 mod instance;
+mod links;
 #[cfg(target_os = "macos")]
 mod macos;
 mod menus;
@@ -24,6 +25,7 @@ use agentrq_desktop_core::{
     notifications::{Notification, NotificationGate, SystemClock},
 };
 pub use instance::primary;
+pub use links::register_links;
 pub use menus::{Command, commands, install};
 use std::path::PathBuf;
 pub use tray::Tray;
@@ -141,6 +143,18 @@ pub fn route(url: &str) -> Option<String> {
     deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME)
         .or_else(|| deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME_TAURI))
 }
+/// Whether an argument is one of the app's links, known or not.
+pub fn is_link(arg: &str) -> bool {
+    [
+        deep_link::DEEP_LINK_SCHEME,
+        deep_link::DEEP_LINK_SCHEME_TAURI,
+    ]
+    .iter()
+    .any(|scheme| {
+        arg.strip_prefix(scheme)
+            .is_some_and(|rest| rest.starts_with(':'))
+    })
+}
 impl Events {
     pub fn send(&self, event: Event) {
         let _ = self.0.try_send(event);
@@ -205,6 +219,19 @@ impl Events {
                 }
             });
         }
+    }
+}
+#[test]
+fn a_link_is_told_from_an_option() {
+    for link in [
+        "agentrq://tasks/a",
+        "agentrq-tauri://nowhere",
+        "agentrq-tauri:",
+    ] {
+        assert!(is_link(link), "{link}");
+    }
+    for other in ["--demo", "agentrq", "agentrqx://a", "https://agentrq.com"] {
+        assert!(!is_link(other), "{other}");
     }
 }
 #[test]
