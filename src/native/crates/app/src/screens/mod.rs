@@ -31,7 +31,6 @@ mod no_plan;
 mod not_found;
 mod pano;
 mod pano_doc;
-mod paused_work;
 mod scheduled_task_instances;
 pub(crate) mod session_terminal;
 mod skills;
@@ -121,7 +120,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V019" => return Outlet::Account(not_found::render),
         "V020" => pano_doc::render,
         "V021" => pano::render,
-        "V022" => paused_work::render,
+        "V022" => return Outlet::Workspace,
         "V023" => scheduled_task_instances::render,
         "V024" => session_terminal::render,
         "V025" => return Outlet::Account(slack_callback::render),

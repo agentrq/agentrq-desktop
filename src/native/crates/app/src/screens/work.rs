@@ -21,6 +21,8 @@ macro_rules! call {
         move |api: Api| async move { Ok(serde_json::to_value(req.send(&api).await?)?) }
     }};
 }
+#[path = "paused_work.rs"]
+mod paused_work;
 #[path = "workspace_form.rs"]
 mod workspace_form;
 
@@ -191,6 +193,7 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
+            "V022" => paused_work::render(self, p, small, cx),
             _ => unreachable!(),
         })
     }
