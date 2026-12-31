@@ -45,6 +45,8 @@ async function exercise(page, sample, log) {
   }
   if (sample.retry) await get('billing-retry').click()
   if (sample.dialog && !isolated) await get('delete-' + sample.dialog).click()
+  // A hover on the opener can remain visible through the modal backdrop.
+  if (sample.dialog) await page.mouse.move(0, 0)
   if (name.startsWith('fork-')) {
     const fork = page.locator('[aria-label="Observatory-north actions"]').first()
     await fork.focus()
