@@ -23,8 +23,8 @@ path	parent	outlets	add-on	requires	off	flags
 /events/hooks/new	-	default=V010	-	-	same	-
 /events/hooks/:id	-	default=V011	-	-	same	remount
 /events/:id	-	default=V006	-	-	same	remount
-/extensions	-	default=V004	-	-	same	-
-/extensions/:name/:pageId	-	default=V003	-	-	same	-
+/extensions	-	default=V004	-	-	same	out-of-scope
+/extensions/:name/:pageId	-	default=V003	-	-	same	out-of-scope
 /machines	-	default=V018	-	-	same	-
 /machines/:id	-	default=V017	-	-	same	remount
 /pano	-	default=V021	-	-	same	-

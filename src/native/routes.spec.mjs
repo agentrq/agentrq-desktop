@@ -73,6 +73,7 @@ test('all desktop paths, nested outlets and server gates match the review', asyn
         }
       }
       const flags = Object.keys(meta).filter(key => key !== 'addOn' && meta[key])
+      if (path === "/extensions" || path.startsWith("/extensions/")) flags.push("out-of-scope")
       if (record.props?.signUp) flags.push('signUp')
       rows.push([path, parent || '-', on, meta.addOn || '-', required.join('+') || '-', on === off ? 'same' : off, flags.join(',') || '-'].join('\t'))
       await visit(record.children ?? [], path)

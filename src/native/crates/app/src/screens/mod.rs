@@ -11,8 +11,6 @@ mod billing;
 mod connection;
 mod event_detail;
 mod events;
-mod extension;
-mod extensions;
 mod git_hub_callback;
 mod git_lab_callback;
 mod hook_new;
@@ -101,8 +99,6 @@ pub fn renderer(id: &str) -> fn(&Screen) -> Div {
         "AV016" => team_settings::render,
         "AV017" => team_workspace_settings::render,
         "V002" => connection::render,
-        "V003" => extension::render,
-        "V004" => extensions::render,
         "V005" => account_settings::render,
         "V006" => event_detail::render,
         "V007" => events::render,

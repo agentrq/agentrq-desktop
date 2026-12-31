@@ -6,6 +6,7 @@ icons, fonts and theme. `client` owns profiles, auth, typed records and events
 via `src/tauri/core`, without GPUI. `content` owns document parsers and views,
 `terminal` the emulator and view, `system` OS integration. Only `guest` may
 use webviews for attachment previews and the side panel.
+Native desktop excludes extensions, including routes, drawers, settings, shortcuts, hosting and Node downloads.
 
 ## Linux ARM64 dev box
 

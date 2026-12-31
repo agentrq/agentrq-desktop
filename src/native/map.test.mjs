@@ -54,7 +54,8 @@ test('each reference feature and each qualified bridge member has an owner, test
   for (const [line, label, owner, proof, ...status] of platform) {
     const cells = parity[line - 1].slice(1, -1).split(' | ').map(c => c.trim())
     assert.ok(owner && proof && proof !== '—', label)
-    assert.deepEqual(status, cells.slice(-3).map(c => c.startsWith('—') ? 'n/a' : 'open'))
+    const excluded = [106, 140, 141, 142, 152, 176, 177, 178, 193].includes(Number(line))
+    assert.deepEqual(status, excluded ? Array(3).fill('out-of-scope') : cells.slice(-3).map(c => c.startsWith('—') ? 'n/a' : 'open'))
     if (line >= 164 && line <= 193) {
       const names = label.split(', ')
       for (const name of names) assert.ok(cells[0].includes('`' + name.split('.').at(-1) + '`') ||
@@ -62,7 +63,7 @@ test('each reference feature and each qualified bridge member has an owner, test
       bridge.push(...names)
     } else assert.equal(label, cells[0])
   }
-  const contract = members().map(([path]) => path).filter(path => path !== '/analytics')
+  const contract = members().map(([path]) => path)
   assert.deepEqual(bridge.sort(), [...contract, 'extensions.downloadNode', 'extensions.cancelNodeDownload',
     'extensions.onNodeProgress', 'panel.send', 'panel.onMessage'].sort())
 })
