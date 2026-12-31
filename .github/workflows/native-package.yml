@@ -92,16 +92,36 @@ jobs:
             if plutil -extract "$key" xml1 -o - "$plist"; then exit 1; fi
           done
           "$app/Contents/MacOS/agentrq-preview" --screenshot /login "$RUNNER_TEMP/login.png"
-      - name: Launch the installed Windows application
+      - name: Extract the packaged Windows executable
         if: runner.os == 'Windows' && env.PREVIEW == 'true'
         shell: pwsh
         run: |
           $setup = Get-Item src/native/target/packages/*.exe
-          $dir = "$env:RUNNER_TEMP\preview"
-          $install = Start-Process $setup.FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
-          if ($install.ExitCode) { exit $install.ExitCode }
-          $app = Start-Process "$dir\agentrq-preview.exe" -ArgumentList "--screenshot /login `"$env:RUNNER_TEMP\login.png`"" -Wait -PassThru
-          exit $app.ExitCode
+          7z e $setup.FullName "-o$env:RUNNER_TEMP\preview" -r agentrq-preview.exe
+          Get-Item "$env:RUNNER_TEMP\preview\agentrq-preview.exe"
+      - name: Launch the packaged Windows application with software Vulkan
+        if: runner.os == 'Windows' && env.PREVIEW == 'true'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          # As in the gallery job, only the hosted screenshot renderer needs
+          # this ICD. No browser or driver is distributed with the installer.
+          npm install --no-save playwright@1.66.1
+          npx playwright install chromium
+          $chrome = Split-Path (node -p "require('playwright').chromium.executablePath()")
+          $env:VK_DRIVER_FILES = "$chrome\vk_swiftshader_icd.json"
+          $env:VK_ICD_FILENAMES = $env:VK_DRIVER_FILES
+          Copy-Item "$chrome\vulkan-1.dll" preview
+          $key = 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
+          reg.exe add $key /v $env:VK_DRIVER_FILES /t REG_DWORD /d 0 /f
+          try {
+            $app = Start-Process .\preview\agentrq-preview.exe -ArgumentList '--screenshot /login login.png' -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru -RedirectStandardError preview.log
+            Get-Content preview.log
+            if ($app.ExitCode) { throw "Preview exited with $($app.ExitCode)" }
+            Get-Item login.png
+          } finally {
+            reg.exe delete $key /v $env:VK_DRIVER_FILES /f
+          }
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: screenshot-${{ matrix.platform }}-${{ matrix.arch }}
@@ -120,3 +140,13 @@ jobs:
           path: src/native/target/symbols/
           if-no-files-found: error
           retention-days: 14
+      - name: Verify the per-user Windows install
+        if: runner.os == 'Windows' && env.PREVIEW == 'true'
+        shell: pwsh
+        run: |
+          $setup = Get-Item src/native/target/packages/*.exe
+          $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode) { throw "Installer exited with $($install.ExitCode)" }
+          $installed = Get-FileHash "$env:LOCALAPPDATA\AgentRQ Preview\agentrq-preview.exe"
+          $tested = Get-FileHash "$env:RUNNER_TEMP\preview\agentrq-preview.exe"
+          if ($installed.Hash -ne $tested.Hash) { throw "Installed executable differs from the tested one" }
