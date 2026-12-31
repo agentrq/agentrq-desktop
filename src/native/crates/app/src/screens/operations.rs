@@ -57,6 +57,43 @@ fn count(v: &Value) -> usize {
 }
 // Keep unknown statuses at the end in the order received. Within a
 // status the server already returns newest first.
+fn run_icon(status: &str, p: Palette) -> Svg {
+    let frame = r#"<path d="M7 1.25 12.75 7 7 12.75 1.25 7Z"/>"#;
+    let (color, shape, inner) = match status {
+        "ongoing" | "processing" | "routed" => (
+            0x00c950,
+            frame,
+            r#"<path d="M7 4.75 9.25 7 7 9.25 4.75 7Z" stroke="none" fill="black"/>"#,
+        ),
+        "completed" | "published" => (
+            0x00c950,
+            "",
+            r#"<mask id="m"><path d="M7 .75 13.25 7 7 13.25 .75 7Z" fill="white"/><path d="m4.9 7.1 1.5 1.4 2.7-2.9" stroke-width="1.5"/></mask><rect width="14" height="14" fill="black" mask="url(#m)"/>"#,
+        ),
+        "blocked" | "failed" => (
+            0xfb2c36,
+            "",
+            r#"<path fill-rule="evenodd" fill="black" stroke="none" d="M7 .75 13.25 7 7 13.25 .75 7ZM5 6h4a1 1 0 0 1 0 2H5a1 1 0 0 1 0-2Z"/>"#,
+        ),
+        "rejected" => (
+            0xff6467,
+            frame,
+            r#"<path d="m5.6 5.6 2.8 2.8m0-2.8L5.6 8.4" stroke-width="1.25"/>"#,
+        ),
+        "cron" => (p.muted, frame, r#"<path d="M7 4.5V7l1.5 1"/>"#),
+        "ignored" | "duplicate" => (p.muted, frame, r#"<path d="M5 7h4"/>"#),
+        _ => (p.muted, frame, ""),
+    };
+    let xml = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round">{shape}{inner}</svg>"#
+    );
+    svg()
+        .data(xml.as_bytes())
+        .size(px(14.))
+        .flex_none()
+        .text_color(rgb(color))
+}
+
 fn run_groups<'a>(
     items: impl Iterator<Item = &'a Value>,
     issues: bool,
@@ -100,6 +137,8 @@ fn run_groups<'a>(
         .map(|(k, rows)| {
             let mut label = match k {
                 "notstarted" => "Not started".to_owned(),
+                "completed" if !issues => "Done".into(),
+                "cron" if !issues => "Scheduled".into(),
                 "" => "Unknown".to_owned(),
                 _ => k.to_owned(),
             };
@@ -168,6 +207,7 @@ mod workflows;
 
 pub(crate) fn page(
     key: &'static str,
+    handoff: Option<(String, String)>,
     path: &str,
     profile: &str,
     demo: bool,
@@ -196,6 +236,8 @@ pub(crate) fn page(
         let focus = cx.focus_handle();
         w.focus(&focus, cx);
         let mut page = Ops {
+            token_url: hook_url(handoff, key, &id),
+            modal: Default::default(),
             owner,
             key,
             id,
@@ -227,7 +269,7 @@ pub(crate) fn page(
             fields: HashMap::new(),
             folded: if matches!(key, "V006" | "V029" | "V011") {
                 [
-                    "Completed",
+                    "Done",
                     "Rejected",
                     "Issues · Completed",
                     "Issues · Rejected",
@@ -241,6 +283,7 @@ pub(crate) fn page(
             } else {
                 HashSet::new()
             },
+            stacked_graph: false,
             columns: 1,
             selected: 0,
             links: vec![],
@@ -277,7 +320,25 @@ pub(crate) fn page(
     });
     grow().h_full().child(view)
 }
+fn hook_url(handoff: Option<(String, String)>, key: &str, id: &str) -> Option<String> {
+    handoff
+        .filter(|(created, url)| key == "V011" && created == id && !url.is_empty())
+        .map(|(_, url)| url)
+}
+
+#[std::prelude::v1::test]
+fn one_time_url_belongs_only_to_the_created_registration() {
+    let url = || Some(("one".into(), "token-url".into()));
+    assert_eq!(hook_url(url(), "V011", "one").as_deref(), Some("token-url"));
+    assert!(hook_url(url(), "V011", "two").is_none());
+    assert!(hook_url(url(), "V010", "one").is_none());
+    assert!(hook_url(None, "V011", "one").is_none());
+}
+
 struct Ops {
+    token_url: Option<String>,
+    // Collected while rendering a page, mounted outside its scroll area.
+    modal: std::cell::RefCell<Option<Div>>,
     owner: WeakEntity<Desktop>,
     key: &'static str,
     id: String,
@@ -302,6 +363,7 @@ struct Ops {
     secrets: HashMap<String, (FocusHandle, String, bool)>,
     fields: HashMap<String, Entity<Editor>>,
     folded: HashSet<String>,
+    stacked_graph: bool,
     columns: usize,
     selected: usize,
     links: Vec<String>,
@@ -911,16 +973,120 @@ impl Ops {
         cx: &Cx,
         f: impl Fn(&mut Self, &mut Cx) + 'static,
     ) -> Div {
-        self.card()
-            .bg(rgb(self.p.stage))
-            .child(text(title, 16., 24., self.p.ink).font_weight(FontWeight::BOLD))
-            .child(body)
+        let p = self.p;
+        let title = title.into();
+        let danger = matches!(submit, "Stop" | "Delete" | "Remove" | "Clear");
+        let session = matches!(self.panel.as_str(), "Stop" | "Restart");
+        let label = submit.to_uppercase();
+        let large = matches!(
+            self.panel.as_str(),
+            "New event" | "New workflow" | "Edit workflow" | "Step" | "Trigger"
+        );
+        let mut dialog = col()
+            .id("modal-body")
+            .occlude()
+            .w_full()
+            .max_w(px(if large && !self.narrow {
+                768.
+            } else if large {
+                512.
+            } else {
+                448.
+            }))
+            .max_h_full()
+            .overflow_y_scroll()
+            .bg(rgb(p.stage))
+            .border_1()
+            .border_color(rgb(p.line))
+            .rounded(px(6.))
+            .shadow_xl()
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 line()
-                    .justify_end()
-                    .child(self.action("cancel", "Cancel", cx, |o, _| o.close()))
-                    .child(self.primary(submit, cx, f)),
+                    .flex_none()
+                    .px(px(24.))
+                    .pt(px(22.))
+                    .when(session, |d| {
+                        d.child(
+                            line()
+                                .size(px(40.))
+                                .justify_center()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .child(machine_detail::session_icon(
+                                    submit,
+                                    if danger { 0xe7000b } else { p.ink },
+                                )),
+                        )
+                    })
+                    .child(
+                        text(title, 20., 32., p.ink)
+                            .font_weight(FontWeight::BOLD)
+                            .flex_1(),
+                    )
+                    .child(
+                        self.action("dismiss-form", "", cx, |o, _| o.close())
+                            .aria_label("Close")
+                            .child(icon(r#"<path d="M6 18 18 6M6 6l12 12"/>"#, 20., p.muted)),
+                    ),
             )
+            .child(body.flex_none().px(px(24.)).py(px(20.)));
+        if !self.error.is_empty() {
+            dialog = dialog.child(
+                text(self.error.clone(), 13., 20., 0xef4444)
+                    .px(px(24.))
+                    .pb(px(16.)),
+            );
+        }
+        self.modal.replace(Some(
+            div()
+                .child(
+                    dialog.child(
+                        line()
+                            .flex_none()
+                            .px(px(24.))
+                            .py(px(16.))
+                            .border_t_1()
+                            .border_color(rgb(p.line))
+                            .justify_end()
+                            .child(
+                                self.action("cancel", "", cx, |o, _| o.close())
+                                    .aria_label("Cancel")
+                                    .px(px(16.))
+                                    .h(px(38.))
+                                    .child(ui::rows::tracked(
+                                        "CANCEL",
+                                        11.,
+                                        1.1,
+                                        p.quiet,
+                                        FontWeight::BLACK,
+                                    )),
+                            )
+                            .child(
+                                self.action("submit-form", "", cx, f)
+                                    .aria_label(label.clone())
+                                    .rounded(px(4.))
+                                    .px(px(20.))
+                                    .h(px(38.))
+                                    .bg(rgb(if danger { 0xe7000b } else { p.accent }))
+                                    .when(self.busy, |d| d.opacity(0.5))
+                                    .child(ui::rows::tracked(
+                                        &label,
+                                        11.,
+                                        1.1,
+                                        if danger { 0xffffff } else { p.stage },
+                                        FontWeight::BLACK,
+                                    )),
+                            ),
+                    ),
+                )
+                .flex()
+                .justify_center()
+                .w_full()
+                .max_h_full(),
+        ));
+        div()
     }
     fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
@@ -966,6 +1132,7 @@ impl Ops {
 }
 impl Render for Ops {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        self.stacked_graph = window.viewport_size().width < px(1024.);
         self.columns = match f32::from(window.viewport_size().width) {
             w if w >= 1280. => 3,
             w if w >= 960. => 2,
@@ -1025,6 +1192,31 @@ impl Render for Ops {
         } else if self.busy {
             page = page.child(self.note("Loading…").py(px(64.)).text_center())
         }
+        if let Some(panel) = self.modal.take() {
+            let backdrop = div()
+                .id("operation-modal")
+                .occlude()
+                .w(window.viewport_size().width)
+                .h(window.viewport_size().height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(16.))
+                .bg(rgba(0x10182899))
+                .on_click(cx.listener(|o, _, w, cx| {
+                    if !o.busy {
+                        o.close();
+                        w.focus(&o.focus, cx);
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }))
+                .child(panel);
+            page = page.child(
+                deferred(anchored().position(point(px(0.), px(0.))).child(backdrop))
+                    .with_priority(2),
+            );
+        }
         page
     }
 }
@@ -1035,6 +1227,8 @@ mod tests {
     fn run_group_order_and_stable_rows() {
         use super::{id, json, list, run_groups};
         let data = json!([{"status":"new"},{"status":"completed"},{"status":"ongoing","id":"2"},{"status":"ongoing","id":"1"},{"status":"notstarted"}]);
+        let task_groups = run_groups(list(&data).iter(), false, false);
+        assert_eq!(task_groups[2].0, "Done");
         let groups = run_groups(list(&data).iter(), true, false);
         assert_eq!(
             groups.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),

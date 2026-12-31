@@ -16,6 +16,13 @@ pub(super) struct Node {
     pub y: f32,
     pub depth: usize,
 }
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(super) struct StackRow {
+    pub indent: usize,
+    pub elbow: bool,
+    pub rails: Vec<usize>,
+}
+
 #[derive(Default)]
 pub(super) struct Graph {
     pub nodes: Vec<Node>,
@@ -47,7 +54,48 @@ impl Graph {
                 .unwrap_or(node.y)
                 .clamp(0., 100000.);
         }
+        // Saved positions predate some edits. Keep a horizontal gap where
+        // two linked boxes share a row, without undoing a backwards drag.
+        for _ in 0..=graph.edges.len() {
+            let mut moved = false;
+            for &(from, to) in &graph.edges {
+                let a = &graph.nodes[from];
+                let b = &graph.nodes[to];
+                let right = a.x + graph.width + 56.;
+                if (a.y - b.y).abs() < 68. && b.x >= a.x && b.x < right {
+                    graph.nodes[to].x = right;
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
         graph
+    }
+    /// DFS order matches event(): one elbow per branch, with a rail through
+    /// its descendants only while a later sibling remains.
+    pub fn stack(&self) -> Vec<StackRow> {
+        let mut rows = vec![StackRow::default(); self.nodes.len()];
+        let mut children = vec![vec![]; rows.len()];
+        let mut seen = HashSet::new();
+        for &(parent, child) in &self.edges {
+            if child > parent && seen.insert(child) {
+                children[parent].push(child);
+            }
+        }
+        for (index, next) in children.iter().enumerate() {
+            for (i, &child) in next.iter().enumerate() {
+                let mut row = rows[index].clone();
+                row.elbow = next.len() > 1;
+                if i + 1 < next.len() {
+                    row.rails.push(row.indent);
+                }
+                row.indent += usize::from(row.elbow);
+                rows[child] = row;
+            }
+        }
+        rows
     }
     fn event(&mut self, d: &Value, event: &str, external: bool, depth: usize) -> usize {
         let key = format!("{}event:{event}", if external { "global-" } else { "" });
@@ -85,8 +133,9 @@ impl Graph {
                 let j = self.nodes.len();
                 self.index.insert(key.clone(), j);
                 let label = workflows::lookup(d, "workspaces", s(&step["workspaceId"]));
-                let len = (s(&step["title"]).chars().count() as f32 * 7.4)
-                    .max(106. + label.chars().count() as f32 * 7.);
+                let len = (s(&step["title"]).chars().count() as f32 * 7.4).max(
+                    (if global { 88. } else { 106. }) + label.encode_utf16().count() as f32 * 7.,
+                );
                 self.width = self.width.max((len + 30.).ceil().min(320.));
                 self.nodes.push(Node {
                     key,
@@ -154,6 +203,19 @@ pub(super) fn cycle(steps: &[Value], editing: &str, source: &str, target: &str) 
 mod tests {
     use super::{Graph, cycle};
     use serde_json::json;
+    #[test]
+    fn branches_keep_their_rails_and_separate_overlapping_boxes() {
+        let graph = Graph::layout(
+            &json!({"workflow":{"startEventId":"a"},"positions":{"step:1":{"x":60,"y":40}},"steps":[{"id":"1","eventId":"a","emitEventId":"b"},{"id":"2","eventId":"a"}]}),
+        );
+        let rows = graph.stack();
+        assert!(rows[1].elbow && rows[3].elbow);
+        assert_eq!(rows[2].rails, [0]);
+        assert!(!rows[2].elbow);
+        assert_eq!(rows[3].indent, 1);
+        assert!(rows[3].rails.is_empty());
+        assert_eq!(graph.nodes[1].x, 32. + graph.width + 56.);
+    }
     #[test]
     fn owned_and_external_paths() {
         let d = json!({"workflow":{"startEventId":"a"},"positions":{"step:1":{"x":81,"y":100}},"steps":[{"id":"1","eventId":"a","emitEventId":"b"},{"id":"orphan","eventId":"c"}],"triggers":[{"id":"2","eventId":"a","emitEventId":"b"},{"id":"3","eventId":"b","emitEventId":"a"}]});

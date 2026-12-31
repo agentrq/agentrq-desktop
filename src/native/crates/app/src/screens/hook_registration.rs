@@ -168,6 +168,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         |o, d, _| {
                             o.close();
                             if !d.is_null() {
+                                o.token_url = d["urlWithToken"].as_str().map(String::from);
                                 o.data["registration"] = d
                             }
                         }
@@ -202,7 +203,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             page = page.child(o.note("No matching deliveries."))
         }
         for (label, items) in groups {
-            page = page.child(o.group(&label, items.len(), "", cx));
+            page = page.child(
+                o.group(&label, items.len(), "", cx)
+                    .child(run_icon(s(&items[0]["status"]), p)),
+            );
             if o.folded.contains(&label) {
                 continue;
             }
@@ -217,6 +221,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
 
                 page = page.child(
                     wrap()
+                        .child(run_icon(status, p))
                         .child(
                             grow()
                                 .child(format!("{status}   {names}"))
@@ -253,7 +258,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         return page;
     }
-    let token = s(&reg["urlWithToken"]);
+    let token = o
+        .token_url
+        .as_deref()
+        .unwrap_or_else(|| s(&reg["urlWithToken"]));
     let url = if token.is_empty() {
         s(&reg["url"])
     } else {

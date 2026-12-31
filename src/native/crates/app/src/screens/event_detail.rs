@@ -491,7 +491,23 @@ impl Ops {
     }
     pub(super) fn runs(&mut self, cx: &mut Cx) -> Div {
         let q = self.val("search", cx).to_lowercase();
-        let mut rows = col().gap(px(8.)).child(self.search("runs", cx));
+        let mut rows = col().gap(px(8.)).child(
+            line()
+                .child(
+                    grow()
+                        .child(text("Runs", 14., 20., self.p.ink).font_weight(FontWeight::BOLD))
+                        .child(self.note(if self.key == "V029" {
+                            "The tasks this workflow’s steps made, newest first."
+                        } else {
+                            "The tasks this event’s triggers made, newest first."
+                        })),
+                )
+                .when(
+                    !list(&self.data["tasks"]).is_empty()
+                        || !list(&self.data["made"]["issues"]).is_empty(),
+                    |d| d.child(self.search("runs", cx)),
+                ),
+        );
         let mut found = false;
         for issues in [true, false] {
             let items = if issues {
@@ -524,7 +540,10 @@ impl Ops {
             });
             for (label, items) in run_groups(filtered, issues, false) {
                 found = true;
-                rows = rows.child(self.group(&label, items.len(), "", cx));
+                rows = rows.child(
+                    self.group(&label, items.len(), "", cx)
+                        .child(run_icon(s(&items[0]["status"]), self.p)),
+                );
                 if self.folded.contains(&label) {
                     continue;
                 }
@@ -533,11 +552,23 @@ impl Ops {
                     let title = s(&task["title"]).to_owned();
                     let content = line()
                         .w_full()
+                        .min_h(px(40.))
+                        .gap(px(12.))
+                        .pl(px(8.))
+                        .child(run_icon(s(&task["status"]), self.p))
                         .when(issues, |d| {
                             d.child(self.note(s(&task["identifier"]).to_owned()))
                         })
-                        .child(grow().truncate().child(title))
-                        .child(self.note(where_to).truncate())
+                        .child(
+                            grow()
+                                .child(text(title, 13., 19.5, self.p.button).truncate())
+                                .when(self.narrow, |v| {
+                                    v.child(self.note(where_to.clone()).truncate())
+                                }),
+                        )
+                        .when(!self.narrow, |v| {
+                            v.child(self.note(where_to).w(px(160.)).truncate())
+                        })
                         .child(self.note(age(&task["createdAt"])));
                     rows = if issues {
                         rows.child(content)

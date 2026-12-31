@@ -88,6 +88,7 @@ pub struct Desktop {
     commands: Option<Entity<ui::overlay::Overlay>>,
     machines: Option<Vec<(String, String)>>,
     toast: Option<String>,
+    pub(crate) new_hook_url: Option<(String,String)>,
     account: String,
     trajectory: bool,
     panel: bool,
@@ -221,6 +222,7 @@ impl Desktop {
             commands: None,
             machines: None,
             toast: None,
+            new_hook_url: None,
             trajectory: false,
             panel: false,
             guest: None,
@@ -246,6 +248,7 @@ impl Desktop {
         self.dismiss();
     }
     fn dismiss(&mut self) {
+        self.new_hook_url = None;
         self.menu = false;
         self.preview = None;
         self.popup = None;
@@ -871,6 +874,7 @@ impl Render for Desktop {
                     ),
                     Outlet::Operations(key) => screens::operations::page(
                         key,
+                        self.new_hook_url.take(),
                         &self.path,
                         &self.profile,
                         self.demo,

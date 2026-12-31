@@ -339,13 +339,25 @@ impl Ops {
                         if editing {
                             save!(o, cx, patch_hooks_registrations_id(&o.id, &req), Ops::saved)
                         } else {
-                            save!(o, cx, post_hooks_registrations(&req), |o, d, _| {
-                                o.close();
-                                o.data["created"] = if o.demo {
+                            save!(o, cx, post_hooks_registrations(&req), |o, d, cx| {
+                                let created = if o.demo {
                                     hooks::demo("")["registrations"][0].clone()
                                 } else {
                                     d
                                 };
+                                let key = id(&created);
+                                if key.is_empty() {
+                                    o.error = "The server did not return a registration ID.".into();
+                                    return;
+                                }
+                                o.close();
+                                let _ = o.owner.update(cx, |desktop, cx| {
+                                    desktop.visit(format!("/events/hooks/{key}"));
+                                    desktop.new_hook_url = created["urlWithToken"]
+                                        .as_str()
+                                        .map(|url| (key, url.to_owned()));
+                                    cx.notify();
+                                });
                             })
                         }
                     },
@@ -390,24 +402,6 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .flex_none(),
         ),
     );
-    let created = &o.data["created"];
-    if !created.is_null() {
-        let url = created["urlWithToken"]
-            .as_str()
-            .unwrap_or(s(&created["url"]))
-            .to_owned();
-        return page.child(
-            o.card()
-                .child("Copy this URL now. Its token is shown only once.")
-                .child(url.clone())
-                .child(o.copy("copy-url", url, cx))
-                .child(o.link(
-                    "Open registration",
-                    format!("/events/hooks/{}", id(created)),
-                    cx,
-                )),
-        );
-    }
     page = page.child(o.registration(false, cx));
     page
 }

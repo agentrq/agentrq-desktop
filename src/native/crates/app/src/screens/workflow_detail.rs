@@ -150,7 +150,7 @@ fn step_buttons(o: &Ops, step: &Value, cx: &Cx) -> Div {
 }
 fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
     let p = o.p;
-    let narrow = o.narrow;
+    let narrow = o.stacked_graph;
     let width = g.width;
     let dark = p.stage == ui::theme::DARK.stage;
     let mut chart = col().relative().flex_none();
@@ -180,17 +180,28 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                         let bend = ((u - x) / 2.).max(30.);
                         let stroke = PathBuilder::stroke(px(1.5));
                         let mut path = if dashed {
-                            stroke.dash_array(&[px(4.), px(4.)])
+                            stroke.dash_array(&[px(4.), px(3.)])
                         } else {
                             stroke
                         };
                         path.move_to(at(x, y));
                         path.cubic_bezier_to(at(u, v), at(x + bend, y), at(u - bend, v));
-                        path.move_to(at(u - 6., v - 4.));
-                        path.line_to(at(u, v));
-                        path.line_to(at(u - 6., v + 4.));
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, rgb(if dark { 0x52525b } else { 0xd1d5dc }))
+                        let color = rgba(match (dark, dashed) {
+                            (true, true) => 0x52525c99,
+                            (false, true) => 0xd1d5dc99,
+                            (true, false) => 0x52525cff,
+                            (false, false) => 0xd1d5dcff,
+                        });
+                        if let Ok(curve) = path.build() {
+                            window.paint_path(curve, color)
+                        }
+                        // Arrowheads stay solid even on the dashed global paths.
+                        let mut tip = PathBuilder::stroke(px(1.575));
+                        tip.move_to(at(u - 5.25, v - 4.2));
+                        tip.line_to(at(u, v));
+                        tip.line_to(at(u - 5.25, v + 4.2));
+                        if let Ok(tip) = tip.build() {
+                            window.paint_path(tip, color)
                         }
                     }
                 },
@@ -199,15 +210,8 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             .size_full(),
         );
     }
-    let mut indents = vec![0; g.nodes.len()];
+    let stack = g.stack();
     for (index, node) in g.nodes.iter().enumerate() {
-        let children: Vec<_> = g.edges.iter().filter(|(a, _)| *a == index).collect();
-        for &&(_, child) in &children {
-            if child > index {
-                indents[child] = indents[index] + usize::from(children.len() > 1)
-            }
-        }
-
         let is_event = node.task.is_none();
         let mut top = line().h(px(20.));
         let title = if let Some(task) = &node.task {
@@ -296,24 +300,35 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate()
                 .when(is_event, |d| {
-                    d.font_family(ui::fonts::system_mono()).font_weight(FontWeight::BOLD)
+                    d.font_family(ui::fonts::system_mono())
+                        .font_weight(FontWeight::BOLD)
                 }),
             );
         if narrow {
+            let row = &stack[index];
+            let rail = |level: usize| {
+                div()
+                    .absolute()
+                    .top(px(-17.))
+                    .left(px(9. + 24. * (level as f32 - row.indent as f32)))
+                    .border_l_2()
+                    .border_color(rgb(if dark { 0x3f3f46 } else { 0xd1d5dc }))
+            };
             card = card
                 .relative()
+                .ml(px(24. * row.indent as f32))
+                .children(row.rails.iter().map(|&level| rail(level).bottom(px(-1.))))
                 .when(index > 0, |d| {
-                    d.mt(px(16.)).child(
-                        div()
-                            .absolute()
-                            .top(px(-17.))
-                            .left(px(9.))
-                            .w(px(2.))
-                            .h(px(16.))
-                            .bg(rgb(if dark { p.rail } else { 0xd1d5dc })),
-                    )
-                })
-                .ml(px(24. * indents[index].min(5) as f32))
+                    d.mt(px(16.)).child(if row.elbow {
+                        rail(row.indent - 1)
+                            .h(px(50.))
+                            .w(px(14.))
+                            .rounded_bl(px(4.))
+                            .border_b_2()
+                    } else {
+                        rail(row.indent).h(px(16.))
+                    })
+                });
         } else {
             let origin = point(px(node.x), px(node.y));
             card = card
