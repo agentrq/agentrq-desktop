@@ -64,8 +64,8 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
     let Some(data) = t.load(demo, move |api| load(api, id, source, file), cx) else {
         return t.pending(p);
     };
-    let mut body=column().gap(px(16.)).child(heading("Workspace Memory",true,p))
-        .child(hint("What agents working here have written down for the next one. They read MEMORY.md first, which indexes the rest.",p));
+    let mut body=column().gap(px(8.)).child(caps("Workspace Memory",p.muted).font_weight(FontWeight::BOLD))
+        .child(hint("What agents working here have written down for the next one. They read MEMORY.md first, which indexes the rest. Every agent in this workspace shares them.",p));
     if !list(&data, "peers").is_empty() {
         let mut sources = actions().child(link("This workspace", url(ws, "", "memory.md"), p, cx));
         for peer in list(&data, "peers") {
