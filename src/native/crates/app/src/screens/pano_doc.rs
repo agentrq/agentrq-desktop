@@ -902,49 +902,18 @@ impl Desktop {
             self.profile.clone(),
             cx,
             move |api| async move {
-                // Lists carry a truncated excerpt. Apply the click to the same
-                // line of the full document, guarded by the fetched version.
-                let doc = if from_list {
-                    let full = read(&api, &id).await?;
-                    if !same_item(&full, &item) {
-                        return Err(Error::Http(409, json!({})));
-                    }
-                    full
-                } else {
-                    doc
-                };
-                let op = if let Some(s) = assign {
-                    let msg = format!(
-                        "{}\n\nRead Pano doc {id} with the pano tool for context, files and comments.",
-                        item.title
-                    );
-                    let k = task(
-                        &api,
-                        &s.id,
-                        &item.title.chars().take(200).collect::<String>(),
-                        &msg,
-                        json!({}),
-                        &[],
-                        None,
-                    )
-                    .await?;
-                    ItemEdit::Assign(s.name, k)
-                } else {
-                    op
-                };
-                let mut data = body(&doc);
-                data.markdown = Some(rewrite(
-                    doc.markdown.as_deref().unwrap_or_default(),
-                    &item,
-                    op,
-                ));
-                save(&api, &id, data).await
+                apply_item(&api, &id, doc, item, op, assign, from_list).await
             },
             move |t, res, _| {
                 if let Some(a) = t.pages.articles.get_mut(&key) {
                     a.busy = false;
                     match res {
-                        Ok(_) => t.reload_doc(&key),
+                        Ok(warning) => {
+                            t.reload_doc(&key);
+                            if warning.is_some() {
+                                t.toast = warning
+                            }
+                        }
                         Err(e) if classify(&e).0 => {
                             t.reload_doc(&key);
                             t.toast = Some("The note changed. Reloaded the latest version.".into())
@@ -1002,6 +971,62 @@ impl Desktop {
                 }
             },
         )
+    }
+}
+/// Tick or assign one checklist line. A list carries a truncated excerpt and
+/// an assignment starts an agent, so both read the whole document first. The
+/// answer is a warning when the task started and the note could not say so.
+async fn apply_item(
+    api: &Api,
+    id: &str,
+    doc: Doc,
+    item: Item,
+    op: ItemEdit,
+    assign: Option<Space>,
+    from_list: bool,
+) -> Result<Option<String>> {
+    let doc = if from_list || assign.is_some() {
+        let full = read(api, id).await?;
+        if !same_item(&full, &item) {
+            return Err(Error::Http(409, json!({})));
+        }
+        full
+    } else {
+        doc
+    };
+    let started = assign.is_some();
+    let op = if let Some(s) = assign {
+        let msg = format!(
+            "{}\n\nRead Pano doc {id} with the pano tool for context, files and comments.",
+            item.title
+        );
+        let k = task(
+            api,
+            &s.id,
+            &item.title.chars().take(200).collect::<String>(),
+            &msg,
+            json!({}),
+            &[],
+            None,
+        )
+        .await?;
+        ItemEdit::Assign(s.name, k)
+    } else {
+        op
+    };
+    let mut data = body(&doc);
+    data.markdown = Some(rewrite(
+        doc.markdown.as_deref().unwrap_or_default(),
+        &item,
+        op,
+    ));
+    match save(api, id, data).await {
+        Ok(_) => Ok(None),
+        Err(e) if started => Ok(Some(format!(
+            "The task was created, but the note was not marked. {}",
+            failure(&e)
+        ))),
+        Err(e) => Err(e),
     }
 }
 fn format_field(field: &Entity<Editor>, style: &str, w: &mut Window, cx: &mut Cx) {
@@ -2249,6 +2274,44 @@ fn expiry(doc: &Doc) -> String {
 }
 fn same_item(doc: &Doc, item: &Item) -> bool {
     items(doc.markdown.as_deref().unwrap_or_default()).contains(item)
+}
+
+#[test]
+fn a_changed_item_starts_no_task() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let api = Api::new(&format!("http://{}", server.local_addr().unwrap())).unwrap();
+    let asked = std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        let mut request = [0; 4096];
+        let n = stream.read(&mut request).unwrap();
+        let body = r#"{"doc":{"id":"d1","markdown":"- [ ] someone rewrote this"}}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        String::from_utf8_lossy(&request[..n]).into_owned()
+    });
+    let held = demo().remove(0);
+    let item = items(held.markdown.as_deref().unwrap()).remove(0);
+    let space = Board::demo().spaces.remove(0);
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(apply_item(
+            &api,
+            "d1",
+            held,
+            item,
+            ItemEdit::Toggle,
+            Some(space),
+            false,
+        ));
+    assert!(matches!(result, Err(Error::Http(409, _))));
+    assert!(asked.join().unwrap().starts_with("GET "));
 }
 
 #[test]
