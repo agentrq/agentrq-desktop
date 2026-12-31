@@ -228,6 +228,7 @@ pub fn listen<T: 'static>(
     mut inbox: Inbox,
     root: PathBuf,
     recent: Vec<RecentWorkspace>,
+    on_close: fn(&mut T),
     mut handler: impl FnMut(&mut T, Event, &mut gpui::Context<T>) + 'static,
 ) {
     use Command::*;
@@ -243,7 +244,12 @@ pub fn listen<T: 'static>(
         let _ = save(&state, w.window_bounds());
     })
     .detach();
+    let view = cx.weak_entity();
     window.on_window_should_close(cx, move |w, cx| {
+        let _ = view.update(cx, |view, cx| {
+            on_close(view);
+            cx.notify();
+        });
         let _ = save(&root, w.window_bounds());
         if cfg!(target_os = "macos") {
             cx.hide();
@@ -259,6 +265,10 @@ pub fn listen<T: 'static>(
                     .update(|w, cx| match event {
                         Event::Menu(Action(ActionId::Quit) | Standard(Role::Quit)) => cx.quit(),
                         Event::Menu(Action(ActionId::Close) | Standard(Role::Close)) => {
+                            let _ = weak.update(cx, |view, cx| {
+                                on_close(view);
+                                cx.notify();
+                            });
                             if cfg!(target_os = "macos") {
                                 cx.hide()
                             } else {
@@ -274,7 +284,13 @@ pub fn listen<T: 'static>(
                         Event::Menu(Action(ActionId::CheckForUpdates)) => updates::prompt(w, cx),
                         Event::Menu(Action(ActionId::ToggleFullScreen)) => w.toggle_fullscreen(),
                         Event::Menu(Action(a)) if a.zoom_direction().is_some() => zoom.apply(a, w),
-                        Event::Menu(Standard(Role::Hide)) => cx.hide(),
+                        Event::Menu(Standard(Role::Hide)) => {
+                            let _ = weak.update(cx, |view, cx| {
+                                on_close(view);
+                                cx.notify();
+                            });
+                            cx.hide()
+                        }
                         Event::Menu(Standard(Role::HideOthers)) => cx.hide_other_apps(),
                         Event::Menu(Standard(Role::Unhide)) => cx.unhide_other_apps(),
                         Event::Menu(command) if menus::edit(command).is_some() => {

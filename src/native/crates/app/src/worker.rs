@@ -46,6 +46,8 @@ pub enum Command {
     Terminal(Key, String, u64),
 }
 pub enum Update {
+    #[cfg(feature = "voice")]
+    VoiceLanguages(HashMap<String, String>),
     QueueResult(Key, Option<String>),
     Changed(Key, String),
     Profiles(String, Vec<(String, String)>, bool),
@@ -454,6 +456,18 @@ impl Stream {
         }
     }
 }
+#[cfg(feature = "voice")]
+fn voice_languages(local: &client::local::Local) -> Update {
+    Update::VoiceLanguages(
+        local
+            .settings
+            .preferences
+            .iter()
+            .filter_map(|(k, v)| Some((k.strip_prefix("stt_lang_")?.to_owned(), v.clone())))
+            .collect(),
+    )
+}
+
 async fn online(
     session: &Session,
     rx: &Receiver<Command>,
@@ -474,6 +488,10 @@ async fn online(
     let mut refresh = false;
     let mut latest: Option<Arc<Frame>> = None;
     let mut last_status = Status::Connecting;
+    #[cfg(feature = "voice")]
+    if let Some(store) = &local {
+        let _ = out.send(voice_languages(store)).await;
+    }
     let mut muted = local
         .as_mut()
         .and_then(|l| device::update(l, serde_json::Value::Null).ok())
@@ -594,6 +612,8 @@ async fn online(
                         match device::update(local, prefs) {
                             Ok(ids) => {
                                 muted = ids;
+                                #[cfg(feature = "voice")]
+                                let _ = out.send(voice_languages(local)).await;
                                 let _ = out
                                     .send(Update::Notice("Device settings saved".into()))
                                     .await;

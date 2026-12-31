@@ -103,6 +103,7 @@ fn main() -> std::io::Result<()> {
                     inbox,
                     root,
                     desktop.recent(),
+                    Desktop::cancel_voice,
                     |desktop: &mut Desktop, event, _cx| match event {
                         system::Event::Navigate(path) => desktop.visit(path),
                         system::Event::Menu(system::Command::Action(action)) => {

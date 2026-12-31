@@ -118,23 +118,28 @@ impl Desktop {
         let mut tabs = bar(p).h(px(29.)).rounded(px(8.));
         for (id, svg, tools) in [("Chat", CHAT, false), ("Trajectory", TOOLS, true)] {
             tabs = tabs.child(
-                button(id, id, p, cx, move |t, _, _| t.trajectory = tools)
-                    .w(px(35.))
-                    .h(px(23.))
-                    .justify_center()
-                    .when(tools == self.trajectory, |d| {
-                        d.bg(rgb(if self.dark { p.rail } else { p.stage }))
-                            .shadow_sm()
-                    })
-                    .child(icon(
-                        svg,
-                        14.,
-                        if tools == self.trajectory {
-                            p.accent
-                        } else {
-                            p.quiet
-                        },
-                    )),
+                button(id, id, p, cx, move |t, _, _| {
+                    if tools {
+                        t.cancel_voice();
+                    }
+                    t.trajectory = tools;
+                })
+                .w(px(35.))
+                .h(px(23.))
+                .justify_center()
+                .when(tools == self.trajectory, |d| {
+                    d.bg(rgb(if self.dark { p.rail } else { p.stage }))
+                        .shadow_sm()
+                })
+                .child(icon(
+                    svg,
+                    14.,
+                    if tools == self.trajectory {
+                        p.accent
+                    } else {
+                        p.quiet
+                    },
+                )),
             )
         }
         let rename_key = key.clone();
@@ -208,8 +213,13 @@ impl Desktop {
                     })
                     .child(icon(r#"<path d="M5 9l7 7 7-7"/>"#, 10., p.muted)),
             );
-        let composer = if self.team().is_empty() {
-            self.composer(field, p, narrow, cx)
+        let width = w.viewport_size().width.as_f32();
+        let compact_composer =
+            width < 640. || (width >= 1024. && router::resolve(&self.path).chat.is_some());
+        let composer = if self.trajectory {
+            div()
+        } else if self.team().is_empty() {
+            self.composer(field, p, compact_composer, cx)
         } else {
             div().p(px(16.)).child("Team conversation")
         };
@@ -862,6 +872,18 @@ impl Desktop {
             .size(px(24.))
             .justify_center()
             .child(icon(CLIP, 14., p.quiet));
+        #[cfg(feature = "voice")]
+        let mic = self.microphone(
+            &field,
+            &key.space,
+            false,
+            narrow,
+            offline && !task.is_some_and(|t| t.pending || t.status == "pending"),
+            p,
+            cx,
+        );
+        #[cfg(feature = "voice")]
+        let voice_status = self.voice_status(&field, &key.space, p, cx);
         let smile = r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>"#;
         let emoji = button("emoji", "Emoji", p, cx, |t, _, _| {
             t.popup = Some(Popup::Emoji)
@@ -929,7 +951,10 @@ impl Desktop {
             .bottom(px(9.))
             .left(px(13.))
             .gap(px(8.))
-            .child(attach)
+            .child(attach);
+        #[cfg(feature = "voice")]
+        let controls = controls.child(mic);
+        let controls = controls
             .child(emoji)
             .child(approval)
             .when(!human, |d| d.child(picker));
@@ -973,7 +998,7 @@ impl Desktop {
                     cx.stop_propagation()
                 }
             }));
-        div()
+        let area = div()
             .flex_none()
             .mx(px(if narrow { 8. } else { 0. }))
             .pt(px(if narrow { 8. } else { 16. }))
@@ -985,8 +1010,10 @@ impl Desktop {
                 if let Some(k) = Key::from_path(&t.path) {
                     t.add_files(&k, paths.0.iter().cloned().map(Upload::File).collect(), cx);
                 }
-            }))
-            .child(inner)
+            }));
+        #[cfg(feature = "voice")]
+        let area = area.children(voice_status);
+        area.child(inner)
             .when(offline, |d| {
                 d.child(
                     row()
@@ -1241,6 +1268,7 @@ impl Desktop {
     }
 
     fn send(&mut self, key: &Key, cx: &mut Context<Self>) {
+        self.cancel_voice();
         if Key::from_path(&self.path).as_ref() != Some(key) {
             return;
         }

@@ -347,6 +347,7 @@ fn submit(t: &mut Desktop, cx: &mut Cx) {
             }
         }
     }
+    t.cancel_voice();
     payload["task"] = task;
     save(
         t,
@@ -801,28 +802,33 @@ pub(super) fn render(
             height: height - 20.,
         })
     });
+    #[cfg(feature = "voice")]
+    let voice_workspace = if target == "new" { &home } else { &target };
     let assigned = original["assignee"].as_str().unwrap_or("agent");
     let agent = t.work.or("assignee", assigned) == "agent";
     let mut toolbar = row()
         .flex_wrap()
         .gap(px(if compact { 2. } else { 8. }))
-        .px(px(12.))
-        .py(px(8.))
-        .bg(rgb(if t.dark { p.stage } else { 0xfcfcfd }))
-        .min_h(px(if compact { 45. } else { 53. }))
-        .border_t_1()
-        .border_color(rgb(p.line));
+        .min_w_0()
+        .flex_1();
     if !editing {
         toolbar = toolbar.child(
             button("attach", "Attach files", p, cx, attach)
-                .size(px(26.))
+                .h(px(28.))
+                .w(px(if compact { 24. } else { 28. }))
                 .justify_center()
                 .child(icon(
-                    r#"<path d="M19 12l-8 8a6 6 0 01-9-9l8-8a4 4 0 016 6l-8 8a2 2 0 01-3-3l8-8"/>"#,
-                    14.,
+                    r#"<path stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/>"#,
+                    16.,
                     p.quiet,
                 )),
-        )
+        );
+        #[cfg(feature = "voice")]
+        {
+            toolbar = toolbar.child(t.microphone(
+                &body, voice_workspace, true, compact, t.work.saving, p, cx,
+            ));
+        }
     }
     if compact {
         toolbar = toolbar.child(
@@ -962,8 +968,15 @@ pub(super) fn render(
         toolbar = toolbar.child(item)
     }
     let ready = !body.read(cx).value().trim().is_empty();
-    toolbar = toolbar
-        .child(fill())
+    toolbar = row()
+        .gap(px(if compact { 4. } else { 8. }))
+        .px(px(12.))
+        .py(px(8.))
+        .bg(rgb(if t.dark { p.stage } else { 0xfcfcfd }))
+        .min_h(px(if compact { 45. } else { 53. }))
+        .border_t_1()
+        .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
+        .child(toolbar)
         .when(!compact, |d| {
             d.child(
                 text(
@@ -978,7 +991,6 @@ pub(super) fn render(
                 )
                 .font_weight(FontWeight::MEDIUM),
             )
-            .child(fill())
         })
         .child(
             button(
@@ -1048,8 +1060,12 @@ pub(super) fn render(
             div().relative().h(px(height)).px(px(16.)).pt(px(12.)).pb(px(8.))
                 .child(body.clone()).when(body.read(cx).value().is_empty(),|d|d.child(text("Provide detailed context or instructions...",13.,19.5,p.muted).font_weight(FontWeight::MEDIUM).absolute().top(px(12.)).left(px(16.)).right(px(16.))))
                 .child(grip(Edge::Bottom,height,p,cx)))
-        .child(files)
-        .child(toolbar)
+        .child(files);
+    #[cfg(feature = "voice")]
+    {
+        box_ = box_.children(t.voice_status(&body, voice_workspace, p, cx));
+    }
+    box_ = box_.child(toolbar)
         .child(options(t, &home, &target, &data, &original, p, cx))
         .when(!small,|d|d.child(grip(Edge::Left,width,p,cx)).child(grip(Edge::Right,width,p,cx)));
     let host = cx.weak_entity();

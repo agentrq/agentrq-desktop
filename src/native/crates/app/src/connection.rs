@@ -70,6 +70,7 @@ impl Desktop {
         }));
     }
     pub(super) fn route_changed(&mut self) {
+        self.cancel_voice();
         self.request += 1;
         self.work.leave();
         self.preview = None;
@@ -159,7 +160,12 @@ impl Desktop {
                     }
                 }
             }
+            #[cfg(feature = "voice")]
+            Update::VoiceLanguages(languages) => self.voice_languages = languages,
             Update::SignedOut(expired) => {
+                self.cancel_voice();
+                #[cfg(feature = "voice")]
+                self.voice_languages.clear();
                 self.connection.resume = expired.then(|| (self.profile.clone(), self.path.clone()));
                 self.work = Default::default();
                 self.close_guest(cx);

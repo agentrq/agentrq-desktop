@@ -358,6 +358,7 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             },
         ));
     }
+    #[cfg(feature = "voice")]
     if tab == "input" {
         let key = format!("stt_lang_{id}");
         body = body
@@ -374,6 +375,28 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                     json!({(key.clone()):t.work.value("Voice Input Language",cx)}),
                 ))
             }));
+        body = body.child(hint(
+            "Enter a language code such as en or de, or auto for the system language.",
+            p,
+        ));
+        match dictation::model() {
+            Ok(model) if model.installed() => {
+                body = body.child(chip(
+                    format!("Delete Whisper Base ({} MB)", voice::SIZE_MB),
+                    false,
+                    p,
+                    cx,
+                    move |t, _, _| {
+                        t.toast = Some(match model.delete() {
+                            Ok(()) => "Voice model deleted from this computer.".into(),
+                            Err(e) => format!("Could not delete the voice model. {e}"),
+                        });
+                    },
+                ));
+            }
+            Ok(_) => body = body.child(hint("Voice model not downloaded.", p)),
+            Err(e) => body = body.child(hint(e, p)),
+        }
     }
     if fork && tab != "general" {
         return body

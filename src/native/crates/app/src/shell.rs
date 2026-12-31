@@ -23,6 +23,9 @@ use ui::{
 pub(crate) mod actions;
 #[path = "composer.rs"]
 mod composer;
+#[cfg(feature = "voice")]
+#[path = "dictation.rs"]
+mod dictation;
 use actions::Change;
 #[path = "connection.rs"]
 mod connection;
@@ -60,6 +63,10 @@ enum Popup {
     New,
 }
 pub struct Desktop {
+    #[cfg(feature = "voice")]
+    voice: Option<dictation::State>,
+    #[cfg(feature = "voice")]
+    voice_languages: HashMap<String, String>,
     path: String,
     history: History,
     client: client::Client,
@@ -182,6 +189,10 @@ impl Desktop {
     pub fn new(path: String, demo: bool, dark: bool) -> Self {
         Self {
             path,
+            #[cfg(feature = "voice")]
+            voice: None,
+            #[cfg(feature = "voice")]
+            voice_languages: Default::default(),
             history: History::default(),
             client: if demo {
                 client::Client::demo()
@@ -221,6 +232,12 @@ impl Desktop {
             work: Default::default(),
             profile: "demo".into(),
             account: if demo { "Kai Patel" } else { "Sign in" }.into(),
+        }
+    }
+    pub(crate) fn cancel_voice(&mut self) {
+        #[cfg(feature = "voice")]
+        {
+            self.voice = None;
         }
     }
     pub(crate) fn visit(&mut self, path: String) {
@@ -756,6 +773,9 @@ impl Render for Desktop {
         }
         self.connect(p, cx);
         let route = router::resolve(&self.path);
+        if (compact && self.menu) || self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
+            self.cancel_voice();
+        }
         let surface = if self.dark && compact {
             0x09090b
         } else {
