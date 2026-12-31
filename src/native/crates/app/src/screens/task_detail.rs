@@ -133,6 +133,10 @@ impl Desktop {
             .detach();
         }
         let list_state = thread.list.clone();
+        // A disconnect can remove the recording control mid-session.
+        if disabled {
+            self.cancel_voice();
+        }
         let task = self
             .connection
             .team_tasks
