@@ -127,6 +127,18 @@ function render() {
     picker.onchange()
     meta.append(picker, output)
   }
+  const selections = (run.providerCases ?? []).filter(c => Object.hasOwn(c.resolved, r.id))
+  if (selections.length) {
+    meta.append(node('h2', 'Pinned provider selection'))
+    meta.append(node('small', 'Fixture server responses · registry only · visual evidence tracked separately'))
+    for (const { sample, resolved } of selections) {
+      const item = node('article', sample.state + ' (' + (sample.addons.join(', ') || 'no add-ons') + ') · ')
+      const choices = resolved[r.id]
+      if (!choices.length) item.append('Absent')
+      for (const { id, tab } of choices) item.append(link(id, '#' + id), tab ? ' ' + tab + ' ' : ' ')
+      meta.append(item)
+    }
+  }
   links('Supplies', r.supplies)
   links('Consuming screens', r.consumers.filter(id => id !== r.id))
   const owners = [...new Set([r.id, ...r.owners])].map(id => checks[id])

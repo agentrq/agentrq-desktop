@@ -123,6 +123,13 @@ def build(registers, directory):
         for key in case["ids"]:
             if "pin" not in data["checks"][key]:
                 raise ValueError("No pinned fixture " + key)
+    for case in results.get("providerCases", []):
+        for key, providers in case["resolved"].items():
+            owner = data["checks"][key]
+            for provider in providers:
+                target = provider["id"]
+                if target not in owner["providers"] or "pin" not in data["checks"][target]:
+                    raise ValueError(f"Unexpected pinned provider {target} at {key}")
     data["run"] = results
     (directory / "catalog.js").write_text("const gallery = " + json.dumps(data), encoding="utf-8")
     for name in ("index.html", "viewer.js"):

@@ -48,6 +48,18 @@ try {
       await capture(id)
     }
   }
+  await page.fill('#query', 'DY019')
+  await page.locator('nav a').first().click()
+  await page.getByText('Pinned provider selection').waitFor()
+  const admin = page.locator('article').filter({ hasText: /^admin / })
+  const member = page.locator('article').filter({ hasText: /^member / })
+  assert.equal(await admin.locator('a[href="#B002"]').count(), 1)
+  assert.equal(await member.locator('a[href="#B002"]').count(), 0)
+  assert.equal(await member.locator('a[href="#ORG002"]').count(), 1)
+  await capture('registry')
+  await page.fill('#query', 'DY036')
+  await page.locator('nav a').first().click()
+  await page.getByRole('heading', { name: /^DY036/ }).waitFor()
   const picker = page.getByLabel('Provider source')
   await picker.selectOption('B005')
   await capture('providers')

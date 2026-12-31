@@ -37,6 +37,9 @@ function mount() {
   })
 }
 
-createApp({ setup: mount }).mount(stage)
+if (specimen === 'providers') {
+  const { resolveProviders } = await import('./providers.mjs')
+  window.providers = await resolveProviders()
+} else createApp({ setup: mount }).mount(stage)
 await document.fonts.ready
 window.ready = true

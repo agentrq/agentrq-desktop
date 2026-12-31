@@ -189,6 +189,13 @@ impl Render for Gallery {
     }
 }
 
+fn bind_navigation(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", Next, None),
+        gpui::KeyBinding::new("shift-tab", Previous, None),
+    ]);
+}
+
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args
@@ -197,10 +204,7 @@ fn main() {
     {
         let smoke = args[0] == "--smoke";
         gpui_platform::application().run(move |cx| {
-            cx.bind_keys([
-                gpui::KeyBinding::new("tab", Next, None),
-                gpui::KeyBinding::new("shift-tab", Previous, None),
-            ]);
+            bind_navigation(cx);
             cx.open_window(Default::default(), move |window, cx| {
                 if smoke {
                     window.on_next_frame(|window, cx| {
@@ -305,3 +309,6 @@ fn main() {
         .write_image_data(&image)
         .unwrap();
 }
+
+#[cfg(test)]
+mod tests;

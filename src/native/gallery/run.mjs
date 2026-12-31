@@ -78,6 +78,34 @@ async function inspect(page, sample) {
   return geometry
 }
 
+async function providerCases() {
+  const cases = []
+  const all = ['authn', 'stripe', 'teams', 'webhook']
+  for (const [state, addons] of [['admin', all], ['member', all], ['none', []],
+    ['sharing', ['teams']], ['webhooks', ['webhook']]]) {
+    const page = await browser.newPage({ viewport })
+    const sample = { specimen: 'providers', state, addons, theme: 'light', clock: now, viewport }
+    const log = await open(page, join(base, 'pins/src/agentrq/frontend/dist'), sample)
+    assert.deepEqual(log.errors, [])
+    const resolved = await page.evaluate(() => window.providers)
+    const account = addons.includes('authn') ? [{ id: 'ORG002', tab: 'addon-authn-organization' }] : []
+    if (state === 'admin') account.push({ id: 'B002', tab: 'addon-stripe-billing' })
+    const workspace = []
+    const notice = []
+    if (addons.includes('teams')) {
+      workspace.push({ id: 'TM012', tab: 'sharing' })
+      notice.push({ id: 'TM018' })
+    }
+    if (addons.includes('webhook')) workspace.push({ id: 'WH006', tab: 'addon-webhook-webhooks' })
+    assert.deepEqual(resolved, { DY019: account, DY030: workspace, DY028: notice, DY029: notice })
+    const requests = log.responses.map(r => r.path).sort()
+    assert.deepEqual(requests, addons.includes('stripe') ? ['/auth/user', '/organizations'] : ['/auth/user'])
+    cases.push({ sample, requests, resolved })
+    await page.close()
+  }
+  return cases
+}
+
 async function render(theme, state, scale) {
   const { ids, ...content } = fixture(state)
   const sample = { theme, dark: theme === 'dark', state, ...content,
@@ -122,7 +150,7 @@ try {
     for (const scale of [1, 1.5, 2]) await render(theme, state, scale)
   }
   writeFileSync(join(output, 'results.json'), JSON.stringify({
-    pins,
+    pins, providerCases: await providerCases(),
     interWoff2: createHash('sha256').update(readFileSync(woff)).digest('hex'),
     softwareICD: process.env.VK_DRIVER_FILES?.split(/[\\/]/).pop(),
     os: process.platform, arch: process.arch, engine, version: browser.version(), cases,

@@ -19,6 +19,7 @@ out=$(mktemp -d)
 npx -y @agentrq/agentrq-ws@latest pano read 0oTpIFAwab4 --out "$out/pano"
 python3 -m zipfile -e "$out"/pano/*/desktop-ui-review-cb7b3de.zip "$out/registers"
 cargo build --locked --manifest-path src/native/gallery/Cargo.toml
+cargo test --locked --manifest-path src/native/gallery/Cargo.toml
 node src/native/gallery/prepare.mjs "$out"
 (cd "$out/pins/src/agentrq/frontend" && npm ci && npx vite build --config vite.capture.mjs)
 (cd "$out" && npm install --no-save playwright@1.66.1 && npx playwright install chromium webkit)
@@ -44,7 +45,11 @@ viewer test also saves the three comparison views and a provider example.
 Search by ID, fixture, part or path. Follow owners, generated checks,
 candidate providers and screens in either direction. Check the exact
 template site for nested slots. Selecting a provider previews its cases.
-Runtime availability, authorization and behavior require separate proof.
+DY019, DY028, DY029 and DY030 also show the components returned by the
+pinned registry. Five isolated browser contexts supply fixed add-on and role
+responses via the capture server. The test checks the actual component
+identities and tab IDs, including billing visibility after the Stripe guard.
+These observations give no visual credit or server authorization proof.
 V002 mounts outside the route table. The original desktop routes and
 the checklist routes are separate. A prior observation records only what
 the Step 01 fixture exercised. The six retired IDs are history only.
@@ -74,6 +79,13 @@ RGBA without tolerance. Pink means any channel differs. Never approve
 on the strength of counts or an apparently clean overlay alone.
 
 ## Platform checks
+
+The gallery tests inspect the GPUI accessibility tree on Space and Enter,
+then check pointer activation in the same window at 1×, 1.5×, 2× and back
+to 1×. A separate input adapter exercises preedit replacement, commit and
+cancellation across a UTF-16 surrogate pair. These are simulated platform
+events. Keep OS input method, assistive technology and hardware checks
+separate from the toolkit results.
 
 The Linux gallery job runs `guest.py` under Xvfb. It launches a GPUI
 window and embeds a separate ephemeral WebKitGTK child with sandboxing
