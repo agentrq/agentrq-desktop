@@ -4,6 +4,7 @@
 
 //! AV016 · Team membership and versioned sharing controls.
 use super::account::*;
+use gpui::{Focusable, FontWeight, Role, Toggled, div, rgb};
 const TABS: &[(&str, &str)] = &[
     ("members", "Members"),
     ("invitations", "Invitations"),
@@ -29,6 +30,177 @@ fn send(p: &mut Page, mail: String, cx: &mut Ctx<Page>) {
         cx,
     )
 }
+fn invite(p: &mut Page, cx: &mut Ctx<Page>) {
+    if let Some(mail) = p.required("email", cx) {
+        send(p, mail, cx)
+    }
+}
+fn rename(p: &mut Page, cx: &mut Ctx<Page>) {
+    let name = p.value("name", cx);
+    if name.is_empty() || p.data["team"]["name"] == name {
+        p.set_mode("");
+        return;
+    }
+    if name.chars().count() > 128 {
+        p.error = "Use up to 128 characters for the team name.".into();
+        return;
+    }
+    let version = p.data["team"]["version"].clone();
+    p.run(
+        request!(
+            r::patch_teams_team_id(&p.segment(2), &Default::default())
+                .json(&json!({"name":name,"version":version}))
+        ),
+        Page::saved,
+        cx,
+    )
+}
+fn suggest_key(name: &str) -> String {
+    let upper = name.to_uppercase();
+    let words = upper
+        .split(|c: char| !c.is_ascii_uppercase())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>();
+    let initials = words.iter().map(|w| w.as_bytes()[0] as char);
+    let rest = words.last().map_or("", |w| &w[1..]);
+    initials
+        .chain(rest.chars().filter(|c| !"AEIOU".contains(*c)))
+        .chain(rest.chars().filter(|c| "AEIOU".contains(*c)))
+        .chain("XXX".chars())
+        .take(3)
+        .collect()
+}
+fn set_key(p: &mut Page, cx: &mut Ctx<Page>) {
+    let key = p.value("issueKey", cx).to_ascii_uppercase();
+    if key.len() != 3 || !key.chars().all(|c| c.is_ascii_uppercase()) {
+        p.error = "Use three capital letters for the issue key.".into();
+        return;
+    }
+    let team = p.segment(2);
+    p.run(
+        move |api, _| async move {
+            let result = r::put_teams_team_issue_key(
+                &team,
+                &r::SetIssueKeyRequest {
+                    issue_key: Some(key),
+                    ..Default::default()
+                },
+            )
+            .send(&api)
+            .await;
+            let current = match result {
+                Err(Error::Http(409, _)) => r::get_teams_team_issue_key(&team).send(&api).await?,
+                other => other?,
+            };
+            Ok(json!(current))
+        },
+        |p, v, _| p.data["issue-key"] = v,
+        cx,
+    )
+}
+fn header(p: &mut Page, name: &str, count: usize, cx: &mut Ctx<Page>) -> View {
+    let mut head = col().gap(px(2.));
+    if p.mode == "rename" {
+        head = head
+            .child(p.submit_field("name", "Team name", name, cx, rename))
+            .child(row().child(p.choose("Cancel", "", cx)).child(p.button(
+                "Save",
+                cx,
+                |p, _, cx| rename(p, cx),
+            )));
+    } else {
+        let name = name.to_owned();
+        head = head.child(
+            div()
+                .id("rename-team")
+                .role(Role::Button)
+                .aria_label(format!("Rename {name}"))
+                .tab_stop(true)
+                .focusable()
+                .cursor_pointer()
+                .child(p.page_title(&name).truncate())
+                .on_click(cx.listener(move |p, _, w, cx| {
+                    if p.busy {
+                        return;
+                    }
+                    p.mode = "rename".into();
+                    p.submit_field("name", "Team name", &name, cx, rename);
+                    w.focus(&p.fields["name"].focus_handle(cx), cx);
+                    cx.notify();
+                })),
+        );
+    }
+    head = head.child(p.help(format!(
+        "Team settings · {count} member{}",
+        if count == 1 { "" } else { "s" }
+    )));
+    if let Some(key) = p.data["issue-key"]["issueKey"].as_str() {
+        if key.is_empty() {
+            head = head.child(
+                row()
+                    .child(
+                        p.submit_field("issueKey", "Issue key", &suggest_key(name), cx, set_key)
+                            .w(px(90.)),
+                    )
+                    .child(p.button("Set", cx, |p, _, cx| set_key(p, cx)))
+                    .child(p.help("3 capital letters, as in ABC-1. It can never be changed.")),
+            )
+        } else {
+            head = head.child(
+                row()
+                    .mt(px(6.))
+                    .child(p.help("Issue key"))
+                    .child(p.heading(key.to_owned()))
+                    .child(p.help("· set once, can't be changed")),
+            )
+        }
+    }
+    head
+}
+fn person_name(person: &Value) -> &str {
+    person["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(s(&person["email"]))
+}
+fn expires(minutes: i64) -> String {
+    if minutes <= 0 {
+        return "expired".into();
+    }
+    let (n, unit) = if minutes >= 1440 {
+        (minutes / 1440, "day")
+    } else if minutes >= 60 {
+        (minutes / 60, "hour")
+    } else {
+        (minutes, "minute")
+    };
+    format!("in {n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+fn invitation_note(i: &Value, members: &[Value], now: i64) -> String {
+    let by = i["invitedByName"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            members
+                .iter()
+                .find(|person| person["userId"] == i["invitedBy"])
+                .map(person_name)
+        })
+        .unwrap_or(s(&i["invitedBy"]));
+    let mut note = if by.is_empty() {
+        String::new()
+    } else {
+        format!("Sent by {by} · ")
+    };
+    if let Ok(date) = chrono::DateTime::parse_from_rfc3339(s(&i["expiresAt"])) {
+        note.push_str(&format!(
+            "expires {}",
+            expires((date.timestamp() - now + 59) / 60)
+        ))
+    }
+    note
+}
+
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let team = p.segment(2);
     let Some(data) = p.read(
@@ -39,6 +211,41 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
+    let Some(m) = p.read(
+        "members",
+        json!({"members":[{"name":"Kai Patel","you":true},{"name":"Sam Lee","userId":"sam"}]}),
+        request!(r::get_teams_team_id_members(&team)),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let Some(pending) = p.read(
+        "pending",
+        json!({"invitations":[{"email":"alex@example.org","id":"1"}]}),
+        request!(r::get_teams_team_id_invitations(&team)),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    if has(&p.data["user"], "projects")
+        && p.read(
+            "issue-key",
+            json!({"issueKey":"DES"}),
+            {
+                let team = team.clone();
+                move |api, _| async move {
+                    Ok(json!(
+                        r::get_teams_team_issue_key(&team).send(&api).await.ok()
+                    ))
+                }
+            },
+            cx,
+        )
+        .is_none()
+    {
+        return p.wait(cx);
+    }
+    let members = list(&m["members"]);
     let v = data["version"].as_i64().unwrap_or_default();
     let name = s(&data["name"]).to_owned();
     let selected = p.query("tab");
@@ -49,27 +256,48 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(16.));
     match tab {
         "members" => {
-            let Some(m)=p.read("members",json!({"members":[{"name":"Kai Patel","you":true},{"name":"Sam Lee","userId":"sam"}]}),request!(r::get_teams_team_id_members(&team)),cx)else{return p.wait(cx)};
-            b = b
-                .child(p.field("name", "Team name", &name, cx))
-                .child(p.button("Save", cx, move |p, _, cx| {
-                    if let Some(name) = p.required("name", cx) {
-                        p.run(
-                            request!(
-                                r::patch_teams_team_id(&p.segment(2), &Default::default())
-                                    .json(&json!({"name":name,"version":v}))
-                            ),
-                            Page::saved,
-                            cx,
-                        )
-                    }
-                }));
-            for person in list(&m["members"]) {
+            for person in members {
+                let label = person_name(person);
+                let initial = label
+                    .chars()
+                    .next()
+                    .unwrap_or('?')
+                    .to_uppercase()
+                    .to_string();
                 let id = s(&person["userId"]).to_owned();
                 b = b.child(
                     row()
-                        .child(p.heading(s(&person["name"]).to_owned()))
-                        .child(p.help(s(&person["email"]).to_owned()))
+                        .gap(px(12.))
+                        .py(px(10.))
+                        .border_b_1()
+                        .border_color(rgb(p.p.line))
+                        .child(
+                            row()
+                                .size(px(24.))
+                                .rounded_full()
+                                .bg(rgb(p.p.line))
+                                .justify_center()
+                                .child(
+                                    line(initial, 10., 15., p.p.quiet)
+                                        .font_weight(FontWeight::BOLD),
+                                ),
+                        )
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    row()
+                                        .child(p.heading(label.to_owned()).truncate())
+                                        .when(person["you"] == true, |d| d.child(p.help("(you)"))),
+                                )
+                                .when(!s(&person["name"]).is_empty(), |d| {
+                                    d.child(
+                                        line(s(&person["email"]).to_owned(), 11., 16., p.p.quiet)
+                                            .truncate(),
+                                    )
+                                }),
+                        )
                         .when(person["you"] != true, |d| {
                             d.child(p.confirm(
                                 "Remove",
@@ -92,46 +320,60 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         }),
                 );
             }
+            let imported = list(&pending["imported"]);
+            if !imported.is_empty() {
+                b=b.child(p.heading("From the imported file")).child(p.help("People who join with the email address in the file get back their work from the old server."));
+            }
+            for person in imported {
+                let email = s(&person["email"]).to_owned();
+                let invited = list(&pending["invitations"])
+                    .iter()
+                    .any(|i| i["email"] == email);
+                b = b.child(
+                    row()
+                        .child(p.heading(person_name(person).to_owned()))
+                        .child(p.help(format!("{email} · {}", s(&person["work"]))))
+                        .child(if invited {
+                            p.help("Invited")
+                        } else {
+                            p.button("Invite", cx, move |p, _, cx| send(p, email.clone(), cx))
+                        }),
+                );
+            }
         }
         "invitations" => {
-            let Some(m) = p.read(
-                "pending",
-                json!({"invitations":[{"email":"alex@example.org","id":"1"}]}),
-                request!(r::get_teams_team_id_invitations(&team)),
-                cx,
-            ) else {
-                return p.wait(cx);
-            };
-            b = b.child(p.field("email", "Email", "", cx)).child(p.button(
-                "Invite",
-                cx,
-                |p, _, cx| {
-                    if let Some(email) = p.required("email", cx) {
-                        send(p, email, cx)
-                    }
-                },
-            ));
+            b = b.child(
+                row()
+                    .items_end()
+                    .child(
+                        p.submit_field("email", "Invite by email", "", cx, invite)
+                            .flex_1(),
+                    )
+                    .child(p.button("Send", cx, |p, _, cx| invite(p, cx))),
+            );
             if let Some(link) = p.data["link"].as_str() {
                 b = b.child(p.copy("Copy invitation link", link.into(), cx))
             }
-            for i in list(&m["imported"]) {
-                let email = s(&i["email"]).to_owned();
-                b = b.child(row().child(p.help(email.clone())).child(p.button(
-                    "Invite",
-                    cx,
-                    move |p, _, cx| send(p, email.clone(), cx),
-                )))
+            if list(&pending["invitations"]).is_empty() {
+                b = b.child(p.help("No invitation waiting for an answer."))
             }
-            if list(&m["invitations"]).is_empty() {
-                b = b.child(p.help("No pending invitations."))
-            }
-            for i in list(&m["invitations"]) {
+            for i in list(&pending["invitations"]) {
                 let email = s(&i["email"]).to_owned();
                 let id = s(&i["id"]).to_owned();
                 let resend = id.clone();
                 b = b.child(
                     row()
-                        .child(p.heading(email.clone()))
+                        .child(
+                            col()
+                                .min_w_0()
+                                .flex_1()
+                                .child(p.heading(email.clone()).truncate())
+                                .child(p.help(invitation_note(
+                                    i,
+                                    members,
+                                    chrono::Utc::now().timestamp(),
+                                ))),
+                        )
                         .child(p.button("Resend", cx, move |p, _, cx| {
                             let email = email.clone();
                             p.run(
@@ -144,6 +386,20 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 ),
                                 move |p, v, cx| {
                                     p.data["team"]["version"] = v["version"].clone();
+                                    // Revocation succeeded even if the replacement fails.
+                                    if let Some(rows) =
+                                        p.data["pending"]["invitations"].as_array_mut()
+                                    {
+                                        rows.retain(|row| row["email"] != email);
+                                    }
+                                    p.data.as_object_mut().unwrap().remove("link");
+                                    if let Some(field) = p.fields.get("email") {
+                                        field.update(cx, |e, cx| {
+                                            if e.value().is_empty() {
+                                                e.set_value(&email, cx)
+                                            }
+                                        });
+                                    }
                                     send(p, email, cx)
                                 },
                                 cx,
@@ -178,7 +434,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             };
             let items = list(&m["activities"]);
             if items.is_empty() {
-                b = b.child(p.help("No activity yet."))
+                b = b.child(p.help("Nothing yet."))
             }
             for i in items {
                 b = b.child(p.help(format!(
@@ -191,7 +447,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             }
             if items.len() >= 20 && m["end"] != true {
                 let cursor = s(&items.last().unwrap()["id"]).to_owned();
-                b = b.child(p.button("Load more", cx, move |p, _, cx| {
+                b = b.child(p.button("Show older", cx, move |p, _, cx| {
                     p.run(
                         request!(
                             r::get_teams_team_id_activities(&p.segment(2))
@@ -222,6 +478,13 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .child(p.help(
                     "Your shares to it are removed. The last member to leave deletes the team.",
                 ))
+                .when(p.mode == "leave", |b| {
+                    b.child(p.help(if members.len() <= 1 {
+                        format!("You are the last member. Leaving deletes {name}.")
+                    } else {
+                        format!("Leave {name}? Your shares to it are removed.")
+                    }))
+                })
                 .child(p.confirm("Leave", "leave", cx, move |p, cx| {
                     p.run(
                         request!(
@@ -263,7 +526,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             }
         }
     }
-    p.layout("Team settings", &name, p.tabs(TABS, tab, b, cx))
+    let head = header(p, &name, members.len(), cx);
+    p.with_header(head, p.tabs(TABS, tab, b, cx))
 }
 fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
     let Some(data) = p.read(
@@ -274,71 +538,6 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
-    let mut body = col().gap(px(12.));
-    if list(&data["workspaces"]).is_empty() {
-        body = body.child(p.help("No workspaces to share."));
-    }
-    for w in list(&data["workspaces"])
-        .iter()
-        .filter(|w| s(&w["forkOfId"]).is_empty())
-    {
-        let id = s(&w["id"]).to_owned();
-        body = body.child(
-            row()
-                .child(p.heading(s(&w["name"]).to_owned()))
-                .child(p.choose("Sharing", &id, cx)),
-        );
-        if p.mode != id && p.mode != format!("unshare-{id}") {
-            continue;
-        }
-        let Some(shares) = p.read(
-            &format!("share-{id}"),
-            json!({"shares":[]}),
-            request!(r::get_workspaces_id_shares(&id)),
-            cx,
-        ) else {
-            return p.wait(cx);
-        };
-        let existing = list(&shares["shares"]).iter().find(|a| a["teamId"] == team);
-        let mut values = json!({"version":version});
-        for (k, label) in [
-            ("tasks", "Tasks"),
-            ("memory", "Memory"),
-            ("autoOptInSkills", "Skills"),
-            ("teamMission", "Team mission"),
-            ("teamSelfLearningNote", "Self-learning note"),
-        ] {
-            let key = format!("{id}-{k}");
-            let on = p.checked(&key, existing.is_some_and(|a| a[k] == true));
-            values[k] = json!(on);
-            body = body.child(p.toggle(&key, label, on, cx))
-        }
-        if existing.is_some() {
-            let remove = id.clone();
-            body = body.child(
-                p.confirm("Unshare", &format!("unshare-{id}"), cx, move |p, cx| {
-                    p.run(
-                        request!(
-                            r::delete_workspaces_id_shares_team_id(&remove, &p.segment(2))
-                                .query("version", version)
-                        ),
-                        Page::saved,
-                        cx,
-                    )
-                }),
-            );
-        }
-        body = body.child(p.button("Save sharing", cx, move |p, _, cx| {
-            p.run(
-                request!(
-                    r::put_workspaces_id_shares_team_id(&id, &p.segment(2), &Default::default())
-                        .json(&values)
-                ),
-                Page::saved,
-                cx,
-            )
-        }))
-    }
     let Some(shared) = p.read(
         "shared",
         json!({"workspaces":[{"name":"Studio","teamWorkspaceId":"studio"}]}),
@@ -347,6 +546,91 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
+    let mut body = col().gap(px(12.)).child(p.help(format!(
+        "Teammates in {} see the workspaces you share here, and their tasks, read-only.",
+        s(&p.data["team"]["name"])
+    )));
+    let mut empty = true;
+    for w in list(&data["workspaces"])
+        .iter()
+        .filter(|w| w["archivedAt"].is_null())
+    {
+        empty = false;
+        let id = s(&w["id"]).to_owned();
+        let name = s(&w["name"]);
+        let on = list(&shared["workspaces"])
+            .iter()
+            .any(|item| item["id"] == id);
+        let mut item = row()
+            .py(px(12.))
+            .child(p.heading(name.to_owned()).truncate().flex_1());
+        if !s(&w["forkOfId"]).is_empty() {
+            item = item.child(p.help("Shared with parent"));
+        } else if p.mode == format!("unshare-{id}") {
+            item = item.child(
+                p.confirm("Unshare", &format!("unshare-{id}"), cx, move |p, cx| {
+                    p.run(
+                        request!(
+                            r::delete_workspaces_id_shares_team_id(&id, &p.segment(2))
+                                .query("version", version)
+                        ),
+                        Page::saved,
+                        cx,
+                    )
+                }),
+            );
+        } else {
+            item = item.child(
+                div()
+                    .id(format!("share-{id}"))
+                    .role(Role::Switch)
+                    .aria_label(format!("Share {name}"))
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .w(px(44.))
+                    .h(px(24.))
+                    .rounded_full()
+                    .bg(rgb(if on { p.p.ink } else { p.p.line }))
+                    .child(
+                        div()
+                            .size(px(16.))
+                            .rounded_full()
+                            .ml(px(if on { 24. } else { 4. }))
+                            .bg(rgb(p.p.stage)),
+                    )
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        if p.busy {
+                            return;
+                        }
+                        if on {
+                            p.set_mode(&format!("unshare-{id}"))
+                        } else {
+                            p.run(
+                                request!(
+                                    r::put_workspaces_id_shares_team_id(
+                                        &id,
+                                        &p.segment(2),
+                                        &Default::default()
+                                    )
+                                    .json(&json!({"version":version}))
+                                ),
+                                Page::saved,
+                                cx,
+                            );
+                        }
+                        cx.notify()
+                    })),
+            );
+        }
+        body = body.child(item);
+    }
+    if empty {
+        body = body.child(p.help("You have no workspaces to share."))
+    }
     let names = shared_names(&shared["workspaces"]);
     body = body
         .child(p.heading("Team workspaces"))
@@ -391,4 +675,34 @@ fn group_shared_workspaces() {
     let spaces = json!([{"name":"Duplicate","sharedName":"Search","teamWorkspaceId":"1"},{"name":"Tools","teamWorkspaceId":"1"},{"name":"Build","teamWorkspaceId":"2"},{"name":"Private"}]);
     assert_eq!(shared_names(&spaces), [("Build", "2"), ("Search", "1")]);
     assert!(shared_names(&Value::Null).is_empty());
+}
+
+#[test]
+fn suggestions_and_invitation_details() {
+    assert_eq!(suggest_key("Platform"), "PLT");
+    assert_eq!(suggest_key("Design"), "DSG");
+    assert_eq!(suggest_key("one two three four"), "OTT");
+    assert_eq!(suggest_key("a"), "AXX");
+    assert_eq!(suggest_key("123"), "XXX");
+    assert_eq!(suggest_key("Team AI"), "TAI");
+    for (n, label) in [
+        (0, "expired"),
+        (1, "in 1 minute"),
+        (59, "in 59 minutes"),
+        (60, "in 1 hour"),
+        (1440, "in 1 day"),
+        (3000, "in 2 days"),
+    ] {
+        assert_eq!(expires(n), label);
+    }
+    let m = json!([{"userId":"me","email":"me@example.com"}]);
+    assert_eq!(
+        invitation_note(
+            &json!({"invitedBy":"me","expiresAt":"1970-01-01T00:00:30Z"}),
+            list(&m),
+            0
+        ),
+        "Sent by me@example.com · expires in 1 minute"
+    );
+    assert_eq!(invitation_note(&json!({}), &[], 0), "");
 }

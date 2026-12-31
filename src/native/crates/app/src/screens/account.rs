@@ -41,6 +41,9 @@ pub(crate) struct Page {
     pub mode: String,
     pub fields: std::collections::HashMap<String, gpui::Entity<ui::editor::Editor>>,
     pub choices: std::collections::HashMap<String, String>,
+    // Base values allow a fresh read to update untouched controls while
+    // retaining a local edit and showing the remote value alongside it.
+    originals: std::collections::HashMap<String, String>,
     serial: std::cell::Cell<usize>,
 }
 pub(crate) fn mount(
@@ -93,6 +96,7 @@ impl Page {
             mode: String::new(),
             fields: Default::default(),
             choices: Default::default(),
+            originals: Default::default(),
             serial: Default::default(),
         }
     }
@@ -178,6 +182,9 @@ impl Page {
                 .focus_visible(|d| d.border_2().border_color(rgb(0x51a2ff)))
                 .child(label.to_uppercase())
                 .on_click(cx.listener(move |this, _, w, cx| {
+                    if this.busy {
+                        return;
+                    }
                     act(this, w, cx);
                     cx.notify()
                 })),
@@ -327,13 +334,36 @@ impl Page {
                 page.busy = false;
                 match result {
                     Ok(value) => done(page, value, cx),
-                    Err(err) => page.error = explain(err),
+                    Err(err) => page.failed(err),
                 }
                 cx.notify()
             });
         })
         .detach();
     }
+    fn failed(&mut self, error: Error) {
+        if matches!(&error, Error::Http(409, body) if body["conflict"] == true) {
+            // Fetch a fresh version and its lists. Never replay a write, or
+            // carry a destructive confirmation over to the new version.
+            if matches!(self.mode.as_str(), "delete" | "leave")
+                || ["delete-", "revoke-", "remove-", "unshare-"]
+                    .iter()
+                    .any(|prefix| self.mode.starts_with(prefix))
+            {
+                self.set_mode("");
+            }
+            self.data
+                .as_object_mut()
+                .unwrap()
+                .retain(|k, _| k == "user");
+            self.message =
+                "Someone else made a change. Review the updated values before trying again.".into();
+            self.error.clear();
+        } else {
+            self.error = explain(error);
+        }
+    }
+
     pub fn read<F>(
         &mut self,
         key: &str,
@@ -415,6 +445,23 @@ impl Page {
         line(t, 14., 20., self.p.ink).font_weight(FontWeight::BOLD)
     }
     pub fn layout(&self, title: &str, subtitle: &str, body: Div) -> Div {
+        self.with_header(
+            col()
+                .child(self.page_title(title))
+                .child(self.help(subtitle.to_owned()).mt(px(2.))),
+            body,
+        )
+    }
+    pub fn page_title(&self, title: &str) -> Div {
+        line(
+            title.to_owned(),
+            if self.small { 18. } else { 24. },
+            if self.small { 23. } else { 30. },
+            self.p.button,
+        )
+        .font_weight(FontWeight::BLACK)
+    }
+    pub fn with_header(&self, header: Div, body: Div) -> Div {
         col()
             .size_full()
             .min_h_0()
@@ -427,16 +474,7 @@ impl Page {
                     .px(px(if self.compact { 24. } else { 16. }))
                     .pt(px(if self.compact { 24. } else { 16. }))
                     .pb(px(80.))
-                    .child(
-                        line(
-                            title.to_owned(),
-                            if self.small { 18. } else { 24. },
-                            if self.small { 23. } else { 30. },
-                            self.p.button,
-                        )
-                        .font_weight(FontWeight::BLACK),
-                    )
-                    .child(self.help(subtitle.to_owned()).mt(px(2.)).mb(px(32.)))
+                    .child(header.flex_shrink_0().mb(px(32.)))
                     .child(body.flex_shrink_0()),
             )
     }
@@ -464,6 +502,53 @@ mod tests {
             assert!(data.is_none());
             assert_eq!(page.message, "Saved");
         });
+    }
+    #[gpui::test]
+    fn failed_writes_preserve_edits_and_refresh_versions(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        let page = cx.new(|_| {
+            Page::new(
+                gpui::WeakEntity::new_invalid(),
+                |_, _| gpui::div(),
+                "/teams/t/settings",
+                "p",
+                false,
+                false,
+            )
+        });
+        page.update(cx, |p, cx| {
+            p.data = json!({"user":{"id":"me"},"team":{"version":4},"members":[]});
+            p.set_mode("edit");
+            p.field("name", "Team name", "First", cx);
+            p.area("description", "Description", "Old", cx);
+            p.fields["name"].update(cx, |e, cx| e.set_value("My draft", cx));
+            for error in [
+                Error::Timeout,
+                Error::Http(400, json!({"error":"Rejected"})),
+                Error::Http(409, json!({})),
+            ] {
+                p.failed(error);
+                assert!(!p.error.is_empty());
+                assert_eq!(p.data["team"]["version"], 4);
+                assert_eq!(p.value("name", cx), "My draft");
+            }
+            let stale = || Error::Http(409, json!({"conflict":true,"version":5}));
+            p.failed(stale());
+            assert_eq!(p.data, json!({"user":{"id":"me"}}));
+            assert!(p.error.is_empty());
+            assert!(!p.message.is_empty());
+            assert_eq!(p.mode, "edit");
+            p.field("name", "Team name", "Theirs", cx);
+            p.area("description", "Description", "Remote", cx);
+            assert_eq!(p.value("description", cx), "Remote");
+            assert_eq!(p.value("name", cx), "My draft");
+            assert_eq!(p.originals["name"], "First");
+            p.set_mode("delete");
+            p.field("confirm", "Confirmation", "First", cx);
+            p.failed(stale());
+            assert!(p.mode.is_empty());
+            assert!(p.fields.is_empty());
+        })
     }
     #[test]
     fn recovery_pages() {
@@ -570,6 +655,30 @@ impl Page {
     pub fn field(&mut self, key: &str, label: &str, value: &str, cx: &mut Context<Self>) -> Div {
         self.input(key, label, value, ui::editor::Mode::Field, cx)
     }
+    pub fn submit_field(
+        &mut self,
+        key: &str,
+        label: &str,
+        value: &str,
+        cx: &mut Context<Self>,
+        submit: fn(&mut Page, &mut Context<Page>),
+    ) -> Div {
+        let new = !self.fields.contains_key(key);
+        let field = self.field(key, label, value, cx);
+        if new {
+            cx.subscribe(&self.fields[key], move |p, editor, event, cx| {
+                if matches!(event, ui::editor::EditorEvent::Submit(_))
+                    && !p.busy
+                    && p.fields.values().any(|e| e == &editor)
+                {
+                    submit(p, cx);
+                    cx.notify()
+                }
+            })
+            .detach();
+        }
+        field
+    }
     pub fn area(&mut self, key: &str, label: &str, value: &str, cx: &mut Context<Self>) -> Div {
         self.input(key, label, value, ui::editor::Mode::TextArea(6), cx)
     }
@@ -581,6 +690,9 @@ impl Page {
         mode: ui::editor::Mode,
         cx: &mut Context<Self>,
     ) -> Div {
+        if !self.fields.contains_key(key) {
+            self.originals.insert(key.into(), value.to_owned());
+        }
         let editor = self
             .fields
             .entry(key.into())
@@ -592,9 +704,19 @@ impl Page {
                 })
             })
             .clone();
-        editor.update(cx, |e, _| {
+        let original = self.originals.entry(key.into()).or_default();
+        let conflict = editor.update(cx, |e, cx| {
             e.disabled = self.busy;
-            e.palette = self.p
+            e.palette = self.p;
+            if *original != value {
+                if e.value() == original {
+                    e.set_value(value, cx);
+                } else if e.value() != value {
+                    return true;
+                }
+                *original = value.to_owned();
+            }
+            false
         });
         col()
             .min_w_0()
@@ -605,6 +727,9 @@ impl Page {
                 line(label.to_uppercase(), 10., 15., self.p.quiet).font_weight(FontWeight::BOLD)
             })
             .child(editor)
+            .when(conflict, |d| {
+                d.child(self.help(format!("Current server value · {value}")))
+            })
     }
     pub fn value(&self, key: &str, cx: &Context<Self>) -> String {
         self.fields
@@ -619,6 +744,7 @@ impl Page {
         self.choices.retain(|k, _| {
             k.starts_with("filter:") || matches!(k.as_str(), "q" | "period" | "skill" | "path")
         });
+        self.originals.clear();
         self.fields.clear()
     }
     pub fn choose(&self, label: &str, mode: &str, cx: &Context<Self>) -> Div {
@@ -695,7 +821,7 @@ impl Page {
                     .gap(px(12.))
                     .px(px(16.))
                     .rounded(px(4.))
-                    .hover(move |d| d.bg(rgb(hover)))
+                    .when(!active, |d| d.hover(move |d| d.bg(rgb(hover))))
                     .when(active, |d| {
                         d.bg(rgb(if danger {
                             0xe7000b

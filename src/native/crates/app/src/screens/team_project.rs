@@ -147,6 +147,14 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     if !p.mode.starts_with("milestone") {
         return b.child(p.choose("Add milestone", "milestone", cx));
     }
+    if p.mode != "milestone" && editing.is_null() {
+        return b
+            .child(p.help("This milestone was deleted. Your draft is still here."))
+            .child(p.field("name", "Name", "", cx))
+            .child(p.area("description", "Description", "", cx))
+            .child(p.field("targetDate", "Target date", "", cx))
+            .child(p.choose("Discard draft", "", cx));
+    }
     b.child(p.field("name", "Name", s(&editing["name"]), cx))
         .child(p.area("description", "Description", s(&editing["description"]), cx))
         .child(p.field("targetDate", "Target date", s(&editing["targetDate"]), cx))
