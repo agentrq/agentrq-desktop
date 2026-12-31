@@ -869,7 +869,7 @@ fn handoff_uses_a_live_neighbour_or_the_only_online_machine() {
     a.needs_confirmation = Some(true);
     assert_eq!(machine(&[], &[a, b.clone()]), b.id);
 }
-async fn start_agent(api: &Api, space: &str, agent: &str) -> Result<()> {
+pub(crate) async fn start_agent(api: &Api, space: &str, agent: &str) -> Result<()> {
     let report = r::get_workspaces_id_session(space).send(api).await?;
     let sessions = report
         .sessions

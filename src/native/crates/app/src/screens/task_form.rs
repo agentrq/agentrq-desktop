@@ -210,12 +210,21 @@ fn save(
                 ));
             }
             body["task"]["attachments"] = json!(crate::worker::uploads(files)?);
-            Ok(json!(
+            let mut result = json!(
                 r::post_workspaces_id_tasks(&target, &Default::default())
                     .json(&body)
                     .send(&api)
                     .await?
-            ))
+            );
+            // Delivery is committed. A failed launch must not invite duplicate submission.
+            let agent = string(&body["task"], "chosenAgent");
+            if !scheduled
+                && !agent.is_empty()
+                && let Err(reason) = crate::worker::start_agent(&api, &target, agent).await
+            {
+                result["launchError"] = json!(reason.to_string());
+            }
+            Ok(result)
         },
         move |t, result, _| {
             if let Some(key) = result["conflict"].as_str() {
@@ -235,7 +244,10 @@ fn save(
                 })
             }
             t.work.clear();
-            t.visit(return_to)
+            t.visit(return_to);
+            if let Some(reason) = result["launchError"].as_str() {
+                t.toast = Some(format!("Task created. {reason}"))
+            }
         },
         cx,
     )
@@ -344,14 +356,15 @@ async fn read(api: Api, ws: String, edit: String) -> ApiResult<Value> {
     } else {
         None
     };
-    let (presets, account, events, flows) = tokio::join!(
+    let (presets, account, events, flows, skills) = tokio::join!(
         r::get_workspaces_id_presets(&ws).send(&api),
         r::get_account_presets().send(&api),
         r::get_events().send(&api),
-        r::get_workflows().send(&api)
+        r::get_workflows().send(&api),
+        r::get_workspaces_id_skills(&ws).send(&api)
     );
     Ok(
-        json!({"workspace":workspace,"task":task,"presets":presets.ok().and_then(|x|x.presets),"account":account.ok().and_then(|x|x.presets),"events":events.ok().and_then(|x|x.events),"workflows":flows.ok().and_then(|x|x.workflows)}),
+        json!({"workspace":workspace,"task":task,"skills":skills.ok().and_then(|x|x.skills),"presets":presets.ok().and_then(|x|x.presets),"account":account.ok().and_then(|x|x.presets),"events":events.ok().and_then(|x|x.events),"workflows":flows.ok().and_then(|x|x.workflows)}),
     )
 }
 fn options(
@@ -470,6 +483,21 @@ fn options(
             }
         }
         "Presets" => {
+            for skill in list(data, "skills") {
+                let name = string(skill, "name").to_owned();
+                row = row.child(chip(format!("/{name}"), false, p, cx, move |t, _, cx| {
+                    let before = t.work.value("Instructions", cx);
+                    t.work
+                        .replace("Instructions", &format!("{before}/{name} "), cx);
+                    t.work.set("option", "")
+                }))
+            }
+            row = row.child(link(
+                "Manage skills",
+                format!("/workspaces/{root}/settings?tab=skills"),
+                p,
+                cx,
+            ));
             for preset in list(data, "presets").iter().chain(list(data, "account")) {
                 let body = string(preset, "body").to_string();
                 row = row.child(chip(
@@ -494,6 +522,44 @@ fn options(
         "Default" => {
             for (name, k) in CHOICE {
                 panel = panel.child(field_row(t, name, string(original, k), 1, p, cx))
+            }
+            let mut seen = std::collections::HashSet::new();
+            let current = t.work.value("Agent", cx);
+            for (id, label) in t
+                .board
+                .space(target)
+                .into_iter()
+                .flat_map(|space| space.agents.iter().map(|a| (&a.id, &a.name)))
+                .chain(t.registry.iter().map(|(k, v)| (k, v)))
+            {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let id = id.clone();
+                row = row.child(chip(label, id == current, p, cx, move |t, _, cx| {
+                    t.work.replace("Agent", &id, cx);
+                    for k in ["Model", "Effort", "Mode"] {
+                        t.work.replace(k, "", cx)
+                    }
+                }))
+            }
+            if let Some(agent) = t
+                .board
+                .space(target)
+                .and_then(|w| w.agents.iter().find(|a| a.id == current))
+            {
+                for (key, items) in [("Model", &agent.models), ("Effort", &agent.efforts)] {
+                    for (value, label) in items {
+                        let value = value.clone();
+                        row = row.child(chip(
+                            format!("{key} · {label}"),
+                            t.work.value(key, cx) == value,
+                            p,
+                            cx,
+                            move |t, _, cx| t.work.replace(key, &value, cx),
+                        ))
+                    }
+                }
             }
             row = row.child(toggle(
                 t,
@@ -543,7 +609,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .space(&home)
         .map_or_else(|| home.clone(), |w| w.name.clone());
     let back = back_path(t.history.previous(), &home, false);
-    let title = t.field("Task Title", string(&original, "title"), 1, p, cx);
+    let plain = Palette {
+        rail: p.stage,
+        accent: p.stage,
+        ..p
+    };
+    let title = t.field("Task Title", string(&original, "title"), 1, plain, cx);
     let body = t.field(
         "Instructions",
         string(&original, "body"),
@@ -552,60 +623,152 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         } else {
             6
         },
-        p,
+        plain,
         cx,
     );
     let assigned = original["assignee"].as_str().unwrap_or("agent");
-    let mut toolbar = actions();
+    let agent = t.work.or("assignee", assigned) == "agent";
+    let mut toolbar = row()
+        .flex_wrap()
+        .gap(px(if small { 3. } else { 8. }))
+        .px(px(10.))
+        .min_h(px(if small { 44. } else { 52. }))
+        .border_t_1()
+        .border_color(rgb(p.line));
     if !editing {
-        toolbar = toolbar.child(chip("Attach", false, p, cx, attach))
-    }
-    for (name, value) in [("AGENT", "agent"), ("HUMAN", "human")] {
-        toolbar = toolbar.child(choice(t, "assignee", name, value, assigned, p, cx))
-    }
-    for opt in [
-        "Fork",
-        "YOLO",
-        "Schedule",
-        "Wait for",
-        "On completion",
-        "Presets",
-        "Default",
-    ] {
-        if editing && matches!(opt, "Fork" | "Wait for" | "On completion") {
-            continue;
-        }
-        if opt == "YOLO" {
-            if t.work.or("assignee", assigned) == "agent" {
-                toolbar = toolbar.child(toggle(t, opt, original["allowAllCommands"] == true, p, cx))
-            }
-            continue;
-        }
-        let on = t.work.get("option") == opt;
-        let label = if opt == "Fork" && target != home {
-            if target == "new" {
-                "New fork"
-            } else {
-                t.board.space(&target).map_or("Fork", |w| &w.name)
-            }
-        } else {
-            opt
-        };
-        toolbar = toolbar.child(chip(label, on, p, cx, move |t, _, _| {
-            t.work.set("option", if on { "" } else { opt })
-        }))
-    }
-    toolbar = toolbar.child(fill()).child(
-        chip(
-            if editing { "Save" } else { "↑" },
-            true,
-            p,
-            cx,
-            |t, _, cx| submit(t, cx),
+        toolbar = toolbar.child(
+            button("attach", "Attach files", p, cx, attach)
+                .size(px(26.))
+                .justify_center()
+                .child(icon(
+                    r#"<path d="M19 12l-8 8a6 6 0 01-9-9l8-8a4 4 0 016 6l-8 8a2 2 0 01-3-3l8-8"/>"#,
+                    14.,
+                    p.quiet,
+                )),
         )
-        .h(px(36.))
-        .rounded_full(),
-    );
+    }
+    if small {
+        toolbar = toolbar.child(
+            button("assignee", "Switch assignee", p, cx, move |t, _, _| {
+                t.work
+                    .set("assignee", if agent { "human" } else { "agent" })
+            })
+            .size(px(27.))
+            .bg(rgb(p.line))
+            .justify_center()
+            .child(icon(
+                if agent { icons::AGENT } else { icons::PERSON },
+                14.,
+                p.quiet,
+            )),
+        )
+    } else {
+        let mut group = bar(p);
+        for (label, v) in [("AGENT", "agent"), ("HUMAN", "human")] {
+            let active = t.work.or("assignee", assigned) == v;
+            group = group.child(
+                button(label, label, p, cx, move |t, _, _| {
+                    t.work.set("assignee", v)
+                })
+                .h(px(24.))
+                .px(px(12.))
+                .when(active, |d| d.bg(rgb(p.stage)).shadow_sm())
+                .child(
+                    text(label, 10., 14., if active { p.ink } else { p.quiet })
+                        .font_weight(FontWeight::BOLD),
+                ),
+            )
+        }
+        toolbar = toolbar.child(group)
+    }
+    for (opt, svg) in [
+        ("Fork", icons::FORK),
+        ("YOLO", icons::FLAME),
+        (
+            "Schedule",
+            r#"<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5M17 3v5M3 10h18"/>"#,
+        ),
+        (
+            "Wait for",
+            r#"<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>"#,
+        ),
+        ("On completion", r#"<path d="M3 12h18m-6-6l6 6-6 6"/>"#),
+        (
+            "Presets",
+            r#"<path d="M9 3L5 21M19 3l-4 18M3 9h18M3 15h18"/>"#,
+        ),
+        ("Default", r#"<path d="M5 20l7-16 7 16M8 14h8"/>"#),
+    ] {
+        if editing && matches!(opt, "Fork" | "Wait for" | "On completion")
+            || !agent && matches!(opt, "YOLO" | "Default")
+        {
+            continue;
+        }
+        let on = if opt == "YOLO" {
+            t.work.enabled(opt, original["allowAllCommands"] == true)
+        } else {
+            t.work.get("option") == opt
+        };
+        let active = on
+            || opt == "Fork" && target != home
+            || opt == "Wait for" && !t.work.get("blockers").is_empty()
+            || opt == "On completion" && t.work.get("trigger").contains(':')
+            || opt == "Schedule" && matches!(t.work.get("schedule-mode"), "custom" | "picker");
+        let color = if active { p.stage } else { p.quiet };
+        let mut item = button(opt, opt, p, cx, move |t, _, _| {
+            if opt == "YOLO" {
+                t.work.set(opt, (!on).to_string())
+            } else {
+                if opt == "Default" && !on && t.registry.is_empty() && !t.demo {
+                    t.dispatch(Command::Registry)
+                }
+                t.work.set("option", if on { "" } else { opt })
+            }
+        })
+        .h(px(28.))
+        .min_w(px(27.))
+        .gap(px(5.))
+        .justify_center()
+        .border_1()
+        .border_color(rgb(p.line))
+        .bg(rgb(if active { p.ink } else { p.line }))
+        .child(icon(svg, 14., color));
+        if !small && matches!(opt, "YOLO" | "Default") {
+            item = item
+                .px(px(9.))
+                .child(text(opt, 10., 14., color).font_weight(FontWeight::SEMIBOLD))
+        }
+        toolbar = toolbar.child(item)
+    }
+    let ready = !body.read(cx).value().trim().is_empty();
+    toolbar = toolbar
+        .child(fill())
+        .when(!t.work.stack, |d| {
+            d.child(hint(
+                if editing {
+                    "Ctrl + Enter to save"
+                } else {
+                    "Ctrl + Enter to create"
+                },
+                p,
+            ))
+            .child(fill())
+        })
+        .child(
+            button(
+                "send",
+                if editing { "Save task" } else { "Create task" },
+                p,
+                cx,
+                |t, _, cx| submit(t, cx),
+            )
+            .size(px(if small { 28. } else { 36. }))
+            .rounded_full()
+            .justify_center()
+            .bg(rgb(p.ink))
+            .when(!ready, |d| d.opacity(0.35))
+            .child(icon(r#"<path d="M12 20V4M5 11l7-7 7 7"/>"#, 16., p.stage)),
+        );
     let mut files = actions();
     for (i, file) in t.work.files.get(&form).into_iter().flatten().enumerate() {
         files = files.child(chip(
@@ -627,10 +790,18 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     }
     let mut box_ = card(p)
         .border_color(rgb(p.ink))
-        .p(px(8.))
-        .gap(px(6.))
+        .overflow_hidden()
         .child(
             row()
+                .h(px(39.))
+                .px(px(16.))
+                .border_b_1()
+                .border_color(rgb(p.line))
+                .child(icon(
+                    r#"<path d="M12 4H4v16h16v-8M9 15l1-4 9-9 3 3-9 9z"/>"#,
+                    14.,
+                    p.muted,
+                ))
                 .child(workspace_form::placeholder(
                     title,
                     if editing {
@@ -641,27 +812,39 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     p,
                     cx,
                 ))
-                .child(chip("Expand", false, p, cx, move |t, _, cx| {
-                    let key = t.work.key("Instructions");
-                    let before = t.work.value("Instructions", cx);
-                    let expanded = !t.work.enabled("expanded", false);
-                    t.work.set("expanded", expanded.to_string());
-                    t.work.fields.remove(&key);
-                    t.field(
-                        "Instructions",
-                        &before,
-                        if expanded { 18 } else { 6 },
-                        p,
-                        cx,
-                    );
-                })),
+                .child(
+                    button("expand", "Expand", p, cx, move |t, _, cx| {
+                        let key = t.work.key("Instructions");
+                        let before = t.work.value("Instructions", cx);
+                        let expanded = !t.work.enabled("expanded", false);
+                        t.work.set("expanded", expanded.to_string());
+                        t.work.fields.remove(&key);
+                        t.field(
+                            "Instructions",
+                            &before,
+                            if expanded { 18 } else { 6 },
+                            p,
+                            cx,
+                        );
+                    })
+                    .child(icon(
+                        r#"<path d="M3 9V3h6M15 3h6v6M3 15v6h6M21 15v6h-6"/>"#,
+                        14.,
+                        p.muted,
+                    )),
+                ),
         )
-        .child(row().child(workspace_form::placeholder(
-            body,
-            "Provide detailed context or instructions...",
-            p,
-            cx,
-        )))
+        .child(
+            row()
+                .px(px(3.))
+                .min_h(px(160.))
+                .child(workspace_form::placeholder(
+                    body,
+                    "Provide detailed context or instructions...",
+                    p,
+                    cx,
+                )),
+        )
         .child(files)
         .child(toolbar)
         .child(options(t, &home, &target, &data, &original, p, cx));
@@ -691,7 +874,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     column()
         .flex_1()
         .min_h_0()
-        .pt(px(8.))
+        .pt(px(if small { 20. } else { 8. }))
+        .when(small, |d| d.px(px(8.)))
         .on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
             let k = &e.keystroke;
             if k.key == "enter" && (k.modifiers.control || k.modifiers.platform) {
@@ -715,7 +899,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             scroll("task-form")
                 .items_center()
                 .pt(px(if small { 24. } else { 64. }))
-                .px(px(16.))
+                .px(px(if small { 4. } else { 16. }))
                 .child(
                     column()
                         .flex_shrink_0()
@@ -841,7 +1025,9 @@ async fn pinned_workspace_flow() -> ApiResult<()> {
         .send(&api)
         .await?;
     r::get_stats().query("range", "7d").send(&api).await?;
-    r::delete_workspaces_id_tasks_task_id(&fork, &key).send(&api).await?;
+    r::delete_workspaces_id_tasks_task_id(&fork, &key)
+        .send(&api)
+        .await?;
     r::post_workspaces_id_merge(&fork, &Default::default())
         .json(&json!({"deleteFolder":false}))
         .send(&api)
