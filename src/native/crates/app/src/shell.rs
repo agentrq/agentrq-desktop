@@ -789,6 +789,7 @@ impl Render for Desktop {
                 });
             for id in [Some(route.main), route.chat].into_iter().flatten() {
                 let body = match screens::renderer(id) {
+                    _ if id == "V034" && screens::webhooks::selected(&self.path) => screens::account::mount(screens::webhooks::render, &self.path, &self.profile, self.demo, self.dark, w, cx),
                     Outlet::Account(draw) => screens::account::mount(
                         draw,
                         &self.path,

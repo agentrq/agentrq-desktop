@@ -190,9 +190,9 @@ fn enabled(id: &str, user: &Value) -> bool {
     }
 }
 fn demo_user() -> Value {
-    json!({"id":"kai","name":"Kai Patel","email":"kai@example.org","addons":["teams","projects","authn","stripe","webhooks"],"organizationName":"Studio","organizationRole":"owner"})
+    json!({"id":"kai","name":"Kai Patel","email":"kai@example.org","addons":["teams","projects","authn","stripe","webhook"],"organizationName":"Studio","organizationRole":"owner"})
 }
-fn query(path: &str, key: &str) -> String {
+pub(super) fn query(path: &str, key: &str) -> String {
     let search = path
         .split('#')
         .next()
