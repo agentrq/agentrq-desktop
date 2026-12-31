@@ -11,6 +11,7 @@ use semver::Version;
 use serde_json::Value;
 use std::{
     io::{Read, Write},
+    sync::Mutex,
     time::Duration,
 };
 use tempfile::NamedTempFile;
@@ -44,6 +45,39 @@ fn decode(raw: &str) -> Result<String> {
 }
 fn config() -> Value {
     serde_json::from_str(CONFIG).expect("embedded desktop configuration")
+}
+/// The AppImage this process runs from. `APPIMAGE` alone is not proof: a
+/// program started by another AppImage inherits that one's, and an update
+/// would be written over it.
+#[cfg(any(test, target_os = "linux"))]
+fn own_appimage(
+    image: Option<std::ffi::OsString>,
+    mount: Option<std::ffi::OsString>,
+    exe: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let mount = std::path::PathBuf::from(mount?);
+    let inside = mount.is_absolute() && mount.parent().is_some() && exe.starts_with(&mount);
+    image.filter(|_| inside).map(Into::into)
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn appimage() -> Option<std::path::PathBuf> {
+    own_appimage(
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+        &std::env::current_exe().ok()?,
+    )
+}
+/// The version signed with the package must be the one the feed announced, or
+/// an older release could be offered under a newer number. The comment is
+/// covered by the signature, so it is read only after that was checked.
+fn signed_for(comment: &str, version: &Version) -> Result<()> {
+    comment
+        .split('\t')
+        .find_map(|field| field.strip_prefix("version:"))
+        .and_then(|signed| Version::parse(signed).ok())
+        .filter(|signed| signed == version)
+        .map(|_| ())
+        .ok_or_else(|| "The update was not signed for this version".into())
 }
 fn client() -> Result<reqwest::blocking::Client> {
     reqwest::blocking::Client::builder()
@@ -82,13 +116,20 @@ fn select(feed: &Value, current: &Version, os: &str, arch: &str) -> Result<Optio
         signature: text(&record["signature"])?.to_owned(),
     }))
 }
+/// Linux updates replace an AppImage. A .deb is its package manager's.
+fn packaged() -> bool {
+    #[cfg(target_os = "linux")]
+    return appimage().is_some();
+    #[cfg(not(target_os = "linux"))]
+    true
+}
 impl Settings {
     pub fn installed(demo: bool) -> Self {
         Self {
             enabled: cfg!(feature = "distribution")
                 && !cfg!(feature = "preview")
                 && !demo
-                && (!cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()),
+                && packaged(),
         }
     }
 
@@ -159,6 +200,7 @@ impl Available {
             });
         }
         verifier.finalize().map_err(err)?;
+        signed_for(sig.trusted_comment(), &self.version)?;
         file.as_file().sync_all().map_err(err)?;
         report(UpdaterEvent::Downloaded {
             version: Some(self.version.to_string()),
@@ -170,9 +212,7 @@ impl Verified {
     pub fn install(self) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
-            let image = std::env::var_os("APPIMAGE")
-                .map(std::path::PathBuf::from)
-                .ok_or("Requires a packaged AppImage")?;
+            let image = appimage().ok_or("Requires a packaged AppImage")?;
             replace(self.0, &image)?;
             relaunching()?;
             std::process::Command::new(image).spawn().map_err(err)?;
@@ -181,8 +221,9 @@ impl Verified {
         {
             let path = self.0.into_temp_path().keep().map_err(err)?;
             relaunching()?;
+            // What the installed app passes: no wizard, and start again after.
             std::process::Command::new(path)
-                .arg("/UPDATE")
+                .args(["/P", "/R", "/UPDATE"])
                 .spawn()
                 .map_err(err)?;
         }
@@ -275,6 +316,16 @@ pub(crate) fn schedule(window: &mut gpui::Window, cx: &mut gpui::App) {
 }
 
 static IN_PROGRESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The last version a timer asked about.
+static ASKED: Mutex<Option<Version>> = Mutex::new(None);
+
+/// A timer asks once about each version, so Cancel is not undone a quarter of
+/// an hour later. Check for Updates always asks.
+fn ask(asked: &mut Option<Version>, version: &Version, automatic: bool) -> bool {
+    let repeated = asked.as_ref() == Some(version);
+    *asked = Some(version.clone());
+    !(automatic && repeated)
+}
 struct Check;
 impl Drop for Check {
     fn drop(&mut self) {
@@ -302,6 +353,13 @@ fn check(window: &mut gpui::Window, cx: &mut gpui::App, automatic: bool) {
                 let Some(package) = package else {
                     return Ok::<_, String>("AgentRQ is up to date");
                 };
+                if !ask(
+                    &mut ASKED.lock().unwrap_or_else(|e| e.into_inner()),
+                    &package.version,
+                    automatic,
+                ) {
+                    return Ok("");
+                }
                 quiet = false;
                 let question = format!("Download and install AgentRQ {}?", package.version);
                 let answer = cx
@@ -371,6 +429,74 @@ fn disabled_and_targets() {
         feed["version"] = "1.0.2".into();
         assert!(select(&feed, &v, os, arch).is_err());
     }
+}
+#[test]
+fn an_appimage_is_trusted_only_from_inside_its_mount() {
+    use std::path::{Path, PathBuf};
+    let root = if cfg!(windows) { r"C:\" } else { "/" };
+    let at = |p: &str| Path::new(root).join(p);
+    let mount = at("tmp/.mount_a");
+    let image = Some("/opt/AgentRQ.AppImage".into());
+    let inside = mount.join("usr/bin/agentrq-tauri");
+    let own = |image: &Option<std::ffi::OsString>, mount: &Path, exe: &Path| {
+        own_appimage(image.clone(), Some(mount.into()), exe)
+    };
+    assert_eq!(
+        own(&image, &mount, &inside),
+        Some(PathBuf::from("/opt/AgentRQ.AppImage"))
+    );
+    // Another program's AppImage, inherited by an installed package.
+    assert_eq!(own(&image, &mount, &at("usr/bin/agentrq-tauri")), None);
+    assert_eq!(own(&image, Path::new(root), &inside), None);
+    assert_eq!(own(&image, Path::new(""), &inside), None);
+    assert_eq!(own(&None, &mount, &inside), None);
+    assert_eq!(own_appimage(image, None, &inside), None);
+}
+#[test]
+fn a_package_signed_for_another_version_is_refused() {
+    let version = Version::new(1, 2, 3);
+    let comment = "timestamp:1\tfile:AgentRQ.app.tar.gz\tversion:1.2.3";
+    assert!(signed_for(comment, &version).is_ok());
+    for bad in [
+        "timestamp:1\tfile:AgentRQ.app.tar.gz",
+        "timestamp:1\tversion:1.2.2",
+        "timestamp:1\tfile:version:1.2.3",
+        "version:nonsense",
+    ] {
+        assert!(signed_for(bad, &version).is_err(), "{bad}");
+    }
+}
+#[test]
+fn a_timer_asks_once_about_a_version() {
+    let mut asked = None;
+    let one = Version::new(1, 0, 0);
+    assert!(ask(&mut asked, &one, true));
+    assert!(!ask(&mut asked, &one, true));
+    assert!(ask(&mut asked, &one, false));
+    assert!(ask(&mut asked, &Version::new(1, 0, 1), true));
+}
+/// Run by hand or in CI with a published package and its feed signature.
+#[test]
+#[ignore = "needs a released package"]
+fn a_released_package_verifies() {
+    let var = |name| std::env::var(name).unwrap();
+    let key = PublicKey::decode(
+        &decode(text(&config()["plugins"]["updater"]["pubkey"]).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let signature = Signature::decode(&decode(&var("UPDATE_SIGNATURE")).unwrap()).unwrap();
+    let data = std::fs::read(var("UPDATE_PACKAGE")).unwrap();
+    let mut verifier = key.verify_stream(&signature).unwrap();
+    verifier.update(&data);
+    verifier.finalize().unwrap();
+    signed_for(
+        signature.trusted_comment(),
+        &Version::parse(&var("UPDATE_VERSION")).unwrap(),
+    )
+    .unwrap();
+    let mut verifier = key.verify_stream(&signature).unwrap();
+    verifier.update(&data[..data.len() - 1]);
+    assert!(verifier.finalize().is_err());
 }
 #[cfg(target_os = "linux")]
 #[test]
