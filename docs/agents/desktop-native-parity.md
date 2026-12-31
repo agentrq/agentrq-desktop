@@ -134,3 +134,12 @@ element rectangles, horizontal overflow, line starts by UTF-16 offset in
 direct text nodes and a SHA-256 digest. Source switches focus the preview
 radio then use Right. The archive toggle uses Enter. Fork actions use
 Shift+F10 then Enter. The disabled deletion button is never submitted.
+
+A separate Linux check of Pro 8883f8f with the same core covers the change
+to assigned plan names and ended-plan messages. Of 56 light 1× examples at
+1024 px, 52 matched the preview exactly. The other four changed only inside
+the button behind a deletion dialog and reproduced on the same build.
+Move the pointer off the opener before comparing. All 168 preview dialog
+pairs then matched, as did 72 repeats on the desktop pins. See the
+comparison hashes on task `0oTsNsHYTqp`. This last comparison used the
+active Pro plan fixture and does not cover every assigned plan name.
