@@ -73,8 +73,17 @@ pub struct Space {
     pub commands: Vec<String>,
     pub agents: Vec<Agent>,
 }
+#[derive(Clone)]
+pub struct Permission {
+    pub message: String,
+    pub request: String,
+    pub tool: String,
+    pub input: String,
+    pub whole: bool,
+}
 #[derive(Clone, Default)]
 pub struct Task {
+    pub permission: Option<Permission>,
     pub key: Key,
     pub title: String,
     pub status: String,

@@ -42,6 +42,7 @@ pub fn summary(t: api::Task) -> Option<Task> {
                         )
                 }));
     Some(Task {
+        permission: None,
         key: Key {
             space: t.workspace_id?,
             id: t.id?,
@@ -272,6 +273,70 @@ fn metadata(v: Option<Value>) -> Value {
         v => v.unwrap_or_default(),
     }
 }
+// Keep the exact preview, including JSON numbers and duplicate keys. Show
+// otherwise invisible characters before offering a decision.
+fn visible(raw: &str) -> String {
+    let mut result = String::new();
+    for c in raw.chars() {
+        if !matches!(c, '\n' | '\t' | '\'' | '"' | '\\')
+            && (c.escape_debug().count() > 1
+                || matches!(
+                    c,
+                    '\u{034f}'
+                        | '\u{115f}'
+                        | '\u{1160}'
+                        | '\u{2800}'
+                        | '\u{3164}'
+                        | '\u{ffa0}'
+                        | '\u{fe00}'..='\u{fe0f}'
+                ))
+        {
+            result.push_str(&format!("⟨U+{:04X}⟩", c as u32))
+        } else {
+            result.push(c)
+        }
+    }
+    result
+}
+fn permission(id: &str, meta: &Value) -> Permission {
+    let field = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| meta[*k].as_str().filter(|s| !s.is_empty()))
+            .unwrap_or_default()
+    };
+    let raw = field(&["inputPreview", "input_preview", "args"]);
+    let preview = raw.trim();
+    let tool = visible(field(&["toolName", "tool_name", "tool"]));
+    let whole = meta["truncated"] != true
+        && tool.chars().count() <= 128
+        && !matches!(preview, "" | "null")
+        && !preview.contains("(value unserializable)")
+        && !(preview.contains('⋯') && preview.contains("elided"))
+        && !preview.ends_with('…')
+        && match serde_json::from_str::<Value>(preview) {
+            Ok(Value::Object(map)) => !map.is_empty(),
+            Ok(_) => true,
+            Err(_) => {
+                !preview.starts_with(['{', '"'])
+                    && (!preview.starts_with('[') || preview.starts_with("[ "))
+            }
+        };
+    Permission {
+        message: id.into(),
+        request: field(&["requestId", "request_id"]).into(),
+        tool,
+        input: visible(raw),
+        whole,
+    }
+}
+pub fn pending_permission(message: &api::Message) -> Option<Permission> {
+    let meta = message.metadata.as_ref()?;
+    if meta["type"] != "permission_request" || meta["status"] != "pending" {
+        return None;
+    }
+    let p = permission(message.id.as_deref()?, meta);
+    (!p.request.is_empty()).then_some(p)
+}
 pub fn message(m: api::Message) -> Message {
     let text = m.text.unwrap_or_default();
     let id = m.id.unwrap_or_default();
@@ -284,13 +349,13 @@ pub fn message(m: api::Message) -> Message {
             .to_owned()
     };
     let activity = if meta["type"] == "permission_request" {
-        let input = field("inputPreview", "input_preview");
+        let p = permission(&id, &meta);
         Some(Activity::Permission {
             id: id.clone(),
-            tool: field("toolName", "tool_name"),
-            complete: meta["truncated"] != true && !input.ends_with('…'),
-            input,
-            reason: field("reason", "description"),
+            tool: p.tool,
+            complete: p.whole && !p.request.is_empty(),
+            input: p.input,
+            reason: visible(&field("reason", "description")),
             state: match meta["status"].as_str() {
                 Some("pending") => State::Waiting,
                 Some("allow" | "allow_always") => State::Answered(Decision::Allow),
@@ -341,6 +406,34 @@ mod tests {
         assert!(!message(m.clone()).waiting);
         m.not_delivered = Some(true);
         assert!(message(m).waiting);
+    }
+    #[test]
+    fn review_uses_exact_input_and_rejects_partial_previews() {
+        for input in [
+            "",
+            "null",
+            "{ }",
+            "{\"command\":",
+            "ls…",
+            "⋯ 200 characters elided ⋯",
+            "(value unserializable)",
+        ] {
+            assert!(!permission("m", &json!({"args":input})).whole);
+        }
+        let mut m = api::Message {
+            id: Some("m".into()),
+            metadata: Some(
+                json!({"type":"permission_request","request_id":"abc","status":"pending","tool":"Read","args":"x\u{200b}y"}),
+            ),
+            ..Default::default()
+        };
+        let p = pending_permission(&m).unwrap();
+        assert!(p.whole);
+        assert_eq!(p.input, "x⟨U+200B⟩y");
+        assert_eq!(p.request, "abc");
+        assert_eq!(visible("a'\\b\tc\n"), "a'\\b\tc\n");
+        m.metadata.as_mut().unwrap()["status"] = json!("allow");
+        assert!(pending_permission(&m).is_none());
     }
     #[test]
     fn message_types() {

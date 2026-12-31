@@ -404,6 +404,12 @@ impl Stream {
             .filter_map(|thread| {
                 let mut t = records::summary(thread.task.clone())?;
                 if !matches!(t.status.as_str(), "completed" | "rejected") {
+                    t.permission = thread
+                        .message_order
+                        .iter()
+                        .rev()
+                        .filter_map(|((_, id), _)| thread.messages.get(id))
+                        .find_map(|m| records::pending_permission(m));
                     t.pending |= thread
                         .messages
                         .values()
@@ -1057,6 +1063,7 @@ pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
                     ..Default::default()
                 },
             )
+            .acknowledgement()
             .send(api)
             .await?;
         }

@@ -230,7 +230,7 @@ impl Desktop {
                 let selected = task.key.clone();
                 let menu_key = task.key.clone();
                 let review = task.key.clone();
-                let task_proposal = task.proposal;
+
                 section = section.child(
                     row()
                         .group("task-row")
@@ -267,14 +267,7 @@ impl Desktop {
                                     "Review",
                                     p,
                                     cx,
-                                    move |t, _, _| {
-                                        if task_proposal {
-                                            t.selected = review.clone();
-                                            t.popup = Some(Popup::Task)
-                                        } else {
-                                            t.visit(review.path("/tasks/pending"))
-                                        }
-                                    },
+                                    move |t, _, _| t.visit(review.path("/tasks/pending")),
                                 )
                                 .p(px(6.))
                                 .child("Review"),
@@ -308,6 +301,72 @@ impl Desktop {
                             )
                         }),
                 );
+                if status == "pending"
+                    && self.team().is_empty()
+                    && (task.proposal || task.permission.is_some())
+                {
+                    let mut detail = column().gap(px(6.)).pl(px(18.)).pb(px(12.));
+                    let mut actions = row().gap(px(8.));
+                    let mut allow = true;
+                    if let Some(prompt) = &task.permission {
+                        let limit = if narrow { 32 } else { 80 };
+                        let lines = prompt
+                            .input
+                            .split('\n')
+                            .map(|s| s.chars().count().max(1).div_ceil(limit))
+                            .sum::<usize>();
+                        allow = prompt.whole && lines <= 4;
+                        detail = detail.child(
+                            text(prompt.tool.clone(), 12., 18., p.ink)
+                                .font_weight(FontWeight::SEMIBOLD),
+                        );
+                        if lines <= 4 {
+                            detail = detail.child(
+                                text(prompt.input.clone(), 12., 18., p.button)
+                                    .p(px(8.))
+                                    .bg(rgb(p.hover)),
+                            );
+                        }
+                        if !allow {
+                            detail = detail.child(text(
+                                "Open the task to review the request.",
+                                12.,
+                                18.,
+                                p.pending,
+                            ))
+                        }
+                    }
+                    for (label, yes) in [("Allow", true), ("Deny", false)] {
+                        if yes && !allow {
+                            continue;
+                        }
+                        let k = task.key.clone();
+                        let request = task
+                            .permission
+                            .as_ref()
+                            .map(|q| (q.message.clone(), q.request.clone()));
+                        actions = actions.child(
+                            button(format!("{label}-{}", k.id), label, p, cx, move |t, _, _| {
+                                if let Some((id, req)) = &request {
+                                    t.dispatch(Command::Permission(
+                                        k.clone(),
+                                        id.clone(),
+                                        req.clone(),
+                                        yes,
+                                    ))
+                                } else {
+                                    t.dispatch(Command::Change(k.clone(), Change::Proposal(yes)))
+                                }
+                            })
+                            .px(px(12.))
+                            .py(px(6.))
+                            .bg(rgb(if yes { p.ink } else { 0xb42318 }))
+                            .text_color(rgb(if yes { p.stage } else { 0xffffff }))
+                            .child(label),
+                        )
+                    }
+                    section = section.child(detail.child(actions))
+                }
             }
             list = list.child(section)
         }

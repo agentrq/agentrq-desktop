@@ -344,6 +344,29 @@ impl<T: DeserializeOwned> Request<T> {
         })
     }
 }
+impl Request<()> {
+    /// The permission and elicitation handlers acknowledge a decision with
+    /// plain OK. Keep JSON decoding strict on routes that return data.
+    pub fn acknowledgement(mut self) -> Self {
+        self.decode = |body| match body.as_slice() {
+            b"" | b"OK" => Ok(()),
+            _ => Ok(serde_json::from_slice(&body)?),
+        };
+        self
+    }
+}
+
+#[test]
+fn accepts_plain_acknowledgement_only_on_opted_in_unit_routes() {
+    let request = || Request::<()>::new(http::Method::POST, "/review", &[]);
+    assert!((request().decode)(b"OK".to_vec()).is_err());
+    let decode = request().acknowledgement().decode;
+    for value in ["OK", "", "null"] {
+        assert!(decode(value.as_bytes().to_vec()).is_ok());
+    }
+    assert!(decode(b"Unexpected response".to_vec()).is_err());
+}
+
 impl Request<Vec<u8>> {
     pub(crate) fn binary(mut self) -> Self {
         self.decode = Ok;

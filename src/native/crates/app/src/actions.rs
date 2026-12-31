@@ -99,6 +99,7 @@ pub(crate) async fn submit(api: &Api, k: &Key, change: Change) -> Result<Option<
                     ..Default::default()
                 },
             )
+            .acknowledgement()
             .send(api)
             .await?;
         }
