@@ -36,9 +36,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     } else {
         b = b.child(p.title(s(&org["name"]).to_owned()))
     }
-    b = b
-        .child(p.help(format!("Plan · {}", s(&org["plan"]))))
-        .child(p.heading("People"));
+    if let Some(plan) = plan_name(org) {
+        b = b.child(p.help(format!("Plan · {plan}")))
+    }
+    b = b.child(p.heading("People"));
     for m in members {
         let id = s(&m["userId"]).to_owned();
         let mut person = row()
@@ -140,7 +141,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     }
     for a in list(&p.data["accounts"]["accounts"]) {
         let id = a["accountId"].clone();
-        if id != p.data["user"]["accountId"] && id != p.data["user"]["id"] {
+        let active = p.data["user"]["accountId"]
+            .as_str()
+            .unwrap_or(s(&p.data["user"]["id"]));
+        if id != active {
             b = b.child(p.button(
                 &format!("Switch to {}", s(&a["name"])),
                 cx,
@@ -164,4 +168,33 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         b = b.child(p.choose("Delete organization", "delete", cx))
     }
     b
+}
+
+fn plan_name(org: &Value) -> Option<String> {
+    let named = |name: &str| {
+        let mut text = name.to_owned();
+        if let Some(initial) = text.get_mut(..1) {
+            initial.make_ascii_uppercase()
+        }
+        text
+    };
+    match s(&org["plan"]) {
+        "" | "unknown" => None,
+        plan => Some(match s(&org["licenseType"]) {
+            "" => named(plan),
+            kind => format!("{} ({})", named(plan), named(kind)),
+        }),
+    }
+}
+#[test]
+fn plan_is_only_shown_when_known() {
+    assert_eq!(plan_name(&json!({"plan":"unknown"})), None);
+    assert_eq!(
+        plan_name(&json!({"plan":"licensed","licenseType":"commercial"})).as_deref(),
+        Some("Licensed (Commercial)")
+    );
+    assert_eq!(
+        plan_name(&json!({"plan":"studio"})).as_deref(),
+        Some("Studio")
+    );
 }
