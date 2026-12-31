@@ -78,8 +78,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         return t.pending(p);
     };
     let count = data["total"].as_u64().unwrap_or_default();
-    let mut page=scroll("paused").px(px(16.)).pt(px(8.)).gap(px(24.)).child(row().gap(px(16.))
-        .child(column().flex_1().child(heading("Paused work",small,p)).child(hint("What people who left had set up. What you start again is yours from then on.",p)))
+    let mut page=scroll("paused").px(px(16.)).pt(px(8.)).gap(px(24.)).child(div().flex().when(small,|d|d.flex_col()).gap(px(16.)).flex_shrink_0()
+        .child(column().min_w_0().when(!small,|d|d.flex_1()).child(heading("Paused work",small,p)).child(hint("What people who left had set up. What you start again is yours from then on.",p)))
         .when(count>1,|d|d.child(chip(format!("Start all {count}"),true,p,cx,|t,_,cx|start(t,"all","",cx)).h(px(38.)))));
     if count == 0 {
         page = page.child(
