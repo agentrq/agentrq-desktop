@@ -11,7 +11,6 @@ pub(crate) mod operations;
 mod analytics;
 mod billing;
 mod connection;
-mod event_detail;
 mod git_hub_callback;
 mod git_lab_callback;
 mod hook_new;
@@ -106,7 +105,7 @@ pub fn renderer(id: &str) -> Outlet {
         "AV017" => team_workspace_settings::render,
         "V002" => connection::render,
         "V005" => account_settings::render,
-        "V006" => event_detail::render,
+        "V006" => return Outlet::Operations("V006"),
         "V007" => return Outlet::Operations("V007"),
         "V008" => return Outlet::Account(git_hub_callback::render),
         "V009" => return Outlet::Account(git_lab_callback::render),

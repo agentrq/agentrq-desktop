@@ -83,6 +83,8 @@ macro_rules! save {
     }};
 }
 // Screen modules
+#[path = "event_detail.rs"]
+mod event_detail;
 #[path = "events.rs"]
 mod events;
 
@@ -178,6 +180,7 @@ struct Ops {
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
+        "V006" => event_detail::load(api, id).await,
         "V007" => events::load(api, id).await,
         _ => unreachable!(),
     }
@@ -238,6 +241,7 @@ impl Ops {
         if self.demo {
             self.data = match key {
                 // Demo page
+                "V006" => event_detail::demo(&id),
                 "V007" => events::demo(&id),
                 _ => unreachable!(),
             };
@@ -537,6 +541,7 @@ impl Render for Ops {
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
+                "V006" => event_detail::render(self, cx),
                 "V007" => events::render(self, cx),
                 _ => unreachable!(),
             })
