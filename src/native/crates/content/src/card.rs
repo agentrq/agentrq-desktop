@@ -80,6 +80,70 @@ fn truth(v: &V) -> bool {
         _ => true,
     }
 }
+fn date_field(c: &V, value: &str) -> String {
+    let (s, len) = match (c["enableTime"] == true, c["enableDate"] == true) {
+        (true, false) => (value.rsplit('T').next().unwrap_or(value), 5),
+        (true, true) => (value, 16),
+        _ => (value, 10),
+    };
+    s.get(..len).unwrap_or(s).to_owned()
+}
+fn valid_date(c: &V) -> bool {
+    let s = string(&c["value"]);
+    if s.is_empty() {
+        return true;
+    }
+    let value = date_field(c, &s);
+    let valid = match (c["enableTime"] == true, c["enableDate"] == true) {
+        (true, false) => chrono::NaiveTime::parse_from_str(&value, "%H:%M").is_ok(),
+        (true, true) => chrono::NaiveDateTime::parse_from_str(&value, "%Y-%m-%dT%H:%M").is_ok(),
+        _ => chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d").is_ok(),
+    };
+    valid
+        && c["min"].as_str().is_none_or(|s| value >= date_field(c, s))
+        && c["max"].as_str().is_none_or(|s| value <= date_field(c, s))
+}
+fn format_date(s: &str, pattern: &str) -> String {
+    let Some(dt) = chrono::DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|dt| dt.naive_local())
+        .or_else(|| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").ok())
+        .or_else(|| s.parse::<chrono::NaiveDate>().ok()?.and_hms_opt(0, 0, 0))
+    else {
+        return String::new();
+    };
+    static TOKENS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new("'(?:[^']|'')*'|y+|M+|d+|E+|H+|h+|m+|s+|a+").unwrap()
+    });
+    TOKENS
+        .replace_all(pattern, |caps: &regex::Captures| {
+            let token = &caps[0];
+            let spec = match token {
+                "yy" => "%y",
+                "yyyy" | "y" => "%Y",
+                "MMMM" => "%B",
+                "MMM" => "%b",
+                "MM" => "%m",
+                "M" => "%-m",
+                "d" => "%-d",
+                "dd" => "%d",
+                "EEEE" => "%A",
+                "E" | "EE" | "EEE" => "%a",
+                "h" => "%-I",
+                "hh" => "%I",
+                "H" => "%-H",
+                "HH" => "%H",
+                "m" => "%-M",
+                "mm" => "%M",
+                "ss" => "%S",
+                "s" => "%-S",
+                "a" => "%p",
+                _ => return token.trim_matches(char::from(39)).to_owned(),
+            };
+            dt.format(spec).to_string()
+        })
+        .into_owned()
+}
 fn resolve(v: &V, model: &V, scope: &str) -> V {
     if let Some(s) = v["@path"].as_str() {
         return model.pointer(&path(s, scope)).cloned().unwrap_or_default();
@@ -150,7 +214,11 @@ fn resolve(v: &V, model: &V, scope: &str) -> V {
                     val.as_f64().unwrap_or_default()
                 ));
             }
+            "formatDate" => return json!(format_date(&s, &string(&a["format"]))),
             "pluralize" => {
+                if val.as_f64() == Some(0.) && a.get("zero").is_some() {
+                    return a["zero"].clone();
+                }
                 return a[if val.as_f64() == Some(1.) {
                     "one"
                 } else {
@@ -213,7 +281,11 @@ impl Card {
         let error = array(&c["@checks"])
             .iter()
             .find(|r| !truth(&r["condition"]))
-            .map(|r| r["message"].as_str().unwrap_or("Invalid value").to_owned());
+            .map(|r| r["message"].as_str().unwrap_or("Invalid value").to_owned())
+            .or_else(|| {
+                (c["component"] == "DateTimeInput" && !valid_date(&c))
+                    .then(|| "Invalid date or time".to_owned())
+            });
         let index = self.nodes.len();
         let document = (c["component"] == "Text").then(|| Document::parse(&string(&c["text"])));
         let binding = src["value"]["@path"]
@@ -263,7 +335,9 @@ impl Card {
             return None;
         }
         if let Some(url) = c["url"].as_str() {
-            return crate::markdown::target(url).map(Action::Link);
+            let lower = url.to_ascii_lowercase();
+            return (lower.starts_with("https://") || lower.starts_with("http://"))
+                .then(|| Action::Link(url.to_owned()));
         }
         if self.status != Status::Ready {
             return None;
@@ -342,7 +416,8 @@ impl Card {
         let mut editors = v.editors.borrow_mut();
         for n in &self.nodes {
             let c = &n.props;
-            if !matches!(c["component"].as_str(), Some("TextField" | "DateTimeInput"))
+            let filter = c["component"] == "ChoicePicker" && c["filterable"] == true;
+            if !filter && !matches!(c["component"].as_str(), Some("TextField" | "DateTimeInput"))
                 || matches!(
                     c["variant"].as_str(),
                     Some("obscured" | "number" | "longText")
@@ -352,11 +427,25 @@ impl Card {
             }
             let key = (n.id.clone(), n.path.clone());
             let (editor, _) = editors.entry(key.clone()).or_insert_with(|| {
-                let editor =
-                    cx.new(|cx| Editor::new(Mode::Field, string(&c["label"]), v.palette, cx));
+                let editor = cx.new(|cx| {
+                    Editor::new(
+                        Mode::Field,
+                        if filter {
+                            "Filter".to_owned()
+                        } else {
+                            string(&c["label"])
+                        },
+                        v.palette,
+                        cx,
+                    )
+                });
                 let send = v.send.clone();
                 let sub = w.subscribe(&editor, cx, move |e, event, w, cx| {
                     if matches!(event, EditorEvent::Changed) {
+                        if filter {
+                            w.refresh();
+                            return;
+                        }
                         let value = json!(e.read(cx).value());
                         send(
                             Action::Card(Interaction::Edit {
@@ -371,11 +460,14 @@ impl Card {
                 });
                 (editor, sub)
             });
-            let value = string(&c["value"]);
+            let mut value = string(&c["value"]);
+            if c["component"] == "DateTimeInput" {
+                value = date_field(c, &value)
+            }
             editor.update(cx, |e, cx| {
                 e.disabled = self.status != Status::Ready;
                 e.palette = v.palette;
-                if e.value() != value {
+                if !filter && e.value() != value {
                     e.set_value(&value, cx)
                 }
             });
@@ -385,9 +477,9 @@ impl Card {
             .text_size(px(14.))
             .text_color(rgb(v.palette.ink))
             .line_height(px(21.))
-            .child(self.draw(0, v))
+            .child(self.draw(0, v, cx))
     }
-    fn draw(&self, i: usize, v: &View) -> AnyElement {
+    fn draw(&self, i: usize, v: &View, cx: &App) -> AnyElement {
         let n = &self.nodes[i];
         let c = &n.props;
         let p = v.palette;
@@ -396,7 +488,7 @@ impl Card {
         let label = string(&c["label"]);
         let val = &c["value"];
         let active = self.status == Status::Ready;
-        let child = |idx: usize| n.children.get(idx).map(|&j| self.draw(j, v));
+        let child = |idx: usize| n.children.get(idx).map(|&j| self.draw(j, v, cx));
         let mut d = div()
             .min_w_0()
             .when(c["weight"].as_f64().unwrap_or(0.) > 0., |d| d.flex_1());
@@ -446,7 +538,7 @@ impl Card {
                     Some("spaceAround") => d.justify_around(),
                     _ => d,
                 };
-                d = d.children(ids.into_iter().map(|j| self.draw(j, v)))
+                d = d.children(ids.into_iter().map(|j| self.draw(j, v, cx)))
             }
             "Card" => {
                 d = d
@@ -534,44 +626,138 @@ impl Card {
                 )
             }
             "CheckBox" => {
-                d = d.child(button(
-                    format!("check-{i}"),
-                    format!("{} {label}", if truth(val) { "☑" } else { "☐" }),
-                    edit(n, json!(!truth(val))),
-                ))
+                let change = edit(n, json!(!truth(val)));
+                d = d.child(
+                    ui::forms::Toggle::CheckBox
+                        .render(("check", i), &label, truth(val), p, move |_, w, cx| {
+                            if active {
+                                send(change.clone(), w, cx)
+                            }
+                        })
+                        .when(!active, |b| b.opacity(0.6)),
+                )
             }
             "ChoicePicker" => {
-                d = d.child(label);
-                let mut group = div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(5.))
-                    .when(c["displayStyle"] != "chips", |d| d.flex_col());
-                for (k, opt) in array(&c["options"]).iter().enumerate() {
-                    let checked = array(val).contains(&opt["value"]);
-                    group = group.child(
-                        button(
-                            format!("pick-{i}-{k}"),
-                            format!(
-                                "{}{}",
-                                if checked { "✓ " } else { "" },
-                                string(&opt["label"])
-                            ),
-                            edit(
-                                n,
-                                toggle(val, &opt["value"], c["variant"] == "multipleSelection"),
-                            ),
-                        )
-                        .when(checked, |b| b.bg(rgb(p.hover))),
-                    )
+                d = d.child(label.clone());
+                let mut query = String::new();
+                if c["filterable"] == true
+                    && let Some((editor, _)) =
+                        v.editors.borrow().get(&(n.id.clone(), n.path.clone()))
+                {
+                    query = editor.read(cx).value().trim().to_lowercase();
+                    d = d.child(editor.clone());
                 }
-                d = d.child(group)
+                let multi = c["variant"] == "multipleSelection";
+                let chips = c["displayStyle"] == "chips";
+                let options = array(&c["options"])
+                    .iter()
+                    .filter(|o| string(&o["label"]).to_lowercase().contains(&query))
+                    .collect::<Vec<_>>();
+                let changes = options
+                    .iter()
+                    .map(|o| edit(n, toggle(val, &o["value"], multi)))
+                    .collect::<Vec<_>>();
+                let checked = |opt: &&V| array(val).contains(&opt["value"]);
+                if !chips && !multi && !options.is_empty() {
+                    let selected = options.iter().position(checked).unwrap_or(options.len());
+                    let names = options
+                        .iter()
+                        .map(|o| o["label"].as_str().unwrap_or(""))
+                        .collect::<Vec<_>>();
+                    d = d.child(
+                        ui::forms::radios(
+                            ("radio", i),
+                            &label,
+                            &names,
+                            selected,
+                            p,
+                            move |index, w, cx| {
+                                if active && let Some(change) = changes.get(index) {
+                                    send(change.clone(), w, cx)
+                                }
+                            },
+                        )
+                        .when(!active, |b| b.opacity(0.6)),
+                    );
+                } else {
+                    let mut group = div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(5.))
+                        .when(!chips, |d| d.flex_col());
+                    for (k, (opt, change)) in options.iter().zip(changes).enumerate() {
+                        let key = format!("pick-{i}-{k}");
+                        let name = string(&opt["label"]);
+                        if chips {
+                            group =
+                                group.child(button(key, name, change).when(checked(opt), |b| {
+                                    b.bg(rgb(p.hover)).text_color(rgb(p.ink))
+                                }))
+                        } else {
+                            let send = v.send.clone();
+                            group = group.child(
+                                ui::forms::Toggle::CheckBox
+                                    .render(
+                                        SharedString::from(key),
+                                        &name,
+                                        checked(opt),
+                                        p,
+                                        move |_, w, cx| {
+                                            if active {
+                                                send(change.clone(), w, cx)
+                                            }
+                                        },
+                                    )
+                                    .when(!active, |b| b.opacity(0.6)),
+                            )
+                        }
+                    }
+                    d = d.child(group)
+                }
             }
             "Slider" => {
                 let min = c["min"].as_f64().unwrap_or(0.);
                 let max = c["max"].as_f64().unwrap_or(100.).max(min);
                 let x = val.as_f64().unwrap_or(min).clamp(min, max);
                 let step = (max - min) / c["steps"].as_f64().unwrap_or(100.).max(1.);
+                let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
+                let rect = bounds.clone();
+                let path = n.path.clone();
+                let component = n.id.clone();
+                let slide = move |pos: Point<Pixels>, w: &mut Window, cx: &mut App| {
+                    let b = bounds.get();
+                    if !active || step <= 0. || b.size.width <= px(0.) {
+                        return;
+                    }
+                    let f = ((pos.x - b.left()) / b.size.width).clamp(0., 1.) as f64;
+                    let y = (min + ((max - min) * f / step).round() * step).clamp(min, max);
+                    send(
+                        Action::Card(Interaction::Edit {
+                            component: component.clone(),
+                            path: path.clone(),
+                            value: json!(y),
+                        }),
+                        w,
+                        cx,
+                    )
+                };
+                let start = slide.clone();
+                let rail = div()
+                    .flex_1()
+                    .cursor_pointer()
+                    .py(px(10.))
+                    .child(track(fraction(&json!(x - min), &json!(max - min)), p))
+                    .on_children_prepainted(move |b, _, _| {
+                        if let Some(first) = b.first() {
+                            rect.set(*first)
+                        }
+                    })
+                    .on_mouse_down(MouseButton::Left, move |e, w, cx| start(e.position, w, cx))
+                    .on_mouse_move(move |e, w, cx| {
+                        if e.pressed_button == Some(MouseButton::Left) {
+                            slide(e.position, w, cx)
+                        }
+                    });
                 d = d.child(format!("{label}  {x}")).child(
                     div()
                         .flex()
@@ -581,7 +767,7 @@ impl Card {
                             "−".into(),
                             edit(n, json!((x - step).max(min))),
                         ))
-                        .child(track(fraction(&json!(x - min), &json!(max - min)), p))
+                        .child(rail)
                         .child(button(
                             format!("plus-{i}"),
                             "+".into(),
@@ -820,6 +1006,32 @@ fn chart(c: &V, p: ui::theme::Palette) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{Action, Interaction, Status, Surface, fraction, json, resolve, toggle};
+    #[test]
+    fn field_dates_and_actions() {
+        let mut c = json!({"enableTime":true,"value":"2026-02-28T12:30:00Z","min":"11:00"});
+        assert!(super::valid_date(&c));
+        c["max"] = json!("12:00");
+        assert!(!super::valid_date(&c));
+        assert_eq!(
+            super::format_date("2026-02-28", "MMM d, yyyy"),
+            "Feb 28, 2026"
+        );
+        assert!(!super::valid_date(&json!({"value":"2026-02-29"})));
+        let mut s = Surface {
+            id: "a".into(),
+            components: vec![
+                json!({"id":"root","component":"Button","action":{"functionCall":{"@call":"openUrl","args":{"url":"file:///x"}}}}),
+            ],
+            model: json!({}),
+            status: Status::Ready,
+        };
+        assert!(s.compile().action(0, &s.model).is_none());
+        s.components[0]["action"]["functionCall"]["args"]["url"] = json!("https://agentrq.com");
+        assert!(matches!(
+            s.compile().action(0, &s.model),
+            Some(Action::Link(_))
+        ));
+    }
     #[test]
     fn checks_and_answer() {
         let mut s = Surface {
