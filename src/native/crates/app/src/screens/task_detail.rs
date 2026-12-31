@@ -1078,12 +1078,21 @@ impl Desktop {
                 text,
                 files,
                 editor: None,
+                held: false,
             });
-            if t.chat.queue.items.len() == 1 {
+            let ahead = &t.chat.queue.items[..t.chat.queue.items.len() - 1];
+            if ahead.iter().all(|p| p.held) {
                 self.drain_reply(key);
             }
         }
         cx.notify();
+    }
+    /// Stop the agent's turn, keeping back what was queued for it.
+    pub(super) fn stop_turn(&mut self, key: &Key) {
+        if let Some(t) = self.threads.get_mut(key) {
+            t.chat.queue.hold();
+        }
+        self.dispatch(Command::Change(key.clone(), Change::Stop))
     }
     pub(super) fn drain_reply(&mut self, key: &Key) {
         if let Some((text, files)) = self.threads.get_mut(key).and_then(|t| t.chat.queue.next()) {
@@ -1106,8 +1115,9 @@ impl Desktop {
                         p.quiet,
                     ))
                     .child(
-                        button("stop-turn", "Stop agent", p, cx, move |t, _, _| {
-                            t.dispatch(Command::Change(k.clone(), Change::Stop))
+                        button("stop-turn", "Stop agent", p, cx, move |t, _, cx| {
+                            t.stop_turn(&k);
+                            cx.notify()
                         })
                         .child(text("Stop", 12., 18., p.button)),
                     ),
@@ -1122,6 +1132,7 @@ impl Desktop {
             .max_h(px(180.))
             .gap(px(6.))
             .mx(px(16.));
+        let next = q.items.iter().position(|p| !p.held);
         for (i, item) in q.items.iter().enumerate() {
             let sending = i == 0 && q.sending;
             let mut bubble = column()
@@ -1133,7 +1144,9 @@ impl Desktop {
                 .child(text(
                     if sending {
                         "Sending…"
-                    } else if i == 0 {
+                    } else if item.held {
+                        "Not delivered · Send Now sends it"
+                    } else if next == Some(i) {
                         "Queued · Next"
                     } else {
                         "Queued · Sends after the one before it"
@@ -1206,10 +1219,10 @@ impl Desktop {
                                         }
                                     }
                                     _ => {
-                                        let next = q.items.remove(i);
-                                        q.items.insert(usize::from(q.sending), next);
+                                        q.promote(i);
                                         if q.working {
-                                            t.dispatch(Command::Change(k.clone(), Change::Stop));
+                                            // Not a Stop: that would hold it back.
+                                            t.dispatch(Command::Change(k.clone(), Change::EndTurn));
                                             return;
                                         }
                                     }

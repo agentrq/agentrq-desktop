@@ -144,15 +144,37 @@ pub struct Pending {
     pub text: String,
     pub files: Vec<Upload>,
     pub editor: Option<gpui::Entity<ui::editor::Editor>>,
+    /// Kept back by a Stop until it is sent with Send Now.
+    pub held: bool,
 }
 impl Queue {
     pub fn next(&mut self) -> Option<(String, Vec<Upload>)> {
-        let first = self.items.first()?;
-        if self.working || self.sending || first.editor.is_some() {
+        if self.working || self.sending {
             return None;
         }
+        let at = self.items.iter().position(|p| !p.held)?;
+        if self.items[at].editor.is_some() {
+            return None;
+        }
+        // The one being sent is the head: `finish` and the view rely on it.
+        let item = self.items.remove(at);
+        self.items.insert(0, item);
+        let first = &self.items[0];
         self.sending = true;
         Some((first.text.clone(), first.files.clone()))
+    }
+    /// Hold what is not on its way, as a Stop does. The turn it ends would
+    /// otherwise send the next one and set the agent going again.
+    pub fn hold(&mut self) {
+        for item in self.items.iter_mut().skip(usize::from(self.sending)) {
+            item.held = true;
+        }
+    }
+    /// Make this one the next to go.
+    pub fn promote(&mut self, index: usize) {
+        let mut item = self.items.remove(index);
+        item.held = false;
+        self.items.insert(usize::from(self.sending), item);
     }
     pub fn finish(&mut self, success: bool) {
         if self.sending && success {
@@ -247,6 +269,7 @@ fn queue_preserves_failures_and_dispatches_only_once() {
             text: text.into(),
             files: vec![],
             editor: None,
+            held: false,
         });
     }
     assert!(q.next().is_none());
@@ -257,4 +280,36 @@ fn queue_preserves_failures_and_dispatches_only_once() {
     assert_eq!(q.next().unwrap().0, "one");
     q.finish(true);
     assert_eq!(q.next().unwrap().0, "two");
+}
+#[test]
+fn a_stop_holds_the_queue_until_send_now() {
+    let mut q = Queue {
+        working: true,
+        ..Default::default()
+    };
+    let push = |q: &mut Queue, text: &str| {
+        q.items.push(Pending {
+            text: text.into(),
+            files: vec![],
+            editor: None,
+            held: false,
+        })
+    };
+    push(&mut q, "one");
+    push(&mut q, "two");
+    q.hold();
+    q.working = false;
+    assert!(q.next().is_none());
+    // Written after the Stop, it goes and the held ones stay.
+    push(&mut q, "three");
+    assert_eq!(q.next().unwrap().0, "three");
+    q.hold();
+    assert!(!q.items[0].held);
+    q.finish(true);
+    assert!(q.next().is_none());
+    q.promote(1);
+    assert_eq!(q.next().unwrap().0, "two");
+    q.finish(true);
+    assert_eq!(q.items.len(), 1);
+    assert!(q.items[0].held);
 }

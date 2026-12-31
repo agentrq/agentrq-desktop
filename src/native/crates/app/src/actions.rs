@@ -165,7 +165,11 @@ impl Desktop {
             let k = key.clone();
             button(label, label, p, cx, move |t, _, _| {
                 t.dismiss();
-                t.dispatch(Command::Change(k.clone(), change.clone()))
+                if matches!(change, Change::Stop) {
+                    t.stop_turn(&k)
+                } else {
+                    t.dispatch(Command::Change(k.clone(), change.clone()))
+                }
             })
             .p(px(8.))
             .child(label)
