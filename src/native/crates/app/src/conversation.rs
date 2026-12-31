@@ -34,6 +34,7 @@ impl Board {
 #[test]
 fn offline_replies_respect_assignment_and_handoff() {
     let mut b = Board::demo();
+    b.spaces[0].connected = false;
     let k = b.tasks[0].key.clone();
     let allowed = ReplyState {
         offline: false,

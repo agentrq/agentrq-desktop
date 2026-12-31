@@ -172,7 +172,6 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .mt(px(6.))
             .child(group("Overview").pt(px(3.)).h(px(40.)))
             .child(link("Pano", &format!("{}/pano", self.team()), PANO))
             .child(link(
@@ -309,9 +308,10 @@ impl Desktop {
                 }
             });
             for (i, (w, task, tone)) in children.iter().enumerate() {
-                y += 29.;
-                if y < top - 48. || y - 29. > bottom {
-                    skipped += 29.;
+                let height = if i == 0 { 31. } else { 28. };
+                y += height;
+                if y < top - 48. || y - height > bottom {
+                    skipped += height;
                     continue;
                 }
                 if skipped > 0. {
@@ -347,7 +347,8 @@ impl Desktop {
                             t.visit(path.clone());
                             cx.notify()
                         }),
-                    ),
+                    )
+                    .mt(px(if i == 0 { 3. } else { 0. })),
                 )
             }
             skipped += 6.;

@@ -548,6 +548,8 @@ impl Desktop {
                 handle.clone(),
                 cx.processor(move |this, index: usize, _, cx| {
                     let slot = column()
+                        .w_full()
+                        .min_w_0()
                         .px(px(8.))
                         .when(index > 0, |d| d.pt(px(8.)))
                         .when(index + 1 == count, |d| {

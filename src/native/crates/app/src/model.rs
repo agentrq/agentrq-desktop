@@ -254,7 +254,7 @@ impl Board {
             name: name.into(),
             parent: if i == 0 { "" } else { "w0" }.into(),
             queued: if i == 4 { 0 } else { 2 },
-            connected: i != 2 && i != 0,
+            connected: i != 2,
             asking: i == 3,
             commands: vec!["/review".into(), "/help".into()],
             ..Default::default()
@@ -273,7 +273,7 @@ impl Board {
             spaces,
             tasks,
             pages: Default::default(),
-            has_archived: false,
+            has_archived: true,
         }
     }
     pub fn candidates(&self, key: &Key, skills: &[String]) -> Vec<String> {

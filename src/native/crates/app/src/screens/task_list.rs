@@ -131,18 +131,26 @@ impl Desktop {
             cx.processor(move |this, index: usize, _, cx| {
                 if index == items.len() {
                     let name = crate::model::filter(&this.path).to_owned();
-                    return button("next-page", "Load More", p, cx, move |t, _, _| {
-                        t.dispatch(Command::Page(name.clone(), next.unwrap()))
-                    })
-                    .mx(px(pad))
-                    .mt(px(8.))
-                    .h(px(29.))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(rgb(p.line))
-                    .justify_center()
-                    .child(text("Load More", 10., 15., p.quiet).font_weight(FontWeight::SEMIBOLD))
-                    .into_any_element();
+                    return column()
+                        .w_full()
+                        .px(px(pad))
+                        .pt(px(8.))
+                        .when(narrow, |d| d.pb(px(80.)))
+                        .child(
+                            button("next-page", "Load More", p, cx, move |t, _, _| {
+                                t.dispatch(Command::Page(name.clone(), next.unwrap()))
+                            })
+                            .h(px(29.))
+                            .border_1()
+                            .border_dashed()
+                            .border_color(rgb(p.line))
+                            .justify_center()
+                            .child(
+                                text("Load More", 10., 15., p.quiet)
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            ),
+                        )
+                        .into_any_element();
                 }
                 let (status, length, task) = items[index];
                 let mut section = column()
