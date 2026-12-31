@@ -11,15 +11,14 @@ import { link } from '../../tauri/scripts/link-addons.mjs'
 export const desktop = fileURLToPath(new URL('../../../', import.meta.url))
 export const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 
-export function archive(base, track, source) {
+export function archive(base, track, source, repositories = join(desktop, 'src')) {
   const src = join(base, track, 'src')
   mkdirSync(join(base, track))
   for (const [key, name] of [['core', 'agentrq'], ['pro', 'agentrq-pro']]) {
-    const path = 'src/' + name
     const folder = join(src, name)
     mkdirSync(folder, { recursive: true })
     const tar = join(base, track, name + '.tar')
-    git(join(desktop, path), 'archive', '--output=' + tar, source[key])
+    git(join(repositories, name), 'archive', '--output=' + tar, source[key])
     // Git Bash tar treats a drive letter followed by a colon as a remote host.
     execFileSync('tar', ['-xf', '../../' + name + '.tar'], { cwd: folder })
   }

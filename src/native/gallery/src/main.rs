@@ -5,9 +5,14 @@
 use gpui::{Context, HeadlessAppContext, Role, Toggled, Window, div, prelude::*, px, rgb, size};
 use std::{env, fs::File, io::BufWriter, sync::Arc};
 
+mod foundations;
+mod icons;
+mod theme;
+
 gpui::actions!(gallery, [Next, Previous]);
 
 enum Specimen {
+    Foundations(foundations::Sheet),
     Switch,
     Divider {
         vertical: bool,
@@ -58,6 +63,7 @@ impl Render for Gallery {
             .justify_center()
             .bg(rgb(background));
         match &self.specimen {
+            Specimen::Foundations(sheet) => stage.child(sheet.render(self.dark, window)),
             Specimen::Divider { vertical } => {
                 let scale = window.scale_factor();
                 let rule = div().id("A009").role(Role::Splitter).bg(rgb(if self.dark {
@@ -254,7 +260,40 @@ fn main() {
             gpui_platform::current_headless_renderer()
         },
     );
+    let mut viewport = size(px(192.), px(96.));
     let specimen = match (state.as_str(), extra) {
+        ("theme", [track, width, interaction, monospace, path]) => {
+            let width: f32 = width.parse().unwrap();
+            viewport = size(px(width), px(580.));
+            let fonts = cx.text_system();
+            let names = theme::INTER.map(|w| w.to_string()).into_iter().chain(
+                theme::MONO
+                    .into_iter()
+                    .flat_map(|w| [format!("Monolatin{w}"), format!("Monogreek{w}")]),
+            );
+            fonts
+                .add_fonts(
+                    names
+                        .map(|name| {
+                            std::fs::read(std::path::Path::new(path).join(format!("{name}.ttf")))
+                                .unwrap()
+                                .into()
+                        })
+                        .collect(),
+                )
+                .unwrap();
+            println!(
+                "Theme {} transition {}ms",
+                theme::VERSION,
+                theme::TRANSITION_MS
+            );
+            Specimen::Foundations(foundations::Sheet {
+                width,
+                track: track.clone(),
+                state: interaction.clone(),
+                monospace: monospace.clone(),
+            })
+        }
         ("on" | "off", []) => Specimen::Switch,
         ("horizontal" | "vertical", []) => Specimen::Divider {
             vertical: state == "vertical",
@@ -284,7 +323,7 @@ fn main() {
         _ => panic!("Unknown fixture state or missing inputs"),
     };
     let window = cx
-        .open_window(size(px(192.), px(96.)), |_, cx| {
+        .open_window(viewport, |_, cx| {
             cx.new(|cx| Gallery {
                 specimen,
                 root: cx.focus_handle(),
