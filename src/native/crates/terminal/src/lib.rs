@@ -59,25 +59,59 @@ fn contrast(mut ink: u32, paper: u32, minimum: f32) -> u32 {
 }
 fn key(k: &Keystroke, application: bool) -> Option<String> {
     let m = k.modifiers;
+    // The keys with an xterm sequence of their own, which carries the
+    // modifiers inside it.
+    let code = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
+    let letter = match k.key.as_str() {
+        "up" => Some('A'),
+        "down" => Some('B'),
+        "right" => Some('C'),
+        "left" => Some('D'),
+        "home" => Some('H'),
+        "end" => Some('F'),
+        "f1" => Some('P'),
+        "f2" => Some('Q'),
+        "f3" => Some('R'),
+        "f4" => Some('S'),
+        _ => None,
+    };
+    if let Some(end) = letter {
+        return Some(match code {
+            1 if application || k.key.starts_with('f') => format!("\x1bO{end}"),
+            1 => format!("\x1b[{end}"),
+            _ => format!("\x1b[1;{code}{end}"),
+        });
+    }
+    let number = match k.key.as_str() {
+        // With Shift or Control it is the system's paste and copy.
+        "insert" if m.shift || m.control => return None,
+        "insert" => Some(2),
+        "delete" => Some(3),
+        "pageup" => Some(5),
+        "pagedown" => Some(6),
+        "f5" => Some(15),
+        "f6" => Some(17),
+        "f7" => Some(18),
+        "f8" => Some(19),
+        "f9" => Some(20),
+        "f10" => Some(21),
+        "f11" => Some(23),
+        "f12" => Some(24),
+        _ => None,
+    };
+    if let Some(number) = number {
+        return Some(match code {
+            1 => format!("\x1b[{number}~"),
+            _ => format!("\x1b[{number};{code}~"),
+        });
+    }
     let value = match k.key.as_str() {
         "escape" => "\x1b",
         "enter" | "return" => "\r",
         "tab" if m.shift => "\x1b[Z",
         "tab" => "\t",
         "backspace" => "\x7f",
-        "delete" => "\x1b[3~",
         "space" => " ",
-        a @ ("up" | "down" | "right" | "left" | "home" | "end") => {
-            let end = match a {
-                "up" => "A",
-                "down" => "B",
-                "right" => "C",
-                "left" => "D",
-                "home" => "H",
-                _ => "F",
-            };
-            return Some(format!("\x1b{}{end}", if application { "O" } else { "[" }));
-        }
         s if m.control && s.len() == 1 && s.is_ascii() => {
             return Some(((s.as_bytes()[0] & 31) as char).to_string());
         }
@@ -638,6 +672,29 @@ fn input_modes() {
         key(&Keystroke::parse("left").unwrap(), true).unwrap(),
         "\x1bOD"
     );
+    for (name, bytes) in [
+        ("pageup", "\x1b[5~"),
+        ("pagedown", "\x1b[6~"),
+        ("insert", "\x1b[2~"),
+        ("delete", "\x1b[3~"),
+        ("f1", "\x1bOP"),
+        ("f4", "\x1bOS"),
+        ("f5", "\x1b[15~"),
+        ("f10", "\x1b[21~"),
+        ("f12", "\x1b[24~"),
+        ("ctrl-left", "\x1b[1;5D"),
+        ("shift-home", "\x1b[1;2H"),
+        ("alt-right", "\x1b[1;3C"),
+        ("shift-f1", "\x1b[1;2P"),
+        ("ctrl-pageup", "\x1b[5;5~"),
+        ("alt-x", "\x1bx"),
+    ] {
+        assert_eq!(
+            key(&Keystroke::parse(name).unwrap(), false).as_deref(),
+            Some(bytes),
+            "{name}"
+        );
+    }
     assert_eq!(paste("a\r\nb\nc", false), "a\rb\rc");
     assert_eq!(paste("hi\x1b", true), "\x1b[200~hi\x1b[201~");
 }

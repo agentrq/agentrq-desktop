@@ -6,6 +6,7 @@
 //! but never drops bytes or queues a redraw for every packet.
 use std::{
     io::ErrorKind,
+    net::TcpStream,
     num::NonZeroU16,
     sync::mpsc,
     time::{Duration, Instant},
@@ -148,6 +149,31 @@ fn presence_and_split_notices() {
     n.receive(&packet(2, b"authentication").into_data());
     assert!(n.auth);
 }
+/// How long a server may take over a connection and each step of its
+/// handshake. Without it one that never answers holds the worker for good.
+const HANDSHAKE: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(15)
+};
+type Socket = tungstenite::WebSocket<MaybeTlsStream<TcpStream>>;
+fn connect(url: &str) -> Option<Socket> {
+    let addresses = url::Url::parse(url).ok()?.socket_addrs(|| None).ok()?;
+    let tcp = addresses
+        .iter()
+        .find_map(|address| TcpStream::connect_timeout(address, HANDSHAKE).ok())?;
+    tcp.set_read_timeout(Some(HANDSHAKE)).ok()?;
+    tcp.set_write_timeout(Some(HANDSHAKE)).ok()?;
+    let (ws, _) = tungstenite::client_tls(url, tcp).ok()?;
+    let tcp = match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => s,
+        MaybeTlsStream::NativeTls(s) => s.get_ref(),
+        _ => return None,
+    };
+    tcp.set_read_timeout(Some(Duration::from_millis(10))).ok()?;
+    tcp.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
+    Some(ws)
+}
 pub(crate) type Ticket = Box<dyn FnMut() -> Option<String> + Send>;
 pub(crate) fn start(
     mut p: vt100::Parser,
@@ -163,7 +189,7 @@ pub(crate) fn start(
         let mut notices = Notices::default();
         let mut attempt = 0;
         let mut pending = None;
-        let mut socket: Option<tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>> = None;
+        let mut socket: Option<Socket> = None;
         loop {
             if dirty && Instant::now() >= publish {
                 let mut frame = Snapshot::capture(&p, status);
@@ -248,14 +274,7 @@ pub(crate) fn start(
                 }
             } else if let Some(ticket) = url.as_mut().filter(|_| Instant::now() >= next) {
                 socket = ticket().and_then(|u| {
-                    let (mut ws, _) = tungstenite::connect(u).ok()?;
-                    let tcp = match ws.get_ref() {
-                        MaybeTlsStream::Plain(s) => s,
-                        MaybeTlsStream::NativeTls(s) => s.get_ref(),
-                        _ => return None,
-                    };
-                    tcp.set_read_timeout(Some(Duration::from_millis(10))).ok()?;
-                    tcp.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
+                    let mut ws = connect(&u)?;
                     ws.send(resize(&p)).ok()?;
                     Some(ws)
                 });
@@ -325,4 +344,19 @@ fn socket_reconnect() {
         }
     }
     handle.join().unwrap();
+}
+#[test]
+fn a_server_that_never_answers_is_given_up_on() {
+    // The kernel accepts the connection and nothing ever reads it.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = server.local_addr().unwrap();
+    let (_tx, rx) = start(
+        parser(),
+        Status::Connecting,
+        Some(Box::new(move || Some(format!("ws://{addr}")))),
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while rx.recv_timeout(Duration::from_secs(5)).unwrap().status != Status::Reconnecting {
+        assert!(Instant::now() < until);
+    }
 }
