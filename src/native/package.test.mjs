@@ -45,6 +45,8 @@ test('Windows installs WebView2 and carries the installed icon and version', () 
   assert.ok(rc.includes('FILEVERSION ' + app.version.replaceAll('.', ',') + ',0'))
   assert.ok(rc.includes('"' + app.mainBinaryName + '.exe"'))
   assert.ok(rc.includes('"ProductName", "' + app.productName + '"'))
+  // GPUI's build script links the manifest.
+  assert.doesNotMatch(rc, /^1 24 /m)
 })
 
 test('Preview has no shell associations, migration hooks or updater', () => {

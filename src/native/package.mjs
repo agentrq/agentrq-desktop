@@ -52,7 +52,6 @@ name = "${app.mainBinaryName}"
 path = "main.rs"
 `)
   if (!preview) return project
-  copyFileSync(join(resources, 'windows-app-manifest.xml'), join(project, 'windows-app-manifest.xml'))
   if (process.platform === 'darwin') {
     const plist = join(project, 'Info.plist')
     for (const file of ['Info.plist', 'entitlements.mac.plist']) {
@@ -88,8 +87,9 @@ export function packagePlan(os, cpu, manifest, signed = false, certificate = fal
 
 export function windowsResource({ productName, mainBinaryName } = config) {
   const number = version.replaceAll('.', ',') + ',0'
+  // No manifest here: GPUI links its own as resource 1, and a second one
+  // fails the link.
   return `1 ICON "icons/icon.ico"
-1 24 "windows-app-manifest.xml"
 1 VERSIONINFO
 FILEVERSION ${number}
 PRODUCTVERSION ${number}
