@@ -11,37 +11,49 @@ pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> Vie
     if !roster(p, cx) {
         return p.wait(cx);
     }
+    let Some(links) = issue_choices(p, &source, cx) else {
+        return p.wait(cx);
+    };
     let edit = source["id"].is_string();
-    properties(p, &source, true, cx).child(row().child(p.choose("Cancel", "", cx)).child(p.button(
-        if edit { "Save" } else { "Create issue" },
-        cx,
-        move |p, _, cx| {
-            if p.required("title", cx).is_none() {
-                return;
-            }
-            let fields = patch(p, cx, &source);
-            let team = p.segment(2);
-            let req = if edit {
-                r::patch_teams_team_issues_id(&team, s(&source["id"]), &Default::default())
-            } else {
-                r::post_teams_team_issues(&team, &Default::default())
-            };
-            p.run(
-                request!(req.json(&fields)),
-                move |p, v, cx| {
-                    if edit {
-                        p.refresh()
-                    } else {
-                        p.go(
-                            &format!("/teams/{team}/issues/{}", s(&v["issue"]["id"])),
-                            cx,
-                        )
+    properties(p, &source, true, cx).child(links).child(
+        row().child(p.choose("Cancel", "", cx)).child(p.button(
+            if edit { "Save" } else { "Create issue" },
+            cx,
+            move |p, _, cx| {
+                if p.required("title", cx).is_none() {
+                    return;
+                }
+                let mut fields = patch(p, cx, &source);
+                for key in ["projectId", "parentId", "milestoneId"] {
+                    if let Some(id) = p.choices.get(key) {
+                        fields[key] = json!(id);
+                    } else if let Some(id) = source[key].as_str() {
+                        fields[key] = json!(id);
                     }
-                },
-                cx,
-            )
-        },
-    )))
+                }
+                let team = p.segment(2);
+                let req = if edit {
+                    r::patch_teams_team_issues_id(&team, s(&source["id"]), &Default::default())
+                } else {
+                    r::post_teams_team_issues(&team, &Default::default())
+                };
+                p.run(
+                    request!(req.json(&fields)),
+                    move |p, v, cx| {
+                        if edit {
+                            p.refresh()
+                        } else {
+                            p.go(
+                                &format!("/teams/{team}/issues/{}", s(&v["issue"]["id"])),
+                                cx,
+                            )
+                        }
+                    },
+                    cx,
+                )
+            },
+        )),
+    )
 }
 pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(8.)).child(p.heading("Links"));
@@ -157,6 +169,28 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             },
         )))
 }
+const FILTERS: [&str; 7] = [
+    "q",
+    "status",
+    "priority",
+    "assignee",
+    "milestone",
+    "workedBy",
+    "blocked",
+];
+fn issue_search(p: &Page, team: &str, id: &str) -> client::api::Request<r::SearchIssuesResponse> {
+    let mut req = r::get_teams_team_issues(team).query("project", id);
+    for key in FILTERS {
+        if let Some(value) = p
+            .choices
+            .get(&format!("filter:{key}"))
+            .filter(|s| !s.is_empty())
+        {
+            req = req.query(key, value);
+        }
+    }
+    req
+}
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let (team, id) = (p.segment(2), p.segment(4));
     let Some(data) = p.read(
@@ -249,26 +283,18 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         } else {
             b = b.child(p.choose("Add my workspace", "workspace", cx))
         }
-        let mut req = r::get_teams_team_issues(&team).query("project", &id);
+        let req = issue_search(p, &team, &id);
         let mut filters = row();
-        for key in [
-            "q",
-            "status",
-            "priority",
-            "assignee",
-            "milestone",
-            "workedBy",
-            "blocked",
-        ] {
-            if let Some(val) = p.choices.get(key).filter(|s| !s.is_empty()) {
-                req = req.query(key, val)
-            }
+        for key in FILTERS {
             if p.mode == "filters" {
                 filters = filters.child(
                     p.field(
                         key,
                         key,
-                        &p.choices.get(key).cloned().unwrap_or_default(),
+                        &p.choices
+                            .get(&format!("filter:{key}"))
+                            .cloned()
+                            .unwrap_or_default(),
                         cx,
                     )
                     .w(px(160.)),
@@ -293,16 +319,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             b = b.child(
                 filters
                     .child(p.button("Apply", cx, |p, _, cx| {
-                        for key in [
-                            "q",
-                            "status",
-                            "priority",
-                            "assignee",
-                            "milestone",
-                            "workedBy",
-                            "blocked",
-                        ] {
-                            p.choices.insert(key.into(), p.value(key, cx));
+                        for key in FILTERS {
+                            p.choices.insert(format!("filter:{key}"), p.value(key, cx));
                         }
                         p.refresh()
                     }))
@@ -333,14 +351,135 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 p,
                 "issues",
                 "issues",
-                move |_| {
-                    r::get_teams_team_issues(&team)
-                        .query("project", &id)
-                        .query("cursor", &cursor)
-                },
+                move |p| issue_search(p, &team, &id).query("cursor", &cursor),
                 cx,
             ))
         }
     }
     p.layout(s(&project["name"]), s(&project["summary"]), b)
+}
+
+// Names are for display. Retain IDs even if a related record is not on
+// the first page of results. Changing projects clears incompatible links.
+fn select_relation(
+    choices: &mut std::collections::HashMap<String, String>,
+    key: &str,
+    id: &str,
+    current: &str,
+) {
+    if key == "projectId" && id != current {
+        choices.insert("milestoneId".into(), String::new());
+        choices.insert("parentId".into(), String::new());
+    }
+    choices.insert(key.into(), id.into());
+}
+fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<View> {
+    let team = p.segment(2);
+    let project = p
+        .choices
+        .get("projectId")
+        .map_or(s(&source["projectId"]), String::as_str)
+        .to_owned();
+    let projects = p.read(
+        "possible-projects",
+        json!({"projects":[example()]}),
+        request!(r::get_teams_team_projects(&team)),
+        cx,
+    )?;
+    let detail = p.read(
+        &format!("milestones-{project}"),
+        json!({"milestones":[{"id":"m","name":"First release"}]}),
+        request!(r::get_teams_team_projects_id(&team, &project)),
+        cx,
+    )?;
+    let issues = p.read(
+        &format!("parents-{project}"),
+        json!({"issues":[issue_example()]}),
+        request!(r::get_teams_team_issues(&team).query("project", &project)),
+        cx,
+    )?;
+    let mut b = col().gap(px(8.));
+    for (key, label, items) in [
+        ("projectId", "Project", &projects["projects"]),
+        ("milestoneId", "Milestone", &detail["milestones"]),
+        ("parentId", "Parent issue", &issues["issues"]),
+    ] {
+        let current = p.choices.get(key).map_or(s(&source[key]), String::as_str);
+        let mut options = row();
+        if key != "projectId" {
+            options = options.child(p.button(
+                if current.is_empty() {
+                    "✓ None"
+                } else {
+                    "None"
+                },
+                cx,
+                move |p, _, _| {
+                    p.choices.insert(key.into(), String::new());
+                },
+            ));
+        }
+        for item in list(items) {
+            if key == "parentId" && item["id"] == source["id"] {
+                continue;
+            }
+            let id = s(&item["id"]).to_owned();
+            let name = if key == "parentId" {
+                format!("{} · {}", s(&item["identifier"]), s(&item["title"]))
+            } else {
+                s(&item["name"]).to_owned()
+            };
+            let prior = current.to_owned();
+            options = options.child(p.button(
+                &format!("{}{name}", if current == id { "✓ " } else { "" }),
+                cx,
+                move |p, _, _| select_relation(&mut p.choices, key, &id, &prior),
+            ));
+        }
+        if !current.is_empty() && !list(items).iter().any(|item| item["id"] == current) {
+            options = options.child(p.help(format!("Current selection · {current}")));
+        }
+        b = b.child(p.heading(label)).child(options);
+        let (page, cursor) = match key {
+            "projectId" => ("possible-projects".to_owned(), s(&projects["nextCursor"])),
+            "parentId" => (format!("parents-{project}"), s(&issues["nextCursor"])),
+            _ => continue,
+        };
+        if !cursor.is_empty() {
+            let (cursor, team, project) = (cursor.to_owned(), team.clone(), project.clone());
+            b = b.child(p.button("Load more", cx, move |p, _, cx| {
+                let page = page.clone();
+                if key == "projectId" {
+                    p.run(
+                        request!(r::get_teams_team_projects(&team).query("cursor", &cursor)),
+                        move |p, v, _| append(&mut p.data[page], "projects", v),
+                        cx,
+                    )
+                } else {
+                    p.run(
+                        request!(
+                            r::get_teams_team_issues(&team)
+                                .query("project", &project)
+                                .query("cursor", &cursor)
+                        ),
+                        move |p, v, _| append(&mut p.data[page], "issues", v),
+                        cx,
+                    )
+                }
+            }))
+        }
+    }
+    Some(b)
+}
+#[test]
+fn project_change_clears_only_dependent_selections() {
+    let mut state = std::collections::HashMap::new();
+    select_relation(&mut state, "parentId", "child", "");
+    select_relation(&mut state, "milestoneId", "m", "");
+    select_relation(&mut state, "projectId", "a", "a");
+    assert_eq!(state["parentId"], "child");
+    assert_eq!(state["milestoneId"], "m");
+    select_relation(&mut state, "projectId", "b", "a");
+    assert_eq!(state["projectId"], "b");
+    assert!(state["parentId"].is_empty() && state["milestoneId"].is_empty());
 }

@@ -559,8 +559,9 @@ impl Page {
         self.mode = mode.into();
         self.error.clear();
         self.message.clear();
-        self.choices
-            .retain(|k, _| matches!(k.as_str(), "q" | "period" | "skill" | "path"));
+        self.choices.retain(|k, _| {
+            k.starts_with("filter:") || matches!(k.as_str(), "q" | "period" | "skill" | "path")
+        });
         self.fields.clear()
     }
     pub fn choose(&self, label: &str, mode: &str, cx: &Context<Self>) -> Div {

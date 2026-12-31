@@ -34,13 +34,7 @@ pub(super) fn document(p: &Page, v: &Value, cx: &mut Ctx<Page>) -> View {
 pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(12.));
     let fields = if issue {
-        &[
-            ("title", "Title"),
-            ("dueDate", "Due date"),
-            ("milestoneId", "Milestone"),
-            ("parentId", "Parent issue"),
-            ("projectId", "Project"),
-        ][..]
+        &[("title", "Title"), ("dueDate", "Due date")][..]
     } else {
         &[
             ("name", "Name"),
