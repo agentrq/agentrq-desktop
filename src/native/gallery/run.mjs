@@ -22,6 +22,10 @@ const pins = JSON.parse(readFileSync(join(base, 'pins.json')))
 const cases = []
 const viewport = { width: 192, height: 96 }
 
+async function buttonState(page) {
+  return (await page.getByRole("switch").getAttribute("aria-checked")) === "true"
+}
+
 async function render(theme, state, scale) {
   const sample = { theme, dark: theme === 'dark', checked: state === 'on', label: 'Notifications',
     viewport, scale, clock: now, focus: null, pointer: [0, 0] }
@@ -41,6 +45,11 @@ async function render(theme, state, scale) {
   const key = [theme, state, scale].join('-')
   const paths = ['reference', 'native', 'diff'].map(type => key + '-' + type + '.png')
   await page.screenshot({ path: join(output, paths[0]), animations: 'disabled' })
+  await page.keyboard.press('Tab')
+  for (const key of ['Space', 'Enter']) {
+    await page.keyboard.press(key)
+    assert.equal(await buttonState(page), key === 'Space' ? !sample.checked : sample.checked)
+  }
   assert.deepEqual(log.errors, [])
   execFileSync(binary, [join(output, paths[1]), theme, state, String(scale)], { timeout: 60000 })
   const pair = paths.slice(0, 2).map(path => 'data:image/png;base64,' + readFileSync(join(output, path), 'base64'))
@@ -48,7 +57,7 @@ async function render(theme, state, scale) {
   const { image, ...diff } = await page.evaluate(compare, { pair, width, height })
   writeFileSync(join(output, paths[2]), Buffer.from(image, 'base64'))
   const hashes = paths.map(path => createHash('sha256').update(readFileSync(join(output, path))).digest('hex'))
-  cases.push({ ids: ['F020', 'F021'], key, sample, geometry, width, height, paths, hashes, ...diff })
+  cases.push({ ids: ['F020', 'F021', 'C125'], key, sample, geometry, width, height, paths, hashes, ...diff })
   console.log(key, diff)
   await page.close()
 }
@@ -58,7 +67,7 @@ try {
     for (const scale of [1, 1.5, 2]) await render(theme, state, scale)
   }
   writeFileSync(join(output, 'results.json'), JSON.stringify({
-    pins, os: process.platform, arch: process.arch, engine, version: browser.version(), cases,
+    pins, softwareICD: process.env.VK_DRIVER_FILES?.split(/[\\/]/).pop(), os: process.platform, arch: process.arch, engine, version: browser.version(), cases,
   }, null, 2))
 } finally {
   await browser.close()
