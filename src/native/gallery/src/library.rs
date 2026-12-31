@@ -1,0 +1,222 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+use gpui::{prelude::*, *};
+use ui::{Next, Previous, icons::*, rows::*, theme::*, virtual_list::VirtualList};
+
+/// --library [light|dark] [rows|sidebar] [output.png width height]
+pub fn run(args: &[String]) -> bool {
+    if args.first().map(String::as_str) != Some("--library") {
+        return false;
+    }
+    let dark = args.get(1).is_some_and(|s| s == "dark");
+    let panel = args.get(2).cloned().unwrap_or_else(|| "rows".into());
+    if let [_, _, _, path, width, height] = args {
+        let mut cx = ui::headless::context();
+        let viewport = size(px(width.parse().unwrap()), px(height.parse().unwrap()));
+        let window = cx
+            .open_window(viewport, |w, cx| {
+                cx.new(|cx| Library::new(panel, dark, w, cx))
+            })
+            .unwrap();
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        ui::headless::save(&mut cx, window.into(), path).unwrap();
+    } else {
+        gpui_platform::application().run(move |cx| {
+            ui::bind_navigation(cx);
+            cx.open_window(Default::default(), move |w, cx| {
+                cx.new(|cx| Library::new(panel, dark, w, cx))
+            })
+            .detach_and_log_err(cx);
+            cx.activate(true)
+        });
+    }
+    true
+}
+
+struct Library {
+    root: FocusHandle,
+    panel: String,
+    p: Palette,
+    selected: usize,
+    tab: usize,
+    list: VirtualList<usize>,
+}
+impl Library {
+    fn new(panel: String, dark: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let root = cx.focus_handle();
+        w.focus(&root, cx);
+        Self {
+            root,
+            panel,
+            p: if dark { DARK } else { LIGHT },
+            selected: 1,
+            tab: 0,
+            list: VirtualList::new((0..500).collect()),
+        }
+    }
+    fn sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let names = [
+            "Review workspace invitations",
+            "Update the release notes",
+            "Schedule weekly reports",
+            "Check the new layout",
+            "Triage the inbox",
+            "Archive finished tasks",
+            "Sam",
+        ];
+        div()
+            .p(px(16.))
+            .child(
+                WorkspaceRow {
+                    name: "Design",
+                    working: 2,
+                    total: 7,
+                    queued: 0,
+                    open: self.selected == 0,
+                }
+                .render(
+                    "design",
+                    p,
+                    icon(FORK, 14., p.quiet),
+                    cx.listener(|this, _, _, cx| {
+                        this.selected = 0;
+                        cx.notify()
+                    }),
+                ),
+            )
+            .children(TONES.into_iter().enumerate().map(|(i, tone)| {
+                MemberRow {
+                    name: "Sam",
+                    task: if i == 6 { "" } else { names[i] },
+                    tone,
+                    queued: if i == 1 { 3 } else { 0 },
+                    first: i == 0,
+                    last: i == 6,
+                    open: self.selected == i + 1,
+                }
+                .render(
+                    i,
+                    p,
+                    icon(if i % 2 == 0 { AGENT } else { PERSON }, 14., p.quiet),
+                    status(tone, p, 0, true),
+                    cx.listener(move |this, _, _, cx| {
+                        this.selected = i + 1;
+                        cx.notify()
+                    }),
+                )
+            }))
+    }
+    fn rows(&self, w: &Window, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let wide = w.viewport_size().width >= px(768.);
+        let view = cx.entity().downgrade();
+        let selected = self.selected;
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .p(px(16.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(avatar("Sam", p, 24., None))
+                    .child(text("Workspace", 14., 20., p.ink).flex_1())
+                    .child(title_control(
+                        "theme",
+                        "Change theme",
+                        MENU,
+                        p,
+                        cx.listener(|this, _, _, cx| {
+                            this.p = if this.p.stage == LIGHT.stage {
+                                DARK
+                            } else {
+                                LIGHT
+                            };
+                            cx.notify()
+                        }),
+                    )),
+            )
+            .child(sidebar_group("Navigation", p).child(navigation(
+                "tasks",
+                "Tasks",
+                FORK,
+                true,
+                p,
+                cx.listener(|this, _, _, cx| {
+                    this.tab = 0;
+                    cx.notify()
+                }),
+            )))
+            .child(self.sidebar(cx))
+            .child(tabs(
+                "views",
+                "Tasks",
+                &["Active", "Empty", "Loading", "Error"],
+                self.tab,
+                p,
+                move |i, _, cx| {
+                    view.update(cx, |v, cx| {
+                        v.tab = i;
+                        cx.notify()
+                    })
+                    .ok();
+                },
+            ))
+            .child(match self.tab {
+                1 => Feedback::Empty.render("No tasks", p),
+                2 => Feedback::Loading.render("Loading tasks", p),
+                3 => Feedback::Error.render("Could not load tasks", p),
+                _ => {
+                    let view = cx.entity().downgrade();
+                    self.list
+                        .element("list", "Tasks", move |i, _, _| {
+                            let view = view.clone();
+                            TaskRow {
+                                title: &format!("Review task {}", i + 1),
+                                workspace: if i % 2 == 0 { "Design" } else { "" },
+                                time: "2m",
+                                tone: TONES[i % 7],
+                                assignee: if i % 2 == 0 {
+                                    Assignee::Person
+                                } else {
+                                    Assignee::Agent
+                                },
+                                selected: i == selected,
+                                wide,
+                            }
+                            .render(i, p, move |_, _, cx| {
+                                view.update(cx, |v, cx| {
+                                    v.selected = i;
+                                    cx.notify()
+                                })
+                                .ok();
+                            })
+                            .into_any_element()
+                        })
+                        .flex_1()
+                        .min_h_0()
+                }
+            })
+    }
+}
+impl Render for Library {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .track_focus(&self.root)
+            .size_full()
+            .bg(rgb(self.p.stage))
+            .font_family("Inter")
+            .on_action(cx.listener(|_, _: &Next, w, cx| w.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &Previous, w, cx| w.focus_prev(cx)))
+            .child(match self.panel.as_str() {
+                "sidebar" => self.sidebar(cx),
+                _ => self.rows(w, cx),
+            })
+    }
+}

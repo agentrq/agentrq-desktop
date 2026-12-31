@@ -1,0 +1,501 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Presentation only. Supply stable IDs, localized labels and callbacks from the view.
+use crate::{icons::*, theme::*};
+use gpui::{prelude::*, *};
+
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .rounded(px(RADIUS))
+        .hover(move |s| s.bg(rgb(p.hover)))
+        .focus_visible(move |s| {
+            s.shadow(vec![
+                BoxShadow::new(px(0.), px(0.), rgba(p.ring).into()).spread_radius(px(2.)),
+            ])
+        })
+        .on_click(click)
+}
+pub fn text(label: impl Into<SharedString>, size: f32, line: f32, color: u32) -> Div {
+    div()
+        .text_size(px(size))
+        .line_height(px(line))
+        .text_color(rgb(color))
+        .child(label.into())
+}
+fn title(label: &str, color: u32) -> Div {
+    text(label.to_owned(), 12., 16., color)
+        .flex_1()
+        .min_w_0()
+        .truncate()
+}
+pub fn badge(count: usize, p: Palette) -> Div {
+    let dark = p.stage == DARK.stage;
+    text(
+        count.to_string(),
+        9.,
+        6.,
+        if dark { 0xd4d4d8 } else { 0x4a5565 },
+    )
+    .font_weight(FontWeight::BOLD)
+    .min_w(px(16.))
+    .p(px(4.))
+    .flex_none()
+    .rounded_full()
+    .text_center()
+    .bg(p.wash_on(rgb(p.stage)))
+}
+pub fn avatar(name: &str, p: Palette, size: f32, picture: Option<ImageSource>) -> Stateful<Div> {
+    let initial = name
+        .trim()
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
+    let dark = p.stage == DARK.stage;
+    let base = div()
+        .id("avatar")
+        .role(Role::Image)
+        .aria_label(name.to_owned())
+        .size(px(size))
+        .flex_none()
+        .rounded_full()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgb(if dark { p.rail } else { p.line }))
+        .text_color(rgb(if dark { 0xe4e4e7 } else { 0x4a5565 }))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(size / 2.))
+        .line_height(px(size));
+    match picture {
+        Some(src) => base.child(img(src).size_full().object_fit(ObjectFit::Cover)),
+        None => base.child(initial),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Assignee {
+    Person,
+    Agent,
+}
+impl Assignee {
+    pub fn mark(self, p: Palette) -> Stateful<Div> {
+        let (name, path) = match self {
+            Self::Person => ("Member", PERSON),
+            Self::Agent => ("Agent", AGENT),
+        };
+        div()
+            .id("assignee")
+            .role(Role::Image)
+            .aria_label(name)
+            .flex_none()
+            .child(icon(path, 14., p.quiet))
+    }
+}
+pub fn status(tone: Tone, p: Palette, ms: u32, reduced: bool) -> Stateful<Div> {
+    div()
+        .id("status")
+        .role(Role::Image)
+        .aria_label(tone.label())
+        .flex_none()
+        .child(mark(tone, p, ms, reduced))
+}
+
+pub struct TaskRow<'a> {
+    pub title: &'a str,
+    pub workspace: &'a str,
+    pub time: &'a str,
+    pub tone: Tone,
+    pub assignee: Assignee,
+    pub selected: bool,
+    pub wide: bool,
+}
+impl TaskRow<'_> {
+    pub fn render(
+        self,
+        id: impl Into<ElementId>,
+        p: Palette,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let wide = self.wide;
+        button(
+            id,
+            format!(
+                "{}, {}, {}, {}",
+                self.title,
+                self.tone.label(),
+                self.workspace,
+                self.time
+            ),
+            p,
+            click,
+        )
+        .aria_selected(self.selected)
+        .w_full()
+        .min_h(px(40.))
+        .flex_col()
+        .justify_center()
+        .py(px(6.))
+        .px(px(if wide { 12. } else { 8. }))
+        .when(self.selected, |d| {
+            d.bg(rgb(if p.stage == DARK.stage {
+                p.line
+            } else {
+                0xf3f4f6
+            }))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .gap(px(if wide { 12. } else { 10. }))
+                .child(
+                    div()
+                        .size(px(6.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(rgb(self.tone.color(p))),
+                )
+                .when(wide && !self.workspace.is_empty(), |d| {
+                    d.child(
+                        text(self.workspace.to_uppercase(), 10., 15., p.quiet)
+                            .w(px(160.))
+                            .px(px(6.))
+                            .py(px(2.))
+                            .bg(rgb(p.hover))
+                            .rounded(px(4.))
+                            .truncate(),
+                    )
+                })
+                .child(self.assignee.mark(p))
+                .child(
+                    text(self.title.to_owned(), 13., 20., p.button)
+                        .font_weight(FontWeight::MEDIUM)
+                        .min_w_0()
+                        .flex_1()
+                        .truncate(),
+                )
+                .child(
+                    text(
+                        if wide {
+                            self.time.to_uppercase()
+                        } else {
+                            self.time.into()
+                        },
+                        if wide { 10. } else { 11. },
+                        16.,
+                        p.quiet,
+                    )
+                    .font_weight(FontWeight::MEDIUM),
+                ),
+        )
+        .when(!wide && !self.workspace.is_empty(), |d| {
+            d.child(
+                text(self.workspace.to_owned(), 11., 16., p.quiet)
+                    .w_full()
+                    .pl(px(16.))
+                    .truncate(),
+            )
+        })
+    }
+}
+
+fn circle(size: f32, p: Palette, child: impl IntoElement) -> Div {
+    let dark = p.stage == DARK.stage;
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .size(px(size))
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(if dark { p.rail } else { p.line }))
+        .bg(rgb(if dark { p.line } else { p.stage }))
+        .child(child)
+}
+
+pub struct WorkspaceRow<'a> {
+    pub name: &'a str,
+    pub working: usize,
+    pub total: usize,
+    pub queued: usize,
+    pub open: bool,
+}
+impl WorkspaceRow<'_> {
+    pub fn render(
+        self,
+        id: impl Into<ElementId>,
+        p: Palette,
+        leading: impl IntoElement,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let dark = p.stage == DARK.stage;
+        let detail = format!("{} of {} working", self.working, self.total);
+        let color = if self.open {
+            p.accent
+        } else if dark {
+            0xe4e4e7
+        } else {
+            p.button
+        };
+        button(id, self.name.to_owned(), p, click)
+            .role(Role::Link)
+            .aria_selected(self.open)
+            .min_h(px(28.))
+            .py(px(4.))
+            .px(px(6.))
+            .gap(px(8.))
+            .when(self.open, |d| d.bg(rgb(p.line)))
+            .child(circle(20., p, leading))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        text(self.name.to_owned(), 12., 16., color)
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate(),
+                    )
+                    .when(self.total > 1, |d| {
+                        d.child(
+                            text(
+                                detail,
+                                10.5,
+                                14.,
+                                match (self.working > 0, dark) {
+                                    (true, true) => 0x05df72,
+                                    (true, false) => 0x008236,
+                                    (false, true) => p.muted,
+                                    _ => p.quiet,
+                                },
+                            )
+                            .truncate(),
+                        )
+                    }),
+            )
+            .when(self.queued > 0, |d| d.child(badge(self.queued, p)))
+    }
+}
+pub struct MemberRow<'a> {
+    pub name: &'a str,
+    pub task: &'a str,
+    pub tone: Tone,
+    pub queued: usize,
+    pub first: bool,
+    pub last: bool,
+    pub open: bool,
+}
+impl MemberRow<'_> {
+    pub fn render(
+        self,
+        id: impl Into<ElementId>,
+        p: Palette,
+        leading: impl IntoElement,
+        mark: impl IntoElement,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Div {
+        let top = if self.first { 5. } else { 1. };
+        let color = if self.task.is_empty() || self.tone == Tone::Completed && !self.open {
+            p.muted
+        } else if self.open {
+            p.accent
+        } else {
+            p.quiet
+        };
+        div()
+            .relative()
+            .mt(px(1.))
+            .pl(px(30.))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(16.))
+                    .top(px(-top))
+                    .w(px(10.))
+                    .h(px(14. + top))
+                    .border_l_1()
+                    .border_b_1()
+                    .rounded_bl(px(6.))
+                    .border_color(rgb(p.rail)),
+            )
+            .when(!self.last, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(16.))
+                        .top(px(-1.))
+                        .bottom_0()
+                        .border_l_1()
+                        .border_color(rgb(p.rail)),
+                )
+            })
+            .child(
+                button(
+                    id,
+                    format!("{}, {}, {}", self.name, self.task, self.tone.label()),
+                    p,
+                    click,
+                )
+                .role(Role::Link)
+                .aria_selected(self.open)
+                .h(px(28.))
+                .gap(px(6.))
+                .pl(px(4.))
+                .pr(px(8.))
+                .when(self.open, |d| {
+                    d.bg(rgb(p.line)).font_weight(FontWeight::MEDIUM)
+                })
+                .child(circle(18., p, leading))
+                .child(title(
+                    if self.task.is_empty() {
+                        self.name
+                    } else {
+                        self.task
+                    },
+                    color,
+                ))
+                .when(self.queued > 0, |d| d.child(badge(self.queued, p)))
+                .child(mark),
+            )
+    }
+}
+
+pub fn sidebar_group(label: &str, p: Palette) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(label.to_owned()))
+        .role(Role::Group)
+        .aria_label(label.to_owned())
+        .child(
+            text(label.to_uppercase(), 10., 16., p.quiet)
+                .font_weight(FontWeight::SEMIBOLD)
+                .px(px(6.)),
+        )
+}
+pub fn navigation(
+    id: impl Into<ElementId>,
+    label: &str,
+    path: &str,
+    active: bool,
+    p: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    button(id, label.to_owned(), p, click)
+        .role(Role::Link)
+        .aria_selected(active)
+        .h(px(28.))
+        .px(px(6.))
+        .gap(px(8.))
+        .when(active, |d| d.bg(rgb(p.line)))
+        .child(icon(path, 16., p.quiet))
+        .child(title(label, p.ink))
+}
+pub fn title_control(
+    id: impl Into<ElementId>,
+    label: &str,
+    path: &str,
+    p: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    button(id, label.to_owned(), p, click)
+        .size(px(28.))
+        .justify_center()
+        .child(icon(path, 16., p.quiet))
+}
+pub fn tabs(
+    id: impl Into<ElementId>,
+    name: &str,
+    items: &[&str],
+    selected: usize,
+    p: Palette,
+    choose: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let choose = std::rc::Rc::new(choose);
+    let n = items.len();
+    div()
+        .id(id)
+        .role(Role::TabList)
+        .aria_label(name.to_owned())
+        .flex()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(px(6.))
+        .bg(rgb(p.hover))
+        .children(items.iter().enumerate().map(|(i, label)| {
+            let click = choose.clone();
+            let key = choose.clone();
+            button(i, label.to_string(), p, move |_, w, cx| click(i, w, cx))
+                .role(Role::Tab)
+                .aria_selected(i == selected)
+                .on_key_down(move |ev, w, cx| {
+                    let j = match ev.keystroke.key.as_str() {
+                        "left" if i > 0 => {
+                            w.focus_prev(cx);
+                            i - 1
+                        }
+                        "right" if i + 1 < n => {
+                            w.focus_next(cx);
+                            i + 1
+                        }
+                        _ => return,
+                    };
+                    key(j, w, cx);
+                    cx.stop_propagation()
+                })
+                .when(i == selected, |d| d.bg(rgb(p.stage)).shadow_sm())
+                .px(px(10.))
+                .h(px(24.))
+                .child(text(
+                    label.to_string(),
+                    12.,
+                    16.,
+                    if i == selected { p.ink } else { p.quiet },
+                ))
+        }))
+}
+pub enum Feedback {
+    Empty,
+    Loading,
+    Error,
+}
+impl Feedback {
+    pub fn render(self, label: &str, p: Palette) -> Stateful<Div> {
+        let error = matches!(self, Self::Error);
+        div()
+            .id("feedback")
+            .role(if error { Role::Alert } else { Role::Status })
+            .aria_label(label.to_owned())
+            .flex()
+            .justify_center()
+            .items_center()
+            .gap(px(6.))
+            .py(px(12.))
+            .when(matches!(self, Self::Loading), |d| {
+                d.child(status(Tone::Ongoing, p, 0, true))
+            })
+            .child(text(
+                label.to_owned(),
+                13.,
+                20.,
+                if error { 0xfb2c36 } else { p.quiet },
+            ))
+    }
+}

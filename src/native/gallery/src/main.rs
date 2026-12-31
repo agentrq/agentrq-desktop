@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+mod library;
 use gpui::{prelude::*, px, size};
 use std::env;
 use ui::{
@@ -12,6 +13,9 @@ use ui::{
 
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
+    if library::run(&args) {
+        return;
+    }
     if args
         .first()
         .is_some_and(|arg| arg == "--controls" || arg == "--window" || arg == "--smoke")
