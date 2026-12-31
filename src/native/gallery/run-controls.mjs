@@ -1,0 +1,274 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join, resolve } from 'node:path'
+import { open } from '../capture/browser.mjs'
+import { compare } from './compare.mjs'
+
+const base = resolve(process.argv[2])
+const binary = resolve(process.argv[3])
+const output = join(base, 'controls-evidence')
+mkdirSync(output, { recursive: true })
+const engine = process.platform === 'win32' || process.argv.includes('--chromium') ? 'chromium' : 'webkit'
+const browser = await createRequire(join(base, 'package.json'))('playwright')[engine].launch()
+const tracks = JSON.parse(readFileSync(join(base, 'tracks.json')))
+const results = [], interactions = []
+const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+const test = (page, name) => page.locator('[data-test="' + name + '"]')
+const press = (page, key) => page.keyboard.press(key)
+
+async function mount(track, panel, state, width, theme = 'light', scale = 1, count = 12) {
+  const viewport = { width, height: 648 }
+  const page = await browser.newPage({ viewport, deviceScaleFactor: scale, hasTouch: state === 'touch',
+    reducedMotion: state === 'reduce' ? 'reduce' : 'no-preference' })
+  page.on('pageerror', e => console.error(track, panel, e.message))
+  const log = await open(page, join(base, track, 'src/agentrq/frontend/dist'), { track, panel, state, theme, count })
+  await page.mouse.move(1, 1)
+  return { page, log, viewport }
+}
+
+// Record actual layout and accessible names, including any omissions in the reference.
+function metrics() {
+  return [...document.querySelectorAll('button, input, a, label, [role], [data-test]')].map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    const style = getComputedStyle(el)
+    return { id: el.id || el.dataset.test, role: el.role || el.tagName, name: el.ariaLabel,
+      disabled: el.disabled, focus: el === document.activeElement, selected: el.ariaSelected,
+      x, y, width, height, clipped: el.scrollWidth > el.clientWidth, scroll: el.scrollTop,
+      ink: style.color, fill: style.backgroundColor, opacity: style.opacity }
+  })
+}
+
+async function capture(track, theme, width, scale, panel, state) {
+  const key = [track, theme, width, scale, panel, state].join('-')
+  const { page, log, viewport } = await mount(track, panel, state, width, theme, scale)
+  const save = page.locator('#b0')
+  if (state === 'focus') {
+    await press(page, 'Tab')
+    await save.focus()
+  }
+  if (state === 'hover' || state === 'pressed') await save.hover()
+  if (state === 'pressed') await page.mouse.down()
+  if (panel === 'picker' || panel === 'tool') await test(page, 'picker').click()
+  if (panel === 'wait') {
+    // Isolate the wait control without altering its popup or its composer.
+    await page.addStyleTag({ content: '[data-input-box] > :not(:has(> [data-test=task-wait-for])) { display:none!important }' })
+    await page.evaluate(() => window.setBlockers(20))
+    await test(page, 'task-wait-for').click()
+    await test(page, 'task-wait-chosen').first().waitFor()
+  }
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    for (const effect of document.getAnimations()) {
+      if (effect instanceof CSSAnimation) { effect.pause(); effect.currentTime = 0 }
+      else effect.finish()
+    }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  const controls = await page.evaluate(metrics)
+  if (panel === 'form') {
+    for (const [i, height] of [38, 38, 38, 38, 38, 38, 25, 25, 25, 36, 36].entries()) {
+      const button = controls.find(m => m.id === 'b' + i)
+      const expected = state === 'touch' && i < 6 ? 44 : height
+      assert.ok(Math.abs(button.height - expected) < 1, key + ' ' + JSON.stringify(button))
+      assert.ok(button.name)
+      assert.equal(button.disabled, state === 'disabled' || state === 'loading')
+    }
+    assert.equal(controls.filter(m => m.id === 'sidebar-mark').length, track === 'preview' ? 7 : 0)
+    for (const [id, height] of Object.entries({ form: state === 'touch' ? 44 : 42, compact: 36, chat: 32 })) {
+      assert.ok(Math.abs(controls.find(m => m.id === id).height - height) < 1)
+    }
+  }
+  assert.deepEqual(log.errors, [])
+  const ref = await page.screenshot({ path: join(output, key + '-web.png') })
+  const file = join(output, key + '-rust.png')
+  execFileSync(binary, [file, theme, 'controls', scale, track, width, state, panel, join(base, 'faces')].map(String))
+  const native = readFileSync(file)
+  const { image, changed, max, regions } = await page.evaluate(compare, {
+    pair: [ref, native].map(buf => 'data:image/png;base64,' + buf.toString('base64')),
+    width: width * scale, height: viewport.height * scale,
+    bands: panel === 'form' ? [['buttons', 294 * scale], ['fields', 444 * scale],
+      ['selection', 570 * scale], ['sidebar', 648 * scale]] : undefined,
+  })
+  writeFileSync(join(output, key + '-diff.png'), Buffer.from(image, 'base64'))
+  writeFileSync(join(output, key + '.json'), JSON.stringify({ controls, tree: await page.locator('#app').ariaSnapshot() }))
+  results.push({ key, track, theme, viewport, scale, panel, state, changed, max, regions,
+    reference: hash(ref), native: hash(native) })
+  console.log(key, changed)
+  await page.close()
+}
+
+async function exercise(track, touch) {
+  const { page, log } = await mount(track, 'form', touch ? 'touch' : 'default', touch ? 320 : 800)
+  const record = { track, touch, tab: [], buttons: [], states: [] }
+  const picker = test(page, 'picker')
+  const search = test(page, 'picker-search')
+  const list = page.getByRole('listbox')
+  const key = k => press(page, k)
+  const focused = el => el.evaluate(el => el === document.activeElement)
+  for (let i = 0; i < 24; i++) {
+    await key('Tab')
+    record.tab.push(await page.evaluate(() => {
+      const el = document.activeElement
+      return el.id || el.dataset.test || el.ariaLabel || el.tagName
+    }))
+  }
+  assert.deepEqual(record.tab.slice(0, 20), [...Array.from({ length: 11 }, (_, i) => 'b' + i),
+    'form', 'compact', 'chat', 'readonly', 'check', 'Notifications', 'A', 'INPUT', 'picker'])
+  for (let i = 0; i < 11; i++) {
+    const button = page.locator('#b' + i)
+    await button.focus()
+    assert(await focused(button))
+    await button.evaluate(el => { el.onclick = () => { el.dataset.hit = String(1 + Number(el.dataset.hit || 0)) } })
+    await key('Space')
+    await key('Enter')
+    if (touch) await button.tap()
+    else {
+      await button.hover()
+      await page.mouse.down()
+      assert(await button.evaluate(el => el.matches(':active')))
+      await page.mouse.up()
+    }
+    assert.equal(await button.getAttribute('data-hit'), '3')
+    record.buttons.push(await button.boundingBox())
+  }
+  await page.locator('label[for=form]').click()
+  assert(await focused(page.locator('#form')))
+  await page.locator('#check').focus()
+  await key('Space')
+  assert(await page.locator('#check').isChecked())
+  const toggle = page.getByRole('switch', { name: 'Notifications' })
+  await toggle.focus()
+  await key('Space')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+  await key('Enter')
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+  await page.getByRole('radio').first().focus()
+  await key('ArrowRight')
+  assert(await page.getByRole('radio').last().isChecked())
+  await picker.focus()
+  await key('ArrowDown')
+  await search.waitFor()
+  assert(await focused(search))
+  const long = test(page, 'picker-option-label').nth(1)
+  await long.hover()
+  assert.equal(await long.getAttribute('title'), await long.textContent())
+  assert.equal(await test(page, 'picker-option-detail').count(), track === 'preview' ? 1 : 0)
+  await page.mouse.move(1, 1)
+  for (let i = 0; i < 10; i++) await key('ArrowDown')
+  const offset = await list.evaluate(el => el.scrollTop)
+  assert(offset > 0)
+  await page.setViewportSize({ width: 320, height: 610 })
+  await page.waitForFunction(y => document.querySelector('[role=listbox]').scrollTop === y, offset)
+  record.states.push({ offset, menu: await test(page, 'picker-menu').boundingBox() })
+  await search.fill('no-such-item')
+  await key('Enter')
+  assert(await test(page, 'picker-empty').isVisible())
+  await search.fill('blocked')
+  await key('Enter')
+  assert(await focused(picker))
+  assert.match(await picker.innerText(), /Blocked/)
+  await key('Space')
+  await search.fill('blocked')
+  await key('Enter')
+  assert.doesNotMatch(await picker.innerText(), /Blocked/)
+  await key('ArrowUp')
+  await key('Escape')
+  assert(await focused(picker))
+  if (track === 'preview') {
+    const actions = page.locator('#actions')
+    await actions.focus()
+    assert.equal(await actions.evaluate(el => getComputedStyle(el).opacity), '1')
+    assert.equal((await actions.boundingBox()).width, 18)
+    if (touch) await actions.tap()
+  }
+  assert.deepEqual(log.errors, [])
+  await page.close()
+
+  const small = await mount(track, 'form', 'default', 320, 'light', 1, 8)
+  await test(small.page, 'picker').click()
+  assert.equal(await test(small.page, 'picker-search').count(), 0)
+  for (const k of ['End', 'Home', 'a', 'Enter']) await press(small.page, k)
+  assert.match(await test(small.page, 'picker').innerText(), /very long/)
+  await small.page.close()
+  interactions.push(record)
+}
+
+async function waitMenu(track, width) {
+  const { page, log } = await mount(track, 'wait', 'slot', width)
+  const trigger = test(page, 'task-wait-for')
+  const attach = test(page, 'task-attach')
+  const slot = await page.locator('#after').count()
+  assert.equal(slot, track === 'preview' ? 1 : 0)
+  const upload = page.waitForEvent('filechooser')
+  await attach.click()
+  await (await upload).setFiles({ name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('sample') })
+  assert.deepEqual(await page.evaluate(() => window.files), ['sample.txt'])
+  const cancel = page.waitForEvent('filechooser')
+  await attach.click()
+  await (await cancel).setFiles([])
+  const states = []
+  await trigger.click()
+  await test(page, 'blocker-search').waitFor()
+  for (const count of [0, 1, 6, 20, 2]) {
+    await page.evaluate(n => window.setBlockers(n), count)
+    await page.waitForFunction(n => document.querySelectorAll('[data-test=task-wait-chosen]').length === n, count)
+    if (count === 6) await page.setViewportSize({ width: 320, height: 520 })
+    // Simulate visual-only resizing with an offset, as a soft keyboard does.
+    await page.evaluate(height => {
+      const viewport = window.visualViewport
+      Object.defineProperties(viewport, { height: { configurable: true, value: height },
+        offsetTop: { configurable: true, value: 12 } })
+      viewport.dispatchEvent(new Event('resize'))
+    }, count >= 6 ? 340 : 456)
+    const menu = trigger.locator('..').locator('div').first()
+    const box = await menu.boundingBox()
+    const edge = (count >= 6 ? 340 : 456) + 12
+    states.push({ count, edge, box, trigger: await trigger.boundingBox(),
+      aboveKeyboard: box.y + box.height <= edge - 7 })
+    if (track === 'preview') assert(states.at(-1).aboveKeyboard, JSON.stringify(states.at(-1)))
+    if (count === 20) {
+      assert.equal(await test(page, 'blocker-search').count(), 0)
+      await test(page, 'task-wait-remove').last().click()
+      assert.equal(await test(page, 'task-wait-chosen').count(), 19)
+    }
+  }
+  await test(page, 'blocker-search').focus()
+  // Vue rejects bubbled events time-stamped at the ancestor listener’s attachment time.
+  await page.clock.setFixedTime(new Date('2026-10-14T12:00:00.001Z'))
+  await press(page, 'Escape')
+  assert(await trigger.evaluate(el => document.activeElement === el))
+  assert.deepEqual(log.errors, [])
+  interactions.push({ track, width, slot, states, file: await page.evaluate(() => window.files), tree: await page.locator('#app').ariaSnapshot() })
+  await page.close()
+}
+
+try {
+  for (const track of Object.keys(tracks)) {
+    for (const touch of [false, true]) await exercise(track, touch)
+    for (const width of [320, 800]) await waitMenu(track, width)
+    if (process.argv.includes('--interactions')) continue
+    for (const theme of ['light', 'dark']) {
+      for (const scale of [1, 1.5, 2]) {
+        for (const width of [320, 800]) await capture(track, theme, width, scale, 'form', 'default')
+      }
+      for (const state of ['disabled', 'answered', 'selected', 'loading', 'error', 'touch', 'hover', 'pressed', 'focus']) {
+        await capture(track, theme, 320, 1, 'form', state)
+      }
+      for (const panel of track === 'preview' ? ['picker', 'wait', 'tool'] : ['picker', 'wait']) {
+        for (const width of [320, 800]) await capture(track, theme, width, 1, panel, 'default')
+      }
+    }
+  }
+} finally {
+  writeFileSync(join(output, 'report.json'), JSON.stringify({
+    engine, browser: browser.version(), os: process.platform, arch: process.arch, tracks, results, interactions,
+  }, null, 2))
+  await browser.close()
+}

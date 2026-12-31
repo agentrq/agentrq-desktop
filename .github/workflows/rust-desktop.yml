@@ -176,7 +176,7 @@ jobs:
             export VK_LOADER_DEBUG=error,warn
           fi
           node src/native/gallery/run.mjs gallery src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
-          if [[ "$RUN_THEME" == true ]]; then
+          if [[ "$RUN_THEME" == true || "$RUN_CONTROLS" == true ]]; then
             mkdir gallery/theme
             node src/native/gallery/prepare-theme.mjs gallery/theme src
             for pair in pins desktop preview; do
@@ -184,18 +184,35 @@ jobs:
             done
             modules=gallery/theme/pins/src/agentrq/frontend/node_modules
             python src/native/gallery/fonts.py "$modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2" gallery/theme/faces "$modules/@fontsource/jetbrains-mono/files"
-            node src/native/gallery/run-theme.mjs gallery/theme src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+            if [[ "$RUN_THEME" == true ]]; then
+              node src/native/gallery/run-theme.mjs gallery/theme src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+            fi
+            if [[ "$RUN_CONTROLS" == true ]]; then
+              for pair in pins desktop preview; do
+                root=gallery/theme/$pair/src/agentrq/frontend
+                cp src/native/gallery/controls-entry.mjs "$root/entry.mjs"
+                (cd "$root" && npx vite build --config vite.capture.mjs)
+              done
+              node src/native/gallery/run-controls.mjs gallery/theme src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+            fi
           fi
         env:
           # These Vite mounts never run Node inference. Avoid the optional
           # out-of-package ONNX download on every archived frontend install.
           ONNXRUNTIME_NODE_INSTALL: skip
           RUN_THEME: ${{ contains(github.event.head_commit.message, '[theme]') }}
+          RUN_CONTROLS: ${{ contains(github.event.head_commit.message, '[controls]') }}
       - uses: actions/upload-artifact@v7.0.2
         if: always() && contains(github.event.head_commit.message, '[theme]')
         with:
           name: foundations-${{ runner.os }}
           path: gallery/theme/theme-evidence
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && contains(github.event.head_commit.message, '[controls]')
+        with:
+          name: controls-${{ runner.os }}
+          path: gallery/theme/controls-evidence
           if-no-files-found: error
       - name: Verify an isolated WebKit child and popup on GPUI
         if: runner.os == 'Linux'
