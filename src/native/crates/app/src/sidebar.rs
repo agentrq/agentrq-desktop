@@ -303,7 +303,7 @@ impl Desktop {
                         .flex_none()
                         .child(icon(
                             if folded {
-                                r#"<path stroke-width="2.5" d="m9 5 7 7-7 7"/>"#
+                                r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#
                             } else {
                                 r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#
                             },
@@ -380,7 +380,7 @@ impl Desktop {
                 link(
                     "Archived",
                     "/workspaces/archived",
-                    r#"<path d="M9 6l6 6-6 6"/>"#,
+                    r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#,
                 )
                 .mt(px(6.)),
             );

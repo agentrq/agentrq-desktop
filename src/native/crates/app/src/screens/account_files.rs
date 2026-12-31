@@ -314,7 +314,7 @@ impl Page {
                 });
         }
         body.items_end().child(self.action(
-            ui::forms::Action::Secondary,
+            ui::forms::Action::Import,
             false,
             if team {
                 "Import a team"

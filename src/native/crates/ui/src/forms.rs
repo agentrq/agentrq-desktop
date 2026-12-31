@@ -20,6 +20,7 @@ use std::{rc::Rc, time::Instant};
 pub enum Action {
     Primary,
     Secondary,
+    Import,
     Cancel,
     QuietDanger,
     Danger,
@@ -41,7 +42,7 @@ impl Action {
                 edge: p.accent,
                 hover: p.accent,
             },
-            Self::Secondary => Colors {
+            Self::Import | Self::Secondary => Colors {
                 fill: p.stage,
                 ink: p.button,
                 edge: if dark { p.rail } else { p.line },
@@ -91,9 +92,9 @@ impl Action {
             .rounded(px(4.))
             .border_1()
             .when(self != Self::Cancel, |d| {
-                d.bg(rgb(c.fill)).border_color(rgb(c.edge))
+                d.bg(rgb(c.fill)).when(matches!(self,Self::Secondary|Self::Import|Self::QuietDanger),|d|d.border_color(rgb(c.edge)))
             })
-            .when(disabled, |d| d.opacity(0.3))
+            .when(disabled, |d| d.opacity(0.3).a11y_synthetic_children(|tree|tree.parent_node().set_disabled()))
             .when(!disabled, |d| {
                 d.focusable()
                     .tab_stop(true)
@@ -107,6 +108,7 @@ impl Action {
                     .focus_visible(crate::rows::focus_ring)
                     .on_click(click)
             })
+            .when(self==Self::Import,|d|d.child(icon(r#"<path stroke-width="2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 9l-5-5m0 0L7 9m5-5v12"/>"#,14.,c.ink)))
             .child(
                 crate::typography::Style::Button
                     .text(label.to_uppercase(), p)
@@ -128,7 +130,7 @@ fn danger_is_solid_only_at_confirmation() {
             (0xe7000b, 0xffffff, 0xc10007)
         );
         assert_eq!(Action::Primary.colors(p).ink, p.stage);
-        assert_eq!(Action::Secondary.colors(p).hover, p.hover);
+        assert_eq!(Action::Import.colors(p).hover, p.hover);
         assert_ne!(Action::Cancel.colors(p).ink, p.stage);
     }
 }

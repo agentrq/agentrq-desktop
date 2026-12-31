@@ -37,16 +37,16 @@ pub(super) fn doc_action(
 ) -> Stateful<Div> {
     let path = match label {
         "Enlarge" => {
-            r#"<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M4 4l5 5m6 0 5-5M4 20l5-5m6 0 5 5"/>"#
+            r#"<path stroke-width="2" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/>"#
         }
         "Reduce" => {
-            r#"<path d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5M4 4l5 5m6 0 5-5M4 20l5-5m6 0 5 5"/>"#
+            r#"<path stroke-width="2" d="M9 9V4.5M9 9H4.5M9 9 3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5 5.25 5.25"/>"#
         }
-        "Create task" => {
-            r#"<path d="M9 5H5v16h14V5h-4M9 13l2 2 4-4"/><rect x="9" y="3" width="6" height="4" rx="1"/>"#
+        "Create task" => PANO_TASK,
+        "Edit" => {
+            r#"<path stroke-width="1.75" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Z"/>"#
         }
-        "Edit" => r#"<path d="M4 20l5-1L21 7l-4-4L5 15zM15 5l4 4"/>"#,
-        _ => r#"<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>"#,
+        _ => PANO_DELETE,
     };
     button(id, label, p, cx, act)
         .size(px(36.))
@@ -1473,7 +1473,7 @@ impl Desktop {
                 .border_color(rgba(0x00000019))
                 .when(color.name == s.name, |d| {
                     d.border_2().border_color(rgb(p.ink)).child(icon(
-                        r#"<path d="m5 12 4 4 10-10"/>"#,
+                        r#"<path stroke-width="1.75" d="m4.5 12.75 6 6 9-13.5"/>"#,
                         16.,
                         s.ink,
                     ))
@@ -2192,7 +2192,7 @@ impl Desktop {
         })).child(input)
         .when(raw.is_empty(),|s|s.child(text(shortcut_hint!("Comment, @ a workspace to ping its agent, # after it for one of its tasks (", enter, " to send)"),13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
         .child(button("comment", "Comment", p, cx, move |t, _, cx|t.post_comment(d.clone(),cx))
-            .absolute().bottom(px(10.)).right(px(12.)).rounded_full().size(px(24.)).justify_center().bg(rgb(p.accent)).when(disabled,|d|d.opacity(0.3)).child(icon(r#"<path d="M12 20V4m-6 6 6-6 6 6"/>"#,16.,p.stage))))
+            .absolute().bottom(px(10.)).right(px(12.)).rounded_full().size(px(24.)).justify_center().bg(rgb(p.accent)).when(disabled,|d|d.opacity(0.3)).child(icon(r#"<path stroke-width="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18"/>"#,16.,p.stage))))
     }
 }
 

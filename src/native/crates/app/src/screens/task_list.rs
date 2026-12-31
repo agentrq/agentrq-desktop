@@ -216,7 +216,7 @@ impl Desktop {
                 toolbar = toolbar.child(
                     button(
                         by.all(),
-                        format!("{}, {label}", by.all()),
+                        if selected.is_empty() {label.to_owned()} else {format!("{}, {label}",by.all())},
                         p,
                         cx,
                         move |t, _, _| t.popup = Some(Popup::TeamFilter(by)),
@@ -233,13 +233,13 @@ impl Desktop {
                         p.accent
                     }))
                     .when(narrow, |d| {
-                        d.w(px(32.)).child(icon(
+                        d.w(px(32.)).px_0().bg(rgb(p.stage)).child(icon(
                             if by == Member {
-                                ui::icons::PERSON
+                                r#"<path stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>"#
                             } else {
-                                ui::icons::WORKSPACE_ICON
+                                r#"<path stroke-width="2" d="M4 4h5l2 2h9a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2z"/>"#
                             },
-                            14.,
+                            16.,
                             p.quiet,
                         ))
                     })

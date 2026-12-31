@@ -283,7 +283,11 @@ impl Desktop {
                     .when(!narrow, |d| {
                         d.child(caps(status, p.button).font_weight(FontWeight::BOLD))
                     })
-                    .child(icon(r#"<path d="M5 9l7 7 7-7"/>"#, 10., p.muted)),
+                    .child(icon(
+                        r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                        10.,
+                        p.muted,
+                    )),
             );
         // Index zero carries the task description. Keep it out of the scrolling
         // replies while preserving the feed indices used by reactions and pins.
@@ -548,9 +552,13 @@ impl Desktop {
             } else {
                 who.to_owned()
             };
-            block=block.child(row().gap(px(6.)).mb(px(5.))
-                .when(!m.mine,|d|d.child(icon(r#"<path d="M12 3v4M5 10H2v6h3m14-6h3v6h-3M9 12v3m6-3v3"/><rect x="5" y="7" width="14" height="12" rx="3"/>"#,12.,p.quiet)))
-                .child(text(label,9.,14.,p.quiet).font_weight(FontWeight::SEMIBOLD)));
+            block = block.child(
+                row()
+                    .gap(px(6.))
+                    .mb(px(5.))
+                    .when(!m.mine, |d| d.child(icon(ui::icons::AGENT, 12., p.quiet)))
+                    .child(text(label, 9., 14., p.quiet).font_weight(FontWeight::SEMIBOLD)),
+            );
         }
         let raw = thread.raw.contains(&m.id);
         let target = key.clone();
@@ -580,11 +588,7 @@ impl Desktop {
                     cx.write_to_clipboard(ClipboardItem::new_string(m.text.clone()));
                 }
             })
-            .child(icon(
-                r#"<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M6 14H4V4h10v2"/>"#,
-                12.,
-                p.muted,
-            ));
+            .child(icon(ui::icons::COPY, 12., p.muted));
             if m.files.is_empty()
                 && m.note.is_none()
                 && m.text.len() < 120
@@ -626,9 +630,9 @@ impl Desktop {
             )
             .child(icon(
                 if folded {
-                    r#"<path d="M6 9l6 6 6-6"/>"#
+                    r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#
                 } else {
-                    r#"<path d="M6 15l6-6 6 6"/>"#
+                    r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#
                 },
                 12.,
                 p.muted,
@@ -727,7 +731,7 @@ impl Desktop {
                         button(format!("copy-{i}"), "Copy", p, cx, move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                         })
-                        .child(icon(r#"<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 15V4h11"/>"#,12.,p.quiet)),
+                        .child(icon(ui::icons::COPY,12.,p.quiet)),
                     )
                     .when(self.connection.team_id.is_empty(), |d| {
                         d.child(
@@ -761,7 +765,7 @@ impl Desktop {
                                     ))
                                 },
                             )
-                            .child(icon(r#"<path d="M6 5v4q0 3 6 3t6-3V5m-6 7v7"/><circle cx="6" cy="4" r="2"/><circle cx="18" cy="4" r="2"/><circle cx="12" cy="20" r="2"/>"#,12.,p.quiet)),
+                            .child(icon(ui::icons::FORK,12.,p.quiet)),
                         )
                     }),
             );
@@ -1134,7 +1138,11 @@ impl Desktop {
                     .max_w(px(130.))
                     .truncate(),
             )
-            .child(icon(r#"<path d="M5 9l7 7 7-7"/>"#, 12., p.muted))
+            .child(icon(
+                r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                12.,
+                p.muted,
+            ))
         });
         let controls = row()
             .absolute()

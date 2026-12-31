@@ -290,7 +290,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         format!("Next run: {when}")
     };
     let mut meta = actions().gap(px(12.)).child(icon(
-        r#"<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5M17 3v5M3 10h18"/>"#,
+        r#"<path stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>"#,
         14.,
         p.muted,
     ));
@@ -300,7 +300,11 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         meta = meta.child(text(next.to_uppercase(), 9., 14., p.muted).font_weight(FontWeight::BOLD))
     }
     meta = meta
-        .child(icon(r#"<path d="M10 4L6 20M18 4l-4 16"/>"#, 14., p.muted))
+        .child(icon(
+            r#"<path stroke-width="2" d="M7 20l4-16m2 16l4-16"/>"#,
+            14.,
+            p.muted,
+        ))
         .child(text(name.to_uppercase(), 9., 14., p.muted).font_weight(FontWeight::BOLD));
     if team.is_empty() && !schedule.is_empty() {
         meta = meta.child(link(

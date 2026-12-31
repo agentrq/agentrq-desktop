@@ -46,7 +46,7 @@ mod task_list;
 #[path = "screens/work.rs"]
 mod work;
 
-const BACK: &str = r#"<path d="M15 18l-6-6 6-6"/>"#;
+const BACK: &str = r#"<path stroke-width="2" d="M15 19l-7-7 7-7"/>"#;
 const PLUS: &str = r#"<path d="M5 12h14m-7-7v14"/>"#;
 use ui::icons::SEARCH;
 #[derive(Clone, Copy, PartialEq)]

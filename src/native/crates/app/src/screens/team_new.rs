@@ -21,6 +21,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     };
     let first = list(&teams["teams"]).is_empty();
     let name = p.field("name", "Team name", "", cx);
+    p.fields["name"].update(cx, |editor, _| editor.placeholder = Some("e.g. Core"));
     let import = p.import(true, cx);
     let form = p
         .card()

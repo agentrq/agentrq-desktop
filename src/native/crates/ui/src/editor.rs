@@ -57,6 +57,7 @@ pub struct Editor {
     pub presets: Vec<(String, String)>,
     /// Optional fixed-width face for source text.
     pub code_face: Option<&'static str>,
+    pub placeholder: Option<&'static str>,
     pub disabled: bool,
     pub error: Option<String>,
     /// A staged handoff may be submitted without a message.
@@ -80,6 +81,7 @@ impl Editor {
         Self {
             handle: cx.focus_handle().tab_stop(true),
             label: label.into(),
+            placeholder: None,
             mode,
             palette: p,
             attachments: vec![],
@@ -622,6 +624,26 @@ impl Render for Editor {
                     )
             })
             .overflow_hidden()
+            .relative()
+            .when_some(
+                self.placeholder.filter(|_| self.value().is_empty()),
+                |d, hint| {
+                    d.child(
+                        crate::rows::text(
+                            hint,
+                            14.,
+                            20.,
+                            if p.stage == DARK.stage {
+                                0x52525c
+                            } else {
+                                p.muted
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                },
+            )
             .child(input);
         let dark = p.stage == DARK.stage;
         let options = if !self.disabled {

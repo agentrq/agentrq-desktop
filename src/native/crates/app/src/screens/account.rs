@@ -894,7 +894,11 @@ impl Page {
                         }))
                         .shadow(ui::theme::shadow_sm())
                     })
-                    .child(ui::icons::icon(&format!("<path d=\"{svg}\"/>"), 16., ink))
+                    .child(ui::icons::icon(
+                        &format!("<path stroke-width=\"2\" d=\"{svg}\"/>"),
+                        16.,
+                        ink,
+                    ))
                     .child(
                         div()
                             .flex()

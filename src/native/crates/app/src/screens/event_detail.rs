@@ -277,7 +277,11 @@ impl Ops {
                         .font_weight(FontWeight::NORMAL)
                         .child(current),
                 )
-                .child(icon(r#"<path d="m6 9 6 6 6-6"/>"#, 14., self.p.muted)),
+                .child(icon(
+                    r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                    14.,
+                    self.p.muted,
+                )),
             );
             if !open {
                 return form;

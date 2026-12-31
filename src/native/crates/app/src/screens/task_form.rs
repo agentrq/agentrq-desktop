@@ -968,7 +968,7 @@ pub(super) fn render(
                             .truncate(),
                     )
                     .child(icon(
-                        r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#,
+                        r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
                         12.,
                         p.muted,
                     ));
@@ -1023,7 +1023,11 @@ pub(super) fn render(
             .justify_center()
             .bg(rgb(p.accent))
             .when(!ready, |d| d.opacity(0.30))
-            .child(icon(r#"<path d="M12 20V4M5 11l7-7 7 7"/>"#, 16., p.stage)),
+            .child(icon(
+                r#"<path stroke-width="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18"/>"#,
+                16.,
+                p.stage,
+            )),
         );
     let mut files = actions();
     for (i, file) in t.work.files.get(&form).into_iter().flatten().enumerate() {
@@ -1053,7 +1057,7 @@ pub(super) fn render(
                 .border_b_1()
                 .border_color(rgb(p.line))
                 .child(icon(
-                    r#"<path d="M12 4H4v16h16v-8M9 15l1-4 9-9 3 3-9 9z"/>"#,
+                    r#"<path stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>"#,
                     14.,
                     p.muted,
                 ))
