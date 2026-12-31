@@ -147,6 +147,15 @@ jobs:
       - name: Build pinned CSS and capture device pixels
         run: |
           mkdir gallery
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -m venv gallery/font-env
+            source gallery/font-env/Scripts/activate
+          else
+            python3 -m venv gallery/font-env
+            source gallery/font-env/bin/activate
+          fi
+          python -m pip install fonttools==4.69.1 brotli==1.2.1
+          export PYTHON="$(python -c 'import sys; print(sys.executable)')"
           node src/native/gallery/prepare.mjs gallery
           (cd gallery/pins/src/agentrq/frontend && npm ci && npx vite build --config vite.capture.mjs)
           (cd gallery && npm install --no-save playwright@1.66.1 && npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ runner.os == 'Windows' && 'chromium' || 'webkit' }})

@@ -7,28 +7,48 @@ use std::{env, fs::File, io::BufWriter, sync::Arc};
 
 gpui::actions!(gallery, [Next, Previous]);
 
-struct Switch {
+enum Specimen {
+    Switch,
+    Divider {
+        vertical: bool,
+    },
+    Field {
+        size: String,
+        label: String,
+        value: String,
+        description: String,
+    },
+}
+
+struct Gallery {
+    specimen: Specimen,
     root: gpui::FocusHandle,
     dark: bool,
     checked: bool,
 }
 
-impl Switch {
+impl Gallery {
     fn palette(&self) -> (u32, u32, u32, u32) {
         // Stage, track, edge and knob. Tailwind v4 sRGB values at the desktop pin.
         match (self.dark, self.checked) {
             (false, false) => (0xffffff, 0xe5e7eb, 0xd1d5dc, 0xffffff),
             (false, true) => (0xffffff, 0x101828, 0x101828, 0xffffff),
-            (true, false) => (0x18181b, 0x3f3f46, 0x52525c, 0x9f9fa9),
+            // Chromium resolves Tailwind zinc-700 one blue level above WebKit.
+            (true, false) => (
+                0x18181b,
+                if cfg!(windows) { 0x3f3f47 } else { 0x3f3f46 },
+                0x52525c,
+                0x9f9fa9,
+            ),
             (true, true) => (0x18181b, 0xffffff, 0xffffff, 0x18181b),
         }
     }
 }
 
-impl Render for Switch {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Render for Gallery {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (background, track, border, knob) = self.palette();
-        div()
+        let stage = div()
             .track_focus(&self.root)
             .on_action(cx.listener(|_, _: &Next, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &Previous, window, cx| window.focus_prev(cx)))
@@ -36,8 +56,102 @@ impl Render for Switch {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgb(background))
-            .child(
+            .bg(rgb(background));
+        match &self.specimen {
+            Specimen::Divider { vertical } => {
+                let scale = window.scale_factor();
+                let rule = div().id("A009").role(Role::Splitter).bg(rgb(if self.dark {
+                    0x27272a
+                } else {
+                    0xe5e7eb
+                }));
+                let rule = if *vertical {
+                    rule.w(px(scale.round() / scale)).h(px(48.))
+                } else {
+                    // A CSS border snaps down to whole device pixels.
+                    rule.w_full().h(px(scale.floor() / scale)).mt(px(4.))
+                };
+                stage.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .w(px(144.))
+                        .h(px(48.))
+                        .child(rule),
+                )
+            }
+            Specimen::Field {
+                size,
+                label,
+                value,
+                description,
+            } => {
+                let dark = self.dark;
+                let (height, radius, padding, font, line) = match size.as_str() {
+                    "compact" => (36., 4., 12., 12., 18.),
+                    "chat" => (32., 4., 8., 13., 18.),
+                    _ => (42., 8., 12., 14., 20.),
+                };
+                let scale = window.scale_factor();
+                let border = scale.floor() / scale;
+                let outer_height = height - 2. + border * 2.;
+                // Label and help line boxes plus two 6px gaps. Snap the top
+                // edge after centering the complete form, including the half line.
+                let total = 16. + 16.5 + 12. + outer_height;
+                let top = ((96. - total) * 0.5 * scale).round() / scale;
+                let fill = match (dark, size.as_str()) {
+                    (true, "readonly") => 0x18181b,
+                    (false, "readonly") => 0xf9fafb,
+                    (true, _) => 0x09090b,
+                    (false, _) => 0xffffff,
+                };
+                stage.items_start().child(
+                    div()
+                        .mt(px(top))
+                        .font_family("GalleryInter400")
+                        .flex()
+                        .flex_col()
+                        .w(px(160.))
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .font_family("GalleryInter700")
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(rgb(if dark { 0xe4e4e7 } else { 0x1e2939 }))
+                                .child(label.clone()),
+                        )
+                        .child(
+                            div()
+                                .id("SL010")
+                                .role(Role::TextInput)
+                                .aria_label(label.clone())
+                                .flex()
+                                .items_center()
+                                .h(px(outer_height))
+                                .px(px(padding))
+                                .rounded(px(radius))
+                                .border(px(border))
+                                .bg(rgb(fill))
+                                .border_color(rgb(if dark { track } else { 0xd1d5dc }))
+                                .text_size(px(font))
+                                .line_height(px(line))
+                                .text_color(rgb(if dark { 0xf4f4f5 } else { 0x101828 }))
+                                .child(value.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .line_height(px(16.5))
+                                .font_family("GalleryInter500")
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(if dark { 0x9f9fa9 } else { 0x6a7282 }))
+                                .child(description.clone()),
+                        ),
+                )
+            }
+            Specimen::Switch => stage.child(
                 div()
                     .id("F020")
                     .focusable()
@@ -70,7 +184,8 @@ impl Render for Switch {
                         this.checked = !this.checked;
                         cx.notify();
                     })),
-            )
+            ),
+        }
     }
 }
 
@@ -100,7 +215,8 @@ fn main() {
                 cx.new(|cx| {
                     let root = cx.focus_handle();
                     window.focus(&root, cx);
-                    Switch {
+                    Gallery {
+                        specimen: Specimen::Switch,
                         root,
                         dark: false,
                         checked: false,
@@ -112,12 +228,14 @@ fn main() {
         });
         return;
     }
-    let [path, theme, state, scale] = args.as_slice() else {
-        panic!("Expected output.png light|dark off|on 1|1.5|2 or --window")
+    let [path, theme, state, scale, extra @ ..] = args.as_slice() else {
+        panic!(
+            "Expected output.png light|dark state 1|1.5|2 [font label value description] or --window"
+        )
     };
     let scale: f32 = scale.parse().unwrap();
     assert!([1., 1.5, 2.].contains(&scale));
-    assert!(matches!(theme.as_str(), "light" | "dark") && matches!(state.as_str(), "off" | "on"));
+    assert!(matches!(theme.as_str(), "light" | "dark"));
     let mut cx = HeadlessAppContext::with_platform(
         gpui_platform::current_platform(true).text_system(),
         Arc::new(()),
@@ -130,9 +248,39 @@ fn main() {
             gpui_platform::current_headless_renderer()
         },
     );
+    let specimen = match (state.as_str(), extra) {
+        ("on" | "off", []) => Specimen::Switch,
+        ("horizontal" | "vertical", []) => Specimen::Divider {
+            vertical: state == "vertical",
+        },
+        ("form" | "chat" | "compact" | "readonly", [path, label, value, description]) => {
+            let fonts = cx.text_system();
+            let weights = [400, 500, 700];
+            let faces = weights.map(|weight| {
+                let file = std::path::Path::new(path).join(format!("{weight}.ttf"));
+                std::fs::read(file).unwrap().into()
+            });
+            fonts.add_fonts(Vec::from(faces)).unwrap();
+            let names = fonts.all_font_names();
+            for weight in weights {
+                assert!(
+                    names.contains(&format!("GalleryInter{weight}")),
+                    "Missing Inter {weight}"
+                );
+            }
+            Specimen::Field {
+                size: state.clone(),
+                label: label.clone(),
+                value: value.clone(),
+                description: description.clone(),
+            }
+        }
+        _ => panic!("Unknown fixture state or missing inputs"),
+    };
     let window = cx
         .open_window(size(px(192.), px(96.)), |_, cx| {
-            cx.new(|cx| Switch {
+            cx.new(|cx| Gallery {
+                specimen,
                 root: cx.focus_handle(),
                 dark: theme == "dark",
                 checked: state == "on",
