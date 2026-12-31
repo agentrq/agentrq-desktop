@@ -10,7 +10,7 @@ use ui::editor::{Editor, EditorEvent, Mode};
 const CHAT: &str = r#"<path d="M4 17a9 8 0 1 1 4 2l-5 2zM8 12h.1M12 12h.1M16 12h.1"/>"#;
 const TOOLS: &str = r#"<path d="M13 4l7 7-3 3-7-7zM12 9L3 18a2 2 0 003 3l9-9M5 4l3 3-1 1-3-3zM14 15l5 5a2 2 0 003-3l-4-4"/>"#;
 const PANEL: &str = r#"<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M14 5v14"/>"#;
-const FILE: &str = r#"<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6"/>"#;
+const FILE: &str = r#"<path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>"#;
 const CLIP: &str = r#"<path d="M20 12l-9 9a6 6 0 01-8-8L14 2a4 4 0 016 6l-9 9a2 2 0 01-3-3l8-8"/>"#;
 impl Desktop {
     pub(super) fn conversation(&mut self, p: Palette, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -103,7 +103,7 @@ impl Desktop {
             .or_else(|| self.board.task(&key));
         let title = task.map_or_else(|| key.id.clone(), |t| t.title.clone());
         let status = task.map_or("", |t| t.status.as_str());
-        let color = task.map_or(p.muted, |t| t.tone().color(p));
+
         let pad = if narrow { 14. } else { 16. };
         let mut tabs = bar(p).h(px(29.)).rounded(px(8.));
         for (id, svg, tools) in [("Chat", CHAT, false), ("Trajectory", TOOLS, true)] {
@@ -146,7 +146,7 @@ impl Desktop {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::BLACK)
-                    .text_size(px(if narrow { 17.5 } else { 19. }))
+                    .text_size(px(if narrow { 17. } else { 19. }))
                     .line_height(px(25.))
                     .id("rename-task")
                     .when(self.team().is_empty(), |d| {
@@ -165,18 +165,6 @@ impl Desktop {
                     })
                     .child(title),
             )
-            .when(!self.demo && self.team().is_empty(), |d| {
-                d.child(
-                    button("task-actions", "Task actions", p, cx, |t, _, _| {
-                        if let Some(k) = Key::from_path(&t.path) {
-                            t.selected = k;
-                            t.popup = Some(Popup::Task);
-                        }
-                    })
-                    .size(px(22.))
-                    .child(icon(icons::MENU, 16., p.quiet)),
-                )
-            })
             .child(tabs)
             .child(
                 button("panel", "Open side panel", p, cx, |t, _, _| {
@@ -204,7 +192,7 @@ impl Desktop {
                     .h(px(29.))
                     .gap(px(6.))
                     .px(px(10.))
-                    .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+                    .child(ui::rows::task_dot(task.map_or(Tone::Idle, Task::tone), p))
                     .when(!narrow, |d| {
                         d.child(caps(status, p.button).font_weight(FontWeight::BOLD))
                     })
@@ -322,7 +310,11 @@ impl Desktop {
             .rounded(px(12.))
             .border_1()
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-            .bg(rgb(if self.dark { 0x121214 } else { 0xfbfbfc }))
+            .bg(rgb(match (self.dark, narrow) {
+                (true, true) => 0x121214,
+                (true, false) => 0x1e1e21,
+                (false, _) => 0xfbfbfc,
+            }))
             .text_size(px(13.))
             .line_height(px(20.));
         let raw = thread.raw.contains(&m.id);
@@ -610,19 +602,35 @@ impl Desktop {
                         move |t, _, cx| t.file(key.clone(), target.clone(), cx),
                     )
                     .h(px(42.))
-                    .px(px(20.))
-                    .gap(px(16.))
+                    .max_w_full()
+                    .px(px(16.))
+                    .gap(px(12.))
                     .shadow_sm()
-                    .bg(rgb(if self.dark { p.stage } else { p.hover }))
+                    .bg(rgb(match (self.dark, narrow) {
+                        (true, true) => p.stage,
+                        (true, false) => 0x202023,
+                        (false, _) => p.hover,
+                    }))
                     .border_1()
                     .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
                     .rounded(px(12.))
-                    .child(icon(FILE, 16., p.quiet))
-                    .child(
-                        caps(&file.filename, p.quiet)
-                            .gap(px(0.25))
-                            .font_weight(FontWeight::BOLD),
-                    ),
+                    .child(row().flex_none().size(px(24.)).justify_center().child(icon(
+                        FILE,
+                        16.,
+                        theme::LIGHT.quiet,
+                    )))
+                    .child({
+                        let label = file.filename.to_uppercase();
+                        if label.is_ascii() && label.len() <= 24 {
+                            ui::rows::tracked(&label, 10., 0.53, p.quiet, FontWeight::BOLD)
+                                .overflow_hidden()
+                        } else {
+                            text(label, 10., 15., p.quiet)
+                                .font_weight(FontWeight::BOLD)
+                                .min_w_0()
+                                .truncate()
+                        }
+                    }),
                 )
             }
             body = body.child(chips)
@@ -649,25 +657,100 @@ impl Desktop {
                     .map(|a| a.1.as_str())
             })
             .unwrap_or(if agent.is_empty() { "Agent" } else { agent });
+        let live = self.board.space(&key.space).and_then(|s| s.current(agent));
+        let model = staged
+            .map(|s| s.model.as_str())
+            .or_else(|| live.map(|a| a.model.as_str()))
+            .unwrap_or_default();
+        let effort = staged
+            .map(|s| s.effort.as_str())
+            .or_else(|| live.map(|a| a.effort.as_str()))
+            .unwrap_or_default();
+        let chip_label = [if model.is_empty() { name } else { model }, effort]
+            .into_iter()
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
         let yolo = task.is_some_and(|t| t.yolo);
         let human = task.is_some_and(|t| t.human);
         let empty = field.read(cx).value().is_empty();
-        let chip = if self.dark { 0x29292d } else { 0xf3f4f6 };
+        let chip = if self.dark { 0x323236 } else { 0xf3f4f6 };
         let ink = if yolo { 0xffffff } else { p.muted };
-        let controls = row().absolute().bottom(px(9.)).left(px(13.)).gap(px(8.))
-            .child(button("attach", "Attach files", p, cx, |t, _, cx| t.attach(cx)).size(px(24.)).justify_center().child(icon(CLIP, 14., p.quiet)))
-            .child(button("emoji","Emoji",p,cx,|t,_,_|t.popup=Some(Popup::Emoji)).size(px(24.)).justify_center().child(icon(
-                    r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>"#,14.,p.quiet)))
-            .child(button("yolo",if yolo{"Disable YOLO"}else{"Enable YOLO and skip command approval"},p,cx,move |t,_,_|{
-                if t.demo{if let Some(row)=t.board.tasks.iter_mut().find(|v|v.key==key){row.yolo=!yolo}}
-                else{t.dispatch(Command::Yolo(key.clone(),!yolo))}
-            }).h(px(24.)).rounded(px(4.)).px(px(9.)).gap(px(4.)).bg(rgb(if yolo{0x4b5563}else{chip}))
-            .child(icon(icons::FLAME,12.,ink)).child(text("YOLO",9.,14.,ink).font_weight(FontWeight::BOLD)))
-            .when(!human,|d|d.child(button("pick-agent","Choose agent, model and effort",p,cx,|t,_,_|t.pick_agent())
-                .rounded(px(4.)).h(px(24.)).px(px(5.)).gap(px(6.)).bg(rgb(chip))
-                .child(text(name.chars().next().unwrap_or('A').to_string(),9.,14.,p.button).w(px(14.)).text_center().font_weight(FontWeight::BOLD).rounded(px(3.)).bg(rgb(p.line)))
-                .when(!narrow,|d|d.child(text(name.to_owned(),10.,15.,p.button).font_weight(FontWeight::SEMIBOLD).max_w(px(130.)).truncate())
-                .child(icon(r#"<path d="M5 9l7 7 7-7"/>"#,10.,p.muted)))));
+        let attach = button("attach", "Attach files", p, cx, |t, _, cx| t.attach(cx))
+            .size(px(24.))
+            .justify_center()
+            .child(icon(CLIP, 14., p.quiet));
+        let smile = r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>"#;
+        let emoji = button("emoji", "Emoji", p, cx, |t, _, _| {
+            t.popup = Some(Popup::Emoji)
+        })
+        .size(px(24.))
+        .justify_center()
+        .child(icon(smile, 14., p.quiet));
+        let hint = if yolo {
+            "Disable YOLO"
+        } else {
+            "Enable YOLO and skip command approval"
+        };
+        let approval = button("yolo", hint, p, cx, move |t, _, _| {
+            if t.demo {
+                if let Some(row) = t.board.tasks.iter_mut().find(|v| v.key == key) {
+                    row.yolo = !yolo
+                }
+            } else {
+                t.dispatch(Command::Yolo(key.clone(), !yolo))
+            }
+        })
+        .h(px(24.))
+        .rounded(px(4.))
+        .px(px(8.))
+        .gap(px(4.))
+        .bg(rgb(if yolo { 0x4b5563 } else { chip }))
+        .child(icon(icons::FLAME, 12., ink))
+        .child(text("YOLO", 9., 14., ink).font_weight(FontWeight::BOLD));
+        let avatar = text(
+            name.chars().next().unwrap_or('A').to_string(),
+            9.,
+            14.,
+            p.button,
+        )
+        .w(px(14.))
+        .text_center()
+        .font_weight(FontWeight::BOLD)
+        .rounded(px(3.))
+        .bg(rgb(if self.dark { p.rail } else { p.line }));
+        let picker = button(
+            "pick-agent",
+            "Choose agent, model and effort",
+            p,
+            cx,
+            |t, _, _| t.pick_agent(),
+        )
+        .rounded(px(4.))
+        .h(px(24.))
+        .px(px(5.))
+        .gap(px(6.))
+        .bg(rgb(chip))
+        .child(avatar)
+        .when(!narrow, |d| {
+            let color = if self.dark { 0xd4d4d8 } else { 0x4a5565 };
+            d.child(
+                text(chip_label, 10., 15., color)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .max_w(px(130.))
+                    .truncate(),
+            )
+            .child(icon(r#"<path d="M5 9l7 7 7-7"/>"#, 12., p.muted))
+        });
+        let controls = row()
+            .absolute()
+            .bottom(px(9.))
+            .left(px(13.))
+            .gap(px(8.))
+            .child(attach)
+            .child(emoji)
+            .child(approval)
+            .when(!human, |d| d.child(picker));
         let inner = div()
             .relative()
             .shadow_sm()

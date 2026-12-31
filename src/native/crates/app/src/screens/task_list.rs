@@ -134,6 +134,8 @@ impl Desktop {
                 row()
                     .gap(px(12.))
                     .h(px(15.))
+                    .relative()
+                    .top(px(1.))
                     .mb(px(if narrow { 6. } else { 12. }))
                     .child(caps(title, p.quiet).font_weight(FontWeight::SEMIBOLD))
                     .child(badge(rows.len(), p)),
@@ -147,11 +149,11 @@ impl Desktop {
                         if self.dark { p.muted } else { p.quiet },
                     )
                     .font_weight(FontWeight::MEDIUM)
-                    .border_1()
-                    .border_dashed()
-                    .border_color(rgb(p.line))
-                    .rounded(px(12.))
-                    .p(px(16.)),
+                    .relative()
+                    .px(px(17.))
+                    .pt(px(16.))
+                    .pb(px(18.))
+                    .child(ui::rows::empty_outline(p.line)),
                 );
             }
             for task in rows {
@@ -179,7 +181,7 @@ impl Desktop {
                                 } else {
                                     name.to_uppercase()
                                 },
-                                if narrow { 11. } else { 10. },
+                                if narrow { 11. } else { 9.6 },
                                 16.,
                                 p.quiet,
                             )
@@ -192,12 +194,7 @@ impl Desktop {
                     .w_full()
                     .h(px(20.))
                     .gap(px(if narrow { 10. } else { 12. }))
-                    .child(
-                        div()
-                            .size(px(6.))
-                            .rounded_full()
-                            .bg(rgb(task.tone().color(p))),
-                    )
+                    .child(ui::rows::task_dot(task.tone(), p))
                     .when(!narrow, |d| d.child(workspace()))
                     .child(
                         text(
@@ -214,24 +211,22 @@ impl Desktop {
                     .when(!self.team().is_empty(), |d| {
                         d.child(text(task.owner.clone(), 11., 16., p.quiet))
                     })
-                    .child(
-                        text(
-                            if narrow {
-                                task.age.clone()
-                            } else {
-                                if task.age.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!("{} AGO", task.age.to_uppercase())
-                                }
-                            },
-                            if narrow { 11. } else { 10. },
-                            16.,
+                    .child(if narrow {
+                        text(task.age.clone(), 11., 16., p.quiet).font_weight(FontWeight::MEDIUM)
+                    } else {
+                        let age = if task.age.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{} AGO", task.age.to_uppercase())
+                        };
+                        row().w(px(114.)).justify_end().child(ui::rows::tracked(
+                            &age,
+                            10.,
+                            0.7,
                             p.quiet,
-                        )
-                        .font_weight(FontWeight::MEDIUM)
-                        .when(!narrow, |d| d.w(px(120.)).text_right()),
-                    );
+                            FontWeight::MEDIUM,
+                        ))
+                    });
                 let selected = task.key.clone();
                 let menu_key = task.key.clone();
                 let review = task.key.clone();

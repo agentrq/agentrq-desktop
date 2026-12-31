@@ -43,6 +43,65 @@ fn title(label: &str, color: u32) -> Div {
         .min_w_0()
         .truncate()
 }
+/// Short labels with tracking expressed in pixels between glyphs.
+pub fn tracked(label: &str, size: f32, spacing: f32, color: u32, weight: FontWeight) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(spacing))
+        .font_weight(weight)
+        .children(
+            label
+                .chars()
+                .map(move |c| text(c.to_string(), size, size * 1.5, color)),
+        )
+}
+
+pub fn task_dot(tone: Tone, p: Palette) -> Div {
+    let color = tone.color(p);
+    div()
+        .flex_none()
+        .size(px(6.))
+        .rounded_full()
+        .bg(rgb(color))
+        .shadow(vec![
+            BoxShadow::new(px(0.), px(0.), rgba((color << 8) | 0x40).into())
+                .blur_radius(px(8.))
+                .spread_radius(px(1.)),
+        ])
+}
+
+/// The renderer's generic dashed border is almost continuous at a width of 1px.
+pub fn empty_outline(color: u32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, w, _| {
+            let left = bounds.left() + px(0.5);
+            let right = bounds.right() - px(0.5);
+            let top = bounds.top() + px(0.5);
+            let bottom = bounds.bottom() - px(0.5);
+            let r = px(11.5)
+                .min(bounds.size.width / 2.)
+                .min(bounds.size.height / 2.);
+            let mut path = PathBuilder::stroke(px(1.)).dash_array(&[px(3.), px(3.)]);
+            path.move_to(point(left + r, top));
+            for (end, corner) in [
+                (point(right - r, top), point(right, top + r)),
+                (point(right, bottom - r), point(right - r, bottom)),
+                (point(left + r, bottom), point(left, bottom - r)),
+                (point(left, top + r), point(left + r, top)),
+            ] {
+                path.line_to(end);
+                path.arc_to(point(r, r), px(0.), false, true, corner);
+            }
+            if let Ok(path) = path.build() {
+                w.paint_path(path, rgb(color))
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
 pub fn badge(count: usize, p: Palette) -> Div {
     let dark = p.stage == DARK.stage;
     text(
@@ -57,7 +116,7 @@ pub fn badge(count: usize, p: Palette) -> Div {
     .flex_none()
     .rounded_full()
     .text_center()
-    .bg(p.wash_on(rgb(p.stage)))
+    .bg(rgb(p.line))
 }
 pub fn avatar(name: &str, p: Palette, size: f32, picture: Option<ImageSource>) -> Stateful<Div> {
     let initial = name
@@ -261,7 +320,8 @@ impl WorkspaceRow<'_> {
             .role(Role::Link)
             .aria_selected(self.open)
             .min_h(px(28.))
-            .py(px(4.))
+            .pt(px(5.))
+            .pb(px(4.))
             .px(px(6.))
             .gap(px(8.))
             .when(self.open, |d| d.bg(rgb(p.line)))

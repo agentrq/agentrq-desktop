@@ -6,7 +6,7 @@
 use super::*;
 use ui::rows::{MemberRow, WorkspaceRow};
 const DOWN: &str = r#"<path d="M6 9l6 6 6-6"/>"#;
-const EVENTS: &str = r#"<circle cx="12" cy="12" r="2"/><path stroke-width="1.5" d="M6 6a9 9 0 000 12M18 6a9 9 0 010 12M9 9a5 5 0 000 6M15 9a5 5 0 010 6"/>"#;
+const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
 const FLOW: &str = r#"<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 11l10-5M7 13l10 5"/>"#;
 const MACHINE: &str = r#"<path d="M3 14l3-9h12l3 9v5H3zM3 14h18"/>"#;
 impl Desktop {
@@ -215,7 +215,7 @@ impl Desktop {
                 )
                 .mt(px(6.)),
             )
-            .child(group("Advanced").mt(px(10.)))
+            .child(group("Advanced").mt(px(10.)).mb(px(4.)))
             .child(link("Events", "/events", EVENTS))
             .child(link("Workflows", "/workflows", FLOW))
             .child(link("Machines", "/machines", MACHINE));
@@ -248,7 +248,12 @@ impl Desktop {
                     16.,
                     p.muted,
                 ))
-                .child("Guidelines"),
+                .child("Guidelines")
+                .child(fill())
+                .child(
+                    text(concat!("v", env!("CARGO_PKG_VERSION")), 10., 14., p.muted)
+                        .font_family("monospace"),
+                ),
             )
             .child(
                 div()
@@ -263,10 +268,18 @@ impl Desktop {
                         .px(px(8.))
                         .gap(px(10.))
                         .h(px(28.))
-                        .child(ui::rows::avatar(&self.account, p, 16., None))
+                        .child(
+                            ui::rows::avatar(&self.account, p, 16., None)
+                                .bg(rgb(p.stage))
+                                .shadow_sm(),
+                        )
                         .child(text(self.account.clone(), 12., 16., p.button))
                         .child(fill())
-                        .child(icon(DOWN, 14., p.muted)),
+                        .child(icon(
+                            r#"<path d="m8 9 4-4 4 4m-8 6 4 4 4-4"/>"#,
+                            14.,
+                            p.muted,
+                        )),
                     ),
             );
         column()

@@ -132,12 +132,7 @@ fn button(
 }
 // Text tracking for the short, uppercase control labels.
 fn caps(label: &str, color: u32) -> Div {
-    row().gap(px(1.)).children(
-        label
-            .to_uppercase()
-            .chars()
-            .map(move |ch| text(ch.to_string(), 10., 15., color)),
-    )
+    ui::rows::tracked(&label.to_uppercase(), 10., 0.7, color, FontWeight::SEMIBOLD)
 }
 fn badge(count: usize, p: Palette) -> Div {
     text(
@@ -566,6 +561,15 @@ impl Desktop {
             }
             Popup::Status => {
                 if let Some(key) = Key::from_path(&self.path) {
+                    let target = key.clone();
+                    panel = panel.child(
+                        button("task-actions", "Task actions", p, cx, move |t, _, _| {
+                            t.selected = target.clone();
+                            t.popup = Some(Popup::Task)
+                        })
+                        .p(px(8.))
+                        .child("Task actions…"),
+                    );
                     for status in ["notstarted", "ongoing", "completed", "rejected"] {
                         let key = key.clone();
                         panel = panel.child(
@@ -810,7 +814,10 @@ impl Render for Desktop {
                 .when(!compact, |d| {
                     d.rounded(px(4.)).border_1().border_color(rgb(p.line))
                 });
-            for id in [Some(route.main), route.chat.filter(|_| compact)].into_iter().flatten() {
+            for id in [Some(route.main), route.chat.filter(|_| compact)]
+                .into_iter()
+                .flatten()
+            {
                 let body = match screens::renderer(id) {
                     _ if id == "V034" && screens::webhooks::selected(&self.path) => {
                         screens::account::mount(

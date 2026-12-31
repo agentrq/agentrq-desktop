@@ -18,7 +18,7 @@ pub const MENU: &str = r#"<g stroke="none" fill="black"><circle cx="5" cy="12" r
 
 pub fn icon(path: &str, size: f32, color: u32) -> Svg {
     let xml = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{path}</svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{path}</svg>"#
     );
     svg()
         .data(xml.as_bytes())
