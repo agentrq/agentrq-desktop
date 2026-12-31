@@ -2,10 +2,252 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! AV017 · Team Workspace Settings
-use super::Screen;
-use gpui::Div;
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Team Workspace Settings")
+//! AV017 · Shared agent instructions, skills, and repository sync.
+use super::account::*;
+pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
+    let (team, ws) = (p.segment(2), p.segment(4));
+    let Some(data) = p.read(
+        "detail",
+        json!({"name":"Studio","mission":"Design and ship the new dashboard.","version":1}),
+        request!(r::get_teams_team_id_team_workspaces_team_workspace_id(
+            &team, &ws
+        )),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let Some(gh) = p.read(
+        "github",
+        json!({"enabled":true}),
+        request!(r::get_github()),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let Some(gl) = p.read("gitlab", json!({}), request!(r::get_gitlab()), cx) else {
+        return p.wait(cx);
+    };
+    let mut tabs = vec![("general", "General"), ("skills", "Skills")];
+    if gh["enabled"] == true || gl["enabled"] == true {
+        tabs.push(("git", "Git Sync"))
+    }
+    let tab = tabs
+        .iter()
+        .find(|t| t.0 == p.query("tab"))
+        .map_or("general", |t| t.0);
+    let v = data["version"].as_i64().unwrap_or_default();
+    let mut body = col().gap(px(16.));
+    match tab {
+        "skills" => body = skills(p, &team, &ws, cx),
+        "git" => {
+            let Some(git) = p.read(
+                "sync",
+                json!({"provider":"github","repo":"studio/design"}),
+                request!(
+                    r::get_teams_team_id_team_workspaces_team_workspace_id_git_sync(&team, &ws)
+                ),
+                cx,
+            ) else {
+                return p.wait(cx);
+            };
+            for (key, label) in [
+                ("provider", "Provider"),
+                ("repo", "Repository"),
+                ("branch", "Branch"),
+            ] {
+                body = body.child(p.field(key, label, s(&git[key]), cx))
+            }
+            body=body.child(p.help(format!("{} {}",s(&git["lastSyncedAt"]),s(&git["lastError"]))))
+     .child(p.button("Save",cx,move|p,_,cx|{
+        let patch=json!({"version":v,"provider":p.value("provider",cx),"repo":p.value("repo",cx),"branch":p.value("branch",cx)});
+        p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id_git_sync(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
+     }));
+            if git["enabled"] == true {
+                body = body.child(p.confirm("Stop sync", "stop", cx, move |p, cx| {
+                    p.run(
+                        request!(
+                            r::delete_teams_team_id_team_workspaces_team_workspace_id_git_sync(
+                                &team, &ws
+                            )
+                            .query("version", v)
+                        ),
+                        Page::saved,
+                        cx,
+                    )
+                }))
+            }
+        }
+        _ => {
+            body=body.child(p.area("mission","Mission",s(&data["mission"]),cx)).child(p.area("note","Self-learning loop note",s(&data["selfLearningLoopNote"]),cx))
+    .child(p.button("Save",cx,move|p,_,cx|{
+        let patch=json!({"version":v,"mission":p.value("mission",cx),"selfLearningLoopNote":p.value("note",cx)});
+        p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
+    }));
+            let Some(spaces) = p.read(
+                "spaces",
+                json!({"workspaces":[]}),
+                request!(r::get_teams_team_id_workspaces(&team)),
+                cx,
+            ) else {
+                return p.wait(cx);
+            };
+            for w in list(&spaces["workspaces"])
+                .iter()
+                .filter(|w| w["teamWorkspaceId"] == ws)
+            {
+                let id = s(&w["id"]).to_owned();
+                body = body.child(p.confirm(
+                    &format!("Copy from {}", s(&w["name"])),
+                    &id.clone(),
+                    cx,
+                    move |p, cx| {
+                        p.run(
+                            request!(
+                                r::put_teams_team_id_team_workspaces_team_workspace_id(
+                                    &p.segment(2),
+                                    &p.segment(4),
+                                    &Default::default()
+                                )
+                                .json(&json!({"version":v,"fromWorkspaceId":id}))
+                            ),
+                            Page::saved,
+                            cx,
+                        )
+                    },
+                ))
+            }
+        }
+    }
+    p.layout(
+        s(&data["name"]),
+        "Team workspace settings",
+        p.tabs(&tabs, tab, body, cx),
+    )
+}
+fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
+    let mut b = col().gap(px(12.));
+    if let Some(skill) = p.choices.get("skill").cloned() {
+        let Some(data) = p.read(
+            &format!("skill-{skill}"),
+            json!({"skill":{"name":"review","files":[{"path":"SKILL.md"}]}}),
+            request!(
+                r::get_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
+                    team, ws, &skill
+                )
+            ),
+            cx,
+        ) else {
+            return p.wait(cx);
+        };
+        b = b
+            .child(p.button("Back", cx, |p, _, _| {
+                p.choices.clear();
+                p.refresh()
+            }))
+            .child(p.heading(s(&data["skill"]["name"]).to_owned()));
+        for f in list(&data["skill"]["files"]) {
+            let path = s(&f["path"]).to_owned();
+            let skill = skill.clone();
+            let del = path.clone();
+            b=b.child(row().child(p.button(&path.clone(),cx,move|p,_,_|{p.fields.clear();p.choices.insert("path".into(),path.clone());}))
+       .when(del!="SKILL.md",|d|d.child(p.confirm("Delete file",&format!("delete-{del}"),cx,move|p,cx|p.run(request!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&p.segment(2),&p.segment(4),&skill,&del)),done,cx)))));
+        }
+        b = b.child(p.button("Add file", cx, |p, _, _| {
+            p.fields.clear();
+            p.choices.insert("path".into(), String::new());
+        }));
+        if let Some(path) = p.choices.get("path").cloned() {
+            let file = if path.is_empty() {
+                Value::Null
+            } else {
+                let Some(file)=p.read(&format!("file-{skill}-{path}"),json!({"file":{"content":"# Review"}}),request!(r::get_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(team,ws,&skill,&path)),cx)else{return p.wait(cx)};
+                file["file"].clone()
+            };
+            let skill = skill.clone();
+            b=b.child(p.field("path","File path",&path,cx)).child(p.area("content","Contents",s(&file["content"]),cx))
+        .child(row().child(p.button("Cancel",cx,|p,_,_|{p.choices.remove("path");p.fields.clear()})).child(p.button("Reload",cx,|p,_,_|p.refresh()))
+        .child(p.button("Save",cx,move|p,_,cx|{
+            let Some(path)=p.required("path",cx)else{return};
+            let mut body=json!({"content":p.fields["content"].read(cx).value()});
+            if file["path"]==path{body["version"]=file["version"].clone()}
+            p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&p.segment(2),&p.segment(4),&skill,&path,&Default::default()).json(&body)),done,cx)
+        })));
+        }
+        return b.child(p.confirm("Delete skill", "delete", cx, move |p, cx| {
+            p.run(
+                request!(
+                    r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
+                        &p.segment(2),
+                        &p.segment(4),
+                        &skill
+                    )
+                ),
+                done,
+                cx,
+            )
+        }));
+    }
+    let Some(data) = p.read(
+        "skills",
+        json!({"skills":[{"name":"review","id":"review"}]}),
+        request!(r::get_teams_team_id_team_workspaces_team_workspace_id_skills(team, ws)),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    if list(&data["skills"]).is_empty() {
+        b = b.child(p.help("No skills yet."))
+    }
+    for item in list(&data["skills"]) {
+        let id = s(&item["id"]).to_owned();
+        b = b.child(p.button(s(&item["name"]), cx, move |p, _, _| {
+            p.choices.insert("skill".into(), id.clone());
+        }))
+    }
+    b = b.child(
+        row()
+            .child(p.choose("New skill", "create", cx))
+            .child(p.choose("Import", "import", cx)),
+    );
+    match p.mode.as_str() {
+        "create" => b
+            .child(p.area("content", "SKILL.md", "", cx))
+            .child(p.button("Create", cx, |p, _, cx| {
+                p.run(
+                    request!(
+                        r::post_teams_team_id_team_workspaces_team_workspace_id_skills(
+                            &p.segment(2),
+                            &p.segment(4),
+                            &Default::default()
+                        )
+                        .json(&json!({"content":p.value("content",cx)}))
+                    ),
+                    done,
+                    cx,
+                )
+            }))
+            .child(p.choose("Cancel", "", cx)),
+        "import" => b
+            .child(p.field("url", "Repository URL", "", cx))
+            .child(p.button("Import skills", cx, |p, _, cx| {
+                p.run(
+                    request!(
+                        r::post_teams_team_id_team_workspaces_team_workspace_id_skills_import(
+                            &p.segment(2),
+                            &p.segment(4),
+                            &Default::default()
+                        )
+                        .json(&json!({"url":p.value("url",cx),"overwrite":false}))
+                    ),
+                    done,
+                    cx,
+                )
+            }))
+            .child(p.choose("Cancel", "", cx)),
+        _ => b,
+    }
+}
+fn done(p: &mut Page, _: Value, _: &mut Ctx<Page>) {
+    p.choices.clear();
+    p.refresh()
 }
