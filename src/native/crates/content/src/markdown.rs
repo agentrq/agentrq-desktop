@@ -3,7 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use std::{ops::Range, sync::Arc};
+use std::{
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Style {
@@ -99,13 +105,20 @@ pub struct Block {
 }
 #[derive(Clone, Default, Debug)]
 pub struct Document {
+    /// Kept by `update`, so a selection stays on the document it was made in.
+    pub(crate) id: u64,
     source: Arc<str>,
     // Source starts are shared by all children of a top-level list, quote or table.
     pub blocks: Vec<(usize, Arc<Block>)>,
 }
 impl Document {
+    fn next_id() -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
     pub(crate) fn single(block: Block) -> Self {
         Self {
+            id: Self::next_id(),
             source: Arc::default(),
             blocks: vec![(0, Arc::new(block))],
         }
@@ -276,6 +289,10 @@ impl Document {
             }
         }
         Self {
+            id: match self.id {
+                0 => Self::next_id(),
+                id => id,
+            },
             source: source.into(),
             blocks,
         }

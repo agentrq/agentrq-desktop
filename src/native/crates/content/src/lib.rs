@@ -50,6 +50,16 @@ struct Selection {
     anchor: usize,
     end: usize,
     drag: bool,
+    /// One view draws several documents, which share its focus: the offsets
+    /// are in this one, and so is the text a copy takes.
+    document: u64,
+    text: Rc<Copyable>,
+}
+/// A drawn document's text, and the ranges of it that are controls.
+#[derive(Default)]
+struct Copyable {
+    plain: String,
+    controls: Vec<Range<usize>>,
 }
 impl Selection {
     fn range(&self) -> Range<usize> {
@@ -73,6 +83,8 @@ impl View {
 }
 struct Page<'a> {
     view: &'a View,
+    /// The selection, when it is in this document.
+    selected: Range<usize>,
     plain: String,
     layouts: Vec<(usize, TextLayout)>,
     controls: Vec<Range<usize>>,
@@ -85,7 +97,7 @@ impl Page<'_> {
         let offset = self.plain.len();
         let mut display = String::new();
         let mut icons = vec![];
-        let sel = self.view.selection.borrow().range();
+        let sel = self.selected.clone();
         let mut runs = vec![];
         let mut links = vec![];
         let mut urls = vec![];
@@ -103,6 +115,8 @@ impl Page<'_> {
             let mut x = offset + start;
             let end = offset + display.len();
             for y in [sel.start.min(end), sel.end.min(end), end] {
+                // An update may leave an offset inside a character.
+                let y = offset + display.floor_char_boundary(y.saturating_sub(offset));
                 if y <= x {
                     continue;
                 }
@@ -253,8 +267,14 @@ impl Page<'_> {
 impl Document {
     pub fn view(&self, v: &View) -> Div {
         let p = v.palette;
+        let id = self.id;
+        let selected = match &*v.selection.borrow() {
+            selection if selection.document == id => selection.range(),
+            _ => 0..0,
+        };
         let mut page = Page {
             view: v,
+            selected,
             plain: String::new(),
             layouts: vec![],
             controls: vec![],
@@ -367,7 +387,10 @@ impl Document {
             root = root.child(row);
         }
         let layouts = Rc::new(page.layouts);
-        let controls = page.controls;
+        let text = Rc::new(Copyable {
+            plain: page.plain,
+            controls: page.controls,
+        });
         let hit = move |pos: Point<Pixels>| {
             let mut nearest = (f32::MAX, 0);
             for (start, l) in layouts.iter() {
@@ -398,12 +421,18 @@ impl Document {
                 anchor,
                 end: anchor,
                 drag: true,
+                document: id,
+                text: text.clone(),
             };
             w.refresh()
         })
         .on_mouse_move(move |e, w, _| {
-            if drag.borrow().drag && e.pressed_button == Some(MouseButton::Left) {
-                drag.borrow_mut().end = hit(e.position);
+            let mut selection = drag.borrow_mut();
+            if selection.drag
+                && selection.document == id
+                && e.pressed_button == Some(MouseButton::Left)
+            {
+                selection.end = hit(e.position);
                 w.refresh()
             }
         })
@@ -411,24 +440,29 @@ impl Document {
             up.borrow_mut().drag = false
         })
         .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
-            out.borrow_mut().drag = false
+            // Every other document is "outside" too: only its own lets go.
+            if out.borrow().document == id {
+                out.borrow_mut().drag = false
+            }
         })
         .on_key_down(move |e, w, cx| {
             if e.keystroke.modifiers.control || e.keystroke.modifiers.platform {
+                // Whichever document hears the key, the selection says which
+                // one is meant.
                 match e.keystroke.key.as_str() {
                     "c" => {
-                        let t = selected_text(&page.plain, s.borrow().range(), &controls);
+                        let s = s.borrow();
+                        let t = selected_text(&s.text.plain, s.range(), &s.text.controls);
                         if !t.is_empty() {
                             cx.write_to_clipboard(ClipboardItem::new_string(t));
                             cx.stop_propagation()
                         }
                     }
                     "a" => {
-                        *s.borrow_mut() = Selection {
-                            anchor: 0,
-                            end: page.plain.len(),
-                            drag: false,
-                        };
+                        let mut s = s.borrow_mut();
+                        s.anchor = 0;
+                        s.end = s.text.plain.len();
+                        s.drag = false;
                         w.refresh();
                         cx.stop_propagation()
                     }
@@ -444,7 +478,7 @@ fn backwards_selection() {
         Selection {
             anchor: 7,
             end: 1,
-            drag: false
+            ..Default::default()
         }
         .range(),
         1..7
@@ -471,4 +505,54 @@ fn selected_text(text: &str, range: Range<usize>, controls: &[Range<usize>]) -> 
 fn copy_ignores_controls() {
     assert_eq!(selected_text("url___\nnext", 1..10, &[3..6]), "rl\nnex");
     assert_eq!(selected_text("url___", 2..4, &[3..6]), "l");
+}
+#[cfg(test)]
+mod view_tests {
+    use super::{Document, View};
+    use ::core::prelude::v1::test;
+    use gpui::{
+        Context, IntoElement, MouseButton, ParentElement, Render, Styled, TestAppContext, Window,
+        div, point, px,
+    };
+    use std::rc::Rc;
+
+    #[gpui::test]
+    fn copy_takes_the_document_the_selection_is_in(cx: &mut TestAppContext) {
+        struct Two(View, Document, Document);
+        impl Render for Two {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(div().h(px(100.)).child(self.1.view(&self.0)))
+                    .child(div().h(px(100.)).child(self.2.view(&self.0)))
+            }
+        }
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            Two(
+                View::new(ui::theme::DARK, Rc::new(|_, _, _| {}), cx),
+                Document::parse("alpha"),
+                Document::parse("bravo omega"),
+            )
+        });
+        for y in [10., 110.] {
+            cx.simulate_mouse_down(point(px(0.), px(y)), MouseButton::Left, Default::default());
+            cx.simulate_mouse_move(
+                point(px(900.), px(y)),
+                MouseButton::Left,
+                Default::default(),
+            );
+            cx.simulate_mouse_up(
+                point(px(900.), px(y)),
+                MouseButton::Left,
+                Default::default(),
+            );
+            cx.run_until_parked();
+            cx.simulate_keystrokes("ctrl-c");
+            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(
+                copied.as_deref(),
+                Some(if y < 100. { "alpha" } else { "bravo omega" })
+            );
+        }
+    }
 }
