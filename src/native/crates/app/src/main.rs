@@ -101,6 +101,8 @@ fn main() -> std::io::Result<()> {
                 if system::smoke_directory().is_some() {
                     shell::smoke::run(w, cx);
                 }
+                let mut desktop = desktop;
+                desktop.connect(cx);
                 system::listen(
                     w,
                     cx,

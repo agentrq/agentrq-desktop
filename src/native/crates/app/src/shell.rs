@@ -818,7 +818,6 @@ impl Render for Desktop {
         if w.focused(cx).is_none() {
             w.focus(&focus, cx)
         }
-        self.connect(p, cx);
         let route = router::resolve(&self.path);
         if (compact && self.menu) || self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
             self.cancel_voice();
