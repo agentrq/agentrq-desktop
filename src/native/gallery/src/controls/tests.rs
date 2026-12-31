@@ -151,7 +151,21 @@ fn tab_order_and_search(cx: &mut TestAppContext) {
     cx.update(|w, cx| w.focus_next(cx));
     press(cx, "space");
     cx.update(|_, app| assert!(view.read(app).checked));
-    click(cx, 60., 540.);
+    for _ in 0..3 {
+        cx.update(|w, cx| w.focus_next(cx));
+        draw(cx);
+    }
+    cx.update(|w, app| assert!(view.read(app).tabs[0].is_focused(w)));
+    press(cx, "right");
+    cx.update(|w, app| assert!(view.read(app).tabs[1].is_focused(w)));
+    cx.update(|w, cx| w.focus_next(cx));
+    draw(cx);
+    cx.update(|w, app| assert!(view.read(app).trigger.is_focused(w)));
+    cx.update(|w, cx| w.focus_prev(cx));
+    draw(cx);
+    cx.update(|w, app| assert!(view.read(app).tabs[1].is_focused(w)));
+    cx.update(|w, cx| w.focus_next(cx));
+    press(cx, "space");
     cx.update(|_, app| assert!(view.read(app).picker.open));
     press(cx, "up");
     cx.update(|_, app| assert_eq!(view.read(app).picker.active, Some(12)));
@@ -320,4 +334,71 @@ fn menu_focus_scroll_and_reflow(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(pos, None, Default::default());
     click(cx, pos.x.into(), pos.y.into());
     cx.update(|_, app| assert_eq!(view.read(app).blockers.len(), 1));
+}
+
+#[gpui::test]
+fn button_state_matrix(cx: &mut TestAppContext) {
+    let output = std::env::var_os("CONTROLS_A11Y").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap()
+    }
+    let record = |key: &str, cx: &mut VisualTestContext| {
+        if let Some(dir) = &output {
+            let tree = cx.update(|w, _| w.debug_a11y_tree_json().unwrap());
+            std::fs::write(dir.join(format!("{key}.json")), tree).unwrap();
+        }
+    };
+    for dark in [true, false] {
+        for state in [
+            "default", "error", "answered", "selected", "disabled", "loading", "touch",
+        ] {
+            let (view, cx) =
+                cx.add_window_view(|_, cx| Controls::new(true, dark, state, "form", cx));
+            cx.simulate_accessibility_activation();
+            for (width, scale) in [(320., 1.), (800., 1.5), (320., 2.)] {
+                cx.simulate_resize(size(px(width), px(648.)));
+                cx.simulate_scale_factor_change(scale);
+                draw(cx);
+                let key = format!("{dark}-{width}-{scale}-{state}");
+                record(&key, cx);
+                for i in 0..BUTTONS.len() {
+                    let (x, y) = (20. + (i % 2) as f32 * 144., 16. + (i / 2) as f32 * 48.);
+                    let pt = point(px(x), px(y));
+                    cx.update(|_, app| view.update(app, |v, _| v.last = None));
+                    cx.simulate_mouse_move(pt, None, Default::default());
+                    draw(cx);
+                    cx.simulate_mouse_down(pt, MouseButton::Left, Default::default());
+                    draw(cx);
+                    cx.update(|_, app| assert_eq!(view.read(app).last, None));
+                    cx.simulate_mouse_up(pt, MouseButton::Left, Default::default());
+                    draw(cx);
+                    let expected =
+                        (!matches!(state, "disabled" | "loading")).then_some(Action::Button(i));
+                    cx.update(|_, app| assert_eq!(view.read(app).last, expected, "{key} {i}"));
+                    for k in ["enter", "space"] {
+                        cx.update(|_, app| view.update(app, |v, _| v.last = None));
+                        press(cx, k);
+                        cx.update(|_, app| {
+                            assert_eq!(view.read(app).last, expected, "{key} {i} {k}")
+                        });
+                    }
+                }
+                if state == "default" && scale == 1. {
+                    click(cx, 24., 25.);
+                    for index in 0..=20 {
+                        if index > 0 {
+                            cx.update(|w, app| w.focus_next(app));
+                            draw(cx)
+                        }
+                        record(&format!("{key}-tab-{index:02}"), cx);
+                        cx.update(|w, app| {
+                            let controls = view.read(app);
+                            assert_eq!(controls.tabs[0].is_focused(w), index == 18);
+                            assert_eq!(controls.trigger.is_focused(w), index == 19);
+                        });
+                    }
+                }
+            }
+        }
+    }
 }
