@@ -30,7 +30,11 @@ fn button(
         .justify_center()
         .rounded(px(6.))
         .child(icon(svg, 16., p.quiet))
-        .when(!enabled, |el| el.opacity(0.4))
+        .when(!enabled, |el| {
+            el.opacity(0.4)
+                .aria_description("Disabled")
+                .a11y_synthetic_children(ui::rows::disabled)
+        })
         .when(enabled, |el| {
             el.focusable()
                 .tab_stop(true)

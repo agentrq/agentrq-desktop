@@ -567,8 +567,7 @@ impl Render for Editor {
         )
         .w_full()
         .h(height);
-        let field = div()
-            .id("editor")
+        let field = crate::scale::target(div(), "editor")
             .role(if multi {
                 Role::MultilineTextInput
             } else {
@@ -580,7 +579,8 @@ impl Render for Editor {
                     .a11y_synthetic_children(crate::rows::invalid)
             })
             .when(self.disabled, |d| {
-                d.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+                d.aria_description("Disabled")
+                    .a11y_synthetic_children(crate::rows::disabled)
             })
             .focus_visible(crate::rows::focus_ring)
             .aria_value(self.value().to_owned())
@@ -748,6 +748,7 @@ impl Render for Editor {
                     .role(Role::Button)
                     .aria_label("Send")
                     .aria_description("Disabled")
+                    .a11y_synthetic_children(crate::rows::disabled)
                     .opacity(0.3)
             };
             root = root.child(

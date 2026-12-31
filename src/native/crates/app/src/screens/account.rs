@@ -26,6 +26,7 @@ pub(crate) struct TeamChanged(pub String);
 impl gpui::EventEmitter<TeamChanged> for Desktop {}
 
 pub(crate) struct Page {
+    scroll: gpui::ScrollHandle,
     pub sections: ui::virtual_list::Sections,
     team_changed: bool,
     subscribed: bool,
@@ -96,6 +97,7 @@ impl Page {
     ) -> Self {
         Page {
             sections: Default::default(),
+            scroll: Default::default(),
             team_changed: false,
             subscribed: false,
             desktop,
@@ -457,6 +459,7 @@ impl Page {
             col()
                 .size_full()
                 .id("account-dialog")
+                .map(|d| ui::scale::scroll(d, &self.scroll))
                 .overflow_y_scroll()
                 .p(px(16.))
                 .items_center()
@@ -510,6 +513,7 @@ impl Page {
             .child(
                 col()
                     .id("account-scroll")
+                    .map(|d| ui::scale::scroll(d, &self.scroll))
                     .overflow_y_scroll()
                     .size_full()
                     .px(px(if self.compact { 24. } else { 16. }))

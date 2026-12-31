@@ -77,8 +77,7 @@ impl Action {
         click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
         let c = self.colors(p);
-        div()
-            .id(id)
+        crate::scale::target(div(), id)
             .role(Role::Button)
             .aria_label(label.to_owned())
             .flex()
@@ -94,7 +93,7 @@ impl Action {
             .when(self != Self::Cancel, |d| {
                 d.bg(rgb(c.fill)).when(matches!(self,Self::Secondary|Self::Import|Self::QuietDanger),|d|d.border_color(rgb(c.edge)))
             })
-            .when(disabled, |d| d.opacity(0.3).a11y_synthetic_children(|tree|tree.parent_node().set_disabled()))
+            .when(disabled, |d| d.opacity(0.3).aria_description("Disabled").a11y_synthetic_children(crate::rows::disabled))
             .when(!disabled, |d| {
                 d.focusable()
                     .tab_stop(true)

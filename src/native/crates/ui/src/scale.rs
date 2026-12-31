@@ -36,3 +36,54 @@ fn device_independent_layout() {
     }
     configure(1., 1.);
 }
+
+// A Tab move dispatches this up the new focus path. The target reports its
+// content bounds and the nearest scrolling ancestor reveals just that much.
+#[derive(Clone, Debug, PartialEq, gpui::Action, Default)]
+#[action(no_json)]
+pub struct Reveal(Cell<Option<gpui::Bounds<Pixels>>>);
+
+use gpui::{Div, ElementId, ScrollHandle, Stateful, prelude::*};
+pub fn target(view: Div, id: impl Into<ElementId>) -> Stateful<Div> {
+    let bounds = std::rc::Rc::new(Cell::new(None));
+    let measured = bounds.clone();
+    view.on_children_prepainted(move |children, _, _| {
+        measured.set(children.into_iter().reduce(|a, b| a.union(&b)));
+    })
+    .id(id)
+    .on_action(move |action: &Reveal, _, cx| {
+        if action.0.get().is_none() {
+            action.0.set(bounds.get());
+        }
+        cx.propagate();
+    })
+}
+
+pub fn scroll(view: Stateful<Div>, handle: &ScrollHandle) -> Stateful<Div> {
+    let scroll = handle.clone();
+    view.track_scroll(handle)
+        .on_action(move |action: &Reveal, w, cx| {
+            let Some(bounds) = action.0.get() else {
+                cx.propagate();
+                return;
+            };
+            let area = scroll.bounds();
+            let room = scroll.max_offset().y;
+            if room <= px(0.) {
+                cx.propagate();
+                return;
+            }
+            let pad = px(12.);
+            let mut offset = scroll.offset();
+            let delta = if bounds.top() < area.top() + pad {
+                area.top() + pad - bounds.top()
+            } else {
+                (area.bottom() - pad - bounds.bottom()).min(px(0.))
+            };
+            offset.y = (offset.y + delta).clamp(-room, px(0.));
+            if offset != scroll.offset() {
+                scroll.set_offset(offset);
+                w.refresh();
+            }
+        })
+}

@@ -6,7 +6,7 @@
 use super::*;
 
 #[derive(Default)]
-pub(super) struct Navigation {
+pub(crate) struct Navigation {
     layer: Option<Layer>,
     row: Option<(String, usize, FocusHandle)>,
 }
@@ -18,12 +18,24 @@ struct Layer {
 }
 
 impl Navigation {
+    pub(crate) fn dialog(
+        &mut self,
+        open: bool,
+        w: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Option<FocusHandle> {
+        self.layer(None, open, w, cx)
+    }
+    pub(crate) fn has_dialog(&self) -> bool {
+        self.layer.is_some()
+    }
+
     pub(super) fn layer(
         &mut self,
         popup: Option<Popup>,
         preview: bool,
         w: &mut Window,
-        cx: &mut Context<Desktop>,
+        cx: &mut gpui::App,
     ) -> Option<FocusHandle> {
         if popup.is_none() && !preview {
             if let Some(layer) = self.layer.take()
@@ -57,7 +69,7 @@ impl Navigation {
         Some(layer.scope.clone())
     }
 
-    pub(super) fn step(&self, back: bool, w: &mut Window, cx: &mut Context<Desktop>) {
+    pub(crate) fn step(&self, back: bool, w: &mut Window, cx: &mut gpui::App) {
         if back {
             w.focus_prev(cx);
         } else {
@@ -78,6 +90,7 @@ impl Navigation {
                 w.focus(&layer.scope, cx);
             }
         }
+        w.dispatch_action(Box::new(ui::scale::Reveal::default()), cx);
     }
 
     pub(super) fn target(&self, list: &str, row: usize) -> Option<&FocusHandle> {

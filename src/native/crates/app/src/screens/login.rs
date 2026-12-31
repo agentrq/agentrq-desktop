@@ -57,14 +57,13 @@ impl Desktop {
         let focus = secret.clone();
         let dark = self.dark;
         let divider = if dark { 0x27272a } else { 0xf3f4f6 };
-        let password = row()
+        let password = ui::scale::target(row(), "token")
             .justify_center()
             .bg(rgb(if dark {
                 if wide { 0x18181b } else { 0x202023 }
             } else {
                 0xf9fafb
             }))
-            .id("token")
             .role(Role::PasswordInput)
             .aria_label("Root access token")
             .when_some(self.toast.clone(), |d, message| {
@@ -464,6 +463,6 @@ impl Desktop {
             .child(column().mt(px(14.)).mb(px(16.)).children(["Task manager and","orchestrator for","AI agents."].map(|s|Style::Headline.text(s,p))))
             .child(text("Self-learning, with distributed memory, shared skills and\nbuilt-in project management.",15.,24.375,0x9f9fa9).max_w(px(432.))))
             .child(text("you → task → agent → you",12.,16.,0x71717b).font_family(ui::fonts::system_mono()))))
-        .child(column().id("sign-in-page").overflow_y_scroll().flex_1().min_w_0().when(wide,|d|d.p(px(16.))).items_center().child(form))
+        .child(ui::scale::scroll(column().id("sign-in-page"), self.scrolls.entry("sign-in".into()).or_default()).overflow_y_scroll().flex_1().min_w_0().when(wide,|d|d.p(px(16.))).items_center().child(form))
     }
 }

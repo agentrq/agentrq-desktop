@@ -28,7 +28,7 @@ mod composer;
 #[path = "dictation.rs"]
 mod dictation;
 #[path = "keyboard.rs"]
-mod keyboard;
+pub(crate) mod keyboard;
 #[path = "preferences.rs"]
 mod preferences;
 use actions::Change;
@@ -225,8 +225,7 @@ fn pressable(
     label: impl Into<SharedString>,
     p: Palette,
 ) -> Stateful<Div> {
-    row()
-        .id(id)
+    ui::scale::target(row(), id)
         .role(Role::Button)
         .aria_label(label)
         .cursor_pointer()
@@ -546,8 +545,9 @@ impl Desktop {
             "k" if finder => self.popup = Some(Popup::Find),
             "left" if k.modifiers.alt && !cmd && !k.modifiers.shift => self.back(false),
             "right" if k.modifiers.alt && !cmd && !k.modifiers.shift => self.back(true),
-            "tab" if k.modifiers.shift => _w.focus_prev(cx),
-            "tab" => _w.focus_next(cx),
+            "tab" => {
+                self.navigation.step(k.modifiers.shift, _w, cx);
+            }
             _ if self.popup.is_some() || cmd || k.modifiers.alt => return,
             "c" | "t" if router::resolve(&self.path).main == "V026" => {
                 self.trajectory = k.key == "t"

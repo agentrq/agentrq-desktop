@@ -16,6 +16,10 @@ pub fn alert(tree: &mut A11ySubtreeBuilder) {
     tree.parent_node().set_live(accesskit::Live::Assertive);
 }
 
+pub fn disabled(tree: &mut A11ySubtreeBuilder) {
+    tree.parent_node().set_disabled();
+}
+
 pub fn invalid(tree: &mut A11ySubtreeBuilder) {
     tree.parent_node().set_invalid(accesskit::Invalid::True);
 }
@@ -72,8 +76,7 @@ pub fn button(
     p: Palette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
+    crate::scale::target(div(), id)
         .role(Role::Button)
         .aria_label(label)
         .focusable()

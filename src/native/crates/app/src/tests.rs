@@ -288,16 +288,37 @@ fn every_route_has_named_reachable_controls(cx: &mut TestAppContext) {
         let mut remaining = HashMap::new();
         for node in initial["nodes"].as_object().unwrap().values() {
             let aria = &node["aria"];
-            let Some(actions) = aria["on_action"].as_array() else {
-                continue;
-            };
-            if !actions.iter().any(|a| a == "Click" || a == "Focus") {
+            let interactive = aria["on_action"]
+                .as_array()
+                .is_some_and(|actions| actions.iter().any(|a| a == "Click" || a == "Focus"));
+            if !interactive
+                && !matches!(
+                    aria["role"].as_str(),
+                    Some(
+                        "Button"
+                            | "Link"
+                            | "Tab"
+                            | "CheckBox"
+                            | "RadioButton"
+                            | "Switch"
+                            | "TextInput"
+                            | "MultilineTextInput"
+                            | "PasswordInput"
+                            | "Slider"
+                            | "MenuItem"
+                    )
+                )
+            {
                 continue;
             }
             let label = aria["label"].as_str().unwrap_or_default().trim();
             let id = &node["element_id"];
             if label.is_empty() {
                 failures.push(format!("{path} unnamed {id} {aria}"));
+            }
+            // The debug snapshot omits AccessKit's disabled flag.
+            if !interactive && aria["description"] == "Disabled" {
+                continue;
             }
             remaining.insert(
                 node["accesskit_id"].clone().to_string(),
@@ -469,6 +490,7 @@ fn zoom_preserves_sign_in_controls_and_device_scale(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("tab");
         assert!(!focused_label(cx).is_empty());
     }
+    cx.update(|_, cx| assert!(app.read(cx).scrolls["sign-in"].offset().y < px(0.)));
     app.update_in(cx, |app, _, cx| {
         app.system_action(ZoomOut);
         assert!(app.zoom.factor() < 2.);
@@ -477,4 +499,36 @@ fn zoom_preserves_sign_in_controls_and_device_scale(cx: &mut TestAppContext) {
     });
     tree(cx);
     assert_eq!(px(16.), gpui::px(16.));
+}
+
+#[gpui::test]
+fn event_dialog_returns_to_new_event(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Desktop::new("/events".into(), true, false));
+    cx.simulate_resize(size(px(1220.), px(820.)));
+    cx.simulate_accessibility_activation();
+    let count = tree(cx)["frame"]["tab_stop_count"].as_u64().unwrap();
+    for _ in 0..count {
+        cx.simulate_keystrokes("tab");
+        if focused_label(cx) == "New event" {
+            break;
+        }
+    }
+    assert_eq!(focused_label(cx), "New event");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    let dialog = tree(cx);
+    assert!(
+        dialog["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|node| node["aria"]["role"] == "Dialog")
+    );
+    cx.simulate_keystrokes("escape");
+    assert_eq!(focused_label(cx), "New event");
 }

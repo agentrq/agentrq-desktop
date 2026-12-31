@@ -190,6 +190,48 @@ impl Page<'_> {
             return text.into_any_element();
         }
         let send = self.view.send.clone();
+        // Inline runs share one text layout. Keep selection and pointer hit
+        // testing there, and expose the equivalent named keyboard targets.
+        let keyboard = urls
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, (copy, url))| {
+                let send = send.clone();
+                let label = if copy {
+                    format!("Copy {url}")
+                } else {
+                    format!("Open {url}")
+                };
+                ui::scale::target(div(), ("inline-action", offset + links[i].start))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .max_w_full()
+                    .truncate()
+                    .role(if copy { Role::Button } else { Role::Link })
+                    .aria_label(label.clone())
+                    .focusable()
+                    .tab_stop(true)
+                    .bg(rgb(self.view.palette.stage))
+                    .text_color(rgb(self.view.palette.ink))
+                    .opacity(0.)
+                    .focus_visible(|s| ui::rows::focus_ring(s.opacity(1.)))
+                    .on_key_down(move |e, w, cx| {
+                        if e.keystroke.modifiers == Modifiers::default()
+                            && matches!(e.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            if copy {
+                                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                            } else {
+                                send(Action::Link(url.clone()), w, cx);
+                            }
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(label)
+            })
+            .collect::<Vec<_>>();
         let content =
             InteractiveText::new(("link", offset), text).on_click(links, move |i, w, cx| {
                 if urls[i].0 {
@@ -236,6 +278,7 @@ impl Page<'_> {
                 .absolute()
                 .inset_0(),
             )
+            .children(keyboard)
             .into_any_element()
     }
     fn table(&mut self, rows: &[Vec<Line>], i: usize) -> AnyElement {
@@ -420,7 +463,16 @@ impl Document {
                 row = row.mt(px(bottom.max(top)))
             }
             bottom = after;
-            root = root.child(row);
+            root = if let Kind::Heading(level) = &b.kind {
+                root.child(
+                    row.id(("heading", i))
+                        .role(Role::Heading)
+                        .aria_level(*level as usize)
+                        .aria_label(b.line.text.clone()),
+                )
+            } else {
+                root.child(row)
+            };
         }
         let layouts = Rc::new(page.layouts);
         let text = Rc::new(Copyable {
@@ -551,6 +603,42 @@ mod view_tests {
         div, point, px,
     };
     use std::rc::Rc;
+
+    #[gpui::test]
+    fn keyboard_opens_and_copies_inline_links(cx: &mut TestAppContext) {
+        struct Article(View, Document);
+        impl Render for Article {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.1.view(&self.0)
+            }
+        }
+        let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let events = opened.clone();
+        let (_, cx) = cx.add_window_view(move |_, cx| {
+            Article(
+                View::new(
+                    ui::theme::LIGHT,
+                    Rc::new(move |a, _, _| events.borrow_mut().push(a)),
+                    cx,
+                ),
+                Document::parse("# Title\n\nRead [the notes](https://example.org/notes)"),
+            )
+        });
+        cx.update(|w, cx| w.focus_next(cx));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            opened.borrow().as_slice(),
+            &[super::Action::Link("https://example.org/notes".into())]
+        );
+        cx.update(|w, cx| w.focus_next(cx));
+        cx.simulate_keystrokes("space");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("https://example.org/notes")
+        );
+    }
 
     #[gpui::test]
     fn copy_takes_the_document_the_selection_is_in(cx: &mut TestAppContext) {

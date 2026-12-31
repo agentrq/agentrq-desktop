@@ -159,6 +159,8 @@ impl Desktop {
                 .id("voice")
                 .role(Role::Button)
                 .aria_label(label)
+                .aria_description("Disabled")
+                .a11y_synthetic_children(ui::rows::disabled)
                 .opacity(0.3)
         } else {
             button(

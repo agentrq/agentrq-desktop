@@ -239,6 +239,8 @@ pub(crate) fn page(
         let mut page = Ops {
             token_url: hook_url(handoff, key, &id),
             modal: Default::default(),
+            navigation: Default::default(),
+            dialog_scroll: Default::default(),
             owner,
             key,
             id,
@@ -308,7 +310,7 @@ pub(crate) fn page(
         page
     });
     view.update(cx, |o, cx| {
-        if o.p.stage != p.stage || o.narrow != narrow {
+        if o.p.stage != p.stage || o.p.line != p.line || o.narrow != narrow {
             o.p = p;
             o.narrow = narrow;
             for field in o.fields.values() {
@@ -341,6 +343,8 @@ struct Ops {
     token_url: Option<String>,
     // Collected while rendering a page, mounted outside its scroll area.
     modal: std::cell::RefCell<Option<Div>>,
+    navigation: crate::shell::keyboard::Navigation,
+    dialog_scroll: ScrollHandle,
     owner: WeakEntity<Desktop>,
     key: &'static str,
     id: String,
@@ -609,6 +613,7 @@ impl Ops {
     }
     fn open(&mut self, panel: &str, item: Value) {
         self.close();
+        self.dialog_scroll = Default::default();
         self.panel = panel.into();
         self.item = item
     }
@@ -799,6 +804,9 @@ impl Ops {
     fn switches(&self, tabs: &[&'static str], events: bool, cx: &Cx) -> Div {
         let dark = self.p.stage == ui::theme::DARK.stage;
         let mut bar = line()
+            .id("page-tabs")
+            .role(Role::TabList)
+            .aria_label("Sections")
             .gap_0()
             .p(px(if events { 3. } else { 4. }))
             .border_1()
@@ -838,6 +846,9 @@ impl Ops {
                         o.tab = t.into()
                     }
                 })
+                .role(Role::Tab)
+                .aria_selected(active)
+                .on_key_down(ui::rows::tab_arrows(i, tabs.len()))
                 .h(px(if events { 24. } else { 29. }))
                 .min_w(px(if events {
                     75.
@@ -856,7 +867,7 @@ impl Ops {
                 }),
             )
         }
-        bar
+        div().child(bar)
     }
     fn tabs(&self, tabs: &[&'static str], cx: &Cx) -> Div {
         line().child(self.switches(tabs, false, cx))
@@ -1004,6 +1015,9 @@ impl Ops {
         );
         let mut dialog = col()
             .id("modal-body")
+            .role(Role::Dialog)
+            .aria_label(title.clone())
+            .map(|d| ui::scale::scroll(d, &self.dialog_scroll))
             .occlude()
             .w_full()
             .max_w(px(if large && !self.narrow {
@@ -1131,6 +1145,16 @@ impl Ops {
     }
     fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
+        if key == "tab"
+            && self.navigation.has_dialog()
+            && !e.keystroke.modifiers.alt
+            && !e.keystroke.modifiers.platform
+            && !e.keystroke.modifiers.control
+        {
+            self.navigation.step(e.keystroke.modifiers.shift, w, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.busy {
             return;
         }
@@ -1140,7 +1164,9 @@ impl Ops {
             } else if !self.panel.is_empty() && !self.workflow_dirty(cx) {
                 self.close();
             }
-            w.focus(&self.focus, cx)
+            if !self.navigation.has_dialog() {
+                w.focus(&self.focus, cx)
+            }
         } else if self.panel == "New event"
             && key == "enter"
             && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
@@ -1194,7 +1220,7 @@ impl Render for Ops {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::keys))
             .id("operations")
-            .track_scroll(&self.scroll)
+            .map(|d| ui::scale::scroll(d, &self.scroll))
             .overflow_y_scroll()
             .px(px(if self.narrow { 24. } else { 16. }))
             .pt(px(if self.narrow { 24. } else { 16. }))
@@ -1239,12 +1265,15 @@ impl Render for Ops {
         } else if self.busy {
             page = page.child(self.note("Loading…").py(px(64.)).text_center())
         }
+        let panel = self.modal.take();
+        let scope = self.navigation.dialog(panel.is_some(), window, cx);
         if focus_name && let Some(editor) = self.fields.get("name") {
             window.focus(&editor.focus_handle(cx), cx);
         }
-        if let Some(panel) = self.modal.take() {
+        if let (Some(panel), Some(scope)) = (panel, scope) {
             let backdrop = div()
                 .id("operation-modal")
+                .track_focus(&scope)
                 .occlude()
                 .w(window.viewport_size().width)
                 .h(window.viewport_size().height)
@@ -1253,10 +1282,9 @@ impl Render for Ops {
                 .justify_center()
                 .p(px(16.))
                 .bg(rgba(0x10182899))
-                .on_click(cx.listener(|o, _, w, cx| {
+                .on_click(cx.listener(|o, _, _, cx| {
                     if !o.busy {
                         o.close();
-                        w.focus(&o.focus, cx);
                         cx.notify();
                     }
                     cx.stop_propagation();
