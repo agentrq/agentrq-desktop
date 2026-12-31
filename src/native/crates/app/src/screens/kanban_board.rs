@@ -898,7 +898,7 @@ impl Desktop {
             |d, h| d.track_focus(h),
         )
         .aria_description(format!(
-            "{} card. Arrow keys navigate. Alt and arrows move the task.",
+            "{} card. Arrow keys navigate. Alt and arrows move the task. Shift F10 chooses a workspace.",
             LANES[lane].1
         ))
         .on_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
@@ -1066,9 +1066,8 @@ impl Desktop {
         }
         if known {
             let key = k.clone();
-            item = item.on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |t, _, w, cx| {
+            let choose_workspace =
+                move |t: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop>| {
                     cx.stop_propagation();
                     let spaces: Vec<_> = t
                         .board
@@ -1089,8 +1088,24 @@ impl Desktop {
                             t.change_card(k.clone(), Change::Move(spaces[i].id.clone()), cx)
                         },
                     )
-                }),
-            );
+                };
+            let keyboard = choose_workspace.clone();
+            item = item
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |t, _, w, cx| choose_workspace(t, w, cx)),
+                )
+                .on_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
+                    let k = &e.keystroke;
+                    if k.key == "f10"
+                        && k.modifiers.shift
+                        && !k.modifiers.alt
+                        && !k.modifiers.platform
+                        && !k.modifiers.control
+                    {
+                        keyboard(t, w, cx);
+                    }
+                }));
             if c.movable() {
                 let key = k.clone();
                 item = item

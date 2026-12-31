@@ -64,6 +64,27 @@ pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
     d["triggers"] = json!(triggers);
     Ok(d)
 }
+fn move_node(x: f32, y: f32, key: &str) -> Option<(f32, f32)> {
+    match key {
+        "left" => Some(((x - 16.).max(0.), y)),
+        "right" => Some((x + 16., y)),
+        "up" => Some((x, (y - 16.).max(0.))),
+        "down" => Some((x, y + 16.)),
+        _ => None,
+    }
+}
+#[std::prelude::v1::test]
+fn keyboard_layout_keeps_nodes_on_the_canvas() {
+    for (key, pos) in [
+        ("left", (0., 8.)),
+        ("right", (24., 8.)),
+        ("up", (8., 0.)),
+        ("down", (8., 24.)),
+    ] {
+        assert_eq!(move_node(8., 8., key), Some(pos));
+    }
+    assert_eq!(move_node(8., 8., "tab"), None);
+}
 fn persist(o: &mut Ops, cx: &mut Cx) {
     let patch = PatchWorkflowsIdBody {
         layout: Some(json!(o.data["positions"].to_string())),
@@ -286,7 +307,7 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             .child(top)
             .child(
                 text(
-                    title,
+                    title.clone(),
                     13.,
                     18.,
                     if !is_event {
@@ -331,7 +352,27 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                 });
         } else {
             let origin = point(px(node.x), px(node.y));
-            card = card
+            let id = key.clone();
+            let (x, y) = (node.x, node.y);
+            let movable = card
+                .id(format!("position-{key}"))
+                .role(Role::Group)
+                .aria_label(format!("Move {title}"))
+                .aria_description(format!("Use arrows to move. Position {x:.0}, {y:.0}."))
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(ui::rows::focus_ring)
+                .on_key_down(cx.listener(move |o, e: &KeyDownEvent, _, cx| {
+                    if e.keystroke.modifiers == Modifiers::default()
+                        && !o.busy
+                        && let Some((x, y)) = move_node(x, y, &e.keystroke.key)
+                    {
+                        o.data["positions"][&id] = json!({"x":x,"y":y});
+                        persist(o, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
                 .absolute()
                 .left(origin.x)
                 .top(origin.y)
@@ -342,7 +383,9 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                     cx.listener(move |o, e: &MouseDownEvent, _, _| {
                         o.drag = Some((key.clone(), e.position, origin, false));
                     }),
-                )
+                );
+            chart = chart.child(movable);
+            continue;
         }
         chart = chart.child(card)
     }

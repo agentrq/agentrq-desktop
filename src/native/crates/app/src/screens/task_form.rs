@@ -584,7 +584,51 @@ impl FormSize {
     }
 }
 
-fn grip(side: Edge, size: f32, p: Palette, cx: &Cx) -> Stateful<Div> {
+impl FormSize {
+    fn key(&mut self, side: Edge, size: f32, limit: f32, key: &str) -> bool {
+        let (value, min) = match side {
+            Edge::Bottom => (&mut self.height, 160.),
+            Edge::Left | Edge::Right => (&mut self.width, 384.),
+        };
+        let next = match (side, key) {
+            (_, "enter") => None,
+            (_, "home") => Some(min),
+            (_, "end") => Some(limit),
+            (Edge::Bottom, "up") | (Edge::Left, "right") | (Edge::Right, "left") => {
+                Some(size - 32.)
+            }
+            (Edge::Bottom, "down") | (Edge::Left, "left") | (Edge::Right, "right") => {
+                Some(size + 32.)
+            }
+            _ => return false,
+        };
+        *value = next.map(|n| n.clamp(min, limit.max(min)));
+        self.drag = None;
+        true
+    }
+}
+
+#[test]
+fn resize_from_keyboard() {
+    let mut form = FormSize::default();
+    for (edge, key) in [(Edge::Left, "left"), (Edge::Right, "right")] {
+        assert!(form.key(edge, 512., 640., key));
+        assert_eq!(form.width, Some(544.));
+        assert!(form.key(edge, 512., 640., "home"));
+        assert_eq!(form.width, Some(384.));
+        assert!(form.key(edge, 512., 640., "end"));
+        assert_eq!(form.width, Some(640.));
+        assert!(form.key(edge, 512., 640., "enter"));
+        assert_eq!(form.width, None);
+    }
+    assert!(!form.key(Edge::Bottom, 200., 320., "right"));
+    assert!(form.key(Edge::Bottom, 170., 320., "up"));
+    assert_eq!(form.height, Some(160.));
+    assert!(form.key(Edge::Bottom, 300., 320., "down"));
+    assert_eq!(form.height, Some(320.));
+}
+
+fn grip(side: Edge, size: f32, limit: f32, p: Palette, cx: &Cx) -> Stateful<Div> {
     let label = match side {
         Edge::Left => "Resize left",
         Edge::Right => "Resize right",
@@ -593,6 +637,21 @@ fn grip(side: Edge, size: f32, p: Palette, cx: &Cx) -> Stateful<Div> {
     let grip = row()
         .id(label)
         .aria_label(label)
+        .role(Role::Slider)
+        .aria_numeric_value(size as f64)
+        .aria_description("Use arrows to resize or Enter to reset.")
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(ui::rows::focus_ring)
+        .on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
+            if e.keystroke.modifiers == gpui::Modifiers::default()
+                && t.work.form_size.key(side, size, limit, &e.keystroke.key)
+            {
+                t.work.set("expanded", "false");
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
         .absolute()
         .justify_center()
         .on_mouse_down(
@@ -1081,7 +1140,7 @@ pub(super) fn render(
         .child(
             div().relative().min_h(px(height)).px(px(16.)).pt(px(12.)).pb(px(8.))
                 .child(body.clone()).when(body.read(cx).value().is_empty(),|d|d.child(text("Provide detailed context or instructions...",13.,19.5,p.muted).font_weight(FontWeight::MEDIUM).absolute().top(px(12.)).left(px(16.)).right(px(16.))))
-                .child(grip(Edge::Bottom,height,p,cx)))
+                .child(grip(Edge::Bottom,height,limit,p,cx)))
         .child(files);
     #[cfg(feature = "voice")]
     {
@@ -1091,8 +1150,13 @@ pub(super) fn render(
         .child(toolbar)
         .child(options(t, &home, &target, &data, &original, p, cx))
         .when(!small, |d| {
-            d.child(grip(Edge::Left, width, p, cx))
-                .child(grip(Edge::Right, width, p, cx))
+            d.child(grip(Edge::Left, width, room, p, cx)).child(grip(
+                Edge::Right,
+                width,
+                room,
+                p,
+                cx,
+            ))
         });
     let host = cx.weak_entity();
     let dragging = t.work.form_size.drag.is_some();

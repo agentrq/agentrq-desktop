@@ -11,6 +11,18 @@ use webview2_com::{
 };
 use wry::WebViewExtWindows;
 
+// Leave application and system chords alone. Shift reverses F6 navigation.
+fn modified() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetKeyState(key: i32) -> i16;
+    }
+    // SAFETY: read Ctrl, Alt and both system keys from this UI thread's queue.
+    [0x11, 0x12, 0x5b, 0x5c]
+        .iter()
+        .any(|&key| unsafe { GetKeyState(key) < 0 })
+}
+
 pub fn watch(
     web: &wry::WebView,
     send: std::sync::mpsc::Sender<Event>,
@@ -31,7 +43,10 @@ pub fn watch(
                         let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
                         args.VirtualKey(&mut key)?;
                         args.KeyEventKind(&mut kind)?;
-                        if key == 0x75 && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                        if key == 0x75
+                            && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                            && !modified()
+                        {
                             args.SetHandled(true)?;
                             let _ = keys.send(Event::Toolbar);
                         }

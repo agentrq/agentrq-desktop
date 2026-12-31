@@ -278,10 +278,29 @@ fn tree(cx: &mut gpui::VisualTestContext) -> serde_json::Value {
 
 #[gpui::test]
 fn every_route_has_named_reachable_controls(cx: &mut TestAppContext) {
+    walk_routes(cx, false)
+}
+#[gpui::test]
+fn every_route_at_double_zoom(cx: &mut TestAppContext) {
+    walk_routes(cx, true)
+}
+fn walk_routes(cx: &mut TestAppContext, double: bool) {
     let mut failures = Vec::new();
     for path in router::sample_routes().chain(["/connection".to_owned()]) {
-        let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.clone(), true, false));
-        cx.simulate_resize(size(px(1220.), px(820.)));
+        let (app, cx) = cx.add_window_view(|_, _| {
+            let mut app = Desktop::new(path.clone(), true, false);
+            if double {
+                for _ in 0..10 {
+                    app.system_action(system::ActionId::ZoomIn);
+                }
+            }
+            app
+        });
+        cx.simulate_resize(if double {
+            size(gpui::px(840.), gpui::px(1440.))
+        } else {
+            size(gpui::px(1220.), gpui::px(820.))
+        });
         cx.simulate_accessibility_activation();
         cx.update(|w, cx| w.focus(&app.read(cx).focus.clone().unwrap(), cx));
         let initial = tree(cx);
@@ -367,6 +386,7 @@ fn every_route_has_named_reachable_controls(cx: &mut TestAppContext) {
         }
         cx.update(|w, _| w.remove_window());
     }
+    ui::scale::configure(1., 1.);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
