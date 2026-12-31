@@ -40,6 +40,7 @@ export async function open(page, root, sample) {
     if (sample.state === 'semicolon' && kind === 'csv') return route.fulfill({ body: 'Place;Note;Date\nNorth;"two ""stars""";Monday\n\nEast;clear;Tuesday\nWest;fog', contentType: 'text/plain' })
     if (Object.hasOwn(files, kind)) return route.fulfill({ body: files[kind], contentType: 'text/plain' })
     const body = fixture(path, sample.state)
+    if (path === '/auth/user' && sample.specimen === 'providers') body.addons = sample.addons
     if (path === '/workspaces' && !url.search) body.workspaces = body.workspaces.filter(w => !w.archivedAt)
     if (path.endsWith('/tasks') && url.searchParams.has('status')) {
       body.tasks = body.tasks.filter(t => url.searchParams.get('status').split(',').includes(t.status))

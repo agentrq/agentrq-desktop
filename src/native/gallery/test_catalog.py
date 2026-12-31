@@ -94,6 +94,19 @@ class Catalog(unittest.TestCase):
                 self.assertEqual(set(case["ids"]), expected)
                 self.assertIn(case["sample"]["specimen"], expected)
 
+    def test_pinned_providers(self):
+        profiles = {c["sample"]["state"]: c["resolved"] for c in self.results["providerCases"]}
+        self.assertEqual(set(profiles), {"admin", "member", "none", "sharing", "webhooks"})
+        self.assertEqual(profiles["admin"]["DY019"][1]["id"], "B002")
+        self.assertEqual([p["id"] for p in profiles["member"]["DY019"]], ["ORG002"])
+        self.assertFalse(any(profiles["none"].values()))
+        self.assertEqual(profiles["sharing"]["DY030"][0]["id"], "TM012")
+        self.assertEqual(profiles["webhooks"]["DY030"][0]["id"], "WH006")
+        with patch.dict(profiles["admin"]["DY019"][0], {"id": "B005"}), patch(
+                "catalog.verify", return_value=self.results), self.assertRaisesRegex(
+                    ValueError, "Unexpected pinned provider"):
+            build(self.registers, self.directory)
+
     def test_evidence(self):
         self.assertEqual(len(self.results["cases"]), 48)
         for case in self.results["cases"]:

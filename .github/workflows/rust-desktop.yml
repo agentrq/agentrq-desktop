@@ -143,6 +143,7 @@ jobs:
         run: |
           rustup update stable
           cargo +stable build --locked
+          cargo +stable test --locked
           cargo +stable package --locked --no-verify
       - name: Build pinned CSS and capture device pixels
         run: |
