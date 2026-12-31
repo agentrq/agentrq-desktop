@@ -103,3 +103,34 @@ Desktop registers add-ons alphabetically. Pro tests its Teams-first list.
 The route suite checks both lists across all 128 server selections for
 identical WebMCP tool names, input schemas and annotations after sorting.
 Preserve desktop order when comparing behavior.
+
+## Step 02 renderer evidence
+
+[Task 0oTsNsHYTqp](https://app.agentrq.com/task/0oTsNsHYTqp) ·
+[Replay](../../src/native/README.md#replay-the-step-02-renderer-fixtures) ·
+[Revisions](../../src/native/capture/sources.json) ·
+[Cases](../../src/native/capture/cases.mjs)
+
+Linux ARM64 Playwright WebKit produced 576 pinned images and 1,344 preview
+images across 800, 1023, 1024 and 1440 × 800 CSS pixels, light and dark,
+1×, 1.5× and 2× device pixel ratios. Six videos cover the panel drag on
+both builds and Markdown scroll, switch and dismissal on the preview.
+All responses are synthetic. No provider was contacted. The isolated mounts
+use component inputs. Screen examples mount the shared desktop app with
+memory history. These are renderer references. Tauri shell, native display
+scaling, pixel approval and physical-device comparisons stay open.
+
+| Desktop 725706e with core 8b60e90 and Pro 8260611 | Preview with core cb7b3de and Pro cb1257e |
+| --- | --- |
+| C100 and TM013 list workspaces. Task rows live in the view. | C157–C161 add archive, activity marks, nested rows and shared tasks. TM013 shows individual activity. JS044 opens the parent form with north selected. Archived disappears with hasArchived false. |
+| No C155, C156, JS043 or V036. | Maintenance, Markdown and CSV preview and source, plain text, comma and semicolon parsing, and account analytics. Root keeps the query and opens the list at 1023 and board at 1024 with board remembered. |
+| AV007, AV008, B002 and C030. Account and organization use the core dialog. | Stripe supplies B005 when enabled. Core fallback remains. Both builds include failure, retry and closed member examples. |
+
+Pro main points at core 015c1b3. The preview tests the requested two main
+tips together. Never count its extra cases against the desktop gitlinks.
+Each PNG has a JSON sidecar with the source triple, route, fixture inputs,
+response paths and statuses, active control, keys, accessibility snapshot,
+element rectangles, horizontal overflow, line starts by UTF-16 offset in
+direct text nodes and a SHA-256 digest. Source switches focus the preview
+radio then use Right. The archive toggle uses Enter. Fork actions use
+Shift+F10 then Enter. The disabled deletion button is never submitted.

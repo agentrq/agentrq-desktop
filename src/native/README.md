@@ -69,3 +69,28 @@ observations when comparing a new build.
   approving each entry in the [component checklist](https://app.agentrq.com/pano/0oTpIFAwab4).
   Check the [migration plan](https://app.agentrq.com/pano/0oTnYsCmw0I)
   for sequencing and end-to-end acceptance criteria.
+
+## Replay the Step 02 renderer fixtures
+
+Use Node 26 and a full checkout containing the commits in
+[capture/sources.json](capture/sources.json). The first pair comes from the
+desktop gitlinks. The separate preview combines two upstream main tips.
+Preparation archives those revisions into a new directory, then runs the
+desktop add-on linker on the copies. From the repository root in Bash:
+
+```sh
+out=$(mktemp -d)
+node src/native/capture/prepare.mjs "$out"
+for pair in pins preview; do
+  (cd "$out/$pair/src/agentrq/frontend" && npm ci && npx vite build --config vite.capture.mjs)
+done
+(cd "$out" && npm install --no-save playwright@1.66.1 && npx playwright install webkit)
+node src/native/capture/motion.mjs "$out"
+node src/native/capture/run.mjs "$out"
+VISUAL_EVIDENCE="$out/evidence" node --test src/native/capture.test.mjs
+```
+
+On Windows install Chromium in the command above. The driver selects it
+there and WebKit on Linux and macOS. Set WORKERS to tune concurrency or
+SMOKE=1024 for one light 1× pass. A smoke run cannot pass the full check.
+See the [reference map](../../docs/agents/desktop-native-parity.md) for scope.
