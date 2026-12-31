@@ -102,7 +102,7 @@ pub fn installed_profiles() -> Option<PathBuf> {
 #[test]
 fn installed_profile_location_matches_bundle() {
     let config: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../tauri/src-tauri/tauri.conf.json")).unwrap();
+        serde_json::from_str(include_str!("../../../bundle/tauri.conf.json")).unwrap();
     let root = directory().unwrap();
     if cfg!(feature = "preview") {
         assert_eq!(PRODUCT, "AgentRQ Preview");

@@ -15,7 +15,7 @@ ui.workspace = true
 client = { path = "../client" }
 tempfile = "3.27.0"
 dirs = "7.0.0"
-agentrq-desktop-core = { path = "../../../tauri/core" }
+agentrq-desktop-core = { path = "../core" }
 wry = "0.58.3"
 raw-window-handle = "0.6.2"
 url = "2.5.9"

@@ -71,29 +71,22 @@ pub mod api;
 pub mod routes;
 pub use agentrq_desktop_core::{identity, server_config};
 
-// These transport modules have no shell dependency. Compile exactly the
-// same source in both clients, including the scripted loopback tests.
 #[cfg(test)]
 #[allow(dead_code)]
-#[path = "../../../../tauri/src-tauri/src/test_server.rs"]
 mod test_server;
-#[path = "../../../../tauri/src-tauri/src/upstream.rs"]
 pub mod upstream;
 
 #[cfg(test)]
 mod tests;
 
-#[path = "../../../../tauri/src-tauri/src/cookie_jar.rs"]
 #[allow(dead_code)]
 mod cookie_jar;
 pub mod live;
 pub mod local;
 pub mod session;
-#[path = "../../../../tauri/src-tauri/src/vault.rs"]
 mod vault;
 
 #[allow(dead_code)]
-#[path = "../../../../tauri/src-tauri/src/sign_in.rs"]
 mod cookie_transfer;
 /// Temporary guest sign-in and verified transfer into a profile.
 pub mod sign_in;

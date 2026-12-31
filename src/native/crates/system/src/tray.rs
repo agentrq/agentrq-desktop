@@ -14,7 +14,7 @@ use tray_icon::{
 
 fn icon(unread: bool) -> Option<Icon> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(include_bytes!(
-        "../../../../tauri/src-tauri/icons/32x32.png"
+        "../../../bundle/icons/32x32.png"
     )));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
