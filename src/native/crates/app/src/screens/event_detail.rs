@@ -82,6 +82,14 @@ impl Ops {
             let active = s(&self.item[key]) == v;
             row = row.child(
                 self.action(format!("{key}/{v}"), title, cx, move |o, _| {
+                    if o.key == "V017" && !active {
+                        if k == "agent" {
+                            o.item["consent"] = json!(false);
+                            o.fields.remove("mode");
+                            o.fields.remove("model");
+                        }
+                        o.item["suggestions"] = Value::Null;
+                    }
                     o.item[&k] = json!(v)
                 })
                 .when(active, |d| {

@@ -414,9 +414,101 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
 fn consented(o: &Ops) -> bool {
     o.item["consent"] == true && o.item["consentFor"] == o.item["agent"]
 }
+fn launch_value(key: &str, value: &str) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    if !value.as_bytes()[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    if key == "model" {
+        value.chars().count() <= 256
+            && !value
+                .chars()
+                .any(|c| c < ' ' || c == '\x7f' || r#""'`$%^&|<>!;\"#.contains(c))
+    } else {
+        value.len() <= 128
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    }
+}
+fn fetch_models(o: &mut Ops, cx: &mut Cx) {
+    let workspace = s(&o.item["workspaceId"]);
+    let agent = s(&o.item["agent"]);
+    if workspace.is_empty() || agent.is_empty() {
+        o.error = "Choose a workspace and an agent first.".into();
+        return;
+    }
+    let lookup = if agent == "claude-code" {
+        "claude-acp"
+    } else {
+        agent
+    };
+    save!(
+        o,
+        cx,
+        get_workspaces_id_acp_models(workspace)
+            .query("machineId", &o.id)
+            .query("agent", lookup),
+        |o, d, _| o.item["suggestions"] = d
+    )
+}
+fn suggestions(o: &Ops, key: &'static str, values: &[Value], defaults: &[&str], cx: &Cx) -> Div {
+    let mut options: Vec<_> = values
+        .iter()
+        .filter_map(|v| {
+            let value = v.as_str().unwrap_or(s(&v["id"]));
+            if value.is_empty() || value == "default" {
+                return None;
+            }
+            Some((
+                value.to_owned(),
+                v["name"].as_str().unwrap_or(value).to_owned(),
+            ))
+        })
+        .collect();
+    if options.is_empty() {
+        options.extend(defaults.iter().map(|v| (v.to_string(), v.to_string())))
+    }
+    let mut row = wrap();
+    if !options.is_empty() {
+        options.insert(0, (String::new(), "Default".into()));
+    }
+    for (value, label) in options {
+        row = row.child(
+            o.action(format!("suggest-{key}-{value}"), label, cx, move |o, cx| {
+                if let Some(e) = o.fields.get(key) {
+                    e.update(cx, |e, cx| e.set_value(&value, cx))
+                }
+            }),
+        )
+    }
+    row
+}
+fn agent_choices(data: &Value) -> Vec<(String, String)> {
+    let mut choices = vec![("claude-code".into(), "Claude Code".into())];
+    let mut seen = HashSet::from(["claude-code".to_owned()]);
+    for v in list(&data["agents"])
+        .iter()
+        .chain(list(&data["custom"]["agents"]))
+    {
+        let k = id(v);
+        if !k.is_empty() && seen.insert(k.clone()) {
+            choices.push((k.clone(), v["name"].as_str().unwrap_or(&k).to_owned()))
+        }
+    }
+    choices
+}
 fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.panel == "Sign in" {
         return ways(o, cx);
+    }
+    if o.item["agent"].is_null() {
+        o.item["agent"] = json!("claude-code")
+    }
+    if o.item["workspaceId"].is_null() && list(&o.data["workspaces"]).len() == 1 {
+        o.item["workspaceId"] = o.data["workspaces"][0]["id"].clone()
     }
     let mut form = o.card().child("Start an agent").child(o.options(
         "workspaceId",
@@ -426,15 +518,13 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
         cx,
     ));
     let agents = list(&o.data["agents"]);
-    let mut choices = vec![("claude-code".into(), "Claude Code".into())];
-    for v in agents {
-        choices.push((id(v), name(v)))
-    }
+    let choices = agent_choices(&o.data);
     form = form.child(o.choice("agent", "Agent", choices, cx));
     let agent = s(&o.item["agent"]).to_owned();
     let gateway = agent != "claude-code";
-    let selected = agents.iter().find(|v| v["id"] == agent);
-    let unverified = selected.is_some_and(|v| v["unverified"] == true);
+    let unverified = agents
+        .iter()
+        .any(|v| v["id"] == agent && v["unverified"] == true);
     if unverified {
         let selected = agent.clone();
         form = form.child(o.action(
@@ -451,13 +541,45 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
             },
         ))
     }
+    let reported = o.item["suggestions"].clone();
     form = form
+        .child(o.action("recheck", "Check available models", cx, fetch_models))
         .child(o.input("model", "Model", "", 1, cx))
-        .child(o.input("effort", "Effort", "", 1, cx));
+        .child(suggestions(
+            o,
+            "model",
+            list(&reported["models"]),
+            if gateway {
+                &[]
+            } else {
+                &["haiku", "sonnet", "opus", "fable"]
+            },
+            cx,
+        ))
+        .child(o.input("effort", "Effort", "", 1, cx))
+        .child(suggestions(
+            o,
+            "effort",
+            &[],
+            &["low", "medium", "high", "xhigh", "max"],
+            cx,
+        ));
     if gateway {
-        form = form.child(o.input("mode", "Session mode", "", 1, cx))
+        form = form
+            .child(o.input("mode", "Session mode", "", 1, cx))
+            .child(suggestions(o, "mode", list(&reported["modes"]), &[], cx))
     } else {
-        form = form.child(o.input("compact", "Auto-compact", "", 1, cx))
+        form = form
+            .child(o.input("compact", "Auto-compact", "", 1, cx))
+            .child(suggestions(
+                o,
+                "compact",
+                &[],
+                &[
+                    "100k", "200k", "300k", "400k", "500k", "600k", "700k", "800k", "900k",
+                ],
+                cx,
+            ))
     }
     form.child(
         wrap()
@@ -479,6 +601,12 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
                 {
                     o.error = "This workspace already has a live session.".into();
                     return;
+                }
+                for k in ["model", "effort", if gateway { "mode" } else { "compact" }] {
+                    if !launch_value(k, &o.val(k, cx)) {
+                        o.error = format!("Check the {k} value. The daemon cannot accept it.");
+                        return;
+                    }
                 }
                 let optional = |k| {
                     let v = o.val(k, cx);
@@ -693,6 +821,28 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
 mod tests {
     use super::{can_restart, command_line, live, valid_id, words};
     use serde_json::json;
+    #[test]
+    fn machine_choices_and_launch_parameters() {
+        let data =
+            json!({"agents":[{"id":"a","name":"A"}],"custom":{"agents":[{"id":"a"},{"id":"b"}]}});
+        let choices = super::agent_choices(&data);
+        assert_eq!(choices.len(), 3);
+        assert_eq!(choices[2].0, "b");
+        for (field, value, ok) in [
+            ("mode", "", true),
+            ("mode", "read.only", true),
+            ("mode", "--flag", false),
+            ("mode", "a/b", false),
+            ("model", "a/b:1", true),
+            ("model", "a|b", false),
+            ("model", r"a\b", false),
+            ("model", "a\nb", false),
+        ] {
+            assert_eq!(super::launch_value(field, value), ok);
+        }
+        assert!(!super::launch_value("model", &"a".repeat(257)));
+        assert!(!super::launch_value("effort", &"x".repeat(129)));
+    }
     #[test]
     fn command_parsing() {
         let args = json!(["bin", "two words", "--flag"]);

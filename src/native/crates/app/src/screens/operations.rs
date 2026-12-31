@@ -650,6 +650,9 @@ impl Ops {
             .bg(rgb(if dark { 0x09090b } else { 0xf3f4f6 }))
             .rounded(px(8.))
             .flex_none();
+        if self.narrow && self.key == "V017" {
+            bar = bar.w_full().flex_wrap();
+        }
         for (i, &t) in tabs.iter().enumerate() {
             let active = if events {
                 (self.key == "V007") == (i == 0)
