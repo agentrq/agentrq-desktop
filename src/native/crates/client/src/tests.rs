@@ -269,3 +269,50 @@ async fn cancellation_and_maintenance_while_renewing() {
         Err(Error::Timeout)
     ));
 }
+
+/// Stand in for the guest with the same Set-Cookie values a real login
+/// supplies. Only host-only domains need filling in for the cookie reader.
+#[tokio::test]
+#[ignore = "requires an isolated pinned server with root login enabled"]
+async fn pinned_guest_transfer() {
+    let base = std::env::var("CLIENT_TEST_SERVER").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let profile = || {
+        crate::session::Profiles::with_lock(dir.path().to_owned(), Some(&base))
+            .unwrap()
+            .active()
+            .unwrap()
+    };
+    let session = profile();
+    let sign_in = session.start_sign_in().unwrap();
+    let response = reqwest::Client::new()
+        .post(format!("{base}/api/v1/auth/root/login"))
+        .header("x-requested-with", "fetch")
+        .header("content-type", "application/json")
+        .body(json!({"rootToken":std::env::var("CLIENT_TEST_TOKEN").unwrap()}).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+    let cookies = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|header| {
+            let mut cookie =
+                crate::sign_in::Cookie::parse(header.to_str().unwrap().to_owned()).unwrap();
+            if cookie.domain().is_none() {
+                cookie.set_domain(sign_in.request.allowed_host.clone())
+            }
+            cookie
+        })
+        .collect();
+    let user = sign_in.finish(cookies).await.unwrap();
+    let reopened = profile();
+    reopened.refresh().await.unwrap();
+    assert_eq!(
+        get_auth_user().send(&reopened.api).await.unwrap().id,
+        user.id
+    );
+    reopened.sign_out().await.unwrap();
+}
