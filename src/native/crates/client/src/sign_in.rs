@@ -15,10 +15,7 @@ use crate::{
     session::Session,
 };
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 use url::Url;
@@ -49,10 +46,10 @@ pub fn start(server: &str) -> Result<Start> {
 }
 
 #[derive(Clone)]
-pub struct Cancel(Arc<AtomicBool>);
+pub struct Cancel(tokio::sync::watch::Sender<bool>);
 impl Cancel {
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.send_replace(true);
     }
 }
 pub struct SignIn {
@@ -66,7 +63,7 @@ impl Session {
     /// profile even if another profile is activated while the panel is open.
     pub fn start_sign_in(&self) -> Result<SignIn> {
         let request = start(self.api.server())?;
-        let cancel = Cancel(Arc::default());
+        let cancel = Cancel(tokio::sync::watch::channel(false).0);
         if let Some(previous) = self
             .pending
             .lock()
@@ -91,7 +88,7 @@ impl SignIn {
         self.cancel.cancel()
     }
     fn remaining(&self) -> Result<Duration> {
-        if self.cancel.0.load(Ordering::Acquire) {
+        if *self.cancel.0.borrow() {
             return Err(Error::Invalid("sign-in cancelled"));
         }
         self.deadline
@@ -140,22 +137,25 @@ impl SignIn {
             base,
             reqwest::Client::builder().cookie_provider(temporary.clone()),
         )?;
-        let user = tokio::time::timeout(
-            self.remaining()?.min(Duration::from_secs(10)),
-            get_auth_user().without_refresh().send(&api),
-        )
-        .await
-        .map_err(|_| Error::Timeout)??;
+        // Panel closure must also release the worker when the server is
+        // silent. wait_for observes cancellation even before the first poll.
+        let mut cancelled = self.cancel.0.subscribe();
+        let verify = get_auth_user().without_refresh().send(&api);
+        let limit = self.remaining()?.min(Duration::from_secs(10));
+        let user = tokio::select! {
+            _ = cancelled.wait_for(|done| *done) => return Err(Error::Invalid("sign-in cancelled")),
+            answer = tokio::time::timeout(limit, verify) => answer.map_err(|_| Error::Timeout)??,
+        };
         if user.id.as_ref().is_none_or(String::is_empty) {
             return Err(Error::Invalid("missing signed-in user"));
         }
-        self.remaining()?;
         let _guard = self
             .session
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if self.cancel.0.swap(true, Ordering::AcqRel) {
+        self.remaining()?;
+        if self.cancel.0.send_replace(true) {
             return Err(Error::Invalid("sign-in cancelled"));
         }
         self.session.jar.clear();
@@ -218,6 +218,40 @@ mod tests {
         assert_eq!(server.requests().len(), 2);
         assert!(get_auth_user().send(&session().api).await.is_ok());
     }
+    #[tokio::test]
+    async fn closing_guest_interrupts_verification_without_saving() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let signal = started.clone();
+        let server = TestServer::start(move |_| {
+            signal.notify_one();
+            vec![crate::test_server::Step::Wait(30_000)]
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let session = || {
+            Profiles::with_lock(dir.path().into(), Some(&server.url))
+                .unwrap()
+                .active()
+                .unwrap()
+        };
+        let profile = session();
+        let attempt = profile.start_sign_in().unwrap();
+        let cancel = attempt.cancellation();
+        let pending = tokio::spawn(attempt.finish(cookies()));
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .unwrap();
+        cancel.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(2), pending)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(result, Err(Error::Invalid("sign-in cancelled"))));
+        let url = Url::parse(&format!("{}/api/v1/auth/refresh", server.url)).unwrap();
+        assert!(profile.jar.sent_to(&url).is_empty());
+        assert!(session().jar.sent_to(&url).is_empty());
+    }
+
     #[tokio::test]
     async fn reject_foreign_expired_cancelled_and_superseded() {
         let dir = tempfile::tempdir().unwrap();
