@@ -39,11 +39,12 @@ const server = createServer(async (req, res) => {
   log(req.method + ' ' + path + '\n')
   let body = ''
   for await (const chunk of req) body += chunk
-  if (path === '/focus' || path === '/blur') focus.add(path)
+  if (path === '/focus' || path === '/blur' || path === '/input') focus.add(path)
   if (path === '/' || path === '/provider') {
     res.setHeader('Content-Type', 'text/html')
     return res.end(path === '/' ? `<h1>Side panel</h1><input autofocus>
       <script>
+        oninput = () => fetch('/input')
         onfocus = () => fetch('/focus')
         onblur = () => fetch('/blur')
         if (document.hasFocus()) onfocus()
@@ -130,6 +131,11 @@ try {
           log('capture ' + name + '\n')
           if (name === 'browser') assert(engines('open').some(row => !baseline.has(row)))
           if (name === 'closed' || name === 'provider') await drained()
+          if (!windows && !mac && name === 'browser') {
+            const bounds = execFileSync('xdotool', ['search','--name','AgentRQ Preview','getwindowgeometry','--shell']).toString()
+            const [x,y,w] = ['X','Y','WIDTH'].map(k => Number(bounds.match(new RegExp(k + '=(\\d+)'))[1]))
+            execFileSync('xdotool', ['mousemove',String(x+w-230),String(y+130),'click','1','type','guest'])
+          }
           screenshot(name)
           unlinkSync('capture')
         }
@@ -145,7 +151,8 @@ try {
       if (existsSync(panic)) log(readFileSync(panic))
     }
   }
-  assert.deepEqual(focus, new Set(['/focus','/blur']))
+  if (windows || mac) assert.deepEqual(focus, new Set(['/focus','/blur']))
+  else assert(focus.has('/input'))
   assert.equal(readFileSync('restart.bounds','utf8'), readFileSync('start.bounds','utf8'))
   assert.doesNotMatch(readFileSync(join(screens,'smoke.log'),'utf8'), /panicked|panic at/i)
 } finally {
