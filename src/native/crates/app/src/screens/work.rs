@@ -23,6 +23,8 @@ macro_rules! call {
 }
 #[path = "analytics.rs"]
 mod analytics;
+#[path = "memories.rs"]
+mod memories;
 #[path = "paused_work.rs"]
 mod paused_work;
 #[path = "scheduled_task_instances.rs"]
@@ -65,6 +67,7 @@ fn base(path: &str) -> &str {
 }
 impl Pages {
     pub(super) fn leave(&mut self) {
+        self.set("confirm", "");
         self.refresh();
         self.route.clear();
     }
@@ -215,6 +218,14 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
+            "V034" => {
+                let ws = segment(&self.path, "workspaces");
+                column().flex_1().child(
+                    scroll("workspace-memories")
+                        .p(px(24.))
+                        .child(memories::render(self, &ws, p, cx)),
+                )
+            }
             "AV011" => skills::render(self, p, small, cx),
             "AV012" => team_analytics::render(self, p, small, cx),
             "V031" => workspace_analytics::render(self, p, small, cx),
@@ -559,4 +570,7 @@ fn deep_links() {
     assert_eq!(decode(&encode(name)), name);
     assert_eq!(decode("%zz"), "%zz");
     assert_eq!(query("/x?a=1&b=abc#top", "b"), "abc");
+}
+pub(super) fn memory_route(path: &str) -> bool {
+    query(path, "tab") == "memories"
 }
