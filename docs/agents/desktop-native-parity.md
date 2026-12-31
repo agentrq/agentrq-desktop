@@ -143,3 +143,7 @@ Move the pointer off the opener before comparing. All 168 preview dialog
 pairs then matched, as did 72 repeats on the desktop pins. See the
 comparison hashes on task `0oTsNsHYTqp`. This last comparison used the
 active Pro plan fixture and does not cover every assigned plan name.
+
+Measure the sidebar scrollbar separately. On macOS WebKit the preview with
+Archived has a 218 px row and a 6 px scrollbar. Without Archived the row
+uses all 224 px. Compare row and scrollbar together before flagging drift.
