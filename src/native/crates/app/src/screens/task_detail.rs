@@ -10,6 +10,7 @@ use content::{Action, View, activity::Decision, card::Interaction};
 use ui::editor::{Editor, EditorEvent, Mode};
 const CHAT: &str = r#"<path d="M4 17a9 8 0 1 1 4 2l-5 2zM8 12h.1M12 12h.1M16 12h.1"/>"#;
 const TOOLS: &str = r#"<path d="M13 4l7 7-3 3-7-7zM12 9L3 18a2 2 0 003 3l9-9M5 4l3 3-1 1-3-3zM14 15l5 5a2 2 0 003-3l-4-4"/>"#;
+const EXPAND: &str = r#"<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>"#;
 const PANEL: &str = r#"<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M14 5v14"/>"#;
 const FILE: &str = r#"<path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>"#;
 const CLIP: &str = r#"<path d="M20 12l-9 9a6 6 0 01-8-8L14 2a4 4 0 016 6l-9 9a2 2 0 01-3-3l8-8"/>"#;
@@ -98,11 +99,38 @@ impl Desktop {
                 editor
             })
             .clone();
-        if field.read(cx).palette.stage != p.stage {
+        let disabled =
+            thread.sending || self.board.replies(&key, thread.staged.is_some()).read_only;
+        if field.read(cx).palette.stage != p.stage || field.read(cx).disabled != disabled {
             field.update(cx, |e, cx| {
+                e.disabled = disabled;
                 e.palette = p;
                 cx.notify()
             });
+        }
+        if !thread.ticking
+            && thread
+                .messages
+                .first()
+                .and_then(|m| m.metadata["transitions"].as_array())
+                .is_some_and(|a| !a.is_empty())
+        {
+            thread.ticking = true;
+            let k = key.clone();
+            cx.spawn(async move |app, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(15))
+                    .await;
+                let _ = app.update(cx, |d, cx| {
+                    if let Some(t) = d.threads.get_mut(&k) {
+                        t.ticking = false;
+                        if Key::from_path(&d.path).as_ref() == Some(&k) {
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
         }
         let list_state = thread.list.clone();
         let task = self
@@ -144,6 +172,8 @@ impl Desktop {
         }
         let rename_key = key.clone();
         let actions_key = key.clone();
+        let chat_route = router::resolve(&self.path).chat == Some("V026");
+        let split = chat_route && w.viewport_size().width >= px(1024.);
         let header = row()
             .flex_none()
             .px(px(pad))
@@ -181,14 +211,34 @@ impl Desktop {
                     .child(title),
             )
             .child(tabs)
-            .child(
-                button("panel", "Open side panel", p, cx, |t, _, _| {
-                    t.panel = !t.panel
-                })
-                .size(px(29.))
-                .justify_center()
-                .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-                .child(icon(PANEL, 14., p.muted)),
+            .when(
+                split || (!chat_route && w.viewport_size().width >= px(640.)),
+                |d| {
+                    d.child(if split {
+                        let page =
+                            format!("{}/workspaces/{}/tasks/{}", self.team(), key.space, key.id);
+                        button("task-expand", "Open full task", p, cx, move |t, _, _| {
+                            t.visit(page.clone())
+                        })
+                        .w(px(if narrow { 26. } else { 29. }))
+                        .h(px(29.))
+                        .flex_none()
+                        .justify_center()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                        .child(icon(EXPAND, 14., p.quiet))
+                    } else {
+                        button("panel", "Open side panel", p, cx, |t, _, _| {
+                            t.panel = !t.panel
+                        })
+                        .size(px(29.))
+                        .justify_center()
+                        .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                        .child(icon(PANEL, 14., p.muted))
+                    })
+                },
             )
             .child(
                 bar(p)
@@ -213,13 +263,19 @@ impl Desktop {
                     })
                     .child(icon(r#"<path d="M5 9l7 7 7-7"/>"#, 10., p.muted)),
             );
+        // Index zero carries the task description. Keep it out of the scrolling
+        // replies while preserving the feed indices used by reactions and pins.
+        let header = column()
+            .flex_none()
+            .child(header)
+            .child(self.message(&key, 0, p, narrow, w, cx));
         let width = w.viewport_size().width.as_f32();
         let compact_composer =
             width < 640. || (width >= 1024. && router::resolve(&self.path).chat.is_some());
         let composer = if self.trajectory {
             div()
         } else if self.team().is_empty() {
-            self.composer(field, p, compact_composer, cx)
+            self.composer(field, p, compact_composer, split, cx)
         } else {
             div().p(px(16.)).child("Team conversation")
         };
@@ -331,6 +387,9 @@ impl Desktop {
         let feed = list(
             list_state,
             cx.processor(move |this, index, w, cx| {
+                if index == 0 {
+                    return div().h(px(0.)).into_any_element();
+                }
                 this.message(&key, index, p, narrow, w, cx)
                     .into_any_element()
             }),
@@ -357,6 +416,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let replies = self.board.replies(key, false);
         let thread = self.threads.get_mut(key).unwrap();
         if thread.chat.hidden.contains(&i) {
             return div().h(px(0.));
@@ -373,10 +433,16 @@ impl Desktop {
         }
         let mut body = column()
             .group("reply")
-            .px(px(if narrow { 12. } else { 16. }))
+            .px(px(if !narrow {
+                16.
+            } else if i == 0 {
+                14.
+            } else {
+                12.
+            }))
             .w_full();
         let Some(m) = thread.messages.get(i) else {
-            if thread.chat.queue.working {
+            if replies.can_send && thread.chat.queue.working {
                 body = body.child(
                     text(
                         if self.demo {
@@ -443,6 +509,7 @@ impl Desktop {
         .child(
             text(if raw { "TXT" } else { "MD" }, 9., 14., p.button).font_weight(FontWeight::BOLD),
         );
+        let mut task_box = None;
         if i == 0 {
             let target = key.clone();
             let copy = button("copy", "Copy task", p, cx, move |this, _, cx| {
@@ -456,6 +523,7 @@ impl Desktop {
                 p.muted,
             ));
             if m.files.is_empty()
+                && m.note.is_none()
                 && m.text.len() < 120
                 && !m.text.contains(['\n', '*', '`', '[', '#', '_'])
             {
@@ -518,8 +586,27 @@ impl Desktop {
                     .child(toggle),
             );
             if folded {
-                return body.child(block);
+                return body
+                    .child(block.child(text(m.text.clone(), 11., 16., p.quiet).truncate()))
+                    .child(timeline(m, p, narrow));
             }
+            task_box = Some(
+                block
+                    .p(px(12.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                    .bg(rgb(if self.dark {
+                        if w.viewport_size().width < px(1024.) {
+                            0x121214
+                        } else {
+                            0x1d1d20
+                        }
+                    } else {
+                        0xfcfcfd
+                    })),
+            );
+            block = column().text_size(px(13.)).line_height(px(20.));
         } else {
             let copy = m.text.clone();
             let quote = copy
@@ -561,7 +648,7 @@ impl Desktop {
                         ))
                     })
                     .when(
-                        thread.chat.latest == Some(i) && self.connection.team_id.is_empty(),
+                        replies.can_send && thread.chat.latest == Some(i) && self.connection.team_id.is_empty(),
                         |d| {
                             d.child(
                                 button(format!("react-{i}"), "React", p, cx, |t, _, _| {
@@ -614,7 +701,8 @@ impl Desktop {
                         )
                     }),
             );
-            if m.waiting
+            if replies.can_send
+                && m.waiting
                 && self.connection.team_id.is_empty()
                 && !self.board.task(key).is_some_and(|t| t.human)
             {
@@ -747,6 +835,45 @@ impl Desktop {
                 )
             }
         }
+        if let Some(details) = task_box {
+            if let Some(note) = &m.note {
+                let title = if m.metadata["sent"] == true {
+                    "SELF-LEARNING LOOP"
+                } else {
+                    "SELF-LEARNING LOOP · NOT SENT YET"
+                };
+                let section = column()
+                    .mt(px(12.))
+                    .pt(px(8.))
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .child(
+                        ui::rows::tracked(title, 9., 0.45, p.muted, FontWeight::SEMIBOLD)
+                            .mb(px(4.)),
+                    );
+                block = block.child(if raw {
+                    section.child(text(
+                        m.metadata["agentNote"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        13.,
+                        21.,
+                        p.quiet,
+                    ))
+                } else {
+                    let mut view = thread.views[&i].clone();
+                    view.palette.ink = p.quiet;
+                    section.child(note.view(&view))
+                });
+            }
+            block = details.child(
+                block
+                    .id("task-description")
+                    .max_h(w.viewport_size().height * 0.30)
+                    .overflow_y_scroll(),
+            );
+        }
         body = body.child(block.id(("message", i)));
         if let Some(badges) = thread.chat.badges.get(&i) {
             body = body.child(row().justify_end().gap(px(4.)).mt(px(-4.)).children(
@@ -828,7 +955,14 @@ impl Desktop {
         body.when(i == 0, |d| d.child(timeline(m, p, narrow)))
             .children(tools)
     }
-    fn composer(&self, field: Entity<Editor>, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
+    fn composer(
+        &self,
+        field: Entity<Editor>,
+        p: Palette,
+        narrow: bool,
+        split: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let key = Key::from_path(&self.path).unwrap();
         let task = self.board.task(&key);
         let staged = self.threads.get(&key).and_then(|t| t.staged.as_ref());
@@ -864,7 +998,7 @@ impl Desktop {
             .join(" · ");
         let yolo = task.is_some_and(|t| t.yolo);
         let human = task.is_some_and(|t| t.human);
-        let offline = !human && self.board.space(&key.space).is_some_and(|s| !s.connected);
+        let replies = self.board.replies(&key, staged.is_some());
         let empty = field.read(cx).value().is_empty();
         let chip = if self.dark { 0x323236 } else { 0xf3f4f6 };
         let ink = if yolo { 0xffffff } else { p.muted };
@@ -873,15 +1007,7 @@ impl Desktop {
             .justify_center()
             .child(icon(CLIP, 14., p.quiet));
         #[cfg(feature = "voice")]
-        let mic = self.microphone(
-            &field,
-            &key.space,
-            false,
-            narrow,
-            offline && !task.is_some_and(|t| t.pending || t.status == "pending"),
-            p,
-            cx,
-        );
+        let mic = self.microphone(&field, &key.space, false, narrow, replies.read_only, p, cx);
         #[cfg(feature = "voice")]
         let voice_status = self.voice_status(&field, &key.space, p, cx);
         let smile = r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>"#;
@@ -936,7 +1062,7 @@ impl Desktop {
         .gap(px(6.))
         .bg(rgb(chip))
         .child(avatar)
-        .when(!narrow, |d| {
+        .when(!narrow || split, |d| {
             let color = if self.dark { 0xd4d4d8 } else { 0x4a5565 };
             d.child(
                 text(chip_label, 10., 15., color)
@@ -951,22 +1077,44 @@ impl Desktop {
             .bottom(px(9.))
             .left(px(13.))
             .gap(px(8.))
-            .child(attach);
-        #[cfg(feature = "voice")]
-        let controls = controls.child(mic);
-        let controls = controls
-            .child(emoji)
+            .when_else(
+                replies.read_only,
+                |d| {
+                    d.child(
+                        row()
+                            .size(px(24.))
+                            .justify_center()
+                            .opacity(0.5)
+                            .child(icon(CLIP, 14., p.quiet)),
+                    )
+                    .child(
+                        row()
+                            .size(px(24.))
+                            .justify_center()
+                            .opacity(0.5)
+                            .child(icon(smile, 14., p.quiet)),
+                    )
+                },
+                |d| {
+                    let d = d.child(attach);
+                    #[cfg(feature = "voice")]
+                    let d = d.child(mic);
+                    d.child(emoji)
+                },
+            )
             .child(approval)
             .when(!human, |d| d.child(picker));
         let inner = div()
             .relative()
+            .rounded(px(4.))
+            .bg(rgb(if self.dark { p.line } else { p.stage }))
             .shadow_sm()
             .child(field)
             .when(empty, |d| {
                 d.child(
                     text(
-                        if offline {
-                            "Waiting for agent…".to_owned()
+                        if replies.read_only {
+                            "Waiting for agent...".to_owned()
                         } else if staged.is_some() {
                             format!("Hand this task to {name}…")
                         } else {
@@ -977,6 +1125,7 @@ impl Desktop {
                         if self.dark { 0x89898d } else { 0x8d96a4 },
                     )
                     .font_weight(FontWeight::MEDIUM)
+                    .when(replies.read_only, |d| d.opacity(0.5))
                     .absolute()
                     .top(px(13.))
                     .left(px(15.))
@@ -1003,7 +1152,7 @@ impl Desktop {
             .mx(px(if narrow { 8. } else { 0. }))
             .pt(px(if narrow { 8. } else { 16. }))
             .px(px(if narrow { 4. } else { 16. }))
-            .pb(px(if narrow { 32. } else { 16. }))
+            .pb(px(if narrow && !split { 32. } else { 16. }))
             .border_t_1()
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
             .on_drop(cx.listener(|t, paths: &gpui::ExternalPaths, _, cx| {
@@ -1014,7 +1163,7 @@ impl Desktop {
         #[cfg(feature = "voice")]
         let area = area.children(voice_status);
         area.child(inner)
-            .when(offline, |d| {
+            .when(replies.offline, |d| {
                 d.child(
                     row()
                         .mt(px(8.))
@@ -1023,20 +1172,34 @@ impl Desktop {
                         .border_color(rgb(if self.dark { 0x5a1a21 } else { 0xffc9c9 }))
                         .rounded(px(4.))
                         .px(px(12.))
-                        .gap(px(10.))
+                        .gap(px(12.))
                         .bg(rgb(if self.dark { 0x271115 } else { 0xfef2f2 }))
-                        .child(div().size(px(9.)).rounded_full().bg(rgb(0xff8085)))
+                        .child(div().size(px(10.)).rounded_full().bg(rgb(0xff8085)))
                         .child(
                             text(
                                 "Agent Offline. Messages cannot be delivered.",
                                 10.,
                                 15.,
-                                if self.dark { 0xff6467 } else { 0xe7000b },
+                                if self.dark { 0xff6467 } else { 0xc10007 },
                             )
                             .font_weight(FontWeight::BOLD),
                         ),
                 )
             })
+            .when(
+                !replies.offline && !replies.read_only && !replies.can_send,
+                |d| {
+                    d.child(
+                        text(
+                            "Task must be started before messaging.",
+                            10.,
+                            15.,
+                            p.pending,
+                        )
+                        .mt(px(8.)),
+                    )
+                },
+            )
             .when(staged.is_some(), |d| {
                 d.child(text(
                     format!(
@@ -1071,6 +1234,16 @@ impl Desktop {
         .detach()
     }
     fn add_files(&mut self, key: &Key, files: Vec<Upload>, cx: &mut Context<Self>) {
+        if self
+            .board
+            .replies(
+                key,
+                self.threads.get(key).is_some_and(|t| t.staged.is_some()),
+            )
+            .read_only
+        {
+            return;
+        }
         if let Some(thread) = self.threads.get_mut(key)
             && !thread.sending
             && let Some(field) = &thread.editor
@@ -1093,6 +1266,9 @@ impl Desktop {
         let Some(t) = self.threads.get_mut(key) else {
             return;
         };
+        if !self.board.replies(key, false).can_send {
+            return;
+        }
         if self.demo && !t.chat.queue.working {
             t.append(Message {
                 text,
@@ -1122,6 +1298,9 @@ impl Desktop {
         self.dispatch(Command::Change(key.clone(), Change::Stop))
     }
     pub(super) fn drain_reply(&mut self, key: &Key) {
+        if !self.board.replies(key, false).can_send {
+            return;
+        }
         if let Some((text, files)) = self.threads.get_mut(key).and_then(|t| t.chat.queue.next()) {
             self.dispatch(Command::Queued(key.clone(), text, files));
         }
@@ -1129,7 +1308,8 @@ impl Desktop {
     fn queued(&self, key: &Key, p: Palette, cx: &Context<Self>) -> Div {
         let q = &self.threads[key].chat.queue;
         let mut area = column().flex_none();
-        if q.working {
+        let can_send = self.board.replies(key, false).can_send;
+        if can_send && q.working {
             let k = key.clone();
             area = area.child(
                 row()
@@ -1194,6 +1374,8 @@ impl Desktop {
                 let mut buttons = row().gap(px(10.)).justify_end();
                 let actions: &[&'static str] = if item.editor.is_some() {
                     &["Cancel", "Save"]
+                } else if !can_send {
+                    &["Delete", "Edit"]
                 } else {
                     &["Delete", "Edit", "Send Now"]
                 };
@@ -1278,7 +1460,7 @@ impl Desktop {
         let Some(field) = thread.editor.clone() else {
             return;
         };
-        if thread.sending {
+        if thread.sending || !self.board.replies(key, thread.staged.is_some()).can_send {
             return;
         }
         let text = field.read(cx).value().to_owned();
@@ -1528,6 +1710,49 @@ fn card_button(
     .child(text(label, 11., 16., p.quiet))
 }
 
+type Stamp = chrono::DateTime<chrono::FixedOffset>;
+
+fn duration(seconds: i64) -> String {
+    let main = crate::records::relative(seconds);
+    let (rest, unit) = match seconds {
+        3600..=86399 => (seconds / 60 % 60, "m"),
+        86400.. => (seconds / 3600 % 24, "h"),
+        _ => (0, ""),
+    };
+    if rest == 0 {
+        main
+    } else {
+        format!("{main} {rest}{unit}")
+    }
+}
+
+// Compact TOTAL includes waits after the first start. Closing a task stops
+// that clock even though the last transition is still the current state.
+fn elapsed(times: &[(&str, Stamp)], now: Stamp) -> i64 {
+    let Some((_, start)) = times.iter().find(|(state, _)| *state == "ongoing") else {
+        return 0;
+    };
+    let end = match times.last() {
+        Some(("completed" | "rejected", at)) => *at,
+        _ => now,
+    };
+    (end - *start).num_seconds().max(0)
+}
+
+#[test]
+fn elapsed_excludes_before_start_and_after_close() {
+    let start = Stamp::parse_from_rfc3339("2026-01-01T12:00:00Z").unwrap();
+    let now = start + chrono::Duration::minutes(65);
+    let mut times = vec![("notstarted", start - chrono::Duration::days(1))];
+    assert_eq!(elapsed(&times, now), 0);
+    times.push(("ongoing", start));
+    times.push(("blocked", start + chrono::Duration::minutes(10)));
+    assert_eq!(duration(elapsed(&times, now)), "1h 5m");
+    times.push(("completed", start + chrono::Duration::minutes(20)));
+    assert_eq!(duration(elapsed(&times, now)), "20m");
+    assert_eq!(duration(187200), "2d 4h");
+}
+
 fn timeline(m: &Message, p: Palette, narrow: bool) -> Div {
     let Some(states) = m.metadata["transitions"]
         .as_array()
@@ -1539,86 +1764,156 @@ fn timeline(m: &Message, p: Palette, narrow: bool) -> Div {
     let times = states
         .iter()
         .filter_map(|item| {
-            let time = chrono::DateTime::parse_from_rfc3339(item["createdAt"].as_str()?).ok()?;
+            let time = Stamp::parse_from_rfc3339(item["createdAt"].as_str()?).ok()?;
             Some((item["toState"].as_str()?, time))
         })
         .collect::<Vec<_>>();
     let mut worked = 0;
-    let mut line = row().gap(px(10.)).overflow_hidden();
+    let mut blocked = 0;
+    let mut waiting = 0;
+    let mut line = row()
+        .id("task-timeline")
+        .min_w_0()
+        .overflow_x_scroll()
+        .items_start()
+        .flex_1();
+    let mut total = row().flex_none().gap(px(4.));
     for (i, (state, start)) in times.iter().enumerate() {
         let end = times.get(i + 1).map_or(now, |(_, time)| *time);
         let secs = (end - *start).num_seconds().max(0);
-        if *state == "ongoing" {
-            worked += secs;
+        match *state {
+            "ongoing" => worked += secs,
+            "blocked" => blocked += secs,
+            "needsinput" => waiting += secs,
+            _ => {}
         }
+        if narrow && times.len() - i > 6 {
+            continue;
+        }
+        let current = i + 1 == times.len();
+        let closed = matches!(*state, "completed" | "rejected");
         let color = match *state {
-            "ongoing" => 0x4ade80,
-            "blocked" => 0xf59e0b,
-            "completed" => p.accent,
-            _ => 0xd1d5dc,
+            "ongoing" | "completed" => 0x00c950,
+            "blocked" | "rejected" => 0xfb2c36,
+            "pending" | "needsinput" => 0xfdc700,
+            "cron" => 0x00d3f2,
+            _ => p.rail,
+        };
+        let ink = match *state {
+            "blocked" => 0xe7000b,
+            "needsinput" | "pending" => p.pending,
+            _ => p.quiet,
+        };
+        let dot = row()
+            .justify_center()
+            .flex_none()
+            .size(px(16.))
+            .when(current, |d| {
+                d.rounded_full().border_2().border_color(rgb(p.rail))
+            })
+            .child(
+                div()
+                    .rounded_full()
+                    .size(px(if current { 10. } else { 8. }))
+                    .bg(rgb(color)),
+            );
+        let bar = || div().flex_1().min_w(px(4.)).h(px(1.)).bg(rgb(p.line));
+        let mut segment = row().h(px(16.)).child(dot);
+        if !current {
+            segment = segment.child(bar());
+        }
+        if (!current && !narrow) || (current && !closed) {
+            segment = segment.child(
+                text(duration(secs), 9., 14., ink)
+                    .px(px(4.))
+                    .font_weight(FontWeight::SEMIBOLD),
+            );
+        }
+        if !current && !narrow {
+            segment = segment.child(bar());
+        }
+        let name = match *state {
+            "needsinput" | "pending" => "Needs input",
+            "paused" => "Paused",
+            state => label(state),
         };
         line = line.child(
             column()
-                .flex_none()
-                .child(
-                    row()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .size(px(13.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(rgb(p.line))
-                                .bg(rgb(color)),
-                        )
-                        .child(text(crate::records::relative(secs), 9., 14., p.quiet)),
-                )
+                .min_w(px(if narrow { 20. } else { 72. }))
+                .when(!current, |d| d.flex_1())
+                .when(current, |d| d.flex_none())
+                .child(segment)
                 .when(!narrow, |d| {
                     d.child(ui::rows::tracked(
-                        &label(state).to_uppercase(),
+                        &name.to_uppercase(),
                         9.,
-                        0.25,
-                        p.button,
+                        0.45,
+                        ink,
                         FontWeight::BOLD,
                     ))
                     .child(text(
                         start
                             .with_timezone(&chrono::Local)
-                            .format("%-I:%M %p")
+                            .format("%I:%M %p")
                             .to_string(),
                         9.,
                         11.,
-                        p.quiet,
+                        p.muted,
                     ))
                 }),
         );
     }
-    let total = crate::records::relative(worked).to_uppercase();
-    if narrow {
+    let stat = |name: &str, secs: i64, color| {
         row()
-            .mt(px(8.))
-            .mb(px(11.))
-            .justify_between()
-            .child(line)
+            .gap(px(3.))
             .child(ui::rows::tracked(
-                &format!("TOTAL {total}"),
+                name,
                 9.,
-                0.35,
-                p.quiet,
-                FontWeight::BOLD,
-            ))
-    } else {
-        column()
-            .mt(px(8.))
-            .mb(px(11.))
-            .gap(px(4.))
-            .child(ui::rows::tracked(
-                &format!("WORKED {total}"),
-                9.,
-                0.25,
-                p.quiet,
+                0.45,
+                p.muted,
                 FontWeight::SEMIBOLD,
             ))
+            .child(ui::rows::tracked(
+                &duration(secs).to_uppercase(),
+                9.,
+                0.45,
+                color,
+                FontWeight::SEMIBOLD,
+            ))
+    };
+    if narrow {
+        row()
+            .mt(px(4.))
+            .mb(px(4.))
+            .gap(px(12.))
             .child(line)
+            .child(stat("TOTAL", elapsed(&times, now), p.button).flex_none())
+    } else {
+        let last = times.last().map(|t| t.0);
+        total = total.child(stat(
+            if last == Some("ongoing") {
+                "WORKING"
+            } else {
+                "WORKED"
+            },
+            worked,
+            p.button,
+        ));
+        if blocked > 0 {
+            total = total.child(stat("· BLOCKED", blocked, 0xe7000b));
+        }
+        if waiting > 0 {
+            total = total.child(stat("· NEEDS INPUT", waiting, p.pending));
+        }
+        if matches!(last, Some("completed" | "rejected")) && times.iter().any(|t| t.0 == "ongoing")
+        {
+            total = total.child(stat("· START→CLOSE", elapsed(&times, now), p.button));
+        }
+        column()
+            .mt(px(4.))
+            .mb(px(6.))
+            .gap(px(4.))
+            .child(total)
+            .child(line.flex_none())
     }
 }

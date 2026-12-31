@@ -6,7 +6,7 @@
 use super::*;
 use gpui::{TestAppContext, size};
 
-const ROUTE: &str = "/tasks/active/w0/t0";
+const ROUTE: &str = "/tasks/active/w3/t3";
 
 #[gpui::test]
 fn editor_owns_shortcuts_and_draft(cx: &mut TestAppContext) {
@@ -199,4 +199,72 @@ fn application_palette_selects_every_entry(cx: &mut TestAppContext) {
         cx.simulate_keystrokes(&format!("{}enter", "down ".repeat(i)));
         assert_eq!(chosen.get(), Some(i), "{name}");
     }
+}
+
+#[gpui::test]
+fn disconnect_blocks_typing_and_submission_but_preserves_the_draft(cx: &mut TestAppContext) {
+    let path = "/workspaces/w0/board/chat/t0";
+    let k = Key::from_path(path).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new(path.into(), true, false);
+        d.board.spaces[0].connected = true;
+        d
+    });
+    cx.simulate_resize(size(px(1280.), px(820.)));
+    let field = cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let field = app.read(cx).threads[&k].editor.clone().unwrap();
+        w.focus(&field.focus_handle(cx), cx);
+        w.draw(cx).clear(cx);
+        field
+    });
+    cx.simulate_keystrokes("d r a f t");
+    let connected = |value: bool, w: &mut Window, cx: &mut gpui::App| {
+        app.update(cx, |d, cx| {
+            d.board.spaces[0].connected = value;
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+    };
+    cx.update(|w, cx| {
+        assert_eq!(field.read(cx).value(), "draft");
+        connected(false, w, cx);
+        assert!(field.read(cx).disabled);
+    });
+    cx.simulate_keystrokes("x ctrl-enter");
+    cx.update(|w, cx| {
+        assert_eq!(field.read(cx).value(), "draft");
+        assert!(app.read(cx).threads[&k].chat.queue.items.is_empty());
+        connected(true, w, cx);
+        assert!(!field.read(cx).disabled);
+        w.focus(&field.focus_handle(cx), cx);
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.update(|_, cx| {
+        assert_eq!(
+            app.read(cx).threads[&k].messages.last().unwrap().text,
+            "draft"
+        )
+    });
+}
+
+#[gpui::test]
+fn board_expand_keeps_the_conversation(cx: &mut TestAppContext) {
+    let path = "/workspaces/w0/board/chat/t0";
+    let k = Key::from_path(path).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    cx.simulate_resize(size(px(1280.), px(820.)));
+    let editor = cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.read(cx).threads[&k].editor.clone().unwrap()
+    });
+    cx.simulate_click(gpui::point(px(634.), px(50.)), Default::default());
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let d = app.read(cx);
+        assert_eq!(d.path, "/workspaces/w0/tasks/t0");
+        assert!(!d.panel);
+        assert_eq!(d.threads[&k].editor.as_ref(), Some(&editor));
+    });
 }

@@ -413,6 +413,7 @@ pub fn message(m: api::Message) -> Message {
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok()),
         mine: m.sender.as_deref() != Some("agent"),
         document: Some(content::Document::parse(&text)),
+        note: meta["agentNote"].as_str().map(content::Document::parse),
         text,
         files: m
             .attachments

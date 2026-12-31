@@ -436,7 +436,7 @@ fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
     use client::{api::Api, local::Local};
     let root = std::env::temp_dir().join(format!("resume-{}", getrandom::u64().unwrap()));
     let (events, _) = async_channel::unbounded();
-    let route = "/tasks/active/w0/t0";
+    let route = "/tasks/active/w3/t3";
     let key = Key::from_path(route).unwrap();
     let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
     let sign = |id: &str| {
@@ -518,4 +518,40 @@ fn failed_login_keeps_the_token_only_on_the_same_server(cx: &mut gpui::TestAppCo
         d.receive(Update::Profiles("https://b.test".into(), vec![], false), cx);
         assert!(d.connection.password.is_empty());
     });
+}
+
+#[test]
+#[ignore = "requires a pinned server with an offline agent task and self-learning note"]
+fn pinned_offline_board() {
+    let (k, board, feed) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(worker::offline_board())
+        .unwrap();
+    let path = format!("/workspaces/{}/board/chat/{}", k.space, k.id);
+    let mut cx = ui::headless::context();
+    let window = cx
+        .open_window(gpui::size(px(1280.), px(820.)), |_, cx| {
+            cx.new(|cx| {
+                let mut d = Desktop::new(path, true, false);
+                d.receive(Update::Board(board), cx);
+                d.receive(feed, cx);
+                d
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |view, w, cx| {
+        w.draw(cx).clear(cx);
+        let app = view.downcast::<Desktop>().ok().unwrap();
+        let d = app.read(cx);
+        let t = &d.threads[&k];
+        assert!(d.board.replies(&k, false).offline);
+        assert!(!t.chat.queue.working);
+        assert!(t.messages[0].note.is_some());
+        assert!(t.messages[0].metadata["transitions"][0]["toState"].is_string());
+        assert!(t.editor.as_ref().unwrap().read(cx).disabled);
+    })
+    .unwrap();
 }

@@ -3,10 +3,73 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Per-task reading preferences and presentation of ordinary single-emoji replies.
-use crate::model::{Key, Message};
+use crate::model::{Board, Key, Message};
 use icu_properties::{CodePointSetData, props::ExtendedPictographic};
 use std::collections::{HashMap, HashSet};
 use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReplyState {
+    pub offline: bool,
+    pub read_only: bool,
+    pub can_send: bool,
+}
+
+impl Board {
+    pub(crate) fn replies(&self, key: &Key, handoff: bool) -> ReplyState {
+        let task = self.task(key);
+        let status = task.map_or("", |t| t.status.as_str());
+        let agent = !handoff && !task.is_some_and(|t| t.human);
+        let offline = agent && self.space(&key.space).is_some_and(|s| !s.connected);
+        let loading = agent && (task.is_none() || self.space(&key.space).is_none());
+        ReplyState {
+            offline,
+            read_only: loading || (offline && status != "pending"),
+            can_send: !agent
+                || !(loading || offline || matches!(status, "notstarted" | "pending" | "paused")),
+        }
+    }
+}
+
+#[test]
+fn offline_replies_respect_assignment_and_handoff() {
+    let mut b = Board::demo();
+    let k = b.tasks[0].key.clone();
+    let allowed = ReplyState {
+        offline: false,
+        read_only: false,
+        can_send: true,
+    };
+    assert_eq!(
+        b.replies(&k, false),
+        ReplyState {
+            offline: true,
+            read_only: true,
+            can_send: false
+        }
+    );
+    assert_eq!(b.replies(&k, true), allowed);
+    b.tasks[0].human = true;
+    assert_eq!(b.replies(&k, false), allowed);
+    b.tasks[0].human = false;
+    b.tasks[0].status = "pending".into();
+    assert_eq!(
+        b.replies(&k, false),
+        ReplyState {
+            offline: true,
+            read_only: false,
+            can_send: false
+        }
+    );
+    b.spaces[0].connected = true;
+    for status in ["notstarted", "pending", "paused"] {
+        b.tasks[0].status = status.into();
+        assert!(!b.replies(&k, false).can_send);
+    }
+    b.tasks[0].status = "ongoing".into();
+    assert_eq!(b.replies(&k, false), allowed);
+    assert!(Board::default().replies(&k, false).read_only);
+}
 
 #[derive(Default)]
 pub struct Chat {
@@ -185,16 +248,18 @@ impl Queue {
 }
 impl Thread {
     pub fn turn_active(&self, connected: bool, ends_turns: bool) -> bool {
+        if !connected {
+            return false;
+        }
         let messages = self.messages.get(1..).unwrap_or_default();
         let usage = messages
             .iter()
             .rev()
             .find(|m| m.metadata["type"] == "agent_usage");
         if let Some(m) = usage {
-            if connected
-                && m.metadata["turnStartedAt"]
-                    .as_str()
-                    .is_some_and(|s| !s.is_empty())
+            if m.metadata["turnStartedAt"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
             {
                 return true;
             }
@@ -247,6 +312,7 @@ fn turns_are_not_progress_replies() {
         text: "still working".into(),
         ..Default::default()
     });
+    assert!(!t.turn_active(false, true));
     assert!(t.turn_active(true, true));
     assert!(!t.turn_active(true, false));
     t.append(Message {

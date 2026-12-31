@@ -321,6 +321,47 @@ struct Stream {
     first: bool,
     team: String,
 }
+fn learning_note<'a>(task: &'a r::Task, workspace: Option<&'a r::Workspace>) -> Option<&'a str> {
+    if task.assignee.as_deref() != Some("agent") {
+        return None;
+    }
+    let text = match task.agent_note.as_deref() {
+        Some(sent) => sent,
+        None if task.status.as_deref() == Some("notstarted") => {
+            workspace?.self_learning_loop_note.as_deref()?
+        }
+        None => return None,
+    };
+    (!text.is_empty() && !task.body.as_deref().unwrap_or_default().contains(text)).then_some(text)
+}
+
+#[test]
+fn learning_note_prefers_the_snapshot_even_when_blank() {
+    let w = r::Workspace {
+        self_learning_loop_note: Some("Future".into()),
+        ..Default::default()
+    };
+    let mut t = r::Task {
+        assignee: Some("agent".into()),
+        status: Some("notstarted".into()),
+        ..Default::default()
+    };
+    assert_eq!(learning_note(&t, Some(&w)), Some("Future"));
+    assert_eq!(learning_note(&t, None), None);
+    t.status = Some("ongoing".into());
+    assert_eq!(learning_note(&t, Some(&w)), None);
+    t.agent_note = Some("Original".into());
+    assert_eq!(learning_note(&t, Some(&w)), Some("Original"));
+    t.body = Some("Text with Original".into());
+    assert_eq!(learning_note(&t, Some(&w)), None);
+    t.status = Some("notstarted".into());
+    t.agent_note = Some(String::new());
+    assert_eq!(learning_note(&t, Some(&w)), None);
+    t.assignee = Some("human".into());
+    t.agent_note = Some("Private".into());
+    assert_eq!(learning_note(&t, Some(&w)), None);
+}
+
 impl Stream {
     fn feed(&mut self, frame: &Frame) -> Option<Update> {
         if !self.team.is_empty() {
@@ -334,7 +375,11 @@ impl Stream {
         let mut next = vec![Arc::new(r::Message {
             text: thread.task.body.clone(),
             attachments: thread.task.attachments.clone(),
-            metadata: Some(serde_json::json!({"transitions":thread.transitions})),
+            metadata: Some(serde_json::json!({
+                "transitions":thread.transitions,
+                "agentNote":learning_note(&thread.task, frame.state.workspaces.get(&key.space).map(Arc::as_ref)),
+                "sent":thread.task.agent_note.is_some()
+            })),
             ..Default::default()
         })];
         if let Some(first) = self.previous.first()
@@ -530,6 +575,17 @@ async fn online(
                                         | "messages.given"
                                 )
                         }));
+                // Status events carry a summary. The transition list and the
+                // note sent with the task are only in the detail response.
+                if state.team.is_empty()
+                    && let Some(k) = &state.current
+                    && frame
+                        .events
+                        .iter()
+                        .any(|e| e.kind == "status.updated" && e.payload["id"] == k.id)
+                {
+                    live.open_task(&k.space, &k.id);
+                }
                 latest = Some(frame.clone());
                 if !state.team.is_empty()
                     && frame
@@ -1420,4 +1476,41 @@ async fn pinned_turn() -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) async fn offline_board() -> Result<(Key, Board, Update)> {
+    let api = Api::new(&std::env::var("CLIENT_TEST_SERVER").unwrap())?;
+    r::post_auth_root_login(&Default::default())
+        .json(&serde_json::json!({"rootToken":std::env::var("CLIENT_TEST_TOKEN").unwrap()}))
+        .send(&api)
+        .await?;
+    let key = Key {
+        space: std::env::var("CLIENT_TEST_SPACE").unwrap(),
+        id: std::env::var("CLIENT_TEST_TASK").unwrap(),
+    };
+    let live = Live::start(api)?;
+    let mut events = live.subscribe();
+    live.open_task(&key.space, &key.id);
+    let mut stream = Stream {
+        current: Some(key.clone()),
+        ..Default::default()
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        while let Some(frame) = events.recv().await {
+            if frame.state.workspaces.contains_key(&key.space)
+                && frame
+                    .state
+                    .tasks
+                    .get(&key.id)
+                    .is_some_and(|t| !t.transitions.is_empty())
+                && let Some(feed) = stream.feed(&frame)
+            {
+                return Ok((key, stream.board(&frame), feed));
+            }
+        }
+        panic!("Live stream ended before task detail")
+    })
+    .await
+    .expect("Missing workspace or state transitions")
 }
