@@ -418,7 +418,12 @@ impl Desktop {
                     t.work.saving = false;
                     cx.notify()
                 }
-                if revision != t.work.revision || route != t.path {
+                if write && route != t.path {
+                    t.answered_elsewhere(&route, result);
+                    cx.notify();
+                    return;
+                }
+                if !write && (revision != t.work.revision || route != t.path) {
                     return;
                 }
                 if !write {
@@ -431,19 +436,46 @@ impl Desktop {
                         }
                         done(t, data, cx)
                     }
-                    Err(e) => {
-                        t.work.error = match e {
-                            client::api::Error::Network(_) | client::api::Error::Timeout => {
-                                "Offline. Check your connection and try again.".into()
-                            }
-                            _ => e.to_string(),
-                        }
-                    }
+                    Err(e) => t.work.error = failure(e),
                 }
                 cx.notify()
             });
         })
         .detach();
+    }
+    // A write answered after its page was left. Say what became of it, and
+    // empty a create form that did its job so it is not sent twice.
+    fn answered_elsewhere(&mut self, route: &str, result: ApiResult<Value>) {
+        self.work.refresh();
+        let failed = match result {
+            Ok(data) => data["error"]
+                .as_str()
+                .or_else(|| data["conflict"].as_str().map(|_| "it changed on the server"))
+                .map(String::from)
+                .ok_or(data["launchError"].as_str().map(String::from)),
+            Err(e) => Ok(failure(e)),
+        };
+        match failed {
+            Ok(reason) => self.toast = Some(format!("Not saved: {reason}")),
+            Err(launch) if base(route).ends_with("/new") => {
+                let here = std::mem::replace(&mut self.work.route, route.into());
+                self.work.clear();
+                self.work.route = here;
+                self.toast = Some(match launch {
+                    Some(reason) => format!("Created. {reason}"),
+                    None => "Created.".into(),
+                });
+            }
+            Err(_) => {}
+        }
+    }
+}
+fn failure(e: client::api::Error) -> String {
+    match e {
+        client::api::Error::Network(_) | client::api::Error::Timeout => {
+            "Offline. Check your connection and try again.".into()
+        }
+        _ => e.to_string(),
     }
 }
 fn document(body: &str, raw: bool, p: Palette, cx: &mut Cx) -> Div {
@@ -666,5 +698,65 @@ fn resolve_one_field_at_a_time() {
         pages.resolve(Value::Null, true);
         assert_eq!(pages.get(field), "");
         assert_eq!(pages.get("unrelated"), "draft");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::core::prelude::v1::test;
+    use gpui::TestAppContext;
+    use serde_json::json;
+
+    fn draft(d: &mut Desktop) -> String {
+        d.work.route = "/workspaces/new".into();
+        d.work.set("target", "kept");
+        d.work.route = "/tasks/active".into();
+        d.work.route.clone()
+    }
+    fn kept(d: &mut Desktop) -> bool {
+        d.work.route = "/workspaces/new".into();
+        !d.work.get("target").is_empty()
+    }
+
+    #[gpui::test]
+    fn a_write_answered_after_leaving_is_not_forgotten(cx: &mut TestAppContext) {
+        let (app, cx) =
+            cx.add_window_view(|_, _| Desktop::new("/workspaces/new".into(), true, false));
+        cx.update(|_, cx| {
+            app.update(cx, |d, cx| {
+                d.demo = false;
+                d.save(
+                    |_| async { Ok(Value::Null) },
+                    |_, _, _| panic!("the form is gone"),
+                    cx,
+                );
+                d.visit("/tasks/active".into());
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            app.update(cx, |d, _| {
+                assert!(!d.work.saving);
+                let toast = d.toast.clone().unwrap_or_default();
+                assert!(toast.starts_with("Not saved: "), "{toast}");
+                for (answer, said, keeps) in [
+                    (json!({}), "Created.", false),
+                    (json!({"launchError":"No agent."}), "Created. No agent.", false),
+                    (json!({"error":"No room."}), "Not saved: No room.", true),
+                    (json!({"conflict":"title"}), "Not saved: it changed on the server", true),
+                ] {
+                    draft(d);
+                    d.answered_elsewhere("/workspaces/new", Ok(answer));
+                    assert_eq!(d.toast.as_deref(), Some(said));
+                    assert_eq!(d.work.route, "/tasks/active");
+                    assert_eq!(kept(d), keeps, "{said}");
+                }
+                draft(d);
+                d.toast = None;
+                d.answered_elsewhere("/workspaces/w0/settings", Ok(json!({})));
+                assert!(d.toast.is_none() && kept(d));
+            })
+        });
     }
 }

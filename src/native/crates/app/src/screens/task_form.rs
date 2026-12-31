@@ -132,50 +132,22 @@ fn save(
     target: String,
     edit: String,
     mut body: Value,
-    created: bool,
     cx: &mut Cx,
 ) {
-    if target == "new" {
-        let name = fork_name(t.board.space(&root).map_or("", |w| &w.name), &t.board);
-        t.save(
-            call!(
-                r::post_workspaces_id_forks(&root, &Default::default()).json(&json!({"name":name}))
-            ),
-            move |t, data, cx| {
-                let id = if t.demo {
-                    "new-fork".into()
-                } else {
-                    string(&data["workspace"], "id").to_string()
-                };
-                if id.is_empty() {
-                    t.work.error = "The server did not return a fork.".into();
-                    return;
-                }
-                if t.board.space(&id).is_none() {
-                    t.board.spaces.push(Space {
-                        id: id.clone(),
-                        parent: root.clone(),
-                        name,
-                        ..Default::default()
-                    })
-                }
-                t.work.set("target", &id);
-                save(t, root, id, edit, body, true, cx)
-            },
-            cx,
-        );
-        return;
-    }
+    // The fork is made by the same request as its task, so leaving the form
+    // while it runs cannot create the one and forget the other.
+    let fork = (target == "new")
+        .then(|| fork_name(t.board.space(&root).map_or("", |w| &w.name), &t.board));
+    let forking = fork.clone();
+    let parent = root.clone();
     let form = base(&t.path);
     let files = t.work.files.get(form).cloned().unwrap_or_default();
     let original = t.work.originals.get(form).cloned().unwrap_or_default();
     let scheduled = !string(&body["task"], "cronSchedule").is_empty();
-    let return_to = if created && body["task"]["assignee"] == "agent" {
-        format!("/workspaces/{target}")
-    } else {
-        back_path(t.history.previous(), &root, scheduled)
-    };
+    let to_fork = fork.is_some() && body["task"]["assignee"] == "agent";
+    let back = back_path(t.history.previous(), &root, scheduled);
     let title = string(&body["task"], "title").to_owned();
+    let to_new = fork.is_some();
     let owner = target.clone();
     let editing = !edit.is_empty();
     t.save(
@@ -210,12 +182,31 @@ fn save(
                 ));
             }
             body["task"]["attachments"] = json!(crate::worker::uploads(files)?);
-            let mut result = json!(
-                r::post_workspaces_id_tasks(&target, &Default::default())
-                    .json(&body)
+            let mut target = target;
+            if let Some(name) = forking {
+                let made = r::post_workspaces_id_forks(&parent, &Default::default())
+                    .json(&json!({"name":name}))
                     .send(&api)
-                    .await?
-            );
+                    .await?;
+                target = string(&json!(made)["workspace"], "id").to_string();
+                if target.is_empty() {
+                    return Ok(json!({"error":"The server did not return a fork."}));
+                }
+            }
+            let sent = r::post_workspaces_id_tasks(&target, &Default::default())
+                .json(&body)
+                .send(&api)
+                .await;
+            let mut result = match sent {
+                Ok(sent) => json!(sent),
+                Err(e) if to_new => {
+                    return Ok(json!({"forked":target,"error":e.to_string()}));
+                }
+                Err(e) => return Err(e),
+            };
+            if to_new {
+                result["forked"] = json!(target);
+            }
             // Delivery is committed. A failed launch must not invite duplicate submission.
             let agent = string(&body["task"], "chosenAgent");
             if !scheduled
@@ -232,6 +223,36 @@ fn save(
                 t.work.set("latest", result["current"].to_string());
                 return;
             }
+            let mut owner = owner;
+            if let Some(name) = fork {
+                let made = if t.demo {
+                    "new-fork"
+                } else {
+                    string(&result, "forked")
+                };
+                if !made.is_empty() {
+                    owner = made.to_string();
+                    if t.board.space(&owner).is_none() {
+                        t.board.spaces.push(Space {
+                            id: owner.clone(),
+                            parent: root,
+                            name,
+                            ..Default::default()
+                        })
+                    }
+                    // A retry goes to this fork rather than making another.
+                    t.work.set("target", &owner);
+                }
+            }
+            if let Some(reason) = result["error"].as_str() {
+                t.work.error = reason.into();
+                return;
+            }
+            let return_to = if to_fork {
+                format!("/workspaces/{owner}")
+            } else {
+                back
+            };
             if t.demo && !editing {
                 t.board.tasks.push(Task {
                     key: Key {
@@ -340,7 +361,6 @@ fn submit(t: &mut Desktop, cx: &mut Cx) {
         target,
         if editing { edit } else { String::new() },
         payload,
-        false,
         cx,
     );
 }
