@@ -4,7 +4,7 @@
 
 // Use only the existing installer generator. Never run the shell's build hooks.
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { collectArtifacts } from '../tauri/scripts/collect-artifacts.mjs'
 import { cargoVersion } from '../tauri/scripts/check-versions.mjs'
@@ -12,7 +12,55 @@ import { cargoVersion } from '../tauri/scripts/check-versions.mjs'
 const native = import.meta.dirname
 const tauri = join(native, '../tauri')
 const config = JSON.parse(readFileSync(join(tauri, 'src-tauri/tauri.conf.json'), 'utf8'))
-const { version, productName, mainBinaryName } = config
+const { version } = config
+const cli = join(tauri, 'node_modules/@tauri-apps/cli/tauri.js')
+
+// Use an isolated bundler project. The shell auto-discovers Info.plist and
+// has an NSIS migration hook that uninstalls a previous product.
+export function previewConfig() {
+  const { icon, category, copyright, shortDescription, longDescription } = config.bundle
+  return {
+    productName: 'AgentRQ Preview',
+    mainBinaryName: 'agentrq-preview',
+    identifier: 'com.agentrq.desktop.preview',
+    version,
+    bundle: {
+      icon, category, copyright, shortDescription, longDescription,
+      createUpdaterArtifacts: false,
+      macOS: { entitlements: 'entitlements.mac.plist' },
+      windows: { nsis: { installMode: 'currentUser' } },
+    },
+  }
+}
+
+export function stagePreview(stage, run) {
+  const app = previewConfig()
+  const project = join(stage, 'src-tauri')
+  mkdirSync(project)
+  writeFileSync(join(project, 'tauri.conf.json'), JSON.stringify(app))
+  // Cargo metadata is only used to locate the already built executable.
+  writeFileSync(join(project, 'Cargo.toml'), `[package]
+name = "${app.mainBinaryName}"
+version = "${version}"
+edition = "2024"
+description = "${app.bundle.shortDescription}"
+[[bin]]
+name = "${app.mainBinaryName}"
+path = "main.rs"
+`)
+  if (process.platform === 'darwin') {
+    const plist = join(project, 'Info.plist')
+    for (const file of ['Info.plist', 'entitlements.mac.plist']) {
+      copyFileSync(join(tauri, 'src-tauri', file), join(project, file))
+    }
+    run('plutil', ['-remove', 'CFBundleURLTypes', plist])
+  }
+  const svg = readFileSync(join(native, '../agentrq/frontend/public/favicon.svg'), 'utf8')
+  const mark = join(stage, 'preview.svg')
+  writeFileSync(mark, svg.replace('</svg>', '<circle cx="26" cy="6" r="5" fill="#fbbf24" stroke="#18181b"/></svg>'))
+  run(process.execPath, [cli, 'icon', mark, '-o', join(project, 'icons')])
+  return project
+}
 
 export function packagePlan(os, cpu, manifest) {
   const workspace = manifest.replace('[package]', '[gallery]').replace('[workspace.package]', '[package]')
@@ -34,7 +82,7 @@ export function packagePlan(os, cpu, manifest) {
   return { platform, bundle, formats: { linux: 'deb,appimage', darwin: 'app,dmg', win32: 'nsis' }[os] }
 }
 
-export function windowsResource() {
+export function windowsResource({ productName, mainBinaryName } = config) {
   const number = version.replaceAll('.', ',') + ',0'
   return `1 ICON "icons/icon.ico"
 1 VERSIONINFO
@@ -64,7 +112,10 @@ function build() {
   const run = (command, args, options = {}) =>
     execFileSync(command, args, { cwd: native, stdio: 'inherit', ...options })
   const os = process.platform
-  const arch = process.argv[2] ?? process.arch
+  const preview = process.argv.includes('--preview')
+  const app = preview ? previewConfig() : config
+  const { productName, mainBinaryName } = app
+  const arch = process.argv.slice(2).find(arg => arg !== '--preview') ?? process.arch
   const { platform, bundle, formats } = packagePlan(os, arch, readFileSync(join(native, 'Cargo.toml'), 'utf8'))
   if (arch !== process.arch && os !== 'darwin') throw Error('Use a matching Linux or Windows runner')
   const target = os === 'darwin' ? (arch === 'x64' ? 'x86_64' : 'aarch64') + '-apple-darwin' : ''
@@ -74,17 +125,19 @@ function build() {
   const symbols = join(root, 'symbols')
   for (const dir of [outDir, symbols]) mkdirSync(dir, { recursive: true })
   const stage = mkdtempSync(join(root, 'bundle-'))
+  const project = preview ? stagePreview(stage, run) : join(tauri, 'src-tauri')
   const release = join(stage, target, 'release')
   mkdirSync(release, { recursive: true })
   const name = 'agentrq-desktop-native'
   const source = join(root, target, 'release', name)
   const dest = join(release, mainBinaryName)
   const args = ['rustc', '--locked', '--release', '-p', 'app', '--bin', name, ...flags]
+  if (preview) args.push('--features', 'preview')
   if (os === 'win32') {
     const rc = join(stage, 'app.rc')
     const res = join(stage, 'app.res')
-    writeFileSync(rc, windowsResource())
-    run('rc.exe', ['/fo', res, rc], { cwd: join(tauri, 'src-tauri') })
+    writeFileSync(rc, windowsResource(app))
+    run('rc.exe', ['/fo', res, rc], { cwd: project })
     args.push('--', '-C', 'link-arg=' + res)
   }
   run('cargo', args)
@@ -101,13 +154,18 @@ function build() {
     copyFileSync(join(root, 'release', pdb), join(symbols, pdb))
   }
 
-  run(process.execPath, ['node_modules/@tauri-apps/cli/tauri.js', 'bundle', '--ci',
+  run(process.execPath, [cli, 'bundle', '--ci',
     '--no-binary-patching', ...flags, '--bundles', formats, '--config', JSON.stringify({ bundle })],
-    { cwd: tauri, env: { ...process.env, CARGO_TARGET_DIR: stage } })
+    { cwd: preview ? stage : tauri, env: { ...process.env, CARGO_TARGET_DIR: stage } })
   const bundleDir = join(release, 'bundle')
-  collectArtifacts({ bundleDir, outDir, platform, arch })
+  const files = collectArtifacts({ bundleDir, outDir: preview ? stage : outDir, platform, arch })
+  if (preview) {
+    for (const file of files) {
+      renameSync(join(stage, file), join(outDir, file.replace('AgentRQ-Tauri-', 'AgentRQ-Preview-')))
+    }
+  }
   if (os === 'darwin') {
-    run('tar', ['-czf', join(outDir, `AgentRQ-Tauri-${version}-${arch}.app.tar.gz`),
+    run('tar', ['-czf', join(outDir, `AgentRQ-${preview ? 'Preview' : 'Tauri'}-${version}-${arch}.app.tar.gz`),
       '-C', join(bundleDir, 'macos'), productName + '.app'])
   }
   rmSync(stage, { recursive: true })

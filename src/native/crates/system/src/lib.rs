@@ -59,9 +59,28 @@ impl Inbox {
         })
     }
 }
+// Session keys, guest stores, window state and the instance socket all derive
+// from this root. Only installed_profiles reads outside it.
+pub const PRODUCT: &str = if cfg!(feature = "preview") {
+    "AgentRQ Preview"
+} else {
+    "AgentRQ"
+};
+pub const BINARY: &str = if cfg!(feature = "preview") {
+    "agentrq-preview"
+} else {
+    "agentrq-tauri"
+};
+
 pub fn directory() -> std::io::Result<PathBuf> {
     dirs::data_local_dir()
-        .map(|dir| dir.join("agentrq-native"))
+        .map(|dir| {
+            dir.join(if cfg!(feature = "preview") {
+                BINARY
+            } else {
+                "agentrq-native"
+            })
+        })
         .ok_or_else(|| std::io::Error::other("no local data directory"))
 }
 /// Tauri's app_data_dir uses roaming data on Windows. Keep it read-only.
@@ -77,6 +96,17 @@ pub fn installed_profiles() -> Option<PathBuf> {
 fn installed_profile_location_matches_bundle() {
     let config: serde_json::Value =
         serde_json::from_str(include_str!("../../../../tauri/src-tauri/tauri.conf.json")).unwrap();
+    let root = directory().unwrap();
+    if cfg!(feature = "preview") {
+        assert_eq!(PRODUCT, "AgentRQ Preview");
+        assert_eq!(root.file_name().unwrap(), "agentrq-preview");
+        assert_ne!(BINARY, config["mainBinaryName"]);
+        assert!(!updates::Settings::default().enabled);
+    } else {
+        assert_eq!(root.file_name().unwrap(), "agentrq-native");
+        assert_eq!(BINARY, config["mainBinaryName"]);
+        assert_eq!(PRODUCT, config["productName"]);
+    }
     let file = installed_profiles().unwrap();
     assert_eq!(file.file_name().unwrap(), "agentrq-desktop.json");
     assert_eq!(
@@ -132,7 +162,7 @@ impl Events {
             let events = self.clone();
             std::thread::spawn(move || {
                 let mut builder = notify_rust::Notification::new();
-                builder.appname("AgentRQ").summary(&n.title).body(&n.body);
+                builder.appname(PRODUCT).summary(&n.title).body(&n.body);
                 #[cfg(target_os = "linux")]
                 builder.action("default", "Open");
                 if let Ok(handle) = builder.show() {
@@ -264,7 +294,7 @@ pub fn listen<T: 'static>(
                         Event::Menu(Standard(Role::About)) => {
                             let _ = w.prompt(
                                 gpui::PromptLevel::Info,
-                                "AgentRQ",
+                                PRODUCT,
                                 Some("Native desktop preview"),
                                 &["OK"],
                                 cx,

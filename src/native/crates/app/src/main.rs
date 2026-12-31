@@ -55,11 +55,11 @@ fn main() -> std::io::Result<()> {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("AgentRQ".into()),
+                title: Some(system::PRODUCT.into()),
                 ..Default::default()
             }),
             app_id: Some(
-                system::app_icon::launcher_entry_name("agentrq-tauri")
+                system::app_icon::launcher_entry_name(system::BINARY)
                     .trim_end_matches(".desktop")
                     .to_owned(),
             ),

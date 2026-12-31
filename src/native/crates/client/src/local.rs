@@ -241,9 +241,14 @@ pub fn import_profiles(root: &Path, source: &Path) -> Result<bool> {
     if dest.try_exists()? {
         return Ok(false);
     }
-    let backup = backup(source, root)?;
-    let raw = serde_json::from_slice(&fs::read(backup)?)?;
-    let config = server_config::migrate_config(&raw);
+    // Never retain a raw copy of the installed profile file. It can include
+    // remembered accounts and fields unknown to this version.
+    let raw = serde_json::from_slice(&fs::read(source)?)?;
+    let mut config = server_config::migrate_config(&raw);
+    for profile in &mut config.profiles {
+        profile.account = None;
+        profile.muted_workspaces.clear();
+    }
     write_private(&dest, &serde_json::to_vec(&config)?)?;
     Ok(true)
 }
@@ -497,12 +502,22 @@ mod tests {
         assert_eq!(state.settings.preferences["theme"], "dark");
         assert!(backup(&path, &path.join("new")).is_err());
         let config = root.join("legacy.json");
-        fs::write(&config, r#"{"serverUrl":"https://example.org"}"#).unwrap();
+        let original = r#"{"profiles":[{"id":"work","label":"Work","serverUrl":"https://example.org","mutedWorkspaces":["private"]}],"token":"secret"}"#;
+        fs::write(&config, original).unwrap();
         let dest = root.join("native");
         assert!(import_profiles(&dest, &config).unwrap());
         assert!(!import_profiles(&dest, &config).unwrap());
         let data: server_config::ServerConfig =
             serde_json::from_slice(&fs::read(dest.join(CONFIG_FILENAME)).unwrap()).unwrap();
         assert_eq!(data.active().server_url, "https://example.org");
+        assert_eq!(data.active().label, "Work");
+        assert!(data.active().muted_workspaces.is_empty());
+        assert_eq!(fs::read_to_string(config).unwrap(), original);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+        assert!(
+            !fs::read_to_string(dest.join(CONFIG_FILENAME))
+                .unwrap()
+                .contains("secret")
+        );
     }
 }

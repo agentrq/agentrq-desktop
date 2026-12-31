@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { packagePlan, windowsResource } from './package.mjs'
+import { packagePlan, previewConfig, windowsResource } from './package.mjs'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const manifest = read('Cargo.toml')
@@ -42,4 +42,21 @@ test('Windows installs WebView2 and carries the installed icon and version', () 
   assert.ok(rc.includes('FILEVERSION ' + app.version.replaceAll('.', ',') + ',0'))
   assert.ok(rc.includes('"' + app.mainBinaryName + '.exe"'))
   assert.ok(rc.includes('"ProductName", "' + app.productName + '"'))
+})
+
+test('Preview has no shell associations, migration hooks or updater', () => {
+  const preview = previewConfig()
+  assert.equal(preview.productName, 'AgentRQ Preview')
+  assert.equal(preview.mainBinaryName, 'agentrq-preview')
+  assert.equal(preview.identifier, 'com.agentrq.desktop.preview')
+  assert.equal(preview.version, app.version)
+  assert.equal(preview.plugins, undefined)
+  assert.equal(preview.bundle.createUpdaterArtifacts, false)
+  assert.equal(preview.bundle.fileAssociations, undefined)
+  assert.equal(preview.bundle.linux, undefined)
+  assert.equal(preview.bundle.windows.nsis.installerHooks, undefined)
+  assert.equal(preview.bundle.macOS.infoPlist, undefined)
+  const rc = windowsResource(preview)
+  assert.ok(rc.includes('"ProductName", "AgentRQ Preview"'))
+  assert.ok(rc.includes('"agentrq-preview.exe"'))
 })

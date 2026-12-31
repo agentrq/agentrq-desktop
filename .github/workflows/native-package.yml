@@ -6,6 +6,11 @@ name: Native desktop packages
 
 on:
   workflow_dispatch:
+    inputs:
+      preview:
+        description: Build side-by-side Preview packages
+        type: boolean
+        default: true
   push:
     branches: [rust-desktop]
 
@@ -14,7 +19,9 @@ permissions:
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[package]'))
+    if: github.ref == 'refs/heads/rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[package]') || contains(github.event.head_commit.message, '[preview]'))
+    env:
+      PREVIEW: ${{ inputs.preview || contains(github.event.head_commit.message, '[preview]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -52,7 +59,7 @@ jobs:
         working-directory: src/tauri
         run: npm ci --ignore-scripts
       - name: Build and bundle the GPUI binary
-        run: node src/native/package.mjs ${{ matrix.arch }}
+        run: node src/native/package.mjs ${{ matrix.arch }} ${{ env.PREVIEW == 'true' && '--preview' || '' }}
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
       - if: runner.os == 'Linux'
@@ -61,12 +68,50 @@ jobs:
           cd src/native/target/packages
           dpkg-deb -f *.deb Depends | grep -F libwebkit2gtk-4.1-0 | grep -F xwayland
           dpkg-deb -x *.deb "$RUNNER_TEMP/installed"
-          grep -F x-scheme-handler/agentrq-tauri "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
-          "$RUNNER_TEMP/installed/usr/bin/agentrq-tauri" --screenshot /login "$RUNNER_TEMP/login.png"
+          if [[ $PREVIEW == true ]]; then
+            test "$(dpkg-deb -f *.deb Package)" = agent-rq-preview
+            test -z "$(dpkg-deb -f *.deb Conflicts Replaces)"
+            entry="$RUNNER_TEMP/installed/usr/share/applications/AgentRQ Preview.desktop"
+            grep -Fx 'Exec=agentrq-preview' "$entry"
+            if grep -q '^MimeType=' "$entry"; then exit 1; fi
+            binary=agentrq-preview
+          else
+            grep -F x-scheme-handler/agentrq-tauri "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
+            binary=agentrq-tauri
+          fi
+          "$RUNNER_TEMP/installed/usr/bin/$binary" --screenshot /login "$RUNNER_TEMP/login.png"
+      - name: Launch the archived macOS application
+        if: runner.os == 'macOS' && env.PREVIEW == 'true'
+        run: |
+          tar -xzf src/native/target/packages/*.app.tar.gz -C "$RUNNER_TEMP"
+          app="$RUNNER_TEMP/AgentRQ Preview.app"
+          codesign --verify --deep --strict "$app"
+          plist="$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.agentrq.desktop.preview
+          for key in CFBundleURLTypes CFBundleDocumentTypes; do
+            if plutil -extract "$key" xml1 -o - "$plist"; then exit 1; fi
+          done
+          "$app/Contents/MacOS/agentrq-preview" --screenshot /login "$RUNNER_TEMP/login.png"
+      - name: Launch the installed Windows application
+        if: runner.os == 'Windows' && env.PREVIEW == 'true'
+        shell: pwsh
+        run: |
+          $setup = Get-Item src/native/target/packages/*.exe
+          $dir = "$env:RUNNER_TEMP\preview"
+          $install = Start-Process $setup.FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
+          if ($install.ExitCode) { exit $install.ExitCode }
+          $app = Start-Process "$dir\agentrq-preview.exe" -ArgumentList "--screenshot /login `"$env:RUNNER_TEMP\login.png`"" -Wait -PassThru
+          exit $app.ExitCode
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: screenshot-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/login.png
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: native-${{ matrix.platform }}-${{ matrix.arch }}
-          path: src/native/target/packages/AgentRQ-Tauri-*
+          path: src/native/target/packages/AgentRQ-*
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2

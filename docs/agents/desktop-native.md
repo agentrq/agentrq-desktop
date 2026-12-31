@@ -65,11 +65,18 @@ path-scoped refresh cookie), then let the profile worker verify the session.
 
 ## Preview packages
 
-On `rust-desktop`, put `[package]` in the tip commit message to run Native
-desktop packages. For one host run `npm ci --ignore-scripts --prefix src/tauri`
-then `node src/native/package.mjs` (Windows needs the SDK's rc.exe on PATH).
+On `rust-desktop`, use `[preview]` in the tip commit for all five targets or
+run `npm ci --ignore-scripts --prefix src/tauri` and
+`node src/native/package.mjs --preview` locally (Windows needs rc.exe on PATH).
 Installers and symbols land separately in `src/native/target/{packages,symbols}`.
-Linux needs WebKitGTK 4.1, XWayland and Vulkan. Windows setup installs WebView2.
-These replace the current app. Test with a copy of your data. A release owner
-must authorize updater signing, Developer ID signing and notarization, and
-Windows code signing. Preview builds publish nothing and leave updates off.
+Only `AgentRQ-Preview-*` with the amber dot installs alongside AgentRQ.
+Preview copies profile names and servers once. Sign in again. It owns no
+links or file types and never checks for updates. Uninstall keeps local data.
+
+- Linux — Install the downloaded unsigned deb with `sudo apt install ./AgentRQ-Preview-*.deb`, confirm the prompt and remove with `sudo apt remove agent-rq-preview`. For AppImage, allow execution in Properties, run and delete the file.
+- macOS — Open the matching DMG, drag AgentRQ Preview to Applications, try opening it once, then use System Settings → Privacy & Security → Open Anyway for the ad hoc build. To remove, quit and drag AgentRQ Preview to Trash.
+- Windows — Run the Preview installer, use More info → Run anyway if prompted and you trust the download, then remove AgentRQ Preview in Settings → Apps → Installed apps.
+
+`[package]` or omitting `--preview` builds the replacement with the installed
+identity. Neither workflow publishes releases. Production signing and
+notarization require release-owner authorization.
