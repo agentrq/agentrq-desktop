@@ -100,7 +100,10 @@ impl Document {
         };
         for (e, r) in Parser::new_ext(
             &source[start..],
-            Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+            Options::ENABLE_MATH
+                | Options::ENABLE_TABLES
+                | Options::ENABLE_STRIKETHROUGH
+                | Options::ENABLE_TASKLISTS,
         )
         .into_offset_iter()
         {
@@ -195,6 +198,16 @@ impl Document {
                 Event::Text(s) | Event::Html(s) | Event::InlineHtml(s) => {
                     block.line.push(&s, &style)
                 }
+                Event::InlineMath(s) | Event::DisplayMath(s) => {
+                    if matches!(block.kind, Kind::Table(_)) {
+                        block.line.push(&s, &style)
+                    } else {
+                        flush(&mut block, origin, &mut blocks);
+                        block.kind = Kind::Code("math".into());
+                        block.line = crate::code::highlight("math", &s);
+                        flush(&mut block, origin, &mut blocks);
+                    }
+                }
                 Event::Code(s) => block.line.push(
                     &s,
                     &Style {
@@ -253,4 +266,12 @@ fn rich() {
     assert!(matches!(&d.blocks[1].1.kind,Kind::Table(r) if r[1][1].text=="2"));
     assert!(matches!(&d.blocks[2].1.kind,Kind::Image(s) if s=="attachment:f"));
     assert!(target("javascript:x").is_none());
+}
+
+#[test]
+fn formula_source() {
+    let d = Document::parse("before $x^2$ after\n\n```mermaid\nA --> B\n```");
+    assert_eq!(d.blocks[1].1.line.text, "x^2");
+    assert!(matches!(&d.blocks[3].1.kind,Kind::Code(lang) if lang=="mermaid"));
+    assert_eq!(d.blocks[3].1.line.text, "A --> B");
 }

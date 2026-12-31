@@ -17,6 +17,10 @@ use ui::theme::{Palette, face};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    AttachmentPreview {
+        language: String,
+        source: String,
+    },
     Source(bool),
     Inspect(String),
     Decide {

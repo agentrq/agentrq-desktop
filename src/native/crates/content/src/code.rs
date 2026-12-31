@@ -100,6 +100,24 @@ impl Page<'_> {
             .collect::<Vec<_>>()
             .join("\n");
         let mut actions = div().flex();
+        if matches!(
+            lang,
+            "mermaid" | "math" | "tex" | "latex" | "katex" | "plantuml" | "dot" | "graphviz" | "d2"
+        ) {
+            let send = v.send.clone();
+            let language = lang.to_owned();
+            let source = raw.text.clone();
+            actions = actions.child(v.button(("preview", i), "Open in preview", move |w, cx| {
+                send(
+                    crate::Action::AttachmentPreview {
+                        language: language.clone(),
+                        source: source.clone(),
+                    },
+                    w,
+                    cx,
+                )
+            }));
+        }
         if formatted.is_some() {
             let selection = v.selection.clone();
             actions = actions.child(v.button(
