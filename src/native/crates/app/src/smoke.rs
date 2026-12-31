@@ -10,26 +10,7 @@ use std::{fs, time::Duration};
 
 const THREAD: &str = "/tasks/active/w3/t3";
 
-fn routes() -> impl Iterator<Item = String> {
-    include_str!("../../../routes.tsv")
-        .lines()
-        .skip(1)
-        .map(|row| {
-            row.split('\t')
-                .next()
-                .unwrap()
-                .split('/')
-                .map(|part| match part {
-                    ":filter" => "active",
-                    ":workspaceId" | ":id" => "w1",
-                    ":taskId" => "t1",
-                    s if s.starts_with(':') => "sample",
-                    s => s,
-                })
-                .collect::<Vec<_>>()
-                .join("/")
-        })
-}
+use crate::router::sample_routes as routes;
 
 #[test]
 fn smoke_visits_concrete_routes() {

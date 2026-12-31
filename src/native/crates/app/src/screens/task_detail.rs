@@ -147,7 +147,7 @@ impl Desktop {
         let status = task.map_or("", |t| t.status.as_str());
 
         let pad = if narrow { 14. } else { 16. };
-        let mut tabs = bar(p).h(px(29.)).rounded(px(8.));
+        let mut tabs = bar(p).id("task-views").role(Role::TabList).aria_label("Task view").h(px(29.)).rounded(px(8.));
         for (id, svg, tools) in [("Chat", CHAT, false), ("Trajectory", TOOLS, true)] {
             tabs = tabs.child(
                 button(id, id, p, cx, move |t, _, _| {
@@ -156,6 +156,9 @@ impl Desktop {
                     }
                     t.trajectory = tools;
                 })
+                .role(Role::Tab)
+                .aria_selected(tools == self.trajectory)
+                .on_key_down(ui::rows::tab_arrows(usize::from(tools), 2))
                 .w(px(35.))
                 .h(px(23.))
                 .justify_center()
@@ -198,8 +201,16 @@ impl Desktop {
                     .text_size(px(if narrow { 17. } else { 19. }))
                     .line_height(px(25.))
                     .id("rename-task")
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .aria_label(title.clone())
                     .when(self.team().is_empty(), |d| {
-                        d.cursor_text()
+                        d.role(Role::Button)
+                            .aria_label(format!("Rename task, {title}"))
+                            .focusable()
+                            .tab_stop(true)
+                            .focus_visible(ui::rows::focus_ring)
+                            .cursor_text()
                             .on_click(cx.listener(move |t, _, w, cx| {
                                 t.rename_task(rename_key.clone(), p, w, cx)
                             }))
@@ -251,6 +262,8 @@ impl Desktop {
                         d.cursor_pointer()
                             .role(Role::Button)
                             .aria_label("Task status")
+                            .aria_value(status.to_owned())
+                            .focus_visible(ui::rows::focus_ring)
                             .focusable()
                             .tab_stop(true)
                             .on_click(cx.listener(|t, _, _, cx| {
@@ -539,8 +552,7 @@ impl Desktop {
                             .child(text(m.text.clone(), 11., 16., p.quiet).flex_1().min_w_0())
                             .child(
                                 row()
-                                    .invisible()
-                                    .group_hover("reply", |d| d.visible())
+                                    .when(!w.last_input_was_keyboard(), |d| d.opacity(0.).group_hover("reply", |d| d.opacity(1.)))
                                     .child(copy),
                             ),
                     )
@@ -622,7 +634,7 @@ impl Desktop {
             let editor = thread.editor.clone();
             let k = key.clone();
             let mid = m.id.clone();
-            tools=Some(row().h(px(36.)).gap(px(8.)).when(!narrow,|d|d.invisible().group_hover("reply",|s|s.visible()))
+            tools=Some(row().h(px(36.)).gap(px(8.)).when(!narrow && !w.last_input_was_keyboard(),|d|d.opacity(0.).group_hover("reply",|s|s.opacity(1.)))
                     .when(m.metadata["type"] == "a2ui", |d| {
                         d.child(card_button(
                             key,

@@ -838,6 +838,7 @@ impl Desktop {
                 .flex_none()
                 .opacity(0.)
                 .group_hover("card", |s| s.opacity(1.))
+                .focus_visible(|s| s.opacity(1.))
                 .child(icon(
                     r#"<path d="M13 10V3L4 14h7v7l9-11h-7z"/>"#,
                     14.,

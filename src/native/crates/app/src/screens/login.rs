@@ -61,7 +61,7 @@ impl Desktop {
             .justify_center()
             .bg(rgb(if dark { 0x212124 } else { 0xf9fafb }))
             .id("token")
-            .role(Role::TextInput)
+            .role(Role::PasswordInput)
             .aria_label("Root access token")
             .w_full()
             .track_focus(&secret)
@@ -79,6 +79,7 @@ impl Desktop {
                 }
                 let k = &e.keystroke;
                 match k.key.as_str() {
+                    "tab" => return,
                     "backspace" => {
                         t.connection.password.pop();
                     }

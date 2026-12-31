@@ -297,9 +297,9 @@ impl Desktop {
                                     .right(px(if status == "pending" { 62. } else { 0. }))
                                     .size(px(24.))
                                     .bg(rgb(p.stage))
-                                    .invisible()
-                                    .group_hover("task-row", |d| d.visible())
-                                    .focus_visible(|d| d.visible())
+                                    .opacity(0.)
+                                    .group_hover("task-row", |d| d.opacity(1.))
+                                    .focus_visible(|d| d.opacity(1.))
                                     .justify_center()
                                     .child(icon(
                                         icons::MENU,

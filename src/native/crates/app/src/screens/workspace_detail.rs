@@ -707,9 +707,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                             .right_0()
                             .bg(rgb(p.stage))
                             .p(px(5.))
-                            .invisible()
-                            .group_hover("workspace-task", |d| d.visible())
-                            .focus_visible(|d| d.visible())
+                            .opacity(0.)
+                            .group_hover("workspace-task", |d| d.opacity(1.))
+                            .focus_visible(|d| d.opacity(1.))
                             .child("⋯"),
                         )
                     }),

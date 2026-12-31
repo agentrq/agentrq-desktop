@@ -6,6 +6,38 @@
 use crate::{icons::*, theme::*};
 use gpui::{prelude::*, *};
 
+/// An opaque ring leaves both the fill and the layout of the button intact.
+pub fn focus_ring(s: StyleRefinement) -> StyleRefinement {
+    s.shadow(vec![
+        BoxShadow::new(px(0.), px(0.), rgb(0xffffff).into()).spread_radius(px(1.)),
+        BoxShadow::new(px(0.), px(0.), rgb(0x1463d6).into()).spread_radius(px(3.)),
+    ])
+}
+
+/// The tabs are consecutive stops. Moving focus does not navigate until activation.
+pub fn tab_arrows(index: usize, count: usize) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) {
+    move |e, w, cx| {
+        if e.keystroke.modifiers != Modifiers::default() {
+            return;
+        }
+        let target = match e.keystroke.key.as_str() {
+            "home" => 0,
+            "end" => count - 1,
+            "left" | "up" => (index + count - 1) % count,
+            "right" | "down" => (index + 1) % count,
+            _ => return,
+        };
+        for _ in 0..target.abs_diff(index) {
+            if target < index {
+                w.focus_prev(cx);
+            } else {
+                w.focus_next(cx);
+            }
+        }
+        cx.stop_propagation();
+    }
+}
+
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -23,11 +55,7 @@ pub fn button(
         .items_center()
         .rounded(px(RADIUS))
         .hover(move |s| s.bg(rgb(p.hover)))
-        .focus_visible(move |s| {
-            s.shadow(vec![
-                BoxShadow::new(px(0.), px(0.), rgba(p.ring).into()).spread_radius(px(2.)),
-            ])
-        })
+        .focus_visible(focus_ring)
         .on_click(click)
 }
 /// Drops the later clicks of a double click. An answered card goes and the

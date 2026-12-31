@@ -268,3 +268,83 @@ fn board_expand_keeps_the_conversation(cx: &mut TestAppContext) {
         assert_eq!(d.threads[&k].editor.as_ref(), Some(&editor));
     });
 }
+
+fn tree(cx: &mut gpui::VisualTestContext) -> serde_json::Value {
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
+    })
+}
+
+#[gpui::test]
+fn every_route_has_named_reachable_controls(cx: &mut TestAppContext) {
+    let mut failures = Vec::new();
+    for path in router::sample_routes().chain(["/connection".to_owned()]) {
+        let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.clone(), true, false));
+        cx.simulate_resize(size(px(1220.), px(820.)));
+        cx.simulate_accessibility_activation();
+        cx.update(|w, cx| w.focus(&app.read(cx).focus.clone().unwrap(), cx));
+        let initial = tree(cx);
+        let mut remaining = HashMap::new();
+        for node in initial["nodes"].as_object().unwrap().values() {
+            let aria = &node["aria"];
+            let Some(actions) = aria["on_action"].as_array() else {
+                continue;
+            };
+            if !actions.iter().any(|a| a == "Click" || a == "Focus") {
+                continue;
+            }
+            let label = aria["label"].as_str().unwrap_or_default().trim();
+            let id = &node["element_id"];
+            if label.is_empty() {
+                failures.push(format!("{path} unnamed {id} {aria}"));
+            }
+            remaining.insert(
+                node["accesskit_id"].clone().to_string(),
+                format!("{id} {label}"),
+            );
+        }
+        let count = initial["frame"]["tab_stop_count"].as_u64().unwrap();
+        let mut advance = "tab";
+        for _ in 0..count {
+            cx.simulate_keystrokes(advance);
+            let snapshot = tree(cx);
+            let Some(key) = snapshot["gpui_focus"].as_str() else {
+                failures.push(format!("{path} focus missing from tree"));
+                break;
+            };
+            let focused = &snapshot["nodes"][key];
+            remaining.remove(&focused["accesskit_id"].to_string());
+            advance = if focused["aria"]["label"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Terminal, "))
+            {
+                "f6"
+            } else {
+                "tab"
+            };
+            // Charts have one Tab stop. Every sample must be reachable by arrow.
+            if focused["aria"]["role"] == "ListBox" {
+                let mut chart = snapshot;
+                while let Some(active) = chart["active_descendant_focus"].as_str() {
+                    if remaining
+                        .remove(&chart["nodes"][active]["accesskit_id"].to_string())
+                        .is_none()
+                    {
+                        break;
+                    }
+                    cx.simulate_keystrokes("down");
+                    chart = tree(cx);
+                }
+            }
+        }
+        if !remaining.is_empty() {
+            failures.push(format!(
+                "{path} unreachable {:?}",
+                remaining.values().collect::<Vec<_>>()
+            ));
+        }
+        cx.update(|w, _| w.remove_window());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -826,7 +826,7 @@ impl Page {
             .flex_shrink_0()
             .when(!self.small, |d| d.w(px(192.)));
         let path = self.path.split(['?', '#']).next().unwrap_or_default();
-        for &(id, name) in tabs {
+        for (index, &(id, name)) in tabs.iter().enumerate() {
             let active = current == id;
             let danger = id == "danger";
             let target = format!("{path}?tab={id}");
@@ -849,7 +849,10 @@ impl Page {
             menu = menu.child(
                 div()
                     .id(format!("settings-tab-{id}"))
-                    .role(Role::Button)
+                    .role(Role::Tab)
+                    .aria_selected(active)
+                    .focus_visible(ui::rows::focus_ring)
+                    .on_key_down(ui::rows::tab_arrows(index, tabs.len()))
                     .aria_label(name.to_owned())
                     .focusable()
                     .tab_stop(true)

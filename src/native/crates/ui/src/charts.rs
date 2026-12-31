@@ -393,7 +393,9 @@ impl Chart {
         let value = s.clone();
         div()
             .id(i)
-            .role(Role::Button)
+            .role(Role::ListBoxOption)
+            .aria_selected(self.cursor == i)
+            .when(self.cursor == i, |d| d.aria_active_descendant())
             .aria_label(format!("{} {}", s.label, s.count))
             .cursor_pointer()
             .on_hover(cx.listener(move |v, inside, _, cx| {
@@ -553,7 +555,8 @@ impl Render for Chart {
             .relative()
             .size_full()
             .track_focus(&self.focus)
-            .role(Role::Group)
+            .role(Role::ListBox)
+            .focus_visible(crate::rows::focus_ring)
             .aria_label(self.label.clone())
             .aria_value(selected.clone().unwrap_or_default())
             .child(area)
@@ -570,6 +573,7 @@ impl Render for Chart {
                 )
             })
             .on_key_down(cx.listener(move |v, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.modifiers != Modifiers::default() { return; }
                 let delta = match e.keystroke.key.as_str() {
                     "left" => -stride,
                     "right" => stride,

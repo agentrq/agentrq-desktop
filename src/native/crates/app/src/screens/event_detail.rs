@@ -582,6 +582,7 @@ impl Ops {
                     } else {
                         self.entry(
                             format!("/workspaces/{}/tasks/{}", s(&task["workspaceId"]), id(task)),
+                            task,
                             cx,
                         )
                         .child(content)

@@ -150,7 +150,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         for v in group {
             let start = lookup(&data, "events", s(&v["startEventId"]));
-            let mut row = o.entry(format!("/workflows/{}",id(v)),cx).child(
+            let mut row = o.entry(format!("/workflows/{}",id(v)),v, cx).child(
                 line().flex_1().child(icon(
                     r#"<circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 11 6-5m-6 7 6 5"/>"#,
                     16.,p.muted))

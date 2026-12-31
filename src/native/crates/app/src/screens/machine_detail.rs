@@ -136,7 +136,7 @@ fn section_index(index: usize, key: &str) -> Option<usize> {
 }
 fn sections(o: &Ops, cx: &mut Cx) -> Div {
     let p = o.p;
-    let handles: Vec<_> = SECTIONS.iter().map(|_| cx.focus_handle()).collect();
+
     let mut nav = col()
         .gap(px(4.))
         .flex_none()
@@ -144,7 +144,7 @@ fn sections(o: &Ops, cx: &mut Cx) -> Div {
     for (index, (label, path)) in SECTIONS.into_iter().enumerate() {
         let active = o.tab == label || o.tab.is_empty() && index == 0;
         let color = if active { p.stage } else { p.quiet };
-        let focus = handles.clone();
+
         nav = nav.child(
             o.action(label, "", cx, move |o, _| {
                 if !active {
@@ -152,18 +152,19 @@ fn sections(o: &Ops, cx: &mut Cx) -> Div {
                     o.tab = label.into()
                 }
             })
-            .track_focus(&handles[index])
-            .tab_stop(active)
+            .tab_stop(true)
             .role(Role::Tab)
             .aria_selected(active)
             .aria_label(label)
             .on_key_down(cx.listener(move |o, e: &KeyDownEvent, w, cx| {
-                if let Some(next) = section_index(index, &e.keystroke.key) {
+                if e.keystroke.modifiers == Modifiers::default()
+                    && let Some(next) = section_index(index, &e.keystroke.key)
+                {
                     cx.stop_propagation();
                     if !o.busy && next != index {
                         o.close();
                         o.tab = SECTIONS[next].0.into();
-                        w.focus(&focus[next], cx);
+                        ui::rows::tab_arrows(index, SECTIONS.len())(e, w, cx);
                         cx.notify()
                     }
                 }

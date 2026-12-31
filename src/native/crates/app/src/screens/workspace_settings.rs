@@ -966,14 +966,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .copied()
         .collect::<Vec<_>>();
     let order = visible.iter().map(|item| item.0).collect::<Vec<_>>();
-    nav = nav.on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
-        if let Some(next) = adjacent(&order, tab, &e.keystroke.key) {
-            t.visit(format!("/workspaces/{id}/settings?tab={next}"));
-            cx.stop_propagation();
-            cx.notify();
-        }
-    }));
-    for (k, label, svg) in visible {
+    let count = order.len();
+    for (index, (k, label, svg)) in visible.into_iter().enumerate() {
+        let order = order.clone();
+        let workspace = id.clone();
         if k == "danger" {
             nav = nav.child(div().my(px(16.)).h(px(1.)).bg(rgb(p.line)))
         }
@@ -998,7 +994,16 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 cx,
                 move |t, _, _| t.visit(to.clone()),
             )
-            .tab_stop(selected)
+            .role(Role::Tab)
+            .on_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.modifiers == gpui::Modifiers::default()
+                    && let Some(next) = adjacent(&order, k, &e.keystroke.key)
+                {
+                    ui::rows::tab_arrows(index, count)(e, w, cx);
+                    t.visit(format!("/workspaces/{workspace}/settings?tab={next}"));
+                    cx.notify();
+                }
+            }))
             .aria_selected(selected)
             .h(px(36.))
             .px(px(16.))

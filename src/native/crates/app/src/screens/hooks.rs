@@ -169,7 +169,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .find(|h| h["id"] == v["hookId"])
                 .unwrap_or(&Value::Null);
             rows = rows.child(
-                o.entry(format!("/events/hooks/{}", id(v)), cx)
+                o.entry(format!("/events/hooks/{}", id(v)),v, cx)
                     .child(tile(hook, s(&v["hookName"]), true, p))
                     .child(
                         grow()

@@ -656,7 +656,11 @@ impl Ops {
         let add = label.starts_with('+');
         let title = label.trim_start_matches('+').trim().to_uppercase();
         self.action(format!("primary-{label}"), "", cx, f)
-            .aria_label(title.clone())
+            .aria_label(if title.is_empty() {
+                "Create".to_owned()
+            } else {
+                title.clone()
+            })
             .when(add, |d| d.child(icon(PLUS, 14., self.p.stage)))
             .when(!title.is_empty(), |d| d.child(title))
             .when(label == "+", |d| d.w(px(32.)))
@@ -922,6 +926,8 @@ impl Ops {
                         o.folded.insert(key.clone());
                     }
                 })
+                .aria_label(format!("{label}, {n}"))
+                .aria_expanded(!folded)
                 .child(icon(
                     if folded {
                         r#"<path d="m9 6 6 6-6 6"/>"#
@@ -953,12 +959,21 @@ impl Ops {
     fn list_delete(&self, v: &Value, cx: &Cx) -> Row {
         self.delete(v, cx)
             .when(self.links.len() != self.selected, |d| {
-                d.opacity(0.).group_hover("ops-row", |d| d.opacity(1.))
+                d.opacity(0.)
+                    .group_hover("ops-row", |d| d.opacity(1.))
+                    .focus_visible(|d| d.opacity(1.))
             })
     }
-    fn entry(&mut self, path: String, cx: &Cx) -> Row {
+    fn entry(&mut self, path: String, record: &Value, cx: &Cx) -> Row {
         self.links.push(path.clone());
         self.link("", path, cx)
+            .aria_label(
+                record["name"]
+                    .as_str()
+                    .or_else(|| record["title"].as_str())
+                    .unwrap_or("Open item")
+                    .to_owned(),
+            )
             .group("ops-row")
             .justify_start()
             .gap(px(12.))

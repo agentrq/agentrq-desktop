@@ -14,7 +14,10 @@ pub struct Route {
 pub fn resolve(url: &str) -> Route {
     let path = url.split(['?', '#']).next().unwrap().trim_end_matches('/');
     if path == "/connection" {
-        return Route { main: "V002", chat: None };
+        return Route {
+            main: "V002",
+            chat: None,
+        };
     }
     let parts: Vec<_> = path.split('/').collect();
     // Literal segments outrank parameters even when the list route comes first.
@@ -102,4 +105,23 @@ mod tests {
             }
         );
     }
+}
+
+#[cfg(any(test, feature = "preview"))]
+pub fn sample_routes() -> impl Iterator<Item = String> {
+    TABLE.lines().skip(1).map(|row| {
+        row.split('\t')
+            .next()
+            .unwrap()
+            .split('/')
+            .map(|part| match part {
+                ":filter" => "active",
+                ":workspaceId" | ":id" => "w1",
+                ":taskId" => "t1",
+                s if s.starts_with(':') => "sample",
+                s => s,
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    })
 }

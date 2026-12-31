@@ -191,7 +191,7 @@ fn pressable(
         .focusable()
         .tab_stop(true)
         .hover(move |s| s.bg(rgb(p.line)))
-        .focus_visible(move |s| s.bg(rgb(p.line)))
+        .focus_visible(ui::rows::focus_ring)
 }
 // Text tracking for the short, uppercase control labels.
 fn caps(label: &str, color: u32) -> Div {
