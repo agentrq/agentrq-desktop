@@ -31,6 +31,7 @@
 //! }
 //! # Ok(()) }
 //! ```
+pub use url::form_urlencoded;
 pub use agentrq_desktop_core::{auth, profiles, sse};
 
 /// A workspace visible to the signed-in profile.
