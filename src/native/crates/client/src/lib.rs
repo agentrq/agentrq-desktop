@@ -53,3 +53,10 @@ pub mod upstream;
 
 #[cfg(test)]
 mod tests;
+
+#[path = "../../../../tauri/src-tauri/src/cookie_jar.rs"]
+#[allow(dead_code)]
+mod cookie_jar;
+pub mod session;
+#[path = "../../../../tauri/src-tauri/src/vault.rs"]
+mod vault;

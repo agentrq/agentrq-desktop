@@ -203,12 +203,24 @@ impl<T: DeserializeOwned> Request<T> {
             },
         }
     }
+    /// Bind writes and replays to the account currently on screen.
+    pub fn account(mut self, id: &str) -> Self {
+        self.headers
+            .push(("x-agentrq-page-account".into(), id.into()));
+        self
+    }
     pub fn query(mut self, key: &str, value: impl ToString) -> Self {
         self.query.push((key.to_owned(), value.to_string()));
         self
     }
     pub fn json(mut self, value: &impl Serialize) -> Self {
-        self.body = Some(serde_json::to_vec(value));
+        let bytes = serde_json::to_vec(value);
+        if self.path.ends_with("/respond") {
+            if let Ok(b) = &bytes {
+                self.timeout_ms += (b.len() as u64 / 10000) * 1000;
+            }
+        }
+        self.body = Some(bytes);
         self.content_type("application/json")
     }
     fn content_type(mut self, mime: &str) -> Self {
@@ -257,5 +269,23 @@ impl Request<Vec<u8>> {
     pub(crate) fn binary(mut self) -> Self {
         self.decode = Ok;
         self
+    }
+}
+
+impl crate::routes::AuthenticatedUser {
+    /// Check individual files before encoding, and the actual JSON against
+    /// the request budget. Older servers omit both limits.
+    pub fn attachments<T>(&self, mut request: Request<T>, sizes: &[u64]) -> Result<Request<T>> {
+        let limits = self.attachment_limits.as_ref();
+        let file = limits.and_then(|l| l.file_bytes).unwrap_or(3 << 20).max(0) as u64;
+        let total = limits
+            .and_then(|l| l.request_bytes)
+            .unwrap_or(4 << 20)
+            .max(0) as u64;
+        if sizes.iter().any(|&size| size > file) {
+            return Err(Error::TooLarge);
+        }
+        request.upload = total;
+        Ok(request)
     }
 }
