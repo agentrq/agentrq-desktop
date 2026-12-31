@@ -6,11 +6,11 @@
 use gpui::{Div, FontWeight, div, prelude::*, px};
 
 mod account_settings;
+pub(crate) mod operations;
 mod analytics;
 mod billing;
 mod connection;
 mod event_detail;
-mod events;
 mod git_hub_callback;
 mod git_lab_callback;
 mod hook_new;
@@ -78,6 +78,7 @@ impl Screen<'_> {
 }
 
 pub enum Outlet {
+    Operations(&'static str),
     Tasks,
     Conversation,
     Page(fn(&Screen) -> Div),
@@ -104,7 +105,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V002" => connection::render,
         "V005" => account_settings::render,
         "V006" => event_detail::render,
-        "V007" => events::render,
+        "V007" => return Outlet::Operations("V007"),
         "V008" => git_hub_callback::render,
         "V009" => git_lab_callback::render,
         "V010" => hook_new::render,

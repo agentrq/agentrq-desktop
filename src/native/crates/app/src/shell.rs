@@ -704,6 +704,16 @@ impl Render for Desktop {
                         w,
                         cx,
                     ),
+                    Outlet::Operations(key) => screens::operations::page(
+                        key,
+                        &self.path,
+                        &self.profile,
+                        self.demo,
+                        p,
+                        narrow,
+                        w,
+                        cx,
+                    ),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
                     Outlet::Conversation => self.conversation(p, narrow, cx),
                     Outlet::Page(render) => render(&Screen {
