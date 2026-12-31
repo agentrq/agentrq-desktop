@@ -37,7 +37,7 @@ impl Page {
                 "Export my data"
             },
             cx,
-            move |p, _, cx| {
+            move |_, _, cx| {
                 let pick = cx
                     .prompt_for_new_path(Path::new("."), Some(&format!("agentrq-{kind}.json.gz")));
                 let req = match &team {

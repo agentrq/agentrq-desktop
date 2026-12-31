@@ -83,7 +83,7 @@ pub fn renderer(id: &str) -> Outlet {
         "AV003" => no_organization::render,
         "AV004" => team_issue::render,
         "AV005" => team_project::render,
-        "AV006" => team_projects::render,
+        "AV006" => return Outlet::Account(team_projects::render),
         "AV007" => billing::render,
         "AV008" => no_plan::render,
         "AV009" => return Outlet::Account(invitation_accept::render),
