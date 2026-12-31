@@ -48,13 +48,14 @@ pub fn tracked(label: &str, size: f32, spacing: f32, color: u32, weight: FontWei
     div()
         .flex()
         .items_center()
-        .gap(px(spacing))
         .font_weight(weight)
-        .children(
-            label
-                .chars()
-                .map(move |c| text(c.to_string(), size, size * 1.5, color)),
-        )
+        .children(label.chars().enumerate().map(move |(i, c)| {
+            // GPUI rounds each gap at 1×. Distribute fractional tracking
+            // across the label so rounding does not accumulate.
+            let total = |n: usize| (n as f32 * spacing).round();
+            let shift = total(i) - total(i.saturating_sub(1));
+            text(c.to_string(), size, size * 1.5, color).ml(px(shift))
+        }))
 }
 
 pub fn task_dot(tone: Tone, p: Palette) -> Div {
@@ -65,9 +66,9 @@ pub fn task_dot(tone: Tone, p: Palette) -> Div {
         .rounded_full()
         .bg(rgb(color))
         .shadow(vec![
-            BoxShadow::new(px(0.), px(0.), rgba((color << 8) | 0x40).into())
-                .blur_radius(px(8.))
-                .spread_radius(px(1.)),
+            BoxShadow::new(px(0.), px(0.), rgba((color << 8) | 0x20).into())
+                .blur_radius(px(4.))
+                .spread_radius(px(3.)),
         ])
 }
 

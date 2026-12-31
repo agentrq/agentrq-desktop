@@ -222,7 +222,7 @@ impl Desktop {
                         row().w(px(114.)).justify_end().child(ui::rows::tracked(
                             &age,
                             10.,
-                            0.7,
+                            0.45,
                             p.quiet,
                             FontWeight::MEDIUM,
                         ))

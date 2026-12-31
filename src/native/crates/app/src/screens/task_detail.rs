@@ -625,7 +625,7 @@ impl Desktop {
                     .child({
                         let label = file.filename.to_uppercase();
                         if label.is_ascii() && label.len() <= 24 {
-                            ui::rows::tracked(&label, 10., 0.53, p.quiet, FontWeight::BOLD)
+                            ui::rows::tracked(&label, 10., 0.5, p.quiet, FontWeight::BOLD)
                                 .overflow_hidden()
                         } else {
                             text(label, 10., 15., p.quiet)

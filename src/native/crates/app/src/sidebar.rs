@@ -50,6 +50,7 @@ impl Desktop {
                 })
                 .child(icon(BACK, 16., p.quiet)),
             );
+        let selected = if self.dark { p.rail } else { p.stage };
         let account = bar(p)
             .mt(px(17.))
             .bg(rgb(if self.dark { p.line } else { 0xe9ebee }))
@@ -60,7 +61,7 @@ impl Desktop {
                     .px(px(12.))
                     .h_full()
                     .when(self.team().is_empty(), |d| {
-                        d.bg(rgb(p.stage)).text_color(rgb(p.accent)).shadow_sm()
+                        d.bg(rgb(selected)).text_color(rgb(p.accent)).shadow_sm()
                     })
                     .child("Me"),
             )
@@ -73,7 +74,7 @@ impl Desktop {
                     .px(px(8.))
                     .h_full()
                     .when(!self.team().is_empty(), |d| {
-                        d.bg(rgb(p.stage)).text_color(rgb(p.accent))
+                        d.bg(rgb(selected)).text_color(rgb(p.accent))
                     })
                     .child(format!("Team: {name}")),
                 )
