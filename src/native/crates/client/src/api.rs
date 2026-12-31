@@ -179,6 +179,10 @@ pub struct Request<T> {
     decode: fn(Vec<u8>) -> Result<T>,
 }
 impl<T: DeserializeOwned> Request<T> {
+    pub(crate) fn without_refresh(mut self) -> Self {
+        self.renew = false;
+        self
+    }
     pub(crate) fn new(method: http::Method, template: &str, args: &[&str]) -> Self {
         let mut path = String::new();
         let mut parts = template.split('/');

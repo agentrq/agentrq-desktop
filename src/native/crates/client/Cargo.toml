@@ -10,6 +10,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+time = "0.3.55"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rusty-leveldb = "4.0.2"
 imbl = "7.1.0"

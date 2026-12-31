@@ -41,7 +41,7 @@ impl Profiles {
     pub fn open(root: PathBuf) -> Result<Self> {
         Self::with_lock(root, std::env::var("AGENTRQ_SERVER_URL").ok().as_deref())
     }
-    fn with_lock(root: PathBuf, managed: Option<&str>) -> Result<Self> {
+    pub(crate) fn with_lock(root: PathBuf, managed: Option<&str>) -> Result<Self> {
         let locked = managed
             .filter(|s| !s.trim().is_empty())
             .map(|s| normalize_server_url(s).map_err(Error::Invalid))
@@ -79,6 +79,7 @@ impl Profiles {
         if !next.profiles.iter().any(|p| p.id == id) {
             self.sessions.retain(|_, session| {
                 if session.id == id {
+                    session.cancel_pending();
                     session.jar.clear();
                     false
                 } else {
@@ -129,6 +130,7 @@ impl Profiles {
             api,
             jar,
             memory_only,
+            pending: Default::default(),
         };
         self.sessions.insert(dir, session.clone());
         Ok(session)
@@ -155,15 +157,27 @@ pub async fn probe(api: &Api) -> Result<GetAuthConfigReply> {
 pub struct Session {
     pub id: String,
     pub api: Api,
-    jar: Arc<ProfileJar>,
+    pub(crate) jar: Arc<ProfileJar>,
     memory_only: bool,
+    pub(crate) pending: Arc<std::sync::Mutex<Option<crate::sign_in::Cancel>>>,
 }
 impl Session {
+    fn cancel_pending(&self) {
+        if let Some(attempt) = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            attempt.cancel();
+        }
+    }
     pub fn memory_only(&self) -> bool {
         self.memory_only
     }
     /// The pinned server's password field is a root access token.
     pub async fn password(&self, password: &str) -> Result<AuthenticatedUser> {
+        self.cancel_pending();
         post_auth_root_login(&PostAuthRootLoginBody {
             root_token: Some(password.trim().into()),
             ..Default::default()
@@ -177,6 +191,7 @@ impl Session {
     }
     /// Forget local credentials even if revocation cannot reach the server.
     pub async fn sign_out(&self) -> Result<()> {
+        self.cancel_pending();
         let result = post_auth_logout().send(&self.api).await;
         self.jar.clear();
         result

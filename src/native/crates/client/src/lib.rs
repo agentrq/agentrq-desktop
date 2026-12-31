@@ -90,3 +90,9 @@ pub mod local;
 pub mod session;
 #[path = "../../../../tauri/src-tauri/src/vault.rs"]
 mod vault;
+
+#[allow(dead_code)]
+#[path = "../../../../tauri/src-tauri/src/sign_in.rs"]
+mod cookie_transfer;
+/// Temporary guest sign-in and verified transfer into a profile.
+pub mod sign_in;
