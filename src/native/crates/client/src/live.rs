@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::mpsc,
-    time::{sleep, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -46,6 +46,14 @@ pub struct Thread {
     local_queue: usize,
     given: HashSet<String>,
 }
+/// A time to order by. The server writes UTC and trims a fraction's trailing
+/// zeros, so with its `Z` a shorter time would sort after a longer one.
+fn stamp(time: &Option<String>) -> String {
+    time.as_deref()
+        .unwrap_or_default()
+        .trim_end_matches('Z')
+        .into()
+}
 impl Thread {
     fn message(&mut self, mut m: Message, notify: bool) {
         let Some(id) = m.id.clone() else { return };
@@ -63,13 +71,13 @@ impl Thread {
             }
             self.queued -= usize::from(old.waits_for_agent == Some(true));
             self.message_order
-                .remove(&(old.created_at.clone().unwrap_or_default(), id.clone()));
+                .remove(&(stamp(&old.created_at), id.clone()));
         } else if notify && m.sender.as_deref() == Some("agent") {
             self.unread += 1;
         }
         self.queued += usize::from(m.waits_for_agent == Some(true));
         self.message_order
-            .insert((m.created_at.clone().unwrap_or_default(), id.clone()), ());
+            .insert((stamp(&m.created_at), id.clone()), ());
         self.messages.insert(id, Arc::new(m));
     }
     fn call(&mut self, c: ToolCall) {
@@ -79,25 +87,42 @@ impl Thread {
                     return;
                 }
                 self.call_order
-                    .remove(&(old.created_at.clone().unwrap_or_default(), id.clone()));
+                    .remove(&(stamp(&old.created_at), id.clone()));
             }
             self.call_order
-                .insert((c.created_at.clone().unwrap_or_default(), id.clone()), ());
+                .insert((stamp(&c.created_at), id.clone()), ());
             self.calls.insert(id, Arc::new(c));
         }
     }
     fn merge(&mut self, mut t: Task, notify: bool) {
-        // The server emits UTC with optional fractional seconds.
-        let time = |v: &Option<String>| v.as_deref().map(|s| s.trim_end_matches('Z').to_string());
-        let late = t.updated_at.is_some() && time(&t.updated_at) < time(&self.task.updated_at);
-        for m in t.messages.take().unwrap_or_default() {
+        let late = t.updated_at.is_some() && stamp(&t.updated_at) < stamp(&self.task.updated_at);
+        let messages = t.messages.take().unwrap_or_default();
+        // Unread is what is later than the newest held: a task list carries one
+        // message, and the first event after it carries the whole history. A
+        // task not held yet has one new message, the latest.
+        let after = self
+            .message_order
+            .keys()
+            .next_back()
+            .map(|key| key.0.clone())
+            .or_else(|| {
+                if self.task.id.is_some() {
+                    return None;
+                }
+                let mut times: Vec<_> = messages.iter().map(|m| stamp(&m.created_at)).collect();
+                times.sort();
+                times.pop();
+                times.pop()
+            });
+        for m in messages {
             if !late
                 || !m
                     .id
                     .as_ref()
                     .is_some_and(|id| self.messages.contains_key(id))
             {
-                self.message(m, notify)
+                let new = after.as_ref().is_none_or(|at| stamp(&m.created_at) > *at);
+                self.message(m, notify && new)
             }
         }
         for c in t.tool_calls.take().unwrap_or_default() {
@@ -442,6 +467,10 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
     let mut dirty = false;
     let mut syncing = false;
     let mut pending = false;
+    // A failed sync is asked again, or the board stays empty until the next
+    // reconciliation.
+    let mut retry = None;
+    let mut retry_delay = sse::INITIAL_RECONNECT_DELAY;
     // Unnumbered events cannot reveal a server-side drop. Periodically
     // reconcile persisted records even on an uninterrupted connection.
     let mut reconcile = tokio::time::interval(Duration::from_secs(120));
@@ -463,6 +492,10 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
                 continue;
             }
             _=reconcile.tick(),if store.state.status==Status::Online=>Some(Command::Resync),
+            _=sleep_until(retry.unwrap_or_else(Instant::now)),if retry.is_some()=>{
+                retry=None;
+                Some(Command::Resync)
+            }
             cmd=rx.recv()=>cmd,
         };
         dirty = true;
@@ -533,12 +566,20 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
                 syncing = false;
                 match result {
                     Ok((ws, tasks)) => {
+                        retry = None;
+                        retry_delay = sse::INITIAL_RECONNECT_DELAY;
                         store.reconcile(rev, ws, tasks);
                         for (id, w) in store.opened.clone() {
                             store.fetch(&api, &tx, w, id);
                         }
                     }
-                    Err(e) => errors.push(e),
+                    Err(e) => {
+                        if !matches!(e, Error::Expired) {
+                            retry = Some(Instant::now() + Duration::from_millis(retry_delay));
+                            retry_delay = sse::next_reconnect_delay(retry_delay);
+                        }
+                        errors.push(e)
+                    }
                 }
             }
         }
@@ -768,6 +809,75 @@ mod tests {
         s.event(&event("task.deleted", json!({"id":"t"}))).unwrap();
         s.reconcile(rev, vec![], vec![Task::deserialize(&e.payload).unwrap()]);
         assert!(s.state.tasks.is_empty());
+    }
+    #[test]
+    fn history_read_after_the_list_is_not_unread() {
+        let message = |id: &str, at: &str| json!({"id":id,"sender":"agent","createdAt":at});
+        let old = message("a", "2026-01-01T00:00:00.5Z");
+        let last = message("b", "2026-01-01T00:00:00.50001Z");
+        let next = message("c", "2026-01-01T00:00:01Z");
+        let mut s = Store::default();
+        let listed = Task::deserialize(json!({"id":"t","messages":[last]})).unwrap();
+        s.reconcile(0, vec![], vec![listed]);
+        s.event(&event(
+            "task.updated",
+            json!({"id":"t","messages":[old,last]}),
+        ))
+        .unwrap();
+        assert_eq!(s.state.tasks["t"].unread, 0);
+        s.event(&event(
+            "reply.received",
+            json!({"id":"t","messages":[old,last,next]}),
+        ))
+        .unwrap();
+        assert_eq!(s.state.tasks["t"].unread, 1);
+        // Oldest first, though the server trims trailing zeros off a time.
+        let order: Vec<_> = s.state.tasks["t"]
+            .message_order
+            .keys()
+            .map(|k| &*k.1)
+            .collect();
+        assert_eq!(order, ["a", "b", "c"]);
+        // One reply to a task not held is one unread, not its whole history.
+        s.event(&event(
+            "reply.received",
+            json!({"id":"u","messages":[old,last]}),
+        ))
+        .unwrap();
+        assert_eq!(s.state.tasks["u"].unread, 1);
+    }
+    #[tokio::test]
+    async fn a_failed_sync_is_retried_soon() {
+        use crate::test_server::{TestServer, reply};
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let server = TestServer::start(move |r| match r.target.as_str() {
+            "/api/v1/events/stream" => vec![
+                crate::test_server::send(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
+                ),
+                crate::test_server::Step::Wait(30_000),
+            ],
+            "/api/v1/workspaces" if !failed.swap(true, std::sync::atomic::Ordering::SeqCst) => {
+                reply("500 Internal Server Error", &[], "")
+            }
+            "/api/v1/workspaces" => reply("200 OK", &[], r#"{"workspaces":[{"id":"w"}]}"#),
+            _ => reply("200 OK", &[], r#"{"tasks":[]}"#),
+        })
+        .await;
+        let live = Live::start(Api::new(&server.url).unwrap()).unwrap();
+        let mut frames = live.subscribe();
+        timeout(Duration::from_secs(8), async {
+            while !frames
+                .recv()
+                .await
+                .unwrap()
+                .state
+                .workspaces
+                .contains_key("w")
+            {}
+        })
+        .await
+        .unwrap();
     }
     #[test]
     fn late_history_keeps_live_tool_output_and_cannot_resurrect_a_deleted_task() {
