@@ -7,6 +7,7 @@ use super::*;
 pub(super) const STATS: &str =
     r#"<path d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"/>"#;
 pub(super) const SKILLS: &str = r#"<path d="M12 11v10C9 19 6 19 3 19V9c4 0 7 1 9 2 2-1 5-2 9-2v10c-3 0-6 0-9 2M15 2v5m-2-2h5M8 4v3M6 5h4"/>"#;
+pub(super) const TERMINAL: &str = r#"<path d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z"/>"#;
 const SETTINGS: &str = workspace_settings::TABS[0].2;
 pub(super) fn active(path: &str) -> &str {
     if query(path, "scheduled") == "true" {
@@ -29,6 +30,7 @@ fn sections(filter: &str) -> &'static [(&'static str, &'static str)] {
             ("ongoing", "ongoing,blocked"),
             ("notstarted", "notstarted"),
             ("cron", "cron"),
+            ("recent", "completed,rejected"),
         ],
     }
 }
@@ -54,10 +56,10 @@ async fn read(
         .filter(|v| !v.is_empty())
         .unwrap_or(&id);
     let mut tasks = Vec::new();
-    for (_, status) in sections(&filter) {
+    for (group, status) in sections(&filter) {
         let request = r::get_workspaces_id_tasks(parent)
             .query("withForks", true)
-            .query("limit", limit);
+            .query("limit", if *group == "recent" { 10 } else { limit });
         let request = if *status == "pending" {
             request.query("filter", "pending_approval")
         } else {
@@ -82,12 +84,72 @@ async fn read(
     Ok(json!({"workspace":ws,"tasks":tasks,"session":session,"machines":machines}))
 }
 fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
-    let mut panel = card(p)
-        .p(px(24.))
-        .gap(px(12.))
-        .child(heading("Agent is Offline", true, p))
-        .child(hint("Start an agent on a connected machine.", p));
     let machines = list(data, "machines");
+    let empty = list(data, "tasks").is_empty() && !t.board.tasks.iter().any(|v| v.key.space == id);
+    let mut panel = column()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            row()
+                .size(px(64.))
+                .justify_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.stage))
+                .shadow_sm()
+                .mb(px(12.))
+                .child(icon(workspace_settings::TABS[1].2, 32., p.muted)),
+        )
+        .child(
+            text(
+                if empty {
+                    "Start your first agent"
+                } else {
+                    "Agent is Offline"
+                },
+                20.,
+                28.,
+                p.button,
+            )
+            .font_weight(FontWeight::BLACK),
+        );
+    if machines.is_empty() {
+        return panel
+            .child(
+                text(
+                    "This workspace is offline. Set up a machine to run its agent.",
+                    14.,
+                    22.,
+                    p.quiet,
+                )
+                .text_center(),
+            )
+            .child(
+                button(
+                    "setup",
+                    "Set up a machine",
+                    Palette {
+                        line: p.accent,
+                        ..p
+                    },
+                    cx,
+                    |t, _, _| t.visit("/machines".into()),
+                )
+                .mt(px(24.))
+                .bg(rgb(p.accent))
+                .w_full()
+                .max_w(px(420.))
+                .h(px(38.))
+                .rounded(px(4.))
+                .justify_center()
+                .child(caps("Set up a machine", p.stage)),
+            );
+    }
+    panel = panel.child(hint(
+        "No agent is running here. Start one on your machine.",
+        p,
+    ));
     let mut options = actions();
     for m in machines {
         let key = string(m, "id");
@@ -228,6 +290,21 @@ fn menu(t: &Desktop, task: &Task, p: Palette, cx: &Cx) -> Div {
         },
     ))
 }
+fn task_path(team: &str, key: &Key, status: &str, path: &str) -> String {
+    let mut to = if status == "cron" && !team.is_empty() {
+        format!("{team}/tasks/scheduled/{}/{}", key.space, key.id)
+    } else {
+        format!("{team}/workspaces/{}/tasks/{}", key.space, key.id)
+    };
+    if status == "cron" {
+        to.push_str("/instances");
+    }
+    if let Some((_, query)) = path.split_once('?') {
+        to.push('?');
+        to.push_str(query);
+    }
+    to
+}
 pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
     let id = segment(&t.path, "workspaces");
     let team = segment(&t.path, "teams");
@@ -239,7 +316,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             t.work.refresh()
         }
     }
-    let limit = t.work.get("limit").parse::<usize>().unwrap_or(50);
+    let limit = t.work.get("limit").parse::<usize>().unwrap_or(10);
     let (i, s, f) = (id.clone(), team.clone(), filter.clone());
     let demo = json!({"machines":[{"id":"m0","name":"Observatory","online":true}]});
     let Some(data) = t.load(demo, move |api| read(api, i, s, f, limit), cx) else {
@@ -307,28 +384,40 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .child(icon(svg, 14., if view == filter { p.ink } else { p.quiet })),
         );
     }
-    let mut tools = row()
-        .gap(px(8.))
-        .when(!t.work.stack, |d| {
-            d.child(workspace_settings::search_hint(p))
-        })
-        .child(
-            button("search", "Search tasks", p, cx, |t, _, _| {
-                let on = t.work.get("search") == "yes";
-                t.work.set("search", if on { "" } else { "yes" })
-            })
-            .p(px(4.))
-            .child(icon(SEARCH, 14., p.quiet)),
-        );
+    let mut tools = row().gap(px(8.)).when(!t.work.stack, |d| {
+        d.child(workspace_settings::search_hint(p))
+    });
+    let mut show_filters = None;
     if !small {
-        tools = tools.child(tabs)
+        tools = tools.child(tabs.mr(px(8.)))
     } else {
-        tools = tools.child(chip("Filters", false, p, cx, |t, _, _| {
-            let open = t.work.enabled("filters", false);
-            t.work.set("filters", (!open).to_string())
-        }));
+        for (label, svg) in [
+            ("Search tasks", SEARCH),
+            (
+                "Filters",
+                r#"<path d="M3 6h12M3 11h8M3 16h6m8-7v11m-4-7 4-4 4 4"/>"#,
+            ),
+        ] {
+            tools = tools.child(
+                button(label, label, p, cx, move |t, _, _| {
+                    if label == "Filters" {
+                        t.work
+                            .set("filters", (!t.work.enabled("filters", false)).to_string())
+                    } else {
+                        t.popup = Some(Popup::Find)
+                    }
+                })
+                .size(px(32.))
+                .justify_center()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.stage))
+                .child(icon(svg, 14., p.quiet)),
+            );
+        }
         if t.work.enabled("filters", false) {
-            title = title.child(tabs)
+            show_filters = Some(tabs)
         }
     }
     if team.is_empty() {
@@ -339,9 +428,16 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 SKILLS,
                 format!("/workspaces/{id}/settings?tab=skills"),
             ),
+            (
+                "Start an agent",
+                TERMINAL,
+                format!("/workspaces/{id}?start=agent"),
+            ),
             ("Settings", SETTINGS, format!("/workspaces/{id}/settings")),
         ] {
-            if readonly && label == "Skills" {
+            if readonly && label != "Analytics"
+                || label == "Start an agent" && (!small || connected)
+            {
                 continue;
             }
             tools = tools.child(
@@ -350,12 +446,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     .justify_center()
                     .border_1()
                     .border_color(rgb(p.line))
+                    .bg(rgb(p.stage))
                     .shadow_sm()
                     .child(icon(svg, 14., p.quiet)),
             )
         }
     }
     if !readonly {
+        tools = tools.child(div().h(px(16.)).w(px(1.)).bg(rgb(p.line)));
         let new = new_task(&id, parent);
         tools = tools.child(
             button(
@@ -388,21 +486,31 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .child(title)
                 .child(tools),
         );
-    let search = if t.work.get("search") == "yes" {
-        page = page.child(t.field("Search tasks", "", 1, p, cx));
-        t.work.value("Search tasks", cx).to_lowercase()
-    } else {
-        String::new()
-    };
+    page = page.children(show_filters);
+    let offline = !readonly && !connected;
+    let start = small && offline && query(&t.path, "start") == "agent";
+    let split = !small && !readonly && (!connected || list(&data, "tasks").is_empty() && !t.demo);
+    if start {
+        let to = home.clone();
+        return page.child(
+            scroll("start-agent")
+                .gap(px(16.))
+                .child(
+                    button("back", "Back to tasks", p, cx, move |t, _, _| {
+                        t.visit(to.clone())
+                    })
+                    .child(caption("‹ Back to tasks", p)),
+                )
+                .child(launcher(t, &id, &data, p, cx)),
+        );
+    }
     if let Some(sid) = data["session"]["id"].as_str() {
         page = page.child(link("Open terminal", format!("/sessions/{sid}"), p, cx))
     }
     let mut feed = scroll(&t.path)
         .track_scroll(t.scrolls.entry(t.path.clone()).or_default())
         .gap(px(16.));
-    if !readonly && !connected {
-        feed = feed.child(launcher(t, &id, &data, p, cx))
-    }
+
     let mut tasks: Vec<Task> = list(&data, "tasks")
         .iter()
         .filter_map(|v| serde_json::from_value(v.clone()).ok())
@@ -419,34 +527,78 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     .is_some_and(|w| w.parent == root)
         })
     }
+    let details = list(&data, "tasks")
+        .iter()
+        .map(|item| (string(item, "id"), item))
+        .collect::<HashMap<_, _>>();
+    let detail = |task: &Task| {
+        details
+            .get(task.key.id.as_str())
+            .copied()
+            .unwrap_or(&Value::Null)
+    };
     for &(status, allowed) in sections(&filter) {
-        let group = tasks
+        let mut group = tasks
             .iter()
             .filter(|task| {
-                (if status == "pending" {
-                    task.pending || !t.demo
+                if status == "pending" {
+                    task.pending || (!t.demo && team.is_empty())
                 } else {
                     allowed.split(',').any(|s| task.status == s)
-                }) && task.title.to_lowercase().contains(&search)
+                }
             })
             .collect::<Vec<_>>();
+        match status {
+            "recent" | "completed" => {
+                group.sort_by(|a, b| {
+                    string(detail(b), "updatedAt").cmp(string(detail(a), "updatedAt"))
+                });
+                if status == "recent" {
+                    if group.is_empty() {
+                        continue;
+                    }
+                    group.truncate(3);
+                }
+            }
+            "ongoing" => group.sort_by(|a, b| b.order.total_cmp(&a.order)),
+            "notstarted" => group.sort_by(|a, b| a.order.total_cmp(&b.order)),
+            "cron" => group.sort_by_cached_key(|task| scheduled_task_instances::due(detail(task))),
+            _ => {}
+        }
         let mut section = column().flex_shrink_0().child(
             row()
                 .gap(px(12.))
-                .mb(px(12.))
-                .child(caps(label(status), p.quiet).font_weight(FontWeight::SEMIBOLD))
+                .mb(px(6.))
+                .child(
+                    caps(
+                        if status == "recent" {
+                            "Recently Completed"
+                        } else {
+                            label(status)
+                        },
+                        p.quiet,
+                    )
+                    .font_weight(FontWeight::SEMIBOLD),
+                )
                 .child(badge(group.len(), p)),
         );
         if group.is_empty() {
-            section = section.child(card(p).border_dashed().p(px(16.)).child(hint(
-                format!("No {} tasks found.", label(status).to_lowercase()),
-                p,
-            )))
+            section = section.child(
+                card(p)
+                    .bg(rgba(0))
+                    .shadow_none()
+                    .border_dashed()
+                    .p(px(16.))
+                    .child(hint(
+                        format!("No {} tasks found.", label(status).to_lowercase()),
+                        p,
+                    )),
+            )
         }
         for task in &group {
             let key = task.key.clone();
             let fork = t.board.space(&key.space).filter(|w| !w.parent.is_empty());
-            let path = format!("{prefix}/workspaces/{}/tasks/{}", key.space, key.id);
+            let path = task_path(&prefix, &key, &task.status, &t.path);
             let open = t.work.get("row") == key.id;
             let more = key.id.clone();
             let selected = key.clone();
@@ -464,7 +616,11 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     .id(format!("task-{more}"))
                     .relative()
                     .group("workspace-task")
-                    .h(px(if small && fork.is_some() { 48. } else { 40. }))
+                    .h(px(if task.status == "cron" || small && fork.is_some() {
+                        48.
+                    } else {
+                        40.
+                    }))
                     .gap(px(8.))
                     .child(
                         button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
@@ -487,25 +643,45 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                         .min_w_0()
                         .flex_1()
                         .gap(px(10.))
-                        .child(
-                            div()
-                                .size(px(6.))
-                                .rounded_full()
-                                .bg(rgb(task.tone().color(p))),
-                        )
+                        .child(div().size(px(6.)).rounded_full().bg(rgb(
+                            if task.status == "cron" {
+                                0x22d3ee
+                            } else {
+                                task.tone().color(p)
+                            },
+                        )))
                         .child(
                             div()
                                 .flex()
-                                .when(small, |d| d.flex_col())
-                                .when(!small, |d| d.items_center().gap(px(12.)))
+                                .when(small || task.status == "cron", |d| d.flex_col())
+                                .when(!small && task.status != "cron", |d| {
+                                    d.items_center().gap(px(12.))
+                                })
                                 .flex_1()
                                 .min_w_0()
                                 .child(
-                                    text(task.title.clone(), 13., 20., p.button)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .truncate()
-                                        .when(!small, |d| d.flex_1()),
+                                    text(
+                                        task.title.clone(),
+                                        13.,
+                                        20.,
+                                        if status == "recent" {
+                                            p.quiet
+                                        } else {
+                                            p.button
+                                        },
+                                    )
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate()
+                                    .when(!small && task.status != "cron", |d| d.flex_1()),
                                 )
+                                .when(task.status == "cron", |d| {
+                                    d.child(text(
+                                        scheduled_task_instances::relative_due(detail(task)),
+                                        9.,
+                                        14.,
+                                        p.quiet,
+                                    ))
+                                })
                                 .children(fork_label),
                         )
                         .child(hint(task.age.to_lowercase(), p)),
@@ -531,15 +707,66 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 section = section.child(menu(t, task, p, cx))
             }
         }
-        if group.len() >= limit {
+        if status != "recent" && group.len() >= limit && team.is_empty() {
             section = section.child(chip("Load more", false, p, cx, move |t, _, _| {
-                t.work.set("limit", (limit + 50).to_string());
+                t.work.set("limit", (limit + 10).to_string());
                 t.work.refresh()
             }))
         }
         feed = feed.child(section)
     }
-    page.child(feed)
+    if !split {
+        return page.child(feed);
+    }
+    let side = if offline {
+        launcher(t, &id, &data, p, cx)
+    } else {
+        let to = new_task(&id, parent);
+        column()
+            .items_center()
+            .gap(px(12.))
+            .child(heading("No tasks yet", true, p))
+            .child(hint(
+                "Agent is connected and ready. Create your first task to see the agent in action.",
+                p,
+            ))
+            .child(chip("Create First Task", true, p, cx, move |t, _, _| {
+                t.visit(to.clone())
+            }))
+    };
+    page.child(
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .gap(px(16.))
+            .child(
+                column()
+                    .w(px(368.))
+                    .flex_none()
+                    .border_r_1()
+                    .border_color(rgb(p.line))
+                    .pr(px(16.))
+                    .child(feed),
+            )
+            .child(
+                scroll("agent-pane")
+                    .mt(px(16.))
+                    .p(px(32.))
+                    .bg(if t.dark {
+                        rgba(0x18181b80)
+                    } else {
+                        rgb(0xf9fafb)
+                    })
+                    .border_dashed()
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(px(4.))
+                    .child(div().flex_1())
+                    .child(side)
+                    .child(div().flex_1()),
+            ),
+    )
 }
 #[test]
 fn fork_destinations_and_filters() {
@@ -547,7 +774,7 @@ fn fork_destinations_and_filters() {
     assert_eq!(new_task("p", ""), "/workspaces/p/tasks/new");
     assert_eq!(active("/workspaces/p?scheduled=true"), "scheduled");
     assert_eq!(active("/workspaces/p?filter=ongoing"), "ongoing");
-    assert_eq!(sections(active("/workspaces/p?filter=unknown")).len(), 3);
+    assert_eq!(sections(active("/workspaces/p?filter=unknown")).len(), 4);
     assert_eq!(fork_name("Sky Lab", &Board::default()), "sky-lab-fork001");
 }
 
@@ -566,4 +793,21 @@ fn live_workspace_scope() {
     b.tasks[0].status = "completed".into();
     assert_ne!(stamp(&b, "w0"), start);
     assert_eq!(stamp(&b, "w1"), stamp(&b, "w0"))
+}
+
+#[test]
+fn schedule_links_preserve_filters() {
+    let k = Key {
+        space: "f".into(),
+        id: "x".into(),
+    };
+    assert_eq!(
+        task_path("", &k, "cron", "/workspaces/p?filter=scheduled"),
+        "/workspaces/f/tasks/x/instances?filter=scheduled"
+    );
+    assert_eq!(
+        task_path("/teams/t", &k, "cron", ""),
+        "/teams/t/tasks/scheduled/f/x/instances"
+    );
+    assert_eq!(task_path("", &k, "ongoing", ""), "/workspaces/f/tasks/x");
 }

@@ -499,3 +499,56 @@ fn schedule_boundaries() {
     let data = json!({"tasks":vec![json!({"parentId":"p"});30]});
     assert_eq!(recent(&data, "p").len(), 24)
 }
+
+pub(super) fn due(item: &Value) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(string(item, "missedAt"))
+        .ok()
+        .map(|d| d.to_utc())
+        .or_else(|| next_run(string(item, "cronSchedule"), Utc::now()))
+}
+pub(super) fn relative_due(item: &Value) -> String {
+    if !string(item, "missedAt").is_empty() {
+        return format!(
+            "MISSED {}",
+            local_date(string(item, "missedAt"), false).to_uppercase()
+        );
+    }
+    let Some(next) = due(item) else {
+        return String::new();
+    };
+    let mins = (next - Utc::now()).num_minutes();
+    remaining(mins)
+}
+fn remaining(mins: i64) -> String {
+    match mins {
+        1440.. => format!(
+            "IN {} DAY{}",
+            mins / 1440,
+            if mins < 2880 { "" } else { "S" }
+        ),
+        60.. if mins % 60 == 0 => {
+            format!("IN {} HOUR{}", mins / 60, if mins == 60 { "" } else { "S" })
+        }
+        60.. => format!("IN {}H {}M", mins / 60, mins % 60),
+        1.. => format!("IN {mins} MIN{}", if mins == 1 { "" } else { "S" }),
+        _ => "SOON".into(),
+    }
+}
+
+#[test]
+fn relative_schedule_labels() {
+    for (n, label) in [
+        (0, "SOON"),
+        (1, "IN 1 MIN"),
+        (15, "IN 15 MINS"),
+        (60, "IN 1 HOUR"),
+        (61, "IN 1H 1M"),
+        (120, "IN 2 HOURS"),
+        (1440, "IN 1 DAY"),
+        (2880, "IN 2 DAYS"),
+    ] {
+        assert_eq!(remaining(n), label);
+    }
+    assert_eq!(relative_due(&json!({})), "");
+    assert!(relative_due(&json!({"missedAt":"2026-01-02T04:05:00Z"})).starts_with("MISSED "));
+}

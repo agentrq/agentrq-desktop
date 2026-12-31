@@ -245,6 +245,190 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
         },
     )))
 }
+fn import_body(ws: &str, url: &str, chosen: Option<&[String]>, overwrite: bool) -> Option<Value> {
+    let mut body = json!({"url":url.trim(),"overwrite":overwrite});
+    if !ws.is_empty() {
+        body["workspaceIds"] = json!([ws]);
+    }
+    match chosen {
+        None => body["list"] = json!(true),
+        Some([]) => return None,
+        Some(paths) => body["skills"] = json!(paths),
+    }
+    Some(body)
+}
+fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<&[String]>, cx: &mut Cx) {
+    let url = t.work.value("Repository URL", cx).trim().to_owned();
+    if !url.starts_with("https://") || url[8..].split('/').filter(|v| !v.is_empty()).count() < 3 {
+        t.work.error = "Enter a link to a GitHub or GitLab repository.".into();
+        return;
+    }
+    let personal = s.team.is_empty();
+    let Some(body) = import_body(
+        if personal { &s.ws } else { "" },
+        &url,
+        chosen,
+        t.work.enabled("Overwrite", false),
+    ) else {
+        t.work.error = "Choose at least one skill.".into();
+        return;
+    };
+    let (team, ws) = (s.team.clone(), s.ws.clone());
+    t.save(
+        move |api| async move {
+            if personal {
+                Ok(json!(
+                    r::post_skills_import(&Default::default())
+                        .json(&body)
+                        .send(&api)
+                        .await?
+                ))
+            } else {
+                Ok(json!(
+                    r::post_teams_team_id_team_workspaces_team_workspace_id_skills_import(
+                        &team,
+                        &ws,
+                        &Default::default()
+                    )
+                    .json(&body)
+                    .send(&api)
+                    .await?
+                ))
+            }
+        },
+        move |t, report, _| {
+            let scope = t.work.scope();
+            t.work
+                .values
+                .retain(|(path, k), _| *path != scope || !k.starts_with("candidate:"));
+            t.work.set("discovered", &url);
+            t.work.set("import-report", report.to_string());
+        },
+        cx,
+    );
+}
+fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
+    let field = t.field("Repository URL", "", 1, p, cx);
+    let scope = s.clone();
+    let mut panel = column()
+        .gap(px(6.))
+        .when(!t.work.compact, |d| {
+            d.p(px(16.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .rounded(px(4.))
+                .bg(if t.dark {
+                    rgba(0x27272a80)
+                } else {
+                    rgb(0xf9fafb)
+                })
+        })
+        .child(caption("Import from GitHub or GitLab", p))
+        .child(
+            row()
+                .gap(px(8.))
+                .child(workspace_form::placeholder(
+                    field,
+                    "https://github.com/owner/repo",
+                    p,
+                    cx,
+                ))
+                .child(
+                    chip("DISCOVER", true, p, cx, move |t, _, cx| {
+                        request_import(t, &scope, None, cx)
+                    })
+                    .h(px(36.)),
+                ),
+        )
+        .child(hint(
+            "A repository, or one folder of it. Its skills are listed for you to choose from.",
+            p,
+        ));
+    if t.work.value("Repository URL", cx).trim() != t.work.get("discovered") {
+        return panel;
+    }
+    let Ok(report) = serde_json::from_str::<Value>(t.work.get("import-report")) else {
+        return panel;
+    };
+    let mut candidates = list(&report, "candidates").iter().collect::<Vec<_>>();
+    if candidates.is_empty() {
+        panel = panel.child(caption(
+            format!(
+                "Imported {} from {}",
+                list(&report, "imported").len(),
+                string(&report, "sourceRepo")
+            ),
+            p,
+        ));
+        for skip in list(&report, "skipped") {
+            panel = panel.child(hint(
+                format!("{} — {}", string(skip, "path"), string(skip, "reason")),
+                p,
+            ));
+        }
+        return panel;
+    }
+    candidates.sort_by_key(|v| {
+        (
+            !string(v, "reason").is_empty(),
+            string(v, "name").to_lowercase(),
+        )
+    });
+    let mut chosen = vec![];
+    for candidate in candidates {
+        let path = string(candidate, "path");
+        let reason = string(candidate, "reason");
+        if !reason.is_empty() {
+            panel = panel.child(hint(format!("{path} — {reason}"), p));
+            continue;
+        }
+        let key = format!("candidate:{path}");
+        let on = t.work.enabled(&key, report["tooLarge"] != true);
+        if on {
+            chosen.push(path.to_owned());
+        }
+        let label = format!(
+            "{} {} · {path}",
+            if on { "✓" } else { "○" },
+            string(candidate, "name")
+        );
+        panel = panel.child(
+            button(key.clone(), label.clone(), p, cx, move |t, _, _| {
+                t.work.set(&key, (!on).to_string())
+            })
+            .py(px(6.))
+            .child(caption(label, p).truncate()),
+        );
+    }
+    let scope = s.clone();
+    panel.child(
+        actions()
+            .child(toggle(t, "Overwrite", false, p, cx))
+            .child(chip("Cancel", false, p, cx, |t, _, _| {
+                t.work.set("import-report", "")
+            }))
+            .child(chip(
+                format!("Import ({})", chosen.len()),
+                true,
+                p,
+                cx,
+                move |t, _, cx| request_import(t, &scope, Some(&chosen), cx),
+            )),
+    )
+}
+#[test]
+fn discovering_never_imports_and_empty_selection_never_means_all() {
+    let list = import_body("w", " repo ", None, false).unwrap();
+    assert_eq!(
+        list,
+        json!({"workspaceIds":["w"],"url":"repo","overwrite":false,"list":true})
+    );
+    assert!(import_body("w", "repo", Some(&[]), true).is_none());
+    assert_eq!(
+        import_body("", "repo", Some(&["a/b".into()]), true).unwrap(),
+        json!({"url":"repo","skills":["a/b"],"overwrite":true})
+    );
+}
 fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     let scope = s.clone();
     let Some(data) = t.load(demo(&s), move |api| read(api, scope), cx) else {
@@ -272,11 +456,14 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     if !s.name.is_empty() {
         return d.child(skill(t, &s, &data, p, cx));
     }
-    let mut tools = actions().child(toggle(t, "Import", false, p, cx));
-    if !s.team.is_empty() {
-        tools = tools.child(toggle(t, "New skill", false, p, cx))
+    d = d.gap(px(24.));
+    if s.team.is_empty() {
+        d=d.child(column().gap(px(4.)).ml(px(4.)).child(caps("Workspace Skills",p.muted))
+            .child(hint("Playbooks agents load when a task matches one: a SKILL.md and the files it points to. Agents find them with searchSkills and read them with loadSkill. Skills belong to your account: turn one on here for this workspace's agents to see it.",p)));
+    } else {
+        d = d.child(actions().child(toggle(t, "New skill", false, p, cx)))
     }
-    d = d.child(tools);
+    d = d.child(import_form(t, &s, p, cx));
     if t.work.enabled("New skill", false) && !s.team.is_empty() {
         let scope = s.clone();
         d = d
@@ -304,18 +491,9 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 )
             }))
     }
-    if t.work.enabled("Import", false) {
-        let scope = s.clone();
-        d=d.child(field_row(t,"Repository URL","",1,p,cx)).child(field_row(t,"Skill names (optional)","",1,p,cx)).child(toggle(t,"Overwrite",false,p,cx))
-            .child(chip("Import skills",true,p,cx,move|t,_,cx|{
-                let mut body=json!({"url":t.work.value("Repository URL",cx),"overwrite":t.work.enabled("Overwrite",false),"skills":t.work.value("Skill names (optional)",cx).split_whitespace().collect::<Vec<_>>()});
-                if scope.team.is_empty(){
-                    body["workspaceIds"]=json!([scope.ws]);
-                    t.save(call!(r::post_skills_import(&Default::default()).json(&body)),saved,cx)
-                }else{t.save(call!(r::post_teams_team_id_team_workspaces_team_workspace_id_skills_import(&scope.team,&scope.ws,&Default::default()).json(&body)),saved,cx)}
-            }))
+    if !list(&data, "skills").is_empty() {
+        d = d.child(field_row(t, "Search skills", "", 1, p, cx));
     }
-    d = d.child(field_row(t, "Search skills", "", 1, p, cx));
     let filter = t.work.value("Search skills", cx).to_lowercase();
     let mut any = false;
     for skill in list(&data, "skills") {
@@ -414,7 +592,9 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         ))
     }
     if !any {
-        d = d.child(hint("No skills found.", p))
+        d = d.child(column().gap(px(4.)).p(px(24.)).bg(if t.dark{rgba(0x27272a80)}else{rgb(0xf9fafb)}).border_1().border_color(rgb(p.line)).rounded(px(4.)).text_center()
+            .child(caption(if filter.is_empty(){"No skills yet."}else{"No skills found."},p))
+            .when(filter.is_empty(),|d|d.child(hint("Import some from GitHub or GitLab above, or let an agent write one with saveSkill.",p))))
     }
     d
 }

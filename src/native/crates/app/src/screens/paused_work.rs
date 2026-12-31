@@ -81,12 +81,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         return t.pending(p);
     };
     let count = data["total"].as_u64().unwrap_or_default();
-    let mut page=scroll("paused").px(px(16.)).pt(px(8.)).gap(px(24.)).child(div().flex().when(small,|d|d.flex_col()).gap(px(16.)).flex_shrink_0()
-        .child(column().min_w_0().when(!small,|d|d.flex_1()).child(heading("Paused work",small,p)).child(hint("What people who left had set up. What you start again is yours from then on.",p)))
+    let mut page=scroll("paused").px(px(if small{24.}else{16.})).pt(px(if small{24.}else{16.})).gap(px(24.)).child(div().flex().when(small,|d|d.flex_col()).gap(px(16.)).flex_shrink_0()
+        .child(column().gap(px(2.)).mb(px(8.)).min_w_0().when(!small,|d|d.flex_1()).child(heading("Paused work",small,p)).child(hint("What people who left had set up. What you start again is yours from then on.",p)))
         .when(count>1,|d|d.child(chip(format!("Start all {count}"),true,p,cx,|t,_,cx|start(t,"all","",cx)).h(px(38.)))));
     if count == 0 {
         page = page.child(
             card(p)
+                .bg(rgba(0))
+                .shadow_none()
                 .border_dashed()
                 .p(px(16.))
                 .child(hint("Nothing is paused.", p)),
@@ -240,7 +242,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             t.work.set("secret", "");
         }))
     }
-    column().flex_1().min_h_0().child(page)
+    column().flex_1().min_h_0().child(page.child(hint("A task that was to run once, at a time now past, runs at once when you start it. What waits in an archived workspace is listed here once you unarchive that.",p).mt(px(-12.))))
 }
 #[test]
 fn recovery_routes() {

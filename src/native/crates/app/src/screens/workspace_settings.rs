@@ -232,6 +232,14 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
 }
 fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -> (Div, Value) {
     let stack = t.work.narrow;
+    let field_palette = if t.dark {
+        Palette {
+            stage: 0x09090b,
+            ..p
+        }
+    } else {
+        p
+    };
     let mut head = div()
         .flex()
         .gap(px(24.))
@@ -242,7 +250,17 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
                 .when(!stack, |d| {
                     d.w(gpui::relative(0.25)).pr(px(18.)).mr(px(-18.))
                 })
-                .child(field_row(t, "Workspace Name", string(base, "name"), 1, p, cx).gap(px(8.))),
+                .child(
+                    field_row(
+                        t,
+                        "Workspace Name",
+                        string(base, "name"),
+                        1,
+                        field_palette,
+                        cx,
+                    )
+                    .gap(px(8.)),
+                ),
         );
     let directory = string(base, "workingDirectory");
     head = head.child(if fork {
@@ -255,7 +273,7 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
                 p,
             ))
     } else {
-        workspace_form::directory(t, directory, p, cx)
+        workspace_form::directory(t, directory, field_palette, cx)
             .when(stack, |d| d.flex_none())
             .gap(px(8.))
     });
@@ -793,7 +811,14 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
         )
     }
     if small && !space.connected {
-        buttons.insert(buttons.len()-1,("Start an agent",r#"<path d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z"/>"#,format!("/workspaces/{id}")));
+        buttons.insert(
+            buttons.len() - 1,
+            (
+                "Start an agent",
+                workspace_detail::TERMINAL,
+                format!("/workspaces/{id}?start=agent"),
+            ),
+        );
     }
     for (label, svg, path) in buttons {
         tools = tools.child(
