@@ -10,6 +10,10 @@ on:
   pull_request:
     branches: [rust-desktop]
 
+concurrency:
+  group: rust-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -44,6 +48,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11
       - run: rustup update stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: src/native
       - run: cargo +stable build --workspace --locked
         working-directory: src/native
       - run: cargo +stable test --workspace --locked
