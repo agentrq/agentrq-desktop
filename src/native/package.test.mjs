@@ -92,6 +92,7 @@ test('release staging keeps the installed identity, feed and signing settings', 
     const project = stageBundle(stage)
     assert.deepEqual(JSON.parse(readFileSync(join(project, 'tauri.conf.json'))), app)
     assert.equal(app.build, undefined)
+    assert.match(readFileSync(join(project, app.bundle.linux.deb.desktopTemplate), "utf8"), /^Exec={{exec}} %u$/m)
     assert.ok(readFileSync(join(project, app.bundle.windows.nsis.installerHooks)).length)
     for (const os of ['darwin', 'linux', 'win32']) {
       const { bundle } = packagePlan(os, 'x64', manifest, true, true)

@@ -92,6 +92,7 @@ jobs:
             if grep -q '^MimeType=' "$entry"; then exit 1; fi
             binary=agentrq-preview
           else
+            grep -Fx "Exec=agentrq-tauri %u" "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
             grep -F x-scheme-handler/agentrq-tauri "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
             binary=agentrq-tauri
           fi
