@@ -900,15 +900,25 @@ fn terminal_follows_the_selected_task_agent() {
         Some("B")
     );
     b.status = Some("stopped".into());
+    let mut m = r::MachineView {
+        enabled: Some(true),
+        online: Some(true),
+        ..Default::default()
+    };
+    assert!(launchable(&m));
+    m.needs_confirmation = Some(true);
+    assert!(!launchable(&m));
     assert_eq!(terminal_for(vec![a.clone(), b.clone()], "second"), a.id);
     assert!(terminal_for(vec![b], "second").is_none());
+}
+/// Whether an agent can be started on this machine, as the web's picker asks.
+pub(crate) fn launchable(m: &r::MachineView) -> bool {
+    m.enabled == Some(true) && m.online == Some(true) && m.needs_confirmation != Some(true)
 }
 fn machine(sessions: &[r::SessionView], machines: &[r::MachineView]) -> Option<String> {
     let available: Vec<_> = machines
         .iter()
-        .filter(|m| {
-            m.enabled == Some(true) && m.online == Some(true) && m.needs_confirmation != Some(true)
-        })
+        .filter(|m| launchable(m))
         .filter_map(|m| m.id.as_ref())
         .collect();
     sessions

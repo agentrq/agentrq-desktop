@@ -618,7 +618,7 @@ impl Desktop {
                     title,
                     machines
                         .into_iter()
-                        .filter(|m| m.online == Some(true) && m.enabled != Some(false))
+                        .filter(crate::worker::launchable)
                         .collect(),
                 ));
                 cx.notify()

@@ -152,11 +152,18 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
     let mut options = actions();
     for m in machines {
         let key = string(m, "id");
-        if m["online"] == true {
+        if m["online"] == true && m["enabled"] != false && m["needsConfirmation"] != true {
             options = options.child(choice(t, "machine", string(m, "name"), key, "", p, cx))
         } else {
+            let why = if m["online"] != true {
+                "Offline"
+            } else if m["enabled"] == false {
+                "Disabled"
+            } else {
+                "Needs confirmation"
+            };
             options = options.child(link(
-                format!("{} · Offline", string(m, "name")),
+                format!("{} · {why}", string(m, "name")),
                 format!("/machines/{key}"),
                 p,
                 cx,
