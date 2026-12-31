@@ -78,7 +78,8 @@ pub struct Message {
 pub struct Thread {
     pub messages: Vec<Message>,
     pub list: ListState,
-    pub draft: String,
+    pub editor: Option<gpui::Entity<ui::controls::input::Field>>,
+    pub uploads: Vec<std::path::PathBuf>,
 }
 impl Default for Thread {
     fn default() -> Self {
@@ -88,7 +89,8 @@ impl Default for Thread {
         Self {
             list,
             messages: vec![Message::default()],
-            draft: String::new(),
+            editor: None,
+            uploads: vec![],
         }
     }
 }

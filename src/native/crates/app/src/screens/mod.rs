@@ -36,9 +36,7 @@ mod scheduled_task_instances;
 pub(crate) mod session_terminal;
 mod skills;
 mod slack_callback;
-mod task_detail;
 mod task_form;
-mod task_list;
 mod team_analytics;
 mod team_issue;
 mod team_new;
@@ -79,8 +77,13 @@ impl Screen<'_> {
     }
 }
 
-pub fn renderer(id: &str) -> fn(&Screen) -> Div {
-    match id {
+pub enum Outlet {
+    Tasks,
+    Conversation,
+    Page(fn(&Screen) -> Div),
+}
+pub fn renderer(id: &str) -> Outlet {
+    Outlet::Page(match id {
         "AV001" => invitation::render,
         "AV002" => new_organization::render,
         "AV003" => no_organization::render,
@@ -120,9 +123,9 @@ pub fn renderer(id: &str) -> fn(&Screen) -> Div {
         "V023" => scheduled_task_instances::render,
         "V024" => session_terminal::render,
         "V025" => slack_callback::render,
-        "V026" => task_detail::render,
+        "V026" => return Outlet::Conversation,
         "V027" => task_form::render,
-        "V028" => task_list::render,
+        "V028" => return Outlet::Tasks,
         "V029" => workflow_detail::render,
         "V030" => workflows::render,
         "V031" => workspace_analytics::render,
@@ -131,5 +134,5 @@ pub fn renderer(id: &str) -> fn(&Screen) -> Div {
         "V034" => workspace_settings::render,
         "V036" => analytics::render,
         _ => panic!("unregistered screen {id}"),
-    }
+    })
 }

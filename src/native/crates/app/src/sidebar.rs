@@ -1,0 +1,267 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Workspace groups use separate destinations for the parent and each task.
+use super::*;
+use ui::rows::{MemberRow, WorkspaceRow};
+const DOWN: &str = r#"<path d="M6 9l6 6 6-6"/>"#;
+const EVENTS: &str = r#"<circle cx="12" cy="12" r="2"/><path stroke-width="1.5" d="M6 6a9 9 0 000 12M18 6a9 9 0 010 12M9 9a5 5 0 000 6M15 9a5 5 0 010 6"/>"#;
+const FLOW: &str = r#"<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 11l10-5M7 13l10 5"/>"#;
+const MACHINE: &str = r#"<path d="M3 14l3-9h12l3 9v5H3zM3 14h18"/>"#;
+impl Desktop {
+    pub(super) fn sidebar(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let link = |name: &'static str, path: &str, svg: &'static str| {
+            let active = self.path == path;
+            let path = path.to_owned();
+            button(format!("nav{path}"), name, p, cx, move |t, _, _| {
+                t.visit(path.clone())
+            })
+            .gap(px(10.))
+            .px(px(8.))
+            .h(px(28.))
+            .mt(px(2.))
+            .when(active, |d| d.bg(rgb(p.line)).text_color(rgb(p.accent)))
+            .child(icon(svg, 16., if active { p.accent } else { p.quiet }))
+            .child(name)
+        };
+        let group = |s| {
+            row()
+                .px(px(8.))
+                .h(px(28.))
+                .text_size(px(11.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(s)
+        };
+        let brand = row()
+            .h(px(40.))
+            .gap(px(14.))
+            .text_color(rgb(p.button))
+            .child(icon(LOGO, 24., p.button))
+            .child(text("AgentRQ", 14., 20., p.button).font_weight(FontWeight::BOLD))
+            .child(fill())
+            .child(
+                button("collapse", "Collapse sidebar", p, cx, |t, w, _| {
+                    if w.viewport_size().width < px(1024.) {
+                        t.menu = false
+                    } else {
+                        t.collapsed = true
+                    }
+                })
+                .child(icon(BACK, 16., p.quiet)),
+            );
+        let account = bar(p)
+            .mt(px(17.))
+            .bg(rgb(if self.dark { p.line } else { 0xe9ebee }))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(11.))
+            .child(
+                button("me", "Me", p, cx, |t, _, _| t.visit("/tasks/active".into()))
+                    .px(px(12.))
+                    .h_full()
+                    .when(self.team().is_empty(), |d| {
+                        d.bg(rgb(p.stage)).text_color(rgb(p.accent)).shadow_sm()
+                    })
+                    .child("Me"),
+            )
+            .when_some(self.client.team.as_ref(), |d, name| {
+                d.child(
+                    button("team", "Team", p, cx, |t, _, _| {
+                        t.visit("/teams/red/tasks/active".into())
+                    })
+                    .px(px(8.))
+                    .h_full()
+                    .when(!self.team().is_empty(), |d| {
+                        d.bg(rgb(p.stage)).text_color(rgb(p.accent))
+                    })
+                    .child(format!("Team: {name}")),
+                )
+            })
+            .child(fill())
+            .child(
+                button("profiles", "Profiles", p, cx, |t, _, _| {
+                    t.popup = Some(Popup::Profile)
+                })
+                .pr(px(3.))
+                .child(icon(DOWN, 14., p.quiet)),
+            );
+        let mut nav = div()
+            .id("navigation")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .mt(px(12.))
+            .child(group("Overview").h(px(20.)).mb(px(8.)))
+            .child(link("Pano", "/pano", PANO))
+            .child(link(
+                "Tasks",
+                &format!("{}/tasks/active", self.team()),
+                TASKS,
+            ))
+            .child(link("Analytics", "/analytics", STATS))
+            .child(
+                group("Workspaces")
+                    .mt(px(4.))
+                    .mb(px(4.))
+                    .child(fill())
+                    .child(
+                        button("add", "Add workspace", p, cx, |t, _, _| {
+                            t.visit("/workspaces/new".into())
+                        })
+                        .child(icon(PLUS, 14., p.quiet)),
+                    ),
+            );
+        for parent in self.board.spaces.iter().filter(|w| w.parent.is_empty()) {
+            let children = self.board.children(parent);
+            let path = format!("/workspaces/{}", parent.id);
+            let folded = self.folded.contains(&parent.id);
+            let id = parent.id.clone();
+            let leader = icon(VIEWS_ICON, 12., p.muted);
+            let header = WorkspaceRow {
+                name: &parent.name.to_lowercase(),
+                working: children.iter().filter(|r| r.2 == Tone::Ongoing).count(),
+                total: children.len(),
+                queued: parent.queued,
+                open: self.path == path,
+            }
+            .render(
+                path.clone(),
+                p,
+                leader,
+                cx.listener(move |this, _, _, cx| {
+                    this.visit(path.clone());
+                    cx.notify()
+                }),
+            )
+            .child(
+                button(
+                    format!("fold-{id}"),
+                    "Toggle forks",
+                    p,
+                    cx,
+                    move |t, _, cx| {
+                        if !t.folded.remove(&id) {
+                            t.folded.insert(id.clone());
+                        }
+                        cx.stop_propagation()
+                    },
+                )
+                .size(px(18.))
+                .child(icon(if folded { PLUS } else { DOWN }, 14., p.muted)),
+            );
+            nav = nav.child(header);
+            if folded {
+                continue;
+            }
+            for (i, (w, task, tone)) in children.iter().enumerate() {
+                let path = task.map_or_else(
+                    || format!("/workspaces/{}", w.id),
+                    |t| format!("/workspaces/{}/tasks/{}", w.id, t.key.id),
+                );
+                let fork = !w.parent.is_empty();
+                nav = nav.child(
+                    MemberRow {
+                        name: w
+                            .name
+                            .strip_prefix(&format!("{}-", parent.name))
+                            .unwrap_or(&w.name),
+                        task: task.map_or("", |t| &t.title),
+                        tone: *tone,
+                        queued: if fork { w.queued } else { 0 },
+                        first: i == 0,
+                        last: i + 1 == children.len(),
+                        open: self.path == path,
+                    }
+                    .render(
+                        format!("member-{}", w.id),
+                        p,
+                        icon(if fork { icons::FORK } else { VIEWS_ICON }, 10., p.muted),
+                        icons::mark(*tone, p, 0, false),
+                        cx.listener(move |t, _, _, cx| {
+                            t.visit(path.clone());
+                            cx.notify()
+                        }),
+                    ),
+                )
+            }
+        }
+        nav = nav
+            .child(
+                link(
+                    "Archived",
+                    "/workspaces/archived",
+                    r#"<path d="M9 6l6 6-6 6"/>"#,
+                )
+                .mt(px(6.)),
+            )
+            .child(group("Advanced").mt(px(10.)))
+            .child(link("Events", "/events", EVENTS))
+            .child(link("Workflows", "/workflows", FLOW))
+            .child(link("Machines", "/machines", MACHINE));
+        let footer = column()
+            .mt(px(8.))
+            .text_color(rgb(p.muted))
+            .child(
+                button("report", "Report an issue", p, cx, |_, _, cx| {
+                    cx.open_url("https://github.com/agentrq/agentrq-desktop/issues")
+                })
+                .px(px(8.))
+                .gap(px(10.))
+                .h(px(28.))
+                .child(icon(
+                    r#"<circle cx="12" cy="12" r="9"/><path d="M12 10v4"/>"#,
+                    16.,
+                    p.muted,
+                ))
+                .child("Report an issue"),
+            )
+            .child(
+                button("guide", "Guidelines", p, cx, |_, _, cx| {
+                    cx.open_url("https://agentrq.com")
+                })
+                .h(px(32.))
+                .px(px(8.))
+                .gap(px(10.))
+                .child(icon(
+                    r#"<path d="M3 5q5-2 9 1 5-3 9-1v14q-5-2-9 1-4-3-9-1zM12 6v14"/>"#,
+                    16.,
+                    p.muted,
+                ))
+                .child("Guidelines"),
+            )
+            .child(
+                div()
+                    .mt(px(6.))
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .pt(px(8.))
+                    .child(
+                        button("account", "Account menu", p, cx, |t, _, _| {
+                            t.popup = Some(Popup::Profile)
+                        })
+                        .px(px(8.))
+                        .gap(px(10.))
+                        .h(px(28.))
+                        .child(ui::rows::avatar(&self.account, p, 16., None))
+                        .child(text(self.account.clone(), 12., 16., p.button))
+                        .child(fill())
+                        .child(icon(DOWN, 14., p.muted)),
+                    ),
+            );
+        column()
+            .w(px(256.))
+            .h_full()
+            .flex_none()
+            .p(px(16.))
+            .text_color(rgb(p.quiet))
+            .child(brand)
+            .child(account)
+            .child(nav)
+            .child(footer)
+    }
+}
+const VIEWS_ICON: &str = r#"<circle cx="7" cy="7" r="3"/><circle cx="17" cy="7" r="3"/><circle cx="7" cy="17" r="3"/><circle cx="17" cy="17" r="3"/>"#;
+const LOGO: &str = r#"<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
+const PANO: &str = r#"<path stroke-width="1.5" transform="rotate(-5 12 12)" d="M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4"/>"#;
+const TASKS: &str = r#"<path stroke-width="1.5" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z"/>"#;
+const STATS: &str = r#"<path stroke-width="1.5" d="M4 20V10m5.33 10V4m5.34 16v-7M20 20V8"/>"#;

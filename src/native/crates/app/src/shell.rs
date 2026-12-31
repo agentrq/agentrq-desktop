@@ -2,217 +2,448 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! The responsive desktop frame. Screen modules own the inside of the page.
+//! Native frame and shared interaction state.
 use crate::{
+    model::{Key, *},
     router,
-    screens::{self, Screen},
+    screens::{self, Outlet, Screen},
 };
-use client::Client;
-use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb};
+use gpui::{
+    ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent,
+    PathPromptOptions, Role, ScrollHandle, SharedString, Stateful, Window, div, list, prelude::*,
+    px, rgb, rgba,
+};
+use std::collections::{HashMap, HashSet};
 use ui::{
     icons::{self, icon},
-    theme::{self, Palette},
+    theme::{self, Palette, Tone},
 };
 
-const LOGO: &str = r#"<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
-const PANO: &str = r#"<path stroke-width="1.5" transform="rotate(-5 12 12)" d="M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4"/>"#;
-const TASKS: &str = r#"<path stroke-width="1.5" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z"/>"#;
-const STATS: &str = r#"<path stroke-width="1.5" d="M4 20V10m5.33 10V4m5.34 16v-7M20 20V8"/>"#;
+#[path = "sidebar.rs"]
+mod sidebar;
+#[path = "screens/task_detail.rs"]
+mod task_detail;
+#[path = "screens/task_list.rs"]
+mod task_list;
 
+const BACK: &str = r#"<path d="M15 18l-6-6 6-6"/>"#;
+const PLUS: &str = r#"<path d="M5 12h14m-7-7v14"/>"#;
+const SEARCH: &str = r#"<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/>"#;
+#[derive(Clone, Copy, PartialEq)]
+enum Popup {
+    Profile,
+    Find,
+    Filters,
+    Help,
+    New,
+}
 pub struct Desktop {
     path: String,
-    client: Client,
+    history: History,
+    client: client::Client,
+    demo: bool,
+    board: Board,
+    threads: HashMap<Key, Thread>,
+    scrolls: HashMap<String, ScrollHandle>,
     dark: bool,
     menu: bool,
-    demo: bool,
+    collapsed: bool,
+    folded: HashSet<String>,
+    focus: Option<FocusHandle>,
+    popup: Option<Popup>,
+    query: String,
+    toast: Option<String>,
+    account: String,
+    trajectory: bool,
+    panel: bool,
+    preview: Option<String>,
 }
-
 fn row() -> Div {
     div().flex().items_center()
 }
-
+fn column() -> Div {
+    div().flex().flex_col()
+}
+fn fill() -> Div {
+    div().flex_1().min_w_0()
+}
+fn text(s: impl Into<SharedString>, size: f32, line: f32, color: u32) -> Div {
+    div()
+        .text_size(px(size))
+        .line_height(px(line))
+        .text_color(rgb(color))
+        .child(s.into())
+}
+fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    cx: &Context<Desktop>,
+    act: impl Fn(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
+) -> Stateful<Div> {
+    row()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .cursor_pointer()
+        .rounded(px(6.))
+        .focusable()
+        .tab_stop(true)
+        .hover(move |s| s.bg(rgb(p.line)))
+        .focus_visible(move |s| s.bg(rgb(p.line)))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            act(this, window, cx);
+            cx.notify()
+        }))
+}
+fn badge(count: usize, p: Palette) -> Div {
+    text(
+        count.to_string(),
+        9.,
+        15.,
+        if p.stage == theme::LIGHT.stage {
+            0x4a5565
+        } else {
+            0xd4d4d8
+        },
+    )
+    .min_w(px(16.))
+    .text_center()
+    .rounded_full()
+    .bg(p.wash_on(rgb(p.stage)))
+    .font_weight(FontWeight::BOLD)
+}
+fn bar(p: Palette) -> Div {
+    row()
+        .h(px(32.))
+        .bg(rgb(if p.stage == theme::LIGHT.stage {
+            0xf3f4f6
+        } else {
+            p.line
+        }))
+        .border_1()
+        .border_color(rgb(p.line))
+        .rounded(px(6.))
+        .p(px(2.))
+}
 impl Desktop {
     pub fn new(path: String, demo: bool, dark: bool) -> Self {
         Self {
             path,
+            history: History::default(),
             client: if demo {
-                Client::demo()
+                client::Client::demo()
             } else {
-                Client::default()
+                client::Client::default()
             },
+            demo,
+            board: if demo {
+                Board::demo()
+            } else {
+                Board::default()
+            },
+            threads: HashMap::new(),
+            scrolls: HashMap::new(),
             dark,
             menu: false,
-            demo,
+            collapsed: false,
+            folded: HashSet::new(),
+            focus: None,
+            popup: None,
+            query: String::new(),
+            toast: None,
+            trajectory: false,
+            panel: false,
+            preview: None,
+            account: if demo { "Kai Patel" } else { "Sign in" }.into(),
         }
     }
-
-    fn sidebar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let label = |name| {
-            row()
-                .h(px(28.))
-                .pl(px(8.))
-                .text_size(px(11.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(name)
-        };
-        let link = |title: gpui::SharedString, path: String, svg: &'static str| {
-            row()
-                .id(path.clone())
-                .gap(px(10.))
-                .px(px(8.))
-                .h(px(theme::ROW_HEIGHT))
-                .rounded(px(theme::RADIUS))
-                .cursor_pointer()
-                .when(self.path == path, |el| {
-                    el.bg(rgb(p.line)).text_color(rgb(p.accent))
-                })
-                .hover(|el| el.bg(rgb(p.line)))
-                .child(icon(
-                    svg,
-                    16.,
-                    if self.path == path { p.accent } else { p.quiet },
-                ))
-                .child(title)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.path.clone_from(&path);
-                    this.menu = false;
-                    cx.notify();
-                }))
-        };
-        let mut nav = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .mt(px(12.))
-            .ml(px(16.))
-            .mr(px(22.))
-            .child(label("Overview").h(px(20.)))
-            .child(link("Pano".into(), "/pano".into(), PANO).mt(px(8.)))
-            .child(link("Tasks".into(), "/tasks/active".into(), TASKS))
-            .child(link("Analytics".into(), "/analytics".into(), STATS))
-            .child(label("Workspaces").mt(px(2.)));
-        for workspace in &self.client.workspaces {
-            nav = nav.child(link(
-                workspace.name.to_lowercase().into(),
-                format!("/workspaces/{}", workspace.id),
-                icons::AGENT,
-            ));
+    fn visit(&mut self, path: String) {
+        self.history.visit(&mut self.path, path);
+        self.dismiss();
+    }
+    fn dismiss(&mut self) {
+        self.menu = false;
+        self.popup = None;
+        self.query.clear();
+        self.toast = None;
+    }
+    fn back(&mut self, forward: bool) {
+        if !self.history.travel(&mut self.path, forward) && !forward {
+            self.visit("/tasks/active".into())
         }
-        let brand = row()
-            .px(px(16.))
-            .h(px(40.))
-            .gap(px(14.))
-            .text_color(rgb(p.button))
-            .child(icon(LOGO, 24., p.button))
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::BOLD)
-                    .child("AgentRQ"),
-            );
-        let account = row()
-            .mx(px(16.))
-            .mt(px(17.))
-            .h(px(32.))
-            .p(px(3.))
-            .rounded(px(8.))
-            .bg(rgb(p.line))
-            .text_size(px(11.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(
-                row()
-                    .h_full()
-                    .px(px(12.))
-                    .rounded(px(6.))
-                    .bg(rgb(p.stage))
-                    .text_color(rgb(p.accent))
-                    .child("Me"),
-            )
-            .when_some(self.client.team.as_ref(), |el, team| {
-                el.child(div().ml(px(8.)).child(format!("Team: {team}")))
-            });
-        let events =
-            r#"<circle cx="12" cy="12" r="3"/><path d="M6 6a9 9 0 000 12M18 6a9 9 0 010 12"/>"#;
-        let nav = nav
-            .child(label("Advanced"))
-            .child(link("Events".into(), "/events".into(), events))
-            .child(link("Machines".into(), "/machines".into(), icons::AGENT));
-        let footer = div()
-            .mx(px(16.))
-            .pt(px(7.))
-            .border_t_1()
+        self.dismiss()
+    }
+    fn team(&self) -> &str {
+        if self.path.starts_with("/teams/") {
+            self.path.split_once("/tasks").map_or("", |v| v.0)
+        } else {
+            ""
+        }
+    }
+    fn key(&mut self, event: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        let cmd = k.modifiers.control || k.modifiers.platform;
+        match k.key.as_str() {
+            "escape" => self.dismiss(),
+            "k" if cmd => self.popup = Some(Popup::Find),
+            "left" if k.modifiers.alt => self.back(false),
+            "right" if k.modifiers.alt => self.back(true),
+            "tab" if k.modifiers.shift => _w.focus_prev(cx),
+            "tab" => _w.focus_next(cx),
+            "enter" if self.popup == Some(Popup::Find) => {
+                if let Some(t) = self
+                    .board
+                    .tasks
+                    .iter()
+                    .find(|t| self.board.matches(t, &self.query.to_lowercase()))
+                {
+                    self.visit(t.key.path(&format!("{}/tasks/active", self.team())));
+                }
+            }
+            _ if self.popup == Some(Popup::Find) => {
+                if k.key == "backspace" {
+                    self.query.pop();
+                } else if let Some(s) = &k.key_char {
+                    self.query.push_str(s)
+                }
+            }
+            "/" | "w" => self.popup = Some(Popup::Find),
+            "?" | "f1" => self.popup = Some(Popup::Help),
+            "p" => self.visit("/pano".into()),
+            "m" => self.visit("/machines".into()),
+            "n" | "c" => self.popup = Some(Popup::New),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+    fn overlay(&self, popup: Popup, p: Palette, cx: &Context<Self>) -> Div {
+        let mut panel = column()
+            .id("popup")
+            .occlude()
+            .px(px(12.))
+            .py(px(10.))
+            .gap(px(4.))
+            .w(px(400.))
+            .max_w_full()
+            .max_h_full()
+            .overflow_y_scroll()
+            .bg(rgb(p.stage))
+            .rounded(px(10.))
+            .shadow_lg()
+            .border_1()
             .border_color(rgb(p.line))
-            .child(link("Settings".into(), "/settings".into(), icons::PERSON));
-        div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .w(px(256.))
-            .h_full()
-            .py(px(16.))
-            .overflow_hidden()
-            .text_size(px(12.))
-            .line_height(px(16.))
-            .text_color(rgb(p.quiet))
-            .child(brand)
-            .child(account)
-            .child(nav)
-            .child(div().flex_1())
-            .child(footer)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.dismiss();
+                cx.notify()
+            }));
+        let link = |s: String, path: String| {
+            button(path.clone(), s.clone(), p, cx, move |this, _, _| {
+                this.visit(path.clone())
+            })
+            .px(px(8.))
+            .min_h(px(32.))
+            .child(text(s, 13., 18., p.button).truncate())
+        };
+        match popup {
+            Popup::Profile => {
+                panel = panel
+                    .child(
+                        text(self.account.clone(), 14., 24., p.ink).font_weight(FontWeight::BOLD),
+                    )
+                    .child(link("Account settings".into(), "/settings".into()))
+                    .child(
+                        button("theme", "Switch theme", p, cx, |this, _, _| {
+                            this.dark = !this.dark;
+                            this.dismiss()
+                        })
+                        .h(px(32.))
+                        .px(px(8.))
+                        .child(if self.dark {
+                            "Light mode"
+                        } else {
+                            "Dark mode"
+                        }),
+                    )
+                    .child(
+                        button("help", "Shortcuts", p, cx, |this, _, _| {
+                            this.popup = Some(Popup::Help)
+                        })
+                        .h(px(32.))
+                        .px(px(8.))
+                        .child("Keyboard shortcuts"),
+                    )
+                    .child(
+                        button("find", "Find a task", p, cx, |this, _, _| {
+                            this.popup = Some(Popup::Find)
+                        })
+                        .h(px(32.))
+                        .px(px(8.))
+                        .child("Find a task"),
+                    );
+            }
+            Popup::Filters => {
+                for id in [
+                    "active",
+                    "notstarted",
+                    "pending",
+                    "ongoing",
+                    "completed",
+                    "scheduled",
+                ] {
+                    panel = panel.child(link(
+                        label(id).into(),
+                        format!("{}/tasks/{id}", self.team()),
+                    ))
+                }
+            }
+            Popup::Find | Popup::New => {
+                let query = self.query.to_lowercase();
+                if popup == Popup::Find {
+                    panel = panel.child(
+                        text(
+                            if query.is_empty() {
+                                "Find a task or workspace…".into()
+                            } else {
+                                self.query.clone()
+                            },
+                            14.,
+                            32.,
+                            p.button,
+                        )
+                        .border_b_1()
+                        .border_color(rgb(p.line)),
+                    );
+                    for t in self
+                        .board
+                        .tasks
+                        .iter()
+                        .filter(|t| self.board.matches(t, &query))
+                        .take(20)
+                    {
+                        panel = panel.child(link(
+                            t.title.clone(),
+                            t.key.path(&format!("{}/tasks/active", self.team())),
+                        ))
+                    }
+                } else {
+                    panel = panel.child("Choose a workspace for the new task")
+                }
+                for space in self
+                    .board
+                    .spaces
+                    .iter()
+                    .filter(|s| s.name.to_lowercase().contains(&query))
+                {
+                    panel = panel.child(link(
+                        space.name.clone(),
+                        format!(
+                            "/workspaces/{}{}",
+                            space.id,
+                            if popup == Popup::New {
+                                "/tasks/new"
+                            } else {
+                                ""
+                            }
+                        ),
+                    ))
+                }
+            }
+            Popup::Help => {
+                for line in [
+                    "Ctrl / Cmd + K    Find a task",
+                    "/    Search",
+                    "W    Workspaces",
+                    "M    Machines",
+                    "N    New task",
+                    "P    Pano",
+                    "Alt + ← / →    Back / Forward",
+                    "Esc    Close",
+                ] {
+                    panel = panel.child(text(line, 13., 26., p.button))
+                }
+            }
+        }
+        column()
+            .absolute()
+            .inset_0()
+            .items_center()
+            .pt(px(70.))
+            .pb(px(16.))
+            .px(px(12.))
+            .bg(rgba(0x00000044))
+            .occlude()
+            .child(panel)
     }
 }
-
 impl Render for Desktop {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = if self.dark { theme::DARK } else { theme::LIGHT };
-        let compact =
-            theme::metrics(window.viewport_size().width.into(), false, false, false).compact;
-        let screen = Screen {
-            client: &self.client,
-            path: &self.path,
-            compact,
-        };
+        let width = w.viewport_size().width.as_f32();
+        let compact = width < 1024.;
+        let sidebar = if compact { self.menu } else { !self.collapsed };
+        let narrow =
+            width - if sidebar { 256. } else { 0. } - if compact { 0. } else { 34. } < 768.;
+        let focus = self
+            .focus
+            .get_or_insert_with(|| {
+                let f = cx.focus_handle();
+                w.focus(&f, cx);
+                f
+            })
+            .clone();
         let route = router::resolve(&self.path);
         let surface = if self.dark && compact {
             0x09090b
         } else {
             p.stage
         };
-        let mut page = div()
-            .flex()
-            .size_full()
-            .overflow_hidden()
-            .bg(rgb(surface))
-            .when(!compact, |el| {
-                el.border_1().border_color(rgb(p.line)).rounded(px(4.))
-            })
-            .child(if route.main == "V024" {
-                screens::session_terminal::session(&screen, self.dark, self.demo, window, cx)
-            } else { screens::renderer(route.main)(&screen) });
-        if let Some(chat) = route.chat {
-            page = page.child(screens::renderer(chat)(&screen));
-        }
         let mut frame = div()
             .relative()
             .flex()
             .size_full()
+            .overflow_hidden()
+            .track_focus(&focus)
+            .on_key_down(cx.listener(Self::key))
             .font_family("Inter")
+            .text_size(px(12.))
+            .line_height(px(16.))
             .bg(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
             .text_color(rgb(if self.dark { 0xe4e4e7 } else { p.button }));
-        if !compact || self.menu {
-            frame = frame.child(self.sidebar(p, cx));
+        if sidebar {
+            frame = frame.child(self.sidebar(p, cx))
         }
         if !compact || !self.menu {
+            let mut page = div()
+                .flex()
+                .size_full()
+                .overflow_hidden()
+                .bg(rgb(surface))
+                .when(!compact, |d| {
+                    d.rounded(px(4.)).border_1().border_color(rgb(p.line))
+                });
+            for id in [Some(route.main), route.chat].into_iter().flatten() {
+                let body = match screens::renderer(id) {
+                    Outlet::Page(_) if id=="V024"=>screens::session_terminal::session(&Screen{client:&self.client,path:&self.path,compact},self.dark,self.demo,w,cx),
+                    Outlet::Tasks => self.tasks(p, narrow, cx),
+                    Outlet::Conversation => self.conversation(p, narrow, cx),
+                    Outlet::Page(render) => render(&Screen {
+                        client: &self.client,
+                        path: &self.path,
+                        compact,
+                    }),
+                };
+                page = page.child(body)
+            }
             frame = frame.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
+                fill()
                     .h_full()
-                    .when(!compact, |el| el.py(px(16.)).pr(px(16.)))
+                    .when(!compact, |d| d.py(px(16.)).pr(px(16.)))
                     .child(page),
-            );
+            )
         }
-        if compact {
+        if compact || self.collapsed {
             frame = frame.child(
                 row()
                     .absolute()
@@ -220,31 +451,45 @@ impl Render for Desktop {
                     .w_full()
                     .justify_center()
                     .child(
-                        row()
-                            .id("menu")
-                            .gap(px(8.))
-                            .px(px(16.))
-                            .h(px(29.))
-                            .rounded_full()
-                            .bg(rgb(if self.dark { 0xcecece } else { 0x333333 }))
-                            .text_color(rgb(p.stage))
-                            .text_size(px(10.))
-                            .line_height(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .cursor_pointer()
-                            .child(icon(r#"<path d="M4 8h16M4 14h16"/>"#, 14., p.stage))
-                            .child(if self.menu { "Close" } else { "Menu" })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.menu = !this.menu;
-                                cx.notify();
-                            })),
+                        button("menu", "Menu", p, cx, move |this, _, _| {
+                            if compact {
+                                this.menu = !this.menu
+                            } else {
+                                this.collapsed = false
+                            }
+                        })
+                        .gap(px(8.))
+                        .px(px(16.))
+                        .h(px(29.))
+                        .rounded_full()
+                        .bg(rgb(if self.dark { 0xcecece } else { 0x333333 }))
+                        .text_color(rgb(p.stage))
+                        .text_size(px(10.))
+                        .line_height(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(icon(r#"<path d="M4 8h16M4 14h16"/>"#, 14., p.stage))
+                        .child(if self.menu { "Close" } else { "Menu" }),
                     ),
-            );
+            )
+        }
+        if let Some(s) = &self.toast {
+            frame = frame.child(
+                button("toast", "Dismiss", p, cx, |this, _, _| this.toast = None)
+                    .absolute()
+                    .right(px(16.))
+                    .top(px(16.))
+                    .p(px(12.))
+                    .bg(rgb(p.stage))
+                    .shadow_md()
+                    .child(s.clone()),
+            )
+        }
+        if let Some(popup) = self.popup {
+            frame = frame.child(self.overlay(popup, p, cx))
         }
         frame
     }
 }
-
 #[gpui::test]
 fn navigation_survives_resize(cx: &mut gpui::TestAppContext) {
     use gpui::{point, size};
