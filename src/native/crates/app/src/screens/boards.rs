@@ -16,9 +16,13 @@ mod kanban_board;
 #[path = "kanban.rs"]
 mod kanban;
 
+#[path = "pano.rs"]
+mod pano;
+
 #[derive(Default)]
 pub(super) struct Pages {
     board: kanban_board::State,
+    notes: pano::Notes,
     revision: u64,
 }
 impl Pages {
@@ -31,7 +35,7 @@ fn failure(e: &Error) -> String {
         Error::Maintenance(_) | Error::Network(_) | Error::Timeout => {
             "Server offline. Check your connection and retry.".into()
         }
-        Error::Http(_, v) => v["message"]
+        Error::Http(_, v) => v["error"]["message"]
             .as_str()
             .or_else(|| v["error"].as_str())
             .map(str::to_owned)
@@ -94,6 +98,7 @@ impl Desktop {
         match id {
             "V013" => self.kanban_page(p, compact, cx),
             "V014" => self.global_board(p, compact, cx),
+            "V021" => self.notes_page(p, w, cx),
             _ => unreachable!(),
         }
     }

@@ -2,10 +2,1030 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V021 · Pano
-use super::Screen;
-use gpui::Div;
+//! V021. Personal notes, paper filters and supervisor chat.
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::rc::Rc;
+use ui::editor::{Editor, EditorEvent, Mode};
+pub(super) type Doc = r::PanoDoc;
+pub(super) type Cx<'a> = Context<'a, Desktop>;
+#[derive(Clone, Copy)]
+pub(super) struct Paper {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub bg: u32,
+    pub swatch: u32,
+    pub ink: u32,
+    pub dot: u32,
+}
+macro_rules! paper {
+    ($name:literal,$label:literal,$bg:literal,$swatch:literal,$ink:literal,$dot:literal) => {
+        Paper {
+            name: $name,
+            label: $label,
+            bg: $bg,
+            swatch: $swatch,
+            ink: $ink,
+            dot: $dot,
+        }
+    };
+}
+pub(super) const PAPERS: [Paper; 7] = [
+    paper!(
+        "yellow",
+        "Canary yellow",
+        0xfffbeb,
+        0xfef08a,
+        0x713f12,
+        0xfacc15
+    ),
+    paper!("pink", "Pink", 0xfdf2f8, 0xfbcfe8, 0x9d174d, 0xf472b6),
+    paper!(
+        "green",
+        "Mint green",
+        0xf0fdf4,
+        0xbbf7d0,
+        0x166534,
+        0x86efac
+    ),
+    paper!("blue", "Sky blue", 0xeff6ff, 0xbfdbfe, 0x1e40af, 0x93c5fd),
+    paper!("orange", "Coral", 0xfff1f2, 0xfecdd3, 0x881337, 0xfda4af),
+    paper!("purple", "Lavender", 0xfaf5ff, 0xe9d5ff, 0x6b21a8, 0xd8b4fe),
+    paper!(
+        "amber",
+        "Golden amber",
+        0xfef3c7,
+        0xfde68a,
+        0x92400e,
+        0xfbbf24
+    ),
+];
+pub(super) fn paper(color: &str) -> Paper {
+    PAPERS
+        .into_iter()
+        .find(|p| p.name == color)
+        .unwrap_or(PAPERS[0])
+}
+pub(super) fn demo() -> Vec<Doc> {
+    [("Field notes","Compare **north** and south\nacross two nights.\n\n- [x] Check the gain\n- [ ] Review drift.csv"),("Review the catalogue","## Observations\n\nVerify timestamps before publishing the corrected measurements."),("Nightly observations","The eastern field is ready for review.\n\n[Open the readings](readings.md)")].into_iter().enumerate().map(|(i,(title,md))|Doc{
+ id:Some(format!("d{i}")),title:Some(title.into()),markdown:Some(md.into()),excerpt:Some(md.into()),color:Some(PAPERS[i].name.into()),version:Some(1),ttl_days:Some(90),
+ checklist_done:Some(if i==0{1}else{0}),checklist_total:Some(if i==0{2}else{0}),
+ updated_by_workspace_id:Some(format!("w{i}")),tasks:Some(vec![r::PanoDocTask{task_id:Some("t0".into()),workspace_id:Some("w0".into()),status:Some("ongoing".into()),..Default::default()}]),
+ comments:Some(vec![r::PanoComment{workspace_id:Some("w1".into()),body:Some("I checked the first exposure.".into()),..Default::default()}]),
+ files:Some(vec![r::PanoFile{id:Some("f0".into()),filename:Some("readings.md".into()),size:Some(36),..Default::default()}]),..Default::default()
+ }).collect()
+}
+#[derive(Default)]
+pub(super) struct Notes {
+    pub docs: Vec<Doc>,
+    pub loaded: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub revision: u64,
+    pub fields: HashMap<(String, String), Entity<Editor>>,
+    color: String,
+    tag: Option<String>,
+    busy: bool,
+    uploads: Vec<r::PanoUpload>,
+    allow: bool,
+    clear: bool,
+}
+impl Pages {
+    pub(crate) fn editing(&self, w: &Window, cx: &Cx) -> bool {
+        self.notes
+            .fields
+            .values()
+            .any(|e| e.focus_handle(cx).is_focused(w))
+    }
+}
+impl Notes {
+    pub fn write(&mut self, doc: Doc) {
+        self.docs.retain(|d| d.id != doc.id);
+        self.docs.insert(0, doc)
+    }
+    pub fn field(
+        &mut self,
+        key: &str,
+        label: &str,
+        initial: &str,
+        mode: Mode,
+        p: Palette,
+        cx: &mut Cx,
+    ) -> Entity<Editor> {
+        let e = self
+            .fields
+            .entry((key.into(), label.into()))
+            .or_insert_with(|| {
+                let e = cx.new(|cx| {
+                    let mut e = Editor::new(mode, label, p, cx);
+                    e.set_value(initial, cx);
+                    e
+                });
+                let chat = label == "Message supervisor";
+                cx.subscribe(&e, move |t, _, evt, cx| {
+                    if chat && matches!(evt, EditorEvent::Submit(_)) {
+                        t.send_note_chat(cx)
+                    }
+                    cx.notify()
+                })
+                .detach();
+                e
+            });
+        if e.read(cx).palette.stage != p.stage {
+            e.update(cx, |e, _| e.palette = p)
+        }
+        e.clone()
+    }
+    pub fn value(&self, key: &str, label: &str, cx: &Cx) -> String {
+        self.fields
+            .get(&(key.into(), label.into()))
+            .map(|e| e.read(cx).value().into())
+            .unwrap_or_default()
+    }
+    pub fn set(&self, key: &str, label: &str, value: &str, cx: &mut Cx) {
+        if let Some(e) = self.fields.get(&(key.into(), label.into())) {
+            e.update(cx, |e, cx| e.set_value(value, cx))
+        }
+    }
+}
+pub(super) fn columns(w: f32) -> usize {
+    [528., 912., 1168., 1424.]
+        .into_iter()
+        .filter(|x| w >= *x)
+        .count()
+        + 1
+}
+pub(super) fn width(t: &Desktop, w: &Window) -> f32 {
+    let full = w.viewport_size().width.as_f32();
+    if full < 1024. {
+        return full - 16.;
+    }
+    full - if t.collapsed { 34. } else { 290. }
+        - if t.path.contains("/chat/") {
+            (full * 0.34).clamp(360., 520.)
+        } else {
+            0.
+        }
+}
+pub(super) fn chip(
+    id: impl Into<ElementId>,
+    label: impl Into<String>,
+    p: Palette,
+    cx: &Cx,
+    act: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    button(id, label.clone(), p, cx, act)
+        .gap(px(6.))
+        .px(px(10.))
+        .h(px(30.))
+        .justify_center()
+        .border_1()
+        .border_color(rgb(p.line))
+        .child(text(label, 11., 16., p.button).font_weight(FontWeight::SEMIBOLD))
+}
+pub(super) fn matches(doc: &Doc, q: &str, color: &str) -> bool {
+    (color.is_empty() || doc.color.as_deref() == Some(color))
+        && doc
+            .title
+            .as_deref()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains(&q.trim().to_lowercase())
+}
+pub(super) fn swatch(color: u32, size: f32) -> Div {
+    div().size(px(size)).rounded_full().bg(rgb(color))
+}
+pub(super) fn paper_body(doc: &Doc, p: Palette, cx: &mut Cx) -> Div {
+    let paper = paper(doc.color.as_deref().unwrap_or_default());
+    let view = content::View::new(
+        Palette {
+            ink: paper.ink,
+            stage: paper.bg,
+            ..p
+        },
+        Rc::new(|_, _, _| {}),
+        cx,
+    );
+    let mut d = column()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .px(px(20.))
+        .pt(px(24.))
+        .pb(px(8.))
+        .gap(px(8.))
+        .child(
+            text(doc.title.clone().unwrap_or_default(), 18., 24.75, paper.ink)
+                .font_weight(FontWeight::BLACK)
+                .line_clamp(2),
+        )
+        .child(fill().min_h_0().overflow_hidden().child(
+            content::Document::parse(doc.excerpt.as_deref().unwrap_or_default()).view(&view),
+        ));
+    let total = doc.checklist_total.unwrap_or_default();
+    if total > 0 {
+        let done = doc.checklist_done.unwrap_or_default();
+        d = d.child(
+            row()
+                .gap(px(8.))
+                .child(
+                    fill().rounded_full().h(px(5.)).bg(rgb(paper.swatch)).child(
+                        div()
+                            .rounded_full()
+                            .h_full()
+                            .w(gpui::relative((done as f32 / total as f32).clamp(0., 1.)))
+                            .bg(rgb(paper.ink)),
+                    ),
+                )
+                .child(text(format!("{done}/{total}"), 10., 15., paper.ink)),
+        )
+    }
+    d
+}
+pub(super) fn owner(board: &Board, d: &Doc) -> String {
+    d.additional
+        .get("owner")
+        .and_then(|v| v["name"].as_str())
+        .map(str::to_string)
+        .or_else(|| {
+            board
+                .space(d.updated_by_workspace_id.as_deref()?)
+                .map(|s| s.name.clone())
+        })
+        .unwrap_or_else(|| "You".into())
+}
+pub(super) fn stamp(d: &Doc) -> String {
+    let secs = d
+        .updated_at
+        .as_deref()
+        .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+        .map(|v| chrono::Utc::now().timestamp() - v.timestamp())
+        .unwrap_or(3600);
+    match secs {
+        ..=59 => "now".into(),
+        60..=3599 => format!("{}m ago", secs / 60),
+        3600..=86399 => format!("{}h ago", secs / 3600),
+        _ => format!("{}d ago", secs / 86400),
+    }
+}
+pub(super) fn sheet(paper: Paper) -> Div {
+    column()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .rounded(px(6.))
+        .bg(rgb(paper.bg))
+        .border_1()
+        .border_color(rgba(0x0000000f))
+        .shadow_md()
+        .child(
+            div()
+                .absolute()
+                .top(px(-10.))
+                .left(gpui::relative(0.5))
+                .ml(px(-40.))
+                .w(px(80.))
+                .h(px(20.))
+                .rounded(px(2.))
+                .bg(rgb(paper.swatch))
+                .opacity(0.8),
+        )
+}
+pub(super) fn missing() -> Error {
+    Error::Invalid("Missing Pano response")
+}
+pub(super) async fn read(api: &Api, id: &str) -> Result<Doc> {
+    r::get_pano_id(id).send(api).await?.doc.ok_or_else(missing)
+}
+pub(super) fn body(d: &Doc) -> r::SavePanoDocRequest {
+    r::SavePanoDocRequest {
+        version: d.version,
+        title: d.title.clone(),
+        markdown: d.markdown.clone(),
+        ttl_days: Some(0),
+        color: Some(String::new()),
+        files: Some(vec![]),
+        ..Default::default()
+    }
+}
+pub(super) async fn save(api: &Api, id: &str, body: r::SavePanoDocRequest) -> Result<Doc> {
+    let request = if id == "new" {
+        r::post_pano(&body)
+    } else {
+        r::put_pano_id(id, &body)
+    };
+    limited(api, request, body.files.as_deref().unwrap_or_default())
+        .await?
+        .send(api)
+        .await?
+        .doc
+        .ok_or_else(missing)
+}
+pub(super) async fn limited<T>(
+    api: &Api,
+    req: client::api::Request<T>,
+    files: &[r::PanoUpload],
+) -> Result<client::api::Request<T>> {
+    if files.is_empty() {
+        return Ok(req);
+    }
+    let sizes = files
+        .iter()
+        .map(|f| {
+            let data = f.data.as_deref().unwrap_or_default();
+            (data.len() / 4 * 3
+                - (data.len() - data.trim_end_matches('=').len()).min(data.len() / 4 * 3))
+                as u64
+        })
+        .collect::<Vec<_>>();
+    r::get_auth_user().send(api).await?.attachments(req, &sizes)
+}
+pub(super) async fn task(
+    api: &Api,
+    workspace: &str,
+    title: &str,
+    body: &str,
+    opts: serde_json::Value,
+    files: &[r::PanoUpload],
+    doc: Option<String>,
+) -> Result<Key> {
+    let mut task = json!({"title":title,"body":body,"createdBy":"human","assignee":"agent","status":"notstarted","attachments":files});
+    if let Some(opts) = opts.as_object() {
+        task.as_object_mut().unwrap().extend(opts.clone())
+    }
+    let mut payload = json!({"task":task});
+    if let Some(id) = doc {
+        payload["panoDocId"] = json!(id)
+    }
+    let req = r::post_workspaces_id_tasks(workspace, &Default::default()).json(&payload);
+    let t = limited(api, req, files)
+        .await?
+        .send(api)
+        .await?
+        .task
+        .ok_or_else(missing)?;
+    Ok(Key {
+        space: workspace.into(),
+        id: t.id.ok_or_else(missing)?,
+    })
+}
+pub(super) fn upload_files(
+    paths: Vec<std::path::PathBuf>,
+    max: u64,
+    total: u64,
+) -> Result<Vec<r::PanoUpload>> {
+    use std::io::Read;
+    let mut left = total;
+    let mut out = vec![];
+    for path in paths {
+        let mut bytes = vec![];
+        let f = std::fs::File::open(&path)?;
+        if !f.metadata()?.is_file() {
+            return Err(Error::Invalid("Choose a regular file"));
+        }
+        let cap = max.min(left);
+        f.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > cap {
+            return Err(Error::TooLarge);
+        }
+        let data = STANDARD.encode(bytes);
+        left = left.checked_sub(data.len() as u64).ok_or(Error::TooLarge)?;
+        let filename = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let mime = match path
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase()
+            .as_str()
+        {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "pdf" => "application/pdf",
+            "md" => "text/markdown",
+            "txt" => "text/plain",
+            "csv" => "text/csv",
+            _ => "application/octet-stream",
+        };
+        out.push(r::PanoUpload {
+            filename: Some(filename),
+            data: Some(data),
+            mime_type: Some(mime.into()),
+            ..Default::default()
+        })
+    }
+    Ok(out)
+}
+pub(super) fn pick(
+    t: &mut Desktop,
+    cx: &mut Cx,
+    done: impl FnOnce(&mut Desktop, Result<Vec<r::PanoUpload>>, &mut Cx) + 'static,
+) {
+    let sel = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: true,
+        prompt: None,
+    });
+    let profile = t.profile.clone();
+    let demo = t.demo;
+    let api = cx
+        .try_global::<terminal::SessionClient>()
+        .map(|s| s.0.clone());
+    cx.spawn(async move |this, cx| {
+        let paths = sel
+            .await
+            .ok()
+            .and_then(|v| v.ok())
+            .flatten()
+            .unwrap_or_default();
+        let res = cx
+            .background_executor()
+            .spawn(async move {
+                let limits = if demo || paths.is_empty() {
+                    None
+                } else {
+                    let api = api.ok_or(Error::Expired)?;
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?
+                        .block_on(r::get_auth_user().send(&api))?
+                        .attachment_limits
+                };
+                let file = limits
+                    .as_ref()
+                    .and_then(|l| l.file_bytes)
+                    .unwrap_or(3 << 20)
+                    .max(0) as u64;
+                let total = limits
+                    .and_then(|l| l.request_bytes)
+                    .unwrap_or(4 << 20)
+                    .max(0) as u64;
+                upload_files(paths, file, total)
+            })
+            .await;
+        let _ = this.update(cx, |t, cx| {
+            if t.profile == profile && (demo || t.connection.signed) {
+                done(t, res, cx);
+                cx.notify()
+            }
+        });
+    })
+    .detach()
+}
 
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Pano")
+pub(super) fn layout(items: Vec<Div>, n: usize) -> Div {
+    let mut grid = column().gap(px(28.)).pt(px(8.));
+    let mut iter = items.into_iter();
+    while let Some(first) = iter.next() {
+        let mut line = row()
+            .items_start()
+            .w_full()
+            .gap(px(20.))
+            .flex_none()
+            .child(first);
+        for _ in 1..n {
+            line = line.child(iter.next().unwrap_or_else(fill))
+        }
+        grid = grid.child(line)
+    }
+    grid
+}
+impl Desktop {
+    pub(super) fn delete_note(&mut self, doc: Doc, p: Palette, w: &mut Window, cx: &mut Cx) {
+        let id = doc.id.unwrap_or_default();
+        self.choose(
+            &format!(
+                "Delete “{}” with all its files and comments?",
+                doc.title.unwrap_or_default()
+            ),
+            vec!["Cancel".into(), "Delete".into()],
+            None,
+            p,
+            w,
+            cx,
+            move |t, i, _, cx| {
+                if i != 1 {
+                    return;
+                }
+                let id = id.clone();
+                let clear = |t: &mut Desktop, id: &str| {
+                    t.pages
+                        .notes
+                        .docs
+                        .retain(|doc| doc.id.as_deref() != Some(id));
+                    t.pages.notes.fields.retain(|(k, _), _| k != id);
+                    t.pages.refresh();
+                    if base(&t.path) == format!("/pano/{id}") {
+                        t.visit("/pano".into())
+                    }
+                };
+                if t.demo {
+                    clear(t, &id);
+                    return;
+                }
+                let req = r::delete_pano_id(&id);
+                run(
+                    t.profile.clone(),
+                    cx,
+                    move |api| async move { req.send(&api).await },
+                    move |t, res, _| match res {
+                        Ok(_) => clear(t, &id),
+                        Err(e) => t.toast = Some(failure(&e)),
+                    },
+                )
+            },
+        )
+    }
+    fn recolor(&mut self, mut doc: Doc, color: &str, cx: &mut Cx) {
+        doc.color = Some(color.to_owned());
+        if self.demo {
+            self.pages.notes.write(doc);
+            return;
+        }
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                let id = doc.id.ok_or_else(missing)?;
+                let latest = read(&api, &id).await?;
+                let mut draft = body(&latest);
+                draft.color = doc.color;
+                save(&api, &id, draft).await
+            },
+            |t, res, _| {
+                t.pages.refresh();
+                if let Err(e) = res {
+                    t.toast = Some(failure(&e))
+                }
+            },
+        )
+    }
+    pub(super) fn make_task(&mut self, doc: Doc, p: Palette, w: &mut Window, cx: &mut Cx) {
+        let spaces = self.board.spaces.clone();
+        self.choose("Create task in",spaces.iter().map(|s|s.name.clone()).collect(),None,p,w,cx,move|t,i,_,cx|{
+ let workspace=spaces[i].id.clone();let id=doc.id.clone().unwrap_or_default();
+ if t.demo{t.visit("/workspaces/w0/tasks/t0".into());return}
+ run(t.profile.clone(),cx,move|api|async move{
+ let d=read(&api,&id).await?;
+ let body=format!("{}\n\n---\nFrom the Pano doc {id}. Read it with the pano tool for its files and comments.",d.markdown.unwrap_or_default());
+ task(&api,&workspace,&d.title.unwrap_or_default(),&body,json!({}),&[],None).await
+ },|t,res,_|match res{Ok(k)=>t.visit(format!("/workspaces/{}/tasks/{}",k.space,k.id)),Err(e)=>t.toast=Some(failure(&e))})
+ })
+    }
+    fn note_card(&self, doc: &Doc, p: Palette, cx: &mut Cx) -> Div {
+        let id = doc.id.clone().unwrap_or_default();
+        let path = format!("/pano/{id}");
+        let edit = format!("{path}?edit=1");
+        let color = paper(doc.color.as_deref().unwrap_or_default());
+        let mut foot = row()
+            .gap(px(6.))
+            .px(px(20.))
+            .h(px(49.))
+            .border_t_1()
+            .border_color(rgba(0x00000019))
+            .child(
+                text(
+                    format!("{} · {}", owner(&self.board, doc), stamp(doc)),
+                    11.,
+                    16.,
+                    color.ink,
+                )
+                .flex_1()
+                .truncate(),
+            );
+        for (label, svg) in [
+            ("Edit", r#"<path d="M4 20l5-1L21 7l-4-4L5 15zM15 5l4 4"/>"#),
+            (
+                "Color",
+                r#"<path d="M12 2C0 2-2 20 11 22q4 0 3-4t4-4C25 14 22 2 12 2z"/><circle cx="7" cy="10" r="1"/><circle cx="12" cy="7" r="1"/>"#,
+            ),
+            (
+                "Delete",
+                r#"<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>"#,
+            ),
+            ("Create task", PLUS),
+        ] {
+            if label == "Create task" && doc.created_by_workspace_id.is_some() {
+                continue;
+            }
+            let edit = edit.clone();
+            let doc = doc.clone();
+            foot = foot.child(
+                button(format!("{label}{id}"), label, p, cx, move |t, w, cx| {
+                    let doc = doc.clone();
+                    match label {
+                        "Edit" => t.visit(edit.clone()),
+                        "Delete" => t.delete_note(doc, p, w, cx),
+                        "Color" => t.choose(
+                            "Paper color",
+                            PAPERS.iter().map(|p| p.label.to_string()).collect(),
+                            None,
+                            p,
+                            w,
+                            cx,
+                            move |t, i, _, cx| t.recolor(doc.clone(), PAPERS[i].name, cx),
+                        ),
+                        _ => t.make_task(doc, p, w, cx),
+                    }
+                })
+                .p(px(4.))
+                .child(icon(svg, 16., color.ink)),
+            )
+        }
+        sheet(color)
+            .h(px(288.))
+            .child(
+                button(format!("open-{id}"), "Open note", p, cx, move |t, _, _| {
+                    t.visit(path.clone())
+                })
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(paper_body(doc, p, cx)),
+            )
+            .child(foot)
+    }
+    fn send_note_chat(&mut self, cx: &mut Cx) {
+        let notes = &mut self.pages.notes;
+        let input = notes.value("board", "Message supervisor", cx);
+        let msg = input.trim();
+        if notes.busy || msg.is_empty() {
+            return;
+        }
+        if self.demo {
+            self.visit("/pano/chat/w0/t0".into());
+            return;
+        }
+        let Some(ws) = self
+            .board
+            .spaces
+            .iter()
+            .find(|s| s.name == "supervisor" && s.parent.is_empty() && s.connected)
+        else {
+            self.toast = Some("Supervisor offline".into());
+            return;
+        };
+        let workspace = ws.id.clone();
+        let mut title = msg
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(80)
+            .collect::<String>();
+        if msg.lines().next().unwrap_or_default().chars().count() > 80 {
+            title.pop();
+            title.push('…')
+        }
+        let tag = notes.tag.clone();
+        let body = format!(
+            "{msg}\n\n---\nSent from Pano. Read the board with the pano tool and reply in this task. {}",
+            tag.as_ref()
+                .map_or(String::new(), |id| format!("Read doc {id} first."))
+        );
+        let opts = json!({"allowAllCommands":notes.allow,"clearContext":notes.clear});
+        let files = notes.uploads.clone();
+        notes.busy = true;
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move { task(&api, &workspace, &title, &body, opts, &files, tag).await },
+            |t, res, cx| {
+                let notes = &mut t.pages.notes;
+                notes.busy = false;
+                match res {
+                    Ok(k) => {
+                        notes.set("board", "Message supervisor", "", cx);
+                        notes.tag = None;
+                        notes.uploads.clear();
+                        notes.allow = false;
+                        notes.clear = false;
+                        if base(&t.path) == "/pano" {
+                            t.visit(k.path("/pano/chat"))
+                        }
+                    }
+                    Err(e) => t.toast = Some(failure(&e)),
+                }
+            },
+        )
+    }
+    fn note_chat(&mut self, p: Palette, cx: &mut Cx) -> Div {
+        let notes = &mut self.pages.notes;
+        let field = notes.field("board", "Message supervisor", "", Mode::Composer, p, cx);
+        let mut area = column().flex_none().p(px(16.)).gap(px(6.));
+        let ws = self
+            .board
+            .spaces
+            .iter()
+            .find(|s| s.name == "supervisor" && s.parent.is_empty());
+        let live = self.demo || ws.is_some_and(|s| s.connected);
+        if !live {
+            let path = ws
+                .map(|s| format!("/workspaces/{}", s.id))
+                .unwrap_or_else(|| "/workspaces/new".into());
+            return area.child(field).child(button("connect","Connect",p,cx,move|t,_,_|t.visit(path.clone())).child(text("Supervisor offline. Connect your supervisor agent to start chatting.   Connect",11.,18.,0xef4444)));
+        }
+        let input = field.read(cx).value().to_string();
+        if let Some(q) = input
+            .rsplit_once('#')
+            .map(|(_, q)| q)
+            .filter(|q| !q.contains('\n'))
+        {
+            for d in notes.docs.iter().filter(|d| matches(d, q, "")).take(5) {
+                let id = d.id.clone();
+                let title = d.title.clone().unwrap_or_default();
+                area = area.child(chip(
+                    format!("mention-{title}"),
+                    format!("#{title}"),
+                    p,
+                    cx,
+                    move |t, _, cx| {
+                        let n = &mut t.pages.notes;
+                        n.tag = id.clone();
+                        let raw = n.value("board", "Message supervisor", cx);
+                        n.set(
+                            "board",
+                            "Message supervisor",
+                            raw.rsplit_once('#').map_or(&raw, |v| v.0),
+                            cx,
+                        )
+                    },
+                ))
+            }
+        }
+        if let Some(doc) = notes.docs.iter().find(|d| d.id == notes.tag) {
+            area = area.child(chip(
+                "untag",
+                format!("#{} ×", doc.title.as_deref().unwrap_or_default()),
+                p,
+                cx,
+                |t, _, _| t.pages.notes.tag = None,
+            ))
+        }
+        for (i, f) in notes.uploads.iter().enumerate() {
+            area = area.child(chip(
+                ("upload", i),
+                format!("{} ×", f.filename.as_deref().unwrap_or_default()),
+                p,
+                cx,
+                move |t, _, _| {
+                    t.pages.notes.uploads.remove(i);
+                },
+            ))
+        }
+        let controls = row()
+            .gap(px(8.))
+            .child(chip("attach", "Attach", p, cx, |t, _, cx| {
+                if t.pages.notes.busy {
+                    return;
+                }
+                t.pages.notes.busy = true;
+                pick(t, cx, |t, res, _| {
+                    t.pages.notes.busy = false;
+                    match res {
+                        Ok(files) => t.pages.notes.uploads.extend(files),
+                        Err(e) => t.toast = Some(failure(&e)),
+                    }
+                })
+            }))
+            .child(chip(
+                "allow",
+                if notes.allow {
+                    "✓ Allow all"
+                } else {
+                    "Allow all"
+                },
+                p,
+                cx,
+                |t, _, _| t.pages.notes.allow = !t.pages.notes.allow,
+            ))
+            .child(chip(
+                "context",
+                if notes.clear {
+                    "✓ Clear context"
+                } else {
+                    "Clear context"
+                },
+                p,
+                cx,
+                |t, _, _| t.pages.notes.clear = !t.pages.notes.clear,
+            ))
+            .child(fill())
+            .child(chip(
+                "send",
+                if notes.busy { "Working…" } else { "Send" },
+                p,
+                cx,
+                |t, _, cx| t.send_note_chat(cx),
+            ));
+        area.child(field).child(controls)
+    }
+    pub(super) fn notes_page(&mut self, p: Palette, w: &Window, cx: &mut Cx) -> Div {
+        let size = width(self, w);
+        if self.path.contains("/chat/") && w.viewport_size().width < px(1024.) {
+            return div();
+        }
+        let n = &mut self.pages.notes;
+        if !n.loading && (!n.loaded || n.revision != self.pages.revision) {
+            n.revision = self.pages.revision;
+            if self.demo {
+                if !n.loaded {
+                    n.docs = demo();
+                    n.loaded = true
+                }
+            } else {
+                n.loading = true;
+                run(
+                    self.profile.clone(),
+                    cx,
+                    |api| async move { r::get_pano().send(&api).await },
+                    |t, res, _| {
+                        let n = &mut t.pages.notes;
+                        n.loaded = true;
+                        n.loading = false;
+                        match res {
+                            Ok(v) => {
+                                n.docs = v.docs.unwrap_or_default();
+                                n.error = None
+                            }
+                            Err(e) => n.error = Some(failure(&e)),
+                        }
+                    },
+                )
+            }
+        }
+        let field = n.field("board", "Filter by title", "", Mode::Field, p, cx);
+        let query = field.read(cx).value().to_owned();
+        let color = n.color.clone();
+        let mut pills = row().flex_wrap().gap(px(6.));
+        for i in 0..=PAPERS.len() {
+            let (id, label, dot) = if i == 0 {
+                ("", "All", None)
+            } else {
+                let s = PAPERS[i - 1];
+                (s.name, s.label, Some(s.dot))
+            };
+            let selected = id == color;
+            pills = pills.child(
+                button(("filter", i), label, p, cx, move |t, _, _| {
+                    let c = &mut t.pages.notes.color;
+                    *c = if c == id { String::new() } else { id.into() }
+                })
+                .px(px(10.))
+                .h(px(26.5))
+                .gap(px(6.))
+                .border_1()
+                .border_color(rgb(if selected { 0xd97706 } else { p.rail }))
+                .rounded_full()
+                .bg(rgb(if selected {
+                    0xd97706
+                } else if self.dark {
+                    p.hover
+                } else {
+                    p.stage
+                }))
+                .children(dot.map(|v| swatch(v, 10.)))
+                .child(
+                    text(label, 11., 16., if selected { 0xffffff } else { p.button })
+                        .font_weight(FontWeight::SEMIBOLD),
+                ),
+            )
+        }
+        let mut grid = column()
+            .gap(px(20.))
+            .px(px(16.))
+            .pb(px(40.))
+            .flex_none()
+            .child(
+                column()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .max_w(px(if size >= 640. { 384. } else { size }))
+                            .relative()
+                            .h(px(34.))
+                            .overflow_hidden()
+                            .child(div().mt(px(-4.)).child(field))
+                            .when(query.is_empty(), |d| {
+                                d.child(
+                                    text("Filter by title", 12., 16., p.muted)
+                                        .absolute()
+                                        .left(px(12.))
+                                        .top(px(9.)),
+                                )
+                            }),
+                    )
+                    .child(pills),
+            );
+        let shown = n
+            .docs
+            .iter()
+            .filter(|d| matches(d, &query, &color))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !query.is_empty() || !color.is_empty() {
+            grid = grid.child(chip(
+                "reset",
+                format!("{} of {}    Reset", shown.len(), n.docs.len()),
+                p,
+                cx,
+                |t, _, cx| {
+                    let n = &mut t.pages.notes;
+                    n.color.clear();
+                    n.set("board", "Filter by title", "", cx)
+                },
+            ))
+        }
+        if let Some(error) = &n.error {
+            grid = grid.child(chip(
+                "retry",
+                format!("{error}   Retry"),
+                p,
+                cx,
+                |t, _, _| t.pages.refresh(),
+            ))
+        }
+        if !n.loaded {
+            grid = grid.child("Loading the Pano…")
+        } else {
+            let mut palette = row().rounded_full().p(px(6.)).gap(px(6.)).bg(rgb(p.hover));
+            for s in PAPERS {
+                palette = palette.child(
+                    button(s.name, s.label, p, cx, move |t, _, _| {
+                        t.visit(format!("/pano/new?color={}", s.name))
+                    })
+                    .child(swatch(s.swatch, 20.)),
+                )
+            }
+            let new=column().flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).border_1().border_dashed().border_color(rgb(p.rail)).rounded(px(6.))
+ .child(button("new-note","New note",p,cx,|t,_,_|t.visit("/pano/new".into())).flex_col().gap(px(12.)).child(row().size(px(48.)).justify_center().rounded(px(12.)).bg(rgb(0xffdcb5)).child(icon(PLUS,24.,0x7a3d06))).child(text("New note",16.,24.,p.button).font_weight(FontWeight::BLACK)))
+ .child(text(if n.docs.is_empty(){"Nothing on the Pano yet. Agents post here with the pano tool, or write the first note."}else{"Pick its paper, or press N"},11.,16.5,p.quiet).text_center()).child(palette);
+            let mut cards = vec![new];
+            if !n.docs.is_empty() && shown.is_empty() {
+                cards.push(text("No matching notes", 11., 16., p.quiet).flex_1())
+            }
+            cards.extend(shown.iter().map(|d| self.note_card(d, p, cx)));
+            grid = grid.child(layout(cards, columns(size)))
+        }
+        let list=column().flex_1().min_h_0().id("pano").track_scroll(self.scrolls.entry("/pano".into()).or_default()).overflow_y_scroll()
+ .child(heading(size,"Docs every workspace's agents share. An agent posts one and passes its id to the agents that need it.",p)).child(grid);
+        column()
+            .min_w_0()
+            .flex_1()
+            .h_full()
+            .p(px(8.))
+            .child(list)
+            .when(
+                w.viewport_size().width >= px(1024.) && !self.path.contains("/chat/"),
+                |d| d.child(self.note_chat(p, cx)),
+            )
+    }
+}
+pub(super) fn heading(size: f32, subtitle: &str, p: Palette) -> Div {
+    column()
+        .flex_none()
+        .px(px(16.))
+        .pt(px(if size < 768. { 16. } else { 8. }))
+        .pb(px(24.))
+        .gap(px(2.))
+        .child(
+            text(
+                "Pano",
+                if size < 768. { 18. } else { 24. },
+                if size < 768. { 22.5 } else { 30. },
+                p.button,
+            )
+            .font_weight(FontWeight::BLACK),
+        )
+        .child(text(subtitle.to_owned(), 12., 16., p.quiet))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filter_and_columns() {
+        let docs = demo();
+        assert!(matches(&docs[0], " FIELD ", "yellow"));
+        assert!(!matches(&docs[0], "", "blue"));
+        assert_eq!(paper("unknown").name, "yellow");
+        assert_eq!(
+            [527., 528., 912., 1168., 1424.].map(columns),
+            [1, 2, 3, 4, 5]
+        );
+    }
+    #[test]
+    fn file_budgets() {
+        let path = std::path::PathBuf::from("Cargo.toml");
+        assert!(upload_files(vec![path.clone()], 2, 4096).is_err());
+        let len = path.metadata().unwrap().len();
+        assert!(upload_files(vec![path.clone()], len, len).is_err());
+        assert_eq!(upload_files(vec![path], len, 2 * len).unwrap().len(), 1);
+    }
 }

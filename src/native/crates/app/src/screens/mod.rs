@@ -26,7 +26,6 @@ mod new_organization;
 mod no_organization;
 mod no_plan;
 mod not_found;
-mod pano;
 mod pano_doc;
 pub(crate) mod session_terminal;
 mod skills;
@@ -113,7 +112,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V018" => machines::render,
         "V019" => return Outlet::Account(not_found::render),
         "V020" => pano_doc::render,
-        "V021" => pano::render,
+        "V021" => return Outlet::Boards,
         "V022" => return Outlet::Workspace,
         "V023" => return Outlet::Workspace,
         "V024" => session_terminal::render,

@@ -219,7 +219,11 @@ impl Desktop {
     }
     fn team(&self) -> &str {
         if self.path.starts_with("/teams/") {
-            self.path.split_once("/tasks").or_else(|| self.path.split_once("/kanban")).or_else(|| self.path.split_once("/pano")).map_or("", |v| v.0)
+            self.path
+                .split_once("/tasks")
+                .or_else(|| self.path.split_once("/kanban"))
+                .or_else(|| self.path.split_once("/pano"))
+                .map_or("", |v| v.0)
         } else {
             ""
         }
@@ -234,7 +238,21 @@ impl Desktop {
         }
         let k = &event.keystroke;
         let cmd = k.modifiers.control || k.modifiers.platform;
-        if !k.modifiers.alt && !matches!(k.key.as_str(), "escape" | "tab") && self.work.editing(_w, cx) {
+        if !k.modifiers.alt
+            && !matches!(k.key.as_str(), "escape" | "tab")
+            && (self.work.editing(_w, cx) || self.pages.editing(_w, cx))
+        {
+            return;
+        }
+        if self.path == "/pano"
+            && k.key == "n"
+            && !cmd
+            && !k.modifiers.alt
+            && self.popup.is_none()
+            && self.commands.is_none()
+        {
+            self.visit("/pano/new".into());
+            cx.notify();
             return;
         }
         if !self.demo && !self.connection.signed && k.key != "tab" {
@@ -747,6 +765,7 @@ impl Render for Desktop {
                                 this.collapsed = false
                             }
                         })
+                        .occlude()
                         .gap(px(8.))
                         .px(px(16.))
                         .h(px(29.))
