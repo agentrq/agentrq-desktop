@@ -100,7 +100,8 @@ To go back, quit AgentRQ and install the last known good version from
 version option above. If the installer refuses a downgrade, remove the
 application first and retain its data. The previous version reads its own
 profiles and sessions. Expired sessions require sign-in. New local changes
-do not sync back. Decline the newer update while staying on that version.
+do not sync back. The previous Tauri app downloads the newer release by itself
+and installs it when you quit, so going back to it lasts only until then.
 
 ## Build from source
 
