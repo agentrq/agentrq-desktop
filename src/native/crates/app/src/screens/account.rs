@@ -342,7 +342,11 @@ impl Page {
         }
         if self.error.is_empty() {
             let key = key.to_owned();
+            // A read is not an action of the person's: "Saved" stays up while
+            // the page it saved loads again.
+            let said = self.message.clone();
             self.run(work, move |page, value, _| page.data[key] = value, cx);
+            self.message = said;
         }
         None
     }
@@ -430,6 +434,27 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ::core::prelude::v1::test;
+    #[gpui::test]
+    fn a_reload_keeps_the_confirmation(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        let page = cx.new(|_| {
+            Page::new(
+                gpui::WeakEntity::new_invalid(),
+                |_, _| gpui::div(),
+                "/account",
+                "p",
+                false,
+                false,
+            )
+        });
+        page.update(cx, |page, cx| {
+            page.refresh();
+            let data = page.read("x", Value::Null, |_, _| async { Ok(Value::Null) }, cx);
+            assert!(data.is_none());
+            assert_eq!(page.message, "Saved");
+        });
+    }
     #[test]
     fn recovery_pages() {
         let target = |v| landing(&serde_json::from_value(v).unwrap());

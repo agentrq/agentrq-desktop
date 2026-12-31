@@ -126,7 +126,14 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         )
     }
     if ended {
-        o.term = None;
+        // A terminal that saw the end is kept, or `prepare` would connect to
+        // the dead session again while the page still reads "running".
+        if o.term
+            .as_ref()
+            .is_some_and(|t| t.read(cx).status() != Status::Ended)
+        {
+            o.term = None;
+        }
         return page.child(
             o.card()
                 .flex_1()
