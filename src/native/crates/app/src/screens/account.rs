@@ -623,3 +623,57 @@ impl Page {
         }
     }
 }
+
+impl Page {
+    pub fn sign_out(&self, cx: &mut Context<Self>) {
+        let _ = self
+            .desktop
+            .update(cx, |d, _| d.dispatch(crate::worker::Command::Logout));
+    }
+    pub fn reload(&self, cx: &mut Context<Self>) {
+        let _ = self.desktop.update(cx, |d, _| d.reload_account());
+    }
+    pub fn panel(&mut self, url: &str, cx: &mut Context<Self>) {
+        if !url.starts_with("https://") {
+            self.error = "The server did not return a secure link.".into();
+            return;
+        }
+        let _ = self
+            .desktop
+            .update(cx, |d, cx| d.open_account_page(url.to_owned(), cx));
+    }
+    pub fn switch(p: &mut Self, reply: Value, cx: &mut Context<Self>) {
+        let Some(id) = reply["accountId"].as_str().filter(|id| !id.is_empty()) else {
+            p.reload(cx);
+            return;
+        };
+        p.run(
+            request!(r::post_auth_refresh_account(
+                &r::PostAuthRefreshAccountBody {
+                    account_id: Some(id.into()),
+                    ..Default::default()
+                }
+            )),
+            |p, _, cx| p.reload(cx),
+            cx,
+        )
+    }
+    pub fn accounts(&mut self, cx: &mut Context<Self>) -> Option<Value> {
+        let role = if self.path.starts_with("/no-plan") {
+            "member"
+        } else {
+            "admin"
+        };
+        self.read("accounts",json!({"accounts":[{"role":role,"accountId":"kai","name":"Studio","founder":true}],"canCreate":true}),request!(r::get_organizations()),cx)
+    }
+    pub fn member(&self) -> bool {
+        let user = &self.data["user"];
+        let id = user
+            .get("accountId")
+            .filter(|s| !s.is_null())
+            .unwrap_or(&user["id"]);
+        list(&self.data["accounts"]["accounts"])
+            .iter()
+            .any(|a| a["accountId"] == *id && a["role"] == "member")
+    }
+}
