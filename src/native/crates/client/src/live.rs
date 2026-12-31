@@ -430,16 +430,33 @@ async fn connect(api: &Api, tx: &Sender, delay: &mut u64) -> Result<()> {
             .ok_or_else(|| Error::Network("stream ended".into()))?;
         *delay = sse::INITIAL_RECONNECT_DELAY;
         for line in parser.feed(&utf.decode(&chunk).replace('\r', "")) {
-            let _ = tx.send(match serde_json::from_str(&line) {
-                Ok(e) => Command::Data(e),
+            let _ = tx.send(match decode_event(&line) {
+                Ok(None) => continue,
+                Ok(Some(e)) => Command::Data(e),
                 Err(err) => Command::Malformed(err.into()),
             });
         }
     }
 }
 
+// The multiplexed stream sends an empty JSON object for its named ping.
+// The shared SSE parser has already removed the event name.
+fn decode_event(line: &str) -> serde_json::Result<Option<Event>> {
+    if line.trim() == "{}" {
+        return Ok(None);
+    }
+    serde_json::from_str(line).map(Some)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ignore_stream_ping_only() {
+        assert!(super::decode_event(" {} ").unwrap().is_none());
+        assert!(super::decode_event(r#"{"other":1}"#).is_err());
+        assert_eq!(super::decode_event(r#"{"type":"message.created"}"#).unwrap().unwrap().kind, "message.created");
+    }
+
     use super::*;
     use serde_json::json;
     fn event(kind: &str, payload: Value) -> Event {
