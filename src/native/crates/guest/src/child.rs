@@ -190,6 +190,10 @@ impl Child {
         if browser {
             super::macos::watch(&web, &pending);
         }
+        #[cfg(feature = "preview")]
+        if std::env::var_os("AGENTRQ_PREVIEW_SMOKE_DIR").is_some() {
+            super::smoke::track(&web, temporary.as_ref());
+        }
         web.load_url(url).map_err(|e| e.to_string())?;
         Ok(Self {
             #[cfg(target_os = "macos")]

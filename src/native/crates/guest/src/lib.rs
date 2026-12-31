@@ -20,6 +20,8 @@ pub fn application(app: Application) -> Application {
 }
 
 mod child;
+#[cfg(feature = "preview")]
+pub mod smoke;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

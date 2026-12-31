@@ -5,6 +5,7 @@
 // Run outside the application so an abort, early exit or stalled UI fails CI.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -34,15 +35,47 @@ writeFileSync('sample.pdf', pdf + xref + 'trailer\n<</Root 1 0 R/Size 5>>\nstart
 
 const verified = new Set()
 const focus = new Set()
+// Prove each page is active first. Its close marker is written by the UI
+// thread immediately after dropping the engine, before any process sampling.
+const probes = {
+  timer: "setInterval(() => fetch('/tick/timer', {cache:'no-store'}), 250)",
+  socket: `const ws = new WebSocket('ws://' + location.host + '/live')
+    ws.onopen = () => setInterval(() => ws.send('tick'), 250)`,
+  audio: `const ctx = new AudioContext(), tone = ctx.createOscillator(), gain = ctx.createGain()
+    gain.gain.value = 0.01
+    tone.connect(gain).connect(ctx.destination)
+    tone.start()
+    ctx.resume()
+    let last = 0
+    setInterval(() => {
+      if (ctx.state === 'running' && ctx.currentTime > last) {
+        last = ctx.currentTime
+        fetch('/tick/audio', {cache:'no-store'})
+      }
+    }, 250)`
+}
+const ticks = new Map()
+const late = new Set()
+let connected = false
+function tick(name) {
+  if (existsSync(name + '.closed')) late.add(name)
+  ticks.set(name, (ticks.get(name) || 0) + 1)
+}
 const server = createServer(async (req, res) => {
   const path = req.url
   log(req.method + ' ' + path + '\n')
   let body = ''
   for await (const chunk of req) body += chunk
   if (path === '/focus' || path === '/blur' || path === '/input') focus.add(path)
-  if (path === '/' || path === '/provider') {
+  const probe = path.slice(1)
+  if (Object.hasOwn(probes, probe)) {
     res.setHeader('Content-Type', 'text/html')
-    return res.end(path === '/' ? `<h1>Side panel</h1><input autofocus>
+    return res.end(`<h1>${probe}</h1><script>${probes[probe]}</script>`)
+  }
+  if (path.startsWith('/tick/')) tick(path.slice(6))
+  if (path === '/browser' || path === '/provider') {
+    res.setHeader('Content-Type', 'text/html')
+    return res.end(path === '/browser' ? `<h1>Side panel</h1><input autofocus>
       <script>
         oninput = () => fetch('/input')
         onfocus = () => fetch('/focus')
@@ -74,6 +107,19 @@ const server = createServer(async (req, res) => {
   if (path === '/api/v1/auth/refresh') res.statusCode = 401
   res.end('{}')
 })
+server.on('upgrade', (req, socket) => {
+  if (req.url !== '/live') return socket.destroy()
+  const accept = createHash('sha1').update(req.headers['sec-websocket-key'] +
+    '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
+  connected = true
+  socket.on('data', bytes => {
+    if ((bytes[0] & 15) === 8) return socket.end(Buffer.from([0x88, 0]))
+    tick('socket')
+  })
+  socket.on('error', err => log(err.message + '\n'))
+  socket.on('close', () => { connected = false })
+})
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 
@@ -86,9 +132,14 @@ function engines(label) {
   return rows
 }
 const baseline = new Set(engines('before'))
-async function drained() {
+async function drained(label, quitting = false) {
   for (let i = 0; i < 30; i++) {
-    if (engines('after').every(row => baseline.has(row))) return
+    const live = engines(label).filter(row => !baseline.has(row))
+    if (!live.length) return
+    // WKWebView can keep a warm renderer and one of each shared helper.
+    if (mac && !quitting && ['WebContent', 'Networking', 'GPU'].every(
+      type => live.filter(row => row.endsWith('.' + type)).length <= 1
+    ) && live.every(row => /\.(WebContent|Networking|GPU)$/.test(row))) return
     await sleep(1000)
   }
   assert.fail('Webview process survived close')
@@ -129,14 +180,26 @@ try {
           const name = readFileSync('capture','utf8')
           if (!name) continue
           log('capture ' + name + '\n')
-          if (name === 'browser') assert(engines('open').some(row => !baseline.has(row)))
-          if (name === 'closed' || name === 'provider') await drained()
+          if (Object.hasOwn(probes, name)) {
+            for (let i = 0; i < 60 && !(ticks.get(name) >= 3); i++) await sleep(250)
+            assert(ticks.get(name) >= 3, name + ' never active')
+          }
+          if (name.startsWith('after-') || name === 'provider') {
+            await sleep(1500)
+            await drained(name)
+            assert(!connected, 'WebSocket survived close')
+            assert.deepEqual([...late], [], 'activity after close')
+            log('released ' + name + ' ' + JSON.stringify(Object.fromEntries(ticks)) + '\n')
+          } else if (['browser','timer','socket','audio','html','pdf','png'].includes(name)) {
+            assert(engines(name).some(row => !baseline.has(row)), name + ' has no engine')
+          }
           if (!windows && !mac && name === 'browser') {
             const bounds = execFileSync('xdotool', ['search','--name','AgentRQ Preview','getwindowgeometry','--shell']).toString()
             const [x,y,w] = ['X','Y','WIDTH'].map(k => Number(bounds.match(new RegExp(k + '=(\\d+)'))[1]))
             execFileSync('xdotool', ['mousemove',String(x+w-230),String(y+130),'click','1','type','guest'])
           }
-          screenshot(name)
+          if (!name.startsWith('after-')) screenshot(name)
+          await sleep(100)
           unlinkSync('capture')
         }
         await sleep(150)
@@ -145,7 +208,8 @@ try {
       assert(!existsSync(panic), 'panic at shutdown')
       assert(existsSync(phase + '.done'), phase + ' exited early')
       if (!demo) assert(verified.has(phase))
-      await drained()
+      await drained(phase + ' quit', true)
+      assert.deepEqual([...late], [], 'activity after close')
     } finally {
       child.kill()
       if (existsSync(panic)) log(readFileSync(panic))

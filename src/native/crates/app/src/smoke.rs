@@ -39,6 +39,17 @@ async fn capture(name: &str, cx: &mut AsyncWindowContext) {
     }
 }
 
+async fn released(cx: &mut AsyncWindowContext) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !guest::smoke::released() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "guest view or private store retained"
+        );
+        frame(cx).await;
+    }
+}
+
 pub fn run(w: &Window, cx: &mut Context<Desktop>) {
     cx.spawn_in(w, async move |app, cx| {
         macro_rules! view {
@@ -81,6 +92,9 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
             }
             while !view!(|d, _, _| d.connection.signed) {
                 frame(cx).await;
+            }
+            if phase == "provider" {
+                released(cx).await;
             }
             capture(&phase, cx).await;
         } else {
@@ -142,10 +156,10 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                 capture("help", cx).await;
                 key!("escape");
                 assert!(view!(|d, _, _| d.popup.is_none()));
-                for name in ["browser", "html", "pdf", "png"] {
+                for name in ["browser", "timer", "socket", "audio", "html", "pdf", "png"] {
                     view!(|d, _, cx| {
-                        if name == "browser" {
-                            d.panel_url = Some(url.clone());
+                        if matches!(name, "browser" | "timer" | "socket" | "audio") {
+                            d.panel_url = Some(format!("{url}/{name}"));
                             d.panel = true;
                         } else {
                             let file = format!("sample.{name}");
@@ -176,8 +190,13 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                         assert!(view!(|d, _, _| d.commands.is_none()));
                     }
                     view!(|d, _, cx| d.close_guest(cx));
-                    frame(cx).await;
+                    fs::write(format!("{name}.closed"), "closed").unwrap();
+                    released(cx).await;
+                    capture(&format!("after-{name}"), cx).await;
                 }
+                // Save a size that fits the 1024x768 Windows desktop. A larger
+                // window is deliberately clamped to the display on restore.
+                view!(|_, w, _| w.resize(size(px(980.), px(660.))));
                 capture("closed", cx).await;
             }
             let bounds = view!(|_, w, _| w.window_bounds().get_bounds());
