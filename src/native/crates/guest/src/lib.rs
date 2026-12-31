@@ -26,6 +26,8 @@ mod linux;
 mod macos;
 mod policy;
 mod preview;
+mod sign_in;
+pub use sign_in::{CANCELLED, Outcome, SignIn};
 mod toolbar;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -61,6 +63,7 @@ pub struct Panel {
     dir: PathBuf,
     dark: bool,
     child: Option<Child>,
+    login: Option<SignIn>,
     bounds: Rc<Cell<Option<Rect>>>,
     last: Option<Rect>,
     address: Entity<Field>,
@@ -96,7 +99,33 @@ impl Panel {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(guest, None, root, profile, dark, w, cx)
+    }
+    /// The native sign-in screen is the only caller that can provision a reply.
+    pub fn sign_in(login: SignIn, dark: bool, w: &Window, cx: &mut Context<Self>) -> Self {
+        let guest = Guest::SidePanel(login.address().to_owned());
+        Self::build(
+            guest,
+            Some(login),
+            PathBuf::new(),
+            "signin".into(),
+            dark,
+            w,
+            cx,
+        )
+    }
+    fn build(
+        guest: Guest,
+        login: Option<SignIn>,
+        root: PathBuf,
+        profile: String,
+        dark: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let signing_in = login.is_some();
         let url = match &guest {
+            Guest::SidePanel(url) if signing_in => url.clone(),
             Guest::SidePanel(url) => policy::address(url).unwrap_or_default(),
             Guest::Attachment(_) => preview::URL.into(),
         };
@@ -113,9 +142,11 @@ impl Panel {
         .detach();
         let load = store.clone();
         cx.spawn_in(w, async move |this, cx| {
-            cx.background_executor()
-                .spawn(async move { load.load() })
-                .await;
+            if !signing_in {
+                cx.background_executor()
+                    .spawn(async move { load.load() })
+                    .await;
+            }
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(16))
@@ -140,6 +171,7 @@ impl Panel {
             store,
             dark,
             child: None,
+            login,
             bounds: Default::default(),
             last: None,
             permissions: false,
@@ -155,7 +187,7 @@ impl Panel {
             found: Default::default(),
             generation: 0,
             width: None,
-            full: false,
+            full: signing_in,
             covered: false,
             focus: cx.focus_handle(),
             inset: 0.,
@@ -176,8 +208,12 @@ impl Panel {
         }
     }
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.closed {
+            return;
+        }
         self.dismiss();
         self.child = None;
+        self.login.take();
         #[cfg(target_os = "linux")]
         if gtk::is_initialized_main_thread() {
             cx.spawn(async move |_, cx| {
@@ -208,7 +244,8 @@ impl Panel {
         }
     }
     fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
-        if !policy::web(&url) || !matches!(self.guest, Guest::SidePanel(_)) {
+        if self.login.is_some() || !policy::web(&url) || !matches!(self.guest, Guest::SidePanel(_))
+        {
             return;
         }
         self.dismiss();
@@ -286,13 +323,20 @@ impl Panel {
                 self.loading = false;
                 self.error = Some("The page stopped responding.".into())
             }
-            Event::Find => self.open_find(w, cx),
+            Event::Find if self.login.is_none() => self.open_find(w, cx),
             Event::Count(id, count) if id == self.generation => {
                 self.found = self.search.counted(count)
             }
             _ => return,
         }
         cx.notify()
+    }
+    fn end_login(&mut self, result: Outcome, cx: &mut Context<Self>) {
+        let login = self.login.take();
+        self.close(cx);
+        if let Some(login) = login {
+            login.finish(result)
+        }
     }
     fn tick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.closed {
@@ -302,10 +346,24 @@ impl Panel {
         if self.child.is_some() {
             linux::pump()
         }
+        if let Some(login) = &self.login
+            && let Err(reason) = login.check(Instant::now())
+        {
+            self.end_login(Err(reason), cx);
+            return;
+        }
         let Some(b) = self.bounds.get() else { return };
         if self.child.is_none() && !self.url.is_empty() && self.error.is_none() && !self.permissions
         {
-            match Child::new(w, b, &self.guest, &self.dir, &self.profile, &self.url) {
+            match Child::new(
+                w,
+                b,
+                &self.guest,
+                self.login.as_ref(),
+                &self.dir,
+                &self.profile,
+                &self.url,
+            ) {
                 Ok(c) => {
                     self.child = Some(c);
                     self.last = Some(b);
@@ -319,7 +377,24 @@ impl Panel {
         while let Some(e) = self.child.as_ref().and_then(|c| c.events.try_recv().ok()) {
             self.event(e, w, cx)
         }
+        if self.login.is_some() && self.error.is_some() {
+            self.end_login(Err("Cannot load the sign-in page"), cx);
+            return;
+        }
         let Some(c) = &self.child else { return };
+        if let Some(login) = self.login.as_mut() {
+            if let Ok(address) = c.web.url()
+                && policy::web(&address)
+                && self.url != address
+            {
+                self.url = address;
+                cx.notify();
+            }
+            if let Some(outcome) = login.poll(c, Instant::now()) {
+                self.end_login(outcome, cx);
+                return;
+            }
+        }
         let visible = !self.covered && !self.permissions && self.error.is_none() && !self.dragging;
         if self.visible != visible {
             if !visible {
@@ -410,6 +485,42 @@ mod tests {
 #[cfg(test)]
 mod state_tests {
     use super::{Event, Guest, Panel};
+    #[gpui::test]
+    fn private_panel_disables_browser_actions_and_closes_once(cx: &mut gpui::TestAppContext) {
+        for timeout in [false, true] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut request = client::sign_in::start("https://server.test").unwrap();
+            if timeout {
+                request.deadline = std::time::Instant::now();
+            }
+            let login = super::SignIn::new(request, move |outcome| tx.send(outcome).unwrap());
+            let (panel, cx) = cx.add_window_view(move |w, cx| Panel::sign_in(login, false, w, cx));
+            cx.update(|w, app| {
+                panel.update(app, |panel, cx| {
+                    panel.event(Event::Open("https://elsewhere.test/".into()), w, cx);
+                    panel.event(Event::Find, w, cx);
+                    assert!(!panel.finding);
+                    assert_eq!(panel.url, "https://server.test/login");
+                    if timeout {
+                        panel.tick(w, cx);
+                    } else {
+                        panel.session_changed(None, cx);
+                    }
+                    assert!(panel.closed && panel.login.is_none() && panel.child.is_none());
+                    panel.close(cx);
+                })
+            });
+            assert_eq!(
+                rx.try_recv().unwrap().unwrap_err(),
+                if timeout {
+                    "Sign-in timed out"
+                } else {
+                    super::CANCELLED
+                }
+            );
+            assert!(rx.try_recv().is_err());
+        }
+    }
     #[gpui::test]
     fn session_and_navigation_events(cx: &mut gpui::TestAppContext) {
         for next in [None, Some("bob")] {

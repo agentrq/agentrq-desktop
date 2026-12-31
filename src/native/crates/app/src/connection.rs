@@ -16,6 +16,7 @@ pub(super) struct Connection {
     password: String,
     secret: Option<FocusHandle>,
     busy: bool,
+    pub(super) login: Option<guest::SignIn>,
     profiles: Vec<(String, String)>,
     pub signed: bool,
     pub teams: Vec<(String, String)>,
@@ -81,7 +82,15 @@ impl Desktop {
                     });
                 }
             }
-            Update::Browser(url) => cx.open_url(&url),
+            Update::Browser(login) => {
+                self.close_guest(cx);
+                self.connection.login = Some(login);
+            }
+            Update::LoginEnded(message) => {
+                self.close_guest(cx);
+                self.connection.busy = false;
+                self.toast = message;
+            }
             Update::Signed(name, api, id) => {
                 cx.set_global(terminal::SessionClient(api));
                 self.profile = id;
@@ -353,15 +362,32 @@ impl Desktop {
                     }),
             );
         for provider in client::auth::OAUTH_PROVIDERS {
+            let label = match provider {
+                "google" => "Google",
+                "github" => "GitHub",
+                other => other,
+            };
             box_ = box_.child(
                 button(provider, provider, p, cx, move |t, _, cx| {
                     t.login(Some(provider), cx)
                 })
                 .h(px(28.))
                 .justify_center()
-                .child(format!("Continue with {provider}")),
+                .child(format!("Continue with {label}")),
             )
         }
+        box_ = box_.child(
+            button(
+                "other-provider",
+                "Other sign-in options",
+                p,
+                cx,
+                |t, _, cx| t.login(Some(""), cx),
+            )
+            .h(px(28.))
+            .justify_center()
+            .child("Other sign-in options"),
+        );
         if self.connection.profiles.len() > 1 {
             box_ = box_.child(self.profile_list(p, cx))
         }

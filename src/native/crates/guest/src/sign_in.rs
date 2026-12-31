@@ -1,0 +1,187 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Only a native caller can supply the one-shot reply. The profile worker owns
+//! verification. No session, application cookie jar or IPC is exposed here.
+use crate::{child::Child, policy};
+use client::sign_in::{Cookie, Start};
+use std::time::{Duration, Instant};
+use url::Url;
+
+pub type Outcome = Result<Vec<Cookie>, &'static str>;
+pub const CANCELLED: &str = "Sign-in cancelled";
+const TIMEOUT: &str = "Sign-in timed out";
+const UNAVAILABLE: &str = "Cannot open the sign-in page";
+
+pub struct SignIn {
+    start: Start,
+    reply: Option<Box<dyn FnOnce(Outcome) + Send>>,
+    next: Instant,
+}
+impl SignIn {
+    pub fn new(start: Start, reply: impl FnOnce(Outcome) + Send + 'static) -> Self {
+        Self {
+            start,
+            reply: Some(Box::new(reply)),
+            next: Instant::now(),
+        }
+    }
+    pub(crate) fn address(&self) -> &str {
+        self.start.url.as_str()
+    }
+    pub(crate) fn check(&self, now: Instant) -> Result<(), &'static str> {
+        if now >= self.start.deadline {
+            return Err(TIMEOUT);
+        }
+        if !policy::web(self.address())
+            || self.start.url.host_str() != Some(self.start.allowed_host.as_str())
+            || self.start.cookie_names != [client::auth::AUTH_COOKIE]
+        {
+            return Err(UNAVAILABLE);
+        }
+        Ok(())
+    }
+    pub(crate) fn finish(mut self, result: Outcome) {
+        if let Some(reply) = self.reply.take() {
+            reply(result)
+        }
+    }
+
+    // Run from the GPUI timer, never inside a webview navigation callback.
+    // Inspect the whole private jar: the refresh cookie has its own path.
+    pub(crate) fn poll(&mut self, child: &Child, now: Instant) -> Option<Outcome> {
+        if let Err(reason) = self.check(now) {
+            return Some(Err(reason));
+        }
+        if !child.is_sign_in() {
+            return Some(Err(UNAVAILABLE));
+        }
+        if now < self.next {
+            return None;
+        }
+        self.next = now + Duration::from_millis(200);
+        let current = child.web.url().ok().and_then(|url| Url::parse(&url).ok());
+        if current.is_none_or(|url| url.origin() != self.start.url.origin()) {
+            return None;
+        }
+        let cookies = match child.web.cookies() {
+            Ok(cookies) => cookies,
+            Err(_) => return Some(Err("Cannot read sign-in cookies")),
+        };
+        if let Err(reason) = self.check(Instant::now()) {
+            return Some(Err(reason));
+        }
+        select(&self.start, cookies)
+    }
+}
+impl Drop for SignIn {
+    fn drop(&mut self) {
+        if let Some(reply) = self.reply.take() {
+            reply(Err(CANCELLED))
+        }
+    }
+}
+
+fn select(start: &Start, cookies: Vec<Cookie>) -> Option<Outcome> {
+    let now = wry::cookie::time::OffsetDateTime::now_utc();
+    let mut selected: Vec<Cookie> = Vec::new();
+    for cookie in cookies {
+        let name = cookie.name();
+        if !(start.cookie_names.contains(&name) || matches!(name, "rt" | "dev"))
+            || !cookie
+                .domain()
+                .is_some_and(|domain| domain.eq_ignore_ascii_case(&start.allowed_host))
+            || cookie.value().is_empty()
+            || cookie
+                .expires_datetime()
+                .is_some_and(|expires| expires <= now)
+            || cookie.max_age().is_some_and(|age| !age.is_positive())
+            || (cookie.secure() == Some(true) && start.url.scheme() != "https")
+        {
+            continue;
+        }
+        if selected.iter().any(|c| c.name() == name) {
+            return Some(Err("Ambiguous sign-in cookies"));
+        }
+        selected.push(cookie)
+    }
+    selected
+        .iter()
+        .any(|c| start.cookie_names.contains(&c.name()))
+        .then_some(Ok(selected))
+}
+
+/// Keep the private engine's user-data directory alive until after the
+/// webview and context drop. WebView2 may briefly retain file handles.
+pub(crate) struct Temporary(pub tempfile::TempDir);
+#[cfg(target_os = "windows")]
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let path = self.0.path().to_owned();
+        if std::fs::remove_dir_all(&path).is_err() {
+            std::thread::spawn(move || {
+                for _ in 0..100 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if !path.exists() || std::fs::remove_dir_all(&path).is_ok() {
+                        break;
+                    }
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn start() -> Start {
+        client::sign_in::start("https://auth.example.org").unwrap()
+    }
+    fn cookie(name: &'static str, host: &'static str) -> Cookie {
+        Cookie::build((name, "value")).domain(host).build()
+    }
+    #[test]
+    fn only_a_current_server_session_completes_the_request() {
+        let start = start();
+        let access = cookie("at", "AUTH.EXAMPLE.ORG");
+        let mut expired = access.clone();
+        expired.make_removal();
+        let mut empty = access.clone();
+        empty.set_value("");
+        let mut jar = vec![
+            empty,
+            expired,
+            Cookie::new("at", "missing-domain"),
+            cookie("at", "example.org"),
+            cookie("at", "provider.auth.example.org"),
+            cookie("at", "auth.example.org.example.net"),
+            cookie("other", "auth.example.org"),
+            cookie("rt", "auth.example.org"),
+        ];
+        assert!(select(&start, jar.clone()).is_none());
+        jar.push(access.clone());
+        assert_eq!(select(&start, jar.clone()).unwrap().unwrap().len(), 2);
+        jar.push(access);
+        assert!(select(&start, jar).unwrap().is_err());
+    }
+    #[test]
+    fn cancellation_deadline_and_invalid_requests_fail_closed() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut login = SignIn::new(start(), move |outcome| tx.send(outcome).unwrap());
+        assert!(login.check(Instant::now()).is_ok());
+        assert_eq!(login.check(login.start.deadline), Err(TIMEOUT));
+        login.start.allowed_host = "example.org".into();
+        assert_eq!(login.check(Instant::now()), Err(UNAVAILABLE));
+        login.start = start();
+        login.start.cookie_names = &["other"];
+        assert_eq!(login.check(Instant::now()), Err(UNAVAILABLE));
+        drop(login);
+        assert_eq!(rx.recv().unwrap().unwrap_err(), CANCELLED);
+        assert!(rx.recv().is_err());
+        let (tx, rx) = std::sync::mpsc::channel();
+        SignIn::new(start(), move |outcome| tx.send(outcome).unwrap()).finish(Err(TIMEOUT));
+        assert_eq!(rx.recv().unwrap().unwrap_err(), TIMEOUT);
+        assert!(rx.recv().is_err());
+    }
+}

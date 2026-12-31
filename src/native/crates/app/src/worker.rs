@@ -37,7 +37,8 @@ pub enum Command {
 }
 pub enum Update {
     Profiles(String, Vec<(String, String)>, bool),
-    Browser(String),
+    Browser(guest::SignIn),
+    LoginEnded(Option<String>),
     Signed(String, Api, String),
     SignedOut,
     Board(Board),
@@ -118,7 +119,12 @@ async fn run(
                     match login_user(&mut profiles_store, cmd, &out).await {
                         Ok(u) => u,
                         Err(e) => {
-                            let _ = out.send(Update::Failed(None, e.to_string())).await;
+                            let message = match e {
+                                Error::Invalid(guest::CANCELLED) => None,
+                                Error::Invalid(reason) => Some(reason.into()),
+                                _ => Some(e.to_string()),
+                            };
+                            let _ = out.send(Update::LoginEnded(message)).await;
                             continue;
                         }
                     }
@@ -154,6 +160,44 @@ async fn run(
     }
     Ok(())
 }
+fn provider_request(
+    mut request: client::sign_in::Start,
+    token: &str,
+) -> Result<client::sign_in::Start> {
+    // Built-in buttons go straight to their provider. Other providers are
+    // selected on the server's login page. Never accept an arbitrary URL.
+    if !token.is_empty() {
+        if !client::auth::OAUTH_PROVIDERS.contains(&token) {
+            return Err(Error::Invalid("Unknown sign-in provider"));
+        }
+        request
+            .url
+            .path_segments_mut()
+            .map_err(|_| Error::Invalid("Invalid login URL"))?
+            .pop()
+            .extend(["api", "v1", "auth", token, "login"]);
+    }
+    Ok(request)
+}
+
+#[test]
+fn provider_routes_are_bound_to_the_server() {
+    let request = client::sign_in::start("https://server.test").unwrap();
+    assert_eq!(
+        provider_request(request.clone(), "").unwrap().url,
+        request.url
+    );
+    for provider in client::auth::OAUTH_PROVIDERS {
+        let route = provider_request(request.clone(), provider).unwrap();
+        assert_eq!(
+            route.url.as_str(),
+            format!("https://server.test/api/v1/auth/{provider}/login")
+        );
+        assert_eq!(route.allowed_host, request.allowed_host);
+        assert_eq!(route.deadline, request.deadline);
+    }
+    assert!(provider_request(request, "https://elsewhere.test/").is_err());
+}
 async fn login_user(
     p: &mut Profiles,
     cmd: Command,
@@ -169,12 +213,25 @@ async fn login_user(
     }
     let session = p.active()?;
     if browser {
-        session
-            .browser(&token, None, 39263, |url| {
-                out.try_send(Update::Browser(url.to_string()))
-                    .map_err(std::io::Error::other)
-            })
-            .await?;
+        let attempt = session.start_sign_in()?;
+        let request = provider_request(attempt.request.clone(), &token)?;
+        let deadline = request.deadline;
+        let (reply, result) = async_channel::bounded(1);
+        let login = guest::SignIn::new(request, move |outcome| {
+            let _ = reply.try_send(outcome);
+        });
+        out.send(Update::Browser(login))
+            .await
+            .map_err(|_| Error::Invalid("Sign-in closed"))?;
+        let cookies = tokio::time::timeout(
+            deadline.saturating_duration_since(std::time::Instant::now()),
+            result.recv(),
+        )
+        .await
+        .map_err(|_| Error::Timeout)?
+        .map_err(|_| Error::Invalid("Sign-in closed"))?
+        .map_err(Error::Invalid)?;
+        attempt.finish(cookies).await?;
     } else {
         session.password(&token).await?;
     }

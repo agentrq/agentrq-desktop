@@ -65,12 +65,15 @@ pub struct Child {
     #[cfg(target_os = "linux")]
     parent: gdkx11::X11Window,
     _context: WebContext,
+    // Last field so the OS releases the store before deletion.
+    temporary: Option<super::sign_in::Temporary>,
 }
 impl Child {
     pub fn new(
         w: &impl HasWindowHandle,
         b: Rect,
         guest: &Guest,
+        login: Option<&super::SignIn>,
         dir: &Path,
         profile: &str,
         url: &str,
@@ -81,10 +84,23 @@ impl Child {
         let handle = w;
         let (send, events) = mpsc::channel();
         let pending = Default::default();
-        let mut context = WebContext::new(Some(dir.to_owned()));
+        let temporary = if let Some(login) = login {
+            login.check(std::time::Instant::now())?;
+            if !matches!(guest, Guest::SidePanel(_)) || url != login.address() {
+                return Err("Invalid sign-in request".into());
+            }
+            Some(super::sign_in::Temporary(
+                tempfile::tempdir().map_err(|_| "Cannot create private sign-in store")?,
+            ))
+        } else {
+            None
+        };
+        let store = temporary.as_ref().map_or(dir, |temp| temp.0.path());
+        let mut context = WebContext::new(Some(store.to_owned()));
         let load = send.clone();
         let open = send.clone();
-        let browser = matches!(guest, Guest::SidePanel(_));
+        let panel = matches!(guest, Guest::SidePanel(_));
+        let browser = panel && login.is_none();
         let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_bounds(b)
             .with_devtools(false)
@@ -92,7 +108,7 @@ impl Child {
             .with_clipboard(false)
             .with_focused(false)
             .with_navigation_handler(move |url| {
-                if browser {
+                if panel {
                     policy::web(&url)
                 } else {
                     super::preview::allowed(&url)
@@ -132,6 +148,9 @@ impl Child {
         #[cfg(not(target_os = "macos"))]
         let _ = profile;
         let builder = match guest {
+            Guest::SidePanel(_) if login.is_some() => builder
+                .with_incognito(true)
+                .with_permission_handler(|_| wry::PermissionResponse::Deny),
             Guest::SidePanel(_) => builder,
             Guest::Attachment(file) => file.configure(builder),
         };
@@ -155,7 +174,15 @@ impl Child {
             #[cfg(target_os = "linux")]
             parent,
             _context: context,
+            temporary,
         })
+    }
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn private_path(&self) -> &Path {
+        self.temporary.as_ref().unwrap().0.path()
+    }
+    pub fn is_sign_in(&self) -> bool {
+        self.temporary.is_some()
     }
     pub fn return_focus(&self) {
         #[cfg(target_os = "linux")]

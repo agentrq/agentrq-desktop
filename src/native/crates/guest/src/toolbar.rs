@@ -69,6 +69,30 @@ impl Panel {
             .px(px(8.))
             .border_b_1()
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }));
+        if self.login.is_some() {
+            // Keep the origin visible and omit authorization codes and state.
+            let address = self
+                .url
+                .split(['?', '#'])
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            return bar
+                .gap(px(10.))
+                .child(icon(PERMISSIONS_TOGGLE, 16., p.quiet))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Sign in"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(p.ink))
+                        .child(address),
+                )
+                .child(
+                    text_action("Cancel", p).on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                );
+        }
         let close = button("Close", CLOSE, true, p, cx, |this, _, cx| this.close(cx));
         if let Guest::Attachment(file) = &self.guest {
             return bar
@@ -353,7 +377,10 @@ impl Render for Panel {
             .overflow_hidden()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 let k = &e.keystroke;
-                if (k.modifiers.control || k.modifiers.platform) && k.key == "f" {
+                if this.login.is_none()
+                    && (k.modifiers.control || k.modifiers.platform)
+                    && k.key == "f"
+                {
                     this.open_find(w, cx)
                 }
             }))

@@ -209,6 +209,7 @@ fn isolated_engines() {
                 ..Default::default()
             },
             &guest,
+            None,
             &policy::storage(&root, id).unwrap(),
             id,
             url,
@@ -228,6 +229,68 @@ fn isolated_engines() {
     );
     let preview = open(Guest::Attachment(file), "bob", super::preview::URL);
     wait(&preview, "static");
+    // All panels use the same host. Even a regular panel already holding
+    // the correct cookie name must be unable to complete a native attempt.
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let request =
+        client::sign_in::start(&format!("http://{}", server.local_addr().unwrap())).unwrap();
+    let url = request.url.to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut login = crate::SignIn::new(request, move |result| tx.send(result).unwrap());
+    assert!(matches!(login.poll(&first, Instant::now()), Some(Err(_))));
+    assert!(rx.try_recv().is_err());
+    let serve = std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        let mut buf = [0; 4096];
+        let n = stream.read(&mut buf).unwrap();
+        let headers = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+        assert!(!headers.contains("cookie:") && !headers.contains("authorization:"));
+        let body = "<script>document.title=window.ipc||window.agentrq||localStorage.token?'leak':'signed'</script>";
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nSet-Cookie: at=verified; HttpOnly; Path=/\r\nSet-Cookie: rt=renew; HttpOnly; Path=/api/v1/auth/refresh\r\nSet-Cookie: dev=device; Path=/\r\nSet-Cookie: theme=red; Path=/\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+    });
+    let private = Child::new(
+        &parent,
+        wry::Rect {
+            size: wry::dpi::PhysicalSize::new(320u32, 200u32).into(),
+            ..Default::default()
+        },
+        &Guest::SidePanel(url.clone()),
+        Some(&login),
+        &policy::storage(&root, "alice").unwrap(),
+        "alice",
+        &url,
+    )
+    .unwrap();
+    wait(&private, "signed");
+    serve.join().unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    let outcome = loop {
+        pump();
+        if let Some(result) = login.poll(&private, Instant::now()) {
+            break result;
+        }
+        assert!(Instant::now() < until, "missing sign-in cookies");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let store = private.private_path().to_owned();
+    assert!(store.exists());
+    drop(private);
+    assert!(!store.exists());
+    login.finish(outcome);
+    let mut cookies = rx.recv().unwrap().unwrap();
+    cookies.sort_by_key(|c| c.name().to_string());
+    assert_eq!(
+        cookies
+            .iter()
+            .map(|c| (c.name(), c.value()))
+            .collect::<Vec<_>>(),
+        [("at", "verified"), ("dev", "device"), ("rt", "renew")]
+    );
+    assert_eq!(cookies[2].path(), Some("/api/v1/auth/refresh"));
+    let normal = first.web.cookies().unwrap();
+    assert_eq!(normal.len(), 1);
+    assert_eq!(normal[0].value(), "private");
+    assert!(second.web.cookies().unwrap().is_empty());
     drop((preview, second, first));
     pump();
     let _ = std::fs::remove_dir_all(root);

@@ -57,3 +57,8 @@ the painted GPUI slot and hide it while a native menu covers the page.
 On headless Weston with XWayland, resizing 1440×900 to 800×500 resized
 WebKitGTK with the GPUI parent. Typing worked in the page and back in
 the native toolbar with the menu open.
+
+Provider sign-in reuses the side panel. Only the native login screen can
+supply a client request and a one-shot reply. Use a fresh private store
+for each attempt, return only the server session cookies (including the
+path-scoped refresh cookie), then let the profile worker verify the session.

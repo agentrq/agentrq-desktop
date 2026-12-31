@@ -526,6 +526,7 @@ impl Desktop {
     pub(crate) fn close_guest(&mut self, cx: &mut Context<Self>) {
         self.request += 1;
         self.pending_file = None;
+        self.connection.login = None;
         self.panel = false;
         if let Some(panel) = self.guest.take() {
             panel.update(cx, |panel, cx| panel.close(cx));
@@ -645,7 +646,9 @@ impl Render for Desktop {
         let p = if self.dark { theme::DARK } else { theme::LIGHT };
         let width = w.viewport_size().width.as_f32();
         let compact = width < 1024.;
-        self.sync_guest(w, cx);
+        if self.demo || self.connection.signed {
+            self.sync_guest(w, cx);
+        }
         let sidebar = if compact { self.menu } else { !self.collapsed };
         let narrow =
             width - if sidebar { 256. } else { 0. } - if compact { 0. } else { 34. } < 768.;
@@ -677,6 +680,20 @@ impl Render for Desktop {
             .bg(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
             .text_color(rgb(if self.dark { 0xe4e4e7 } else { p.button }));
         if !self.demo && !self.connection.signed {
+            if let Some(login) = self.connection.login.take() {
+                let panel = cx.new(|cx| guest::Panel::sign_in(login, self.dark, w, cx));
+                cx.subscribe(&panel, |this, source, _: &guest::Closed, cx| {
+                    if this.guest.as_ref() == Some(&source) {
+                        this.guest = None;
+                        cx.notify();
+                    }
+                })
+                .detach();
+                self.guest = Some(panel);
+            }
+            if let Some(panel) = &self.guest {
+                return frame.child(panel.clone());
+            }
             return frame.child(self.sign_in(p, cx));
         }
         if sidebar {
