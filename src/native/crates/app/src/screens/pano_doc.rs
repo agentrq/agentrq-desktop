@@ -1532,7 +1532,7 @@ impl Desktop {
                 .child(text("A file is linked from the note as you add it, and dropped on save once nothing links it.",11.,16.5,p.muted))
                 .when(!files.is_empty(),|d|d.child(uploads)))
             .child(column().gap(px(8.)).child(label("Lives for")).child(row().gap(px(8.)).child(div().w(px(96.)).child(ttl)).child(text("days after each save",12.,16.,p.quiet))))
-            .child(column().gap(px(8.)).pt(px(8.)).child(actions).child(row().justify_end().gap(px(3.)).child(keycap("⌘ S")).child(text("to save ·",10.,15.,p.muted)).child(keycap("Esc")).child(text("to cancel",10.,15.,p.muted))));
+            .child(column().gap(px(8.)).pt(px(8.)).child(actions).child(row().justify_end().gap(px(3.)).child(keycap(if cfg!(target_os = "macos") { "⌘ S" } else { "Ctrl S" })).child(text("to save ·",10.,15.,p.muted)).child(keycap("Esc")).child(text("to cancel",10.,15.,p.muted))));
         let surface_area = column()
             .min_w_0()
             .when(wide, |s| s.flex_1())
@@ -2188,7 +2188,7 @@ impl Desktop {
             cx.stop_propagation();
             cx.notify();
         })).child(input)
-        .when(raw.is_empty(),|s|s.child(text("Comment, @ a workspace to ping its agent, # after it for one of its tasks (⌘ + Enter to send)",13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
+        .when(raw.is_empty(),|s|s.child(text(shortcut_hint!("Comment, @ a workspace to ping its agent, # after it for one of its tasks (", " + Enter to send)"),13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
         .child(button("comment", "Comment", p, cx, move |t, _, cx|t.post_comment(d.clone(),cx))
             .absolute().bottom(px(10.)).right(px(12.)).rounded_full().size(px(24.)).justify_center().bg(rgb(p.accent)).when(disabled,|d|d.opacity(0.3)).child(icon(r#"<path d="M12 20V4m-6 6 6-6 6 6"/>"#,16.,p.stage))))
     }

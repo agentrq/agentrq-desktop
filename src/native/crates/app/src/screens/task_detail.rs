@@ -43,7 +43,7 @@ impl Desktop {
                 let editor = cx.new(|cx| {
                     let mut e = Editor::new(
                         Mode::Composer,
-                        "Type instructions… (Cmd ⌘ + Enter to send)",
+                        shortcut_hint!("Type instructions… (", " + Enter to send)"),
                         p,
                         cx,
                     );
@@ -945,7 +945,7 @@ impl Desktop {
                         } else if staged.is_some() {
                             format!("Hand this task to {name}…")
                         } else {
-                            "Type instructions… (Cmd ⌘ + Enter to send)".to_owned()
+                            shortcut_hint!("Type instructions… (", " + Enter to send)").to_owned()
                         },
                         13.,
                         20.,

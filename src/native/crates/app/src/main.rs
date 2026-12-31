@@ -4,6 +4,27 @@
 
 //! Native desktop entry point. The OS owns the title bar and window controls.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// Keep visible hints and editor accessibility labels on the same platform
+// convention. Both modifiers remain accepted by the keyboard handlers.
+macro_rules! shortcut_hint {
+    ($before:literal, $after:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!($before, "Cmd ⌘", $after)
+        } else {
+            concat!($before, "Ctrl", $after)
+        }
+    };
+}
+
+#[test]
+fn send_hint_matches_platform() {
+    let hint = shortcut_hint!("(", " + Enter to send)");
+    #[cfg(target_os = "macos")]
+    assert_eq!(hint, "(Cmd ⌘ + Enter to send)");
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(hint, "(Ctrl + Enter to send)");
+}
+
 mod attachment;
 mod conversation;
 mod drafts;

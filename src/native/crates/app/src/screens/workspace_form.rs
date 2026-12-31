@@ -329,7 +329,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .when(small, |d| d.flex_col_reverse())
         .when(!small, |d| {
             d.items_center()
-                .child(hint("Cmd ⌘ + Enter to create", p).flex_1())
+                .child(hint(shortcut_hint!("", " + Enter to create"), p).flex_1())
         })
         .child(link("CANCEL", "/", p, cx).h(px(38.)).border_0())
         .child(
