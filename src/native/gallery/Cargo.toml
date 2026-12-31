@@ -1,0 +1,22 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[package]
+name = "agentrq-gallery"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial"
+publish = false
+
+[dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+gpui_platform = { version = "0.3.0", features = ["test-support", "wayland", "x11", "runtime_shaders"] }
+png = "0.18.1"
+
+[profile.dev]
+debug = 0
+
+# GPUI's platform factory has no Windows headless renderer in 0.3.
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_renderer_wgpu = { version = "0.3.0", features = ["test-support"] }
