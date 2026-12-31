@@ -213,6 +213,8 @@ pub(crate) fn page(
             focus,
             data: Value::Null,
             busy: false,
+            flight: Flight::default(),
+            quiet: false,
             error: String::new(),
             tab: match path.split_once("#").map(|(_, v)| v) {
                 Some("info") => "Machine Info",
@@ -293,6 +295,9 @@ struct Ops {
     focus: FocusHandle,
     data: Value,
     busy: bool,
+    flight: Flight,
+    // Set while `refresh` dispatches: its request must not count as `busy`.
+    quiet: bool,
     error: String,
     tab: String,
     picker: String,
@@ -308,6 +313,32 @@ struct Ops {
     selected: usize,
     links: Vec<String>,
     scroll: ScrollHandle,
+}
+/// Which answers still count. A background refresh never blocks an action, and
+/// its answer is dropped when an action or a reload started after it.
+#[derive(Default)]
+struct Flight {
+    refreshing: bool,
+    generation: u64,
+}
+impl Flight {
+    fn start(&mut self, quiet: bool) -> Option<u64> {
+        if quiet {
+            if self.refreshing {
+                return None;
+            }
+            self.refreshing = true;
+        } else {
+            self.generation += 1;
+        }
+        Some(self.generation)
+    }
+    fn finish(&mut self, quiet: bool, started: u64) -> bool {
+        if quiet {
+            self.refreshing = false;
+        }
+        !quiet || started == self.generation
+    }
 }
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
@@ -332,6 +363,7 @@ impl Ops {
         run: impl FnOnce(Api) -> F + Send + 'static,
         done: impl FnOnce(&mut Self, Value, &mut Cx) + 'static,
     ) {
+        let quiet = std::mem::take(&mut self.quiet);
         if self.busy {
             return;
         }
@@ -345,10 +377,13 @@ impl Ops {
             self.error = "Offline".into();
             return;
         };
-        self.busy = true;
+        let Some(started) = self.flight.start(quiet) else {
+            return;
+        };
+        self.busy = !quiet;
         // A successful mutation closes the form. Do not let a keystroke
         // after submission become an unsaved edit in the closing editor.
-        if !self.panel.is_empty() || self.key == "V010" {
+        if !quiet && (!self.panel.is_empty() || self.key == "V010") {
             for field in self.fields.values() {
                 field.update(cx, |e, cx| {
                     e.disabled = true;
@@ -365,13 +400,18 @@ impl Ops {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |o, cx| {
-                o.busy = false;
-                for field in o.fields.values() {
-                    if field.read(cx).disabled {
-                        field.update(cx, |e, cx| {
-                            e.disabled = false;
-                            cx.notify()
-                        })
+                if !o.flight.finish(quiet, started) {
+                    return;
+                }
+                if !quiet {
+                    o.busy = false;
+                    for field in o.fields.values() {
+                        if field.read(cx).disabled {
+                            field.update(cx, |e, cx| {
+                                e.disabled = false;
+                                cx.notify()
+                            })
+                        }
                     }
                 }
                 match result {
@@ -399,7 +439,11 @@ impl Ops {
         if self.busy || !self.error.is_empty() || !self.panel.is_empty() || self.data.is_null() {
             return;
         }
+        if self.flight.refreshing {
+            return;
+        }
         let key = self.id.clone();
+        self.quiet = true;
         match self.key {
             "V018" => save!(self, cx, get_machines(), |o, d, cx| {
                 if o.data["enrol"]["code"].is_string()
@@ -457,6 +501,7 @@ impl Ops {
             ),
             _ => {}
         }
+        self.quiet = false;
     }
     fn reload(&mut self, cx: &mut Cx) {
         let key = self.key;
@@ -1011,6 +1056,18 @@ mod tests {
             groups[1].1.iter().map(|v| id(v)).collect::<Vec<_>>(),
             ["2", "1"]
         );
+    }
+
+    #[test]
+    fn a_refresh_yields_to_what_started_after_it() {
+        let mut flight = super::Flight::default();
+        let refresh = flight.start(true).unwrap();
+        assert!(flight.start(true).is_none());
+        let action = flight.start(false).unwrap();
+        assert!(!flight.finish(true, refresh));
+        assert!(flight.finish(false, action));
+        let refresh = flight.start(true).unwrap();
+        assert!(flight.finish(true, refresh));
     }
 
     #[test]
