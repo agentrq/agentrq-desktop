@@ -185,9 +185,9 @@ impl Session {
     /// Forget local credentials even if revocation cannot reach the server.
     pub async fn sign_out(&self) -> Result<()> {
         self.cancel_pending();
-        let result = post_auth_logout().send(&self.api).await;
-        self.jar.clear();
-        result
+        self.api
+            .end_session(post_auth_logout(), || self.jar.clear())
+            .await
     }
 }
 
@@ -205,6 +205,61 @@ pub(crate) fn digest(key: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_server::{TestServer, reply};
+    /// A request sent before the sign-out is refused while the logout is on
+    /// its way: its refresh must not set new cookies after the clear.
+    #[tokio::test]
+    async fn a_late_refresh_cannot_undo_a_sign_out() {
+        use crate::test_server::Step;
+        let asked = Arc::new(tokio::sync::Notify::new());
+        let signal = asked.clone();
+        let slow = |wait, mut answer: Vec<Step>| {
+            answer.insert(0, Step::Wait(wait));
+            answer
+        };
+        let server = TestServer::start(move |r| match r.target.as_str() {
+            "/api/v1/auth/root/login" => reply(
+                "200 OK",
+                &["set-cookie: at=old; Path=/; Max-Age=3600"],
+                "{}",
+            ),
+            "/api/v1/auth/refresh" if r.header("cookie").is_some() => slow(
+                500,
+                reply(
+                    "200 OK",
+                    &["set-cookie: at=new; Path=/; Max-Age=3600"],
+                    "{}",
+                ),
+            ),
+            "/api/v1/auth/logout" => slow(300, reply("204 No Content", &[], "")),
+            "/api/v1/auth/user" => {
+                signal.notify_one();
+                slow(100, reply("401 Unauthorized", &[], ""))
+            }
+            _ => reply("401 Unauthorized", &[], ""),
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let session = || {
+            Profiles::with_lock(dir.path().into(), Some(&server.url))
+                .unwrap()
+                .active()
+                .unwrap()
+        };
+        let profile = session();
+        post_auth_root_login(&Default::default())
+            .send(&profile.api)
+            .await
+            .unwrap();
+        let api = profile.api.clone();
+        let request = tokio::spawn(async move { get_auth_user().send(&api).await });
+        asked.notified().await;
+        profile.sign_out().await.unwrap();
+        assert!(request.await.unwrap().is_err());
+        let url = url::Url::parse(&server.url).unwrap();
+        assert!(profile.jar.sent_to(&url).is_empty());
+        assert!(session().jar.sent_to(&url).is_empty());
+    }
+
     #[tokio::test]
     async fn isolated_persistent_and_locked() {
         let dir = tempfile::tempdir().unwrap();

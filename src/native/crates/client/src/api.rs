@@ -159,6 +159,18 @@ impl Api {
         }
         Ok(())
     }
+    /// Send a sign-out, then `forget` the cookies, with refreshes held off:
+    /// one sent in between would set new ones after the clear.
+    pub(crate) async fn end_session<T>(
+        &self,
+        logout: Request<T>,
+        forget: impl FnOnce(),
+    ) -> Result<()> {
+        let _refresh = self.generation.lock().await;
+        let sent = self.once(&logout).await;
+        forget();
+        sent.map(drop)
+    }
     pub(crate) async fn generation(&self) -> u64 {
         *self.generation.lock().await
     }
