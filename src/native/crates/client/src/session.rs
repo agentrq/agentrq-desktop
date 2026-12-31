@@ -6,7 +6,6 @@
 //! profile's transport. Changing servers also changes its cookie namespace.
 use crate::{
     api::{Api, Error, Result},
-    auth,
     cookie_jar::ProfileJar,
     identity,
     routes::*,
@@ -15,12 +14,6 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, io, path::PathBuf, sync::Arc, time::Duration};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::TcpListener,
-};
-use url::Url;
-
 struct Config(PathBuf);
 impl ConfigFile for Config {
     fn read_file(&self) -> io::Result<String> {
@@ -196,96 +189,6 @@ impl Session {
         self.jar.clear();
         result
     }
-    /// Start provider login (or sign-up with a region). The server must allow
-    /// the precise loopback host and port. The caller supplies the OS browser
-    /// opener. A redirect alone never grants access to a native session.
-    pub async fn browser(
-        &self,
-        provider: &str,
-        region: Option<&str>,
-        port: u16,
-        open: impl FnOnce(&Url) -> io::Result<()>,
-    ) -> Result<AuthenticatedUser> {
-        let config = probe(&self.api).await?;
-        if region.is_some() && config.sign_ups_off == Some(true) {
-            return Err(Error::Invalid("sign-ups are closed"));
-        }
-        // A previously signed-in account must never masquerade as the
-        // result of the new browser flow.
-        if !self
-            .jar
-            .sent_to(
-                &Url::parse(&format!("{}/api/v1/auth/user", self.api.server()))
-                    .map_err(|_| Error::Invalid(REASON_INVALID))?,
-            )
-            .is_empty()
-        {
-            return Err(Error::Invalid(
-                "use a signed-out profile for browser sign-in",
-            ));
-        }
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-        let addr = listener.local_addr()?.to_string();
-        if !config
-            .additional
-            .get("allowedRedirectDomains")
-            .and_then(|v| v.as_array())
-            .is_some_and(|a| a.iter().any(|h| h == &addr))
-        {
-            return Err(Error::Invalid(
-                "server does not allow this loopback callback",
-            ));
-        }
-        let state = format!("{:032x}", u128::from_le_bytes(vault::random()));
-        let mut url = provider_url(self.api.server(), provider, &config)?;
-        url.query_pairs_mut()
-            .append_pair("redirect_url", &format!("http://{addr}/return/{state}"));
-        if let Some(region) = region {
-            url.query_pairs_mut().append_pair("region", region);
-        }
-        open(&url)?;
-        tokio::time::timeout(Duration::from_secs(300), callback(listener, &state))
-            .await
-            .map_err(|_| Error::Timeout)??;
-        get_auth_user().send(&self.api).await
-    }
-}
-fn provider_url(base: &str, provider: &str, c: &GetAuthConfigReply) -> Result<Url> {
-    let mut url =
-        Url::parse(&format!("{base}/api/v1/auth")).map_err(|_| Error::Invalid(REASON_INVALID))?;
-    let mut segments = url
-        .path_segments_mut()
-        .map_err(|_| Error::Invalid(REASON_INVALID))?;
-    if !auth::OAUTH_PROVIDERS.contains(&provider) {
-        if matches!(provider, "" | "." | "..")
-            || !c
-                .oauth2_providers
-                .iter()
-                .flatten()
-                .any(|p| p.id.as_deref() == Some(provider))
-        {
-            return Err(Error::Invalid("unknown provider"));
-        }
-        segments.push("oauth2");
-    }
-    segments.push(provider).push("login");
-    drop(segments);
-    Ok(url)
-}
-async fn callback(listener: TcpListener, state: &str) -> io::Result<()> {
-    loop {
-        let (mut socket, _) = listener.accept().await?;
-        let mut line = String::new();
-        let mut reader = BufReader::new(&mut socket).take(1024);
-        if matches!(
-            tokio::time::timeout(Duration::from_secs(2), reader.read_line(&mut line)).await,
-            Ok(Ok(_))
-        ) && line == format!("GET /return/{state} HTTP/1.1\r\n")
-        {
-            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nReturn to AgentRQ.").await?;
-            return Ok(());
-        }
-    }
 }
 
 pub(crate) fn digest(key: &str) -> String {
@@ -339,29 +242,5 @@ mod tests {
         assert_eq!(p.identify().await.unwrap().name.unwrap(), "Alice");
         p.active().unwrap().sign_out().await.unwrap();
         assert!(matches!(p.identify().await, Err(Error::Expired)));
-    }
-    #[tokio::test]
-    async fn loopback_accepts_only_the_pending_path() {
-        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = l.local_addr().unwrap();
-        let task = tokio::spawn(callback(l, "nonce"));
-        for state in ["wrong", "nonce"] {
-            let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
-            s.write_all(format!("GET /return/{state} HTTP/1.1\r\n").as_bytes())
-                .await
-                .unwrap();
-            let mut out = String::new();
-            s.read_to_string(&mut out).await.unwrap();
-            assert_eq!(out.contains("200 OK"), state == "nonce");
-        }
-        task.await.unwrap().unwrap();
-        let c = GetAuthConfigReply::default();
-        assert!(provider_url("https://example.org", "..", &c).is_err());
-        assert_eq!(
-            provider_url("https://example.org/base", "github", &c)
-                .unwrap()
-                .path(),
-            "/base/api/v1/auth/github/login"
-        );
     }
 }
