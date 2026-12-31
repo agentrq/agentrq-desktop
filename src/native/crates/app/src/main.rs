@@ -79,7 +79,9 @@ fn main() -> std::io::Result<()> {
             cx.set_global(terminal::SessionClient(profile.api.clone()));
             cx.set_global(Account(profile));
         }
-        system::install(cx, events.clone(), false);
+        let updates=system::updates::Settings::default();
+        cx.set_global(updates);
+        system::install(cx, events.clone(), updates.enabled);
         cx.set_global(events.clone());
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {

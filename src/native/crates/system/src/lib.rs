@@ -8,6 +8,7 @@ mod instance;
 mod macos;
 mod menus;
 mod tray;
+pub mod updates;
 mod window;
 pub use agentrq_desktop_core::{
     app_icon,
@@ -221,6 +222,7 @@ pub fn listen<T: 'static>(
                         Event::Menu(Action(ActionId::Zoom) | Standard(Role::Zoom)) => {
                             w.zoom_window()
                         }
+                        Event::Menu(Action(ActionId::CheckForUpdates)) => updates::prompt(w, cx),
                         Event::Menu(Action(ActionId::ToggleFullScreen)) => w.toggle_fullscreen(),
                         Event::Menu(Action(a)) if a.zoom_direction().is_some() => zoom.apply(a, w),
                         Event::Menu(Standard(Role::Hide)) => cx.hide(),
