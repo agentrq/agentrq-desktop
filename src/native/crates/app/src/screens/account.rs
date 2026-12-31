@@ -16,7 +16,7 @@ macro_rules! request {
             } else {
                 req.account(&account)
             };
-            Ok::<_, Error>(serde_json::to_value(req.send(&api).await?)?)
+            Ok(serde_json::to_value(req.send(&api).await?)?)
         }
     }};
 }
@@ -205,6 +205,9 @@ pub fn list(v: &Value) -> &[Value] {
 pub fn has(user: &Value, addon: &str) -> bool {
     list(&user["addons"]).iter().any(|a| a == addon)
 }
+pub(super) fn membership_closed(user: &Value) -> bool {
+    has(user, "authn") && user["closed"]["pages"] == json!(["/settings"])
+}
 /// Only redirect to native, enabled recovery pages. Never treat server
 /// strings as navigation targets.
 pub(crate) fn landing(user: &r::AuthenticatedUser) -> Option<&'static str> {
@@ -217,6 +220,13 @@ pub(crate) fn landing(user: &r::AuthenticatedUser) -> Option<&'static str> {
         Some("/license-locked")
     } else if has("authn") && user.no_account.is_some() {
         Some("/no-organization")
+    } else if has("authn")
+        && user
+            .additional
+            .get("closed")
+            .is_some_and(|v| v["pages"] == json!(["/settings"]))
+    {
+        Some("/settings")
     } else if has("stripe") && user.additional.get("closed").is_some_and(Value::is_object) {
         Some("/billing")
     } else {
@@ -458,6 +468,10 @@ mod tests {
     #[test]
     fn recovery_pages() {
         let target = |v| landing(&serde_json::from_value(v).unwrap());
+        let removed = json!({"addons":["authn","stripe"],"closed":{"pages":["/settings"]}});
+        assert!(membership_closed(&removed));
+        assert_eq!(target(removed), Some("/settings"));
+        assert!(!membership_closed(&demo_user()));
         assert_eq!(target(json!({"closed":{},"noAccount":{}})), None);
         assert_eq!(
             target(json!({"addons":["stripe"],"closed":{}})),
@@ -585,7 +599,11 @@ impl Page {
         col()
             .min_w_0()
             .gap(px(8.))
-            .child(line(label.to_uppercase(), 10., 15., self.p.quiet).font_weight(FontWeight::BOLD))
+            .child(if matches!(key, "confirm" | "confirmation") {
+                line(label.to_owned(), 12., 16., self.p.quiet).font_weight(FontWeight::MEDIUM)
+            } else {
+                line(label.to_uppercase(), 10., 15., self.p.quiet).font_weight(FontWeight::BOLD)
+            })
             .child(editor)
     }
     pub fn value(&self, key: &str, cx: &Context<Self>) -> String {

@@ -8,27 +8,60 @@ const PHRASE: &str = "DELETE ALL MY DATA";
 pub(super) fn matches(input: &str, expected: &str) -> bool {
     !expected.is_empty() && input == expected
 }
-// A removed organization is no longer a valid page account. Query the
-// remaining memberships unbound and move this session to the first one.
-// If either read fails, re-identifying still reaches the recovery page.
-pub(super) async fn switch_after_removal(api: Api) -> client::api::Result<()> {
-    let api = api.for_account(None);
-    let accounts = r::get_organizations().send(&api).await?;
-    if let Some(id) = accounts
-        .accounts
+// The server closes the current account immediately on deletion or
+// departure. Its membership list can only be read before the operation.
+fn remaining_account(user: &Value, accounts: &Value) -> String {
+    let current = user["accountId"].as_str().unwrap_or(s(&user["id"]));
+    list(&accounts["accounts"])
+        .iter()
+        .map(|a| s(&a["accountId"]))
+        .find(|id| !id.is_empty() && *id != current)
         .unwrap_or_default()
-        .into_iter()
-        .filter_map(|a| a.account_id)
-        .find(|id| !id.is_empty())
-    {
-        r::post_auth_refresh_account(&r::PostAuthRefreshAccountBody {
-            account_id: Some(id),
-            ..Default::default()
-        })
-        .send(&api)
-        .await?;
-    }
-    Ok(())
+        .to_owned()
+}
+
+pub(super) fn removed(p: &mut Page, _: Value, cx: &mut Ctx<Page>) {
+    p.data["removed"] = json!(remaining_account(&p.data["user"], &p.data["accounts"]));
+    resume(p, cx)
+}
+
+fn resume(p: &mut Page, cx: &mut Ctx<Page>) {
+    // An empty id returns to the personal account or no-organization page.
+    let account_id = Some(s(&p.data["removed"]).to_string());
+    p.run(
+        request!(r::post_auth_refresh_account(
+            &r::PostAuthRefreshAccountBody {
+                account_id,
+                ..Default::default()
+            }
+        )),
+        |p, _, cx| p.reload(cx),
+        cx,
+    )
+}
+
+pub(super) fn recovery(p: &Page, cx: &Ctx<Page>) -> View {
+    p.center(
+        col()
+            .gap(px(12.))
+            .child(p.title("This organization is no longer available"))
+            .child(p.button("Continue", cx, |p, _, cx| resume(p, cx)))
+            .child(p.button("Sign out", cx, |p, _, cx| p.sign_out(cx))),
+    )
+}
+
+#[test]
+fn fallback_skips_the_removed_membership() {
+    let accounts = json!({"accounts":[{},{"accountId":"home"},{"accountId":"studio"}]});
+    assert_eq!(
+        remaining_account(&json!({"id":"home"}), &accounts),
+        "studio"
+    );
+    assert_eq!(
+        remaining_account(&json!({"id":"home","accountId":"studio"}), &accounts),
+        "home"
+    );
+    assert_eq!(remaining_account(&json!({"id":"home"}), &Value::Null), "");
 }
 
 pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> View {
@@ -91,18 +124,11 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
                     )
                 } else {
                     p.run(
-                        {
-                            let delete = request!(r::delete_organization(&r::DeleteRequest {
-                                name: Some(name.clone()),
-                                ..Default::default()
-                            }));
-                            move |api: Api, account| async move {
-                                delete(api.clone(), account).await?;
-                                let _ = switch_after_removal(api).await;
-                                Ok(Value::Null)
-                            }
-                        },
-                        |p, _, cx| p.reload(cx),
+                        request!(r::delete_organization(&r::DeleteRequest {
+                            name: Some(name.clone()),
+                            ..Default::default()
+                        })),
+                        removed,
                         cx,
                     )
                 }

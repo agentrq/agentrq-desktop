@@ -297,6 +297,9 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
 }
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let user = p.data["user"].clone();
+    if p.data["removed"].is_string() || super::account::membership_closed(&user) {
+        return account_delete::recovery(p, cx);
+    }
     if (has(&user, "authn") || has(&user, "stripe")) && p.accounts(cx).is_none() {
         return p.wait(cx);
     }
