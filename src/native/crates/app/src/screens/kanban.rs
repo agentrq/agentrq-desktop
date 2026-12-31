@@ -4,6 +4,16 @@
 
 //! V014. A global board switches back to the active list below desktop width.
 use super::*;
+pub(super) fn compact_workspace(path: &str) -> String {
+    let ws = base(path).trim_end_matches("/board");
+    let chat = path
+        .split(['?', '#'])
+        .next()
+        .unwrap()
+        .split_once("/chat/")
+        .map_or(String::new(), |(_, id)| format!("/tasks/{id}"));
+    format!("{ws}{chat}{}", suffix(path))
+}
 fn narrow_target(path: &str) -> String {
     let prefix = base(path).trim_end_matches("/kanban");
     let task = path
@@ -39,6 +49,11 @@ impl Desktop {
 }
 #[test]
 fn compact_preserves_context() {
+    assert_eq!(compact_workspace("/workspaces/w0/board"), "/workspaces/w0");
+    assert_eq!(
+        compact_workspace("/workspaces/fork/board/chat/t?x=1"),
+        "/workspaces/fork/tasks/t?x=1"
+    );
     assert_eq!(
         narrow_target("/teams/red/kanban/chat/w1/t1?q=a"),
         "/teams/red/tasks/active/w1/t1?q=a"

@@ -787,7 +787,7 @@ impl Render for Desktop {
                 .when(!compact, |d| {
                     d.rounded(px(4.)).border_1().border_color(rgb(p.line))
                 });
-            for id in [Some(route.main), route.chat].into_iter().flatten() {
+            for id in [Some(route.main), route.chat.filter(|_| compact)].into_iter().flatten() {
                 let body = match screens::renderer(id) {
                     _ if id == "V034" && screens::webhooks::selected(&self.path) => screens::account::mount(screens::webhooks::render, &self.path, &self.profile, self.demo, self.dark, w, cx),
                     Outlet::Account(draw) => screens::account::mount(
@@ -813,17 +813,6 @@ impl Render for Desktop {
                     Outlet::Boards => self.board_page(id, p, compact, w, cx),
                     Outlet::Connect | Outlet::Login => self.tasks(p,narrow,cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
-                    Outlet::Conversation if route.chat.is_some() => div()
-                        .flex_none()
-                        .h_full()
-                        .w(if compact {
-                            w.viewport_size().width
-                        } else {
-                            (w.viewport_size().width * 0.34).clamp(px(360.), px(520.))
-                        })
-                        .border_l_1()
-                        .border_color(rgb(p.line))
-                        .child(self.conversation(p, true, cx)),
                     Outlet::Conversation => self.conversation(p, narrow, cx),
                     Outlet::Page(render) => render(&Screen {
                         client: &self.client,
@@ -832,6 +821,9 @@ impl Render for Desktop {
                     }),
                 };
                 page = page.child(body)
+            }
+            if !compact && route.chat.is_some() {
+                page = self.with_board_chat(page, p, w, cx);
             }
             frame = frame.child(
                 fill()

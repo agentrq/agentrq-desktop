@@ -26,6 +26,34 @@ pub(super) struct Article {
     share_error: Option<String>,
     initialized: bool,
 }
+pub(super) fn doc_action(
+    id: &'static str,
+    label: &'static str,
+    p: Palette,
+    cx: &Cx,
+    act: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let path = match label {
+        "Enlarge" => {
+            r#"<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M4 4l5 5m6 0 5-5M4 20l5-5m6 0 5 5"/>"#
+        }
+        "Reduce" => {
+            r#"<path d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5M4 4l5 5m6 0 5-5M4 20l5-5m6 0 5 5"/>"#
+        }
+        "Create task" => {
+            r#"<path d="M9 5H5v16h14V5h-4M9 13l2 2 4-4"/><rect x="9" y="3" width="6" height="4" rx="1"/>"#
+        }
+        "Edit" => r#"<path d="M4 20l5-1L21 7l-4-4L5 15zM15 5l4 4"/>"#,
+        _ => r#"<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>"#,
+    };
+    button(id, label, p, cx, act)
+        .size(px(36.))
+        .justify_center()
+        .border_1()
+        .border_color(rgb(p.line))
+        .rounded(px(8.))
+        .child(icon(path, 16., p.quiet))
+}
 fn classify(e: &Error) -> (bool, String) {
     match e{
  Error::Http(409,v) if v["error"]["reason"]=="filesBusy"||v["reason"]=="filesBusy"=>(false,"File processing is busy. Retry when ready.".into()),
@@ -174,7 +202,13 @@ fn lifetime(value: &str) -> Result<i64> {
         .filter(|v| *v > 0)
         .ok_or(Error::Invalid("Lifetime must be a positive number of days"))
 }
-async fn share(api: &Api, id: &str, team: &str, version: i64, remove: bool) -> Result<()> {
+pub(super) async fn share(
+    api: &Api,
+    id: &str,
+    team: &str,
+    version: i64,
+    remove: bool,
+) -> Result<()> {
     if remove {
         r::delete_pano_id_shares_team_id(id, team)
             .query("version", version)
@@ -709,6 +743,7 @@ impl Desktop {
         }
         let key = base(&self.path).to_owned();
         let here = id.clone();
+        let submitted = text.clone();
         let mentions = mention_targets(&text, &self.board.spaces);
         self.article().busy = true;
         run(
@@ -760,7 +795,9 @@ impl Desktop {
                 a.busy = false;
                 match res {
                     Ok(failed) => {
-                        t.pages.notes.set(&here, "Comment", "", cx);
+                        if t.pages.notes.value(&here, "Comment", cx) == submitted {
+                            t.pages.notes.set(&here, "Comment", "", cx);
+                        }
                         t.reload_doc(&key);
                         if !failed.is_empty() {
                             t.toast = Some(format!(
@@ -782,11 +819,13 @@ impl Desktop {
         manual: bool,
         cx: &mut Cx,
     ) {
-        if self.article().busy {
+        let id = doc.id.clone().unwrap_or_default();
+        let key = format!("/pano/{id}");
+        let from_list = base(&self.path) == "/pano";
+        let article = self.pages.articles.entry(key.clone()).or_default();
+        if article.busy {
             return;
         }
-        let key = base(&self.path).to_owned();
-        let id = doc.id.clone().unwrap_or_default();
         let op = if manual {
             ItemEdit::Manual
         } else {
@@ -816,14 +855,25 @@ impl Desktop {
                     .count() as i64,
             );
             self.pages.notes.write(d.clone());
-            self.article().doc = Some(d);
+            article.doc = Some(d);
             return;
         }
-        self.article().busy = true;
+        article.busy = true;
         run(
             self.profile.clone(),
             cx,
             move |api| async move {
+                // Lists carry a truncated excerpt. Apply the click to the same
+                // line of the full document, guarded by the fetched version.
+                let doc = if from_list {
+                    let full = read(&api, &id).await?;
+                    if !same_item(&full, &item) {
+                        return Err(Error::Http(409, json!({})));
+                    }
+                    full
+                } else {
+                    doc
+                };
                 let op = if let Some(s) = assign {
                     let msg = format!(
                         "{}\n\nRead Pano doc {id} with the pano tool for context, files and comments.",
@@ -860,6 +910,7 @@ impl Desktop {
                             t.reload_doc(&key);
                             t.toast = Some("The note changed. Reloaded the latest version.".into())
                         }
+                        Err(e) if from_list => t.toast = Some(failure(&e)),
                         Err(e) => a.error = Some(failure(&e)),
                     }
                 }
@@ -958,6 +1009,7 @@ impl Desktop {
             self.start_draft(&d, p, cx)
         }
         self.load_doc(id, p, cx);
+        let width_for_page = width(self, w);
         let a = self.article();
         let mut bar = row()
             .w_full()
@@ -970,7 +1022,10 @@ impl Desktop {
                 .child(caps("← Pano", p.quiet).font_weight(FontWeight::BLACK)),
             )
             .child(fill());
-        let mut page = column().flex_none().gap(px(24.)).p(px(24.));
+        let mut page = column()
+            .flex_none()
+            .gap(px(24.))
+            .p(px(if width_for_page >= 768. { 16. } else { 24. }));
         let editing = a.editing;
         let busy = a.busy;
         let conflict = a.conflict;
@@ -980,7 +1035,7 @@ impl Desktop {
             let edit = d.clone();
             let delete = d.clone();
             if width(self, w) >= 1024. {
-                bar = bar.child(chip(
+                bar = bar.child(doc_action(
                     "enlarge",
                     if self.article().enlarged {
                         "Reduce"
@@ -997,15 +1052,15 @@ impl Desktop {
             }
             if d.created_by_workspace_id.is_none() {
                 let d = d.clone();
-                bar = bar.child(chip("task", "Create task", p, cx, move |t, w, cx| {
+                bar = bar.child(doc_action("task", "Create task", p, cx, move |t, w, cx| {
                     t.make_task(d.clone(), p, w, cx)
                 }))
             }
             bar = bar
-                .child(chip("edit", "Edit", p, cx, move |t, _, cx| {
+                .child(doc_action("edit", "Edit", p, cx, move |t, _, cx| {
                     t.start_draft(&edit, p, cx)
                 }))
-                .child(chip("delete", "Delete", p, cx, move |t, w, cx| {
+                .child(doc_action("delete", "Delete", p, cx, move |t, w, cx| {
                     t.delete_note(delete.clone(), p, w, cx)
                 }))
         }
@@ -1333,7 +1388,7 @@ fn markdown(source: &str, color: Paper, p: Palette, doc: Option<&Doc>, cx: &mut 
     let v = content::View::new(
         Palette {
             stage: color.bg,
-            ink: color.ink,
+            ink: color.body,
             ..p
         },
         Rc::new(move |event, _, cx| {
@@ -1367,45 +1422,138 @@ impl Desktop {
         let color = paper(d.color.as_deref().unwrap_or_default());
         let id = d.id.clone().unwrap_or_default();
         let wide = width(self, w) >= 1024. && !self.article().enlarged;
+        let updated = d
+            .updated_at
+            .as_deref()
+            .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+            .map(|v| {
+                v.with_timezone(&chrono::Local)
+                    .format("%b %-d, %-I:%M %p")
+                    .to_string()
+            })
+            .unwrap_or_else(|| {
+                if self.demo {
+                    "Oct 14, 11:00 AM".into()
+                } else {
+                    stamp(&d)
+                }
+            });
+        let author = owner(&self.board, &d);
         let mut sheet = sheet(color)
-            .p(px(if wide { 40. } else { 24. }))
-            .gap(px(12.))
+            .px(px(if wide { 40. } else { 24. }))
+            .pt(px(40.))
+            .pb(px(32.))
+            .mt(px(12.))
+            .gap(px(4.))
             .child(
                 text(
                     d.title.clone().unwrap_or_default(),
                     if wide { 30. } else { 24. },
-                    37.5,
+                    if wide { 37.5 } else { 30. },
                     color.ink,
                 )
                 .font_weight(FontWeight::BLACK),
             )
-            .child(text(
-                format!("{} · updated {}", owner(&self.board, &d), stamp(&d)),
-                11.,
-                16.,
-                color.ink,
-            ))
-            .child(div().border_t_1().border_color(rgba(0x00000019)).my(px(8.)));
+            .child(if team {
+                row()
+                    .gap(px(6.))
+                    .child(
+                        row()
+                            .size(px(24.))
+                            .rounded_full()
+                            .justify_center()
+                            .bg(rgb(p.line))
+                            .child(text(
+                                author.chars().next().unwrap_or('?').to_string(),
+                                10.,
+                                15.,
+                                p.button,
+                            )),
+                    )
+                    .child(text(author, 11., 16., color.ink).font_weight(FontWeight::BOLD))
+                    .child(text(format!("· updated {updated}"), 11., 16., color.ink))
+            } else {
+                let creator = d
+                    .created_by_workspace_id
+                    .as_deref()
+                    .and_then(|id| self.board.space(id))
+                    .map_or("You", |s| s.name.as_str());
+                text(
+                    format!("By {creator} · updated {updated} by {author}"),
+                    11.,
+                    16.,
+                    color.ink,
+                )
+            })
+            .when(d.checklist_total.unwrap_or_default() > 0, |dive| {
+                let done = d.checklist_done.unwrap_or_default();
+                let total = d.checklist_total.unwrap_or(1);
+                dive.child(
+                    column()
+                        .max_w(px(384.))
+                        .mt(px(if wide && !team { 13. } else { 12. }))
+                        .gap(px(8.))
+                        .items_start()
+                        .child(
+                            div()
+                                .rounded_full()
+                                .w_full()
+                                .h(px(6.))
+                                .bg(rgb(color.track))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .w(gpui::relative(
+                                            (done as f32 / total as f32).clamp(0., 1.),
+                                        ))
+                                        .bg(rgb(color.accent)),
+                                ),
+                        )
+                        .child(
+                            caps(&format!("● {done} of {total} done"), color.ink)
+                                .font_weight(FontWeight::BLACK)
+                                .bg(rgb(color.swatch))
+                                .px(px(8.))
+                                .py(px(2.))
+                                .rounded_full(),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(rgba(0x00000019))
+                    .my(px(16.)),
+            );
         let source = d.markdown.as_deref().unwrap_or_default();
-        let checks = if team { Vec::new() } else { items(source) };
+        let checks = items(source);
         let lines = source.lines().collect::<Vec<_>>();
         let mut start = 0;
         for item in checks {
             if item.line > start {
-                sheet = sheet.child(markdown(
-                    &lines[start..item.line].join("\n"),
-                    color,
-                    p,
-                    Some(&d),
-                    cx,
-                ))
+                sheet = sheet.child(
+                    markdown(&lines[start..item.line].join("\n"), color, p, Some(&d), cx)
+                        .mb(px(4.)),
+                )
             }
             start = item.line + 1;
+            if team {
+                sheet = sheet.child(
+                    row()
+                        .items_start()
+                        .gap(px(8.))
+                        .child(check_mark(item.done, color))
+                        .child(fill().child(markdown(&item.title, color, p, Some(&d), cx))),
+                );
+                continue;
+            }
             let doc = d.clone();
             let i = item.clone();
             let assign = item.clone();
             let other = d.clone();
             let mut check = row()
+                .group("item")
                 .gap(px(8.))
                 .items_start()
                 .child(
@@ -1423,7 +1571,7 @@ impl Desktop {
                     .border_color(rgb(color.ink))
                     .justify_center()
                     .when(item.done, |d| {
-                        d.bg(rgb(color.ink)).child(text("✓", 11., 13., 0xffffff))
+                        d.bg(rgb(color.accent)).child(text("✓", 11., 13., 0xffffff))
                     }),
                 )
                 .child(fill().child(markdown(&item.title, color, p, Some(&d), cx)));
@@ -1485,6 +1633,9 @@ impl Desktop {
                             )
                         },
                     )
+                    .opacity(0.)
+                    .group_hover("item", |style| style.opacity(1.))
+                    .focus_visible(|s| s.opacity(1.))
                     .child(text("@", 14., 22., color.ink)),
                 ),
             )
@@ -1493,34 +1644,60 @@ impl Desktop {
             sheet = sheet.child(markdown(&lines[start..].join("\n"), color, p, Some(&d), cx))
         }
         let mut side = column()
-            .gap(px(12.))
+            .gap(px(8.))
             .min_w_0()
-            .when(wide, |s| s.w(px(304.)))
+            .when(wide, |s| s.w(px(320.)))
             .when(!wide, |s| s.w_full())
-            .child(chip("copy-id", format!("Id   {id}"), p, cx, {
-                let id = id.clone();
-                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))
-            }))
-            .child(text(
-                format!(
-                    "Expires   {}",
-                    d.expires_at
-                        .as_deref()
-                        .and_then(|s| s.get(..10))
-                        .unwrap_or("—")
+            .child(
+                row().child(text("Id", 12., 16., p.muted).w(px(58.))).child(
+                    button("copy-id", "Copy note ID", p, cx, {
+                        let id = id.clone();
+                        move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))
+                    })
+                    .child(text(id.clone(), 12., 16., p.button)),
                 ),
-                12.,
-                16.,
-                p.quiet,
-            ));
+            )
+            .child(
+                row()
+                    .child(text("Expires", 12., 16., p.muted).w(px(58.)))
+                    .child(text(expiry(&d), 12., 16., p.button)),
+            )
+            .when(!team, |s| {
+                s.child(
+                    row()
+                        .child(text("Paper", 12., 16., p.muted).w(px(58.)))
+                        .child(text(color.label, 12., 16., p.button)),
+                )
+            });
+        if !team {
+            side = self.sharing(side, &id, p, cx);
+        }
         for (label, files) in [("Linked files", &d.files), ("Attachments", &d.attachments)] {
             if !team && label == "Attachments" {
-                side = side.child(chip("attach", "Attach files", p, cx, |t, _, cx| {
-                    t.note_files(false, cx)
-                }))
+                side = side.child(
+                    row()
+                        .mt(px(16.))
+                        .child(caps(label, p.muted).font_weight(FontWeight::BOLD))
+                        .child(fill())
+                        .child(
+                            button("attach", "Attach files", p, cx, |t, _, cx| {
+                                t.note_files(false, cx)
+                            })
+                            .child(caps("+ Attach", p.quiet).font_weight(FontWeight::BLACK)),
+                        ),
+                );
+                if files.as_ref().is_none_or(Vec::is_empty) {
+                    side = side.child(text("No attachments.", 11., 16., p.muted));
+                }
             }
             if let Some(files) = files.as_ref().filter(|v| !v.is_empty()) {
-                side = side.child(caps(label, p.quiet));
+                if team || label == "Linked files" {
+                    side = side.child(
+                        caps(label, p.muted)
+                            .mt(px(16.))
+                            .font_weight(FontWeight::BOLD),
+                    );
+                }
                 for f in files {
                     let file = f.clone();
                     let copy = f.clone();
@@ -1530,14 +1707,19 @@ impl Desktop {
                     let name = f.filename.clone().unwrap_or_default();
                     side = side.child(
                         row()
+                            .group("file")
                             .gap(px(6.))
                             .child(
                                 button(id.clone(), name.clone(), p, cx, move |t, _, cx| {
                                     t.open_note_file(doc.clone(), file.clone(), false, cx)
                                 })
-                                .flex_1()
                                 .min_w_0()
-                                .child(text(name, 12., 18., p.button).underline().truncate()),
+                                .child(
+                                    text(name, 12., 18., p.button)
+                                        .font_family("monospace")
+                                        .underline()
+                                        .truncate(),
+                                ),
                             )
                             .child(text(
                                 format!("{} B", f.size.unwrap_or_default()),
@@ -1545,15 +1727,25 @@ impl Desktop {
                                 15.,
                                 p.quiet,
                             ))
-                            .child(chip(
-                                format!("download-{id}"),
-                                "↓",
-                                p,
-                                cx,
-                                move |t, _, cx| {
-                                    t.open_note_file(note.clone(), copy.clone(), true, cx)
-                                },
-                            )),
+                            .child(
+                                button(
+                                    format!("download-{id}"),
+                                    "Download file",
+                                    p,
+                                    cx,
+                                    move |t, _, cx| {
+                                        t.open_note_file(note.clone(), copy.clone(), true, cx)
+                                    },
+                                )
+                                .opacity(0.)
+                                .group_hover("file", |s| s.opacity(1.))
+                                .focus_visible(|s| s.opacity(1.))
+                                .child(icon(
+                                    ui::icons::EXPORT,
+                                    14.,
+                                    p.quiet,
+                                )),
+                            ),
                     )
                 }
             }
@@ -1570,9 +1762,7 @@ impl Desktop {
                 .child(side)
         }
     }
-    fn personal_side(&mut self, d: Doc, p: Palette, cx: &mut Cx) -> Div {
-        let id = d.id.clone().unwrap_or_default();
-        let mut side = column().gap(px(10.));
+    fn sharing(&mut self, mut side: Div, id: &str, p: Palette, cx: &mut Cx) -> Div {
         let a = self.article();
         if let Some(error) = &a.share_error {
             side = side.child(chip(
@@ -1584,50 +1774,91 @@ impl Desktop {
             ))
         }
         if !a.teams.is_empty() {
-            side = side.child(caps("Sharing", p.quiet))
+            side = side
+                .child(
+                    caps("Share with a team", p.muted)
+                        .mt(px(16.))
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(text(
+                    "Its members read it on the team's Pano, without editing it.",
+                    11.,
+                    16.,
+                    p.muted,
+                ))
         }
         for team in &a.teams {
             let team = team.clone();
             let remove = a.shares.iter().any(|s| s.team_id == team.id);
-            let note = id.clone();
+            let note = id.to_owned();
             let title = team.name.clone().unwrap_or_default();
-            side = side.child(chip(
-                format!("team-{title}"),
-                format!(
-                    "{} {title}",
-                    if remove {
-                        "Stop sharing with"
-                    } else {
-                        "Share with"
-                    }
+            side = side.child(
+                button(
+                    format!("team-{}", team.id.as_deref().unwrap_or_default()),
+                    format!(
+                        "{} {title}",
+                        if remove {
+                            "Stop sharing with"
+                        } else {
+                            "Share with"
+                        }
+                    ),
+                    p,
+                    cx,
+                    move |t, w, cx| {
+                        let team = team.clone();
+                        let note = note.clone();
+                        if remove {
+                            t.choose(
+                                "Stop sharing this note?",
+                                vec!["Cancel".into(), "Stop sharing".into()],
+                                None,
+                                p,
+                                w,
+                                cx,
+                                move |t, i, _, cx| {
+                                    if i == 1 {
+                                        t.switch_share(note.clone(), team.clone(), true, cx)
+                                    }
+                                },
+                            )
+                        } else {
+                            t.switch_share(note, team, false, cx)
+                        }
+                    },
+                )
+                .h(px(36.))
+                .child(text(title, 12., 16., p.button).font_weight(FontWeight::BOLD))
+                .child(fill())
+                .child(
+                    row()
+                        .w(px(44.))
+                        .h(px(24.))
+                        .px(px(4.))
+                        .rounded_full()
+                        .bg(rgb(if remove { p.accent } else { p.line }))
+                        .when(remove, |s| s.justify_end())
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .rounded_full()
+                                .bg(rgb(0xffffff))
+                                .shadow_sm(),
+                        ),
                 ),
-                p,
-                cx,
-                move |t, w, cx| {
-                    let team = team.clone();
-                    let note = note.clone();
-                    if remove {
-                        t.choose(
-                            "Stop sharing this note?",
-                            vec!["Cancel".into(), "Stop sharing".into()],
-                            None,
-                            p,
-                            w,
-                            cx,
-                            move |t, i, _, cx| {
-                                if i == 1 {
-                                    t.switch_share(note.clone(), team.clone(), true, cx)
-                                }
-                            },
-                        )
-                    } else {
-                        t.switch_share(note, team, false, cx)
-                    }
-                },
-            ))
+            )
         }
+        side
+    }
+    fn personal_side(&mut self, d: Doc, p: Palette, cx: &mut Cx) -> Div {
+        let id = d.id.clone().unwrap_or_default();
+        let mut side = column().gap(px(10.));
         if let Some(tasks) = d.tasks.as_ref().filter(|v| !v.is_empty()) {
-            side = side.child(caps("Related tasks", p.quiet));
+            side = side.child(
+                caps("Related tasks", p.muted)
+                    .mt(px(16.))
+                    .font_weight(FontWeight::BOLD),
+            );
             for task in tasks {
                 let ws = task.workspace_id.clone().unwrap_or_default();
                 let key = Key {
@@ -1636,31 +1867,56 @@ impl Desktop {
                 };
                 let path = key.path(&format!("/pano/{id}/chat"));
                 let name = self.board.space(&ws).map_or(ws.clone(), |s| s.name.clone());
+                let found = self.board.task(&key);
+                let title = found.map_or_else(|| key.id.clone(), |task| task.title.clone());
+                let tone = found.map_or_else(
+                    || {
+                        Task {
+                            status: task.status.clone().unwrap_or_default(),
+                            ..Default::default()
+                        }
+                        .tone()
+                    },
+                    Task::tone,
+                );
                 side = side.child(
                     row()
                         .gap(px(8.))
-                        .child(chip(
-                            format!("task-{}", key.id),
-                            format!(
-                                "{} · {}",
-                                key.id,
-                                task.status.as_deref().unwrap_or_default()
+                        .child(ui::icons::mark(tone, p, 0, true))
+                        .child(
+                            button(
+                                format!("task-{}", key.id),
+                                title.clone(),
+                                p,
+                                cx,
+                                move |t, _, _| t.visit(path.clone()),
+                            )
+                            .min_w_0()
+                            .child(
+                                text(title, 12., 16., p.button)
+                                    .font_weight(FontWeight::BOLD)
+                                    .underline()
+                                    .truncate(),
                             ),
-                            p,
-                            cx,
-                            move |t, _, _| t.visit(path.clone()),
-                        ))
-                        .child(chip(
-                            format!("ws-{}", key.id),
-                            name,
-                            p,
-                            cx,
-                            move |t, _, _| t.visit(format!("/workspaces/{ws}")),
-                        )),
-                )
+                        )
+                        .child(
+                            button(
+                                format!("ws-{}", key.id),
+                                name.clone(),
+                                p,
+                                cx,
+                                move |t, _, _| t.visit(format!("/workspaces/{ws}")),
+                            )
+                            .child(text(name, 11., 16., p.muted).truncate()),
+                        ),
+                );
             }
         }
-        side = side.child(caps("Comments", p.quiet));
+        side = side.child(
+            caps("Comments", p.muted)
+                .mt(px(14.))
+                .font_weight(FontWeight::BOLD),
+        );
         let comments = d.comments.as_deref().unwrap_or_default();
         if comments.is_empty() {
             side = side.child(text("No comments yet.", 12., 16., p.quiet))
@@ -1671,24 +1927,50 @@ impl Desktop {
                 .as_deref()
                 .and_then(|v| self.board.space(v))
                 .map_or("You", |s| &s.name);
-            side = side
-                .child(text(name.to_string(), 11., 16., p.quiet).font_weight(FontWeight::BOLD))
-                .child(markdown(
-                    c.body.as_deref().unwrap_or_default(),
-                    Paper {
-                        bg: p.stage,
-                        ink: p.button,
-                        ..PAPERS[0]
-                    },
-                    p,
-                    None,
-                    cx,
-                ))
+            let date = c
+                .created_at
+                .as_deref()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|t| {
+                    t.with_timezone(&chrono::Local)
+                        .format(" · %b %-d, %-I:%M %p")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            side = side.child(
+                column()
+                    .pl(px(12.))
+                    .border_l_2()
+                    .border_color(rgb(p.line))
+                    .child(
+                        row()
+                            .child(
+                                text(name.to_string(), 10., 15., p.button)
+                                    .font_weight(FontWeight::BOLD),
+                            )
+                            .child(text(date, 10., 15., p.quiet)),
+                    )
+                    .child(
+                        markdown(
+                            c.body.as_deref().unwrap_or_default(),
+                            Paper {
+                                bg: p.stage,
+                                body: p.button,
+                                ..PAPERS[0]
+                            },
+                            p,
+                            None,
+                            cx,
+                        )
+                        .text_size(px(13.))
+                        .line_height(px(21.)),
+                    ),
+            )
         }
         let input = self
             .pages
             .notes
-            .field(&id, "Comment", "", Mode::TextArea(2), p, cx);
+            .field(&id, "Comment", "", Mode::TextArea(3), p, cx);
         let raw = input.read(cx).value().to_owned();
         if let Some((prefix, q)) = raw
             .rsplit_once(" #")
@@ -1740,10 +2022,16 @@ impl Desktop {
                 ))
             }
         }
-        side.child(input)
-            .child(chip("comment", "Comment", p, cx, move |t, _, cx| {
-                t.post_comment(d.clone(), cx)
-            }))
+        let submit = d.clone();
+        side.child(column().relative().id("note-comment").on_key_down(cx.listener(move |t,e:&KeyDownEvent,_,cx|{
+            if e.keystroke.key=="enter" && (e.keystroke.modifiers.platform || e.keystroke.modifiers.control) {
+                cx.stop_propagation();
+                t.post_comment(submit.clone(),cx)
+            }
+        })).child(input)
+        .when(raw.is_empty(),|s|s.child(text("Comment, @ a workspace to ping its agent, # after it for one of its tasks (⌘ + Enter to send)",13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
+        .child(button("comment", "Comment", p, cx, move |t, _, cx|t.post_comment(d.clone(),cx))
+            .absolute().bottom(px(10.)).right(px(12.)).rounded_full().size(px(24.)).justify_center().bg(rgb(if raw.is_empty(){p.muted}else{p.accent})).child(icon(r#"<path d="M12 20V4m-6 6 6-6 6 6"/>"#,16.,0xffffff))))
     }
 }
 
@@ -1787,4 +2075,95 @@ fn mention_requires_an_explicit_task() {
     assert_eq!(targets.len(), 2);
     assert_eq!(targets[0].1.as_deref(), Some("t0"));
     assert!(targets[1].1.is_none());
+}
+
+fn expiry(doc: &Doc) -> String {
+    let Some(end) = doc
+        .expires_at
+        .as_deref()
+        .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
+    else {
+        return "Expires today".into();
+    };
+    match (end.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_days() {
+        ..=0 => "Expires today".into(),
+        1 => "Expires in 1 day".into(),
+        n => format!("Expires in {n} days"),
+    }
+}
+fn same_item(doc: &Doc, item: &Item) -> bool {
+    items(doc.markdown.as_deref().unwrap_or_default()).contains(item)
+}
+
+#[test]
+fn excerpt_click_does_not_overwrite_a_changed_item() {
+    let mut d = demo().remove(0);
+    let check = items(d.excerpt.as_ref().unwrap()).remove(0);
+    assert!(same_item(&d, &check));
+    d.markdown = d.markdown.map(|s| s.replace("gain", "focus"));
+    assert!(!same_item(&d, &check));
+}
+
+pub(super) fn excerpt(
+    doc: &Doc,
+    team: bool,
+    color: Paper,
+    p: Palette,
+    view: &content::View,
+    cx: &mut Cx,
+) -> Div {
+    let source = doc.excerpt.as_deref().unwrap_or_default();
+    let lines: Vec<_> = source.lines().collect();
+    let mut start = 0;
+    let mut out = column().gap(px(3.)).w_full();
+    let render = |s: &str| {
+        content::Document::parse(s)
+            .view(view)
+            .text_size(px(13.))
+            .line_height(px(21.125))
+    };
+    for item in items(source) {
+        if item.line > start {
+            out = out.child(render(&lines[start..item.line].join("\n")));
+        }
+        start = item.line + 1;
+        let mut line = row().gap(px(10.)).items_start();
+        let mark = check_mark(item.done, color);
+        if team {
+            line = line.child(mark);
+        } else {
+            let id = format!(
+                "excerpt-{}-{}",
+                doc.id.as_deref().unwrap_or_default(),
+                item.line
+            );
+            let doc = doc.clone();
+            let i = item.clone();
+            line = line.child(
+                button(id, "Toggle item", p, cx, move |t, _, cx| {
+                    cx.stop_propagation();
+                    t.edit_item(doc.clone(), i.clone(), None, false, cx)
+                })
+                .child(mark),
+            );
+        }
+        out = out.child(line.child(fill().child(render(&item.title))));
+    }
+    if start < lines.len() {
+        out = out.child(render(&lines[start..].join("\n")))
+    }
+    out
+}
+
+fn check_mark(done: bool, color: Paper) -> Div {
+    row()
+        .size(px(15.))
+        .mt(px(4.))
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(color.ink))
+        .justify_center()
+        .when(done, |s| {
+            s.bg(rgb(color.accent)).child(text("✓", 11., 13., 0xffffff))
+        })
 }

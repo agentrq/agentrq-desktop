@@ -1062,6 +1062,8 @@ impl Desktop {
             .pt(px(16.))
             .gap(px(8.))
             .h(px(if global { 72. } else { 80. }));
+        let narrow = self.pages.narrow_board && !global;
+        let mut menu = vec![];
         let mut group = bar(p);
         for (key, svg) in task_list::VIEWS {
             if key == "pending" && !self.team().is_empty() {
@@ -1078,6 +1080,12 @@ impl Desktop {
             } else {
                 format!("{ws}?filter={key}")
             };
+            if narrow {
+                if key != "kanban" {
+                    menu.push((label(key).to_string(), path));
+                }
+                continue;
+            }
             group = group.child(
                 button(key, key, p, cx, move |t, _, _| t.visit(path.clone()))
                     .w(px(30.))
@@ -1093,6 +1101,31 @@ impl Desktop {
                         if key == "kanban" { p.accent } else { p.quiet },
                     )),
             )
+        }
+        if narrow {
+            group = row().child(
+                button("board-switch", "Task views", p, cx, move |t, w, cx| {
+                    let paths = menu.iter().map(|v| v.1.clone()).collect::<Vec<_>>();
+                    t.choose(
+                        "Task views",
+                        menu.iter().map(|v| v.0.clone()).collect(),
+                        None,
+                        p,
+                        w,
+                        cx,
+                        move |t, i, _, _| t.visit(paths[i].clone()),
+                    )
+                })
+                .size(px(32.))
+                .justify_center()
+                .border_1()
+                .border_color(rgb(p.line))
+                .child(icon(
+                    r#"<path d="M3 6h12M3 11h8M3 16h6m8-7v11m-4-7 4-4 4 4"/>"#,
+                    14.,
+                    p.quiet,
+                )),
+            );
         }
         if global {
             head = head
@@ -1123,17 +1156,26 @@ impl Desktop {
                     .flex_1()
                     .gap(px(12.))
                     .min_w_0()
-                    .child(div().size(px(10.)).rounded_full().bg(rgb(
-                        if space.is_some_and(|s| s.connected) {
-                            0x00c950
-                        } else {
-                            p.rail
-                        },
-                    )))
                     .child(
-                        text(format!("{name} / Board"), 24., 30., p.muted)
-                            .font_weight(FontWeight::BLACK)
-                            .truncate(),
+                        div()
+                            .flex_none()
+                            .size(px(if narrow { 8. } else { 10. }))
+                            .rounded_full()
+                            .bg(rgb(if space.is_some_and(|s| s.connected) {
+                                0x00c950
+                            } else {
+                                p.rail
+                            })),
+                    )
+                    .child(
+                        text(
+                            format!("{name} / Board"),
+                            if narrow { 18. } else { 24. },
+                            if narrow { 22.5 } else { 30. },
+                            p.muted,
+                        )
+                        .font_weight(FontWeight::BLACK)
+                        .truncate(),
                     ),
                 )
                 .child(
@@ -1141,7 +1183,24 @@ impl Desktop {
                         t.popup = Some(Popup::Find)
                     })
                     .h(px(32.))
-                    .child(text("CTRL+K   Search tasks", 10., 15., p.quiet)),
+                    .when(narrow, |s| {
+                        s.w(px(32.))
+                            .justify_center()
+                            .border_1()
+                            .border_color(rgb(p.line))
+                            .child(icon(SEARCH, 14., p.quiet))
+                    })
+                    .when(!narrow, |s| {
+                        s.gap(px(6.))
+                            .child(
+                                text("CTRL+K", 10., 16., p.quiet)
+                                    .border_1()
+                                    .border_color(rgb(p.rail))
+                                    .rounded(px(4.))
+                                    .px(px(6.)),
+                            )
+                            .child(text("Search tasks", 10., 15., p.quiet))
+                    }),
                 )
                 .child(group);
             for (label, part, svg) in [

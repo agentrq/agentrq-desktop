@@ -17,9 +17,12 @@ pub(super) struct Paper {
     pub swatch: u32,
     pub ink: u32,
     pub dot: u32,
+    pub body: u32,
+    pub accent: u32,
+    pub track: u32,
 }
 macro_rules! paper {
-    ($name:literal,$label:literal,$bg:literal,$swatch:literal,$ink:literal,$dot:literal) => {
+    ($name:literal,$label:literal,$bg:literal,$swatch:literal,$ink:literal,$dot:literal,$body:literal,$accent:literal,$track:literal) => {
         Paper {
             name: $name,
             label: $label,
@@ -27,6 +30,9 @@ macro_rules! paper {
             swatch: $swatch,
             ink: $ink,
             dot: $dot,
+            body: $body,
+            accent: $accent,
+            track: $track,
         }
     };
 }
@@ -37,27 +43,44 @@ pub(super) const PAPERS: [Paper; 7] = [
         0xfffbeb,
         0xfef08a,
         0x713f12,
-        0xfacc15
+        0xfacc15,
+        0x542d0c,
+        0xb15f00,
+        0xfef9c3
     ),
-    paper!("pink", "Pink", 0xfdf2f8, 0xfbcfe8, 0x9d174d, 0xf472b6),
+    paper!(
+        "pink", "Pink", 0xfdf2f8, 0xfbcfe8, 0x9d174d, 0xf472b6, 0x831843, 0xdb2777, 0xfce7f3
+    ),
     paper!(
         "green",
         "Mint green",
         0xf0fdf4,
         0xbbf7d0,
         0x166534,
-        0x86efac
+        0x86efac,
+        0x14532d,
+        0x16a34a,
+        0xdcfce7
     ),
-    paper!("blue", "Sky blue", 0xeff6ff, 0xbfdbfe, 0x1e40af, 0x93c5fd),
-    paper!("orange", "Coral", 0xfff1f2, 0xfecdd3, 0x881337, 0xfda4af),
-    paper!("purple", "Lavender", 0xfaf5ff, 0xe9d5ff, 0x6b21a8, 0xd8b4fe),
+    paper!(
+        "blue", "Sky blue", 0xeff6ff, 0xbfdbfe, 0x1e40af, 0x93c5fd, 0x1e3a8a, 0x2563eb, 0xdbeafe
+    ),
+    paper!(
+        "orange", "Coral", 0xfff1f2, 0xfecdd3, 0x881337, 0xfda4af, 0x4c0519, 0xe11d48, 0xffe4e6
+    ),
+    paper!(
+        "purple", "Lavender", 0xfaf5ff, 0xe9d5ff, 0x6b21a8, 0xd8b4fe, 0x581c87, 0x9333ea, 0xf3e8ff
+    ),
     paper!(
         "amber",
         "Golden amber",
         0xfef3c7,
         0xfde68a,
         0x92400e,
-        0xfbbf24
+        0xfbbf24,
+        0x451a03,
+        0xb45309,
+        0xfde68a
     ),
 ];
 pub(super) fn paper(color: &str) -> Paper {
@@ -162,7 +185,7 @@ pub(super) fn width(t: &Desktop, w: &Window) -> f32 {
     }
     full - if t.collapsed { 34. } else { 290. }
         - if t.path.contains("/chat/") {
-            (full * 0.34).clamp(360., 520.)
+            t.chat_width(full)
         } else {
             0.
         }
@@ -196,11 +219,11 @@ pub(super) fn matches(doc: &Doc, q: &str, color: &str) -> bool {
 pub(super) fn swatch(color: u32, size: f32) -> Div {
     div().size(px(size)).rounded_full().bg(rgb(color))
 }
-pub(super) fn paper_body(doc: &Doc, p: Palette, cx: &mut Cx) -> Div {
+pub(super) fn paper_body(doc: &Doc, team: bool, p: Palette, cx: &mut Cx) -> Div {
     let paper = paper(doc.color.as_deref().unwrap_or_default());
     let view = content::View::new(
         Palette {
-            ink: paper.ink,
+            ink: paper.body,
             stage: paper.bg,
             ..p
         },
@@ -220,25 +243,41 @@ pub(super) fn paper_body(doc: &Doc, p: Palette, cx: &mut Cx) -> Div {
                 .font_weight(FontWeight::BLACK)
                 .line_clamp(2),
         )
-        .child(fill().min_h_0().overflow_hidden().child(
-            content::Document::parse(doc.excerpt.as_deref().unwrap_or_default()).view(&view),
-        ));
+        .child(
+            fill()
+                .min_h_0()
+                .overflow_hidden()
+                .child(pano_doc::excerpt(doc, team, paper, p, &view, cx)),
+        );
     let total = doc.checklist_total.unwrap_or_default();
     if total > 0 {
         let done = doc.checklist_done.unwrap_or_default();
         d = d.child(
-            row()
+            column()
+                .items_start()
                 .gap(px(8.))
                 .child(
-                    fill().rounded_full().h(px(5.)).bg(rgb(paper.swatch)).child(
-                        div()
-                            .rounded_full()
-                            .h_full()
-                            .w(gpui::relative((done as f32 / total as f32).clamp(0., 1.)))
-                            .bg(rgb(paper.ink)),
-                    ),
+                    div()
+                        .w_full()
+                        .rounded_full()
+                        .h(px(6.))
+                        .bg(rgb(paper.track))
+                        .child(
+                            div()
+                                .rounded_full()
+                                .h_full()
+                                .w(gpui::relative((done as f32 / total as f32).clamp(0., 1.)))
+                                .bg(rgb(paper.accent)),
+                        ),
                 )
-                .child(text(format!("{done}/{total}"), 10., 15., paper.ink)),
+                .child(
+                    caps(&format!("● {done} of {total} done"), paper.ink)
+                        .font_weight(FontWeight::BLACK)
+                        .bg(rgb(paper.swatch))
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded_full(),
+                ),
         )
     }
     d
@@ -652,7 +691,7 @@ impl Desktop {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(paper_body(doc, p, cx)),
+                .child(paper_body(doc, false, p, cx)),
             )
             .child(foot)
     }
@@ -701,12 +740,14 @@ impl Desktop {
             self.profile.clone(),
             cx,
             move |api| async move { task(&api, &workspace, &title, &body, opts, &files, tag).await },
-            |t, res, cx| {
+            move |t, res, cx| {
                 let notes = &mut t.pages.notes;
                 notes.busy = false;
                 match res {
                     Ok(k) => {
-                        notes.set("board", "Message supervisor", "", cx);
+                        if notes.value("board", "Message supervisor", cx) == input {
+                            notes.set("board", "Message supervisor", "", cx);
+                        }
                         notes.tag = None;
                         notes.uploads.clear();
                         notes.allow = false;
@@ -902,7 +943,38 @@ impl Desktop {
                 ),
             )
         }
+        let dark = self.dark;
         let mut grid = column()
+            .relative()
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        use gpui::{Bounds, point, size};
+                        let clip = window.content_mask().bounds.intersect(&bounds);
+                        let ink = rgba(if dark { 0xffffff17 } else { 0x00000021 });
+                        let mut y = bounds.top() + px(8.);
+                        while y < clip.bottom() {
+                            if y >= clip.top() {
+                                let mut x = bounds.left() + px(8.);
+                                while x < clip.right() {
+                                    window.paint_quad(
+                                        gpui::fill(
+                                            Bounds::new(point(x, y), size(px(2.), px(2.))),
+                                            ink,
+                                        )
+                                        .corner_radii(px(1.)),
+                                    );
+                                    x += px(18.);
+                                }
+                            }
+                            y += px(18.);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
             .gap(px(20.))
             .px(px(16.))
             .pb(px(40.))
@@ -915,8 +987,11 @@ impl Desktop {
                             .max_w(px(if size >= 640. { 384. } else { size }))
                             .relative()
                             .h(px(34.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(p.rail))
                             .overflow_hidden()
-                            .child(div().mt(px(-4.)).child(field))
+                            .child(div().mt(px(-5.)).child(field))
                             .when(query.is_empty(), |d| {
                                 d.child(
                                     text("Filter by title", 12., 16., p.muted)
@@ -968,7 +1043,7 @@ impl Desktop {
                     .child(swatch(s.swatch, 20.)),
                 )
             }
-            let new=column().flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).border_1().border_dashed().border_color(rgb(p.rail)).rounded(px(6.))
+            let new=column().bg(rgba(if dark {0x18181b99} else {0xf9fafb99})).flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).border_1().border_dashed().border_color(rgb(p.rail)).rounded(px(6.))
  .child(button("new-note","New note",p,cx,|t,_,_|t.visit("/pano/new".into())).flex_col().gap(px(12.)).child(row().size(px(48.)).justify_center().rounded(px(12.)).bg(rgb(0xffdcb5)).child(icon(PLUS,24.,0x7a3d06))).child(text("New note",16.,24.,p.button).font_weight(FontWeight::BLACK)))
  .child(text(if n.docs.is_empty(){"Nothing on the Pano yet. Agents post here with the pano tool, or write the first note."}else{"Pick its paper, or press N"},11.,16.5,p.quiet).text_center()).child(palette);
             let mut cards = vec![new];
@@ -1003,7 +1078,7 @@ pub(super) fn heading(size: f32, subtitle: &str, p: Palette) -> Div {
             text(
                 "Pano",
                 if size < 768. { 18. } else { 24. },
-                if size < 768. { 22.5 } else { 30. },
+                if size < 768. { 23. } else { 30. },
                 p.button,
             )
             .font_weight(FontWeight::BLACK),

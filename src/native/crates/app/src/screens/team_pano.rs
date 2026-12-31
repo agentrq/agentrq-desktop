@@ -25,7 +25,7 @@ pub(super) fn examples() -> Vec<Doc> {
         })
         .collect()
 }
-async fn list(api: &Api, team: &str) -> Result<Vec<Doc>> {
+pub(super) async fn list(api: &Api, team: &str) -> Result<Vec<Doc>> {
     r::get_teams_team_id_pano(team)
         .send(api)
         .await?
@@ -98,7 +98,7 @@ impl Desktop {
                 .flex_1()
                 .flex_col()
                 .min_h_0()
-                .child(paper_body(d, p, cx))
+                .child(paper_body(d, true, p, cx))
                 .child(
                     row()
                         .w_full()
@@ -112,12 +112,12 @@ impl Desktop {
                                 .size(px(24.))
                                 .rounded_full()
                                 .justify_center()
-                                .bg(rgb(color.ink))
+                                .bg(rgb(p.rail))
                                 .child(text(
                                     name.chars().next().unwrap_or('?').to_string(),
                                     10.,
                                     15.,
-                                    0xffffff,
+                                    p.button,
                                 )),
                         )
                         .child(
@@ -128,20 +128,34 @@ impl Desktop {
             }
             body = body.child(layout(cards, columns(size)))
         }
+        let banner = self.team_banner(p, cx);
+        let (upper, lower) = if w.viewport_size().width < px(1024.) {
+            (Some(banner), None)
+        } else {
+            (None, Some(banner))
+        };
+
         let handle = self.scrolls.entry(route.clone()).or_default();
-        column().flex_1().h_full().min_w_0().p(px(8.)).child(
-            column()
-                .id(route)
-                .track_scroll(handle)
-                .overflow_y_scroll()
-                .size_full()
-                .child(heading(
-                    size,
-                    "Docs your teammates shared with the team, to read.",
-                    p,
-                ))
-                .child(body),
-        )
+        column()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .children(upper)
+            .child(
+                column()
+                    .id(route)
+                    .py(px(8.))
+                    .track_scroll(handle)
+                    .overflow_y_scroll()
+                    .size_full()
+                    .child(heading(
+                        size,
+                        "Docs your teammates shared with the team, to read.",
+                        p,
+                    ))
+                    .child(body),
+            )
+            .children(lower)
     }
 }
 #[test]

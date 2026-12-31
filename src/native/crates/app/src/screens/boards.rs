@@ -25,6 +25,9 @@ mod pano_doc;
 #[path = "team_pano.rs"]
 mod team_pano;
 
+#[path = "team_pano_doc.rs"]
+mod team_pano_doc;
+
 #[derive(Default)]
 pub(super) struct Pages {
     board: kanban_board::State,
@@ -32,6 +35,9 @@ pub(super) struct Pages {
     shared: HashMap<String, pano::Notes>,
     articles: HashMap<String, pano_doc::Article>,
     revision: u64,
+    narrow_board: bool,
+    chat_width: Option<f32>,
+    sizing_chat: Option<f32>,
 }
 impl Pages {
     pub(super) fn refresh(&mut self) {
@@ -102,13 +108,32 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        if !compact && self.path.contains("/chat/") && self.pages.chat_width.is_none() {
+            let saved = (!self.demo)
+                .then(|| system::directory().ok())
+                .flatten()
+                .and_then(|root| std::fs::read_to_string(root.join("board-chat-width")).ok())
+                .and_then(|s| s.parse::<u32>().ok());
+            self.pages.chat_width = Some(saved.map_or(480., |v| v as f32));
+        }
+        self.pages.narrow_board = pano::width(self, w) < 768.;
         self.launch_picker(p, w, cx);
         match id {
+            "V013" if compact => {
+                self.path = kanban::compact_workspace(&self.path);
+                self.route_changed();
+                let main = router::resolve(&self.path).main;
+                if main == "V026" {
+                    return div();
+                }
+                self.workspace_page(main, p, w.viewport_size().width.as_f32(), cx)
+            }
             "V013" => self.kanban_page(p, compact, cx),
             "V014" => self.global_board(p, compact, cx),
             "V021" => self.notes_page(p, w, cx),
             "V020" => self.personal_doc(p, w, cx),
             "AV015" => self.team_notes(p, w, cx),
+            "AV014" => self.team_doc(p, w, cx),
             _ => unreachable!(),
         }
     }
@@ -147,5 +172,118 @@ impl Desktop {
         .detach();
         self.commands = Some(overlay);
         cx.notify()
+    }
+}
+
+fn split_width(wanted: f32, room: f32) -> f32 {
+    wanted.clamp(320., (room - 480.).max(320.)).round()
+}
+
+#[test]
+fn chat_leaves_space_for_the_board() {
+    assert_eq!(split_width(480., 1184.), 480.);
+    assert_eq!(split_width(600., 900.), 420.);
+    assert_eq!(split_width(200., 760.), 320.);
+}
+
+impl Desktop {
+    fn chat_width(&self, window: f32) -> f32 {
+        split_width(
+            self.pages.chat_width.unwrap_or(480.),
+            window - if self.collapsed { 0. } else { 256. },
+        )
+    }
+    fn remember_width(&self) {
+        if !self.demo
+            && let Ok(root) = system::directory()
+        {
+            let _ = std::fs::write(
+                root.join("board-chat-width"),
+                self.pages.chat_width.unwrap_or(480.).to_string(),
+            );
+        }
+    }
+    pub(super) fn with_board_chat(
+        &mut self,
+        page: Div,
+        p: Palette,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, canvas};
+        let room = w.viewport_size().width.as_f32();
+        let width = self.chat_width(room);
+        let handle = row()
+            .id("chat-splitter")
+            .aria_label("Resize the chat")
+            .flex_none()
+            .w(px(16.))
+            .h_full()
+            .justify_center()
+            .cursor_col_resize()
+            .child(div().w(px(4.)).h(px(40.)).rounded_full().bg(rgb(p.rail)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                    if e.click_count == 1 {
+                        t.pages.sizing_chat = Some(width - f32::from(e.position.x));
+                    } else {
+                        t.pages.sizing_chat = None;
+                        t.pages.chat_width = Some(480.);
+                        t.remember_width()
+                    }
+                    cx.notify();
+                }),
+            );
+        let mut root = row()
+            .size_full()
+            .child(
+                div()
+                    .w(px(width - 16.))
+                    .flex_none()
+                    .h_full()
+                    .overflow_hidden()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(p.stage))
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .child(self.conversation(p, true, cx)),
+            )
+            .child(handle)
+            .child(page.flex_1().min_w_0());
+        if let Some(offset) = self.pages.sizing_chat {
+            let host = cx.weak_entity();
+            root = root.child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, w, _| {
+                        let drag = host.clone();
+                        w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                            if phase.capture() {
+                                let _ = drag.update(cx, |t, cx| {
+                                    t.pages.chat_width = Some(offset + f32::from(e.position.x));
+                                    t.pages.chat_width = Some(t.chat_width(room));
+                                    cx.notify()
+                                });
+                            }
+                        });
+                        w.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase.capture() {
+                                let _ = host.update(cx, |t, cx| {
+                                    t.pages.sizing_chat = None;
+                                    t.remember_width();
+                                    cx.notify()
+                                });
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
+        root
     }
 }
