@@ -396,7 +396,7 @@ impl Desktop {
             .child(column().child(tracked("CLAUDE CODE · ACP · MCP",10.,1.8,0x9f9fa9,FontWeight::EXTRA_BOLD))
             .child(column().mt(px(14.)).mb(px(16.)).children(["Task manager and","orchestrator for","AI agents."].map(|s|tracked(s,40.,-1.,0xfafafa,FontWeight::BOLD).line_height(px(42.)))))
             .child(text("Self-learning, with distributed memory, shared skills and built-in project management.",15.,24.375,0x9f9fa9).max_w(px(432.))))
-            .child(text("you → task → agent → you",12.,16.,0x71717b).font_family("monospace"))))
+            .child(text("you → task → agent → you",12.,16.,0x71717b).font_family(ui::fonts::system_mono()))))
         .child(column().id("sign-in-page").overflow_y_scroll().flex_1().min_w_0().when(wide,|d|d.p(px(16.))).items_center().child(form))
     }
 }
