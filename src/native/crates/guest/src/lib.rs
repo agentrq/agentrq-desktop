@@ -76,6 +76,7 @@ pub struct Panel {
     width: Option<f32>,
     pub full: bool,
     covered: bool,
+    focus: FocusHandle,
     inset: f32,
     dragging: bool,
     invalid: bool,
@@ -152,6 +153,7 @@ impl Panel {
             width: None,
             full: false,
             covered: false,
+            focus: cx.focus_handle(),
             inset: 0.,
             dragging: false,
             invalid: false,
@@ -159,6 +161,7 @@ impl Panel {
             forward: false,
         }
     }
+    pub fn contains_focus(&self,w:&Window,cx:&App)->bool { self.focus.contains_focused(w,cx) }
     pub fn layout(&mut self, inset: f32, covered: bool, cx: &mut Context<Self>) {
         if self.inset != inset || self.covered != covered {
             self.inset = inset;

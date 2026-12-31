@@ -340,6 +340,7 @@ impl Render for Panel {
             self.last = Some(Rect::default());
         }
         let mut panel = div()
+            .track_focus(&self.focus)
             .relative()
             .flex()
             .flex_col()
@@ -352,7 +353,6 @@ impl Render for Panel {
             .overflow_hidden()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 let k = &e.keystroke;
-                cx.stop_propagation();
                 if (k.modifiers.control || k.modifiers.platform) && k.key == "f" {
                     this.open_find(w, cx)
                 }

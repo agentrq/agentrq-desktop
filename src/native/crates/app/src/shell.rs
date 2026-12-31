@@ -188,6 +188,9 @@ impl Desktop {
         }
     }
     fn key(&mut self, event: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.guest.as_ref().is_some_and(|g| g.read(cx).contains_focus(_w, cx)) {
+            return;
+        }
         let k = &event.keystroke;
         let cmd = k.modifiers.control || k.modifiers.platform;
         match k.key.as_str() {
