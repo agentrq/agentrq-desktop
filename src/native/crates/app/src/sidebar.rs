@@ -82,7 +82,7 @@ fn selected_section_tracks_descendants_without_matching_similar_ids() {
 }
 
 impl Desktop {
-    pub(super) fn sidebar(&self, p: Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn sidebar(&mut self, p: Palette, window: &Window, cx: &Context<Self>) -> Div {
         let link = |name: &'static str, path: &str, svg: &'static str| {
             let active = section(&self.path, path);
             let path = path.to_owned();
@@ -160,8 +160,15 @@ impl Desktop {
                 .pr(px(3.))
                 .child(icon(DOWN, 14., p.quiet)),
             );
+        let scroll = self.scrolls.entry("navigation".into()).or_default();
+        let top = -scroll.offset().y.as_f32();
+        let bottom = top + window.viewport_size().height.as_f32();
+        // Overview, three links and the workspace heading precede the groups.
+        let mut y = 40. + 3. * 30. + 36.;
+        let mut skipped = 0.;
         let mut nav = div()
             .id("navigation")
+            .track_scroll(scroll)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -190,47 +197,7 @@ impl Desktop {
             let mut children = self.board.children(parent);
             let path = format!("/workspaces/{}", parent.id);
             let folded = self.folded.contains(&parent.id);
-            let id = parent.id.clone();
-            let activity = parent
-                .overview
-                .as_ref()
-                .and_then(|o| o.activity)
-                .unwrap_or(children[0].2);
-            let dot = match activity {
-                _ if parent.asking || activity == Tone::Pending => 0xfdc700,
-                Tone::Blocked | Tone::Stalled => 0xfb2c36,
-                Tone::Ongoing if !parent.connected => 0xfb2c36,
-                Tone::Ongoing => 0x00c950,
-                _ if parent.connected => {
-                    if self.dark {
-                        0x05df72
-                    } else {
-                        0x00c950
-                    }
-                }
-                _ => {
-                    if self.dark {
-                        0x52525c
-                    } else {
-                        p.rail
-                    }
-                }
-            };
-            let leader = div()
-                .relative()
-                .size(px(12.))
-                .child(icon(VIEWS_ICON, 12., p.muted))
-                .child(
-                    div()
-                        .absolute()
-                        .bottom(px(-7.))
-                        .right(px(-7.))
-                        .size(px(10.))
-                        .rounded_full()
-                        .border_2()
-                        .border_color(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
-                        .bg(rgb(dot)),
-                );
+            let height = if children.len() > 1 { 38. } else { 28. };
             let name = sidebar_name(&parent.name);
             let nested_task = children.iter().any(|(space, task, _)| {
                 space.id == parent.id
@@ -239,51 +206,100 @@ impl Desktop {
                             && section(&self.path, &format!("{path}/tasks/{}", task.key.id))
                     })
             });
-            let header = WorkspaceRow {
-                name: &name,
-                working: children.iter().filter(|r| r.2 == Tone::Ongoing).count(),
-                total: children.len(),
-                queued: parent.queued,
-                open: section(&self.path, &path) && !nested_task,
-            }
-            .render(
-                path.clone(),
-                p,
-                leader,
-                cx.listener(move |this, _, _, cx| {
-                    this.visit(path.clone());
-                    cx.notify()
-                }),
-            )
-            .when(children.len() > 1, |d| {
-                d.child(
-                    button(
-                        format!("fold-{id}"),
-                        "Toggle forks",
-                        p,
-                        cx,
-                        move |t, _, cx| {
-                            if !t.folded.remove(&id) {
-                                t.folded.insert(id.clone());
-                            }
-                            cx.stop_propagation()
-                        },
-                    )
-                    .size(px(18.))
-                    .justify_center()
-                    .flex_none()
-                    .child(icon(
-                        if folded {
-                            r#"<path stroke-width="2.5" d="m9 5 7 7-7 7"/>"#
+            y += height;
+            if y < top - 48. || y - height > bottom {
+                skipped += height;
+            } else {
+                let id = parent.id.clone();
+                let activity = parent
+                    .overview
+                    .as_ref()
+                    .and_then(|o| o.activity)
+                    .unwrap_or(children[0].2);
+                let dot = match activity {
+                    _ if parent.asking || activity == Tone::Pending => 0xfdc700,
+                    Tone::Blocked | Tone::Stalled => 0xfb2c36,
+                    Tone::Ongoing if !parent.connected => 0xfb2c36,
+                    Tone::Ongoing => 0x00c950,
+                    _ if parent.connected => {
+                        if self.dark {
+                            0x05df72
                         } else {
-                            r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#
-                        },
-                        12.,
-                        p.muted,
-                    )),
+                            0x00c950
+                        }
+                    }
+                    _ => {
+                        if self.dark {
+                            0x52525c
+                        } else {
+                            p.rail
+                        }
+                    }
+                };
+                let leader = div()
+                    .relative()
+                    .size(px(12.))
+                    .child(icon(VIEWS_ICON, 12., p.muted))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(-7.))
+                            .right(px(-7.))
+                            .size(px(10.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
+                            .bg(rgb(dot)),
+                    );
+                let header = WorkspaceRow {
+                    name: &name,
+                    working: children.iter().filter(|r| r.2 == Tone::Ongoing).count(),
+                    total: children.len(),
+                    queued: parent.queued,
+                    open: section(&self.path, &path) && !nested_task,
+                }
+                .render(
+                    path.clone(),
+                    p,
+                    leader,
+                    cx.listener(move |this, _, _, cx| {
+                        this.visit(path.clone());
+                        cx.notify()
+                    }),
                 )
-            });
-            nav = nav.child(header);
+                .when(children.len() > 1, |d| {
+                    d.child(
+                        button(
+                            format!("fold-{id}"),
+                            "Toggle forks",
+                            p,
+                            cx,
+                            move |t, _, cx| {
+                                if !t.folded.remove(&id) {
+                                    t.folded.insert(id.clone());
+                                }
+                                cx.stop_propagation()
+                            },
+                        )
+                        .size(px(18.))
+                        .justify_center()
+                        .flex_none()
+                        .child(icon(
+                            if folded {
+                                r#"<path stroke-width="2.5" d="m9 5 7 7-7 7"/>"#
+                            } else {
+                                r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#
+                            },
+                            12.,
+                            p.muted,
+                        )),
+                    )
+                });
+                nav = nav
+                    .when(skipped > 0., |d| d.child(div().h(px(skipped)).flex_none()))
+                    .child(header);
+                skipped = 0.;
+            }
 
             children.retain(|(w, task, _)| {
                 if w.id == parent.id {
@@ -293,6 +309,15 @@ impl Desktop {
                 }
             });
             for (i, (w, task, tone)) in children.iter().enumerate() {
+                y += 29.;
+                if y < top - 48. || y - 29. > bottom {
+                    skipped += 29.;
+                    continue;
+                }
+                if skipped > 0. {
+                    nav = nav.child(div().h(px(skipped)).flex_none());
+                    skipped = 0.;
+                }
                 let path = member_path(w, *task);
                 let fork = w.id != parent.id;
                 let label = sidebar_name(&w.name);
@@ -325,7 +350,11 @@ impl Desktop {
                     ),
                 )
             }
-            nav = nav.child(div().h(px(6.)).flex_none());
+            skipped += 6.;
+            y += 6.;
+        }
+        if skipped > 0. {
+            nav = nav.child(div().h(px(skipped)).flex_none());
         }
         if self.board.has_archived {
             nav = nav.child(

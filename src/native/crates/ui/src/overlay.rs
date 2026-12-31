@@ -43,7 +43,7 @@ pub struct Overlay {
     query: Option<Entity<Editor>>,
     matches: Vec<usize>,
     active: usize,
-    scroll: ScrollHandle,
+    scroll: ListState,
 }
 
 fn filter(items: &[String], query: &str) -> Vec<usize> {
@@ -58,14 +58,14 @@ impl Overlay {
     pub fn open(options: Options, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = cx.focus_handle();
         let previous = w.focused(cx);
-        let matches = (0..options.actions.len()).collect();
+        let matches: Vec<_> = (0..options.actions.len()).collect();
         let query = if options.kind == Kind::Palette {
             let field = cx.new(|cx| Editor::new(Mode::Field, options.title.clone(), p, cx));
             cx.subscribe_in(&field, w, |this, field, event, w, cx| match event {
                 EditorEvent::Changed => {
                     this.matches = filter(&this.options.actions, field.read(cx).value());
                     this.active = 0;
-                    this.scroll.scroll_to_item(0);
+                    this.scroll.reset(this.matches.len());
                     cx.notify()
                 }
                 EditorEvent::Submit(_) => this.accept(w, cx),
@@ -81,12 +81,12 @@ impl Overlay {
         Self {
             root,
             previous,
+            scroll: ListState::new(matches.len(), ListAlignment::Top, px(42.)),
             matches,
             query,
             p,
             options,
             active: 0,
-            scroll: ScrollHandle::new(),
         }
     }
     fn close(&self, outcome: Outcome, w: &mut Window, cx: &mut Context<Self>) {
@@ -108,7 +108,7 @@ impl Overlay {
             } else {
                 (self.active + 1) % n
             };
-            self.scroll.scroll_to_item(self.active);
+            self.scroll.scroll_to_reveal_item(self.active);
             cx.notify()
         }
         if let Some(q) = &self.query {
@@ -258,43 +258,52 @@ impl Render for Overlay {
         let mut actions = div()
             .id("options")
             .flex()
-            .track_scroll(&self.scroll)
-            .when(vertical, |d| {
-                d.flex_col().py(px(4.)).max_h(px(320.)).overflow_y_scroll()
-            })
+            .when(vertical, |d| d.flex_col().py(px(4.)).max_h(px(320.)))
             .when(!vertical, |d| {
                 d.flex_wrap().justify_end().gap(px(8.)).p(px(16.))
             });
         if palette && self.matches.is_empty() {
             actions = actions.child(text("No results", 12., 16., p.quiet).p(px(16.)))
         }
-        for (pos, &i) in self.matches.iter().enumerate() {
-            let label = self.options.actions[i].clone();
-            let selected = pos == self.active;
-            actions = actions.child(
-                button(
-                    i,
-                    label.clone(),
-                    p,
-                    cx.listener(move |v, _, w, cx| v.close(Outcome::Chosen(i), w, cx)),
-                )
-                .role(if menu { Role::MenuItem } else { Role::Button })
-                .aria_selected(selected)
-                .flex_none()
-                .px(px(12.))
-                .h(px(if palette { 42. } else { 32. }))
-                .when(vertical, |d| d.w_full())
-                .when(!vertical, |d| {
-                    d.border_1()
-                        .border_color(rgb(if selected { p.ink } else { p.line }))
-                })
-                .when(selected, |d| d.bg(p.wash_on(rgb(p.stage))))
-                .child(
-                    text(label, if menu { 11. } else { 13. }, 16., p.ink)
-                        .font_weight(FontWeight::MEDIUM)
-                        .truncate(),
-                ),
+        let action = move |this: &mut Self, pos: usize, _: &mut Window, cx: &mut Context<Self>| {
+            let i = this.matches[pos];
+            let label = this.options.actions[i].clone();
+            let selected = pos == this.active;
+            button(
+                i,
+                label.clone(),
+                p,
+                cx.listener(move |v, _, w, cx| v.close(Outcome::Chosen(i), w, cx)),
             )
+            .role(if menu { Role::MenuItem } else { Role::Button })
+            .aria_selected(selected)
+            .flex_none()
+            .px(px(12.))
+            .h(px(if palette { 42. } else { 32. }))
+            .when(vertical, |d| d.w_full())
+            .when(!vertical, |d| {
+                d.border_1()
+                    .border_color(rgb(if selected { p.ink } else { p.line }))
+            })
+            .when(selected, |d| d.bg(p.wash_on(rgb(p.stage))))
+            .child(
+                text(label, if menu { 11. } else { 13. }, 16., p.ink)
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate(),
+            )
+            .into_any_element()
+        };
+        if vertical && !self.matches.is_empty() {
+            let height = if palette { 42. } else { 32. };
+            actions = actions.child(
+                list(self.scroll.clone(), cx.processor(action))
+                    .w_full()
+                    .h(px((height * self.matches.len() as f32).min(312.))),
+            );
+        } else {
+            for pos in 0..self.matches.len() {
+                actions = actions.child(action(self, pos, w, cx));
+            }
         }
         backdrop.child(card.child(actions))
     }

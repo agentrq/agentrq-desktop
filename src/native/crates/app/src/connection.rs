@@ -189,6 +189,7 @@ impl Desktop {
                 self.pages = Default::default();
                 self.board = Board::default();
                 self.scrolls.clear();
+                self.lists.clear();
                 self.history = History::default();
                 self.path = "/tasks/active".into();
                 self.client = client::Client::default();
