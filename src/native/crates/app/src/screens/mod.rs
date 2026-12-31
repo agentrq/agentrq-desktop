@@ -9,6 +9,8 @@ pub(crate) mod account;
 mod account_delete;
 mod account_files;
 mod account_icons;
+pub(crate) mod account_notifications;
+mod account_organization;
 mod account_settings;
 pub(crate) mod operations;
 mod billing;
@@ -87,7 +89,7 @@ pub fn renderer(id: &str) -> Outlet {
         "AV016" => return Outlet::Account(team_settings::render),
         "AV017" => return Outlet::Account(team_workspace_settings::render),
         "V002" => connection::render,
-        "V005" => account_settings::render,
+        "V005" => return Outlet::Account(account_settings::render),
         "V006" => return Outlet::Operations("V006"),
         "V007" => return Outlet::Operations("V007"),
         "V008" => return Outlet::Account(git_hub_callback::render),

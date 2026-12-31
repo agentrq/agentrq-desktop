@@ -2,10 +2,356 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V005 · Account Settings
-use super::Screen;
-use gpui::Div;
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Account Settings")
+//! V005 · Account-wide preferences and server-provided settings tabs.
+use super::{account::*, account_delete, account_notifications, account_organization, billing};
+use gpui::{FontWeight, Role, div, rgb};
+const ORG: &str = "addon-authn-organization";
+const BILLING: &str = "addon-stripe-billing";
+fn tabs(user: &Value, connections: bool, member: bool) -> Vec<(&'static str, &'static str)> {
+    let mut tabs = vec![("general", "General"), ("notifications", "Notifications")];
+    if user["closed"].is_null() {
+        tabs.push(("presets", "Presets"))
+    }
+    if connections {
+        tabs.push(("connections", "Connections"))
+    }
+    tabs.push(("profile", "Profile"));
+    if has(user, "authn") {
+        tabs.push((ORG, "Organization"))
+    }
+    if has(user, "stripe") && !member {
+        tabs.push((BILLING, "Billing"))
+    }
+    tabs.push(("danger", "Danger Zone"));
+    tabs
+}
+fn general(p: &Page, cx: &Ctx<Page>) -> View {
+    let format = s(&p.data["settings"]["settings"]["display"]["timeFormat"]);
+    let mut track = row()
+        .gap(px(0.))
+        .p(px(4.))
+        .h(px(39.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(p.p.line))
+        .bg(rgb(if p.dark { 0x09090b } else { 0xf3f4f6 }));
+    for (key, name, width) in [
+        ("browser", "Browser", 82.),
+        ("12h", "12h", 59.),
+        ("24h", "24h", 61.),
+    ] {
+        let on = key == format || format.is_empty() && key == "browser";
+        track = track.child(
+            div()
+                .id(key)
+                .role(Role::Button)
+                .aria_label(name)
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(width))
+                .h(px(29.))
+                .rounded(px(6.))
+                .when(on, |d| {
+                    d.bg(rgb(p.p.stage))
+                        .border_1()
+                        .border_color(rgb(p.p.line))
+                        .shadow_sm()
+                })
+                .child(
+                    line(name, 11., 16., if on { p.p.ink } else { p.p.quiet })
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    let patch = json!({"display":{"timeFormat":key}});
+                    if p.demo {
+                        p.data["settings"]["settings"]["display"] = patch["display"].clone()
+                    } else {
+                        p.run(
+                            request!(r::put_account_settings(&Default::default()).json(&patch)),
+                            |p, v, _| p.data["settings"] = v,
+                            cx,
+                        )
+                    }
+                    cx.notify()
+                })),
+        )
+    }
+    let clock = chrono::Local::now()
+        .format(if format == "24h" { "%H:%M" } else { "%I:%M %p" })
+        .to_string();
+    col()
+        .gap(px(8.))
+        .child(line("Time Format", 12., 16., p.p.button).font_weight(FontWeight::BOLD))
+        .child(row().child(track))
+        .child(p.help(format!(
+            "Every time in the app is shown this way. It is now {clock}."
+        )))
+}
+fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
+    let Some(data) = p.read(
+        "presets",
+        json!({"presets":[{"name":"review","body":"Review the changes and run tests."}]}),
+        request!(r::get_account_presets()),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let mut b = col()
+        .gap(px(12.))
+        .child(p.heading("Presets"))
+        .child(p.help("These are offered in every workspace."));
+    let mut edit = Value::Null;
+    if list(&data["presets"]).is_empty() {
+        b = b.child(p.help("No presets yet."))
+    }
+    for preset in list(&data["presets"]) {
+        let name = s(&preset["name"]).to_owned();
+        let mode = format!("edit-{name}");
+        if p.mode == mode {
+            edit = preset.clone()
+        }
+        b = b.child(
+            row()
+                .child(p.heading(format!("#{name}")))
+                .child(p.help(s(&preset["body"]).to_owned()).flex_1())
+                .child(p.choose("Edit", &mode, cx))
+                .child(
+                    p.confirm("Remove", &format!("remove-{name}"), cx, move |p, cx| {
+                        p.run(
+                            request!(r::delete_account_presets_name(&name)),
+                            Page::saved,
+                            cx,
+                        )
+                    }),
+                ),
+        );
+    }
+    let editing = edit.is_object();
+    b.child(p.field("name", "Preset name", s(&edit["name"]), cx))
+        .child(p.area("body", "Body", s(&edit["body"]), cx))
+        .child(
+            row()
+                .when(editing, |d| d.child(p.choose("Cancel", "", cx)))
+                .child(p.button(
+                    if editing { "Save" } else { "Add preset" },
+                    cx,
+                    move |p, _, cx| {
+                        let Some(name) = p.required("name", cx) else {
+                            return;
+                        };
+                        let Some(body) = p.required("body", cx) else {
+                            return;
+                        };
+                        let patch = json!({"name":name.trim_start_matches('#'),"body":body});
+                        if editing {
+                            p.run(
+                                request!(
+                                    r::put_account_presets_name(
+                                        s(&edit["name"]),
+                                        &Default::default()
+                                    )
+                                    .json(&patch)
+                                ),
+                                Page::saved,
+                                cx,
+                            )
+                        } else {
+                            p.run(
+                                request!(r::post_account_presets(&Default::default()).json(&patch)),
+                                Page::saved,
+                                cx,
+                            )
+                        }
+                    },
+                )),
+        )
+}
+fn connections(p: &Page, cx: &Ctx<Page>) -> View {
+    let mut body = col()
+        .gap(px(18.))
+        .child(p.help("Private repositories skills are imported from, in every workspace."));
+    for (key, name) in [("github", "GitHub"), ("gitlab", "GitLab")] {
+        let data = &p.data[key];
+        if data["enabled"] != true {
+            continue;
+        }
+        body = body.child(p.heading(name));
+        for install in list(&data["installations"]) {
+            let id = install["installationId"].to_string();
+            body = body.child(
+                row()
+                    .child(p.heading(s(&install["account"]).to_owned()))
+                    .child(p.confirm(
+                        "Disconnect",
+                        &format!("disconnect-{id}"),
+                        cx,
+                        move |p, cx| {
+                            p.run(
+                                request!(r::delete_github_installations_id(&id)),
+                                Page::saved,
+                                cx,
+                            )
+                        },
+                    )),
+            )
+        }
+        if let Some(user) = data["username"].as_str().filter(|s| !s.is_empty()) {
+            body = body.child(row().child(p.heading(user.to_owned())).child(p.confirm(
+                "Disconnect",
+                "disconnect-gitlab",
+                cx,
+                |p, cx| p.run(request!(r::delete_gitlab_connection()), Page::saved, cx),
+            )))
+        }
+        for (field, label) in [
+            ("installUrl", "Connect GitHub"),
+            ("authorizeUrl", "Connect GitLab"),
+            ("writeAuthorizeUrl", "Allow write access"),
+        ] {
+            if let Some(url) = data[field].as_str().filter(|v| v.starts_with("https://")) {
+                let url = url.to_owned();
+                body = body.child(p.button(label, cx, move |p, _, cx| p.panel(&url, cx)))
+            }
+        }
+    }
+    body.child(p.button("Refresh", cx, |p, _, _| p.refresh()))
+}
+fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
+    let user = &p.data["user"];
+    let mut b = col().gap(px(12.));
+    for (label, val) in [
+        ("Name", &user["name"]),
+        ("Email", &user["email"]),
+        ("Region", &user["region"]["name"]),
+    ] {
+        if let Some(value) = val.as_str() {
+            b = b.child(p.heading(label)).child(
+                line(value.to_owned(), 14., 20., p.p.ink)
+                    .p(px(10.))
+                    .bg(rgb(p.p.hover))
+                    .rounded(px(8.)),
+            )
+        }
+    }
+    b=b.child(p.help("As your sign-in provider gives them.")).child(p.heading("Your Data"))
+ .child(p.help("A gzipped JSON file of your account's settings, presets, workspaces (archived ones too), memories, Pano docs, skills, events with their triggers and workflows, and every task with its conversation."));
+    if let Some(name) = user["organizationName"].as_str() {
+        b = b.child(p.help(format!(
+            "It is of {name}, the organization you are working in."
+        )))
+    }
+    b = b.child(p.export(None, cx));
+    if user["closed"].is_null() {
+        b = b.child(p.import(false, cx))
+    }
+    b
+}
+pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
+    let user = p.data["user"].clone();
+    if (has(&user, "authn") || has(&user, "stripe")) && p.accounts(cx).is_none() {
+        return p.wait(cx);
+    }
+    let Some(gh) = p.read(
+        "github",
+        json!({"enabled":true,"installations":[{"account":"Studio","installationId":33}]}),
+        |api, _| async move {
+            Ok(serde_json::to_value(
+                r::get_github().send(&api).await.unwrap_or_default(),
+            )?)
+        },
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let Some(gl) = p.read(
+        "gitlab",
+        json!({"enabled":true,"username":"kai"}),
+        |api, _| async move {
+            Ok(serde_json::to_value(
+                r::get_gitlab().send(&api).await.unwrap_or_default(),
+            )?)
+        },
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let member = p.member();
+    let nav = tabs(
+        &user,
+        gh["enabled"] == true || gl["enabled"] == true,
+        member,
+    );
+    let asked = p.query("tab");
+    if asked == BILLING && member && has(&user, "stripe") {
+        return billing::render(p, cx);
+    }
+    let tab = nav.iter().find(|t| t.0 == asked).map_or("general", |t| t.0);
+    if matches!(tab, "general" | "notifications")
+        && p.read(
+            "settings",
+            json!({"settings":{"display":{"timeFormat":"browser"}}}),
+            request!(r::get_account_settings()),
+            cx,
+        )
+        .is_none()
+    {
+        return p.wait(cx);
+    }
+    let body = match tab {
+        "notifications" => account_notifications::render(p, cx),
+        "presets" => presets(p, cx),
+        "profile" => profile(p, cx),
+        "connections" => connections(p, cx),
+        ORG => account_organization::render(p, cx),
+        BILLING => billing::panel(p, cx),
+        "danger" if p.mode == "delete" => account_delete::render(p, None, cx),
+        "danger" => col()
+            .gap(px(12.))
+            .p(px(24.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(if p.dark { 0x82181a } else { 0xffc9c9 }))
+            .bg(rgb(if p.dark { 0x27191b } else { 0xfef2f2 }))
+            .child(line("Delete Account", 14., 20., 0xe7000b).font_weight(FontWeight::BOLD))
+            .child(p.help(
+                "Permanently delete your account and all of its data. This action is irreversible.",
+            ))
+            .when(
+                !list(&user["exportsOff"]).iter().any(|v| v == "account"),
+                |d| d.child(p.link("Export from Profile", "/settings?tab=profile", cx)),
+            )
+            .child(p.choose("Delete my account", "delete", cx)),
+        _ => general(p, cx),
+    };
+    p.layout(
+        "Settings",
+        "Account settings · these hold in every workspace",
+        p.tabs(&nav, tab, body, cx),
+    )
+}
+#[test]
+fn closed_member_and_core_tabs() {
+    let keys = |u: &Value, c, m| tabs(u, c, m).into_iter().map(|t| t.0).collect::<Vec<_>>();
+    assert_eq!(
+        keys(&Value::Null, false, false),
+        ["general", "notifications", "presets", "profile", "danger"]
+    );
+    let mut u = json!({"addons":["authn","stripe"],"closed":{}});
+    assert_eq!(
+        keys(&u, true, true),
+        [
+            "general",
+            "notifications",
+            "connections",
+            "profile",
+            ORG,
+            "danger"
+        ]
+    );
+    u["closed"] = Value::Null;
+    assert!(keys(&u, true, false).contains(&BILLING))
 }

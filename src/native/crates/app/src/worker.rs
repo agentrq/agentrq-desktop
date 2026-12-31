@@ -411,6 +411,9 @@ async fn online(
             Input::Live(frame) => {
                 if let Some(sender) = notifications {
                     for event in &frame.events {
+                        if crate::screens::account_notifications::muted(&session.id, &event.kind) {
+                            continue;
+                        }
                         sender.task_event(
                             &event.kind,
                             &event.payload,
