@@ -6,6 +6,22 @@
 use gpui::{PromptLevel, Window};
 use std::io::{self, Write};
 
+/// Windows 11 has no `mspaint.exe` to hand a picture to, so the framework
+/// every Windows ships with draws it on the default printer's page.
+#[cfg(windows)]
+const WINDOWS_PRINT: &str = "$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+$image = [System.Drawing.Image]::FromFile($env:AGENTRQ_PRINT)
+$document = New-Object System.Drawing.Printing.PrintDocument
+$document.DefaultPageSettings.Landscape = $image.Width -gt $image.Height
+$document.add_PrintPage({
+    param($sender, $page)
+    $room = $page.MarginBounds
+    $scale = [Math]::Min($room.Width / $image.Width, $room.Height / $image.Height)
+    $page.Graphics.DrawImage($image, $room.X, $room.Y, [int]($image.Width * $scale), [int]($image.Height * $scale))
+})
+try { $document.Print() } finally { $image.Dispose() }";
+
 struct Page {
     width: u32,
     height: u32,
@@ -84,17 +100,22 @@ impl Page {
         self.write(&mut file)?;
         let path = file.into_temp_path();
         #[cfg(windows)]
-        let status = std::process::Command::new(
-            std::path::PathBuf::from(
-                std::env::var_os("SystemRoot")
-                    .ok_or_else(|| io::Error::other("Missing SystemRoot"))?,
+        let status = {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            std::process::Command::new(
+                std::path::PathBuf::from(
+                    std::env::var_os("SystemRoot")
+                        .ok_or_else(|| io::Error::other("Missing SystemRoot"))?,
+                )
+                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
             )
-            .join("System32")
-            .join("mspaint.exe"),
-        )
-        .arg("/p")
-        .arg(&path)
-        .status()?;
+            .args(["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PRINT])
+            // Passed beside the script, never as part of it.
+            .env("AGENTRQ_PRINT", &path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()?
+        };
         #[cfg(not(windows))]
         let status = std::process::Command::new("/usr/bin/lp")
             .args(["-o", "fit-to-page"])
