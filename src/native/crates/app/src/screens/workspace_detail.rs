@@ -115,6 +115,40 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
     }
     panel
 }
+// Only invalidate a workspace feed when a list field changes, not for each
+// conversation token on the live stream.
+fn stamp(board: &Board, id: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    let root = board
+        .space(id)
+        .filter(|w| !w.parent.is_empty())
+        .map_or(id, |w| w.parent.as_str());
+    let spaces = board
+        .spaces
+        .iter()
+        .filter(|w| w.id == root || w.parent == root)
+        .map(|w| {
+            (&w.id, &w.name, w.connected, w.queued).hash(&mut h);
+            w.id.as_str()
+        })
+        .collect::<HashSet<_>>();
+    for v in &board.tasks {
+        if spaces.contains(v.key.space.as_str()) {
+            (
+                &v.key,
+                &v.title,
+                &v.status,
+                v.pending,
+                v.order.to_bits(),
+                v.human,
+                v.yolo,
+            )
+                .hash(&mut h)
+        }
+    }
+    h.finish()
+}
 fn menu(t: &Desktop, task: &Task, p: Palette, cx: &Cx) -> Div {
     let key = &task.key;
     let path = format!("/workspaces/{}/tasks/{}", key.space, key.id);
@@ -130,6 +164,14 @@ fn menu(t: &Desktop, task: &Task, p: Palette, cx: &Cx) -> Div {
             )))
         },
     ));
+    if t.board.task(key).is_some() {
+        let selected = key.clone();
+        d = d.child(chip("More actions", false, p, cx, move |t, _, _| {
+            t.selected = selected.clone();
+            t.popup = Some(Popup::Task);
+            t.work.set("row", "");
+        }))
+    }
     let path = format!("/workspaces/{}/tasks/{}", key.space, key.id);
     if task.status == "cron" {
         d = d
@@ -189,6 +231,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     let id = segment(&t.path, "workspaces");
     let team = segment(&t.path, "teams");
     let filter = active(&t.path).to_owned();
+    if team.is_empty() && !t.demo && !t.work.saving && !t.work.loading && t.work.error.is_empty() {
+        let current = stamp(&t.board, &id).to_string();
+        if t.work.get("stamp") != current {
+            t.work.set("stamp", current);
+            t.work.refresh()
+        }
+    }
     let limit = t.work.get("limit").parse::<usize>().unwrap_or(50);
     let (i, s, f) = (id.clone(), team.clone(), filter.clone());
     let demo = json!({"machines":[{"id":"m0","name":"Observatory","online":true}]});
@@ -394,38 +443,66 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             let path = format!("{prefix}/workspaces/{}/tasks/{}", key.space, key.id);
             let open = t.work.get("row") == key.id;
             let more = key.id.clone();
+            let selected = key.clone();
+            let fork_label = fork.map(|w| {
+                row()
+                    .gap(px(4.))
+                    .child(icon(icons::FORK, 10., p.quiet))
+                    .child(hint(
+                        w.name.rsplit('-').next().unwrap_or("").to_lowercase(),
+                        p,
+                    ))
+            });
             section = section.child(
                 row()
                     .id(format!("task-{more}"))
-                    .h(px(40.))
+                    .relative()
+                    .group("workspace-task")
+                    .h(px(if small && fork.is_some() { 48. } else { 40. }))
                     .gap(px(8.))
                     .child(
                         button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
                             t.visit(path.clone())
                         })
+                        .when(!readonly, |d| {
+                            d.on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |t, _, _, cx| {
+                                    if t.board.task(&selected).is_some() {
+                                        t.selected = selected.clone();
+                                        t.popup = Some(Popup::Task)
+                                    } else {
+                                        t.work.set("row", &selected.id)
+                                    }
+                                    cx.notify()
+                                }),
+                            )
+                        })
                         .min_w_0()
                         .flex_1()
-                        .gap(px(12.))
+                        .gap(px(10.))
                         .child(
                             div()
                                 .size(px(6.))
                                 .rounded_full()
                                 .bg(rgb(task.tone().color(p))),
                         )
-                        .child(icon(icons::AGENT, 14., p.quiet))
                         .child(
-                            text(task.title.clone(), 13., 20., p.button)
-                                .font_weight(FontWeight::MEDIUM)
-                                .truncate()
-                                .flex_1(),
+                            div()
+                                .flex()
+                                .when(small, |d| d.flex_col())
+                                .when(!small, |d| d.items_center().gap(px(12.)))
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    text(task.title.clone(), 13., 20., p.button)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .truncate()
+                                        .when(!small, |d| d.flex_1()),
+                                )
+                                .children(fork_label),
                         )
-                        .when_some(fork, |d, w| {
-                            d.child(icon(icons::FORK, 10., p.quiet)).child(hint(
-                                w.name.rsplit('-').next().unwrap_or("").to_lowercase(),
-                                p,
-                            ))
-                        })
-                        .child(hint(task.age.to_uppercase(), p)),
+                        .child(hint(task.age.to_lowercase(), p)),
                     )
                     .when(!readonly, |d| {
                         d.child(
@@ -433,7 +510,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                 t.work.set("delete", "");
                                 t.work.set("row", if open { "" } else { &more })
                             })
+                            .absolute()
+                            .right_0()
+                            .bg(rgb(p.stage))
                             .p(px(5.))
+                            .invisible()
+                            .group_hover("workspace-task", |d| d.visible())
+                            .focus_visible(|d| d.visible())
                             .child("⋯"),
                         )
                     }),
@@ -460,4 +543,21 @@ fn fork_destinations_and_filters() {
     assert_eq!(active("/workspaces/p?filter=ongoing"), "ongoing");
     assert_eq!(sections(active("/workspaces/p?filter=unknown")).len(), 3);
     assert_eq!(fork_name("Sky Lab", &Board::default()), "sky-lab-fork001");
+}
+
+#[test]
+fn live_workspace_scope() {
+    let mut b = Board::demo();
+    let start = stamp(&b, "w0");
+    b.tasks.push(Task {
+        key: Key {
+            space: "other".into(),
+            id: "x".into(),
+        },
+        ..Default::default()
+    });
+    assert_eq!(stamp(&b, "w0"), start);
+    b.tasks[0].status = "completed".into();
+    assert_ne!(stamp(&b, "w0"), start);
+    assert_eq!(stamp(&b, "w1"), stamp(&b, "w0"))
 }
