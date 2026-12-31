@@ -244,6 +244,9 @@ pub(super) fn paper_body(doc: &Doc, p: Palette, cx: &mut Cx) -> Div {
     d
 }
 pub(super) fn owner(board: &Board, d: &Doc) -> String {
+    if let Some(name) = d.additional.get("ownerName").and_then(|v| v.as_str()) {
+        return name.to_owned();
+    }
     d.additional
         .get("owner")
         .and_then(|v| v["name"].as_str())

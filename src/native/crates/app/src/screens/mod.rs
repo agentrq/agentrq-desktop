@@ -29,7 +29,6 @@ mod skills;
 mod slack_callback;
 mod team_issue;
 mod team_new;
-mod team_pano;
 mod team_pano_doc;
 mod team_project;
 mod team_projects;
@@ -86,7 +85,7 @@ pub fn renderer(id: &str) -> Outlet {
         "AV012" => return Outlet::Workspace,
         "AV013" => return Outlet::Account(team_new::render),
         "AV014" => team_pano_doc::render,
-        "AV015" => team_pano::render,
+        "AV015" => return Outlet::Boards,
         "AV016" => return Outlet::Account(team_settings::render),
         "AV017" => return Outlet::Account(team_workspace_settings::render),
         "V002" => connection::render,

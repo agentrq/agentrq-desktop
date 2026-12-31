@@ -22,10 +22,14 @@ mod pano;
 #[path = "pano_doc.rs"]
 mod pano_doc;
 
+#[path = "team_pano.rs"]
+mod team_pano;
+
 #[derive(Default)]
 pub(super) struct Pages {
     board: kanban_board::State,
     notes: pano::Notes,
+    shared: HashMap<String, pano::Notes>,
     articles: HashMap<String, pano_doc::Article>,
     revision: u64,
 }
@@ -104,6 +108,7 @@ impl Desktop {
             "V014" => self.global_board(p, compact, cx),
             "V021" => self.notes_page(p, w, cx),
             "V020" => self.personal_doc(p, w, cx),
+            "AV015" => self.team_notes(p, w, cx),
             _ => unreachable!(),
         }
     }
