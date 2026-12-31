@@ -5,6 +5,7 @@
 //! V026 • Only visible messages are laid out. Each task retains its editor and
 //! list anchor when the user moves to another route.
 use super::*;
+const SMILE: &str = r#"<g stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></g>"#;
 use crate::conversation::Chat;
 use content::{Action, View, activity::Decision, card::Interaction};
 use ui::editor::{Editor, EditorEvent, Mode};
@@ -722,7 +723,7 @@ impl Desktop {
                                 button(format!("react-{i}"), "React", p, cx, |t, _, _| {
                                     t.popup = Some(Popup::React)
                                 })
-                                .child(icon(r#"<circle cx="12" cy="12" r="9"/><path d="M8 14q4 5 8 0M9 9h.1M15 9h.1"/>"#,12.,p.quiet)),
+                                .child(icon(SMILE,10.,p.quiet)),
                             )
                         },
                     )
@@ -750,7 +751,7 @@ impl Desktop {
                                     }
                                 },
                             )
-                            .child(icon(r#"<path d="M4 6h6v7l-4 5m8-12h6v7l-4 5"/>"#,12.,p.quiet)),
+                            .child(icon(r#"<g stroke="none" fill="black"><path d="M4.583 17.321C3.553 16.227 3 15 3 13.011c0-3.5 2.457-6.637 6.03-8.188l.893 1.378c-3.335 1.804-3.987 4.145-4.247 5.621.537-.278 1.24-.375 1.929-.311 1.804.167 3.226 1.648 3.226 3.489a3.5 3.5 0 01-3.5 3.5c-1.073 0-2.099-.49-2.748-1.179zm10 0C13.553 16.227 13 15 13 13.011c0-3.5 2.457-6.637 6.03-8.188l.893 1.378c-3.335 1.804-3.987 4.145-4.247 5.621.537-.278 1.24-.375 1.929-.311 1.804.167 3.226 1.648 3.226 3.489a3.5 3.5 0 01-3.5 3.5c-1.073 0-2.099-.49-2.748-1.179z"/></g>"#,12.,p.quiet)),
                         )
                         .child(
                             button(
@@ -1078,7 +1079,7 @@ impl Desktop {
         let mic = self.microphone(&field, &key.space, false, narrow, replies.read_only, p, cx);
         #[cfg(feature = "voice")]
         let voice_status = self.voice_status(&field, &key.space, p, cx);
-        let smile = r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>"#;
+        let smile = SMILE;
         let emoji = button("emoji", "Emoji", p, cx, |t, _, _| {
             t.popup = Some(Popup::Emoji)
         })

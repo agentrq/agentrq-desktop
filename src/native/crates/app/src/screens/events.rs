@@ -190,7 +190,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 if !o.narrow {
                     row = row.child(slot(if n > 0 { n.to_string() } else { String::new() }, w))
                 } else if n > 0 {
-                    row=row.child(o.compact_count(n,if k=="triggerCount"{r#"<path d="M13 2 2 14h8l-1 8 13-13h-9z"/>"#}else{r#"<circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="4" r="2.5"/><circle cx="19" cy="20" r="2.5"/><path d="m7 11 10-6M7 13l10 6"/>"#}))
+                    row=row.child(o.compact_count(n,if k=="triggerCount"{ui::icons::TRIGGER}else{ui::icons::WORKFLOW}))
                 }
             }
             if !o.narrow {

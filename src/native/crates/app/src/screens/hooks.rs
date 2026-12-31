@@ -169,7 +169,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .find(|h| h["id"] == v["hookId"])
                 .unwrap_or(&Value::Null);
             rows = rows.child(
-                o.entry(format!("/events/hooks/{}", id(v)),v, cx)
+                o.entry(format!("/events/hooks/{}", id(v)), v, cx)
                     .child(tile(hook, s(&v["hookName"]), true, p))
                     .child(
                         grow()
@@ -234,7 +234,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         .border_1()
                         .border_color(rgb(p.line))
                         .child(icon(
-                            r#"<path d="M12 16V3m-5 5 5-5 5 5M3 15v5h18v-5"/>"#,
+                            r#"<g stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" /></g>"#,
                             14.,
                             p.ink,
                         )),

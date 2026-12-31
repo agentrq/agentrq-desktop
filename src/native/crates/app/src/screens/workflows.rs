@@ -150,12 +150,20 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         for v in group {
             let start = lookup(&data, "events", s(&v["startEventId"]));
-            let mut row = o.entry(format!("/workflows/{}",id(v)),v, cx).child(
-                line().flex_1().child(icon(
-                    r#"<circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 11 6-5m-6 7 6 5"/>"#,
-                    16.,p.muted))
-                .child(text(name(v),13.,20.,p.ink).font_family(ui::fonts::system_mono()).font_weight(FontWeight::MEDIUM).truncate())
-                .when(!o.narrow,|r|r.child(o.note(s(&v["description"]).to_owned()).flex_1().truncate())));
+            let mut row = o.entry(format!("/workflows/{}", id(v)), v, cx).child(
+                line()
+                    .flex_1()
+                    .child(icon(ui::icons::WORKFLOW, 16., p.muted))
+                    .child(
+                        text(name(v), 13., 20., p.ink)
+                            .font_family(ui::fonts::system_mono())
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate(),
+                    )
+                    .when(!o.narrow, |r| {
+                        r.child(o.note(s(&v["description"]).to_owned()).flex_1().truncate())
+                    }),
+            );
             if !o.narrow {
                 row = row
                     .child(slot(start, 160.).text_left())
@@ -163,7 +171,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .child(slot(count(&v["workspaceCount"]).to_string(), 96.))
                     .child(slot(age(&v["updatedAt"]), 64.))
             } else {
-                row=row.child(o.compact_count(count(&v["stepCount"]),r#"<rect x="3" y="3" width="18" height="4" rx="1"/><path d="M3 12h18M3 17h18M3 21h18"/>"#)).child(o.compact_count(count(&v["workspaceCount"]),r#"<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v6M18 9v6"/>"#))
+                row = row
+                    .child(o.compact_count(count(&v["stepCount"]), ui::icons::STEP))
+                    .child(o.compact_count(count(&v["workspaceCount"]), ui::icons::WORKSPACE_ICON))
             }
             rows = rows.child(row.child(o.list_delete(v, cx)))
         }

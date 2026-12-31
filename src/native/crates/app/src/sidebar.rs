@@ -7,7 +7,7 @@ use super::*;
 use ui::rows::{MemberRow, WorkspaceRow};
 const DOWN: &str = r#"<path d="M6 9l6 6 6-6"/>"#;
 const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
-const FLOW: &str = r#"<path stroke-width="1.5" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.769-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z"/>"#;
+const FLOW: &str = ui::icons::WORKFLOW;
 use ui::icons::MACHINE_ICON as MACHINE;
 fn sidebar_name(raw: &str) -> String {
     raw.split(|c: char| !c.is_ascii_alphanumeric())

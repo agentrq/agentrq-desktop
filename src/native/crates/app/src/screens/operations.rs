@@ -79,7 +79,7 @@ fn run_icon(status: &str, p: Palette) -> Svg {
             frame,
             r#"<path d="m5.6 5.6 2.8 2.8m0-2.8L5.6 8.4" stroke-width="1.25"/>"#,
         ),
-        "cron" => (p.muted, frame, r#"<path d="M7 4.5V7l1.5 1"/>"#),
+        "cron" => (p.muted, frame, r#"<path d="M7 4.75V7H8.75"/>"#),
         "ignored" | "duplicate" => (p.muted, frame, r#"<path d="M5 7h4"/>"#),
         _ => (p.muted, frame, ""),
     };
@@ -877,11 +877,7 @@ impl Ops {
             .border_1()
             .border_color(rgb(p.line))
             .pl(px(10.))
-            .child(icon(
-                r#"<circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/>"#,
-                14.,
-                p.muted,
-            ))
+            .child(icon(ui::icons::SEARCH, 14., p.muted))
             .child(
                 grow()
                     .overflow_hidden()
@@ -926,7 +922,7 @@ impl Ops {
                     if folded {
                         r#"<path d="m9 6 6 6-6 6"/>"#
                     } else {
-                        r#"<path d="m6 9 6 6 6-6"/>"#
+                        r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#
                     },
                     12.,
                     self.p.muted,
@@ -947,7 +943,7 @@ impl Ops {
     fn compact_count(&self, n: usize, shape: &'static str) -> Div {
         line().flex_none().gap(px(3.)).when(n > 0, |r| {
             r.child(self.note(n.to_string()))
-                .child(icon(shape, 12., self.p.muted))
+                .child(icon(shape, 14., self.p.muted))
         })
     }
     fn list_delete(&self, v: &Value, cx: &Cx) -> Row {

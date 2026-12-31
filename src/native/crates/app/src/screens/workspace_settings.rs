@@ -40,7 +40,7 @@ pub(super) const TABS: &[(&str, &str, &str)] = &[
     (
         "sharing",
         "Sharing",
-        r#"<path stroke-width="2" d="M3 20v-2a4 4 0 018 0v2H3M13 20v-2a4 4 0 018 0v2h-8M8 10a3 3 0 110-6 3 3 0 010 6M16 10a3 3 0 110-6 3 3 0 010 6"/>"#,
+        r#"<path stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/>"#,
     ),
     (
         "git",
@@ -70,7 +70,7 @@ pub(super) const TABS: &[(&str, &str, &str)] = &[
     (
         "danger",
         "Danger Zone",
-        r#"<path stroke-width="2" d="M12 3L2 20h20zM12 9v4m0 3v1"/>"#,
+        r#"<path stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>"#,
     ),
 ];
 pub(super) const EVENTS: [(&str, &str); 4] = [
@@ -390,7 +390,11 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 .border_1()
                 .border_color(rgb(p.line))
                 .child(text(name.clone(), 13., 20., p.ink).flex_1())
-                .child(icon(r#"<path d="M6 9l6 6 6-6"/>"#, 14., p.quiet)),
+                .child(icon(
+                    r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                    14.,
+                    p.quiet,
+                )),
             );
         if open {
             let mut menu = column()

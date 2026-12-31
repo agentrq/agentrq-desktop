@@ -427,7 +427,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .rounded(px(4.))
                 .bg(rgb(p.p.ink))
                 .shadow(ui::theme::shadow_sm())
-                .child(icon(r#"<path d="M12 4v16M4 12h16"/>"#, 16., p.p.stage))
+                .child(icon(ui::icons::ADD, 16., p.p.stage))
                 .when(!p.small, |d| {
                     d.child(ui::rows::tracked(
                         "NEW PROJECT",
@@ -531,11 +531,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .border_1()
                 .border_color(rgb(p.p.line))
                 .rounded(px(8.))
-                .child(icon(
-                    r#"<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>"#,
-                    14.,
-                    p.p.muted,
-                ))
+                .child(icon(ui::icons::SEARCH, 14., p.p.muted))
                 .child(
                     div()
                         .flex_1()

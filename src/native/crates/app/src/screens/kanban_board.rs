@@ -1533,11 +1533,7 @@ impl Desktop {
             for (label, part, svg) in [
                 ("Analytics", "analytics", ui::icons::ANALYTICS),
                 ("Skills", "settings?tab=skills", ui::icons::SKILLS),
-                (
-                    "Settings",
-                    "settings",
-                    r#"<circle cx="12" cy="12" r="3"/><path d="M8 4l4-2 4 2 5 4v8l-5 4-4 2-4-2-5-4V8z"/>"#,
-                ),
+                ("Settings", "settings", ui::icons::SETTINGS),
             ] {
                 let path = format!("{ws}/{part}");
                 head = head.child(
