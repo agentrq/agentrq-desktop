@@ -260,13 +260,22 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 return p.wait(cx);
             };
             b = b.child(p.heading("Activity"));
-            for a in list(&history["activities"]) {
-                b = b.child(p.help(format!(
-                    "{} · {} {}",
-                    s(&a["actor"]["name"]),
-                    s(&a["action"]),
-                    s(&a["createdAt"])
-                )))
+            let entries = list(&history["activities"]);
+            if !entries.is_empty() {
+                b = b.child(
+                    p.sections
+                        .rows("issue-history", entries.len(), 18., 12.)
+                        .render(|index| {
+                            let a = &entries[index];
+                            p.help(format!(
+                                "{} · {} {}",
+                                s(&a["actor"]["name"]),
+                                s(&a["action"]),
+                                s(&a["createdAt"])
+                            ))
+                            .into_any_element()
+                        }),
+                );
             }
             let cursor = s(&history["nextCursor"]).to_owned();
             if !cursor.is_empty() {

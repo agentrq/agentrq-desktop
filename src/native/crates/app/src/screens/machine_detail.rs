@@ -210,136 +210,140 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
     if rows.is_empty() {
         return page.child(o.note("No agents have run on this machine yet."));
     }
-    let mut grid = col().gap(px(8.));
-    for chunk in rows.chunks(o.columns) {
-        let mut group = line().items_start();
-        for session in chunk {
-            let k = id(session);
-            let space = s(&session["workspaceId"]);
-            let title = session["workspaceName"]
-                .as_str()
-                .filter(|v| !v.is_empty())
-                .unwrap_or(space);
-            let color = match s(&session["status"]) {
-                "running" if o.data["machine"]["needsConfirmation"] != true => 0x00bc7d,
-                "starting" => 0xfe9a00,
-                "failed" => 0xef4444,
-                _ => p.muted,
-            };
-            let mut row = line()
-                .items_start()
-                .flex_1()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(p.line))
-                .bg(rgb(if dark { 0x1c1c1f } else { 0xfbfcfd }))
-                .p(px(12.))
-                .child(
-                    div()
-                        .flex_none()
-                        .mt(px(6.))
-                        .size(px(8.))
-                        .rounded_full()
-                        .bg(rgb(color)),
-                )
-                .child(
-                    col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(
-                            o.link("", format!("/workspaces/{space}"), cx)
-                                .aria_label(title.to_owned())
-                                .min_w_0()
-                                .child(
-                                    text(title.to_owned(), 12., 16., p.ink)
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate(),
-                                )
-                                .px_0()
-                                .h(px(16.))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::BOLD)
-                                .justify_start()
-                                .truncate(),
-                        )
-                        .child(
-                            text(
-                                format!(
-                                    "{} · {}",
-                                    session["agent"]
-                                        .as_str()
-                                        .filter(|v| !v.is_empty())
-                                        .unwrap_or(s(&session["kind"])),
-                                    s(&session["status"])
-                                ),
-                                10.,
-                                15.,
-                                color,
+    let grid = o
+        .sections
+        .rows("sessions", rows.len().div_ceil(o.columns), 90., 8.)
+        .render(|index| {
+            let start = index * o.columns;
+            let chunk = &rows[start..(start + o.columns).min(rows.len())];
+            let mut group = line().items_start();
+            for session in chunk {
+                let k = id(session);
+                let space = s(&session["workspaceId"]);
+                let title = session["workspaceName"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or(space);
+                let color = match s(&session["status"]) {
+                    "running" if o.data["machine"]["needsConfirmation"] != true => 0x00bc7d,
+                    "starting" => 0xfe9a00,
+                    "failed" => 0xef4444,
+                    _ => p.muted,
+                };
+                let mut row = line()
+                    .items_start()
+                    .flex_1()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(if dark { 0x1c1c1f } else { 0xfbfcfd }))
+                    .p(px(12.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(6.))
+                            .size(px(8.))
+                            .rounded_full()
+                            .bg(rgb(color)),
+                    )
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                o.link("", format!("/workspaces/{space}"), cx)
+                                    .aria_label(title.to_owned())
+                                    .min_w_0()
+                                    .child(
+                                        text(title.to_owned(), 12., 16., p.ink)
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate(),
+                                    )
+                                    .px_0()
+                                    .h(px(16.))
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .justify_start()
+                                    .truncate(),
                             )
-                            .truncate(),
-                        )
-                        .when(!s(&session["error"]).is_empty(), |d| {
-                            d.child(text(s(&session["error"]).to_owned(), 10., 15., 0xef4444))
-                        }),
-                );
-            if live(session) {
-                let locked = o.data["machine"]["needsConfirmation"] == true;
-                let mut actions = line().gap(px(4.)).flex_none().child(
-                    o.action(format!("term-{k}"), "", cx, move |o, cx| {
-                        if !locked {
-                            o.go(format!("/sessions/{k}"), cx)
-                        }
-                    })
-                    .aria_label("Open the terminal")
-                    .size(px(28.))
-                    .px_0()
-                    .rounded(px(6.))
-                    .bg(rgb(p.ink))
-                    .when(locked, |d| d.opacity(0.5))
-                    .child(icon(
-                        r#"<path stroke-width="2.5" d="m4 17 6-6-6-6m8 14h8"/>"#,
-                        14.,
-                        p.stage,
-                    )),
-                );
-                for action in ["Restart", "Stop"] {
-                    if action == "Restart" && !can_restart(session) {
-                        continue;
-                    }
-                    let item = session.clone();
-                    let disabled = action == "Restart" && locked;
-                    actions = actions.child(
-                        o.action(format!("{action}-{}", id(session)), "", cx, move |o, _| {
-                            if !disabled {
-                                o.open(action, item.clone())
+                            .child(
+                                text(
+                                    format!(
+                                        "{} · {}",
+                                        session["agent"]
+                                            .as_str()
+                                            .filter(|v| !v.is_empty())
+                                            .unwrap_or(s(&session["kind"])),
+                                        s(&session["status"])
+                                    ),
+                                    10.,
+                                    15.,
+                                    color,
+                                )
+                                .truncate(),
+                            )
+                            .when(!s(&session["error"]).is_empty(), |d| {
+                                d.child(text(s(&session["error"]).to_owned(), 10., 15., 0xef4444))
+                            }),
+                    );
+                if live(session) {
+                    let locked = o.data["machine"]["needsConfirmation"] == true;
+                    let mut actions = line().gap(px(4.)).flex_none().child(
+                        o.action(format!("term-{k}"), "", cx, move |o, cx| {
+                            if !locked {
+                                o.go(format!("/sessions/{k}"), cx)
                             }
                         })
-                        .aria_label(action)
+                        .aria_label("Open the terminal")
                         .size(px(28.))
                         .px_0()
                         .rounded(px(6.))
-                        .bg(rgb(if dark { 0x27272a } else { p.stage }))
-                        .border_1()
-                        .border_color(rgb(if dark { 0x3f3f46 } else { p.line }))
-                        .when(disabled, |d| d.opacity(0.5))
-                        .child(
-                            session_icon(action, if dark { 0xd4d4d8 } else { 0x4a5565 })
-                                .size(px(if action == "Restart" { 14. } else { 12. })),
-                        ),
-                    )
+                        .bg(rgb(p.ink))
+                        .when(locked, |d| d.opacity(0.5))
+                        .child(icon(
+                            r#"<path stroke-width="2.5" d="m4 17 6-6-6-6m8 14h8"/>"#,
+                            14.,
+                            p.stage,
+                        )),
+                    );
+                    for action in ["Restart", "Stop"] {
+                        if action == "Restart" && !can_restart(session) {
+                            continue;
+                        }
+                        let item = session.clone();
+                        let disabled = action == "Restart" && locked;
+                        actions = actions.child(
+                            o.action(format!("{action}-{}", id(session)), "", cx, move |o, _| {
+                                if !disabled {
+                                    o.open(action, item.clone())
+                                }
+                            })
+                            .aria_label(action)
+                            .size(px(28.))
+                            .px_0()
+                            .rounded(px(6.))
+                            .bg(rgb(if dark { 0x27272a } else { p.stage }))
+                            .border_1()
+                            .border_color(rgb(if dark { 0x3f3f46 } else { p.line }))
+                            .when(disabled, |d| d.opacity(0.5))
+                            .child(
+                                session_icon(action, if dark { 0xd4d4d8 } else { 0x4a5565 })
+                                    .size(px(if action == "Restart" { 14. } else { 12. })),
+                            ),
+                        )
+                    }
+                    row = row.child(actions)
                 }
-                row = row.child(actions)
+                group = group.child(row)
             }
-            group = group.child(row)
-        }
-        for _ in chunk.len()..o.columns {
-            // Match the padding and border in the occupied grid cells.
-            group = group.child(grow().px(px(13.)))
-        }
-        grid = grid.child(group);
-    }
+            for _ in chunk.len()..o.columns {
+                // Match the padding and border in the occupied grid cells.
+                group = group.child(grow().px(px(13.)))
+            }
+            group.into_any_element()
+        });
     page = page.child(grid);
     page
 }

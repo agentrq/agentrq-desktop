@@ -550,7 +550,11 @@ impl Ops {
                 if self.folded.contains(&label) {
                     continue;
                 }
-                for task in items {
+                let section =
+                    self.sections
+                        .rows(format!("runs-{issues}-{label}"), items.len(), 40., 8.);
+                rows = rows.child(section.render(|index| {
+                    let task = items[index];
                     let where_to = place(task);
                     let title = s(&task["title"]).to_owned();
                     let content = line()
@@ -573,22 +577,17 @@ impl Ops {
                             v.child(self.note(where_to).w(px(160.)).truncate())
                         })
                         .child(self.note(age(&task["createdAt"])));
-                    rows = if issues {
-                        rows.child(content)
+                    if issues {
+                        content.into_any_element()
                     } else {
-                        rows.child(
-                            self.entry(
-                                format!(
-                                    "/workspaces/{}/tasks/{}",
-                                    s(&task["workspaceId"]),
-                                    id(task)
-                                ),
-                                cx,
-                            )
-                            .child(content),
+                        self.entry(
+                            format!("/workspaces/{}/tasks/{}", s(&task["workspaceId"]), id(task)),
+                            cx,
                         )
-                    };
-                }
+                        .child(content)
+                        .into_any_element()
+                    }
+                }));
             }
         }
         if !found {

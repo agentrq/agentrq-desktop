@@ -78,7 +78,18 @@ fn clipped(
 impl Controls {
     pub(super) fn reveal(&self) {
         if let Some(i) = self.picker.active {
-            self.list.scroll_to_item(i)
+            let extra = if self
+                .picker
+                .rows()
+                .iter()
+                .take(i + 1)
+                .any(|(ix, _)| *ix >= self.picker.items.len())
+            {
+                9.
+            } else {
+                0.
+            };
+            crate::virtual_list::reveal(&self.list, 28. * i as f32 + extra, 28.)
         }
     }
 
@@ -256,7 +267,16 @@ impl Controls {
                     .child("No match"),
             )
         }
-        for (i, (index, label)) in rows.into_iter().enumerate() {
+        let (range, a, b) = crate::virtual_list::menu_rows(
+            &self.list,
+            rows.len(),
+            28.,
+            pos.size.height.as_f32(),
+            sep,
+        );
+        list = list.when(a > px(0.), |d| d.child(div().h(a).flex_none()));
+        for i in range {
+            let (index, label) = rows[i];
             let checked = self.picker.checked(index);
             let active = self.picker.active == Some(i);
             let detail = self.preview && index == 1;
@@ -336,6 +356,7 @@ impl Controls {
             list = list.child(row.child(option));
         }
         let height = (f32::from(pos.size.height) - chrome).max(0.);
+        list = list.when(b > px(0.), |d| d.child(div().h(b).flex_none()));
         popup = popup.child(list);
         if height < content {
             popup = popup.child(self.scrollbar(height, content, chrome - 5., cx))
@@ -421,7 +442,7 @@ impl Controls {
             .filter(|s| !self.blockers.contains(s))
             .collect();
         self.wait_choices.show();
-        self.wait_results.scroll_to_item(0);
+        self.wait_results.set_offset(Default::default());
         w.focus(&self.wait_search, cx);
         cx.notify()
     }
@@ -521,7 +542,11 @@ impl Controls {
             .h(px(list_height))
             .mb(px(8.))
             .track_scroll(&self.list);
-        for (i, title) in self.blockers.iter().enumerate() {
+        let (range, a, b) =
+            crate::virtual_list::menu_rows(&self.list, self.blockers.len(), 24., list_height, None);
+        chosen = chosen.when(a > px(0.), |d| d.child(div().h(a).flex_none()));
+        for i in range {
+            let title = &self.blockers[i];
             chosen = chosen.child(
                 div()
                     .flex()
@@ -557,6 +582,7 @@ impl Controls {
                     ),
             );
         }
+        chosen = chosen.when(b > px(0.), |d| d.child(div().h(b).flex_none()));
         let mut popup = self
             .popup(pos, Menu::Wait)
             .id("wait-menu")
@@ -596,51 +622,54 @@ impl Controls {
             });
         if count < 20 {
             let search = &self.wait_choices;
-            let input =
-                div()
-                    .id("blocker-search")
-                    .role(Role::TextInput)
-                    .aria_label("Search tasks")
-                    .aria_value(search.query.clone())
-                    .track_focus(&self.wait_search)
-                    .tab_stop(true)
-                    .flex_none()
-                    .border_1()
-                    .border_color(rgb(p.line))
-                    .rounded(px(6.))
-                    .px(px(8.))
-                    .py(px(6.))
-                    .text_color(rgb(if search.query.is_empty() {
-                        p.muted
-                    } else {
-                        p.ink
-                    }))
-                    .child(div().relative().top(shift).truncate().child(
-                        if search.query.is_empty() {
+            let input = div()
+                .id("blocker-search")
+                .role(Role::TextInput)
+                .aria_label("Search tasks")
+                .aria_value(search.query.clone())
+                .track_focus(&self.wait_search)
+                .tab_stop(true)
+                .flex_none()
+                .border_1()
+                .border_color(rgb(p.line))
+                .rounded(px(6.))
+                .px(px(8.))
+                .py(px(6.))
+                .text_color(rgb(if search.query.is_empty() {
+                    p.muted
+                } else {
+                    p.ink
+                }))
+                .child(
+                    div()
+                        .relative()
+                        .top(shift)
+                        .truncate()
+                        .child(if search.query.is_empty() {
                             "Search tasks by title or ID".into()
                         } else {
                             search.query.clone()
-                        },
-                    ))
-                    .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, w, cx| {
-                        let k = &e.keystroke;
-                        if k.key == "enter" {
-                            let search = &this.wait_choices;
-                            if let Some(index) = search
-                                .active
-                                .and_then(|i| search.rows().get(i).map(|r| r.0))
-                            {
-                                this.add_task(index, w, cx)
-                            }
-                        } else if !k.modifiers.modified() {
-                            this.wait_choices
-                                .key(k.key_char.as_deref().unwrap_or(&k.key), Instant::now());
-                            if let Some(i) = this.wait_choices.active {
-                                this.wait_results.scroll_to_item(i);
-                            }
+                        }),
+                )
+                .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, w, cx| {
+                    let k = &e.keystroke;
+                    if k.key == "enter" {
+                        let search = &this.wait_choices;
+                        if let Some(index) = search
+                            .active
+                            .and_then(|i| search.rows().get(i).map(|r| r.0))
+                        {
+                            this.add_task(index, w, cx)
                         }
-                        cx.notify()
-                    }));
+                    } else if !k.modifiers.modified() {
+                        this.wait_choices
+                            .key(k.key_char.as_deref().unwrap_or(&k.key), Instant::now());
+                        if let Some(i) = this.wait_choices.active {
+                            crate::virtual_list::reveal(&this.wait_results, i as f32 * 28., 28.);
+                        }
+                    }
+                    cx.notify()
+                }));
             let mut list = div()
                 .id("tasks")
                 .debug_selector(|| "tasks".into())
@@ -654,7 +683,11 @@ impl Controls {
                 .min_h(px(28.))
                 .max_h(px(224.))
                 .overflow_y_scroll();
-            for (i, (index, title)) in matches.into_iter().enumerate() {
+            let (range, a, b) =
+                crate::virtual_list::menu_rows(&self.wait_results, matches.len(), 28., 224., None);
+            list = list.when(a > px(0.), |d| d.child(div().h(a).flex_none()));
+            for i in range {
+                let (index, title) = matches[i];
                 let active = search.active == Some(i);
                 list = list.child(
                     div()
@@ -698,6 +731,7 @@ impl Controls {
                         .on_click(cx.listener(move |this, _, w, cx| this.add_task(index, w, cx))),
                 );
             }
+            list = list.when(b > px(0.), |d| d.child(div().h(b).flex_none()));
             if search.active.is_none() {
                 list = list.child(
                     div()

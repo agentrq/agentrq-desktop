@@ -110,3 +110,190 @@ fn anchors_survive_edits() {
     list.reconcile(vec![]);
     assert_eq!(list.state.item_count(), 0);
 }
+
+/// Lists embedded in a longer page share its scroll wheel and clip. Keep the
+/// measured row heights, never their elements, between frames.
+#[derive(Default)]
+pub struct Sections(
+    std::cell::RefCell<
+        std::collections::HashMap<String, std::rc::Rc<std::cell::RefCell<Geometry>>>,
+    >,
+);
+
+#[derive(Default)]
+struct Geometry {
+    heights: Vec<f32>,
+    visible: std::ops::Range<usize>,
+}
+impl Geometry {
+    fn range(&self, top: f32, bottom: f32) -> std::ops::Range<usize> {
+        let mut y = 0.;
+        let mut first = 0;
+        let mut end = 0;
+        for &height in &self.heights {
+            if y >= bottom + 96. {
+                break;
+            }
+            y += height;
+            end += 1;
+            if y < top - 96. {
+                first = end;
+            }
+        }
+        first..end
+    }
+}
+
+impl Sections {
+    pub fn rows(&self, key: impl Into<String>, len: usize, estimate: f32, gap: f32) -> Section {
+        let state = self.0.borrow_mut().entry(key.into()).or_default().clone();
+        let mut data = state.borrow_mut();
+        if data.heights.is_empty() {
+            data.visible = 0..len.min((1200. / estimate).ceil() as usize);
+        }
+        data.heights.resize(len, estimate + gap);
+        let range = data.visible.start.min(len)..data.visible.end.min(len);
+        let before = data.heights[..range.start].iter().sum::<f32>();
+        let after = data.heights[range.end..].iter().sum::<f32>();
+        drop(data);
+        Section {
+            state,
+            range,
+            gap,
+            before,
+            after,
+        }
+    }
+}
+
+pub struct Section {
+    state: std::rc::Rc<std::cell::RefCell<Geometry>>,
+    pub range: std::ops::Range<usize>,
+    gap: f32,
+    before: f32,
+    after: f32,
+}
+impl Section {
+    pub fn render(self, mut row: impl FnMut(usize) -> AnyElement) -> Div {
+        let Self {
+            state,
+            range,
+            gap,
+            before,
+            after,
+        } = self;
+        let mut body = div()
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(gap))
+            .pt(px(if range.is_empty() && after == 0. {
+                (before - gap).max(0.)
+            } else {
+                before
+            }))
+            .pb(px(if range.is_empty() {
+                (after - gap).max(0.)
+            } else {
+                after
+            }));
+        for i in range.clone() {
+            let heights = state.clone();
+            body = body.child(
+                div().flex_none().relative().child(row(i)).child(
+                    canvas(
+                        move |bounds, _, _| {
+                            heights.borrow_mut().heights[i] =
+                                bounds.size.height.as_f32().max(1.) + gap;
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+            );
+        }
+        body.child(
+            canvas(
+                move |bounds, window, _| {
+                    let clip = window.content_mask().bounds;
+                    let mut data = state.borrow_mut();
+                    let next = data.range(
+                        (clip.top() - bounds.top()).as_f32(),
+                        (clip.bottom() - bounds.top()).as_f32(),
+                    );
+                    if next != range {
+                        data.visible = next;
+                        window.on_next_frame(|w, _| w.refresh());
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
+}
+
+#[::core::prelude::v1::test]
+fn embedded_rows_keep_their_extent_and_skip_offscreen_content() {
+    let sections = Sections::default();
+    let rows = sections.rows("events", 5000, 40., 8.);
+    assert_eq!(rows.range, 0..30);
+    let mut data = rows.state.borrow_mut();
+    assert_eq!(data.range(480., 960.), 7..22);
+    assert_eq!(data.range(-500., -120.), 0..0);
+    assert_eq!(data.range(241000., 242000.), 5000..5000);
+    data.heights[0] += 48.;
+    data.visible = data.range(480., 960.);
+    drop(data);
+    let rows = sections.rows("events", 5000, 40., 8.);
+    assert_eq!(rows.range, 6..21);
+    assert_eq!(rows.before, 336.);
+    assert_eq!(rows.after, 4979. * 48.);
+    assert_eq!(sections.rows("events", 3, 40., 8.).range, 3..3);
+}
+
+// Keep pixel offsets for menus with custom thumbs and a possible separator.
+pub(crate) fn menu_rows(
+    handle: &ScrollHandle,
+    len: usize,
+    height: f32,
+    viewport: f32,
+    separator: Option<usize>,
+) -> (std::ops::Range<usize>, Pixels, Pixels) {
+    let top = (-handle.offset().y.as_f32()).max(0.);
+    let hidden = ((top / height) as usize).saturating_sub(2);
+    let count = (viewport / height).ceil() as usize + 5;
+    let start = hidden.min(len.saturating_sub(count));
+    let end = (start + count).min(len);
+    let offset = |i| {
+        px(height * i as f32
+            + if separator.is_some_and(|s| s < i) {
+                9.
+            } else {
+                0.
+            })
+    };
+    (start..end, offset(start), offset(len) - offset(end))
+}
+
+pub(crate) fn reveal(handle: &ScrollHandle, top: f32, height: f32) {
+    let mut offset = handle.offset();
+    let room = handle.bounds().size.height.as_f32().max(height);
+    offset.y = px(offset.y.as_f32().clamp(-top, room - top - height).min(0.));
+    handle.set_offset(offset);
+}
+
+#[::core::prelude::v1::test]
+fn menu_selection_reveals_a_distant_match_and_clamps_after_filtering() {
+    let handle = ScrollHandle::new();
+    reveal(&handle, 2809., 28.);
+    let (range, a, b) = menu_rows(&handle, 5000, 28., 224., Some(12));
+    assert!(range.contains(&100));
+    assert_eq!(a + b + px(28. * range.len() as f32), px(140009.));
+    assert_eq!(menu_rows(&handle, 2, 28., 224., None).0, 0..2);
+    reveal(&handle, 0., 28.);
+    assert_eq!(handle.offset().y, px(0.));
+}

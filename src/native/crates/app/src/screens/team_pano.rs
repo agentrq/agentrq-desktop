@@ -87,9 +87,13 @@ impl Desktop {
         } else if state.docs.is_empty() {
             body=body.child(text("Nothing shared yet. A member shares one of their docs from its page on their Pano.",11.,16.,p.quiet))
         } else {
-            let mut cards = Vec::new();
-            for d in &state.docs {
-                let Some(id) = d.id.as_deref() else { continue };
+            let cols = columns(size);
+            let section =
+                self.sections
+                    .rows("team-pano", state.docs.len().div_ceil(cols), 288., 28.);
+            body = body.child(layout(section, cols, |index| {
+                let d = state.docs.get(index)?;
+                let id = d.id.as_deref()?;
                 let target = format!("{route}/{id}");
                 let color = paper(d.color.as_deref().unwrap_or_default());
                 let name = owner(&self.board, d);
@@ -131,9 +135,8 @@ impl Desktop {
                                 .truncate(),
                         ),
                 );
-                cards.push(sheet(color).h(px(288.)).child(link))
-            }
-            body = body.child(layout(cards, columns(size)))
+                Some(sheet(color).h(px(288.)).child(link))
+            }));
         }
         let banner = self.team_banner(p, cx);
         let (upper, lower) = if w.viewport_size().width < px(1024.) {

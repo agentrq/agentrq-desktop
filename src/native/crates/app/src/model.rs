@@ -222,11 +222,23 @@ impl Thread {
 
 #[derive(Default)]
 pub struct Board {
+    pub pages: std::collections::HashMap<String, Option<usize>>,
     pub has_archived: bool,
     pub spaces: Vec<Space>,
     pub tasks: Vec<Task>,
 }
 impl Board {
+    pub fn patch(&mut self, id: &str, task: Option<Task>) {
+        match (self.tasks.binary_search_by(|v| id.cmp(&v.key.id)), task) {
+            (Ok(i), Some(task)) => self.tasks[i] = task,
+            (Err(i), Some(task)) => self.tasks.insert(i, task),
+            (Ok(i), None) => {
+                self.tasks.remove(i);
+            }
+            (Err(_), None) => {}
+        }
+    }
+
     pub fn demo() -> Self {
         let spaces = [
             "Observatory",
@@ -260,6 +272,7 @@ impl Board {
         Self {
             spaces,
             tasks,
+            pages: Default::default(),
             has_archived: false,
         }
     }
@@ -552,4 +565,23 @@ mod tests {
         assert!(!t.list.is_following_tail());
         assert_eq!(t.list.item_count(), 8);
     }
+}
+
+#[std::prelude::v1::test]
+fn patches_preserve_descending_task_ids() {
+    let mut b = Board::default();
+    for id in ["b", "d", "a", "b", "c"] {
+        let mut task = Task::default();
+        task.key.id = id.into();
+        b.patch(id, Some(task));
+    }
+    b.patch("c", None);
+    b.patch("e", None);
+    assert_eq!(
+        b.tasks
+            .iter()
+            .map(|v| v.key.id.as_str())
+            .collect::<Vec<_>>(),
+        ["d", "b", "a"]
+    );
 }

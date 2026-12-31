@@ -601,7 +601,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     )),
             )
         }
-        for task in &group {
+        let visible = t
+            .sections
+            .rows(format!("workspace-{status}"), group.len(), 40., 0.);
+        section = section.child(visible.render(|index| {
+            let task = group[index];
+            let mut section = column();
             let key = task.key.clone();
             let fork = t.board.space(&key.space).filter(|w| !w.parent.is_empty());
             let path = task_path(&prefix, &key, &task.status, &t.path);
@@ -712,7 +717,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             if open && !readonly {
                 section = section.child(menu(t, task, p, cx))
             }
-        }
+            section.into_any_element()
+        }));
         if status != "recent" && group.len() >= limit && team.is_empty() {
             section = section.child(chip("Load more", false, p, cx, move |t, _, _| {
                 t.work.set("limit", (limit + 10).to_string());

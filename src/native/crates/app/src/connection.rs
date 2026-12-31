@@ -85,6 +85,12 @@ impl Desktop {
             self.dispatch(Command::Team(team));
         }
         let r = router::resolve(&self.path);
+        if self.team().is_empty() && r.main == "V028" {
+            let name = filter(&self.path);
+            if name != "active" && !self.board.pages.contains_key(name) {
+                self.dispatch(Command::Page(name.to_owned(), 0));
+            }
+        }
         let key = if r.main == "V026" || r.chat == Some("V026") {
             Key::from_path(&self.path)
         } else {
@@ -207,6 +213,23 @@ impl Desktop {
                     addr.update(cx, |e, cx| e.set_value("", cx))
                 }
             }
+            Update::Refresh => self.pages.refresh(),
+            Update::Patch(changes) => {
+                for (id, task) in changes {
+                    self.board.patch(&id, task);
+                }
+            }
+            Update::Overview(mut overview) => {
+                for w in &mut self.board.spaces {
+                    w.overview = overview
+                        .as_mut()
+                        .map(|map| map.remove(&w.id).unwrap_or_default());
+                    if let Some(o) = &w.overview {
+                        w.queued = o.queued;
+                    }
+                }
+                self.pages.refresh_board();
+            }
             Update::Board(board) => {
                 self.client.workspaces = board
                     .spaces
@@ -227,7 +250,6 @@ impl Desktop {
                         cx.notify()
                     });
                 }
-                self.pages.refresh();
                 self.board = board
             }
             Update::Team(id, tasks) => {

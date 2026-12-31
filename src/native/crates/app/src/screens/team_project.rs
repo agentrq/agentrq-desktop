@@ -341,17 +341,24 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         if list(&issues["issues"]).is_empty() {
             b = b.child(p.help("No issues."))
         }
-        for i in list(&issues["issues"]) {
+        let entries = list(&issues["issues"]);
+        if !entries.is_empty() {
             b = b.child(
-                row()
-                    .child(p.link(
-                        s(&i["identifier"]),
-                        format!("/teams/{team}/issues/{}", s(&i["id"])),
-                        cx,
-                    ))
-                    .child(p.heading(s(&i["title"]).to_owned()))
-                    .child(p.help(s(&i["status"]).to_owned())),
-            )
+                p.sections
+                    .rows("issues", entries.len(), 32., 16.)
+                    .render(|index| {
+                        let i = &entries[index];
+                        row()
+                            .child(p.link(
+                                s(&i["identifier"]),
+                                format!("/teams/{team}/issues/{}", s(&i["id"])),
+                                cx,
+                            ))
+                            .child(p.heading(s(&i["title"]).to_owned()))
+                            .child(p.help(s(&i["status"]).to_owned()))
+                            .into_any_element()
+                    }),
+            );
         }
         let cursor = s(&issues["nextCursor"]).to_owned();
         if !cursor.is_empty() {

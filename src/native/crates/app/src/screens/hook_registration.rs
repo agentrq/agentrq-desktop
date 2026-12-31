@@ -213,7 +213,11 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             if o.folded.contains(&label) {
                 continue;
             }
-            for d in items {
+            let section = o
+                .sections
+                .rows(format!("deliveries-{label}"), items.len(), 44., 24.);
+            page = page.child(section.render(|index| {
+                let d = items[index];
                 let key = id(d);
                 let names = list(&d["eventNames"])
                     .iter()
@@ -222,42 +226,38 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .join(", ");
                 let status = s(&d["status"]);
 
-                page = page.child(
-                    wrap()
-                        .pl(px(28.))
-                        .gap(px(12.))
-                        .min_h(px(40.))
-                        .child(run_icon(status, p))
-                        .child(
-                            grow()
-                                .child(format!("{status}   {names}"))
-                                .child(o.note(s(&d["error"]).to_owned())),
+                wrap()
+                    .pl(px(28.))
+                    .gap(px(12.))
+                    .min_h(px(40.))
+                    .child(run_icon(status, p))
+                    .child(
+                        grow()
+                            .child(format!("{status}   {names}"))
+                            .child(o.note(s(&d["error"]).to_owned())),
+                    )
+                    .child(o.note(format!(
+                        "{} attempts · {} ms · {}",
+                        count(&d["attempts"]),
+                        count(&d["durationMs"]),
+                        age(&d["receivedAt"])
+                    )))
+                    .when(d["replayable"] == true, |r| {
+                        r.child(
+                            o.action(format!("replay-{key}"), "Replay", cx, move |o, cx| {
+                                save!(
+                                    o,
+                                    cx,
+                                    post_hooks_registrations_id_deliveries_delivery_id_replay(
+                                        &o.id, &key
+                                    ),
+                                    Ops::saved
+                                )
+                            }),
                         )
-                        .child(o.note(format!(
-                            "{} attempts · {} ms · {}",
-                            count(&d["attempts"]),
-                            count(&d["durationMs"]),
-                            age(&d["receivedAt"])
-                        )))
-                        .when(d["replayable"] == true, |r| {
-                            r.child(o.action(
-                                format!("replay-{key}"),
-                                "Replay",
-                                cx,
-                                move |o, cx| {
-                                    save!(
-                                        o,
-                                        cx,
-                                        post_hooks_registrations_id_deliveries_delivery_id_replay(
-                                            &o.id, &key
-                                        ),
-                                        Ops::saved
-                                    )
-                                },
-                            ))
-                        }),
-                )
-            }
+                    })
+                    .into_any_element()
+            }));
         }
         if deliveries.len() % 50 == 0 && o.data["end"] != true {
             page = page.child(o.action("more", "Load more", cx, more))

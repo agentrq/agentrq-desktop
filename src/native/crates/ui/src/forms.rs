@@ -199,7 +199,7 @@ impl Select {
             if matches!(event, EditorEvent::Changed) {
                 this.picker.query = search.read(cx).value().to_owned();
                 this.picker.active = (!this.picker.rows().is_empty()).then_some(0);
-                this.scroll.scroll_to_item(0);
+                this.scroll.set_offset(Default::default());
                 cx.notify()
             }
         })
@@ -235,7 +235,11 @@ impl Select {
         } else {
             self.picker.show();
             self.search.update(cx, |s, cx| s.set_value("", cx));
-            self.scroll.scroll_to_item(self.picker.active.unwrap_or(0));
+            crate::virtual_list::reveal(
+                &self.scroll,
+                self.picker.active.unwrap_or(0) as f32 * 38.,
+                38.,
+            );
             if self.searchable() {
                 w.focus(&self.search.focus_handle(cx), cx)
             } else {
@@ -271,11 +275,19 @@ impl Select {
                 }
                 "up" | "down" => {
                     self.picker.key(k, Instant::now());
-                    self.scroll.scroll_to_item(self.picker.active.unwrap_or(0))
+                    crate::virtual_list::reveal(
+                        &self.scroll,
+                        self.picker.active.unwrap_or(0) as f32 * 38.,
+                        38.,
+                    )
                 }
                 _ if !self.searchable() && k != "space" => {
                     self.picker.key(k, Instant::now());
-                    self.scroll.scroll_to_item(self.picker.active.unwrap_or(0))
+                    crate::virtual_list::reveal(
+                        &self.scroll,
+                        self.picker.active.unwrap_or(0) as f32 * 38.,
+                        38.,
+                    )
                 }
                 _ => return,
             }
@@ -372,7 +384,16 @@ impl Render for Select {
             if rows.is_empty() {
                 list = list.child(text("No match", 11., 18., p.muted))
             }
-            for (pos, (i, label)) in rows.into_iter().enumerate() {
+            let (range, above, below) = crate::virtual_list::menu_rows(
+                &self.scroll,
+                rows.len(),
+                38.,
+                area.size.height.as_f32(),
+                None,
+            );
+            list = list.when(above > px(0.), |d| d.child(div().h(above).flex_none()));
+            for pos in range {
+                let (i, label) = rows[pos];
                 let item = &self.items[i];
                 list = list.child(
                     button(
@@ -408,6 +429,7 @@ impl Render for Select {
                     }),
                 )
             }
+            list = list.when(below > px(0.), |d| d.child(div().h(below).flex_none()));
             let panel = div()
                 .id("popup")
                 .occlude()

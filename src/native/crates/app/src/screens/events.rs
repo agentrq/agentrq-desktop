@@ -176,7 +176,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         if o.folded.contains(label) {
             continue;
         }
-        for v in group {
+        let section = o.sections.rows(label, group.len(), 40., 0.);
+        rows=rows.child(section.render(|index| {
+            let v=group[index];
             let mut row = o.entry(format!("/events/{}",id(v)),cx).child(
                 line().flex_1().gap(px(10.)).child(icon(
                     r#"<path d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z"/>"#,
@@ -202,8 +204,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .child(slot(hooks, 64.))
                     .child(slot(age(&v["updatedAt"]), 64.))
             }
-            rows = rows.child(row.child(o.list_delete(v, cx)));
-        }
+            row.child(o.list_delete(v, cx)).into_any_element()
+        }));
     }
     page.child(rows)
 }

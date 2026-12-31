@@ -29,6 +29,7 @@ pub enum Command {
     Activate(String),
     Add,
     Logout,
+    Page(String, usize),
     Open(Option<Key>),
     Queued(Key, String, Vec<Upload>),
     Reply(Key, String, Vec<Upload>),
@@ -65,6 +66,9 @@ pub enum Update {
     Reconnected,
     TeamChanged(String),
     Board(Board),
+    Patch(Vec<(String, Option<Task>)>),
+    Overview(Option<HashMap<String, Overview>>),
+    Refresh,
     Team(String, Vec<Task>),
     Teams(Vec<(String, String)>),
     Feed(Key, usize, Vec<Message>, Activity),
@@ -362,6 +366,48 @@ fn learning_note_prefers_the_snapshot_even_when_blank() {
     assert_eq!(learning_note(&t, Some(&w)), None);
 }
 
+fn summary(thread: &client::live::Thread) -> Option<Task> {
+    let mut t = records::summary(thread.task.clone())?;
+    if !matches!(t.status.as_str(), "completed" | "rejected") {
+        t.permission = thread
+            .message_order
+            .iter()
+            .rev()
+            .filter_map(|((_, id), _)| thread.messages.get(id))
+            .find_map(|m| records::pending_permission(m));
+        t.pending |= thread
+            .messages
+            .values()
+            .filter_map(|m| m.metadata.as_ref())
+            .any(|v| v["status"] == "pending");
+    }
+    Some(t)
+}
+
+// Draft text, read markers and tool output are not task-list fields.
+fn patch(old: &Frame, new: &Frame) -> Vec<(String, Option<Task>)> {
+    new.state
+        .changed
+        .iter()
+        .filter_map(|id| {
+            let current = new.state.tasks.get(id);
+            if let (Some(before), Some(after)) = (old.state.tasks.get(id), current)
+                && before.task == after.task
+                && before.messages.ptr_eq(&after.messages)
+            {
+                return None;
+            }
+            Some((id.clone(), current.and_then(|t| summary(t))))
+        })
+        .collect()
+}
+
+fn feed_changed(old: &Frame, new: &Frame, key: &Key) -> bool {
+    let same = |a: Option<&Arc<client::live::Thread>>, b: Option<&Arc<client::live::Thread>>| matches!((a,b),(Some(a),Some(b)) if Arc::ptr_eq(a,b));
+    !same(old.state.tasks.get(&key.id), new.state.tasks.get(&key.id))
+        || !old.state.workspaces.ptr_eq(&new.state.workspaces)
+}
+
 impl Stream {
     fn feed(&mut self, frame: &Frame) -> Option<Update> {
         if !self.team.is_empty() {
@@ -475,26 +521,11 @@ impl Stream {
             .state
             .tasks
             .values()
-            .filter_map(|thread| {
-                let mut t = records::summary(thread.task.clone())?;
-                if !matches!(t.status.as_str(), "completed" | "rejected") {
-                    t.permission = thread
-                        .message_order
-                        .iter()
-                        .rev()
-                        .filter_map(|((_, id), _)| thread.messages.get(id))
-                        .find_map(|m| records::pending_permission(m));
-                    t.pending |= thread
-                        .messages
-                        .values()
-                        .filter_map(|m| m.metadata.as_ref())
-                        .any(|v| v["status"] == "pending");
-                }
-                Some(t)
-            })
+            .filter_map(|thread| summary(thread))
             .collect();
         tasks.sort_by(|a, b| b.key.id.cmp(&a.key.id));
         Board {
+            pages: f.state.pages.iter().map(|(k, v)| (k.clone(), *v)).collect(),
             spaces,
             tasks,
             has_archived: f.state.has_archived,
@@ -521,7 +552,7 @@ async fn online(
     mut local: Option<client::local::Local>,
 ) -> Result<Option<Command>> {
     let api = &session.api;
-    let live = Live::start(api.clone())?;
+    let live = Live::paged(api.clone())?;
     let mut events = live.subscribe();
     let mut state = Stream::default();
     enum Input {
@@ -531,6 +562,7 @@ async fn online(
     // One request in flight, plus one refresh if another event arrived.
     let mut previews = tokio::task::JoinSet::new();
     let mut refresh = false;
+    let mut next_overview = tokio::time::Instant::now();
     let mut latest: Option<Arc<Frame>> = None;
     let mut last_status = Status::Connecting;
     #[cfg(feature = "voice")]
@@ -542,18 +574,18 @@ async fn online(
         .and_then(|l| device::update(l, serde_json::Value::Null).ok())
         .unwrap_or_default();
     loop {
-        if refresh && previews.is_empty() {
-            refresh = false;
-            let api = api.clone();
-            previews.spawn(async move { r::get_tasks_overview().send(&api).await });
-        }
         let cmd = tokio::select! {
+            _ = tokio::time::sleep_until(next_overview), if refresh && previews.is_empty() => {
+                refresh=false;
+                next_overview = tokio::time::Instant::now()+std::time::Duration::from_secs(1);
+                let api=api.clone();
+                previews.spawn(async move { r::get_tasks_overview().send(&api).await });
+                continue;
+            }
             result = previews.join_next(), if !previews.is_empty() => {
                 if let Some(Ok(Ok(reply))) = result {
                     state.overview = reply.workspaces.map(|v| v.into_iter().filter_map(records::overview).collect());
-                    if let Some(frame) = &latest {
-                        let _ = out.send(Update::Board(state.board(frame))).await;
-                    }
+                    let _ = out.send(Update::Overview(state.overview.clone())).await;
                 }
                 continue;
             }
@@ -586,7 +618,10 @@ async fn online(
                 {
                     live.open_task(&k.space, &k.id);
                 }
-                latest = Some(frame.clone());
+                let previous = latest.replace(frame.clone());
+                if frame.events.iter().any(|e| e.kind.starts_with("pano.")) {
+                    let _ = out.send(Update::Refresh).await;
+                }
                 if !state.team.is_empty()
                     && frame
                         .events
@@ -646,8 +681,25 @@ async fn online(
                             .await;
                     }
                 }
-                let _ = out.send(Update::Board(state.board(&frame))).await;
-                if let Some(feed) = state.feed(&frame) {
+                if let Some(old) = &previous
+                    && old.state.workspaces.ptr_eq(&frame.state.workspaces)
+                    && old.state.pages.ptr_eq(&frame.state.pages)
+                    && old.state.has_archived == frame.state.has_archived
+                {
+                    let changes = patch(old, &frame);
+                    if !changes.is_empty() {
+                        let _ = out.send(Update::Patch(changes)).await;
+                    }
+                } else {
+                    let _ = out.send(Update::Board(state.board(&frame))).await;
+                }
+                if let Some(key) = &state.current
+                    && (state.previous.is_empty()
+                        || previous
+                            .as_ref()
+                            .is_none_or(|old| feed_changed(old, &frame, key)))
+                    && let Some(feed) = state.feed(&frame)
+                {
                     if let (Some(store), Some(key)) = (&mut local, &state.current)
                         && let Some(thread) = frame.state.tasks.get(&key.id)
                         && let Err(e) = device::remember(store, &thread.task)
@@ -739,6 +791,7 @@ async fn online(
                         }
                     }
                 }
+                Command::Page(filter, offset) => live.page(filter, offset),
                 Command::Open(key) => {
                     if let Some(previous) = state.current.take() {
                         live.close_task(&previous.id);
@@ -1274,6 +1327,25 @@ mod tests {
         };
         frame.state.tasks.insert("t".into(), Arc::new(thread));
         frame
+    }
+
+    #[test]
+    fn patch_ignores_unrelated_and_transient_changes() {
+        let old = frame();
+        let mut new = frame();
+        new.state = old.state.clone();
+        let key = Key::from_path("/tasks/active/w/t").unwrap();
+        assert!(!feed_changed(&old, &new, &key));
+        new.state.changed.insert("t".into());
+        Arc::make_mut(new.state.tasks.get_mut("t").unwrap()).unread += 1;
+        assert!(patch(&old, &new).is_empty());
+        Arc::make_mut(new.state.tasks.get_mut("t").unwrap())
+            .task
+            .title = Some("new".into());
+        assert!(feed_changed(&old, &new, &key));
+        assert_eq!(patch(&old, &new)[0].1.as_ref().unwrap().title, "new");
+        new.state.tasks.remove("t");
+        assert!(patch(&old, &new)[0].1.is_none());
     }
 
     #[test]

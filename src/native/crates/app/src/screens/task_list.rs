@@ -119,11 +119,26 @@ impl Desktop {
             items.push((status, rows.len(), None));
             items.extend(rows.into_iter().map(|i| (status, 0, Some(i))));
         }
-        let count = items.len();
+        let next = self
+            .team()
+            .is_empty()
+            .then(|| self.board.pages.get(filter).copied().flatten())
+            .flatten();
+        let count = items.len() + usize::from(next.is_some());
         let state = list_state(&mut self.lists, self.path.clone(), count);
         let list = list(
             state,
             cx.processor(move |this, index: usize, _, cx| {
+                if index == items.len() {
+                    let name = crate::model::filter(&this.path).to_owned();
+                    return button("next-page", "Load more", p, cx, move |t, _, _| {
+                        t.dispatch(Command::Page(name.clone(), next.unwrap()))
+                    })
+                    .p(px(12.))
+                    .justify_center()
+                    .child("Load more")
+                    .into_any_element();
+                }
                 let (status, length, task) = items[index];
                 let mut section = column()
                     .px(px(pad))

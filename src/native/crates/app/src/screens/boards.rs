@@ -35,12 +35,17 @@ pub(super) struct Pages {
     shared: HashMap<String, pano::Notes>,
     articles: HashMap<String, pano_doc::Article>,
     revision: u64,
+    board_revision: u64,
     narrow_board: bool,
     chat_width: Option<f32>,
     sizing_chat: Option<f32>,
 }
 impl Pages {
+    pub(super) fn refresh_board(&mut self) {
+        self.board_revision += 1;
+    }
     pub(super) fn refresh(&mut self) {
+        self.refresh_board();
         self.revision += 1
     }
 }
@@ -126,7 +131,13 @@ impl Desktop {
                 if main == "V026" {
                     return div();
                 }
-                self.workspace_page(main, p, w.viewport_size().width.as_f32(), w.viewport_size().height.as_f32(), cx)
+                self.workspace_page(
+                    main,
+                    p,
+                    w.viewport_size().width.as_f32(),
+                    w.viewport_size().height.as_f32(),
+                    cx,
+                )
             }
             "V013" => self.kanban_page(p, compact, cx),
             "V014" => self.global_board(p, compact, cx),

@@ -287,6 +287,7 @@ pub(crate) fn page(
             columns: 1,
             selected: 0,
             links: vec![],
+            sections: Default::default(),
             scroll: ScrollHandle::new(),
         };
         page.reload(cx);
@@ -367,6 +368,7 @@ struct Ops {
     columns: usize,
     selected: usize,
     links: Vec<String>,
+    sections: ui::virtual_list::Sections,
     scroll: ScrollHandle,
 }
 /// Which answers still count. A background refresh never blocks an action, and

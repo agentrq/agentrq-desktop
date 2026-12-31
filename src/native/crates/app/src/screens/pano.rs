@@ -556,22 +556,18 @@ pub(super) fn pick(
     .detach()
 }
 
-pub(super) fn layout(items: Vec<Div>, n: usize) -> Div {
-    let mut grid = column().gap(px(28.)).pt(px(8.));
-    let mut iter = items.into_iter();
-    while let Some(first) = iter.next() {
-        let mut line = row()
-            .items_start()
-            .w_full()
-            .gap(px(20.))
-            .flex_none()
-            .child(fill().min_w_0().flex().child(first));
-        for _ in 1..n {
-            line = line.child(fill().min_w_0().flex().children(iter.next()))
+pub(super) fn layout(
+    section: ui::virtual_list::Section,
+    n: usize,
+    mut card: impl FnMut(usize) -> Option<Div>,
+) -> Div {
+    column().pt(px(8.)).child(section.render(|i| {
+        let mut line = row().items_start().w_full().gap(px(20.)).flex_none();
+        for index in i * n..(i + 1) * n {
+            line = line.child(fill().min_w_0().flex().children(card(index)));
         }
-        grid = grid.child(line)
-    }
-    grid
+        line.into_any_element()
+    }))
 }
 impl Desktop {
     pub(super) fn delete_note(&mut self, doc: Doc, p: Palette, w: &mut Window, cx: &mut Cx) {
@@ -1100,8 +1096,8 @@ impl Desktop {
         let shown = n
             .docs
             .iter()
-            .filter(|d| matches(d, &query, &color))
-            .cloned()
+            .enumerate()
+            .filter_map(|(i, d)| matches(d, &query, &color).then_some(i))
             .collect::<Vec<_>>();
         if !n.docs.is_empty() && (!query.trim().is_empty() || !color.is_empty()) {
             grid = grid.child(chip(
@@ -1148,12 +1144,18 @@ impl Desktop {
             let new=column().bg(rgba(if dark {0x18181b99} else {0xffffff99})).flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).relative().child(ui::rows::dashed_outline(p.rail,6.)).rounded(px(6.))
  .child(button("new-note","New note",p,cx,|t,_,_|t.visit("/pano/new".into())).flex_col().gap(px(12.)).child(row().size(px(48.)).justify_center().rounded(px(12.)).bg(rgb(0xffdcb5)).child(icon(PLUS,24.,0x7a3d06))).child(text("New note",16.,24.,p.button).font_weight(FontWeight::BLACK)))
  .child(text(if n.docs.is_empty(){"Nothing on the Pano yet. Agents post here with the pano tool, or write the first note."}else{"Pick its paper, or press N"},11.,16.5,p.quiet).text_center()).child(palette);
-            let mut cards = vec![new];
-            if !n.docs.is_empty() && shown.is_empty() {
-                cards.push(text("No matching notes", 11., 16., p.quiet).flex_1())
-            }
-            cards.extend(shown.iter().map(|d| self.note_card(d, p, cx)));
-            grid = grid.child(layout(cards, columns(size)))
+            let empty = !n.docs.is_empty() && shown.is_empty();
+            let mut first = Some(new);
+            let cols = columns(size);
+            let count = (shown.len() + 1 + usize::from(empty)).div_ceil(cols);
+            let section = self.sections.rows("pano", count, 288., 28.);
+            grid = grid.child(layout(section, cols, |i| match i {
+                0 => first.take(),
+                1 if empty => Some(text("No matching notes", 11., 16., p.quiet).flex_1()),
+                _ => shown
+                    .get(i - 1)
+                    .map(|&index| self.note_card(&self.pages.notes.docs[index], p, cx)),
+            }));
         }
         let list=column().flex_1().min_h_0().id("pano").track_scroll(self.scrolls.entry("/pano".into()).or_default()).overflow_y_scroll()
  .child(heading(size,"Docs every workspace's agents share. An agent posts one and passes its id to the agents that need it.",p)).child(grid);

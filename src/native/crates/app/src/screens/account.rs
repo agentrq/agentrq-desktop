@@ -26,6 +26,7 @@ pub(crate) struct TeamChanged(pub String);
 impl gpui::EventEmitter<TeamChanged> for Desktop {}
 
 pub(crate) struct Page {
+    pub sections: ui::virtual_list::Sections,
     team_changed: bool,
     subscribed: bool,
     desktop: WeakEntity<Desktop>,
@@ -94,6 +95,7 @@ impl Page {
         dark: bool,
     ) -> Self {
         Page {
+            sections: Default::default(),
             team_changed: false,
             subscribed: false,
             desktop,

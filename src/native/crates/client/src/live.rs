@@ -177,6 +177,10 @@ pub enum Status {
 }
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    /// Next server offset by filter. None means the last page was short.
+    pub pages: HashMap<String, Option<usize>>,
+    /// Candidate task changes since the preceding published frame.
+    pub changed: HashSet<String>,
     pub has_archived: bool,
     pub workspaces: HashMap<String, Arc<Workspace>>,
     pub tasks: HashMap<String, Arc<Thread>>,
@@ -196,6 +200,8 @@ enum Command {
     Read(String),
     Closed(String),
     Queue(String, usize),
+    Page(String, usize),
+    Loaded(String, usize, u64, Result<Vec<Task>>),
     Resync,
     Sync(u64, Result<(bool, Vec<Workspace>, Vec<Task>)>),
     Detail(String, u64, Result<Box<routes::TaskDetailEnvelope>>),
@@ -208,6 +214,16 @@ enum Command {
 pub struct Live(Sender);
 impl Live {
     pub fn start(api: Api) -> std::io::Result<Self> {
+        Self::launch(api, false)
+    }
+    /// The desktop requests further pages only as the user needs them.
+    pub fn paged(api: Api) -> std::io::Result<Self> {
+        Self::launch(api, true)
+    }
+    pub fn page(&self, filter: String, offset: usize) {
+        let _ = self.0.send(Command::Page(filter, offset));
+    }
+    fn launch(api: Api, paged: bool) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::unbounded_channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -215,7 +231,7 @@ impl Live {
         let sender = tx.clone();
         std::thread::Builder::new()
             .name("client-events".into())
-            .spawn(move || runtime.block_on(worker(api, sender, rx)))?;
+            .spawn(move || runtime.block_on(worker(api, sender, rx, paged)))?;
         Ok(Self(tx))
     }
     pub fn subscribe(&self) -> Subscription {
@@ -259,6 +275,7 @@ struct Store {
 }
 impl Store {
     fn thread(&mut self, id: &str) -> &mut Thread {
+        self.state.changed.insert(id.into());
         self.touched.insert(id.into(), self.revision);
         Arc::make_mut(self.state.tasks.entry(id.into()).or_default())
     }
@@ -349,6 +366,7 @@ impl Store {
                         .and_then(|t| t.task.workspace_id.as_ref())
                         .is_none_or(|w| p["workspaceId"].as_str().is_none_or(|old| w == old))
                 {
+                    self.state.changed.insert(id.into());
                     self.touched.insert(id.into(), self.revision);
                     self.state.tasks.remove(id);
                     self.opened.remove(id);
@@ -402,6 +420,10 @@ impl Store {
         self.state
             .tasks
             .retain(|id, _| ids.contains(id) || self.touched.get(id).is_some_and(|n| *n > rev));
+        self.merge_page(rev, tasks);
+        self.replace_spaces(rev, workspaces);
+    }
+    fn merge_page(&mut self, rev: u64, tasks: Vec<Task>) {
         for task in tasks {
             if let Some(id) = task.id.clone()
                 && self.touched.get(&id).is_none_or(|n| *n <= rev)
@@ -409,6 +431,8 @@ impl Store {
                 self.thread(&id).merge(task, false);
             }
         }
+    }
+    fn replace_spaces(&mut self, rev: u64, workspaces: Vec<Workspace>) {
         self.state
             .workspaces
             .retain(|id, _| self.workspace_changes.get(id).is_some_and(|n| *n > rev));
@@ -451,7 +475,63 @@ impl Store {
     }
 }
 
-async fn sync(api: &Api) -> Result<(bool, Vec<Workspace>, Vec<Task>)> {
+const PAGE: usize = 50;
+fn page_filter(filter: &str) -> (&'static str, &'static str) {
+    match filter {
+        "completed" => ("status", "completed,rejected"),
+        "ongoing" => ("status", "ongoing,blocked"),
+        "pending" => ("filter", "pending_approval"),
+        "scheduled" => ("status", "cron"),
+        "notstarted" => ("status", "notstarted"),
+        _ => ("status", "ongoing,blocked,notstarted,cron"),
+    }
+}
+async fn page(api: &Api, filter: &str, offset: usize) -> Result<Vec<Task>> {
+    let (key, value) = page_filter(filter);
+    routes::get_tasks()
+        .query(key, value)
+        .query("offset", offset)
+        .query("limit", PAGE)
+        .send(api)
+        .await?
+        .tasks
+        .ok_or(Error::Invalid("no task list"))
+}
+
+#[test]
+fn filtered_pages_are_partial_and_keep_concurrent_changes() {
+    for (filter, value) in [
+        ("completed", "completed,rejected"),
+        ("ongoing", "ongoing,blocked"),
+        ("pending", "pending_approval"),
+        ("scheduled", "cron"),
+        ("notstarted", "notstarted"),
+        ("active", "ongoing,blocked,notstarted,cron"),
+    ] {
+        assert_eq!(page_filter(filter).1, value);
+    }
+    let mut store = Store::default();
+    store.revision = 2;
+    store.thread("a").task.title = Some("live".into());
+    store.thread("b");
+    store.merge_page(
+        1,
+        vec![
+            Task {
+                id: Some("a".into()),
+                ..Default::default()
+            },
+            Task {
+                id: Some("c".into()),
+                ..Default::default()
+            },
+        ],
+    );
+    assert_eq!(store.state.tasks.len(), 3);
+    assert_eq!(store.state.tasks["a"].task.title.as_deref(), Some("live"));
+}
+
+async fn sync(api: &Api, paged: bool) -> Result<(bool, Vec<Workspace>, Vec<Task>)> {
     let reply = routes::get_workspaces().send(api).await?;
     let has_archived = reply
         .additional
@@ -459,6 +539,9 @@ async fn sync(api: &Api) -> Result<(bool, Vec<Workspace>, Vec<Task>)> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let ws = reply.workspaces.ok_or(Error::Invalid("no workspaces"))?;
+    if paged {
+        return Ok((has_archived, ws, page(api, "active", 0).await?));
+    }
     let mut tasks = Vec::new();
     loop {
         let page = routes::get_tasks()
@@ -495,7 +578,7 @@ fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
         let _ = tx.send(Command::Detail(id, rev, result));
     });
 }
-async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) {
+async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, paged: bool) {
     tokio::spawn(stream(api.clone(), tx.clone()));
     let mut store = Store::default();
     let mut subscriptions = vec![];
@@ -503,6 +586,7 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
     let mut errors = vec![];
     let mut dirty = false;
     let mut syncing = false;
+    let mut loading = HashSet::new();
     let mut pending = false;
     // A failed sync is asked again, or the board stays empty until the next
     // reconciliation.
@@ -524,6 +608,7 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
                     errors:std::mem::take(&mut errors),
                 });
                 subscriptions.retain(|s:&mpsc::UnboundedSender<_>|s.send(frame.clone()).is_ok());
+                store.state.changed=HashSet::new();
                 tick.reset();
                 dirty=false;
                 continue;
@@ -543,6 +628,30 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
                 store.state.status = Status::Online;
                 store.seq = None;
                 pending = true;
+            }
+            Some(Command::Page(filter, offset)) => {
+                if loading.insert(filter.clone()).is_none() {
+                    let api = api.clone();
+                    let tx = tx.clone();
+                    let rev = store.revision;
+                    tokio::spawn(async move {
+                        let result = page(&api, &filter, offset).await;
+                        let _ = tx.send(Command::Loaded(filter, offset, rev, result));
+                    });
+                }
+            }
+            Some(Command::Loaded(filter, offset, rev, result)) => {
+                loading.remove(&filter);
+                match result {
+                    Ok(tasks) => {
+                        store
+                            .state
+                            .pages
+                            .insert(filter, (tasks.len() == PAGE).then_some(offset + PAGE));
+                        store.merge_page(rev, tasks);
+                    }
+                    Err(err) => errors.push(err),
+                }
             }
             Some(Command::Resync) => pending = true,
             Some(Command::Down(err)) => {
@@ -620,7 +729,14 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
                         retry = None;
                         retry_delay = sse::INITIAL_RECONNECT_DELAY;
                         store.state.has_archived = has_archived;
-                        store.reconcile(rev, ws, tasks);
+                        if paged {
+                            let next = (tasks.len() == PAGE).then_some(PAGE);
+                            store.state.pages.entry("active".into()).or_insert(next);
+                            store.replace_spaces(rev, ws);
+                            store.merge_page(rev, tasks);
+                        } else {
+                            store.reconcile(rev, ws, tasks);
+                        }
                         for (id, w) in store.opened.clone() {
                             store.fetch(&api, &tx, w, id);
                         }
@@ -642,7 +758,7 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
             let tx = tx.clone();
             let rev = store.revision;
             tokio::spawn(async move {
-                let _ = tx.send(Command::Sync(rev, sync(&api).await));
+                let _ = tx.send(Command::Sync(rev, sync(&api, paged).await));
             });
         }
     }

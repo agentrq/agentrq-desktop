@@ -366,7 +366,7 @@ impl Render for Drag {
 }
 impl Desktop {
     fn load_cards(&mut self, scope: &Scope, cx: &mut Context<Self>) {
-        let rev = self.pages.revision;
+        let rev = self.pages.board_revision;
         let state = &mut self.pages.board;
         if state.scope.as_ref() != Some(scope) {
             *state = State {
