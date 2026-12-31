@@ -7,12 +7,16 @@ use super::*;
 use crate::worker::{self, Command, Update};
 use ui::editor::{Editor, Mode};
 
+#[path = "screens/connection.rs"]
+mod server;
+
 #[derive(Default)]
 pub(super) struct Connection {
     tx: Option<async_channel::Sender<Command>>,
     pump: Option<gpui::Task<()>>,
     address: Option<Entity<Editor>>,
     locked: bool,
+    pub(super) config: Option<client::routes::GetAuthConfigReply>,
     password: String,
     secret: Option<FocusHandle>,
     busy: bool,
@@ -34,7 +38,7 @@ impl Desktop {
         if self.demo || self.connection.tx.is_some() {
             return;
         }
-        self.connection.address = Some(cx.new(|cx| Editor::new(Mode::Field, "Server URL", p, cx)));
+        self.connection.address = Some(cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx)));
         self.connection.secret = Some(cx.focus_handle().tab_stop(true));
         let (tx, updates) = worker::start(cx.try_global::<system::Events>().cloned());
         self.connection.tx = Some(tx);
@@ -74,6 +78,8 @@ impl Desktop {
     fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
         match event {
             Update::Profiles(url, profiles, locked) => {
+                self.connection.config = None;
+                self.connection.password.clear();
                 self.connection.profiles = profiles;
                 self.connection.locked = locked;
                 if !url.is_empty()

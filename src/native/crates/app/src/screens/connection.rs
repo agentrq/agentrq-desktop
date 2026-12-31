@@ -2,10 +2,146 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V002 · Connection
-use super::Screen;
-use gpui::Div;
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Connection")
+//! V002 · Native first-run connection. Probe before asking for credentials.
+use super::*;
+pub(super) const MARK: &str = r#"<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
+pub(super) fn brand(p: Palette, subtitle: &str) -> Div {
+    column()
+        .items_center()
+        .text_center()
+        .child(
+            row()
+                .size(px(64.))
+                .rounded(px(16.))
+                .justify_center()
+                .bg(rgb(p.accent))
+                .shadow_lg()
+                .child(icon(MARK, 40., p.stage)),
+        )
+        .child(
+            text("AgentRQ", 30., 36., p.ink)
+                .font_weight(FontWeight::BLACK)
+                .mt(px(24.)),
+        )
+        .child(text(subtitle.to_owned(), 14., 22.75, p.quiet).mt(px(8.)))
+}
+impl Desktop {
+    pub(super) fn probe_server(&mut self, cx: &mut Context<Self>) {
+        if self.connection.busy {
+            return;
+        }
+        let Some(addr) = self.connection.address.clone() else {
+            return;
+        };
+        let url = addr.read(cx).value().trim().to_owned();
+        if url.is_empty() {
+            self.toast = Some("Enter the server URL".into());
+            return;
+        }
+        if self.demo {
+            self.visit("/login".into());
+            return;
+        }
+        self.toast = None;
+        self.connection.busy = true;
+        addr.update(cx, |e, cx| {
+            e.disabled = true;
+            cx.notify()
+        });
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let api = client::api::Api::new(&url)?;
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?
+                        .block_on(client::session::probe(&api))
+                })
+                .await;
+            let _ = view.update(cx, |t, cx| {
+                if t.connection.signed || t.connection.address.as_ref() != Some(&addr) {
+                    return;
+                }
+                t.connection.busy = false;
+                addr.update(cx, |e, cx| {
+                    e.disabled = t.connection.locked;
+                    cx.notify()
+                });
+                match result {
+                    Ok(config) => t.connection.config = Some(config),
+                    Err(err) => t.toast = Some(err.to_string()),
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    pub(crate) fn server_form(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let addr = self
+            .connection
+            .address
+            .get_or_insert_with(|| {
+                cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx))
+            })
+            .clone();
+        let mut card = column()
+            .w_full()
+            .max_w(px(448.))
+            .p(px(32.))
+            .bg(rgb(p.stage))
+            .rounded(px(24.))
+            .border_1()
+            .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+            .shadow_lg()
+            .child(brand(p, "Connect to your workspace server").mb(px(40.)))
+            .child(
+                div()
+                    .child(addr)
+                    .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
+                        if e.keystroke.key == "enter" {
+                            t.probe_server(cx);
+                            cx.notify()
+                        }
+                    })),
+            );
+        if let Some(message) = &self.toast {
+            card = card.child(text(message.clone(), 14., 20., 0xef4444).mt(px(16.)))
+        }
+        card = card.child(
+            button("connect", "Connect", p, cx, |t, _, cx| t.probe_server(cx))
+                .mt(px(16.))
+                .h(px(56.))
+                .rounded(px(16.))
+                .justify_center()
+                .bg(rgb(if self.dark { p.line } else { p.ink }))
+                .child(
+                    text(
+                        if self.connection.busy {
+                            "Connecting..."
+                        } else {
+                            "Connect"
+                        },
+                        16.,
+                        24.,
+                        0xffffff,
+                    )
+                    .font_weight(FontWeight::BOLD),
+                ),
+        );
+        if self.connection.profiles.len() > 1 {
+            card = card.child(self.profile_list(p, cx))
+        }
+        card=card.child(text("Point this at the AgentRQ server you run — on this machine, your network, or a hosted instance. If it has regions, you choose yours when you sign in.",12.,19.5,p.quiet).mt(px(24.)).text_center())
+      .child(row().justify_between().border_t_1().border_color(rgb(p.line)).pt(px(24.)).mt(px(32.)).child(text("Desktop",11.,16.,p.quiet)).child(text("© 2026 AgentRQ",11.,16.,p.muted)));
+        column().size_full().child(
+            column()
+                .id("connect-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .items_center()
+                .p(px(16.))
+                .child(card.my_auto().flex_shrink_0()),
+        )
+    }
 }

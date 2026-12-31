@@ -730,6 +730,9 @@ impl Render for Desktop {
             if let Some(panel) = &self.guest {
                 return frame.child(panel.clone());
             }
+            if self.connection.config.is_none() {
+                return frame.child(self.server_form(p, cx));
+            }
             return frame.child(self.sign_in(p, cx));
         }
         if sidebar {
@@ -768,6 +771,7 @@ impl Render for Desktop {
                     Outlet::Page(_) if id == "V034" && work::memory_route(&self.path) => self.workspace_page(id,p,width,cx),
                     Outlet::Workspace => self.workspace_page(id, p, width, cx),
                     Outlet::Boards => self.board_page(id, p, compact, w, cx),
+                    Outlet::Connect => self.server_form(p, cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
                     Outlet::Conversation if route.chat.is_some() => div()
                         .flex_none()

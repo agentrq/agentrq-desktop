@@ -14,7 +14,6 @@ mod account_organization;
 mod account_settings;
 pub(crate) mod operations;
 mod billing;
-mod connection;
 mod git_hub_callback;
 mod git_lab_callback;
 mod invitation;
@@ -61,6 +60,7 @@ impl Screen<'_> {
 }
 
 pub enum Outlet {
+    Connect,
     Operations(&'static str),
     Account(account::Draw),
     Workspace,
@@ -88,7 +88,7 @@ pub fn renderer(id: &str) -> Outlet {
         "AV015" => return Outlet::Boards,
         "AV016" => return Outlet::Account(team_settings::render),
         "AV017" => return Outlet::Account(team_workspace_settings::render),
-        "V002" => connection::render,
+        "V002" => return Outlet::Connect,
         "V005" => return Outlet::Account(account_settings::render),
         "V006" => return Outlet::Operations("V006"),
         "V007" => return Outlet::Operations("V007"),

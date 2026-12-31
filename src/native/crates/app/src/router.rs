@@ -13,6 +13,9 @@ pub struct Route {
 
 pub fn resolve(url: &str) -> Route {
     let path = url.split(['?', '#']).next().unwrap().trim_end_matches('/');
+    if path == "/connection" {
+        return Route { main: "V002", chat: None };
+    }
     let parts: Vec<_> = path.split('/').collect();
     // Literal segments outrank parameters even when the list route comes first.
     let outlets = TABLE
