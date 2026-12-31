@@ -32,6 +32,8 @@ pub enum Command {
     Card(Key, serde_json::Value),
     File(Key, Attachment),
     Team(String),
+    Status(Key, String),
+    Terminal(Key),
 }
 pub enum Update {
     Profiles(String, Vec<(String, String)>, bool),
@@ -44,6 +46,7 @@ pub enum Update {
     Feed(Key, usize, Vec<Message>, Activity),
     Suggestions(Key, Vec<String>),
     Sent(Key),
+    Terminal(Key, String),
     Failed(Option<Key>, String),
     Preview(Key, String, Preview),
     Notice(String),
@@ -181,7 +184,7 @@ async fn login_user(
 struct Stream {
     current: Option<Key>,
     previous: Vec<Arc<r::Message>>,
-    counts: HashMap<String, usize>,
+    commands: HashMap<String, Vec<String>>,
     first: bool,
     team: String,
 }
@@ -246,7 +249,29 @@ impl Stream {
             Activity::Trajectory(calls),
         ))
     }
-    fn board(&self, f: &Frame) -> Board {
+    fn board(&mut self, f: &Frame) -> Board {
+        for event in &f.events {
+            if event.team.is_none()
+                && event.kind == "agent.commands"
+                && let Some(id) = event.payload["workspaceId"].as_str()
+            {
+                self.commands
+                    .insert(id.to_owned(), records::commands(&event.payload["commands"]));
+            }
+        }
+        // Workspace badges count tasks waiting for the agent, independently
+        // of the per-thread messages waiting for delivery.
+        let mut queued = HashMap::new();
+        for thread in f.state.tasks.values() {
+            let task = &thread.task;
+            if task.status.as_deref() == Some("notstarted")
+                && task.assignee.as_deref() == Some("agent")
+                && let Some(id) = task.workspace_id.as_deref()
+            {
+                *queued.entry(id).or_insert(0) += 1;
+            }
+        }
+
         let mut spaces: Vec<_> = f
             .state
             .workspaces
@@ -254,7 +279,10 @@ impl Stream {
             .filter_map(|w| records::workspace((**w).clone()))
             .collect();
         for w in &mut spaces {
-            w.queued = self.counts.get(&w.id).copied().unwrap_or_default()
+            w.queued = queued.get(w.id.as_str()).copied().unwrap_or_default();
+            if let Some(options) = self.commands.get(&w.id) {
+                w.commands.clone_from(options);
+            }
         }
         spaces.sort_by_cached_key(|s| s.name.to_lowercase());
         let mut tasks: Vec<_> = f
@@ -287,85 +315,200 @@ async fn online(
     let live = Live::start(api.clone())?;
     let mut events = live.subscribe();
     let mut state = Stream::default();
+    enum Input {
+        Live(Arc<Frame>),
+        Request(Command),
+    }
     let mut last_status = Status::Connecting;
     loop {
-        tokio::select! {
-            value=events.recv()=>{
-                let Some(frame)=value else{break};
-                if let Some(sender)=notifications{
-                    for event in &frame.events{
-                        sender.task_event(&event.kind,&event.payload,&|id|frame.state.workspaces.get(id).and_then(|w|w.name.clone()).unwrap_or_default(),&[]);
+        let cmd = tokio::select! {
+            frame = events.recv() => match frame { Some(frame) => Input::Live(frame), None => break },
+            cmd = rx.recv() => match cmd { Ok(cmd) => Input::Request(cmd), Err(_) => break },
+        };
+        match cmd {
+            Input::Live(frame) => {
+                if let Some(sender) = notifications {
+                    for event in &frame.events {
+                        sender.task_event(
+                            &event.kind,
+                            &event.payload,
+                            &|id| {
+                                frame
+                                    .state
+                                    .workspaces
+                                    .get(id)
+                                    .and_then(|w| w.name.clone())
+                                    .unwrap_or_default()
+                            },
+                            &[],
+                        );
                     }
                 }
-                if frame.state.status==Status::Expired{break}
-                if frame.state.status!=last_status{
-                    last_status=frame.state.status.clone();
-                    if matches!(last_status,Status::Offline|Status::Maintenance){let _=out.send(Update::Notice("Disconnected. Reconnecting…".into())).await;}
+                if frame.state.status == Status::Expired {
+                    break;
                 }
-                if !state.first && !frame.state.workspaces.is_empty(){
-                    state.first=true;
-                    if let Ok(response)=r::get_tasks_overview().send(api).await{
-                        for w in response.workspaces.unwrap_or_default(){
-                            if let Some(id)=w.workspace_id{state.counts.insert(id,w.counts.unwrap_or_default()["queued"].as_u64().unwrap_or(0) as usize);}
-                        }
-                    }
-                    if let Ok(team)=r::get_teams().send(api).await{
-                        let _=out.send(Update::Teams(team.teams.unwrap_or_default().into_iter().filter_map(|t|Some((t.id?,t.name?))).collect())).await;
+                if frame.state.status != last_status {
+                    last_status = frame.state.status.clone();
+                    if matches!(last_status, Status::Offline | Status::Maintenance) {
+                        let _ = out
+                            .send(Update::Notice("Disconnected. Reconnecting…".into()))
+                            .await;
                     }
                 }
-                let _=out.send(Update::Board(state.board(&frame))).await;
-                if let Some(feed)=state.feed(&frame){let _=out.send(feed).await;}
-                if let Some(error)=frame.errors.first(){let _=out.send(Update::Notice(error.to_string())).await;}
+                if !state.first && !frame.state.workspaces.is_empty() {
+                    state.first = true;
+                    if let Ok(team) = r::get_teams().send(api).await {
+                        let _ = out
+                            .send(Update::Teams(
+                                team.teams
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .filter_map(|t| Some((t.id?, t.name?)))
+                                    .collect(),
+                            ))
+                            .await;
+                    }
+                }
+                let _ = out.send(Update::Board(state.board(&frame))).await;
+                if let Some(feed) = state.feed(&frame) {
+                    let _ = out.send(feed).await;
+                }
+                if let Some(error) = frame.errors.first() {
+                    let _ = out.send(Update::Notice(error.to_string())).await;
+                }
             }
-            cmd=rx.recv()=>{
-                let Ok(cmd)=cmd else{break};
-                match cmd{
-                    Command::Activate(_)|Command::Add|Command::Logout=>return Ok(Some(cmd)),
-                    Command::Team(id)=>{
-                        state.team=id.clone();
-                        if !id.is_empty(){
-                            match r::get_teams_team_id_tasks(&id).send(api).await{
-                                Ok(resp)=>{
-                                    let tasks=resp.tasks.unwrap_or_default().into_iter().filter_map(|t|records::summary(serde_json::from_value(serde_json::to_value(t).ok()?).ok()?)).collect();
-                                    let _=out.send(Update::Team(id,tasks)).await;
-                                }
-                                Err(e)=>{let _=out.send(Update::Notice(e.to_string())).await;}
+            Input::Request(cmd) => match cmd {
+                Command::Activate(_) | Command::Add | Command::Logout => return Ok(Some(cmd)),
+                Command::Team(id) => {
+                    state.team = id.clone();
+                    if !id.is_empty() {
+                        match r::get_teams_team_id_tasks(&id).send(api).await {
+                            Ok(resp) => {
+                                let tasks = resp
+                                    .tasks
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .filter_map(|t| {
+                                        records::summary(
+                                            serde_json::from_value(serde_json::to_value(t).ok()?)
+                                                .ok()?,
+                                        )
+                                    })
+                                    .collect();
+                                let _ = out.send(Update::Team(id, tasks)).await;
+                            }
+                            Err(e) => {
+                                let _ = out.send(Update::Notice(e.to_string())).await;
                             }
                         }
                     }
-                    Command::Open(key)=>{
-                        state.current=key.clone();state.previous.clear();
-                        if let Some(k)=key{
-                            if state.team.is_empty(){
-                                live.open_task(&k.space,&k.id);live.mark_read(&k.id);
-                                if let Ok(reply)=r::get_workspaces_id_skills(&k.space).send(api).await{
-                                    let suggestions=reply.skills.unwrap_or_default().into_iter().filter(|s|s.enabled!=Some(false)).filter_map(|s|s.name.map(|v|records::slash(&v))).collect();
-                                    let _=out.send(Update::Suggestions(k,suggestions)).await;
+                }
+                Command::Open(key) => {
+                    if let Some(previous) = state.current.take() {
+                        live.close_task(&previous.id);
+                    }
+                    state.current = key.clone();
+                    state.previous.clear();
+                    if let Some(k) = key {
+                        if state.team.is_empty() {
+                            live.open_task(&k.space, &k.id);
+                            live.mark_read(&k.id);
+                            if let Ok(reply) = r::get_workspaces_id_skills(&k.space).send(api).await
+                            {
+                                let suggestions = reply
+                                    .skills
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .filter(|s| s.enabled != Some(false))
+                                    .filter_map(|s| s.name.map(|v| records::slash(&v)))
+                                    .collect();
+                                let _ = out.send(Update::Suggestions(k, suggestions)).await;
+                            }
+                        } else if let Ok(detail) =
+                            r::get_teams_team_id_tasks_task_id(&state.team, &k.id)
+                                .send(api)
+                                .await
+                            && let Some(t) = detail.task
+                        {
+                            let mut messages = vec![records::message(r::Message {
+                                text: t.body,
+                                attachments: t.attachments,
+                                ..Default::default()
+                            })];
+                            messages.extend(
+                                t.messages
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .map(records::message),
+                            );
+                            let _ = out
+                                .send(Update::Feed(k, 0, messages, Activity::Trajectory(vec![])))
+                                .await;
+                        }
+                    }
+                }
+                Command::Terminal(key) => {
+                    let result = match r::get_workspaces_id_session(&key.space).send(api).await {
+                        Ok(reply) => {
+                            match reply.session.and_then(|s| s.id).filter(|s| !s.is_empty()) {
+                                Some(id) => Update::Terminal(key, id),
+                                None => {
+                                    Update::Notice("No terminal session in this workspace".into())
                                 }
-                            }else if let Ok(detail)=r::get_teams_team_id_tasks_task_id(&state.team,&k.id).send(api).await && let Some(t)=detail.task{
-                                let mut messages=vec![records::message(r::Message{text:t.body,attachments:t.attachments,..Default::default()})];
-                                messages.extend(t.messages.unwrap_or_default().into_iter().map(records::message));
-                                let _=out.send(Update::Feed(k,0,messages,Activity::Trajectory(vec![]))).await;
                             }
                         }
-                    }
-                    Command::File(key,file)=>{
-                        let bytes=if state.team.is_empty(){r::get_workspaces_id_tasks_task_id_attachments_attachment_id(&key.space,&key.id,&file.id).send(api).await}
-                        else{r::get_teams_team_id_tasks_task_id_attachments_attachment_id(&state.team,&key.id,&file.id).send(api).await};
-                        let result=match bytes{Ok(bytes)=>Update::Preview(key,file.filename.clone(),preview(&file.filename,&bytes)),Err(e)=>Update::Notice(e.to_string())};
-                        let _=out.send(result).await;
-                    }
-                    Command::Reply(ref key,..)|Command::Permission(ref key,..)|Command::Card(ref key,..)=>{
-                        let k=key.clone();
-                        let sent=matches!(cmd,Command::Reply(..));
-                        match post(api,cmd).await{
-                            Ok(())=>{live.open_task(&k.space,&k.id);if sent{let _=out.send(Update::Sent(k)).await;}},
-                            Err(e)=>{let _=out.send(Update::Failed(Some(k),e.to_string())).await;}
+                        Err(e) => Update::Notice(e.to_string()),
+                    };
+                    let _ = out.send(result).await;
+                }
+                Command::File(key, file) => {
+                    let bytes = if state.team.is_empty() {
+                        r::get_workspaces_id_tasks_task_id_attachments_attachment_id(
+                            &key.space, &key.id, &file.id,
+                        )
+                        .send(api)
+                        .await
+                    } else {
+                        r::get_teams_team_id_tasks_task_id_attachments_attachment_id(
+                            &state.team,
+                            &key.id,
+                            &file.id,
+                        )
+                        .send(api)
+                        .await
+                    };
+                    let result = match bytes {
+                        Ok(bytes) => Update::Preview(
+                            key,
+                            file.filename.clone(),
+                            preview(&file.filename, &bytes),
+                        ),
+                        Err(e) => Update::Notice(e.to_string()),
+                    };
+                    let _ = out.send(result).await;
+                }
+                Command::Status(ref key, _)
+                | Command::Reply(ref key, ..)
+                | Command::Permission(ref key, ..)
+                | Command::Card(ref key, ..) => {
+                    let k = key.clone();
+                    let sent = matches!(cmd, Command::Reply(..));
+                    match post(api, cmd).await {
+                        Ok(()) => {
+                            if state.current.as_ref() == Some(&k) {
+                                live.open_task(&k.space, &k.id);
+                            }
+                            if sent {
+                                let _ = out.send(Update::Sent(k)).await;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = out.send(Update::Failed(Some(k), e.to_string())).await;
                         }
                     }
-                    _=>{}
                 }
-            }
+                _ => {}
+            },
         }
     }
     Ok(None)
@@ -431,6 +574,21 @@ async fn post(api: &Api, cmd: Command) -> Result<()> {
             .send(api)
             .await?;
         }
+        Command::Status(k, status) => {
+            r::patch_workspaces_id_tasks_task_id_status(
+                &k.space,
+                &k.id,
+                &r::PatchWorkspacesIdTasksTaskIdStatusBody {
+                    status: Some(r::PatchWorkspacesIdTasksTaskIdStatusBodyStatus {
+                        value: Some(status),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .send(api)
+            .await?;
+        }
         Command::Permission(k, msg, req, allow) => {
             r::post_workspaces_id_tasks_task_id_permission(
                 &k.space,
@@ -457,4 +615,108 @@ async fn post(api: &Api, cmd: Command) -> Result<()> {
         _ => return Err(Error::Invalid("Expected task response")),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use client::live;
+    use serde_json::json;
+
+    fn frame() -> Frame {
+        let mut frame = Frame {
+            state: Default::default(),
+            events: vec![],
+            errors: vec![],
+        };
+        let workspace = r::Workspace {
+            id: Some("w".into()),
+            name: Some("North".into()),
+            ..Default::default()
+        };
+        frame
+            .state
+            .workspaces
+            .insert("w".into(), Arc::new(workspace));
+        let mut thread = live::Thread::default();
+        thread.task = r::Task {
+            id: Some("t".into()),
+            workspace_id: Some("w".into()),
+            status: Some("notstarted".into()),
+            body: Some("Observe".into()),
+            assignee: Some("agent".into()),
+            ..Default::default()
+        };
+        frame.state.tasks.insert("t".into(), Arc::new(thread));
+        frame
+    }
+
+    #[test]
+    fn live_counts_and_slash_commands() {
+        let mut f = frame();
+        let mut s = Stream::default();
+        let agent_commands=serde_json::from_value(json!({
+            "type":"agent.commands", "payload":{"workspaceId":"w","commands":[{"name":"review"},"/reset"]}
+        })).unwrap();
+        f.events.push(agent_commands);
+        let board = s.board(&f);
+        assert_eq!(board.spaces[0].queued, 1);
+        let k = &board.tasks[0].key;
+        assert_eq!(
+            board.candidates(k, &["/review".into(), "/test".into()]),
+            ["/review", "/reset", "/test"]
+        );
+        f.events.clear();
+        Arc::make_mut(f.state.tasks.get_mut("t").unwrap())
+            .task
+            .assignee = Some("human".into());
+        let board = s.board(&f);
+        assert_eq!(board.spaces[0].queued, 0);
+        assert!(board.tasks[0].pending);
+        assert_eq!(board.spaces[0].commands, ["/review", "/reset"]);
+    }
+
+    #[test]
+    fn feed_only_replaces_changed_suffix() {
+        let mut f = frame();
+        let mut s = Stream::default();
+        assert!(s.feed(&f).is_none());
+        s.current = Key::from_path("/tasks/active/w/t");
+        let Some(Update::Feed(_, 0, m, _)) = s.feed(&f) else {
+            panic!()
+        };
+        assert_eq!(m[0].text, "Observe");
+        let t = Arc::make_mut(f.state.tasks.get_mut("t").unwrap());
+        t.messages.insert(
+            "1".into(),
+            Arc::new(r::Message {
+                id: Some("1".into()),
+                text: Some("Clear".into()),
+                ..Default::default()
+            }),
+        );
+        t.message_order.insert(("now".into(), "1".into()), ());
+        let Some(Update::Feed(_, 1, m, _)) = s.feed(&f) else {
+            panic!()
+        };
+        assert_eq!(m[0].text, "Clear");
+        assert!(matches!(s.feed(&f),Some(Update::Feed(_,2,m,_)) if m.is_empty()));
+        Arc::make_mut(f.state.tasks.get_mut("t").unwrap()).task.body = Some("Edited".into());
+        assert!(matches!(s.feed(&f),Some(Update::Feed(_,0,m,_)) if m.len()==2));
+        s.team = "team".into();
+        assert!(s.feed(&f).is_none());
+    }
+
+    #[test]
+    fn upload_reads_selected_file_and_rejects_directories() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        assert!(uploads(vec![root.clone()]).is_err());
+        let path = root.join("Cargo.toml");
+        let files = uploads(vec![path.clone()]).unwrap();
+        assert_eq!(files[0].filename.as_deref(), Some("Cargo.toml"));
+        assert_eq!(
+            STANDARD.decode(files[0].data.as_ref().unwrap()).unwrap(),
+            std::fs::read(path).unwrap()
+        );
+    }
 }

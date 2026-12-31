@@ -37,6 +37,7 @@ enum Popup {
     Profile,
     Find,
     Filters,
+    Status,
     Help,
     New,
 }
@@ -201,6 +202,13 @@ impl Desktop {
         self.route_changed();
         self.dismiss()
     }
+    fn search_tasks(&self) -> &[Task] {
+        if self.team().is_empty() {
+            &self.board.tasks
+        } else {
+            &self.connection.team_tasks
+        }
+    }
     fn team(&self) -> &str {
         if self.path.starts_with("/teams/") {
             self.path.split_once("/tasks").map_or("", |v| v.0)
@@ -277,8 +285,7 @@ impl Desktop {
             "tab" => _w.focus_next(cx),
             "enter" if self.popup == Some(Popup::Find) => {
                 if let Some(t) = self
-                    .board
-                    .tasks
+                    .search_tasks()
                     .iter()
                     .find(|t| self.board.matches(t, &self.query.to_lowercase()))
                 {
@@ -332,6 +339,24 @@ impl Desktop {
         };
         match popup {
             Popup::Profile => {
+                if self.team().is_empty()
+                    && router::resolve(&self.path).main == "V026"
+                    && let Some(key) = Key::from_path(&self.path)
+                {
+                    panel = panel.child(
+                        button("terminal", "Agent terminal", p, cx, move |t, _, _| {
+                            t.dismiss();
+                            if t.demo {
+                                t.visit("/sessions/demo".into())
+                            } else {
+                                t.dispatch(Command::Terminal(key.clone()))
+                            }
+                        })
+                        .h(px(32.))
+                        .px(px(8.))
+                        .child("Agent terminal"),
+                    );
+                }
                 if !self.demo {
                     panel = panel.child(self.profile_list(p, cx)).child(
                         button("out", "Sign out", p, cx, |t, _, _| {
@@ -380,6 +405,30 @@ impl Desktop {
                         .child("Find a task"),
                     );
             }
+            Popup::Status => {
+                if let Some(key) = Key::from_path(&self.path) {
+                    for status in ["notstarted", "ongoing", "completed", "rejected"] {
+                        let key = key.clone();
+                        panel = panel.child(
+                            button(status, status, p, cx, move |t, _, _| {
+                                t.dismiss();
+                                if t.demo {
+                                    if let Some(task) =
+                                        t.board.tasks.iter_mut().find(|task| task.key == key)
+                                    {
+                                        task.status = status.to_owned();
+                                    }
+                                } else {
+                                    t.dispatch(Command::Status(key.clone(), status.into()));
+                                }
+                            })
+                            .px(px(8.))
+                            .h(px(32.))
+                            .child(caps(status, p.button)),
+                        );
+                    }
+                }
+            }
             Popup::Filters => {
                 for id in [
                     "active",
@@ -413,8 +462,7 @@ impl Desktop {
                         .border_color(rgb(p.line)),
                     );
                     for t in self
-                        .board
-                        .tasks
+                        .search_tasks()
                         .iter()
                         .filter(|t| self.board.matches(t, &query))
                         .take(20)

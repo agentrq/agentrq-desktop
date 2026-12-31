@@ -8,9 +8,9 @@ use super::*;
 use content::{Action, View, activity::Decision, card::Interaction};
 use ui::editor::{Editor, EditorEvent, Mode};
 const CHAT: &str = r#"<path d="M4 17a9 8 0 1 1 4 2l-5 2zM8 12h.1M12 12h.1M16 12h.1"/>"#;
-const TOOLS: &str = r#"<path d="M3 18L16 5l3 3L6 21zM6 5l14 14"/>"#;
+const TOOLS: &str = r#"<path d="M13 4l7 7-3 3-7-7zM12 9L3 18a2 2 0 003 3l9-9M5 4l3 3-1 1-3-3zM14 15l5 5a2 2 0 003-3l-4-4"/>"#;
 const PANEL: &str = r#"<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M14 5v14"/>"#;
-const FILE: &str = r#"<path d="M6 3h7l6 6v12H6z"/>"#;
+const FILE: &str = r#"<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6"/>"#;
 const CLIP: &str = r#"<path d="M20 12l-9 9a6 6 0 01-8-8L14 2a4 4 0 016 6l-9 9a2 2 0 01-3-3l8-8"/>"#;
 impl Desktop {
     pub(super) fn conversation(&mut self, p: Palette, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -27,10 +27,7 @@ impl Desktop {
         let field = thread
             .editor
             .get_or_insert_with(|| {
-                let mut candidates = thread.skills.clone();
-                if let Some(w) = self.board.space(&key.space) {
-                    candidates.extend(w.commands.clone())
-                }
+                let candidates = self.board.candidates(&key, &thread.skills);
                 let editor = cx.new(|cx| {
                     let mut e = Editor::new(
                         Mode::Composer,
@@ -143,6 +140,18 @@ impl Desktop {
             )
             .child(
                 bar(p)
+                    .id("status")
+                    .when(self.team().is_empty(), |d| {
+                        d.cursor_pointer()
+                            .role(Role::Button)
+                            .aria_label("Task status")
+                            .focusable()
+                            .tab_stop(true)
+                            .on_click(cx.listener(|t, _, _, cx| {
+                                t.popup = Some(Popup::Status);
+                                cx.notify()
+                            }))
+                    })
                     .h(px(29.))
                     .gap(px(6.))
                     .px(px(10.))
@@ -242,11 +251,63 @@ impl Desktop {
             .text_size(px(13.))
             .line_height(px(20.));
         if i == 0 {
-            let key = key.clone();
-            block=block.child(row().h(px(21.)).mb(px(7.)).border_b_1().border_color(rgb(if self.dark{p.line}else{0xf3f4f6})).gap(px(12.)).justify_end()
-                .child(text("MD",9.,14.,p.button).font_weight(FontWeight::BOLD))
-                .child(button("copy","Copy task",p,cx,move|this,_,cx|cx.write_to_clipboard(ClipboardItem::new_string(this.threads[&key].messages[0].text.clone()))).child(icon(r#"<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M6 14H4V4h10v2"/>"#,12.,p.muted)))
-                .child(icon(r#"<path d="M6 15l6-6 6 6"/>"#,12.,p.muted)));
+            let target = key.clone();
+            let copy = button("copy", "Copy task", p, cx, move |this, _, cx| {
+                if let Some(m) = this.threads.get(&target).and_then(|t| t.messages.first()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(m.text.clone()));
+                }
+            })
+            .child(icon(
+                r#"<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M6 14H4V4h10v2"/>"#,
+                12.,
+                p.muted,
+            ));
+            let folded = thread.body_folded;
+            let target = key.clone();
+            let toggle = button(
+                "fold-body",
+                if folded {
+                    "Expand task"
+                } else {
+                    "Collapse task"
+                },
+                p,
+                cx,
+                move |this, _, _| {
+                    if let Some(t) = this.threads.get_mut(&target) {
+                        t.body_folded = !t.body_folded;
+                        t.list.remeasure_items(0..1);
+                    }
+                },
+            )
+            .child(icon(
+                if folded {
+                    r#"<path d="M6 9l6 6 6-6"/>"#
+                } else {
+                    r#"<path d="M6 15l6-6 6 6"/>"#
+                },
+                12.,
+                p.muted,
+            ));
+            block = block.child(
+                row()
+                    .h(px(21.))
+                    .gap(px(12.))
+                    .justify_end()
+                    .when(!folded, |d| {
+                        d.mb(px(7.)).border_b_1().border_color(rgb(if self.dark {
+                            p.line
+                        } else {
+                            0xf3f4f6
+                        }))
+                    })
+                    .child(text("MD", 9., 14., p.button).font_weight(FontWeight::BOLD))
+                    .child(copy)
+                    .child(toggle),
+            );
+            if folded {
+                return body.child(block);
+            }
         } else {
             block = block.mt(px(10.)).child(
                 text(if m.mine { "You" } else { "Agent" }, 11., 18., p.quiet)
@@ -317,7 +378,11 @@ impl Desktop {
                     .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
                     .rounded(px(12.))
                     .child(icon(FILE, 16., p.quiet))
-                    .child(caps(&file.filename, p.quiet).font_weight(FontWeight::BOLD)),
+                    .child(
+                        caps(&file.filename, p.quiet)
+                            .gap(px(0.25))
+                            .font_weight(FontWeight::BOLD),
+                    ),
                 )
             }
             body = body.child(chips)
@@ -529,30 +594,103 @@ impl Desktop {
         let Some(m) = thread.messages.iter_mut().find(|m| m.id == id) else {
             return;
         };
-        match action{
-            Action::Link(url) if url.starts_with("https://")||url.starts_with("http://")=>cx.open_url(&url),
-            Action::Media(url)=>if let Some(file)=m.files.iter().find(|f|Some(f.filename.as_str())==url.strip_prefix("attachment:")).cloned(){self.file(key.clone(),file,cx)},
-            Action::Decide{answer:answer@(Decision::Allow|Decision::Deny),..}=>{
-                let req=m.request.clone();if !req.is_empty(){self.dispatch(Command::Permission(key.clone(),id.into(),req,answer==Decision::Allow))}
+        match action {
+            Action::Link(url) if url.starts_with("https://") || url.starts_with("http://") => {
+                cx.open_url(&url)
             }
-            Action::Card(Interaction::Submit{surface,component,name,context,message,model})=>{
-                self.dispatch(Command::Card(key.clone(),serde_json::json!({"messageId":id,"surfaceId":surface,"name":name,"sourceComponentId":component,"context":context,"userMessage":message,"dataModel":model})))
+            Action::Media(url) => {
+                if let Some(name) = url.strip_prefix("attachment:")
+                    && let Some(file) = m.files.iter().find(|f| f.filename == name).cloned()
+                {
+                    self.file(key.clone(), file, cx)
+                }
             }
-            Action::Card(Interaction::Edit{path,value,..})=>if let Some(surface)=&mut m.surface{
-                crate::records::assign(&mut surface.model,&path,value);
-                let snapshot=content::card::Surface{id:surface.id.clone(),model:surface.model.clone(),components:surface.components.clone(),status:surface.status.clone()};
-                let key=key.clone();let id=id.to_owned();
-                cx.spawn(async move|view,cx|{
-                    let (model,card)=cx.background_executor().spawn(async move{let card=snapshot.compile();(snapshot.model,card)}).await;
-                    let _=view.update(cx,|t,cx|{
-                        if let Some(thread)=t.threads.get_mut(&key)&&let Some((index,m))=thread.messages.iter_mut().enumerate().find(|(_,m)|m.id==id)&&m.surface.as_ref().is_some_and(|s|s.model==model){
-                            m.card=Some(card);thread.list.remeasure_items(index..index+1);cx.notify()
+            Action::Decide {
+                answer: answer @ (Decision::Allow | Decision::Deny),
+                ..
+            } => {
+                let req = m.request.clone();
+                if !req.is_empty() {
+                    self.dispatch(Command::Permission(
+                        key.clone(),
+                        id.into(),
+                        req,
+                        answer == Decision::Allow,
+                    ))
+                }
+            }
+            Action::Card(Interaction::Submit {
+                surface,
+                component,
+                name,
+                context,
+                message,
+                model,
+            }) => {
+                let payload = serde_json::json!({
+                    "messageId":id, "surfaceId":surface, "name":name,
+                    "sourceComponentId":component, "context":context,
+                    "userMessage":message, "dataModel":model
+                });
+                self.dispatch(Command::Card(key.clone(), payload))
+            }
+            Action::Card(Interaction::Edit { path, value, .. }) => {
+                let Some(surface) = &mut m.surface else {
+                    return;
+                };
+                crate::records::assign(&mut surface.model, &path, value);
+                let snapshot = content::card::Surface {
+                    id: surface.id.clone(),
+                    model: surface.model.clone(),
+                    components: surface.components.clone(),
+                    status: surface.status.clone(),
+                };
+                let key = key.clone();
+                let id = id.to_owned();
+                cx.spawn(async move |view, cx| {
+                    let (model, card) = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let card = snapshot.compile();
+                            (snapshot.model, card)
+                        })
+                        .await;
+                    let _ = view.update(cx, |t, cx| {
+                        if let Some(thread) = t.threads.get_mut(&key)
+                            && let Some((index, m)) = thread
+                                .messages
+                                .iter_mut()
+                                .enumerate()
+                                .find(|(_, m)| m.id == id)
+                            && m.surface.as_ref().is_some_and(|s| s.model == model)
+                        {
+                            m.card = Some(card);
+                            thread.list.remeasure_items(index..index + 1);
+                            cx.notify()
                         }
                     });
-                }).detach();
+                })
+                .detach();
             }
-            Action::AttachmentPreview{language,source}=>self.preview=Some((language,crate::worker::preview("source.txt",source.as_bytes()),false)),
-            _=>{}
+            Action::AttachmentPreview { language, source } => {
+                let key = key.clone();
+                cx.spawn(async move |view, cx| {
+                    let preview = cx
+                        .background_executor()
+                        .spawn(
+                            async move { crate::worker::preview("source.txt", source.as_bytes()) },
+                        )
+                        .await;
+                    let _ = view.update(cx, |t, cx| {
+                        if Key::from_path(&t.path) == Some(key) {
+                            t.preview = Some((language, preview, false));
+                            cx.notify()
+                        }
+                    });
+                })
+                .detach();
+            }
+            _ => {}
         }
         cx.notify()
     }

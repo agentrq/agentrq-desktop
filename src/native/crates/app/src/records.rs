@@ -74,12 +74,8 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
     let commands = w
         .additional
         .get("agentCommands")
-        .and_then(|v| v["commands"].as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v["name"].as_str().or(v.as_str()))
-        .map(slash)
-        .collect();
+        .map(|v| commands(&v["commands"]))
+        .unwrap_or_default();
     Some(Space {
         id: w.id?,
         name: w.name?,
@@ -89,6 +85,16 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         asking: w.agent_asking.unwrap_or(false),
         commands,
     })
+}
+pub fn commands(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["name"].as_str().or(v.as_str()))
+        .filter(|name| !name.is_empty())
+        .map(slash)
+        .collect()
 }
 pub fn slash(name: &str) -> String {
     format!("/{}", name.trim_start_matches('/'))

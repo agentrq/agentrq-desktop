@@ -23,9 +23,10 @@ impl Desktop {
                     button(id, id, p, cx, move |t, _, _| t.popup = Some(popup))
                         .size(px(32.))
                         .justify_center()
-                        .bg(rgb(if self.dark { p.stage } else { 0xf3f4f6 }))
+                        .bg(rgb(p.stage))
+                        .shadow_sm()
                         .border_1()
-                        .border_color(rgb(p.line))
+                        .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
                         .child(icon(svg, 14., p.quiet)),
                 );
             }

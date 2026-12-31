@@ -87,6 +87,7 @@ pub struct Thread {
     pub views: std::collections::HashMap<usize, content::View>,
     pub activity: Option<content::activity::Activity>,
     pub skills: Vec<String>,
+    pub body_folded: bool,
     pub sending: bool,
     pub empty: bool,
     pub messages: Vec<Message>,
@@ -104,6 +105,7 @@ impl Default for Thread {
             views: Default::default(),
             activity: None,
             skills: vec![],
+            body_folded: false,
             sending: false,
             empty: true,
             messages: vec![Message::default()],
@@ -146,10 +148,28 @@ impl Board {
             commands: vec!["/review".into(), "/help".into()],
         })
         .collect();
-        let tasks=["Compare nightly observations","Check the northern field for outliers before the next calibration and publish the corrected long exposure measurements","Review the catalogue","Verify timestamps"]
+        let tasks = [
+            "Compare nightly observations",
+            "Check the northern field for outliers before the next calibration and publish the corrected long exposure measurements",
+            "Review the catalogue",
+            "Verify timestamps",
+        ]
             .into_iter().enumerate().map(|(i,title)|Task{key:Key{space:format!("w{i}"),id:format!("t{i}")},title:title.into(),
-            status:if i==1{"blocked"}else{"ongoing"}.into(),owner:if i%2==0{"Kai Patel"}else{"Ola Chen"}.into(),age:"1h".into(),pending:i==1}).collect();
+            status:if i==1{"blocked"}else{"ongoing"}.into(),owner:if i%2==0{"Kai Patel"}else{"Ola Chen"}.into(),age:"1h".into(),pending:i==1,
+        }).collect();
         Self { spaces, tasks }
+    }
+    pub fn candidates(&self, key: &Key, skills: &[String]) -> Vec<String> {
+        let mut names = self
+            .space(&key.space)
+            .map(|s| s.commands.clone())
+            .unwrap_or_default();
+        for skill in skills {
+            if !names.contains(skill) {
+                names.push(skill.clone())
+            }
+        }
+        names
     }
     pub fn space(&self, id: &str) -> Option<&Space> {
         self.spaces.iter().find(|w| w.id == id)

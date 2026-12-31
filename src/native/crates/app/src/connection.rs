@@ -124,6 +124,17 @@ impl Desktop {
                         name: w.name.clone(),
                     })
                     .collect();
+                if let Some(key) = Key::from_path(&self.path)
+                    && self.board.space(&key.space).map(|w| &w.commands)
+                        != board.space(&key.space).map(|w| &w.commands)
+                    && let Some(thread) = self.threads.get(&key)
+                    && let Some(editor) = &thread.editor
+                {
+                    editor.update(cx, |e, cx| {
+                        e.candidates = board.candidates(&key, &thread.skills);
+                        cx.notify()
+                    });
+                }
                 self.board = board
             }
             Update::Team(id, tasks) => {
@@ -157,14 +168,16 @@ impl Desktop {
                 let t = self.threads.entry(key.clone()).or_default();
                 t.skills = skills;
                 if let Some(editor) = &t.editor {
-                    let mut options = t.skills.clone();
-                    if let Some(space) = self.board.space(&key.space) {
-                        options.extend(space.commands.clone())
-                    }
+                    let options = self.board.candidates(&key, &t.skills);
                     editor.update(cx, |e, cx| {
                         e.candidates = options;
                         cx.notify()
                     });
+                }
+            }
+            Update::Terminal(key, id) => {
+                if Key::from_path(&self.path).as_ref() == Some(&key) {
+                    self.visit(format!("/sessions/{id}"));
                 }
             }
             Update::Sent(k) => {
