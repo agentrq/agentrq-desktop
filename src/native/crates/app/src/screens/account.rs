@@ -402,3 +402,44 @@ mod tests {
         assert_eq!(explain(Error::Expired), "session expired")
     }
 }
+
+impl Page {
+    /// Submit a provider return exactly once during this visit. A failed
+    /// exchange requires a new authorization code, never a background replay.
+    pub fn callback<F>(
+        &mut self,
+        provider: &str,
+        back: &str,
+        reason: &str,
+        exchange: impl FnOnce(Api, String) -> F + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div
+    where
+        F: Future<Output = client::api::Result<Value>> + Send + 'static,
+    {
+        let failed = !reason.is_empty() || !self.error.is_empty();
+        let title = if provider == "GitHub" && self.query("setup_action") == "request" {
+            "Waiting for approval".into()
+        } else if failed {
+            format!("{provider} was not connected")
+        } else {
+            format!("Connecting {provider}…")
+        };
+        if !failed && self.mode.is_empty() {
+            self.mode = "submitted".into();
+            let target = back.to_owned();
+            self.run(exchange, move |p, _, cx| p.go(&target, cx), cx);
+        }
+        self.center(
+            col()
+                .gap(px(20.))
+                .child(self.title(title))
+                .when(!reason.is_empty(), |d| {
+                    d.child(line(reason.to_owned(), 14., 20., self.p.quiet))
+                })
+                .when(failed || self.demo, |d| {
+                    d.child(self.link("Back to AgentRQ", back, cx))
+                }),
+        )
+    }
+}

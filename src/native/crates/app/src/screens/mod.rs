@@ -125,7 +125,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V022" => paused_work::render,
         "V023" => scheduled_task_instances::render,
         "V024" => session_terminal::render,
-        "V025" => slack_callback::render,
+        "V025" => return Outlet::Account(slack_callback::render),
         "V026" => return Outlet::Conversation,
         "V027" => task_form::render,
         "V028" => return Outlet::Tasks,
