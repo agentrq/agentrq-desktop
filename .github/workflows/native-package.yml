@@ -12,7 +12,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: [rust-desktop, replace-tauri, main]
+    branches: [rust-desktop, replace-tauri]
 
 permissions:
   contents: read
