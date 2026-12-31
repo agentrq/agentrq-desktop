@@ -167,3 +167,36 @@ fn typing_during_burst() {
         times[99]
     );
 }
+
+#[gpui::test]
+fn application_palette_selects_every_entry(cx: &mut TestAppContext) {
+    use ui::overlay::Outcome;
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(ROUTE.into(), true, false));
+    cx.simulate_resize(size(px(1280.), px(820.)));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let focus = app.read(cx).focus.clone().unwrap();
+        w.focus(&focus, cx);
+        w.draw(cx).clear(cx);
+    });
+    for (i, (name, _)) in system::commands(false).iter().enumerate() {
+        cx.simulate_keystrokes("f10");
+        let chosen = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _overlay = cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let overlay = app.read(cx).commands.clone().unwrap();
+            let chosen = chosen.clone();
+            app.update(cx, |_, cx| {
+                cx.subscribe(&overlay, move |_, _, event, _| {
+                    if let Outcome::Chosen(n) = event {
+                        chosen.set(Some(*n));
+                    }
+                })
+                .detach()
+            });
+            overlay
+        });
+        cx.simulate_keystrokes(&format!("{}enter", "down ".repeat(i)));
+        assert_eq!(chosen.get(), Some(i), "{name}");
+    }
+}
