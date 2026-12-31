@@ -32,6 +32,40 @@ pub struct Start {
     pub cookie_names: &'static [&'static str],
     pub deadline: Instant,
 }
+/// The session cookies among `cookies` that a browser sends `host`: its own,
+/// or a parent domain's, as a hosted server sets them. The most specific of a
+/// name wins, and two alike are refused.
+pub fn session_cookies(
+    cookies: impl IntoIterator<Item = Cookie>,
+    host: &str,
+) -> Result<Vec<Cookie>> {
+    let specificity = |cookie: &Cookie| {
+        let domain = cookie.domain().unwrap_or_default().trim_start_matches('.');
+        (domain.len(), cookie.path().map_or(0, str::len))
+    };
+    let mut kept: Vec<Cookie> = Vec::new();
+    for cookie in cookies {
+        if !matches!(cookie.name(), auth::AUTH_COOKIE | "rt" | "dev")
+            || cookie.value().is_empty()
+            || !cookie
+                .domain()
+                .is_some_and(|domain| auth::cookie_domain_matches(domain, host))
+        {
+            continue;
+        }
+        let Some(old) = kept.iter_mut().find(|old| old.name() == cookie.name()) else {
+            kept.push(cookie);
+            continue;
+        };
+        match specificity(&cookie).cmp(&specificity(old)) {
+            std::cmp::Ordering::Greater => *old = cookie,
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => return Err(Error::Invalid("ambiguous session cookie")),
+        }
+    }
+    Ok(kept)
+}
+
 /// The server's own login page, preserving an installation's base path.
 pub fn start(server: &str) -> Result<Start> {
     let server = Api::new(server)?;
@@ -104,31 +138,17 @@ impl SignIn {
         let base = self.session.api.server();
         let server = Url::parse(base).map_err(|_| Error::Invalid("bad server"))?;
         let host = server.host_str().ok_or(Error::Invalid("missing host"))?;
-        let mut accepted = Vec::new();
-        for mut cookie in cookies {
-            if !matches!(cookie.name(), auth::AUTH_COOKIE | "rt" | "dev")
-                || cookie.value().is_empty()
-            {
-                continue;
-            }
-            if !cookie
-                .domain()
-                .is_some_and(|d| d.eq_ignore_ascii_case(host))
-            {
-                continue;
-            }
-            if accepted.iter().any(|c: &Cookie| c.name() == cookie.name()) {
-                return Err(Error::Invalid("ambiguous session cookie"));
-            }
+        let live = cookies.into_iter().filter_map(|mut cookie| {
             // The shared webview transfer preserves absolute expiry.
             if let Some(age) = cookie.max_age() {
                 if !age.is_positive() {
-                    continue;
+                    return None;
                 }
                 cookie.set_expires(time::OffsetDateTime::now_utc().saturating_add(age));
             }
-            accepted.push(cookie);
-        }
+            Some(cookie)
+        });
+        let accepted = session_cookies(live, host)?;
         let temporary = Arc::new(ProfileJar::open(Default::default(), None));
         if !take_session(accepted.clone(), base, Some(&temporary)).0 {
             return Err(Error::Invalid(auth::REASON_INCOMPLETE));
@@ -181,6 +201,34 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn keeps_the_cookies_a_browser_would_send() {
+        let cookie = |text: &str| Cookie::parse(text.to_owned()).unwrap();
+        let kept = session_cookies(
+            [
+                "at=parent; Domain=example.org",
+                "at=own; Domain=app.example.org",
+                "at=older; Domain=example.org",
+                "rt=r; Domain=.example.org; Path=/api/v1/auth/refresh",
+                "dev=other; Domain=other.org",
+                "dev=; Domain=example.org",
+                "theme=dark; Domain=example.org",
+                "dev=none",
+            ]
+            .map(cookie),
+            "app.example.org",
+        )
+        .unwrap();
+        assert_eq!(
+            kept.iter()
+                .map(|c| (c.name(), c.value()))
+                .collect::<Vec<_>>(),
+            [("at", "own"), ("rt", "r")]
+        );
+        let twice = ["at=a; Domain=example.org", "at=b; Domain=.example.org"];
+        assert!(session_cookies(twice.map(cookie), "app.example.org").is_err());
+    }
+
     #[tokio::test]
     async fn only_verified_server_cookies_survive() {
         let server = TestServer::start(|r| {

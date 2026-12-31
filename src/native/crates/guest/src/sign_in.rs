@@ -5,7 +5,7 @@
 //! Only a native caller can supply the one-shot reply. The profile worker owns
 //! verification. No session, application cookie jar or IPC is exposed here.
 use crate::{child::Child, policy};
-use client::sign_in::{Cookie, Start};
+use client::sign_in::{Cookie, Start, session_cookies};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -85,27 +85,16 @@ impl Drop for SignIn {
 
 fn select(start: &Start, cookies: Vec<Cookie>) -> Option<Outcome> {
     let now = wry::cookie::time::OffsetDateTime::now_utc();
-    let mut selected: Vec<Cookie> = Vec::new();
-    for cookie in cookies {
-        let name = cookie.name();
-        if !(start.cookie_names.contains(&name) || matches!(name, "rt" | "dev"))
-            || !cookie
-                .domain()
-                .is_some_and(|domain| domain.eq_ignore_ascii_case(&start.allowed_host))
-            || cookie.value().is_empty()
-            || cookie
-                .expires_datetime()
-                .is_some_and(|expires| expires <= now)
-            || cookie.max_age().is_some_and(|age| !age.is_positive())
-            || (cookie.secure() == Some(true) && start.url.scheme() != "https")
-        {
-            continue;
-        }
-        if selected.iter().any(|c| c.name() == name) {
-            return Some(Err("Ambiguous sign-in cookies"));
-        }
-        selected.push(cookie)
-    }
+    let live = cookies.into_iter().filter(|cookie| {
+        cookie
+            .expires_datetime()
+            .is_none_or(|expires| expires > now)
+            && cookie.max_age().is_none_or(|age| age.is_positive())
+            && (cookie.secure() != Some(true) || start.url.scheme() == "https")
+    });
+    let Ok(selected) = session_cookies(live, &start.allowed_host) else {
+        return Some(Err("Ambiguous sign-in cookies"));
+    };
     selected
         .iter()
         .any(|c| start.cookie_names.contains(&c.name()))
@@ -153,7 +142,7 @@ mod tests {
             empty,
             expired,
             Cookie::new("at", "missing-domain"),
-            cookie("at", "example.org"),
+            cookie("at", "sibling.example.org"),
             cookie("at", "provider.auth.example.org"),
             cookie("at", "auth.example.org.example.net"),
             cookie("other", "auth.example.org"),
@@ -164,6 +153,25 @@ mod tests {
         assert_eq!(select(&start, jar.clone()).unwrap().unwrap().len(), 2);
         jar.push(access);
         assert!(select(&start, jar).unwrap().is_err());
+    }
+    /// A hosted server sets its session cookies for the parent domain, and
+    /// the engine reports them without the leading dot.
+    #[test]
+    fn a_parent_domain_session_completes_the_request() {
+        let start = client::sign_in::start("https://app.example.org").unwrap();
+        let jar = vec![cookie("at", "example.org"), cookie("rt", "example.org")];
+        assert_eq!(select(&start, jar).unwrap().unwrap().len(), 2);
+        // The host's own cookie wins over the domain's, in either order.
+        for jar in [
+            ["example.org", "app.example.org"],
+            ["app.example.org", "example.org"],
+        ] {
+            let kept = select(&start, jar.map(|d| cookie("at", d)).to_vec())
+                .unwrap()
+                .unwrap();
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].domain(), Some("app.example.org"));
+        }
     }
     #[test]
     fn cancellation_deadline_and_invalid_requests_fail_closed() {
