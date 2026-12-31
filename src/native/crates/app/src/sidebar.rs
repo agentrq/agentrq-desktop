@@ -67,7 +67,8 @@ impl Desktop {
             .when_some(self.client.team.as_ref(), |d, name| {
                 d.child(
                     button("team", "Team", p, cx, |t, _, _| {
-                        t.visit("/teams/red/tasks/active".into())
+                        let id = t.connection.teams.first().map_or("red", |v| v.0.as_str());
+                        t.visit(format!("/teams/{id}/tasks/active"))
                     })
                     .px(px(8.))
                     .h_full()

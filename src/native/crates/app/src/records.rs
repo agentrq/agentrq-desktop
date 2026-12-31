@@ -1,0 +1,245 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Adapt the wire records on the worker, including Markdown and interactive cards.
+use crate::model::*;
+use client::routes as api;
+use content::{
+    activity::{Activity, Decision, State},
+    card::{Status, Surface},
+};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+pub fn summary(t: api::Task) -> Option<Task> {
+    let status = t.status.unwrap_or_default();
+    let pending = !matches!(status.as_str(), "completed" | "rejected")
+        && ((status == "notstarted" && t.assignee.as_deref() == Some("human"))
+            || t.messages
+                .iter()
+                .flatten()
+                .filter_map(|m| m.metadata.as_ref())
+                .any(|m| {
+                    m["status"] == "pending"
+                        && matches!(
+                            m["type"].as_str(),
+                            Some("permission_request" | "elicitation_request")
+                        )
+                }));
+    Some(Task {
+        key: Key {
+            space: t.workspace_id?,
+            id: t.id?,
+        },
+        status,
+        pending,
+        title: t
+            .title
+            .filter(|s| !s.is_empty())
+            .or(t.body)
+            .unwrap_or_else(|| "Untitled task".into()),
+        age: t.created_at.unwrap_or_default().chars().take(10).collect(),
+        owner: t
+            .additional
+            .get("owner")
+            .and_then(|v| v["name"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
+    })
+}
+pub fn workspace(w: api::Workspace) -> Option<Space> {
+    if w.archived_at.is_some() {
+        return None;
+    }
+    let commands = w
+        .additional
+        .get("agentCommands")
+        .and_then(|v| v["commands"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["name"].as_str().or(v.as_str()))
+        .map(slash)
+        .collect();
+    Some(Space {
+        id: w.id?,
+        name: w.name?,
+        parent: w.fork_of_id.unwrap_or_default(),
+        queued: 0,
+        connected: w.agent_connected.unwrap_or(false),
+        asking: w.agent_asking.unwrap_or(false),
+        commands,
+    })
+}
+pub fn slash(name: &str) -> String {
+    format!("/{}", name.trim_start_matches('/'))
+}
+
+pub fn assign(root: &mut Value, path: &str, value: Value) {
+    if path.is_empty() || path == "/" {
+        *root = value;
+        return;
+    }
+    if let Some(ptr) = root.pointer_mut(path) {
+        *ptr = value;
+        return;
+    }
+    let Some(rest) = path.strip_prefix('/') else {
+        return;
+    };
+    let mut dest = root;
+    for name in rest.split('/').take(64) {
+        if !dest.is_object() && !dest.is_null() {
+            return;
+        }
+        dest = &mut dest[name.replace("~1", "/").replace("~0", "~")];
+    }
+    *dest = value
+}
+pub fn surface(meta: &Value) -> Option<Surface> {
+    if meta["type"] != "a2ui" && meta["mode"] != "a2ui" {
+        return None;
+    }
+    let mut id = None;
+    let mut components = BTreeMap::new();
+    let mut model = json!({});
+    for m in meta["messages"].as_array()? {
+        if let Some(v) = m.get("createSurface") {
+            id = Some(v["surfaceId"].as_str()?.to_owned());
+            model = v.get("dataModel").cloned().unwrap_or_else(|| json!({}));
+            components.clear()
+        }
+        if let Some(v) = m.get("updateComponents").or_else(|| m.get("createSurface")) {
+            for item in v["components"].as_array().into_iter().flatten() {
+                components.insert(item["id"].as_str()?, item.clone());
+                if components.len() > 200 {
+                    return None;
+                }
+            }
+        }
+        if let Some(v) = m.get("updateDataModel") {
+            assign(
+                &mut model,
+                v["path"].as_str().unwrap_or("/"),
+                v["value"].clone(),
+            )
+        }
+        if m.get("deleteSurface").is_some() {
+            id = None
+        }
+    }
+    let answer = meta
+        .get("answered")
+        .or_else(|| meta.get("content"))
+        .filter(|v| !v.is_null());
+    if let Some(sent) = answer.and_then(|v| v.get("dataModel")) {
+        model = sent.clone()
+    }
+    if !components.contains_key("root") {
+        return None;
+    }
+    Some(Surface {
+        id: id?,
+        components: components.into_values().collect(),
+        model,
+        status: if answer.is_some() {
+            Status::Answered("Answered".into())
+        } else {
+            Status::Ready
+        },
+    })
+}
+fn metadata(v: Option<Value>) -> Value {
+    match v {
+        Some(Value::String(s)) => serde_json::from_str(&s).unwrap_or_default(),
+        v => v.unwrap_or_default(),
+    }
+}
+pub fn message(m: api::Message) -> Message {
+    let text = m.text.unwrap_or_default();
+    let id = m.id.unwrap_or_default();
+    let meta = metadata(m.metadata);
+    let field = |key: &str, old: &str| {
+        meta[key]
+            .as_str()
+            .or(meta[old].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let activity = if meta["type"] == "permission_request" {
+        let input = field("inputPreview", "input_preview");
+        Some(Activity::Permission {
+            id: id.clone(),
+            tool: field("toolName", "tool_name"),
+            complete: meta["truncated"] != true && !input.ends_with('…'),
+            input,
+            reason: field("reason", "description"),
+            state: match meta["status"].as_str() {
+                Some("pending") => State::Waiting,
+                Some("allow") => State::Answered(Decision::Allow),
+                _ => State::Answered(Decision::Deny),
+            },
+        })
+    } else {
+        None
+    };
+    let surface = surface(&meta);
+    let card = surface.as_ref().map(Surface::compile);
+    Message {
+        id,
+        mine: matches!(m.sender.as_deref(), Some("user" | "human")),
+        document: Some(content::Document::parse(&text)),
+        text,
+        files: m
+            .attachments
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                Some(Attachment {
+                    selected: None,
+                    id: f.id?,
+                    filename: f.filename?,
+                })
+            })
+            .collect(),
+        request: field("requestId", "request_id"),
+        activity,
+        card,
+        surface,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn message_types() {
+        let msg=message(serde_json::from_value(json!({"id":"m","sender":"agent","metadata":{"type":"permission_request","request_id":"abc","toolName":"Read","inputPreview":"a","status":"pending"}})).unwrap());
+        assert_eq!(msg.request, "abc");
+        assert!(matches!(
+            msg.activity,
+            Some(Activity::Permission {
+                state: State::Waiting,
+                ..
+            })
+        ));
+        let mut meta = json!({"type":"a2ui","messages":[{"createSurface":{"surfaceId":"s"}},{"updateComponents":{"components":[{"id":"root","component":"Text","text":"a"}]}},{"updateDataModel":{"path":"/a~1b/title","value":"new"}}]});
+        let s = surface(&meta).unwrap();
+        assert_eq!(s.model["a/b"]["title"], "new");
+        assert_eq!(s.components.len(), 1);
+        meta["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"deleteSurface":{}}));
+        assert!(surface(&meta).is_none());
+        assert_eq!(metadata(Some(json!("{}"))), json!({}));
+    }
+    #[test]
+    fn wire_records() {
+        let t=summary(serde_json::from_value(json!({"id":"a","workspaceId":"w","owner":{"name":"Me"},"status":"notstarted","assignee":"human"})).unwrap()).unwrap();
+        assert!(t.pending);
+        assert_eq!(t.owner, "Me");
+        let w=workspace(serde_json::from_value(json!({"id":"w","name":"Work","agentCommands":{"commands":[{"name":"start"},"/end"]}})).unwrap()).unwrap();
+        assert_eq!(w.commands, ["/start", "/end"]);
+    }
+}

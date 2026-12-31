@@ -43,6 +43,7 @@ pub struct Space {
     pub queued: usize,
     pub connected: bool,
     pub asking: bool,
+    pub commands: Vec<String>,
 }
 #[derive(Clone, Default)]
 pub struct Task {
@@ -72,14 +73,24 @@ pub struct Attachment {
 
 #[derive(Default)]
 pub struct Message {
+    pub id: String,
+    pub request: String,
+    pub document: Option<content::Document>,
+    pub activity: Option<content::activity::Activity>,
+    pub card: Option<content::card::Card>,
+    pub surface: Option<content::card::Surface>,
     pub mine: bool,
     pub text: String,
     pub files: Vec<Attachment>,
 }
 pub struct Thread {
+    pub views: std::collections::HashMap<usize, content::View>,
+    pub activity: Option<content::activity::Activity>,
+    pub skills: Vec<String>,
+    pub sending: bool,
     pub messages: Vec<Message>,
     pub list: ListState,
-    pub editor: Option<gpui::Entity<ui::controls::input::Field>>,
+    pub editor: Option<gpui::Entity<ui::editor::Editor>>,
     pub uploads: Vec<std::path::PathBuf>,
 }
 impl Default for Thread {
@@ -89,6 +100,10 @@ impl Default for Thread {
         list.set_follow_mode(FollowMode::Tail);
         Self {
             list,
+            views: Default::default(),
+            activity: None,
+            skills: vec![],
+            sending: false,
             messages: vec![Message::default()],
             editor: None,
             uploads: vec![],
@@ -126,6 +141,7 @@ impl Board {
             queued: if i == 4 { 0 } else { 2 },
             connected: i != 2,
             asking: i == 3,
+            commands: vec!["/review".into(), "/help".into()],
         })
         .collect();
         let tasks=["Compare nightly observations","Check the northern field for outliers before the next calibration and publish the corrected long exposure measurements","Review the catalogue","Verify timestamps"]
@@ -220,6 +236,7 @@ pub fn demo_thread(key: &Key) -> Thread {
                 })
                 .collect(),
             mine: false,
+            ..Default::default()
         };
     }
     t

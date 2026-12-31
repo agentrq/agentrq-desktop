@@ -9,9 +9,9 @@ use crate::{
     screens::{self, Outlet, Screen},
 };
 use gpui::{
-    ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent,
-    PathPromptOptions, Role, ScrollHandle, SharedString, Stateful, Window, div, list, prelude::*,
-    px, rgb, rgba,
+    ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, PathPromptOptions, Role, ScrollHandle, SharedString, Stateful, Window, div, list,
+    prelude::*, px, rgb, rgba,
 };
 use std::collections::{HashMap, HashSet};
 use ui::{
@@ -19,6 +19,9 @@ use ui::{
     theme::{self, Palette, Tone},
 };
 
+#[path = "connection.rs"]
+mod connection;
+use crate::worker::Command;
 #[path = "sidebar.rs"]
 mod sidebar;
 #[path = "screens/task_detail.rs"]
@@ -56,10 +59,12 @@ pub struct Desktop {
     account: String,
     trajectory: bool,
     panel: bool,
-    guest: Option<Entity<guest::Panel>>,
+    preview: Option<(String, content::preview::Preview, bool)>,
+    connection: connection::Connection,
+    profile: String,
     pending_file: Option<guest::Attachment>,
     request: u64,
-    preview: Option<String>,
+    guest: Option<Entity<guest::Panel>>,
 }
 fn row() -> Div {
     div().flex().items_center()
@@ -161,11 +166,14 @@ impl Desktop {
             pending_file: None,
             request: 0,
             preview: None,
+            connection: Default::default(),
+            profile: "demo".into(),
             account: if demo { "Kai Patel" } else { "Sign in" }.into(),
         }
     }
     pub(crate) fn visit(&mut self, path: String) {
         self.history.visit(&mut self.path, path);
+        self.route_changed();
         self.dismiss();
     }
     fn dismiss(&mut self) {
@@ -178,6 +186,7 @@ impl Desktop {
         if !self.history.travel(&mut self.path, forward) && !forward {
             self.visit("/tasks/active".into())
         }
+        self.route_changed();
         self.dismiss()
     }
     fn team(&self) -> &str {
@@ -188,13 +197,35 @@ impl Desktop {
         }
     }
     fn key(&mut self, event: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
-        if self.guest.as_ref().is_some_and(|g| g.read(cx).contains_focus(_w, cx)) {
+        if self
+            .guest
+            .as_ref()
+            .is_some_and(|g| g.read(cx).contains_focus(_w, cx))
+        {
             return;
         }
         let k = &event.keystroke;
         let cmd = k.modifiers.control || k.modifiers.platform;
+        if !self.demo && !self.connection.signed && k.key != "tab" {
+            return;
+        }
+        if !cmd
+            && !k.modifiers.alt
+            && k.key != "escape"
+            && k.key != "tab"
+            && self.popup.is_none()
+            && Key::from_path(&self.path)
+                .and_then(|key| self.threads.get(&key))
+                .and_then(|thread| thread.editor.as_ref())
+                .is_some_and(|editor| editor.focus_handle(cx).is_focused(_w))
+        {
+            return;
+        }
         match k.key.as_str() {
-            "escape" => self.dismiss(),
+            "escape" => {
+                self.preview = None;
+                self.dismiss()
+            }
             "k" if cmd => self.popup = Some(Popup::Find),
             "left" if k.modifiers.alt => self.back(false),
             "right" if k.modifiers.alt => self.back(true),
@@ -257,6 +288,19 @@ impl Desktop {
         };
         match popup {
             Popup::Profile => {
+                if !self.demo {
+                    panel = panel.child(self.profile_list(p, cx)).child(
+                        button("out", "Sign out", p, cx, |t, _, _| {
+                            t.dispatch(Command::Logout)
+                        })
+                        .p(px(8.))
+                        .child("Sign out"),
+                    );
+                    for (id, name) in &self.connection.teams {
+                        panel =
+                            panel.child(link(name.clone(), format!("/teams/{id}/tasks/active")));
+                    }
+                }
                 panel = panel
                     .child(
                         text(self.account.clone(), 14., 24., p.ink).font_weight(FontWeight::BOLD),
@@ -387,12 +431,6 @@ impl Desktop {
     }
 }
 impl Desktop {
-    fn profile(&self, cx: &Context<Self>) -> String {
-        if self.demo { "demo".into() } else {
-            cx.try_global::<crate::Account>().map(|a| a.0.id.clone()).unwrap_or_else(|| "signed-out".into())
-        }
-    }
-
     pub(crate) fn close_guest(&mut self, cx: &mut Context<Self>) {
         self.request += 1;
         self.pending_file = None;
@@ -403,59 +441,100 @@ impl Desktop {
     }
 
     fn sync_guest(&mut self, w: &Window, cx: &mut Context<Self>) {
-        let profile = self.profile(cx);
+        let profile = self.profile.clone();
         if let Some(panel) = &self.guest {
             if !self.panel || self.pending_file.is_some() {
-                self.guest.take().unwrap().update(cx, |panel, cx| panel.close(cx));
+                self.guest
+                    .take()
+                    .unwrap()
+                    .update(cx, |panel, cx| panel.close(cx));
             } else {
                 panel.update(cx, |panel, cx| panel.session_changed(Some(&profile), cx));
             }
         }
-        if self.panel && self.guest.is_none() && let Ok(root) = system::directory() {
-            let destination = self.pending_file.take().map(guest::Guest::Attachment)
+        if self.panel
+            && self.guest.is_none()
+            && let Ok(root) = system::directory()
+        {
+            let destination = self
+                .pending_file
+                .take()
+                .map(guest::Guest::Attachment)
                 .unwrap_or_else(|| guest::Guest::SidePanel(String::new()));
-            let panel = cx.new(|cx| guest::Panel::new(destination, root, profile, self.dark, w, cx));
+            let panel =
+                cx.new(|cx| guest::Panel::new(destination, root, profile, self.dark, w, cx));
             cx.subscribe(&panel, |this, source, _: &guest::Closed, cx| {
                 if this.guest.as_ref() == Some(&source) {
                     this.guest = None;
                     this.panel = false;
                     cx.notify();
                 }
-            }).detach();
+            })
+            .detach();
             self.guest = Some(panel);
         }
     }
 
     fn preview_file(&mut self, file: Attachment, cx: &mut Context<Self>) {
-        let mime = match file.filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        let mime = match file
+            .filename
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "html" | "htm" => "text/html",
             "pdf" => "application/pdf",
             "md" | "txt" | "json" | "csv" | "png" | "jpg" | "jpeg" | "gif" => {
-                self.preview = Some(file.id);
+                if let Some(key) = Key::from_path(&self.path) {
+                    self.file(key, file, cx)
+                }
                 return;
             }
             _ => "text/plain",
         };
-        let Some(key) = Key::from_path(&self.path) else {return};
-        let profile = self.profile(cx);
-        let api = cx.try_global::<crate::Account>().map(|a| a.0.api.clone());
+        let Some(key) = Key::from_path(&self.path) else {
+            return;
+        };
+        let profile = self.profile.clone();
+        let api = cx
+            .try_global::<terminal::SessionClient>()
+            .map(|a| a.0.clone());
         self.request += 1;
         let request = self.request;
         cx.spawn(async move |this, cx| {
-            let data = cx.background_executor().spawn(async move {
-                // Only the file picker supplies a path. A server ID is never a path.
-                if let Some(path) = file.selected {
-                    use std::io::Read;
-                    let mut bytes = Vec::new();
-                    std::fs::File::open(path).ok()?.take(32*1024*1024+1).read_to_end(&mut bytes).ok()?;
-                    return (bytes.len() <= 32*1024*1024).then_some(bytes);
-                }
-                let api = api?;
-                let get = client::routes::get_workspaces_id_tasks_task_id_attachments_attachment_id(&key.space, &key.id, &file.id);
-                tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?.block_on(get.send(&api)).ok()
-            }).await;
+            let data = cx
+                .background_executor()
+                .spawn(async move {
+                    // Only the file picker supplies a path. A server ID is never a path.
+                    if let Some(path) = file.selected {
+                        use std::io::Read;
+                        let mut bytes = Vec::new();
+                        std::fs::File::open(path)
+                            .ok()?
+                            .take(32 * 1024 * 1024 + 1)
+                            .read_to_end(&mut bytes)
+                            .ok()?;
+                        return (bytes.len() <= 32 * 1024 * 1024).then_some(bytes);
+                    }
+                    let api = api?;
+                    let get =
+                        client::routes::get_workspaces_id_tasks_task_id_attachments_attachment_id(
+                            &key.space, &key.id, &file.id,
+                        );
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .ok()?
+                        .block_on(get.send(&api))
+                        .ok()
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
-                if request != this.request || profile != this.profile(cx) {return}
+                if request != this.request || profile != this.profile {
+                    return;
+                }
                 if let Some(bytes) = data {
                     this.pending_file = Some(guest::Attachment::new(file.filename, mime, bytes));
                     this.panel = true;
@@ -464,7 +543,8 @@ impl Desktop {
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 }
 
@@ -485,6 +565,7 @@ impl Render for Desktop {
                 f
             })
             .clone();
+        self.connect(p, cx);
         let route = router::resolve(&self.path);
         let surface = if self.dark && compact {
             0x09090b
@@ -503,6 +584,9 @@ impl Render for Desktop {
             .line_height(px(16.))
             .bg(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
             .text_color(rgb(if self.dark { 0xe4e4e7 } else { p.button }));
+        if !self.demo && !self.connection.signed {
+            return frame.child(self.sign_in(p, cx));
+        }
         if sidebar {
             frame = frame.child(self.sidebar(p, cx))
         }
@@ -517,7 +601,17 @@ impl Render for Desktop {
                 });
             for id in [Some(route.main), route.chat].into_iter().flatten() {
                 let body = match screens::renderer(id) {
-                    Outlet::Page(_) if id=="V024"=>screens::session_terminal::session(&Screen{client:&self.client,path:&self.path,compact},self.dark,self.demo,w,cx),
+                    Outlet::Page(_) if id == "V024" => screens::session_terminal::session(
+                        &Screen {
+                            client: &self.client,
+                            path: &self.path,
+                            compact,
+                        },
+                        self.dark,
+                        self.demo,
+                        w,
+                        cx,
+                    ),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
                     Outlet::Conversation => self.conversation(p, narrow, cx),
                     Outlet::Page(render) => render(&Screen {
@@ -537,7 +631,11 @@ impl Render for Desktop {
         }
         if let Some(panel) = &self.guest {
             panel.update(cx, |panel, cx| {
-                panel.layout(if sidebar { 256. } else { 0. }, self.popup.is_some() || self.menu, cx);
+                panel.layout(
+                    if sidebar { 256. } else { 0. },
+                    self.popup.is_some() || self.menu || self.preview.is_some(),
+                    cx,
+                );
             });
             frame = frame.child(panel.clone());
         }
@@ -569,6 +667,37 @@ impl Render for Desktop {
                         .child(if self.menu { "Close" } else { "Menu" }),
                     ),
             )
+        }
+        if let Some((name, preview, raw)) = &self.preview {
+            let v = content::View::new(
+                p,
+                std::rc::Rc::new(cx.processor(|t, event, _, cx| {
+                    if let content::Action::Source(raw) = event
+                        && let Some(preview) = &mut t.preview
+                    {
+                        preview.2 = raw;
+                        cx.notify()
+                    }
+                })),
+                cx,
+            );
+            frame = frame.child(
+                column()
+                    .absolute()
+                    .inset(px(20.))
+                    .occlude()
+                    .bg(rgb(p.stage))
+                    .p(px(16.))
+                    .shadow_lg()
+                    .child(
+                        row().child(name.clone()).child(fill()).child(
+                            button("close-file", "Close", p, cx, |t, _, _| t.preview = None)
+                                .p(px(8.))
+                                .child("Close"),
+                        ),
+                    )
+                    .child(preview.view(*raw, &v)),
+            );
         }
         if let Some(s) = &self.toast {
             frame = frame.child(
@@ -611,17 +740,26 @@ fn navigation_survives_resize(cx: &mut gpui::TestAppContext) {
 }
 
 impl Desktop {
- pub(crate) fn system_action(&mut self,action:system::ActionId){
- use system::ActionId::*;
- match action{
- NewTask=>self.popup=Some(Popup::New),
- ToggleSidePanel=>self.panel=!self.panel,
- SwitchServer=>self.popup=Some(Popup::Profile),
- Reload|ForceReload=>self.dismiss(),
- _=>{}
- }
- }
- pub(crate) fn recent(&self)->Vec<system::RecentWorkspace>{
- self.client.workspaces.iter().take(5).map(|w|system::RecentWorkspace{id:w.id.clone(),name:w.name.clone()}).collect()
- }
+    pub(crate) fn system_action(&mut self, action: system::ActionId) {
+        use system::ActionId::*;
+        match action {
+            LogOut => self.dispatch(Command::Logout),
+            NewTask => self.popup = Some(Popup::New),
+            ToggleSidePanel => self.panel = !self.panel,
+            SwitchServer => self.popup = Some(Popup::Profile),
+            Reload | ForceReload => self.dismiss(),
+            _ => {}
+        }
+    }
+    pub(crate) fn recent(&self) -> Vec<system::RecentWorkspace> {
+        self.client
+            .workspaces
+            .iter()
+            .take(5)
+            .map(|w| system::RecentWorkspace {
+                id: w.id.clone(),
+                name: w.name.clone(),
+            })
+            .collect()
+    }
 }

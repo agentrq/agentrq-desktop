@@ -98,21 +98,23 @@ impl Desktop {
             .gap(px(16.))
             .pb(px(if narrow { 80. } else { 0. }));
         for &status in groups(filter) {
-            let rows: Vec<_> = self
-                .board
-                .tasks
-                .iter()
-                .filter(|t| {
-                    if status == "pending" {
-                        t.pending
-                    } else {
-                        t.status == status
-                    }
-                })
-                .filter(|t| {
-                    !self.demo || self.team().is_empty() || matches!(t.key.id.as_str(), "t0" | "t1")
-                })
-                .collect();
+            let rows: Vec<_> = if self.demo || self.team().is_empty() {
+                &self.board.tasks
+            } else {
+                &self.connection.team_tasks
+            }
+            .iter()
+            .filter(|t| {
+                if status == "pending" {
+                    t.pending
+                } else {
+                    t.status == status
+                }
+            })
+            .filter(|t| {
+                !self.demo || self.team().is_empty() || matches!(t.key.id.as_str(), "t0" | "t1")
+            })
+            .collect();
             if rows.is_empty()
                 && (matches!(status, "blocked" | "rejected")
                     || status == "cron" && filter != "scheduled")
