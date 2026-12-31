@@ -97,5 +97,6 @@ notice review for all transitive dependencies before distribution.
 This unpublished crate packages for development only. Hosted Windows
 uses Chromium's SwiftShader Vulkan driver for offscreen WGPU because
 the GPUI 0.3 platform headless factory returns no Windows renderer.
-macOS uses Metal and Linux uses WGPU. Check actual Windows presentation
+Windows initializes DirectWrite for text. macOS uses Metal with font-kit
+and Linux uses WGPU. Check actual Windows presentation
 separately. No installer or updater changes are involved.

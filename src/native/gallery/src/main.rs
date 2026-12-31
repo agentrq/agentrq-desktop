@@ -237,7 +237,9 @@ fn main() {
     assert!([1., 1.5, 2.].contains(&scale));
     assert!(matches!(theme.as_str(), "light" | "dark"));
     let mut cx = HeadlessAppContext::with_platform(
-        gpui_platform::current_platform(true).text_system(),
+        // GPUI 0.3 uses NoopTextSystem on headless Windows. Initialize
+        // DirectWrite while keeping the rendering surface offscreen.
+        gpui_platform::current_platform(!cfg!(windows)).text_system(),
         Arc::new(()),
         || {
             #[cfg(target_os = "windows")]
