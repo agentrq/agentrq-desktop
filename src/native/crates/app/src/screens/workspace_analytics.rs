@@ -6,12 +6,7 @@
 use super::*;
 pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
     let id = segment(&t.path, "workspaces");
-    let name = t.board.space(&id).map_or(&id, |s| &s.name);
-    let header = row()
-        .gap(px(12.))
-        .mb(px(32.))
-        .child(link(name, format!("/workspaces/{id}"), p, cx))
-        .child(heading("Analytics", small, p));
+    let header = workspace_settings::header(t, &id, "Analytics", p, small, cx).mb(px(32.));
     analytics::report(
         t,
         p,
