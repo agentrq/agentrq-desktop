@@ -20,6 +20,7 @@ pub fn bind_navigation(cx: &mut gpui::App) {
     ]);
 }
 
+pub mod charts;
 pub mod editor;
 pub mod forms;
 pub mod overlay;

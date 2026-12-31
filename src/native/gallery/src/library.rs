@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use gpui::{prelude::*, *};
+use ui::charts::{Chart, ChartSvg, Granularity, HeatmapChart, Plot, Sample, Scale};
 use ui::editor::{Editor, EditorEvent, Mode};
 use ui::forms::{Choice, Schedule, ScheduleInput, Select, SelectKind, Toggle};
 use ui::overlay::{Kind, Options, Overlay, Tooltip, toast};
 use ui::{Next, Previous, icons::*, rows::*, theme::*, virtual_list::VirtualList};
 
-/// --library [light|dark] [rows|sidebar|composer|overlays|forms] [output.png width height]
+/// --library [light|dark] [rows|sidebar|composer|overlays|forms|charts] [output.png width height]
 pub fn run(args: &[String]) -> bool {
     if args.first().map(String::as_str) != Some("--library") {
         return false;
@@ -47,6 +48,7 @@ struct Library {
     list: VirtualList<usize>,
     editor: Entity<Editor>,
     output: String,
+    charts: Vec<Entity<Chart>>,
     overlay: Option<Entity<Overlay>>,
     field: Entity<Editor>,
     selects: Vec<Entity<Select>>,
@@ -131,7 +133,34 @@ impl Library {
                 cx,
             )
         });
+        let samples: Vec<_> = [
+            2, 5, 4, 12, 10, 7, 4, 6, 14, 8, 9, 5, 3, 6, 7, 8, 11, 9, 6, 7, 9,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, count)| Sample {
+            label: format!("2026-12-{:02}", i + 1),
+            count,
+        })
+        .collect();
+        let heat = HeatmapChart {
+            data: samples.iter().map(|s| (s.label.clone(), s.count)).collect(),
+            start: "2026-11-01T00:00:00".parse().unwrap(),
+            end: "2026-12-31T23:59:00".parse().unwrap(),
+            granularity: Granularity::Day,
+            scale: Scale::Violet,
+        };
+        let line = ChartSvg {
+            data: samples,
+            color: p.ink,
+            fixed: None,
+        };
+        let charts = vec![
+            cx.new(|cx| Chart::new("Tasks", Plot::Line(line), p, cx)),
+            cx.new(|cx| Chart::new("Activity", Plot::Heat(heat), p, cx)),
+        ];
         Self {
+            charts,
             field,
             selects,
             schedule,
@@ -421,6 +450,27 @@ impl Render for Library {
             .on_action(cx.listener(|_, _: &Next, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &Previous, w, cx| w.focus_prev(cx)))
             .child(match self.panel.as_str() {
+                "charts" => div()
+                    .size_full()
+                    .p(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .children(["Tasks", "Activity"].into_iter().zip(&self.charts).map(
+                        |(name, chart)| {
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .child(
+                                    text(name, 14., 20., self.p.ink)
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                )
+                                .child(div().flex_1().min_h_0().child(chart.clone()))
+                        },
+                    )),
                 "forms" => self.forms(cx),
                 "overlays" => self.overlays(w, cx),
                 "composer" => div()
