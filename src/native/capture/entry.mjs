@@ -42,7 +42,7 @@ if (!isolated) {
     SidebarWorkspaceRow: { name: spaces[0].name, to: route, queued: 2, working: 1, of: 5 },
     TaskRow: { task: tasks[1], workspace: spaces[1].name, wide: innerWidth >= 1024, owner: tasks[1].owner },
     TextFile: { src: '/api/files/' + kind, kind, class: 'h-full' },
-    DeleteModal: { show: true, title: 'Delete your account?', confirmText: 'delete my account', confirmLabel: 'Delete my account' },
+    DeleteModal: { show: true, title: 'Delete your account?', confirmText: 'DELETE ALL MY DATA', confirmLabel: 'Delete my account' },
   }
   props.DeletionDialog = props.DeleteModal
   const component = (await load(isolated + '.vue')).default
