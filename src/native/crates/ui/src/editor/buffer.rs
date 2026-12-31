@@ -87,6 +87,30 @@ impl Buffer {
         self.marked = None;
         Some(inserted)
     }
+    pub fn insert_phrase(&mut self, phrase: &str) -> bool {
+        let phrase = phrase.trim();
+        if phrase.is_empty() {
+            return false;
+        }
+        let range = self.current.selection();
+        let before = &self.current.text[..range.start];
+        let after = &self.current.text[range.end..];
+        let lead = !before.is_empty() && !before.ends_with(char::is_whitespace);
+        let trail = !after.is_empty() && !after.starts_with(char::is_whitespace);
+        let mut insertion = String::new();
+        if lead {
+            insertion.push(' ');
+        }
+        insertion.push_str(phrase);
+        let caret = range.start + insertion.len();
+        if trail {
+            insertion.push(' ');
+        }
+        self.edit(Some(range), &insertion);
+        self.current.anchor = caret;
+        self.current.cursor = caret;
+        true
+    }
     pub fn history(&mut self, redo: bool) {
         let (from, to) = if redo {
             (&mut self.redo, &mut self.undo)
@@ -118,4 +142,27 @@ fn unicode_offsets_history_and_tokens() {
     b.edit(None, "/help");
     assert_eq!(b.current.token(), Some(0..5));
     assert!(b.current.text.ends_with("@Zoë "));
+}
+
+#[test]
+fn phrase_replaces_current_selection_and_keeps_caret_before_padding() {
+    let mut b = Buffer::default();
+    assert!(!b.insert_phrase("  "));
+    assert!(b.insert_phrase("猫old🐾"));
+    b.current.cursor = "猫".len();
+    b.current.anchor = "猫old".len();
+    b.insert_phrase(" café ");
+    assert_eq!(b.current.text, "猫 café 🐾");
+    let end = "猫 café".len();
+    assert_eq!(b.current.selection(), end..end);
+    b.insert_phrase("again");
+    assert_eq!(b.current.text, "猫 café again 🐾");
+    b.history(false);
+    b.history(false);
+    assert_eq!(b.current.text, "猫old🐾");
+    b.edit(None, "  ");
+    b.current.anchor -= 1;
+    b.current.cursor -= 1;
+    b.insert_phrase("word");
+    assert_eq!(b.current.text, "猫 word 🐾");
 }

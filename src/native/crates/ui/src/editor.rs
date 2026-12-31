@@ -97,6 +97,12 @@ impl Editor {
         self.dismissed = false;
         cx.notify()
     }
+    /// Insert a phrase at the live selection as one undoable draft edit.
+    pub fn insert_phrase(&mut self, phrase: &str, cx: &mut Context<Self>) {
+        if !self.disabled && self.buffer.insert_phrase(&self.normalize(phrase)) {
+            self.changed(cx);
+        }
+    }
     fn normalize(&self, s: &str) -> String {
         let s = s.replace("\r\n", "\n").replace('\r', "\n");
         if self.mode == Mode::Field {
