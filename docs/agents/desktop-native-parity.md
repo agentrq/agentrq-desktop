@@ -147,3 +147,11 @@ active Pro plan fixture and does not cover every assigned plan name.
 Measure the sidebar scrollbar separately. On macOS WebKit the preview with
 Archived has a 218 px row and a 6 px scrollbar. Without Archived the row
 uses all 224 px. Compare row and scrollbar together before flagging drift.
+
+## Shared controls
+
+The [Step 06 gallery](../../src/native/gallery/README.md#shared-controls)
+separates the pinned controls from upstream sidebar and menu additions.
+Check the per-track interaction report for keyboard overlap at each blocker
+count. Preserve the older wait-menu result when comparing desktop builds.
+Leave checklist rows open until visual and interaction review is complete.

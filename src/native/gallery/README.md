@@ -159,3 +159,45 @@ focus. Hover the menu and link separately. Measure spin and pulse at
 The Linux outline sample is WebKitGTK-specific. Fallback fonts and system
 outlines require inspection on each OS. These frames do not prove keyboard
 traversal, continuous animation, physical touch or assistive technology.
+
+## Shared controls
+
+[Step 06](https://app.agentrq.com/task/0oTsNzxrO75) adds interactive GPUI
+specimens. Run `cargo test --locked` here. For a live window use
+`cargo run --locked -- --controls form` or replace `form` with `picker`,
+`tool` or `wait`. The live window uses installed fonts. Headless captures
+load the fixed faces above. These isolated actions have no server effects.
+
+For matched frames, start with the three foundation archives, dependencies
+and faces above. From the repository root, rebuild only the archived copies.
+
+```sh
+for track in pins desktop preview; do
+  root="$out/$track/src/agentrq/frontend"
+  cp src/native/gallery/controls-entry.mjs "$root/entry.mjs"
+  (cd "$root" && npx vite build --config vite.capture.mjs)
+done
+node src/native/gallery/run-controls.mjs "$out" src/native/gallery/target/debug/agentrq-gallery
+```
+
+Use `[gallery] [controls]` in the rust-desktop merge subject for hosted
+runs. The runner saves WebKit (Chromium on Windows), GPUI and zero-tolerance
+diff PNGs in `controls-evidence`, plus the browser accessibility snapshots,
+interaction records, gitlinks and hashes. Test-only action labels, widths,
+loading content and local tasks are fixtures. The state sheets sample the
+first button for pointer and keyboard styling. Separate input runs exercise
+each of F009–F019. The two tabs use the chat radio group in F022–F023.
+The wait capture isolates the trigger and menu at 20 blockers. The browser
+interaction run mounts the row with the other tools and changes the count,
+viewport, file selection and slot. The keyboard is simulated.
+
+Keep F032, C154, C158, the C054 tool and detail slot, and the C116
+after-assignee slot and visual viewport behavior on the upstream track.
+Both desktop pairs lack them. JS041 still positions the standard picker
+at both pins. The older wait menu is bottom-fixed on narrow layouts.
+GPUI uses fully visible bounds for upstream menus, allowing less than the
+web minimum of 180 px in an extremely short viewport to keep rows reachable.
+The wait fixture uses local choices. The attachment dialog and slot are
+browser probes only. Physical input, full assistive technology checks,
+in-context integration and pixel approval remain open. A passing run
+establishes that the comparisons ran, never that a diff is acceptable.

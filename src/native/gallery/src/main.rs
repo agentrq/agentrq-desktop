@@ -5,13 +5,16 @@
 use gpui::{Context, HeadlessAppContext, Role, Toggled, Window, div, prelude::*, px, rgb, size};
 use std::{env, fs::File, io::BufWriter, sync::Arc};
 
+mod controls;
 mod foundations;
 mod icons;
+mod picker;
 mod theme;
 
 gpui::actions!(gallery, [Next, Previous]);
 
 enum Specimen {
+    Controls(gpui::Entity<controls::Controls>),
     Foundations(foundations::Sheet),
     Switch,
     Divider {
@@ -63,6 +66,7 @@ impl Render for Gallery {
             .justify_center()
             .bg(rgb(background));
         match &self.specimen {
+            Specimen::Controls(view) => stage.child(view.clone()),
             Specimen::Foundations(sheet) => stage.child(sheet.render(self.dark, window)),
             Specimen::Divider { vertical } => {
                 let scale = window.scale_factor();
@@ -206,8 +210,10 @@ fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args
         .first()
-        .is_some_and(|arg| arg == "--window" || arg == "--smoke")
+        .is_some_and(|arg| arg == "--controls" || arg == "--window" || arg == "--smoke")
     {
+        let controls = args[0] == "--controls";
+        let panel = args.get(1).cloned().unwrap_or_else(|| "form".into());
         let smoke = args[0] == "--smoke";
         gpui_platform::application().run(move |cx| {
             bind_navigation(cx);
@@ -226,7 +232,15 @@ fn main() {
                     let root = cx.focus_handle();
                     window.focus(&root, cx);
                     Gallery {
-                        specimen: Specimen::Switch,
+                        specimen: if controls {
+                            Specimen::Controls(
+                                cx.new(|cx| {
+                                    controls::Controls::new(true, false, "live", &panel, cx)
+                                }),
+                            )
+                        } else {
+                            Specimen::Switch
+                        },
                         root,
                         dark: false,
                         checked: false,
@@ -262,9 +276,9 @@ fn main() {
     );
     let mut viewport = size(px(192.), px(96.));
     let specimen = match (state.as_str(), extra) {
-        ("theme", [track, width, interaction, monospace, path]) => {
+        ("theme" | "controls", [track, width, interaction, face_or_panel, path]) => {
             let width: f32 = width.parse().unwrap();
-            viewport = size(px(width), px(580.));
+            viewport = size(px(width), px(if state == "controls" { 648. } else { 580. }));
             let fonts = cx.text_system();
             let names = theme::INTER.map(|w| w.to_string()).into_iter().chain(
                 theme::MONO
@@ -287,12 +301,24 @@ fn main() {
                 theme::VERSION,
                 theme::TRANSITION_MS
             );
-            Specimen::Foundations(foundations::Sheet {
-                width,
-                track: track.clone(),
-                state: interaction.clone(),
-                monospace: monospace.clone(),
-            })
+            if state == "controls" {
+                Specimen::Controls(cx.new(|cx| {
+                    controls::Controls::new(
+                        track == "preview",
+                        theme == "dark",
+                        interaction,
+                        face_or_panel,
+                        cx,
+                    )
+                }))
+            } else {
+                Specimen::Foundations(foundations::Sheet {
+                    width,
+                    track: track.clone(),
+                    state: interaction.clone(),
+                    monospace: face_or_panel.clone(),
+                })
+            }
         }
         ("on" | "off", []) => Specimen::Switch,
         ("horizontal" | "vertical", []) => Specimen::Divider {
