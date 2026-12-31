@@ -21,7 +21,7 @@ mkdirSync(screens, { recursive: true })
 const log = data => appendFileSync(join(screens, 'smoke.log'), data)
 const dir = mkdtempSync(join(tmpdir(), 'preview-'))
 process.chdir(dir)
-copyFileSync(new URL('../tauri/src-tauri/icons/64x64.png', import.meta.url), 'sample.png')
+copyFileSync(new URL('../agentrq/frontend/public/pwa-192x192.png', import.meta.url), 'sample.png')
 writeFileSync('sample.html', '<h1>Local HTML preview</h1>')
 let pdf = '%PDF-1.4\n', xref = 'xref\n0 5\n0000000000 65535 f \n'
 const stream = '0 0.5 0.9 rg 30 30 140 140 re f\n'
