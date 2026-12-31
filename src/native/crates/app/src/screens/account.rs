@@ -140,8 +140,9 @@ impl Page {
     ) -> Div {
         let index = self.serial.get();
         self.serial.set(index + 1);
-        div().flex_shrink_0().child(
+        div().flex().max_w_full().flex_shrink_0().child(
             div()
+                .max_w_full()
                 .id(("account-action", index))
                 .role(Role::Button)
                 .aria_label(label.to_owned())
@@ -696,6 +697,13 @@ impl Page {
 }
 
 impl Page {
+    pub fn save_device(&self, prefs: Value, cx: &mut Context<Self>) {
+        if !self.demo {
+            let _ = self
+                .desktop
+                .update(cx, |d, _| d.dispatch(crate::worker::Command::Device(prefs)));
+        }
+    }
     pub fn sign_out(&self, cx: &mut Context<Self>) {
         let _ = self
             .desktop

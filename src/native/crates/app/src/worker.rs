@@ -168,6 +168,7 @@ async fn run(
             }
         };
         let local = device::open(&session.id, &session.api, &user).ok();
+        crate::screens::account_notifications::restore(&session.id, local.as_ref());
         let landing = crate::screens::account::landing(&user);
         let _ = out
             .send(Update::Signed(

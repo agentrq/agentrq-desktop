@@ -4,10 +4,10 @@
 
 //! Device-local timed notification rules, scoped to a profile.
 use super::account::*;
+use gpui::{FontWeight, Role, Toggled, div, rgb};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
-    time::{Duration, Instant},
 };
 const TYPES: [(&str, &str); 5] = [
     ("task.created", "Task Created"),
@@ -18,11 +18,11 @@ const TYPES: [(&str, &str); 5] = [
 ];
 #[derive(Clone)]
 struct Rule {
-    until: Instant,
+    until: i64,
     kinds: Vec<&'static str>,
 }
 impl Rule {
-    fn active(&self, kind: &str, now: Instant) -> bool {
+    fn active(&self, kind: &str, now: i64) -> bool {
         now < self.until && self.kinds.contains(&kind)
     }
 }
@@ -34,59 +34,183 @@ pub(crate) fn muted(profile: &str, kind: &str) -> bool {
         .and_then(|rules| {
             rules
                 .get(profile)
-                .map(|rule| rule.active(kind, Instant::now()))
+                .map(|rule| rule.active(kind, chrono::Utc::now().timestamp()))
         })
         .unwrap_or_default()
 }
-pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
-    let mut b = col().gap(px(16.));
-    if p.data["user"]["closed"].is_null() {
-        let on = p.data["settings"]["settings"]["email"]["news"] == "on";
-        b = b
-            .child(p.heading("Email"))
+fn decode(raw: &str, now: i64) -> Option<Rule> {
+    let value: Value = serde_json::from_str(raw).ok()?;
+    let until = value["until"].as_i64()?;
+    let kinds: Vec<_> = TYPES
+        .iter()
+        .map(|t| t.0)
+        .filter(|k| list(&value["kinds"]).iter().any(|v| v == k))
+        .collect();
+    (until > now && !kinds.is_empty()).then_some(Rule { until, kinds })
+}
+pub(crate) fn restore(profile: &str, local: Option<&client::local::Local>) {
+    let raw = local
+        .and_then(|l| l.settings.preferences.get("accountSilence"))
+        .map_or("", String::as_str);
+    if let Ok(mut rules) = RULES.lock() {
+        rules.remove(profile);
+        if let Some(rule) = decode(raw, chrono::Utc::now().timestamp()) {
+            rules.insert(profile.into(), rule);
+        }
+    }
+}
+fn save(p: &Page, rule: Option<Rule>, cx: &mut Ctx<Page>) {
+    let raw = rule
+        .as_ref()
+        .map(|r| json!({"until":r.until,"kinds":r.kinds}).to_string())
+        .unwrap_or_default();
+    if let Ok(mut rules) = RULES.lock() {
+        rules.remove(&p.profile);
+        if let Some(rule) = rule {
+            rules.insert(p.profile.clone(), rule);
+        }
+    }
+    p.save_device(json!({"accountSilence":raw}), cx);
+}
+fn switch(
+    p: &Page,
+    key: &'static str,
+    name: &'static str,
+    on: bool,
+    icon: Option<&str>,
+    cx: &Ctx<Page>,
+) -> View {
+    let (bg, border, knob) = match (p.dark, on) {
+        (true, true) => (p.p.accent, p.p.accent, p.p.stage),
+        (false, true) => (p.p.ink, p.p.ink, p.p.stage),
+        (true, false) => (p.p.rail, p.p.idle, p.p.quiet),
+        _ => (p.p.line, p.p.rail, p.p.stage),
+    };
+    col().child(
+        div()
+            .id(key)
+            .role(Role::Switch)
+            .aria_label(name)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .p(px(16.))
+            .rounded(px(4.))
+            .bg(rgb(if p.dark { 0x202023 } else { p.p.hover }))
+            .focus_visible(|d| d.border_1().border_color(rgb(p.p.muted)))
+            .when_some(icon, |d, path| {
+                d.child(
+                    div()
+                        .p(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.p.line))
+                        .rounded(px(4.))
+                        .bg(rgb(p.p.stage))
+                        .child(ui::icons::icon(
+                            &format!("<path d='{path}'/>"),
+                            16.,
+                            p.p.accent,
+                        )),
+                )
+            })
             .child(
-                row()
-                    .child(p.help("News about new features"))
+                line(name, 12., 16., p.p.button)
+                    .font_weight(FontWeight::BOLD)
+                    .flex_1(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .w(px(44.))
+                    .h(px(24.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(border))
+                    .bg(rgb(bg))
                     .child(
-                        p.button(if on { "On" } else { "Off" }, cx, move |p, _, cx| {
-                            let patch = json!({"email":{"news":if on{"off"}else{"on"}}});
-                            p.run(
-                                request!(r::put_account_settings(&Default::default()).json(&patch)),
-                                |p, v, _| p.data["settings"] = v,
-                                cx,
-                            )
-                        }),
+                        div()
+                            .ml(px(if on { 23. } else { 3. }))
+                            .size(px(16.))
+                            .rounded_full()
+                            .bg(rgb(knob)),
                     ),
             )
+            .on_click(cx.listener(move |p, _, _, cx| {
+                if key == "news" {
+                    let patch = json!({"email":{"news":if on{"off"}else{"on"}}});
+                    if p.demo {
+                        p.data["settings"]["settings"]["email"] = patch["email"].clone()
+                    } else {
+                        p.run(
+                            request!(r::put_account_settings(&Default::default()).json(&patch)),
+                            |p, v, _| p.data["settings"] = v,
+                            cx,
+                        )
+                    }
+                } else {
+                    p.choices.insert(key.into(), (!on).to_string());
+                }
+                cx.notify()
+            })),
+    )
+}
+pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
+    let mut b = col().gap(px(8.));
+    if p.data["user"]["closed"].is_null() {
+        let on = p.data["settings"]["settings"]["email"]["news"] == "on";
+        b=b.child(line("Email",12.,16.,p.p.button).font_weight(FontWeight::BOLD))
+            .child(switch(p,"news","News about new features",on,None,cx))
+            .child(line("Off unless you turn it on. Emails about terms, security and changes to the service come either way.",11.,16.,p.p.quiet).mb(px(24.)))
     }
-    b = b.child(p.heading("Silence notifications"));
+    b = b.child(
+        line("SILENCE TOASTS ON THIS DEVICE", 10., 15., p.p.muted)
+            .font_weight(FontWeight::BOLD)
+            .mb(px(8.)),
+    );
     let id = p.profile.clone();
     let existing = RULES.lock().ok().and_then(|rules| rules.get(&id).cloned());
-    if let Some(rule) = existing.filter(|r| r.until > Instant::now()) {
+    if let Some(rule) = existing.filter(|r| r.until > chrono::Utc::now().timestamp()) {
+        let labels = TYPES
+            .iter()
+            .filter(|t| rule.kinds.contains(&t.0))
+            .map(|t| t.1)
+            .collect::<Vec<_>>();
+        let label = if labels.len() == TYPES.len() {
+            "All toasts".to_owned()
+        } else {
+            labels.join(", ")
+        };
+        let until = chrono::DateTime::from_timestamp(rule.until, 0)
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%a %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default();
         return b
-            .child(
-                p.help(format!(
-                    "Silenced for {} more minutes.",
-                    rule.until
-                        .saturating_duration_since(Instant::now())
-                        .as_secs()
-                        .div_ceil(60)
-                )),
-            )
-            .child(p.button("Turn back on", cx, move |_, _, _| {
-                if let Ok(mut rules) = RULES.lock() {
-                    rules.remove(&id);
-                }
-            }));
+            .child(p.help(format!("{label} silenced until {until}.")))
+            .child(p.button("Turn back on", cx, |p, _, cx| save(p, None, cx)));
     }
-    for (key, label) in TYPES {
-        b = b.child(p.toggle(key, label, p.checked(key, true), cx))
+    let icons = [
+        "M12 4v16m8-8H4",
+        "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z",
+        "M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z",
+        super::account_icons::path("danger"),
+        super::account_icons::path("connections"),
+    ];
+    for ((key, label), icon) in TYPES.into_iter().zip(icons) {
+        b = b.child(switch(p, key, label, p.checked(key, true), Some(icon), cx));
     }
     let minutes = p
         .choices
         .get("minutes")
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(60);
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(30);
     let mut durations = row();
     for (n, label) in [
         (15, "15m"),
@@ -105,7 +229,7 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
         ))
     }
     b.child(durations)
-        .child(p.button("Silence", cx, move |p, _, _| {
+        .child(p.button("Silence", cx, move |p, _, cx| {
             let kinds = TYPES
                 .iter()
                 .map(|t| t.0)
@@ -115,25 +239,19 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
                 p.error = "Select at least one notification type.".into();
                 return;
             }
-            if let Ok(mut rules) = RULES.lock() {
-                rules.insert(
-                    id.clone(),
-                    Rule {
-                        until: Instant::now() + Duration::from_secs(minutes * 60),
-                        kinds,
-                    },
-                );
-            }
+            save(p,Some(Rule{until:chrono::Utc::now().timestamp()+minutes*60,kinds}),cx);
         }))
+        .child(p.help("Holds back pop-ups on this device for the time picked. Email, push and Slack are not affected."))
 }
 #[test]
 fn expiry_and_category() {
-    let now = Instant::now();
-    let r = Rule {
-        until: now + Duration::from_secs(1),
-        kinds: vec!["task.status"],
-    };
-    assert!(r.active("task.status", now));
+    let raw = r#"{"until":110,"kinds":["task.status","unknown"]}"#;
+    let r = decode(raw, 109).unwrap();
+    assert!(r.active("task.status", 109));
     assert!(!r.active("task.status", r.until));
-    assert!(!r.active("reply.received", now));
+    assert!(!r.active("reply.received", 109));
+    assert!(!r.active("unknown", 109));
+    assert!(decode(raw, 110).is_none());
+    assert!(decode("broken", 0).is_none());
+    assert!(decode(r#"{"until":110,"kinds":[]}"#, 109).is_none());
 }
