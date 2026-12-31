@@ -560,3 +560,7 @@ fn pinned_offline_board() {
     })
     .unwrap();
 }
+
+#[cfg(feature = "preview")]
+#[path = "smoke.rs"]
+pub mod smoke;

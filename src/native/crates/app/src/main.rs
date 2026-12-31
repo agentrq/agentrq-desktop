@@ -88,7 +88,7 @@ fn main() -> std::io::Result<()> {
                     .trim_end_matches(".desktop")
                     .to_owned(),
             ),
-            window_bounds: Some(if opts.demo {
+            window_bounds: Some(if opts.demo && system::smoke_directory().is_none() {
                 WindowBounds::Windowed(Bounds::centered(None, viewport, cx))
             } else {
                 system::restore(&root, cx)
@@ -97,6 +97,10 @@ fn main() -> std::io::Result<()> {
         };
         cx.open_window(options, |w, cx| {
             cx.new(|cx| {
+                #[cfg(feature = "preview")]
+                if system::smoke_directory().is_some() {
+                    shell::smoke::run(w, cx);
+                }
                 system::listen(
                     w,
                     cx,

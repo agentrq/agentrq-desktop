@@ -62,6 +62,8 @@ enum Popup {
     Help,
     New,
 }
+#[cfg(feature = "preview")]
+pub use connection::smoke;
 pub struct Desktop {
     #[cfg(feature = "voice")]
     voice: Option<dictation::State>,
