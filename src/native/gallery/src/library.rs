@@ -482,3 +482,56 @@ impl Render for Library {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Library;
+    use gpui::{Focusable, TestAppContext, point, px, size};
+
+    #[gpui::test]
+    fn command_and_prompt_actions(cx: &mut TestAppContext) {
+        cx.update(ui::bind_navigation);
+        let (view, cx) = cx.add_window_view(|w, cx| Library::new("overlays".into(), false, w, cx));
+        cx.simulate_resize(size(px(720.), px(520.)));
+        cx.update(|w, app| w.draw(app).clear(app));
+        cx.simulate_click(point(px(25.), px(28.)), Default::default());
+        cx.update(|w, app| {
+            w.draw(app).clear(app);
+            assert!(view.read(app).overlay.is_some());
+        });
+        cx.simulate_keystrokes("down enter");
+        cx.update(|w, app| {
+            w.draw(app).clear(app);
+            assert!(view.read(app).overlay.is_none());
+            assert_eq!(view.read(app).output, "Chosen(1)");
+        });
+        cx.simulate_click(point(px(94.), px(28.)), Default::default());
+        cx.update(|w, app| w.draw(app).clear(app));
+        cx.simulate_input("reports");
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, app| assert_eq!(view.read(app).output, "Chosen(2)"));
+    }
+
+    #[gpui::test]
+    fn compose_and_send(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|w, cx| Library::new("composer".into(), true, w, cx));
+        let editor = cx.update(|w, app| {
+            let editor = view.read(app).editor.clone();
+            w.focus(&editor.focus_handle(app), app);
+            w.draw(app).clear(app);
+            editor
+        });
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, app| assert!(editor.read(app).value().ends_with("/review ")));
+        cx.simulate_keystrokes("ctrl-a ctrl-x ctrl-v ctrl-z");
+        cx.update(|_, app| assert_eq!(editor.read(app).value(), ""));
+        cx.simulate_keystrokes("ctrl-shift-z shift-enter");
+        cx.simulate_input("@S");
+        cx.simulate_keystrokes("enter enter");
+        cx.update(|_, app| {
+            assert_eq!(view.read(app).output, "Hello 👋 مرحبا\n/review \n@Sam ");
+            assert!(editor.read(app).value().is_empty());
+            assert!(editor.read(app).attachments.is_empty());
+        });
+    }
+}
