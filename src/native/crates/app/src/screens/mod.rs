@@ -16,7 +16,6 @@ mod git_hub_callback;
 mod git_lab_callback;
 mod hook_new;
 mod hook_registration;
-mod hooks;
 mod invitation;
 mod invitation_accept;
 mod invitations;
@@ -111,7 +110,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V009" => return Outlet::Account(git_lab_callback::render),
         "V010" => hook_new::render,
         "V011" => hook_registration::render,
-        "V012" => hooks::render,
+        "V012" => return Outlet::Operations("V012"),
         "V013" => kanban_board::render,
         "V014" => kanban::render,
         "V015" => return Outlet::Account(license_locked::render),

@@ -87,6 +87,8 @@ macro_rules! save {
 mod event_detail;
 #[path = "events.rs"]
 mod events;
+#[path = "hooks.rs"]
+mod hooks;
 
 pub(crate) fn page(
     key: &'static str,
@@ -180,6 +182,7 @@ struct Ops {
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
+        "V012" => hooks::load(api, id).await,
         "V006" => event_detail::load(api, id).await,
         "V007" => events::load(api, id).await,
         _ => unreachable!(),
@@ -241,6 +244,7 @@ impl Ops {
         if self.demo {
             self.data = match key {
                 // Demo page
+                "V012" => hooks::demo(&id),
                 "V006" => event_detail::demo(&id),
                 "V007" => events::demo(&id),
                 _ => unreachable!(),
@@ -509,6 +513,7 @@ impl Ops {
         } else if key == "c" && e.keystroke.modifiers == Modifiers::default() {
             match self.key {
                 "V007" => self.open("New event", Value::Null),
+                "V012" => self.go("/events/hooks/new".into(), cx),
                 _ => return,
             }
         } else {
@@ -541,6 +546,7 @@ impl Render for Ops {
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
+                "V012" => hooks::render(self, cx),
                 "V006" => event_detail::render(self, cx),
                 "V007" => events::render(self, cx),
                 _ => unreachable!(),
