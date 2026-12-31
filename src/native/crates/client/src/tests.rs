@@ -12,6 +12,7 @@ use serde_json::json;
 #[tokio::test]
 async fn server_failures_and_encoded_routes() {
     let server = TestServer::start(|r| match r.target.as_str() {
+        "/base/api/v1/sentry" => reply("200 OK", &[], "null"),
         "/base/api/v1/workspaces" => {
             reply("503 Unavailable", &[], r#"{"error":{"message":"upgrade"}}"#)
         }
@@ -26,6 +27,7 @@ async fn server_failures_and_encoded_routes() {
         matches!(get_workspaces().send(&api).await,Err(Error::Maintenance(v)) if v["error"]["message"]=="upgrade")
     );
     assert_eq!(server.requests().len(), 1);
+    assert!(get_sentry().send(&api).await.unwrap().is_null());
     let ws = get_workspaces_id("a b")
         .query("filter", "a&b")
         .send(&api)

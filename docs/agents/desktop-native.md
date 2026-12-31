@@ -40,6 +40,13 @@ DISPLAY. For edits, copy from your worktree root with
 `docker cp src/native/. "$box":/repo/src/native` and rebuild. Remove the
 disposable container with `docker rm -f "$box"` when done.
 
+## Frontend drift
+
+The inventory job compares both pins with the native route table, the bridge
+members in platform.tsv and the Rust request constructors. Keep the frontend
+caller names after the dash on each shared constructor. Leave native-only
+requests unmarked. When adding a URL builder, test its expansion in drift.test.mjs.
+
 ## Add a screen
 
 Find the outlet ID in `routes.tsv`, then its module in

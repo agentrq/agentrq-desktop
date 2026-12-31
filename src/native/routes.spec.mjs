@@ -11,6 +11,9 @@ import { routes } from '../agentrq/frontend/src/app.js'
 import { addOnsOn } from '../agentrq/frontend/src/addOnRegistry.js'
 import { accountSettingsTabs, registeredAddOns, workspaceSettingsTabs } from '../agentrq/frontend/src/addons.js'
 
+import { members } from '../agentrq/desktop/src/contract.js'
+import { differences, frontend, nativeCalls } from './drift.mjs'
+
 const server = vi.hoisted(() => ({ addons: [] }))
 vi.mock('../agentrq/frontend/src/api.js', async original => ({
   ...(await original()), fetchUser: async () => server,
@@ -30,6 +33,31 @@ async function resolve(component) {
   expect(fixtures.has(path), String(path)).toBe(true)
   return fixtures.get(path)
 }
+
+const inScope = path => path !== '/extensions' && !path.startsWith('/extensions/')
+
+test('native routes, requests and bridge members match both frontend pins', () => {
+  const read = file => readFileSync(import.meta.dirname + '/' + file, 'utf8')
+  // List the paths before loading components. A brand new view need not
+  // have a fixture yet, and must not prevent the rest of the diagnostics.
+  function paths(records, parent = '') {
+    return records.flatMap(record => {
+      const path = record.path.startsWith('/') ? record.path : parent + '/' + record.path
+      return inScope(path) ? [path, ...paths(record.children ?? [], path)] : []
+    })
+  }
+  const table = name => read(name + '.tsv').trimEnd().split(/\r?\n/).slice(1).map(line => line.split('\t'))
+  const bridge = table('platform').filter(([line]) => line >= 154 && line <= 178)
+    .flatMap(([, label]) => label.split(', '))
+  const contract = members().map(([path]) => path).filter(path =>
+    !path.startsWith('extensions.') && path !== 'sidePanel.pages')
+  const drift = [
+    ...differences('route', paths(routes), table('routes').map(([path]) => path)),
+    ...differences('API', frontend(), nativeCalls(read('crates/client/src/routes.rs'))),
+    ...differences('bridge', contract, bridge),
+  ]
+  expect(drift, drift.join('\n')).toEqual([])
+})
 
 test('all desktop paths, nested outlets and server gates match the review', async () => {
   const enabled = registeredAddOns().map(a => a.name)
@@ -51,7 +79,7 @@ test('all desktop paths, nested outlets and server gates match the review', asyn
   async function visit(records, parent = '') {
     for (const record of records) {
       const path = record.path.startsWith('/') ? record.path : parent + '/' + record.path
-      if (path === "/extensions" || path.startsWith("/extensions/")) continue
+      if (!inScope(path)) continue
       const { meta = {}, redirect, component, components = component ? { default: component } : {} } = record
       const targets = async addons => {
         server.addons = addons

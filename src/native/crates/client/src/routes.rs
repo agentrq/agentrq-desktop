@@ -1993,117 +1993,117 @@ record!(
         version: i64 = "version",
     }
 );
-/// GET /api/v1/auth/config
+/// GET /api/v1/auth/config — fetchAuthConfig, fetchSignInConfig
 pub fn get_auth_config() -> Request<GetAuthConfigReply> {
     Request::new(Method::GET, "/api/v1/auth/config", &[])
 }
-/// POST /api/v1/auth/root/login
+/// POST /api/v1/auth/root/login — submitRootLogin
 pub fn post_auth_root_login(body: &PostAuthRootLoginBody) -> Request<PostAuthRootLoginReply> {
     Request::new(Method::POST, "/api/v1/auth/root/login", &[]).json(body)
 }
-/// POST /api/v1/auth/refresh
+/// POST /api/v1/auth/refresh — renew
 pub fn post_auth_refresh() -> Request<PostAuthRefreshReply> {
     Request::new(Method::POST, "/api/v1/auth/refresh", &[])
 }
-/// POST /api/v1/auth/refresh/account
+/// POST /api/v1/auth/refresh/account — changeAccount
 pub fn post_auth_refresh_account(
     body: &PostAuthRefreshAccountBody,
 ) -> Request<PostAuthRefreshAccountReply> {
     Request::new(Method::POST, "/api/v1/auth/refresh/account", &[]).json(body)
 }
-/// GET /api/v1/auth/user
+/// GET /api/v1/auth/user — checkAuth, fetchLicenseNotice, fetchUser
 pub fn get_auth_user() -> Request<AuthenticatedUser> {
     Request::new(Method::GET, "/api/v1/auth/user", &[])
 }
-/// POST /api/v1/auth/logout
+/// POST /api/v1/auth/logout — endSession, logout
 pub fn post_auth_logout() -> Request<()> {
     Request::new(Method::POST, "/api/v1/auth/logout", &[])
 }
-/// GET /api/v1/workspaces
+/// GET /api/v1/workspaces — fetchWorkspaces
 pub fn get_workspaces() -> Request<GetWorkspacesReply> {
     Request::new(Method::GET, "/api/v1/workspaces", &[])
 }
-/// POST /api/v1/workspaces
+/// POST /api/v1/workspaces — createWorkspace
 pub fn post_workspaces(body: &PostWorkspacesBody) -> Request<PostWorkspacesReply> {
     Request::new(Method::POST, "/api/v1/workspaces", &[]).json(body)
 }
-/// POST /api/v1/workspaces/supervisor
+/// POST /api/v1/workspaces/supervisor — ensureSupervisorWorkspace
 pub fn post_workspaces_supervisor() -> Request<PostWorkspacesSupervisorReply> {
     Request::new(Method::POST, "/api/v1/workspaces/supervisor", &[])
 }
-/// GET /api/v1/workspaces/{id}
+/// GET /api/v1/workspaces/{id} — getWorkspace
 pub fn get_workspaces_id(id: &str) -> Request<GetWorkspacesIdReply> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}", &[id])
 }
-/// PATCH /api/v1/workspaces/{id}
+/// PATCH /api/v1/workspaces/{id} — updateWorkspace
 pub fn patch_workspaces_id(
     id: &str,
     body: &PatchWorkspacesIdBody,
 ) -> Request<PatchWorkspacesIdReply> {
     Request::new(Method::PATCH, "/api/v1/workspaces/{id}", &[id]).json(body)
 }
-/// DELETE /api/v1/workspaces/{id}
+/// DELETE /api/v1/workspaces/{id} — deleteWorkspace
 pub fn delete_workspaces_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/workspaces/{id}", &[id])
 }
-/// GET /api/v1/workspaces/{id}/token
+/// GET /api/v1/workspaces/{id}/token — getWorkspaceToken
 pub fn get_workspaces_id_token(id: &str) -> Request<GetWorkspacesIdTokenReply> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/token", &[id])
 }
-/// POST /api/v1/workspaces/{id}/archive
+/// POST /api/v1/workspaces/{id}/archive — archiveWorkspace
 pub fn post_workspaces_id_archive(id: &str) -> Request<PostWorkspacesIdArchiveReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/archive", &[id])
 }
-/// POST /api/v1/workspaces/{id}/forks
+/// POST /api/v1/workspaces/{id}/forks — forkWorkspace
 pub fn post_workspaces_id_forks(
     id: &str,
     body: &PostWorkspacesIdForksBody,
 ) -> Request<PostWorkspacesIdForksReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/forks", &[id]).json(body)
 }
-/// POST /api/v1/workspaces/{id}/merge
+/// POST /api/v1/workspaces/{id}/merge — mergeFork
 pub fn post_workspaces_id_merge(
     id: &str,
     body: &PostWorkspacesIdMergeBody,
 ) -> Request<PostWorkspacesIdMergeReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/merge", &[id]).json(body)
 }
-/// POST /api/v1/workspaces/{id}/unarchive
+/// POST /api/v1/workspaces/{id}/unarchive — unarchiveWorkspace
 pub fn post_workspaces_id_unarchive(id: &str) -> Request<PostWorkspacesIdUnarchiveReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/unarchive", &[id])
 }
-/// POST /api/v1/workspaces/{id}/reset-id
+/// POST /api/v1/workspaces/{id}/reset-id — resetWorkspaceId
 pub fn post_workspaces_id_reset_id(
     id: &str,
     body: &PostWorkspacesIdResetIdBody,
 ) -> Request<PostWorkspacesIdResetIdReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/reset-id", &[id]).json(body)
 }
-/// GET /api/v1/stats
+/// GET /api/v1/stats — fetchUserStats
 pub fn get_stats() -> Request<UserStats> {
     Request::new(Method::GET, "/api/v1/stats", &[])
 }
-/// GET /api/v1/stats/latency
+/// GET /api/v1/stats/latency — fetchUserTaskLatency
 pub fn get_stats_latency() -> Request<TaskLatencyStats> {
     Request::new(Method::GET, "/api/v1/stats/latency", &[])
 }
-/// GET /api/v1/workspaces/{id}/terminal-text
+/// GET /api/v1/workspaces/{id}/terminal-text — getTerminalText
 pub fn get_workspaces_id_terminal_text(id: &str) -> Request<TerminalText> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/terminal-text", &[id])
 }
-/// GET /api/v1/workspaces/{id}/stats
+/// GET /api/v1/workspaces/{id}/stats — fetchWorkspaceStats
 pub fn get_workspaces_id_stats(id: &str) -> Request<WorkspaceStats> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/stats", &[id])
 }
-/// GET /api/v1/workspaces/{id}/stats/latency
+/// GET /api/v1/workspaces/{id}/stats/latency — fetchWorkspaceTaskLatency
 pub fn get_workspaces_id_stats_latency(id: &str) -> Request<TaskLatencyStats> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/stats/latency", &[id])
 }
-/// GET /api/v1/workspaces/{id}/memories
+/// GET /api/v1/workspaces/{id}/memories — fetchWorkspaceMemories
 pub fn get_workspaces_id_memories(id: &str) -> Request<GetWorkspacesIdMemoriesReply> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/memories", &[id])
 }
-/// GET /api/v1/workspaces/{id}/memories/{name}
+/// GET /api/v1/workspaces/{id}/memories/{name} — getWorkspaceMemory
 pub fn get_workspaces_id_memories_name(
     id: &str,
     name: &str,
@@ -2114,110 +2114,110 @@ pub fn get_workspaces_id_memories_name(
         &[id, name],
     )
 }
-/// GET /api/v1/account/settings
+/// GET /api/v1/account/settings — fetchAccountSettings
 pub fn get_account_settings() -> Request<GetAccountSettingsReply> {
     Request::new(Method::GET, "/api/v1/account/settings", &[])
 }
-/// PUT /api/v1/account/settings
+/// PUT /api/v1/account/settings — updateAccountSettings
 pub fn put_account_settings(body: &PutAccountSettingsBody) -> Request<PutAccountSettingsReply> {
     Request::new(Method::PUT, "/api/v1/account/settings", &[]).json(body)
 }
-/// DELETE /api/v1/account
+/// DELETE /api/v1/account — deleteAccount
 pub fn delete_account(body: &DeleteAccountBody) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/account", &[]).json(body)
 }
-/// GET /api/v1/account/export
+/// GET /api/v1/account/export — exportAccountData
 pub fn get_account_export() -> Request<Vec<u8>> {
     Request::new(Method::GET, "/api/v1/account/export", &[]).binary()
 }
-/// GET /api/v1/account/import
+/// GET /api/v1/account/import — getAccountImport
 pub fn get_account_import() -> Request<AccountImportResponse> {
     Request::new(Method::GET, "/api/v1/account/import", &[])
 }
-/// POST /api/v1/account/import
+/// POST /api/v1/account/import — importAccountData, importAccountText
 pub fn post_account_import(bytes: Vec<u8>) -> Request<ImportResult> {
     Request::new(Method::POST, "/api/v1/account/import", &[]).upload(bytes, "application/gzip")
 }
-/// POST /api/v1/account/import/files/stop
+/// POST /api/v1/account/import/files/stop — stopAccountImportFiles
 pub fn post_account_import_files_stop() -> Request<AccountImportResponse> {
     Request::new(Method::POST, "/api/v1/account/import/files/stop", &[])
 }
-/// GET /api/v1/data/{kind}/export
+/// GET /api/v1/data/{kind}/export — exportDataFile
 pub fn get_data_kind_export(kind: &str) -> Request<Vec<u8>> {
     Request::new(Method::GET, "/api/v1/data/{kind}/export", &[kind]).binary()
 }
-/// GET /api/v1/data/{kind}/import
+/// GET /api/v1/data/{kind}/import — getDataFileImport
 pub fn get_data_kind_import(kind: &str) -> Request<AccountImportResponse> {
     Request::new(Method::GET, "/api/v1/data/{kind}/import", &[kind])
 }
-/// POST /api/v1/data/{kind}/import
+/// POST /api/v1/data/{kind}/import — importDataFile, importDataFileText
 pub fn post_data_kind_import(kind: &str, bytes: Vec<u8>) -> Request<AccountImportResponse> {
     Request::new(Method::POST, "/api/v1/data/{kind}/import", &[kind])
         .upload(bytes, "application/gzip")
 }
-/// GET /api/v1/account/paused-tasks
+/// GET /api/v1/account/paused-tasks — fetchPausedTasks
 pub fn get_account_paused_tasks() -> Request<GetAccountPausedTasksReply> {
     Request::new(Method::GET, "/api/v1/account/paused-tasks", &[])
 }
-/// POST /api/v1/account/paused-tasks/start
+/// POST /api/v1/account/paused-tasks/start — startPausedTasks
 pub fn post_account_paused_tasks_start(
     body: &PostAccountPausedTasksStartBody,
 ) -> Request<PostAccountPausedTasksStartReply> {
     Request::new(Method::POST, "/api/v1/account/paused-tasks/start", &[]).json(body)
 }
-/// GET /api/v1/account/paused-work
+/// GET /api/v1/account/paused-work — fetchPausedWork
 pub fn get_account_paused_work() -> Request<GetAccountPausedWorkReply> {
     Request::new(Method::GET, "/api/v1/account/paused-work", &[])
 }
-/// POST /api/v1/account/paused-work/start
+/// POST /api/v1/account/paused-work/start — startPausedWork
 pub fn post_account_paused_work_start(
     body: &PostAccountPausedWorkStartBody,
 ) -> Request<PostAccountPausedWorkStartReply> {
     Request::new(Method::POST, "/api/v1/account/paused-work/start", &[]).json(body)
 }
-/// GET /api/v1/account/presets
+/// GET /api/v1/account/presets — listAccountPresets
 pub fn get_account_presets() -> Request<GetAccountPresetsReply> {
     Request::new(Method::GET, "/api/v1/account/presets", &[])
 }
-/// POST /api/v1/account/presets
+/// POST /api/v1/account/presets — createAccountPreset
 pub fn post_account_presets(body: &PostAccountPresetsBody) -> Request<PostAccountPresetsReply> {
     Request::new(Method::POST, "/api/v1/account/presets", &[]).json(body)
 }
-/// PUT /api/v1/account/presets/{name}
+/// PUT /api/v1/account/presets/{name} — updateAccountPreset
 pub fn put_account_presets_name(
     name: &str,
     body: &PutAccountPresetsNameBody,
 ) -> Request<PutAccountPresetsNameReply> {
     Request::new(Method::PUT, "/api/v1/account/presets/{name}", &[name]).json(body)
 }
-/// DELETE /api/v1/account/presets/{name}
+/// DELETE /api/v1/account/presets/{name} — deleteAccountPreset
 pub fn delete_account_presets_name(name: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/account/presets/{name}", &[name])
 }
-/// GET /api/v1/workspaces/{id}/git-sync
+/// GET /api/v1/workspaces/{id}/git-sync — getGitSync
 pub fn get_workspaces_id_git_sync(id: &str) -> Request<GitSync> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/git-sync", &[id])
 }
-/// PUT /api/v1/workspaces/{id}/git-sync
+/// PUT /api/v1/workspaces/{id}/git-sync — saveGitSync
 pub fn put_workspaces_id_git_sync(id: &str, body: &PutWorkspacesIdGitSyncBody) -> Request<GitSync> {
     Request::new(Method::PUT, "/api/v1/workspaces/{id}/git-sync", &[id]).json(body)
 }
-/// DELETE /api/v1/workspaces/{id}/git-sync
+/// DELETE /api/v1/workspaces/{id}/git-sync — deleteGitSync
 pub fn delete_workspaces_id_git_sync(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/workspaces/{id}/git-sync", &[id])
 }
-/// GET /api/v1/workspaces/{id}/presets
+/// GET /api/v1/workspaces/{id}/presets — listWorkspacePresets
 pub fn get_workspaces_id_presets(id: &str) -> Request<GetWorkspacesIdPresetsReply> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/presets", &[id])
 }
-/// POST /api/v1/workspaces/{id}/presets
+/// POST /api/v1/workspaces/{id}/presets — createWorkspacePreset
 pub fn post_workspaces_id_presets(
     id: &str,
     body: &PostWorkspacesIdPresetsBody,
 ) -> Request<PostWorkspacesIdPresetsReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/presets", &[id]).json(body)
 }
-/// PUT /api/v1/workspaces/{id}/presets/{name}
+/// PUT /api/v1/workspaces/{id}/presets/{name} — updateWorkspacePreset
 pub fn put_workspaces_id_presets_name(
     id: &str,
     name: &str,
@@ -2230,7 +2230,7 @@ pub fn put_workspaces_id_presets_name(
     )
     .json(body)
 }
-/// DELETE /api/v1/workspaces/{id}/presets/{name}
+/// DELETE /api/v1/workspaces/{id}/presets/{name} — deleteWorkspacePreset
 pub fn delete_workspaces_id_presets_name(id: &str, name: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
@@ -2238,11 +2238,11 @@ pub fn delete_workspaces_id_presets_name(id: &str, name: &str) -> Request<()> {
         &[id, name],
     )
 }
-/// GET /api/v1/workspaces/{id}/skills
+/// GET /api/v1/workspaces/{id}/skills — searchWorkspaceSkills
 pub fn get_workspaces_id_skills(id: &str) -> Request<GetWorkspacesIdSkillsReply> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/skills", &[id])
 }
-/// GET /api/v1/workspaces/{id}/skills/{name}
+/// GET /api/v1/workspaces/{id}/skills/{name} — getWorkspaceSkill
 pub fn get_workspaces_id_skills_name(
     id: &str,
     name: &str,
@@ -2253,7 +2253,7 @@ pub fn get_workspaces_id_skills_name(
         &[id, name],
     )
 }
-/// PATCH /api/v1/workspaces/{id}/skills/{name}
+/// PATCH /api/v1/workspaces/{id}/skills/{name} — setWorkspaceSkillEnabled
 pub fn patch_workspaces_id_skills_name(
     id: &str,
     name: &str,
@@ -2266,7 +2266,7 @@ pub fn patch_workspaces_id_skills_name(
     )
     .json(body)
 }
-/// GET /api/v1/workspaces/{id}/skills/{name}/files/{path}
+/// GET /api/v1/workspaces/{id}/skills/{name}/files/{path} — getWorkspaceSkillFile
 pub fn get_workspaces_id_skills_name_files_path(
     id: &str,
     name: &str,
@@ -2278,85 +2278,85 @@ pub fn get_workspaces_id_skills_name_files_path(
         &[id, name, path],
     )
 }
-/// GET /api/v1/pano
+/// GET /api/v1/pano — listPanoDocs
 pub fn get_pano() -> Request<GetPanoReply> {
     Request::new(Method::GET, "/api/v1/pano", &[])
 }
-/// POST /api/v1/pano
+/// POST /api/v1/pano — createPanoDoc
 pub fn post_pano(body: &SavePanoDocRequest) -> Request<PanoDocResponse> {
     Request::new(Method::POST, "/api/v1/pano", &[]).json(body)
 }
-/// GET /api/v1/pano/{id}
+/// GET /api/v1/pano/{id} — getPanoDoc
 pub fn get_pano_id(id: &str) -> Request<PanoDocResponse> {
     Request::new(Method::GET, "/api/v1/pano/{id}", &[id])
 }
-/// PUT /api/v1/pano/{id}
+/// PUT /api/v1/pano/{id} — updatePanoDoc
 pub fn put_pano_id(id: &str, body: &SavePanoDocRequest) -> Request<PanoDocResponse> {
     Request::new(Method::PUT, "/api/v1/pano/{id}", &[id]).json(body)
 }
-/// DELETE /api/v1/pano/{id}
+/// DELETE /api/v1/pano/{id} — deletePanoDoc
 pub fn delete_pano_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/pano/{id}", &[id])
 }
-/// POST /api/v1/pano/{id}/comments
+/// POST /api/v1/pano/{id}/comments — addPanoComment
 pub fn post_pano_id_comments(
     id: &str,
     body: &PostPanoIdCommentsBody,
 ) -> Request<PostPanoIdCommentsReply> {
     Request::new(Method::POST, "/api/v1/pano/{id}/comments", &[id]).json(body)
 }
-/// POST /api/v1/pano/{id}/attachments
+/// POST /api/v1/pano/{id}/attachments — attachPanoFiles
 pub fn post_pano_id_attachments(
     id: &str,
     body: &PostPanoIdAttachmentsBody,
 ) -> Request<PostPanoIdAttachmentsReply> {
     Request::new(Method::POST, "/api/v1/pano/{id}/attachments", &[id]).json(body)
 }
-/// GET /api/v1/skills
+/// GET /api/v1/skills — searchSkills
 pub fn get_skills() -> Request<GetSkillsReply> {
     Request::new(Method::GET, "/api/v1/skills", &[])
 }
-/// POST /api/v1/skills/import
+/// POST /api/v1/skills/import — importSkills
 pub fn post_skills_import(body: &PostSkillsImportBody) -> Request<SkillImportReport> {
     Request::new(Method::POST, "/api/v1/skills/import", &[]).json(body)
 }
-/// GET /api/v1/gitlab
+/// GET /api/v1/gitlab — getGitLabConnection
 pub fn get_gitlab() -> Request<GitLabConnection> {
     Request::new(Method::GET, "/api/v1/gitlab", &[])
 }
-/// POST /api/v1/gitlab/connection
+/// POST /api/v1/gitlab/connection — connectGitLab
 pub fn post_gitlab_connection(body: &PostGitlabConnectionBody) -> Request<GitLabConnection> {
     Request::new(Method::POST, "/api/v1/gitlab/connection", &[]).json(body)
 }
-/// DELETE /api/v1/gitlab/connection
+/// DELETE /api/v1/gitlab/connection — disconnectGitLab
 pub fn delete_gitlab_connection() -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/gitlab/connection", &[])
 }
-/// GET /api/v1/github
+/// GET /api/v1/github — getGitHubConnection
 pub fn get_github() -> Request<GitHubConnection> {
     Request::new(Method::GET, "/api/v1/github", &[])
 }
-/// POST /api/v1/github/installations
+/// POST /api/v1/github/installations — connectGitHub
 pub fn post_github_installations(body: &PostGithubInstallationsBody) -> Request<GitHubConnection> {
     Request::new(Method::POST, "/api/v1/github/installations", &[]).json(body)
 }
-/// DELETE /api/v1/github/installations/{id}
+/// DELETE /api/v1/github/installations/{id} — disconnectGitHub
 pub fn delete_github_installations_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/github/installations/{id}", &[id])
 }
-/// GET /api/v1/skills/{name}
+/// GET /api/v1/skills/{name} — getSkill
 pub fn get_skills_name(name: &str) -> Request<GetSkillsNameReply> {
     Request::new(Method::GET, "/api/v1/skills/{name}", &[name])
 }
-/// PATCH /api/v1/skills/{name}
+/// PATCH /api/v1/skills/{name} — setSkillEnabled
 pub fn patch_skills_name(name: &str, body: &PatchSkillsNameBody) -> Request<PatchSkillsNameReply> {
     Request::new(Method::PATCH, "/api/v1/skills/{name}", &[name]).json(body)
 }
-/// DELETE /api/v1/skills/{name}
+/// DELETE /api/v1/skills/{name} — deleteSkill
 pub fn delete_skills_name(name: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/skills/{name}", &[name])
 }
-/// GET /api/v1/skills/{name}/files/{path}
+/// GET /api/v1/skills/{name}/files/{path} — getSkillFile
 pub fn get_skills_name_files_path(name: &str, path: &str) -> Request<GetSkillsNameFilesPathReply> {
     Request::new(
         Method::GET,
@@ -2364,73 +2364,73 @@ pub fn get_skills_name_files_path(name: &str, path: &str) -> Request<GetSkillsNa
         &[name, path],
     )
 }
-/// PUT /api/v1/workspaces/{id}/slack
+/// PUT /api/v1/workspaces/{id}/slack — setWorkspaceSlackChannel
 pub fn put_workspaces_id_slack(
     id: &str,
     body: &PutWorkspacesIdSlackBody,
 ) -> Request<PutWorkspacesIdSlackReply> {
     Request::new(Method::PUT, "/api/v1/workspaces/{id}/slack", &[id]).json(body)
 }
-/// POST /api/v1/workspaces/{id}/slack
+/// POST /api/v1/workspaces/{id}/slack — connectSlack
 pub fn post_workspaces_id_slack(
     id: &str,
     body: &PostWorkspacesIdSlackBody,
 ) -> Request<PostWorkspacesIdSlackReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/slack", &[id]).json(body)
 }
-/// DELETE /api/v1/workspaces/{id}/slack
+/// DELETE /api/v1/workspaces/{id}/slack — removeWorkspaceSlackChannel
 pub fn delete_workspaces_id_slack(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/workspaces/{id}/slack", &[id])
 }
-/// POST /api/v1/workspaces/{id}/agent/model
+/// POST /api/v1/workspaces/{id}/agent/model — setAgentModel
 pub fn post_workspaces_id_agent_model(
     id: &str,
     body: &PostWorkspacesIdAgentModelBody,
 ) -> Request<PostWorkspacesIdAgentModelReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/model", &[id]).json(body)
 }
-/// POST /api/v1/workspaces/{id}/agent/mode
+/// POST /api/v1/workspaces/{id}/agent/mode — setAgentMode
 pub fn post_workspaces_id_agent_mode(
     id: &str,
     body: &PostWorkspacesIdAgentModeBody,
 ) -> Request<PostWorkspacesIdAgentModeReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/mode", &[id]).json(body)
 }
-/// POST /api/v1/workspaces/{id}/agent/effort
+/// POST /api/v1/workspaces/{id}/agent/effort — setAgentEffort
 pub fn post_workspaces_id_agent_effort(
     id: &str,
     body: &PostWorkspacesIdAgentEffortBody,
 ) -> Request<PostWorkspacesIdAgentEffortReply> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/effort", &[id]).json(body)
 }
-/// GET /api/v1/tasks
+/// GET /api/v1/tasks — fetchGlobalTasks
 pub fn get_tasks() -> Request<TaskList> {
     Request::new(Method::GET, "/api/v1/tasks", &[])
 }
-/// GET /api/v1/tasks/stats
+/// GET /api/v1/tasks/stats — fetchGlobalTaskStats
 pub fn get_tasks_stats() -> Request<GetTasksStatsReply> {
     Request::new(Method::GET, "/api/v1/tasks/stats", &[])
 }
-/// GET /api/v1/tasks/overview
+/// GET /api/v1/tasks/overview — fetchTaskOverview
 pub fn get_tasks_overview() -> Request<GetTasksOverviewReply> {
     Request::new(Method::GET, "/api/v1/tasks/overview", &[])
 }
-/// GET /api/v1/workspaces/{id}/tasks
+/// GET /api/v1/workspaces/{id}/tasks — fetchTasks
 pub fn get_workspaces_id_tasks(id: &str) -> Request<TaskList> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/tasks", &[id])
 }
-/// POST /api/v1/workspaces/{id}/tasks
+/// POST /api/v1/workspaces/{id}/tasks — createTask
 pub fn post_workspaces_id_tasks(
     id: &str,
     body: &PostWorkspacesIdTasksBody,
 ) -> Request<TaskEnvelope> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/tasks", &[id]).json(body)
 }
-/// GET /api/v1/workspaces/{id}/tasks/counts
+/// GET /api/v1/workspaces/{id}/tasks/counts — fetchTaskCounts
 pub fn get_workspaces_id_tasks_counts(id: &str) -> Request<GetWorkspacesIdTasksCountsReply> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/tasks/counts", &[id])
 }
-/// GET /api/v1/workspaces/{id}/tasks/{taskID}
+/// GET /api/v1/workspaces/{id}/tasks/{taskID} — getTask
 pub fn get_workspaces_id_tasks_task_id(id: &str, task_id: &str) -> Request<TaskDetailEnvelope> {
     Request::new(
         Method::GET,
@@ -2438,7 +2438,7 @@ pub fn get_workspaces_id_tasks_task_id(id: &str, task_id: &str) -> Request<TaskD
         &[id, task_id],
     )
 }
-/// DELETE /api/v1/workspaces/{id}/tasks/{taskID}
+/// DELETE /api/v1/workspaces/{id}/tasks/{taskID} — deleteTask
 pub fn delete_workspaces_id_tasks_task_id(id: &str, task_id: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
@@ -2446,7 +2446,7 @@ pub fn delete_workspaces_id_tasks_task_id(id: &str, task_id: &str) -> Request<()
         &[id, task_id],
     )
 }
-/// GET /api/v1/workspaces/{id}/tasks/{taskID}/tool-calls
+/// GET /api/v1/workspaces/{id}/tasks/{taskID}/tool-calls — listTaskToolCalls
 pub fn get_workspaces_id_tasks_task_id_tool_calls(
     id: &str,
     task_id: &str,
@@ -2457,7 +2457,7 @@ pub fn get_workspaces_id_tasks_task_id_tool_calls(
         &[id, task_id],
     )
 }
-/// GET /api/v1/workspaces/{id}/tasks/{taskID}/plan
+/// GET /api/v1/workspaces/{id}/tasks/{taskID}/plan — getTaskPlan
 pub fn get_workspaces_id_tasks_task_id_plan(
     id: &str,
     task_id: &str,
@@ -2468,7 +2468,7 @@ pub fn get_workspaces_id_tasks_task_id_plan(
         &[id, task_id],
     )
 }
-/// GET /api/v1/workspaces/{id}/tasks/{taskID}/people
+/// GET /api/v1/workspaces/{id}/tasks/{taskID}/people — getTaskPeople
 pub fn get_workspaces_id_tasks_task_id_people(
     id: &str,
     task_id: &str,
@@ -2479,7 +2479,7 @@ pub fn get_workspaces_id_tasks_task_id_people(
         &[id, task_id],
     )
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/respond
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/respond — respondToTask
 pub fn post_workspaces_id_tasks_task_id_respond(
     id: &str,
     task_id: &str,
@@ -2492,7 +2492,7 @@ pub fn post_workspaces_id_tasks_task_id_respond(
     )
     .json(body)
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/fork
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/fork — forkTask
 pub fn post_workspaces_id_tasks_task_id_fork(
     id: &str,
     task_id: &str,
@@ -2505,7 +2505,7 @@ pub fn post_workspaces_id_tasks_task_id_fork(
     )
     .json(body)
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/reply
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/reply — replyToTask
 pub fn post_workspaces_id_tasks_task_id_reply(
     id: &str,
     task_id: &str,
@@ -2518,7 +2518,7 @@ pub fn post_workspaces_id_tasks_task_id_reply(
     )
     .json(body)
 }
-/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/status
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/status — updateTaskStatus
 pub fn patch_workspaces_id_tasks_task_id_status(
     id: &str,
     task_id: &str,
@@ -2531,7 +2531,7 @@ pub fn patch_workspaces_id_tasks_task_id_status(
     )
     .json(body)
 }
-/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/order
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/order — updateTaskOrder
 pub fn patch_workspaces_id_tasks_task_id_order(
     id: &str,
     task_id: &str,
@@ -2544,7 +2544,7 @@ pub fn patch_workspaces_id_tasks_task_id_order(
     )
     .json(body)
 }
-/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/assignee
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/assignee — updateTaskAssignee
 pub fn patch_workspaces_id_tasks_task_id_assignee(
     id: &str,
     task_id: &str,
@@ -2557,7 +2557,7 @@ pub fn patch_workspaces_id_tasks_task_id_assignee(
     )
     .json(body)
 }
-/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/title
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/title — updateTaskTitle
 pub fn patch_workspaces_id_tasks_task_id_title(
     id: &str,
     task_id: &str,
@@ -2570,7 +2570,7 @@ pub fn patch_workspaces_id_tasks_task_id_title(
     )
     .json(body)
 }
-/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/blockers
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/blockers — updateTaskBlockers
 pub fn patch_workspaces_id_tasks_task_id_blockers(
     id: &str,
     task_id: &str,
@@ -2583,7 +2583,7 @@ pub fn patch_workspaces_id_tasks_task_id_blockers(
     )
     .json(body)
 }
-/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/workspace
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/workspace — moveTask
 pub fn patch_workspaces_id_tasks_task_id_workspace(
     id: &str,
     task_id: &str,
@@ -2596,7 +2596,7 @@ pub fn patch_workspaces_id_tasks_task_id_workspace(
     )
     .json(body)
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/handoff
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/handoff — handOffTask
 pub fn post_workspaces_id_tasks_task_id_handoff(
     id: &str,
     task_id: &str,
@@ -2609,7 +2609,7 @@ pub fn post_workspaces_id_tasks_task_id_handoff(
     )
     .json(body)
 }
-/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/allow_all
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/allow_all — updateTaskAllowAllCommands
 pub fn patch_workspaces_id_tasks_task_id_allow_all(
     id: &str,
     task_id: &str,
@@ -2622,7 +2622,7 @@ pub fn patch_workspaces_id_tasks_task_id_allow_all(
     )
     .json(body)
 }
-/// PUT /api/v1/workspaces/{id}/tasks/{taskID}/scheduled
+/// PUT /api/v1/workspaces/{id}/tasks/{taskID}/scheduled — updateScheduledTask
 pub fn put_workspaces_id_tasks_task_id_scheduled(
     id: &str,
     task_id: &str,
@@ -2635,7 +2635,7 @@ pub fn put_workspaces_id_tasks_task_id_scheduled(
     )
     .json(body)
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/permission
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/permission — sendPermissionVerdict
 pub fn post_workspaces_id_tasks_task_id_permission(
     id: &str,
     task_id: &str,
@@ -2648,7 +2648,7 @@ pub fn post_workspaces_id_tasks_task_id_permission(
     )
     .json(body)
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/elicitation
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/elicitation — respondToElicitation
 pub fn post_workspaces_id_tasks_task_id_elicitation(
     id: &str,
     task_id: &str,
@@ -2661,7 +2661,7 @@ pub fn post_workspaces_id_tasks_task_id_elicitation(
     )
     .json(body)
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/a2ui/actions
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/a2ui/actions — sendA2uiAction
 pub fn post_workspaces_id_tasks_task_id_a2ui_actions(
     id: &str,
     task_id: &str,
@@ -2674,7 +2674,7 @@ pub fn post_workspaces_id_tasks_task_id_a2ui_actions(
     )
     .json(body)
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/stop
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/stop — stopTask
 pub fn post_workspaces_id_tasks_task_id_stop(
     id: &str,
     task_id: &str,
@@ -2685,7 +2685,7 @@ pub fn post_workspaces_id_tasks_task_id_stop(
         &[id, task_id],
     )
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/end-turn
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/end-turn — stopTask
 pub fn post_workspaces_id_tasks_task_id_end_turn(
     id: &str,
     task_id: &str,
@@ -2696,7 +2696,7 @@ pub fn post_workspaces_id_tasks_task_id_end_turn(
         &[id, task_id],
     )
 }
-/// POST /api/v1/workspaces/{id}/tasks/{taskID}/messages/{messageID}/send
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/messages/{messageID}/send — sendHeldMessage
 pub fn post_workspaces_id_tasks_task_id_messages_message_id_send(
     id: &str,
     task_id: &str,
@@ -2721,38 +2721,38 @@ pub fn get_workspaces_id_tasks_task_id_attachments_attachment_id(
     )
     .binary()
 }
-/// GET /api/v1/events
+/// GET /api/v1/events — fetchEvents
 pub fn get_events() -> Request<GetEventsReply> {
     Request::new(Method::GET, "/api/v1/events", &[])
 }
-/// POST /api/v1/events
+/// POST /api/v1/events — createEvent
 pub fn post_events(body: &PostEventsBody) -> Request<PostEventsReply> {
     Request::new(Method::POST, "/api/v1/events", &[]).json(body)
 }
-/// GET /api/v1/events/{id}
+/// GET /api/v1/events/{id} — getEvent
 pub fn get_events_id(id: &str) -> Request<GetEventsIdReply> {
     Request::new(Method::GET, "/api/v1/events/{id}", &[id])
 }
-/// PATCH /api/v1/events/{id}
+/// PATCH /api/v1/events/{id} — updateEvent
 pub fn patch_events_id(id: &str, body: &PatchEventsIdBody) -> Request<PatchEventsIdReply> {
     Request::new(Method::PATCH, "/api/v1/events/{id}", &[id]).json(body)
 }
-/// DELETE /api/v1/events/{id}
+/// DELETE /api/v1/events/{id} — deleteEvent
 pub fn delete_events_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/events/{id}", &[id])
 }
-/// GET /api/v1/events/{id}/triggers
+/// GET /api/v1/events/{id}/triggers — fetchEventTriggers
 pub fn get_events_id_triggers(id: &str) -> Request<GetEventsIdTriggersReply> {
     Request::new(Method::GET, "/api/v1/events/{id}/triggers", &[id])
 }
-/// POST /api/v1/events/{id}/triggers
+/// POST /api/v1/events/{id}/triggers — createEventTrigger
 pub fn post_events_id_triggers(
     id: &str,
     body: &EventTriggerInput,
 ) -> Request<PostEventsIdTriggersReply> {
     Request::new(Method::POST, "/api/v1/events/{id}/triggers", &[id]).json(body)
 }
-/// PATCH /api/v1/events/{id}/triggers/{triggerID}
+/// PATCH /api/v1/events/{id}/triggers/{triggerID} — updateEventTrigger
 pub fn patch_events_id_triggers_trigger_id(
     id: &str,
     trigger_id: &str,
@@ -2765,7 +2765,7 @@ pub fn patch_events_id_triggers_trigger_id(
     )
     .json(body)
 }
-/// DELETE /api/v1/events/{id}/triggers/{triggerID}
+/// DELETE /api/v1/events/{id}/triggers/{triggerID} — deleteEventTrigger
 pub fn delete_events_id_triggers_trigger_id(id: &str, trigger_id: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
@@ -2773,50 +2773,50 @@ pub fn delete_events_id_triggers_trigger_id(id: &str, trigger_id: &str) -> Reque
         &[id, trigger_id],
     )
 }
-/// GET /api/v1/events/{id}/tasks
+/// GET /api/v1/events/{id}/tasks — fetchEventTasks
 pub fn get_events_id_tasks(id: &str) -> Request<GetEventsIdTasksReply> {
     Request::new(Method::GET, "/api/v1/events/{id}/tasks", &[id])
 }
-/// GET /api/v1/hooks
+/// GET /api/v1/hooks — fetchAvailableHooks
 pub fn get_hooks() -> Request<GetHooksReply> {
     Request::new(Method::GET, "/api/v1/hooks", &[])
 }
-/// POST /api/v1/hooks
+/// POST /api/v1/hooks — uploadHook
 pub fn post_hooks(bytes: Vec<u8>) -> Request<Hook> {
     Request::new(Method::POST, "/api/v1/hooks", &[]).upload(bytes, "application/wasm")
 }
-/// PUT /api/v1/hooks/{id}
+/// PUT /api/v1/hooks/{id} — uploadHook
 pub fn put_hooks_id(id: &str, bytes: Vec<u8>) -> Request<Hook> {
     Request::new(Method::PUT, "/api/v1/hooks/{id}", &[id]).upload(bytes, "application/wasm")
 }
-/// DELETE /api/v1/hooks/{id}
+/// DELETE /api/v1/hooks/{id} — deleteHook
 pub fn delete_hooks_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/hooks/{id}", &[id])
 }
-/// GET /api/v1/hooks/registrations
+/// GET /api/v1/hooks/registrations — fetchHookRegistrations
 pub fn get_hooks_registrations() -> Request<GetHooksRegistrationsReply> {
     Request::new(Method::GET, "/api/v1/hooks/registrations", &[])
 }
-/// POST /api/v1/hooks/registrations
+/// POST /api/v1/hooks/registrations — createHookRegistration
 pub fn post_hooks_registrations(body: &HookRegistrationRequest) -> Request<HookRegistration> {
     Request::new(Method::POST, "/api/v1/hooks/registrations", &[]).json(body)
 }
-/// GET /api/v1/hooks/registrations/{id}
+/// GET /api/v1/hooks/registrations/{id} — getHookRegistration
 pub fn get_hooks_registrations_id(id: &str) -> Request<HookRegistration> {
     Request::new(Method::GET, "/api/v1/hooks/registrations/{id}", &[id])
 }
-/// PATCH /api/v1/hooks/registrations/{id}
+/// PATCH /api/v1/hooks/registrations/{id} — updateHookRegistration
 pub fn patch_hooks_registrations_id(
     id: &str,
     body: &HookRegistrationRequest,
 ) -> Request<HookRegistration> {
     Request::new(Method::PATCH, "/api/v1/hooks/registrations/{id}", &[id]).json(body)
 }
-/// DELETE /api/v1/hooks/registrations/{id}
+/// DELETE /api/v1/hooks/registrations/{id} — deleteHookRegistration
 pub fn delete_hooks_registrations_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/hooks/registrations/{id}", &[id])
 }
-/// POST /api/v1/hooks/registrations/{id}/rotateToken
+/// POST /api/v1/hooks/registrations/{id}/rotateToken — rotateHookToken
 pub fn post_hooks_registrations_id_rotate_token(id: &str) -> Request<HookRegistration> {
     Request::new(
         Method::POST,
@@ -2824,7 +2824,7 @@ pub fn post_hooks_registrations_id_rotate_token(id: &str) -> Request<HookRegistr
         &[id],
     )
 }
-/// GET /api/v1/hooks/registrations/{id}/deliveries
+/// GET /api/v1/hooks/registrations/{id}/deliveries — fetchHookDeliveries
 pub fn get_hooks_registrations_id_deliveries(
     id: &str,
 ) -> Request<GetHooksRegistrationsIdDeliveriesReply> {
@@ -2834,7 +2834,7 @@ pub fn get_hooks_registrations_id_deliveries(
         &[id],
     )
 }
-/// POST /api/v1/hooks/registrations/{id}/deliveries/{deliveryId}/replay
+/// POST /api/v1/hooks/registrations/{id}/deliveries/{deliveryId}/replay — replayHookDelivery
 pub fn post_hooks_registrations_id_deliveries_delivery_id_replay(
     id: &str,
     delivery_id: &str,
@@ -2845,38 +2845,38 @@ pub fn post_hooks_registrations_id_deliveries_delivery_id_replay(
         &[id, delivery_id],
     )
 }
-/// GET /api/v1/workflows
+/// GET /api/v1/workflows — fetchWorkflows
 pub fn get_workflows() -> Request<GetWorkflowsReply> {
     Request::new(Method::GET, "/api/v1/workflows", &[])
 }
-/// POST /api/v1/workflows
+/// POST /api/v1/workflows — createWorkflow
 pub fn post_workflows(body: &PostWorkflowsBody) -> Request<PostWorkflowsReply> {
     Request::new(Method::POST, "/api/v1/workflows", &[]).json(body)
 }
-/// GET /api/v1/workflows/{id}
+/// GET /api/v1/workflows/{id} — getWorkflow
 pub fn get_workflows_id(id: &str) -> Request<GetWorkflowsIdReply> {
     Request::new(Method::GET, "/api/v1/workflows/{id}", &[id])
 }
-/// PATCH /api/v1/workflows/{id}
+/// PATCH /api/v1/workflows/{id} — updateWorkflow
 pub fn patch_workflows_id(id: &str, body: &PatchWorkflowsIdBody) -> Request<PatchWorkflowsIdReply> {
     Request::new(Method::PATCH, "/api/v1/workflows/{id}", &[id]).json(body)
 }
-/// DELETE /api/v1/workflows/{id}
+/// DELETE /api/v1/workflows/{id} — deleteWorkflow
 pub fn delete_workflows_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/workflows/{id}", &[id])
 }
-/// GET /api/v1/workflows/{id}/steps
+/// GET /api/v1/workflows/{id}/steps — fetchWorkflowSteps
 pub fn get_workflows_id_steps(id: &str) -> Request<GetWorkflowsIdStepsReply> {
     Request::new(Method::GET, "/api/v1/workflows/{id}/steps", &[id])
 }
-/// POST /api/v1/workflows/{id}/steps
+/// POST /api/v1/workflows/{id}/steps — createWorkflowStep
 pub fn post_workflows_id_steps(
     id: &str,
     body: &PostWorkflowsIdStepsBody,
 ) -> Request<PostWorkflowsIdStepsReply> {
     Request::new(Method::POST, "/api/v1/workflows/{id}/steps", &[id]).json(body)
 }
-/// PATCH /api/v1/workflows/{id}/steps/{stepID}
+/// PATCH /api/v1/workflows/{id}/steps/{stepID} — updateWorkflowStep
 pub fn patch_workflows_id_steps_step_id(
     id: &str,
     step_id: &str,
@@ -2889,7 +2889,7 @@ pub fn patch_workflows_id_steps_step_id(
     )
     .json(body)
 }
-/// DELETE /api/v1/workflows/{id}/steps/{stepID}
+/// DELETE /api/v1/workflows/{id}/steps/{stepID} — deleteWorkflowStep
 pub fn delete_workflows_id_steps_step_id(id: &str, step_id: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
@@ -2897,42 +2897,42 @@ pub fn delete_workflows_id_steps_step_id(id: &str, step_id: &str) -> Request<()>
         &[id, step_id],
     )
 }
-/// GET /api/v1/workflows/{id}/tasks
+/// GET /api/v1/workflows/{id}/tasks — fetchWorkflowTasks
 pub fn get_workflows_id_tasks(id: &str) -> Request<TaskList> {
     Request::new(Method::GET, "/api/v1/workflows/{id}/tasks", &[id])
 }
-/// GET /api/v1/workflows/{id}/text
+/// GET /api/v1/workflows/{id}/text — fetchWorkflowText
 pub fn get_workflows_id_text(id: &str) -> Request<GetWorkflowsIdTextReply> {
     Request::new(Method::GET, "/api/v1/workflows/{id}/text", &[id])
 }
-/// PUT /api/v1/workflows/{id}/text
+/// PUT /api/v1/workflows/{id}/text — replaceWorkflowFromText
 pub fn put_workflows_id_text(
     id: &str,
     body: &PutWorkflowsIdTextBody,
 ) -> Request<PutWorkflowsIdTextReply> {
     Request::new(Method::PUT, "/api/v1/workflows/{id}/text", &[id]).json(body)
 }
-/// GET /api/v1/push/vapid-public-key
+/// GET /api/v1/push/vapid-public-key — fetchVAPIDPublicKey, initPushAvailability
 pub fn get_push_vapid_public_key() -> Request<GetPushVapidPublicKeyReply> {
     Request::new(Method::GET, "/api/v1/push/vapid-public-key", &[])
 }
-/// GET /api/v1/push/subscription
+/// GET /api/v1/push/subscription — usePushNotifications
 pub fn get_push_subscription() -> Request<GetPushSubscriptionReply> {
     Request::new(Method::GET, "/api/v1/push/subscription", &[])
 }
-/// DELETE /api/v1/push/subscription
+/// DELETE /api/v1/push/subscription — deleteSubscriptionByWorkspace
 pub fn delete_push_subscription(body: &DeletePushSubscriptionBody) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/push/subscription", &[]).json(body)
 }
-/// POST /api/v1/push/subscribe
+/// POST /api/v1/push/subscribe — saveSubscription
 pub fn post_push_subscribe(body: &PostPushSubscribeBody) -> Request<PostPushSubscribeReply> {
     Request::new(Method::POST, "/api/v1/push/subscribe", &[]).json(body)
 }
-/// DELETE /api/v1/push/subscribe
+/// DELETE /api/v1/push/subscribe — deleteSubscription
 pub fn delete_push_subscribe(body: &DeletePushSubscribeBody) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/push/subscribe", &[]).json(body)
 }
-/// POST /api/v1/telemetry
+/// POST /api/v1/telemetry — recordTelemetry
 pub fn post_telemetry(body: &PostTelemetryBody) -> Request<()> {
     Request::new(Method::POST, "/api/v1/telemetry", &[]).json(body)
 }
@@ -2949,31 +2949,31 @@ pub fn get_pano_id_files_file_id(id: &str, file_id: &str) -> Request<Vec<u8>> {
     )
     .binary()
 }
-/// GET /api/v1/teams
+/// GET /api/v1/teams — listTeams
 pub fn get_teams() -> Request<GetTeamsReply> {
     Request::new(Method::GET, "/api/v1/teams", &[])
 }
-/// POST /api/v1/teams
+/// POST /api/v1/teams — createTeam
 pub fn post_teams(body: &TeamNameRequest) -> Request<Team> {
     Request::new(Method::POST, "/api/v1/teams", &[]).json(body)
 }
-/// GET /api/v1/teams/{teamId}
+/// GET /api/v1/teams/{teamId} — getTeam
 pub fn get_teams_team_id(team_id: &str) -> Request<Team> {
     Request::new(Method::GET, "/api/v1/teams/{teamId}", &[team_id])
 }
-/// PATCH /api/v1/teams/{teamId}
+/// PATCH /api/v1/teams/{teamId} — renameTeam
 pub fn patch_teams_team_id(team_id: &str, body: &TeamNameRequest) -> Request<Team> {
     Request::new(Method::PATCH, "/api/v1/teams/{teamId}", &[team_id]).json(body)
 }
-/// DELETE /api/v1/teams/{teamId}
+/// DELETE /api/v1/teams/{teamId} — deleteTeam
 pub fn delete_teams_team_id(team_id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/teams/{teamId}", &[team_id])
 }
-/// GET /api/v1/teams/{teamId}/members
+/// GET /api/v1/teams/{teamId}/members — listTeamMembers
 pub fn get_teams_team_id_members(team_id: &str) -> Request<GetTeamsTeamIdMembersReply> {
     Request::new(Method::GET, "/api/v1/teams/{teamId}/members", &[team_id])
 }
-/// DELETE /api/v1/teams/{teamId}/members/{userId}
+/// DELETE /api/v1/teams/{teamId}/members/{userId} — removeTeamMember
 pub fn delete_teams_team_id_members_user_id(
     team_id: &str,
     user_id: &str,
@@ -2984,11 +2984,11 @@ pub fn delete_teams_team_id_members_user_id(
         &[team_id, user_id],
     )
 }
-/// POST /api/v1/teams/{teamId}/leave
+/// POST /api/v1/teams/{teamId}/leave — leaveTeam
 pub fn post_teams_team_id_leave(team_id: &str, body: &TeamVersionRequest) -> Request<()> {
     Request::new(Method::POST, "/api/v1/teams/{teamId}/leave", &[team_id]).json(body)
 }
-/// GET /api/v1/teams/{teamId}/invitations
+/// GET /api/v1/teams/{teamId}/invitations — listTeamInvitations
 pub fn get_teams_team_id_invitations(team_id: &str) -> Request<GetTeamsTeamIdInvitationsReply> {
     Request::new(
         Method::GET,
@@ -2996,7 +2996,7 @@ pub fn get_teams_team_id_invitations(team_id: &str) -> Request<GetTeamsTeamIdInv
         &[team_id],
     )
 }
-/// POST /api/v1/teams/{teamId}/invitations
+/// POST /api/v1/teams/{teamId}/invitations — createTeamInvitation
 pub fn post_teams_team_id_invitations(
     team_id: &str,
     body: &CreateTeamInvitationRequest,
@@ -3008,7 +3008,7 @@ pub fn post_teams_team_id_invitations(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{teamId}/invitations/{invitationId}
+/// DELETE /api/v1/teams/{teamId}/invitations/{invitationId} — revokeTeamInvitation
 pub fn delete_teams_team_id_invitations_invitation_id(
     team_id: &str,
     invitation_id: &str,
@@ -3019,25 +3019,25 @@ pub fn delete_teams_team_id_invitations_invitation_id(
         &[team_id, invitation_id],
     )
 }
-/// GET /api/v1/teams/{teamId}/activities
+/// GET /api/v1/teams/{teamId}/activities — fetchTeamActivities
 pub fn get_teams_team_id_activities(team_id: &str) -> Request<GetTeamsTeamIdActivitiesReply> {
     Request::new(Method::GET, "/api/v1/teams/{teamId}/activities", &[team_id])
 }
-/// GET /api/v1/invitations
+/// GET /api/v1/invitations — listMyInvitations
 pub fn get_invitations() -> Request<GetInvitationsReply> {
     Request::new(Method::GET, "/api/v1/invitations", &[])
 }
-/// POST /api/v1/invitations/preview
+/// POST /api/v1/invitations/preview — previewInvitation
 pub fn post_invitations_preview(
     body: &TeamInvitationTokenRequest,
 ) -> Request<TeamInvitationPreview> {
     Request::new(Method::POST, "/api/v1/invitations/preview", &[]).json(body)
 }
-/// POST /api/v1/invitations/accept
+/// POST /api/v1/invitations/accept — acceptInvitation
 pub fn post_invitations_accept(body: &TeamInvitationTokenRequest) -> Request<Team> {
     Request::new(Method::POST, "/api/v1/invitations/accept", &[]).json(body)
 }
-/// POST /api/v1/invitations/{invitationId}/accept
+/// POST /api/v1/invitations/{invitationId}/accept — acceptInvitationById
 pub fn post_invitations_invitation_id_accept(invitation_id: &str) -> Request<Team> {
     Request::new(
         Method::POST,
@@ -3045,7 +3045,7 @@ pub fn post_invitations_invitation_id_accept(invitation_id: &str) -> Request<Tea
         &[invitation_id],
     )
 }
-/// POST /api/v1/invitations/{invitationId}/decline
+/// POST /api/v1/invitations/{invitationId}/decline — declineInvitation
 pub fn post_invitations_invitation_id_decline(invitation_id: &str) -> Request<()> {
     Request::new(
         Method::POST,
@@ -3053,11 +3053,11 @@ pub fn post_invitations_invitation_id_decline(invitation_id: &str) -> Request<()
         &[invitation_id],
     )
 }
-/// GET /api/v1/workspaces/{id}/shares
+/// GET /api/v1/workspaces/{id}/shares — listWorkspaceShares
 pub fn get_workspaces_id_shares(id: &str) -> Request<GetWorkspacesIdSharesReply> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/shares", &[id])
 }
-/// PUT /api/v1/workspaces/{id}/shares/{teamId}
+/// PUT /api/v1/workspaces/{id}/shares/{teamId} — shareWorkspace
 pub fn put_workspaces_id_shares_team_id(
     id: &str,
     team_id: &str,
@@ -3070,7 +3070,7 @@ pub fn put_workspaces_id_shares_team_id(
     )
     .json(body)
 }
-/// DELETE /api/v1/workspaces/{id}/shares/{teamId}
+/// DELETE /api/v1/workspaces/{id}/shares/{teamId} — unshareWorkspace
 pub fn delete_workspaces_id_shares_team_id(
     id: &str,
     team_id: &str,
@@ -3081,11 +3081,11 @@ pub fn delete_workspaces_id_shares_team_id(
         &[id, team_id],
     )
 }
-/// GET /api/v1/pano/{id}/shares
+/// GET /api/v1/pano/{id}/shares — listPanoShares
 pub fn get_pano_id_shares(id: &str) -> Request<GetPanoIdSharesReply> {
     Request::new(Method::GET, "/api/v1/pano/{id}/shares", &[id])
 }
-/// PUT /api/v1/pano/{id}/shares/{teamId}
+/// PUT /api/v1/pano/{id}/shares/{teamId} — sharePanoDoc
 pub fn put_pano_id_shares_team_id(
     id: &str,
     team_id: &str,
@@ -3098,7 +3098,7 @@ pub fn put_pano_id_shares_team_id(
     )
     .json(body)
 }
-/// DELETE /api/v1/pano/{id}/shares/{teamId}
+/// DELETE /api/v1/pano/{id}/shares/{teamId} — unsharePanoDoc
 pub fn delete_pano_id_shares_team_id(
     id: &str,
     team_id: &str,
@@ -3109,7 +3109,7 @@ pub fn delete_pano_id_shares_team_id(
         &[id, team_id],
     )
 }
-/// GET /api/v1/workspaces/{id}/teammate-memories
+/// GET /api/v1/workspaces/{id}/teammate-memories — listTeammateMemories
 pub fn get_workspaces_id_teammate_memories(
     id: &str,
 ) -> Request<GetWorkspacesIdTeammateMemoriesReply> {
@@ -3119,7 +3119,7 @@ pub fn get_workspaces_id_teammate_memories(
         &[id],
     )
 }
-/// PUT /api/v1/workspaces/{id}/teammate-memories/{userId}
+/// PUT /api/v1/workspaces/{id}/teammate-memories/{userId} — setTeammateMemory
 pub fn put_workspaces_id_teammate_memories_user_id(
     id: &str,
     user_id: &str,
@@ -3132,7 +3132,7 @@ pub fn put_workspaces_id_teammate_memories_user_id(
     )
     .json(body)
 }
-/// GET /api/v1/workspaces/{id}/teammate-memories/{teammateWorkspaceId}/memories
+/// GET /api/v1/workspaces/{id}/teammate-memories/{teammateWorkspaceId}/memories — listTeammateMemoryNames
 pub fn get_workspaces_id_teammate_memories_teammate_workspace_id_memories(
     id: &str,
     teammate_workspace_id: &str,
@@ -3143,7 +3143,7 @@ pub fn get_workspaces_id_teammate_memories_teammate_workspace_id_memories(
         &[id, teammate_workspace_id],
     )
 }
-/// GET /api/v1/workspaces/{id}/teammate-memories/{teammateWorkspaceId}/memories/{name}
+/// GET /api/v1/workspaces/{id}/teammate-memories/{teammateWorkspaceId}/memories/{name} — getTeammateMemory
 pub fn get_workspaces_id_teammate_memories_teammate_workspace_id_memories_name(
     id: &str,
     teammate_workspace_id: &str,
@@ -3155,19 +3155,19 @@ pub fn get_workspaces_id_teammate_memories_teammate_workspace_id_memories_name(
         &[id, teammate_workspace_id, name],
     )
 }
-/// GET /api/v1/teams/{teamId}/workspaces
+/// GET /api/v1/teams/{teamId}/workspaces — fetchTeamWorkspaces
 pub fn get_teams_team_id_workspaces(team_id: &str) -> Request<GetTeamsTeamIdWorkspacesReply> {
     Request::new(Method::GET, "/api/v1/teams/{teamId}/workspaces", &[team_id])
 }
-/// GET /api/v1/teams/{teamId}/tasks
+/// GET /api/v1/teams/{teamId}/tasks — fetchTeamTasks
 pub fn get_teams_team_id_tasks(team_id: &str) -> Request<GetTeamsTeamIdTasksReply> {
     Request::new(Method::GET, "/api/v1/teams/{teamId}/tasks", &[team_id])
 }
-/// GET /api/v1/teams/{teamId}/analytics
+/// GET /api/v1/teams/{teamId}/analytics — fetchTeamStats
 pub fn get_teams_team_id_analytics(team_id: &str) -> Request<WorkspaceStats> {
     Request::new(Method::GET, "/api/v1/teams/{teamId}/analytics", &[team_id])
 }
-/// GET /api/v1/teams/{teamId}/tasks/{taskId}
+/// GET /api/v1/teams/{teamId}/tasks/{taskId} — getTeamTask
 pub fn get_teams_team_id_tasks_task_id(team_id: &str, task_id: &str) -> Request<TeamTaskDetail> {
     Request::new(
         Method::GET,
@@ -3188,7 +3188,7 @@ pub fn get_teams_team_id_tasks_task_id_attachments_attachment_id(
     )
     .binary()
 }
-/// POST /api/v1/teams/{teamId}/tasks/{taskId}/clone
+/// POST /api/v1/teams/{teamId}/tasks/{taskId}/clone — cloneTeamTask
 pub fn post_teams_team_id_tasks_task_id_clone(
     team_id: &str,
     task_id: &str,
@@ -3201,11 +3201,11 @@ pub fn post_teams_team_id_tasks_task_id_clone(
     )
     .json(body)
 }
-/// GET /api/v1/teams/{teamId}/pano
+/// GET /api/v1/teams/{teamId}/pano — listTeamPanoDocs
 pub fn get_teams_team_id_pano(team_id: &str) -> Request<GetTeamsTeamIdPanoReply> {
     Request::new(Method::GET, "/api/v1/teams/{teamId}/pano", &[team_id])
 }
-/// GET /api/v1/teams/{teamId}/pano/{docId}
+/// GET /api/v1/teams/{teamId}/pano/{docId} — getTeamPanoDoc
 pub fn get_teams_team_id_pano_doc_id(
     team_id: &str,
     doc_id: &str,
@@ -3229,11 +3229,11 @@ pub fn get_teams_team_id_pano_doc_id_files_file_id(
     )
     .binary()
 }
-/// GET /api/v1/workspaces/{id}/team-skills
+/// GET /api/v1/workspaces/{id}/team-skills — listWorkspaceTeamSkills
 pub fn get_workspaces_id_team_skills(id: &str) -> Request<GetWorkspacesIdTeamSkillsReply> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/team-skills", &[id])
 }
-/// PUT /api/v1/workspaces/{id}/team-skills/{skillId}
+/// PUT /api/v1/workspaces/{id}/team-skills/{skillId} — setWorkspaceTeamSkill
 pub fn put_workspaces_id_team_skills_skill_id(
     id: &str,
     skill_id: &str,
@@ -3246,7 +3246,7 @@ pub fn put_workspaces_id_team_skills_skill_id(
     )
     .json(body)
 }
-/// POST /api/v1/workspaces/{id}/skills/{name}/give
+/// POST /api/v1/workspaces/{id}/skills/{name}/give — giveSkillToTeam
 pub fn post_workspaces_id_skills_name_give(
     id: &str,
     name: &str,
@@ -3259,7 +3259,7 @@ pub fn post_workspaces_id_skills_name_give(
     )
     .json(body)
 }
-/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId} — getTeamWorkspace
 pub fn get_teams_team_id_team_workspaces_team_workspace_id(
     team_id: &str,
     team_workspace_id: &str,
@@ -3270,7 +3270,7 @@ pub fn get_teams_team_id_team_workspaces_team_workspace_id(
         &[team_id, team_workspace_id],
     )
 }
-/// PUT /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}
+/// PUT /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId} — setTeamWorkspace
 pub fn put_teams_team_id_team_workspaces_team_workspace_id(
     team_id: &str,
     team_workspace_id: &str,
@@ -3283,7 +3283,7 @@ pub fn put_teams_team_id_team_workspaces_team_workspace_id(
     )
     .json(body)
 }
-/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync — getTeamGitSync
 pub fn get_teams_team_id_team_workspaces_team_workspace_id_git_sync(
     team_id: &str,
     team_workspace_id: &str,
@@ -3294,7 +3294,7 @@ pub fn get_teams_team_id_team_workspaces_team_workspace_id_git_sync(
         &[team_id, team_workspace_id],
     )
 }
-/// PUT /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync
+/// PUT /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync — saveTeamGitSync
 pub fn put_teams_team_id_team_workspaces_team_workspace_id_git_sync(
     team_id: &str,
     team_workspace_id: &str,
@@ -3307,7 +3307,7 @@ pub fn put_teams_team_id_team_workspaces_team_workspace_id_git_sync(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync
+/// DELETE /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync — deleteTeamGitSync
 pub fn delete_teams_team_id_team_workspaces_team_workspace_id_git_sync(
     team_id: &str,
     team_workspace_id: &str,
@@ -3318,7 +3318,7 @@ pub fn delete_teams_team_id_team_workspaces_team_workspace_id_git_sync(
         &[team_id, team_workspace_id],
     )
 }
-/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills — listTeamWorkspaceSkills
 pub fn get_teams_team_id_team_workspaces_team_workspace_id_skills(
     team_id: &str,
     team_workspace_id: &str,
@@ -3329,7 +3329,7 @@ pub fn get_teams_team_id_team_workspaces_team_workspace_id_skills(
         &[team_id, team_workspace_id],
     )
 }
-/// POST /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills
+/// POST /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills — createTeamWorkspaceSkill
 pub fn post_teams_team_id_team_workspaces_team_workspace_id_skills(
     team_id: &str,
     team_workspace_id: &str,
@@ -3342,7 +3342,7 @@ pub fn post_teams_team_id_team_workspaces_team_workspace_id_skills(
     )
     .json(body)
 }
-/// POST /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/import
+/// POST /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/import — importTeamWorkspaceSkills
 pub fn post_teams_team_id_team_workspaces_team_workspace_id_skills_import(
     team_id: &str,
     team_workspace_id: &str,
@@ -3355,7 +3355,7 @@ pub fn post_teams_team_id_team_workspaces_team_workspace_id_skills_import(
     )
     .json(body)
 }
-/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId} — getTeamWorkspaceSkill
 pub fn get_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
     team_id: &str,
     team_workspace_id: &str,
@@ -3367,7 +3367,7 @@ pub fn get_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
         &[team_id, team_workspace_id, skill_id],
     )
 }
-/// DELETE /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}
+/// DELETE /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId} — deleteTeamWorkspaceSkill
 pub fn delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
     team_id: &str,
     team_workspace_id: &str,
@@ -3379,7 +3379,7 @@ pub fn delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
         &[team_id, team_workspace_id, skill_id],
     )
 }
-/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path}
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path} — getTeamWorkspaceSkillFile
 pub fn get_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(
     team_id: &str,
     team_workspace_id: &str,
@@ -3392,7 +3392,7 @@ pub fn get_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files
         &[team_id, team_workspace_id, skill_id, path],
     )
 }
-/// PUT /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path}
+/// PUT /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path} — saveTeamWorkspaceSkillFile
 pub fn put_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(
     team_id: &str,
     team_workspace_id: &str,
@@ -3407,7 +3407,7 @@ pub fn put_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path}
+/// DELETE /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path} — deleteTeamWorkspaceSkillFile
 pub fn delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(
     team_id: &str,
     team_workspace_id: &str,
@@ -4687,51 +4687,51 @@ record!(CancelFounded {
     until: String = "until",
 });
 
-/// GET /api/v1/maintenance
+/// GET /api/v1/maintenance — fetchMaintenance
 pub fn get_maintenance() -> Request<MaintenanceNotice> {
     Request::new(Method::GET, "/api/v1/maintenance", &[])
 }
-/// GET /api/v1/machines
+/// GET /api/v1/machines — fetchMachines
 pub fn get_machines() -> Request<ListMachinesResponse> {
     Request::new(Method::GET, "/api/v1/machines", &[])
 }
-/// GET /api/v1/machines/{id}
+/// GET /api/v1/machines/{id} — getMachine
 pub fn get_machines_id(id: &str) -> Request<GetMachineResponse> {
     Request::new(Method::GET, "/api/v1/machines/{id}", &[id])
 }
-/// PATCH /api/v1/machines/{id}
+/// PATCH /api/v1/machines/{id} — updateMachine
 pub fn patch_machines_id(id: &str, body: &MachineChanges) -> Request<UpdateMachineResponse> {
     Request::new(Method::PATCH, "/api/v1/machines/{id}", &[id]).json(body)
 }
-/// DELETE /api/v1/machines/{id}
+/// DELETE /api/v1/machines/{id} — deleteMachine
 pub fn delete_machines_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/machines/{id}", &[id])
 }
-/// POST /api/v1/machines/codes
+/// POST /api/v1/machines/codes — createEnrolmentCode
 pub fn post_machines_codes() -> Request<CreateEnrolmentCodeResponse> {
     Request::new(Method::POST, "/api/v1/machines/codes", &[]).json(&serde_json::json!({}))
 }
-/// POST /api/v1/machines/{id}/restart
+/// POST /api/v1/machines/{id}/restart — restartDaemon
 pub fn post_machines_id_restart(id: &str, body: &RestartMachine) -> Request<Operation> {
     Request::new(Method::POST, "/api/v1/machines/{id}/restart", &[id]).json(body)
 }
-/// POST /api/v1/machines/{id}/confirm
+/// POST /api/v1/machines/{id}/confirm — confirmMachine
 pub fn post_machines_id_confirm(id: &str, body: &MachineConfirmation) -> Request<Operation> {
     Request::new(Method::POST, "/api/v1/machines/{id}/confirm", &[id]).json(body)
 }
-/// GET /api/v1/machines/{id}/sessions
+/// GET /api/v1/machines/{id}/sessions — fetchMachineSessions
 pub fn get_machines_id_sessions(id: &str) -> Request<ListSessionsResponse> {
     Request::new(Method::GET, "/api/v1/machines/{id}/sessions", &[id])
 }
-/// GET /api/v1/machines/{id}/acp-agents
+/// GET /api/v1/machines/{id}/acp-agents — fetchAcpAgents
 pub fn get_machines_id_acp_agents(id: &str) -> Request<AcpAgents> {
     Request::new(Method::GET, "/api/v1/machines/{id}/acp-agents", &[id])
 }
-/// GET /api/v1/machines/{id}/custom-agents
+/// GET /api/v1/machines/{id}/custom-agents — fetchMachineCustomAgents
 pub fn get_machines_id_custom_agents(id: &str) -> Request<MachineCustomAgents> {
     Request::new(Method::GET, "/api/v1/machines/{id}/custom-agents", &[id])
 }
-/// PUT /api/v1/machines/{id}/custom-agents/{agent}
+/// PUT /api/v1/machines/{id}/custom-agents/{agent} — saveMachineCustomAgent
 pub fn put_machines_id_custom_agents_agent(
     id: &str,
     agent: &str,
@@ -4744,7 +4744,7 @@ pub fn put_machines_id_custom_agents_agent(
     )
     .json(body)
 }
-/// DELETE /api/v1/machines/{id}/custom-agents/{agent}
+/// DELETE /api/v1/machines/{id}/custom-agents/{agent} — removeMachineCustomAgent
 pub fn delete_machines_id_custom_agents_agent(
     id: &str,
     agent: &str,
@@ -4755,22 +4755,22 @@ pub fn delete_machines_id_custom_agents_agent(
         &[id, agent],
     )
 }
-/// GET /api/v1/machines/{id}/acp-gateway
+/// GET /api/v1/machines/{id}/acp-gateway — fetchMachineAcpGateway
 pub fn get_machines_id_acp_gateway(id: &str) -> Request<MachineAcpGateway> {
     Request::new(Method::GET, "/api/v1/machines/{id}/acp-gateway", &[id])
 }
-/// PUT /api/v1/machines/{id}/acp-gateway
+/// PUT /api/v1/machines/{id}/acp-gateway — setMachineAcpGateway
 pub fn put_machines_id_acp_gateway(
     id: &str,
     body: &SetMachineAcpGatewayRequest,
 ) -> Request<MachineAcpGateway> {
     Request::new(Method::PUT, "/api/v1/machines/{id}/acp-gateway", &[id]).json(body)
 }
-/// GET /api/v1/machines/{id}/agent-sign-in
+/// GET /api/v1/machines/{id}/agent-sign-in — fetchAgentSignIn
 pub fn get_machines_id_agent_sign_in(id: &str) -> Request<AgentSignIn> {
     Request::new(Method::GET, "/api/v1/machines/{id}/agent-sign-in", &[id])
 }
-/// PUT /api/v1/machines/{id}/agent-sign-in/key
+/// PUT /api/v1/machines/{id}/agent-sign-in/key — saveAgentKey
 pub fn put_machines_id_agent_sign_in_key(
     id: &str,
     body: &SaveAgentKeyRequest,
@@ -4782,46 +4782,46 @@ pub fn put_machines_id_agent_sign_in_key(
     )
     .json(body)
 }
-/// GET /api/v1/acp-registry/agents
+/// GET /api/v1/acp-registry/agents — fetchAcpRegistryAgents
 pub fn get_acp_registry_agents() -> Request<AcpRegistryAgents> {
     Request::new(Method::GET, "/api/v1/acp-registry/agents", &[])
 }
-/// GET /api/v1/workspaces/{id}/session
+/// GET /api/v1/workspaces/{id}/session — fetchWorkspaceSession, fetchWorkspaceSessions
 pub fn get_workspaces_id_session(id: &str) -> Request<WorkspaceSessionResponse> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/session", &[id])
 }
-/// POST /api/v1/workspaces/{id}/agent
+/// POST /api/v1/workspaces/{id}/agent — launchAgent
 pub fn post_workspaces_id_agent(id: &str, body: &LaunchAgent) -> Request<CreateSessionResponse> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/agent", &[id]).json(body)
 }
-/// GET /api/v1/workspaces/{id}/acp-models
+/// GET /api/v1/workspaces/{id}/acp-models — fetchAcpModels
 pub fn get_workspaces_id_acp_models(id: &str) -> Request<AcpModels> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/acp-models", &[id])
 }
-/// POST /api/v1/workspaces/{id}/agent/sign-in
+/// POST /api/v1/workspaces/{id}/agent/sign-in — startAgentSignIn
 pub fn post_workspaces_id_agent_sign_in(
     id: &str,
     body: &StartAgentSignInRequest,
 ) -> Request<CreateSessionResponse> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/sign-in", &[id]).json(body)
 }
-/// GET /api/v1/sessions/{id}
+/// GET /api/v1/sessions/{id} — getSession
 pub fn get_sessions_id(id: &str) -> Request<GetSessionResponse> {
     Request::new(Method::GET, "/api/v1/sessions/{id}", &[id])
 }
-/// DELETE /api/v1/sessions/{id}
+/// DELETE /api/v1/sessions/{id} — killSession
 pub fn delete_sessions_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/sessions/{id}", &[id])
 }
-/// POST /api/v1/sessions/{id}/interrupt
+/// POST /api/v1/sessions/{id}/interrupt — interruptSession
 pub fn post_sessions_id_interrupt(id: &str) -> Request<()> {
     Request::new(Method::POST, "/api/v1/sessions/{id}/interrupt", &[id])
 }
-/// POST /api/v1/sessions/{id}/restart
+/// POST /api/v1/sessions/{id}/restart — restartSession
 pub fn post_sessions_id_restart(id: &str, body: &TerminalSize) -> Request<CreateSessionResponse> {
     Request::new(Method::POST, "/api/v1/sessions/{id}/restart", &[id]).json(body)
 }
-/// POST /api/v1/sessions/{id}/terminal/ticket
+/// POST /api/v1/sessions/{id}/terminal/ticket — terminalTicket
 pub fn post_sessions_id_terminal_ticket(id: &str) -> Request<TerminalTicketResponse> {
     Request::new(Method::POST, "/api/v1/sessions/{id}/terminal/ticket", &[id])
 }
@@ -4973,47 +4973,47 @@ pub fn post_admin_v1_login_icons(bytes: Vec<u8>) -> Request<UploadLoginIconRespo
     Request::new(Method::POST, "/admin/v1/login-icons", &[])
         .upload(bytes, "application/octet-stream")
 }
-/// GET /api/v1/organization
+/// GET /api/v1/organization — fetchOrganization
 pub fn get_organization() -> Request<OrganizationResponse> {
     Request::new(Method::GET, "/api/v1/organization", &[])
 }
-/// POST /api/v1/organization
+/// POST /api/v1/organization — createOrganization
 pub fn post_organization(body: &CreateRequest) -> Request<OrganizationResponse> {
     Request::new(Method::POST, "/api/v1/organization", &[]).json(body)
 }
-/// PUT /api/v1/organization
+/// PUT /api/v1/organization — renameOrganization
 pub fn put_organization(body: &RenameRequest) -> Request<OrganizationResponse> {
     Request::new(Method::PUT, "/api/v1/organization", &[]).json(body)
 }
-/// DELETE /api/v1/organization
+/// DELETE /api/v1/organization — deleteOrganization
 pub fn delete_organization(body: &DeleteRequest) -> Request<Operation> {
     Request::new(Method::DELETE, "/api/v1/organization", &[]).json(body)
 }
-/// GET /api/v1/organizations
+/// GET /api/v1/organizations — fetchWorkplaces
 pub fn get_organizations() -> Request<WorkplacesResponse> {
     Request::new(Method::GET, "/api/v1/organizations", &[])
 }
-/// PUT /api/v1/organization/members/{id}
+/// PUT /api/v1/organization/members/{id} — setMemberRole
 pub fn put_organization_members_id(id: &str, body: &RoleRequest) -> Request<OrganizationResponse> {
     Request::new(Method::PUT, "/api/v1/organization/members/{id}", &[id]).json(body)
 }
-/// DELETE /api/v1/organization/members/{id}
+/// DELETE /api/v1/organization/members/{id} — removeMember
 pub fn delete_organization_members_id(id: &str) -> Request<Operation> {
     Request::new(Method::DELETE, "/api/v1/organization/members/{id}", &[id])
 }
-/// DELETE /api/v1/organization/membership
+/// DELETE /api/v1/organization/membership — leaveOrganization
 pub fn delete_organization_membership() -> Request<Operation> {
     Request::new(Method::DELETE, "/api/v1/organization/membership", &[])
 }
-/// GET /api/v1/organization/invitations
+/// GET /api/v1/organization/invitations — fetchInvitations
 pub fn get_organization_invitations() -> Request<InvitationsResponse> {
     Request::new(Method::GET, "/api/v1/organization/invitations", &[])
 }
-/// POST /api/v1/organization/invitations
+/// POST /api/v1/organization/invitations — inviteMember
 pub fn post_organization_invitations(body: &InviteRequest) -> Request<InvitationResponse> {
     Request::new(Method::POST, "/api/v1/organization/invitations", &[]).json(body)
 }
-/// DELETE /api/v1/organization/invitations/{id}
+/// DELETE /api/v1/organization/invitations/{id} — takeBackInvitation
 pub fn delete_organization_invitations_id(id: &str) -> Request<Operation> {
     Request::new(
         Method::DELETE,
@@ -5021,7 +5021,7 @@ pub fn delete_organization_invitations_id(id: &str) -> Request<Operation> {
         &[id],
     )
 }
-/// POST /api/v1/organization/invitations/{id}/send
+/// POST /api/v1/organization/invitations/{id}/send — sendInvitationAgain
 pub fn post_organization_invitations_id_send(id: &str) -> Request<InvitationResponse> {
     Request::new(
         Method::POST,
@@ -5029,19 +5029,19 @@ pub fn post_organization_invitations_id_send(id: &str) -> Request<InvitationResp
         &[id],
     )
 }
-/// GET /api/v1/organization-invitations
+/// GET /api/v1/organization-invitations — fetchMyInvitations
 pub fn get_incoming_organization_invitations() -> Request<InvitedListResponse> {
     Request::new(Method::GET, "/api/v1/organization-invitations", &[])
 }
-/// POST /api/v1/organization-invitations/open
+/// POST /api/v1/organization-invitations/open — openInvitation
 pub fn post_organization_invitations_open(body: &TokenRequest) -> Request<InvitedResponse> {
     Request::new(Method::POST, "/api/v1/organization-invitations/open", &[]).json(body)
 }
-/// POST /api/v1/organization-invitations/later
+/// POST /api/v1/organization-invitations/later — askLater
 pub fn post_organization_invitations_later() -> Request<Operation> {
     Request::new(Method::POST, "/api/v1/organization-invitations/later", &[])
 }
-/// POST /api/v1/organization-invitations/{id}/accept
+/// POST /api/v1/organization-invitations/{id}/accept — acceptInvitation
 pub fn post_organization_invitations_id_accept(id: &str) -> Request<AcceptedResponse> {
     Request::new(
         Method::POST,
@@ -5049,7 +5049,7 @@ pub fn post_organization_invitations_id_accept(id: &str) -> Request<AcceptedResp
         &[id],
     )
 }
-/// POST /api/v1/organization-invitations/{id}/decline
+/// POST /api/v1/organization-invitations/{id}/decline — declineInvitation
 pub fn post_organization_invitations_id_decline(id: &str) -> Request<Operation> {
     Request::new(
         Method::POST,
@@ -5057,34 +5057,34 @@ pub fn post_organization_invitations_id_decline(id: &str) -> Request<Operation> 
         &[id],
     )
 }
-/// POST /api/v1/auth/invitation
+/// POST /api/v1/auth/invitation — previewInvitation
 pub fn post_auth_invitation(body: &TokenRequest) -> Request<InvitedResponse> {
     Request::new(Method::POST, "/api/v1/auth/invitation", &[]).json(body)
 }
-/// POST /api/v1/auth/invitation/yes
+/// POST /api/v1/auth/invitation/yes — agreeToInvitation
 pub fn post_auth_invitation_yes(body: &TokenRequest) -> Request<AcceptedResponse> {
     Request::new(Method::POST, "/api/v1/auth/invitation/yes", &[]).json(body)
 }
-/// GET /api/v1/teams/{team}/issue-key
+/// GET /api/v1/teams/{team}/issue-key — getTeamIssueKey
 pub fn get_teams_team_issue_key(team: &str) -> Request<IssueKeyResponse> {
     Request::new(Method::GET, "/api/v1/teams/{team}/issue-key", &[team])
 }
-/// PUT /api/v1/teams/{team}/issue-key
+/// PUT /api/v1/teams/{team}/issue-key — setTeamIssueKey
 pub fn put_teams_team_issue_key(
     team: &str,
     body: &SetIssueKeyRequest,
 ) -> Request<IssueKeyResponse> {
     Request::new(Method::PUT, "/api/v1/teams/{team}/issue-key", &[team]).json(body)
 }
-/// GET /api/v1/teams/{team}/projects
+/// GET /api/v1/teams/{team}/projects — searchProjects
 pub fn get_teams_team_projects(team: &str) -> Request<SearchProjectsResponse> {
     Request::new(Method::GET, "/api/v1/teams/{team}/projects", &[team])
 }
-/// POST /api/v1/teams/{team}/projects
+/// POST /api/v1/teams/{team}/projects — createProject
 pub fn post_teams_team_projects(team: &str, body: &ProjectRequest) -> Request<ProjectResponse> {
     Request::new(Method::POST, "/api/v1/teams/{team}/projects", &[team]).json(body)
 }
-/// GET /api/v1/teams/{team}/projects/{id}
+/// GET /api/v1/teams/{team}/projects/{id} — getProject
 pub fn get_teams_team_projects_id(team: &str, id: &str) -> Request<ProjectResponse> {
     Request::new(
         Method::GET,
@@ -5092,7 +5092,7 @@ pub fn get_teams_team_projects_id(team: &str, id: &str) -> Request<ProjectRespon
         &[team, id],
     )
 }
-/// PATCH /api/v1/teams/{team}/projects/{id}
+/// PATCH /api/v1/teams/{team}/projects/{id} — updateProject
 pub fn patch_teams_team_projects_id(
     team: &str,
     id: &str,
@@ -5105,7 +5105,7 @@ pub fn patch_teams_team_projects_id(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{team}/projects/{id}
+/// DELETE /api/v1/teams/{team}/projects/{id} — deleteProject
 pub fn delete_teams_team_projects_id(team: &str, id: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
@@ -5113,7 +5113,7 @@ pub fn delete_teams_team_projects_id(team: &str, id: &str) -> Request<()> {
         &[team, id],
     )
 }
-/// POST /api/v1/teams/{team}/projects/{id}/milestones
+/// POST /api/v1/teams/{team}/projects/{id}/milestones — createMilestone
 pub fn post_teams_team_projects_id_milestones(
     team: &str,
     id: &str,
@@ -5126,7 +5126,7 @@ pub fn post_teams_team_projects_id_milestones(
     )
     .json(body)
 }
-/// PATCH /api/v1/teams/{team}/projects/{id}/milestones/{milestone}
+/// PATCH /api/v1/teams/{team}/projects/{id}/milestones/{milestone} — updateMilestone
 pub fn patch_teams_team_projects_id_milestones_milestone(
     team: &str,
     id: &str,
@@ -5140,7 +5140,7 @@ pub fn patch_teams_team_projects_id_milestones_milestone(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{team}/projects/{id}/milestones/{milestone}
+/// DELETE /api/v1/teams/{team}/projects/{id}/milestones/{milestone} — deleteMilestone
 pub fn delete_teams_team_projects_id_milestones_milestone(
     team: &str,
     id: &str,
@@ -5152,7 +5152,7 @@ pub fn delete_teams_team_projects_id_milestones_milestone(
         &[team, id, milestone],
     )
 }
-/// POST /api/v1/teams/{team}/projects/{id}/links
+/// POST /api/v1/teams/{team}/projects/{id}/links — addProjectLink
 pub fn post_teams_team_projects_id_links(
     team: &str,
     id: &str,
@@ -5165,7 +5165,7 @@ pub fn post_teams_team_projects_id_links(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{team}/projects/{id}/links/{link}
+/// DELETE /api/v1/teams/{team}/projects/{id}/links/{link} — removeProjectLink
 pub fn delete_teams_team_projects_id_links_link(
     team: &str,
     id: &str,
@@ -5177,7 +5177,7 @@ pub fn delete_teams_team_projects_id_links_link(
         &[team, id, link],
     )
 }
-/// POST /api/v1/teams/{team}/projects/{id}/workspaces
+/// POST /api/v1/teams/{team}/projects/{id}/workspaces — addProjectWorkspace
 pub fn post_teams_team_projects_id_workspaces(
     team: &str,
     id: &str,
@@ -5190,7 +5190,7 @@ pub fn post_teams_team_projects_id_workspaces(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{team}/projects/{id}/workspaces/{workspace}
+/// DELETE /api/v1/teams/{team}/projects/{id}/workspaces/{workspace} — removeProjectWorkspace
 pub fn delete_teams_team_projects_id_workspaces_workspace(
     team: &str,
     id: &str,
@@ -5202,19 +5202,19 @@ pub fn delete_teams_team_projects_id_workspaces_workspace(
         &[team, id, workspace],
     )
 }
-/// GET /api/v1/teams/{team}/issues
+/// GET /api/v1/teams/{team}/issues — searchIssues
 pub fn get_teams_team_issues(team: &str) -> Request<SearchIssuesResponse> {
     Request::new(Method::GET, "/api/v1/teams/{team}/issues", &[team])
 }
-/// POST /api/v1/teams/{team}/issues
+/// POST /api/v1/teams/{team}/issues — createIssue
 pub fn post_teams_team_issues(team: &str, body: &IssueRequest) -> Request<IssueResponse> {
     Request::new(Method::POST, "/api/v1/teams/{team}/issues", &[team]).json(body)
 }
-/// GET /api/v1/teams/{team}/issues/{id}
+/// GET /api/v1/teams/{team}/issues/{id} — getIssue
 pub fn get_teams_team_issues_id(team: &str, id: &str) -> Request<IssueResponse> {
     Request::new(Method::GET, "/api/v1/teams/{team}/issues/{id}", &[team, id])
 }
-/// PATCH /api/v1/teams/{team}/issues/{id}
+/// PATCH /api/v1/teams/{team}/issues/{id} — updateIssue
 pub fn patch_teams_team_issues_id(
     team: &str,
     id: &str,
@@ -5227,7 +5227,7 @@ pub fn patch_teams_team_issues_id(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{team}/issues/{id}
+/// DELETE /api/v1/teams/{team}/issues/{id} — deleteIssue
 pub fn delete_teams_team_issues_id(team: &str, id: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
@@ -5235,7 +5235,7 @@ pub fn delete_teams_team_issues_id(team: &str, id: &str) -> Request<()> {
         &[team, id],
     )
 }
-/// POST /api/v1/teams/{team}/issues/{id}/work
+/// POST /api/v1/teams/{team}/issues/{id}/work — workOnIssue
 pub fn post_teams_team_issues_id_work(
     team: &str,
     id: &str,
@@ -5248,7 +5248,7 @@ pub fn post_teams_team_issues_id_work(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{team}/issues/{id}/tasks/{task}
+/// DELETE /api/v1/teams/{team}/issues/{id}/tasks/{task} — unlinkIssueTask
 pub fn delete_teams_team_issues_id_tasks_task(
     team: &str,
     id: &str,
@@ -5260,7 +5260,7 @@ pub fn delete_teams_team_issues_id_tasks_task(
         &[team, id, task],
     )
 }
-/// POST /api/v1/teams/{team}/issues/{id}/links
+/// POST /api/v1/teams/{team}/issues/{id}/links — addIssueLink
 pub fn post_teams_team_issues_id_links(
     team: &str,
     id: &str,
@@ -5273,7 +5273,7 @@ pub fn post_teams_team_issues_id_links(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{team}/issues/{id}/links/{link}
+/// DELETE /api/v1/teams/{team}/issues/{id}/links/{link} — removeIssueLink
 pub fn delete_teams_team_issues_id_links_link(
     team: &str,
     id: &str,
@@ -5285,7 +5285,7 @@ pub fn delete_teams_team_issues_id_links_link(
         &[team, id, link],
     )
 }
-/// POST /api/v1/teams/{team}/issues/{id}/blockers
+/// POST /api/v1/teams/{team}/issues/{id}/blockers — addIssueBlocker
 pub fn post_teams_team_issues_id_blockers(
     team: &str,
     id: &str,
@@ -5298,7 +5298,7 @@ pub fn post_teams_team_issues_id_blockers(
     )
     .json(body)
 }
-/// DELETE /api/v1/teams/{team}/issues/{id}/blockers/{blocker}
+/// DELETE /api/v1/teams/{team}/issues/{id}/blockers/{blocker} — removeIssueBlocker
 pub fn delete_teams_team_issues_id_blockers_blocker(
     team: &str,
     id: &str,
@@ -5310,7 +5310,7 @@ pub fn delete_teams_team_issues_id_blockers_blocker(
         &[team, id, blocker],
     )
 }
-/// GET /api/v1/teams/{team}/issues/{id}/history
+/// GET /api/v1/teams/{team}/issues/{id}/history — getIssueHistory
 pub fn get_teams_team_issues_id_history(team: &str, id: &str) -> Request<IssueHistoryResponse> {
     Request::new(
         Method::GET,
@@ -5318,19 +5318,19 @@ pub fn get_teams_team_issues_id_history(team: &str, id: &str) -> Request<IssueHi
         &[team, id],
     )
 }
-/// GET /api/v1/webhooks/eventTypes
+/// GET /api/v1/webhooks/eventTypes — fetchWebhookEventTypes
 pub fn get_webhooks_event_types() -> Request<WebhookEventTypesResponse> {
     Request::new(Method::GET, "/api/v1/webhooks/eventTypes", &[])
 }
-/// GET /api/v1/workspaces/{id}/webhooks
+/// GET /api/v1/workspaces/{id}/webhooks — listWebhooks
 pub fn get_workspaces_id_webhooks(id: &str) -> Request<ListWebhooksResponse> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/webhooks", &[id])
 }
-/// POST /api/v1/workspaces/{id}/webhooks
+/// POST /api/v1/workspaces/{id}/webhooks — createWebhook
 pub fn post_workspaces_id_webhooks(id: &str, body: &WebhookRequest) -> Request<WebhookResponse> {
     Request::new(Method::POST, "/api/v1/workspaces/{id}/webhooks", &[id]).json(body)
 }
-/// PATCH /api/v1/workspaces/{id}/webhooks/{hook}
+/// PATCH /api/v1/workspaces/{id}/webhooks/{hook} — updateWebhook
 pub fn patch_workspaces_id_webhooks_hook(
     id: &str,
     hook: &str,
@@ -5343,7 +5343,7 @@ pub fn patch_workspaces_id_webhooks_hook(
     )
     .json(body)
 }
-/// DELETE /api/v1/workspaces/{id}/webhooks/{hook}
+/// DELETE /api/v1/workspaces/{id}/webhooks/{hook} — deleteWebhook
 pub fn delete_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
@@ -5351,7 +5351,7 @@ pub fn delete_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<()> {
         &[id, hook],
     )
 }
-/// POST /api/v1/workspaces/{id}/webhooks/{hook}/secret/reveal
+/// POST /api/v1/workspaces/{id}/webhooks/{hook}/secret/reveal — revealWebhookSecret
 pub fn post_workspaces_id_webhooks_hook_secret_reveal(
     id: &str,
     hook: &str,
@@ -5362,7 +5362,7 @@ pub fn post_workspaces_id_webhooks_hook_secret_reveal(
         &[id, hook],
     )
 }
-/// POST /api/v1/workspaces/{id}/webhooks/{hook}/secret/rotate
+/// POST /api/v1/workspaces/{id}/webhooks/{hook}/secret/rotate — rotateWebhookSecret
 pub fn post_workspaces_id_webhooks_hook_secret_rotate(
     id: &str,
     hook: &str,
@@ -5373,7 +5373,7 @@ pub fn post_workspaces_id_webhooks_hook_secret_rotate(
         &[id, hook],
     )
 }
-/// POST /api/v1/workspaces/{id}/webhooks/{hook}/test
+/// POST /api/v1/workspaces/{id}/webhooks/{hook}/test — testWebhook
 pub fn post_workspaces_id_webhooks_hook_test(id: &str, hook: &str) -> Request<WebhookTest> {
     Request::new(
         Method::POST,
@@ -5381,7 +5381,7 @@ pub fn post_workspaces_id_webhooks_hook_test(id: &str, hook: &str) -> Request<We
         &[id, hook],
     )
 }
-/// GET /api/v1/workspaces/{id}/webhooks/{hook}/deliveries
+/// GET /api/v1/workspaces/{id}/webhooks/{hook}/deliveries — fetchWebhookDeliveries
 pub fn get_workspaces_id_webhooks_hook_deliveries(
     id: &str,
     hook: &str,
@@ -5501,51 +5501,56 @@ pub fn post_admin_v1_addons_stripe_free_find(body: &FindRequest) -> Request<Find
     Request::new(Method::POST, "/admin/v1/addons/stripe/free/find", &[]).json(body)
 }
 /// Read the current plan without initiating a refresh.
+/// GET /api/v1/billing — fetchBilling
 pub fn get_billing() -> Request<Billing> {
     Request::new(Method::GET, "/api/v1/billing", &[])
 }
-/// POST /api/v1/billing/refresh
+/// POST /api/v1/billing/refresh — refreshBilling
 pub fn post_billing_refresh() -> Request<Billing> {
     Request::new(Method::POST, "/api/v1/billing/refresh", &[])
 }
-/// POST /api/v1/billing/checkout
+/// POST /api/v1/billing/checkout — openCheckout
 pub fn post_billing_checkout(body: &Order) -> Request<Page> {
     Request::new(Method::POST, "/api/v1/billing/checkout", &[]).json(body)
 }
-/// POST /api/v1/billing/portal
+/// POST /api/v1/billing/portal — openPortal
 pub fn post_billing_portal() -> Request<Page> {
     Request::new(Method::POST, "/api/v1/billing/portal", &[])
 }
-/// GET /api/v1/billing/payment
+/// GET /api/v1/billing/payment — fetchNextPayment
 pub fn get_billing_payment() -> Request<Payment> {
     Request::new(Method::GET, "/api/v1/billing/payment", &[])
 }
-/// POST /api/v1/billing/quote
+/// POST /api/v1/billing/quote — quoteChange
 pub fn post_billing_quote(body: &Change) -> Request<Quote> {
     Request::new(Method::POST, "/api/v1/billing/quote", &[]).json(body)
 }
-/// POST /api/v1/billing/change
+/// POST /api/v1/billing/change — makeChange
 pub fn post_billing_change(body: &Change) -> Request<Changed> {
     Request::new(Method::POST, "/api/v1/billing/change", &[]).json(body)
 }
-/// POST /api/v1/billing/change/undo
+/// POST /api/v1/billing/change/undo — takeBack
 pub fn post_billing_change_undo(body: &Waiting) -> Request<Changed> {
     Request::new(Method::POST, "/api/v1/billing/change/undo", &[]).json(body)
 }
-/// GET /api/v1/billing/founded
+/// GET /api/v1/billing/founded — fetchFounded
 pub fn get_billing_founded() -> Request<Founded> {
     Request::new(Method::GET, "/api/v1/billing/founded", &[])
 }
-/// POST /api/v1/billing/founded/{id}/cancel
+/// POST /api/v1/billing/founded/{id}/cancel — cancelFounded
 pub fn post_billing_founded_id_cancel(id: &str, body: &CancelFounded) -> Request<CanceledFounded> {
     Request::new(Method::POST, "/api/v1/billing/founded/{id}/cancel", &[id]).json(body)
 }
 
-/// GET /api/v1/workspaces/{id}/webhooks/{hook}
+/// GET /api/v1/workspaces/{id}/webhooks/{hook} — getWebhook
 pub fn get_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<WebhookResponse> {
     Request::new(
         Method::GET,
         "/api/v1/workspaces/{id}/webhooks/{hook}",
         &[id, hook],
     )
+}
+/// GET /api/v1/sentry — startSentry
+pub fn get_sentry() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/sentry", &[])
 }

@@ -29,8 +29,8 @@ jobs:
           node-version: '26'
       - run: npm ci
         working-directory: src/agentrq/frontend
-      # Run before the pin assertion so the diff names the new routes.
-      - run: src/agentrq/frontend/node_modules/.bin/vitest run --config src/native/routes.config.mjs
+      - name: Check frontend route, API and bridge drift
+        run: src/agentrq/frontend/node_modules/.bin/vitest run --config src/native/routes.config.mjs
       - run: node --test src/native/*.test.mjs
 
   workspace:
