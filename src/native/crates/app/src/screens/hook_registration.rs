@@ -132,45 +132,64 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         if deliveries.is_empty() {
             return page.child(o.note("No deliveries yet."));
         }
-        for d in deliveries {
-            let key = id(d);
-            let names = list(&d["eventNames"])
-                .iter()
-                .map(s)
-                .collect::<Vec<_>>()
-                .join(", ");
-            let status = s(&d["status"]);
-            if !format!("{names} {status}").to_lowercase().contains(&query) {
+        let groups = run_groups(
+            deliveries.iter().filter(|d| {
+                format!("{} {} {}", d["eventNames"], s(&d["error"]), s(&d["status"]))
+                    .to_lowercase()
+                    .contains(&query)
+            }),
+            false,
+            true,
+        );
+        if groups.is_empty() {
+            page = page.child(o.note("No matching deliveries."))
+        }
+        for (label, items) in groups {
+            page = page.child(o.group(&label, items.len(), "", cx));
+            if o.folded.contains(&label) {
                 continue;
             }
-            page = page.child(
-                wrap()
-                    .child(
-                        grow()
-                            .child(format!("{status}   {names}"))
-                            .child(o.note(s(&d["error"]).to_owned())),
-                    )
-                    .child(o.note(format!(
-                        "{} attempts · {} ms · {}",
-                        count(&d["attempts"]),
-                        count(&d["durationMs"]),
-                        age(&d["receivedAt"])
-                    )))
-                    .when(d["replayable"] == true, |r| {
-                        r.child(
-                            o.action(format!("replay-{key}"), "Replay", cx, move |o, cx| {
-                                save!(
-                                    o,
-                                    cx,
-                                    post_hooks_registrations_id_deliveries_delivery_id_replay(
-                                        &o.id, &key
-                                    ),
-                                    Ops::saved
-                                )
-                            }),
+            for d in items {
+                let key = id(d);
+                let names = list(&d["eventNames"])
+                    .iter()
+                    .map(s)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let status = s(&d["status"]);
+
+                page = page.child(
+                    wrap()
+                        .child(
+                            grow()
+                                .child(format!("{status}   {names}"))
+                                .child(o.note(s(&d["error"]).to_owned())),
                         )
-                    }),
-            )
+                        .child(o.note(format!(
+                            "{} attempts · {} ms · {}",
+                            count(&d["attempts"]),
+                            count(&d["durationMs"]),
+                            age(&d["receivedAt"])
+                        )))
+                        .when(d["replayable"] == true, |r| {
+                            r.child(o.action(
+                                format!("replay-{key}"),
+                                "Replay",
+                                cx,
+                                move |o, cx| {
+                                    save!(
+                                        o,
+                                        cx,
+                                        post_hooks_registrations_id_deliveries_delivery_id_replay(
+                                            &o.id, &key
+                                        ),
+                                        Ops::saved
+                                    )
+                                },
+                            ))
+                        }),
+                )
+            }
         }
         if deliveries.len() % 50 == 0 && o.data["end"] != true {
             page = page.child(o.action("more", "Load more", cx, more))

@@ -14,6 +14,34 @@ pub(super) fn demo(key: &str) -> Value {
         .unwrap_or(&base["events"][0]);
     json!({"event":event,"events":base["events"],"workspaces":[{"id":"w0","name":"Observatory"}],"triggers":[{"id":"t0","workspaceId":"w0","assignee":"agent","title":"Check the northern field","body":"Review {{EVENT_PAYLOAD}}"}],"tasks":[{"id":"t0","workspaceId":"w0","title":"Check the northern field","status":"ongoing"}]})
 }
+// Teams can be absent on a personal server. A failure to load project
+// choices must still leave the workspace picker available.
+async fn projects(api: &Api) -> Result<Vec<Value>> {
+    let mut result = vec![];
+    for team in get_teams().send(api).await?.teams.unwrap_or_default() {
+        let Some(key) = team.id else { continue };
+        let mut cursor = String::new();
+        for _ in 0..20 {
+            let batch = get_teams_team_projects(&key)
+                .query(
+                    "status",
+                    "backlog,notstarted,ongoing,blocked,completed,rejected,archived",
+                )
+                .query("limit", 50)
+                .query("cursor", &cursor)
+                .send(api)
+                .await?;
+            for p in batch.projects.unwrap_or_default() {
+                result.push(json!({"id":p.id,"name":format!("{} / {}",team.name.as_deref().unwrap_or_default(), p.name.as_deref().unwrap_or_default()),"archived":p.status.as_deref()==Some("archived")}));
+            }
+            cursor = batch.next_cursor.unwrap_or_default();
+            if cursor.is_empty() {
+                break;
+            }
+        }
+    }
+    Ok(result)
+}
 pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
     let (ev, all, ws, tr, runs) = tokio::try_join!(
         get_events_id(key).send(&api),
@@ -23,7 +51,7 @@ pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
         get_events_id_tasks(key).send(&api)
     )?;
     Ok(
-        json!({"event":ev.event,"events":all.events,"workspaces":ws.workspaces,"triggers":tr.event_triggers,"tasks":runs.tasks,"made":runs.made}),
+        json!({"projects":projects(&api).await.unwrap_or_default(),"event":ev.event,"events":all.events,"workspaces":ws.workspaces,"triggers":tr.event_triggers,"tasks":runs.tasks,"made":runs.made}),
     )
 }
 fn task_body(item: &Value, title: String, body: String) -> Option<Value> {
@@ -32,8 +60,12 @@ fn task_body(item: &Value, title: String, body: String) -> Option<Value> {
     if workspace.is_empty() || title.is_empty() || title.chars().count() > 255 {
         return None;
     }
+    if let Some(project) = workspace.strip_prefix("project:") {
+        return (!project.is_empty())
+            .then(|| json!({"targetKind":"project","targetId":project,"title":title,"body":body}));
+    }
     Some(
-        json!({"workspaceId":workspace,"title":title,"body":body,"assignee":who,"allowAllCommands":who=="agent"&&item["allowAllCommands"]==true,"emitEventId":s(&item["emitEventId"])}),
+        json!({"cronSchedule":s(&item["cronSchedule"]),"workspaceId":workspace,"title":title,"body":body,"assignee":who,"allowAllCommands":who=="agent"&&item["allowAllCommands"]==true,"emitEventId":s(&item["emitEventId"])}),
     )
 }
 impl Ops {
@@ -103,9 +135,23 @@ impl Ops {
     }
     pub(super) fn task_form(&mut self, cx: &mut Cx) -> Div {
         let item = self.item.clone();
+        let mut targets: Vec<_> = list(&self.data["workspaces"])
+            .iter()
+            .map(|w| (id(w), name(w)))
+            .collect();
+        let mut label = "Workspace";
+        if self.key == "V006" && !list(&self.data["projects"]).is_empty() {
+            label = "Workspace or project";
+            for p in list(&self.data["projects"]) {
+                let k = format!("project:{}", id(p));
+                if p["archived"] != true || item["workspaceId"] == k {
+                    targets.push((k, name(p)));
+                }
+            }
+        }
         let mut form = col()
             .gap(px(10.))
-            .child(self.options("workspaceId", "Workspace", "workspaces", false, cx))
+            .child(self.choice("workspaceId", label, targets, cx))
             .child(self.input("title", "Title", s(&item["title"]), 1, cx))
             .child(self.input("body", "Details", s(&item["body"]), 6, cx));
         let mut insert = wrap();
@@ -119,6 +165,9 @@ impl Ops {
                     e.set_value(&format!("{}{token}", e.value()), cx)
                 })
             }))
+        }
+        if s(&item["workspaceId"]).starts_with("project:") {
+            return form.child(insert);
         }
         form = form.child(insert).child(self.choice(
             "assignee",
@@ -141,32 +190,88 @@ impl Ops {
     pub(super) fn task_input(&mut self, cx: &Cx) -> Option<Value> {
         let result = task_body(&self.item, self.val("title", cx), self.val("body", cx));
         if result.is_none() {
-            self.error =
-                "Pick a workspace and give the task a title of up to 255 characters.".into()
+            self.error = "Choose a destination and enter a title of up to 255 characters.".into()
         }
         result
     }
     pub(super) fn runs(&mut self, cx: &mut Cx) -> Div {
-        let tasks = list(&self.data["tasks"]).to_vec();
         let q = self.val("search", cx).to_lowercase();
         let mut rows = col().gap(px(8.)).child(self.search("runs", cx));
-        if tasks.is_empty() {
-            return rows.child(self.note("No runs yet.").py(px(32.)).text_center());
-        }
-        for task in tasks {
-            let title = s(&task["title"]);
-            let status = s(&task["status"]);
-            if !format!("{title} {status}").to_lowercase().contains(&q) {
-                continue;
+        let mut found = false;
+        for issues in [true, false] {
+            let items = if issues {
+                &self.data["made"]["issues"]
+            } else {
+                &self.data["tasks"]
             }
-            rows = rows.child(
-                self.entry(
-                    format!("/tasks/active/{}/{}", s(&task["workspaceId"]), id(&task)),
-                    cx,
+            .clone();
+            let spaces = self.data["workspaces"].clone();
+            let place = |task: &Value| {
+                if issues {
+                    return s(&task["projectName"]).to_owned();
+                }
+                list(&spaces)
+                    .iter()
+                    .find(|w| w["id"] == task["workspaceId"])
+                    .map(name)
+                    .unwrap_or_default()
+            };
+            let filtered = list(&items).iter().filter(|v| {
+                format!(
+                    "{} {} {} {}",
+                    s(&v["title"]),
+                    s(&v["identifier"]),
+                    place(v),
+                    s(&v["status"]).replace("notstarted", "not started")
                 )
-                .child(grow().truncate().child(title.to_owned()))
-                .child(self.note(status.to_owned())),
-            )
+                .to_lowercase()
+                .contains(&q)
+            });
+            for (label, items) in run_groups(filtered, issues, false) {
+                found = true;
+                rows = rows.child(self.group(&label, items.len(), "", cx));
+                if self.folded.contains(&label) {
+                    continue;
+                }
+                for task in items {
+                    let where_to = place(task);
+                    let title = s(&task["title"]).to_owned();
+                    let content = line()
+                        .w_full()
+                        .when(issues, |d| {
+                            d.child(self.note(s(&task["identifier"]).to_owned()))
+                        })
+                        .child(grow().truncate().child(title))
+                        .child(self.note(where_to).truncate())
+                        .child(self.note(age(&task["createdAt"])));
+                    rows = if issues {
+                        rows.child(content)
+                    } else {
+                        rows.child(
+                            self.entry(
+                                format!(
+                                    "/workspaces/{}/tasks/{}",
+                                    s(&task["workspaceId"]),
+                                    id(task)
+                                ),
+                                cx,
+                            )
+                            .child(content),
+                        )
+                    };
+                }
+            }
+        }
+        if !found {
+            return rows.child(
+                self.note(if q.is_empty() {
+                    "No runs yet."
+                } else {
+                    "No matching runs."
+                })
+                .py(px(32.))
+                .text_center(),
+            );
         }
         rows
     }
@@ -288,16 +393,20 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 )
             }
             for v in rows {
-                let item = v.clone();
-                let ws = list(&o.data["workspaces"])
+                let mut item = v.clone();
+                let project = v["targetKind"] == "project";
+                if project {
+                    item["workspaceId"] = json!(format!("project:{}", s(&v["targetId"])));
+                }
+                let ws = list(&o.data[if project { "projects" } else { "workspaces" }])
                     .iter()
-                    .find(|w| w["id"] == v["workspaceId"])
+                    .find(|w| w["id"] == v[if project { "targetId" } else { "workspaceId" }])
                     .map(name)
                     .unwrap_or_else(|| s(&v["targetId"]).into());
                 page = page.child(
                     line()
                         .child(grow().child(s(&v["title"]).to_owned()).child(o.note(ws)))
-                        .when(!v["workspaceId"].is_null(), |d| {
+                        .when(project || !v["workspaceId"].is_null(), |d| {
                             d.child(
                                 o.action(format!("edit-{}", id(v)), "Edit", cx, move |o, _| {
                                     o.open("Trigger", item.clone())
@@ -348,6 +457,22 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn project_issues_never_carry_workspace_permissions() {
+        let item = serde_json::json!({"workspaceId":"project:abc","assignee":"agent","allowAllCommands":true,"emitEventId":"e"});
+        assert_eq!(
+            super::task_body(&item, "Title".into(), "Body".into()).unwrap(),
+            serde_json::json!({"targetKind":"project","targetId":"abc","title":"Title","body":"Body"})
+        );
+        assert!(
+            super::task_body(
+                &serde_json::json!({"workspaceId":"project:"}),
+                "T".into(),
+                "".into()
+            )
+            .is_none()
+        );
+    }
     #[test]
     fn permissions_follow_assignee() {
         let mut v =

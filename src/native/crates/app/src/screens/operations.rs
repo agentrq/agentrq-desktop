@@ -55,6 +55,64 @@ fn name(v: &Value) -> String {
 fn count(v: &Value) -> usize {
     v.as_u64().unwrap_or_default() as usize
 }
+// Keep unknown statuses at the end in the order received. Within a
+// status the server already returns newest first.
+fn run_groups<'a>(
+    items: impl Iterator<Item = &'a Value>,
+    issues: bool,
+    requests: bool,
+) -> Vec<(String, Vec<&'a Value>)> {
+    let order: &[&str] = if requests {
+        &[
+            "queued",
+            "processing",
+            "routed",
+            "failed",
+            "published",
+            "rejected",
+            "ignored",
+            "duplicate",
+        ]
+    } else {
+        &[
+            "backlog",
+            "notstarted",
+            "ongoing",
+            "blocked",
+            "completed",
+            "rejected",
+            "cron",
+            "paused",
+        ]
+    };
+    let mut groups: Vec<(&str, Vec<&Value>)> = vec![];
+    for v in items {
+        let status = s(&v["status"]);
+        if let Some((_, group)) = groups.iter_mut().find(|(k, _)| *k == status) {
+            group.push(v)
+        } else {
+            groups.push((status, vec![v]))
+        }
+    }
+    groups.sort_by_key(|(k, _)| order.iter().position(|v| v == k).unwrap_or(order.len()));
+    groups
+        .into_iter()
+        .map(|(k, rows)| {
+            let mut label = match k {
+                "notstarted" => "Not started".to_owned(),
+                "" => "Unknown".to_owned(),
+                _ => k.to_owned(),
+            };
+            if let Some(first) = label.get_mut(..1) {
+                first.make_ascii_uppercase()
+            }
+            if issues {
+                label = format!("Issues · {label}")
+            }
+            (label, rows)
+        })
+        .collect()
+}
 fn identifier(raw: &str) -> Option<String> {
     let clean: String = raw
         .to_ascii_lowercase()
@@ -164,7 +222,18 @@ pub(crate) fn page(
             drag: None,
             secrets: HashMap::new(),
             fields: HashMap::new(),
-            folded: HashSet::new(),
+            folded: [
+                "Completed",
+                "Rejected",
+                "Issues · Completed",
+                "Issues · Rejected",
+                "Published",
+                "Ignored",
+                "Duplicate",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
             selected: 0,
             links: vec![],
             scroll: ScrollHandle::new(),
@@ -341,12 +410,12 @@ impl Ops {
                     o.data["failed"] = json!(false)
                 }
             ),
-            "V006" if self.tab == "Runs" => save!(
-                self,
-                cx,
-                get_events_id_tasks(&key),
-                |o, d, _| o.data["tasks"] = d["tasks"].clone()
-            ),
+            "V006" if self.tab == "Runs" => {
+                save!(self, cx, get_events_id_tasks(&key), |o, d, _| {
+                    o.data["tasks"] = d["tasks"].clone();
+                    o.data["made"] = d["made"].clone()
+                })
+            }
             "V029" if self.tab == "Runs" => save!(
                 self,
                 cx,
@@ -725,7 +794,9 @@ impl Ops {
     fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
         if key == "escape" {
-            self.close();
+            if !self.panel.is_empty() {
+                self.close();
+            }
             w.focus(&self.focus, cx)
         } else if !self.panel.is_empty() {
             return;
@@ -810,6 +881,26 @@ impl Render for Ops {
 #[cfg(test)]
 mod tests {
     use super::identifier;
+    #[test]
+    fn run_group_order_and_stable_rows() {
+        use super::{id, json, list, run_groups};
+        let data = json!([{"status":"new"},{"status":"completed"},{"status":"ongoing","id":"2"},{"status":"ongoing","id":"1"},{"status":"notstarted"}]);
+        let groups = run_groups(list(&data).iter(), true, false);
+        assert_eq!(
+            groups.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            [
+                "Issues · Not started",
+                "Issues · Ongoing",
+                "Issues · Completed",
+                "Issues · New"
+            ]
+        );
+        assert_eq!(
+            groups[1].1.iter().map(|v| id(v)).collect::<Vec<_>>(),
+            ["2", "1"]
+        );
+    }
+
     #[test]
     fn names() {
         assert_eq!(identifier("Sky Scan!").as_deref(), Some("sky_scan"));
