@@ -130,6 +130,26 @@ fn order_crosses_neighbour() {
     assert_eq!(step(&tasks, &tasks[2].key, 1), Some(31.));
 }
 impl Desktop {
+    pub(super) fn open_terminal(&mut self, key: &Key) {
+        self.dismiss();
+        if self.demo {
+            self.visit("/sessions/demo".into());
+            return;
+        }
+        let chosen = self
+            .board
+            .task(key)
+            .map(|t| t.chosen.as_str())
+            .unwrap_or_default();
+        let agent = self
+            .board
+            .space(&key.space)
+            .and_then(|s| s.current(chosen))
+            .map_or(chosen, |a| a.id.as_str());
+        self.request += 1;
+        self.dispatch(Command::Terminal(key.clone(), agent.into(), self.request))
+    }
+
     pub(super) fn task_menu(&self, p: Palette, cx: &Context<Self>) -> Div {
         let key = &self.selected;
         let Some(task) = self.board.task(key) else {
@@ -255,8 +275,7 @@ impl Desktop {
         let k = key.clone();
         menu.child(
             button("terminal", "Open terminal", p, cx, move |t, _, _| {
-                t.dismiss();
-                t.dispatch(Command::Terminal(k.clone()))
+                t.open_terminal(&k)
             })
             .p(px(8.))
             .child("Open terminal"),

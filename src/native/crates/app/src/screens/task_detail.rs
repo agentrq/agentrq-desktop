@@ -458,7 +458,10 @@ impl Desktop {
                         )
                     }),
             );
-            if m.waiting {
+            if m.waiting
+                && self.connection.team_id.is_empty()
+                && !self.board.task(key).is_some_and(|t| t.human)
+            {
                 let k = key.clone();
                 let mid = m.id.clone();
                 block = block.child(
@@ -581,7 +584,7 @@ impl Desktop {
                 )
             }
         }
-        body = body.child(block);
+        body = body.child(block.id(("message", i)));
         if !m.files.is_empty() {
             let mut chips =
                 div()
@@ -958,6 +961,11 @@ impl Desktop {
         let Some(m) = thread.messages.iter_mut().find(|m| m.id == id) else {
             return;
         };
+        if !self.connection.team_id.is_empty()
+            && matches!(action, Action::Decide { .. } | Action::Card(_))
+        {
+            return;
+        }
         match action {
             Action::Link(url) if url.starts_with("https://") || url.starts_with("http://") => {
                 cx.open_url(&url)

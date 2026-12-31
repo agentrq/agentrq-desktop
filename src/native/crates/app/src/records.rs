@@ -322,7 +322,7 @@ pub fn message(m: api::Message) -> Message {
             .collect(),
         request: field("requestId", "request_id"),
         metadata: meta,
-        waiting: m.waits_for_agent == Some(true) || m.not_delivered == Some(true),
+        waiting: m.not_delivered == Some(true),
         activity,
         card,
         surface,
@@ -332,6 +332,16 @@ pub fn message(m: api::Message) -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offer_redelivery_only_for_a_message_withheld_by_stop() {
+        let mut m = api::Message {
+            waits_for_agent: Some(true),
+            ..Default::default()
+        };
+        assert!(!message(m.clone()).waiting);
+        m.not_delivered = Some(true);
+        assert!(message(m).waiting);
+    }
     #[test]
     fn message_types() {
         let msg=message(serde_json::from_value(json!({"id":"m","sender":"agent","metadata":{"type":"permission_request","request_id":"abc","toolName":"Read","inputPreview":"a","status":"pending"}})).unwrap());

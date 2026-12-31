@@ -42,14 +42,20 @@ pub enum Command {
     File(Key, u64, Attachment),
     Team(String),
     Status(Key, String),
-    Terminal(Key),
+    Terminal(Key, String, u64),
 }
 pub enum Update {
     Changed(Key, String),
     Profiles(String, Vec<(String, String)>, bool),
     Browser(guest::SignIn),
     LoginEnded(Option<String>),
-    Signed(String, Api, String, crate::drafts::Drafts, Option<&'static str>),
+    Signed(
+        String,
+        Api,
+        String,
+        crate::drafts::Drafts,
+        Option<&'static str>,
+    ),
     SignedOut(bool),
     Reconnected,
     TeamChanged(String),
@@ -62,7 +68,7 @@ pub enum Update {
     Registry(Vec<(String, String)>),
     Machines(Vec<(String, String)>),
     Yolo(Key, bool),
-    Terminal(Key, String),
+    Terminal(u64, String),
     Failed(Option<Key>, String),
     Preview(Key, u64, crate::attachment::Display),
     Notice(String),
@@ -631,6 +637,7 @@ async fn online(
                 }
                 Command::Change(key, change) => {
                     match crate::shell::actions::submit(api, &key, change).await {
+                        Err(Error::Expired) => break,
                         Ok(path) => {
                             live.reload();
                             if let Some(path) = path {
@@ -642,27 +649,20 @@ async fn online(
                         }
                     }
                 }
-                Command::Terminal(key) => {
+                Command::Terminal(key, agent, request) => {
                     let result = match r::get_workspaces_id_session(&key.space).send(api).await {
                         Ok(reply) => {
-                            let agent =
-                                state.previous.iter().rev().find_map(|m| m.agent.as_deref());
                             let sessions = reply
                                 .sessions
                                 .unwrap_or_else(|| reply.session.into_iter().collect());
-                            match sessions
-                                .into_iter()
-                                .filter(running)
-                                .min_by_key(|s| s.agent.as_deref() != agent)
-                                .and_then(|s| s.id)
-                                .filter(|s| !s.is_empty())
-                            {
-                                Some(id) => Update::Terminal(key, id),
+                            match terminal_for(sessions, &agent) {
+                                Some(id) => Update::Terminal(request, id),
                                 None => {
                                     Update::Notice("No terminal session in this workspace".into())
                                 }
                             }
                         }
+                        Err(Error::Expired) => break,
                         Err(e) => Update::Notice(e.to_string()),
                     };
                     let _ = out.send(result).await;
@@ -730,7 +730,13 @@ async fn online(
                                 && let Err(e) = start_agent(api, &k.space, &agent).await
                             {
                                 let _ = out
-                                    .send(Update::Notice(format!("Task handed over. {e}")))
+                                    .send(Update::Notice(format!(
+                                        "Task handed over. {}",
+                                        match e {
+                                            Error::Invalid(reason) => reason.to_owned(),
+                                            _ => e.to_string(),
+                                        }
+                                    )))
                                     .await;
                             }
                         }
@@ -827,6 +833,35 @@ fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
 }
 fn running(s: &r::SessionView) -> bool {
     matches!(s.status.as_deref(), Some("starting" | "running"))
+}
+fn terminal_for(sessions: Vec<r::SessionView>, agent: &str) -> Option<String> {
+    sessions
+        .into_iter()
+        .filter(running)
+        .filter(|s| s.id.as_ref().is_some_and(|id| !id.is_empty()))
+        .min_by_key(|s| s.agent.as_deref().unwrap_or_default() != agent)
+        .and_then(|s| s.id)
+}
+#[test]
+fn terminal_follows_the_selected_task_agent() {
+    let a = r::SessionView {
+        id: Some("A".into()),
+        agent: Some("first".into()),
+        status: Some("running".into()),
+        ..Default::default()
+    };
+    let mut b = r::SessionView {
+        id: Some("B".into()),
+        agent: Some("second".into()),
+        ..a.clone()
+    };
+    assert_eq!(
+        terminal_for(vec![a.clone(), b.clone()], "second").as_deref(),
+        Some("B")
+    );
+    b.status = Some("stopped".into());
+    assert_eq!(terminal_for(vec![a.clone(), b.clone()], "second"), a.id);
+    assert!(terminal_for(vec![b], "second").is_none());
 }
 fn machine(sessions: &[r::SessionView], machines: &[r::MachineView]) -> Option<String> {
     let available: Vec<_> = machines

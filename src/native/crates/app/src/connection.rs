@@ -246,8 +246,8 @@ impl Desktop {
                     self.visit(path)
                 }
             }
-            Update::Terminal(key, id) => {
-                if Key::from_path(&self.path).as_ref() == Some(&key) {
+            Update::Terminal(request, id) => {
+                if request == self.request {
                     self.visit(format!("/sessions/{id}"));
                 }
             }

@@ -499,12 +499,7 @@ impl Desktop {
                 {
                     panel = panel.child(
                         button("terminal", "Agent terminal", p, cx, move |t, _, _| {
-                            t.dismiss();
-                            if t.demo {
-                                t.visit("/sessions/demo".into())
-                            } else {
-                                t.dispatch(Command::Terminal(key.clone()))
-                            }
+                            t.open_terminal(&key)
                         })
                         .h(px(32.))
                         .px(px(8.))
