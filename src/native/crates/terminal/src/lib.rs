@@ -470,7 +470,7 @@ impl Terminal {
                     let result = runtime
                         .block_on(client::routes::post_sessions_id_terminal_ticket(&id).send(&api))
                         .ok()?;
-                    socket_url(api.server(), &id, result["ticket"].as_str()?)
+                    socket_url(api.server(), &id, result.ticket.as_deref()?)
                 },
                 cx,
             );

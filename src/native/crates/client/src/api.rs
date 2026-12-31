@@ -9,7 +9,7 @@ use crate::{
     upstream::{self, BodyLimits, Outgoing},
 };
 use agentrq_desktop_core::protocol::{self, ProxyError};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Mutex;
@@ -48,6 +48,23 @@ impl From<ProxyError> for Error {
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Transfer metadata for exports, previews and the attachment cache.
+/// Only presentation headers are exposed. Session cookies stay private.
+#[derive(Debug)]
+pub struct Response<T> {
+    pub status: u16,
+    pub body: T,
+    pub content_type: Option<String>,
+    pub disposition: Option<String>,
+    pub notes: Vec<ExportNote>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportNote {
+    pub text: String,
+    pub link: Option<String>,
+    pub link_text: Option<String>,
+}
 /// Clones share a cookie jar and a single refresh flight. Create one per profile.
 #[derive(Clone)]
 pub struct Api {
@@ -79,7 +96,7 @@ impl Api {
         &self.base
     }
 
-    async fn once<T>(&self, req: &Request<T>) -> Result<Vec<u8>> {
+    async fn once<T>(&self, req: &Request<T>) -> Result<Response<Vec<u8>>> {
         let mut url = Url::parse(&format!("{}{}", self.base, req.path))
             .map_err(|_| Error::Invalid("bad path"))?;
         if !req.query.is_empty() {
@@ -105,10 +122,22 @@ impl Api {
             },
         )
         .await?;
+        let content_type = reply.header("content-type").map(str::to_owned);
+        let disposition = reply.header("content-disposition").map(str::to_owned);
+        let notes = reply
+            .header("x-agentrq-export-notes")
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
         let bytes = reply.body?;
         let detail = || serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         match reply.status {
-            200..=299 => Ok(bytes),
+            200..=299 => Ok(Response {
+                body: bytes,
+                status: reply.status,
+                content_type,
+                disposition,
+                notes,
+            }),
             503 => Err(Error::Maintenance(detail())),
             401 if req.renew => Err(Error::Expired),
             s => Err(Error::Http(s, detail())),
@@ -195,11 +224,11 @@ impl<T: DeserializeOwned> Request<T> {
             upload: protocol::MAX_PROXIED_BODY_BYTES,
             timeout_ms: protocol::PROXY_TIMEOUT_MS,
             decode: |b| {
-                Ok(serde_json::from_slice(if b.is_empty() {
-                    b"null"
-                } else {
-                    &b
-                })?)
+                if b.is_empty() {
+                    return Ok(serde_json::from_slice(b"null")
+                        .or_else(|_| serde_json::from_slice(b"{}"))?);
+                }
+                Ok(serde_json::from_slice(&b)?)
             },
         }
     }
@@ -215,10 +244,10 @@ impl<T: DeserializeOwned> Request<T> {
     }
     pub fn json(mut self, value: &impl Serialize) -> Self {
         let bytes = serde_json::to_vec(value);
-        if self.path.ends_with("/respond") {
-            if let Ok(b) = &bytes {
-                self.timeout_ms += (b.len() as u64 / 10000) * 1000;
-            }
+        if self.path.ends_with("/respond")
+            && let Ok(b) = &bytes
+        {
+            self.timeout_ms += (b.len() as u64 / 10000) * 1000;
         }
         self.body = Some(bytes);
         self.content_type("application/json")
@@ -251,6 +280,9 @@ impl<T: DeserializeOwned> Request<T> {
         self
     }
     pub async fn send(self, api: &Api) -> Result<T> {
+        Ok(self.response(api).await?.body)
+    }
+    pub async fn response(self, api: &Api) -> Result<Response<T>> {
         if !self.valid || protocol::traverses(&self.path) {
             return Err(Error::Invalid("bad route segment"));
         }
@@ -262,7 +294,20 @@ impl<T: DeserializeOwned> Request<T> {
             }
             r => r?,
         };
-        (self.decode)(bytes)
+        let Response {
+            body,
+            status,
+            content_type,
+            disposition,
+            notes,
+        } = bytes;
+        Ok(Response {
+            body: (self.decode)(body)?,
+            status,
+            content_type,
+            disposition,
+            notes,
+        })
     }
 }
 impl Request<Vec<u8>> {

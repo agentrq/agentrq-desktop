@@ -216,18 +216,17 @@ impl Store {
                 }
             }
             "task.deleted" => {
-                if let Some(id) = id {
-                    if self
+                if let Some(id) = id
+                    && self
                         .state
                         .tasks
                         .get(id)
                         .and_then(|t| t.task.workspace_id.as_ref())
                         .is_none_or(|w| p["workspaceId"].as_str().is_none_or(|old| w == old))
-                    {
-                        self.touched.insert(id.into(), self.revision);
-                        self.state.tasks.remove(id);
-                        self.opened.remove(id);
-                    }
+                {
+                    self.touched.insert(id.into(), self.revision);
+                    self.state.tasks.remove(id);
+                    self.opened.remove(id);
                 }
             }
             "task.created" | "task.updated" | "reply.received" | "respond.ack"
@@ -270,10 +269,10 @@ impl Store {
             .tasks
             .retain(|id, _| ids.contains(id) || self.touched.get(id).is_some_and(|n| *n > rev));
         for task in tasks {
-            if let Some(id) = task.id.clone() {
-                if self.touched.get(&id).is_none_or(|n| *n <= rev) {
-                    self.thread(&id).merge(task, false);
-                }
+            if let Some(id) = task.id.clone()
+                && self.touched.get(&id).is_none_or(|n| *n <= rev)
+            {
+                self.thread(&id).merge(task, false);
             }
         }
         if self.revision == rev {

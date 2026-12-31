@@ -2133,7 +2133,7 @@ pub fn get_account_import() -> Request<AccountImportResponse> {
     Request::new(Method::GET, "/api/v1/account/import", &[])
 }
 /// POST /api/v1/account/import
-pub fn post_account_import(bytes: Vec<u8>) -> Request<Value> {
+pub fn post_account_import(bytes: Vec<u8>) -> Request<ImportResult> {
     Request::new(Method::POST, "/api/v1/account/import", &[]).upload(bytes, "application/gzip")
 }
 /// POST /api/v1/account/import/files/stop
@@ -3418,60 +3418,1335 @@ pub fn delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_fi
         &[team_id, team_workspace_id, skill_id, path],
     )
 }
+record!(ImportResult {
+    import: AccountImport = "import",
+    text: AccountImportText = "text",
+});
+record!(AccountImport {
+    id: String = "id",
+    status: String = "status",
+    created_at: String = "createdAt",
+    finished_at: String = "finishedAt",
+    counts: AccountImportCounts = "counts",
+    files: AccountImportFiles = "files",
+    reasons: Vec<String> = "reasons",
+    notes: Vec<String> = "notes",
+    add_on_notes: Vec<DataNote> = "addOnNotes",
+    approval: String = "approval",
+});
+record!(AccountImportCounts {
+    workspaces: i64 = "workspaces",
+    tasks: i64 = "tasks",
+    messages: i64 = "messages",
+    memories: i64 = "memories",
+    presets: i64 = "presets",
+    pano_docs: i64 = "panoDocs",
+    settings: i64 = "settings",
+    events: i64 = "events",
+    triggers: i64 = "triggers",
+    workflows: i64 = "workflows",
+    skills: i64 = "skills",
+    active_triggers: Vec<String> = "activeTriggers",
+    active_steps: Vec<String> = "activeSteps",
+    add_ons: Vec<AccountImportAddOnCount> = "addOns",
+    schedules: Vec<String> = "schedules",
+    active_trigger_texts: Vec<String> = "activeTriggerTexts",
+    active_step_texts: Vec<String> = "activeStepTexts",
+    schedule_texts: Vec<String> = "scheduleTexts",
+    schedule_times: Vec<String> = "scheduleTimes",
+    completed_tasks: Vec<String> = "completedTasks",
+    completed_task_texts: Vec<String> = "completedTaskTexts",
+    completed_workspaces: Vec<String> = "completedWorkspaces",
+    shown: Vec<AccountImportList> = "shown",
+    agent_texts: Vec<AccountImportText> = "agentTexts",
+    held_back: String = "heldBack",
+    files: AccountImportFileCounts = "files",
+    unchanged: i64 = "unchanged",
+    skipped: Vec<String> = "skipped",
+});
+record!(AccountImportAddOnCount {
+    label: String = "label",
+    count: i64 = "count",
+});
+record!(AccountImportList {
+    label: String = "label",
+    items: Vec<String> = "items",
+});
+record!(AccountImportText {
+    kind: String = "kind",
+    title: String = "title",
+    text: String = "text",
+});
+record!(AccountImportFileCounts {
+    fetch: i64 = "fetch",
+    from: Vec<String> = "from",
+    left: Vec<String> = "left",
+});
+record!(AccountImportFiles {
+    waiting: i64 = "waiting",
+    r#in: i64 = "in",
+    missing: Vec<AccountImportFilesMissing> = "missing",
+});
+record!(AccountImportFilesMissing {
+    host: String = "host",
+    why: String = "why",
+    files: i64 = "files",
+    names: Vec<String> = "names",
+});
+record!(DataNote {
+    text: String = "text",
+    link: String = "link",
+    link_text: String = "linkText",
+});
+record!(MaintenanceNotice {
+    active: bool = "active",
+    message: String = "message",
+    ends_at: String = "endsAt",
+});
+record!(ListMachinesResponse {
+    machines: Vec<MachineView> = "machines",
+});
+record!(MachineView {
+    id: String = "id",
+    name: String = "name",
+    hostname: String = "hostname",
+    os: String = "os",
+    arch: String = "arch",
+    version: String = "version",
+    enabled: bool = "enabled",
+    online: bool = "online",
+    last_seen_at: String = "lastSeenAt",
+    created_at: String = "createdAt",
+    available_version: String = "availableVersion",
+    credential_stale: bool = "credentialStale",
+    needs_confirmation: bool = "needsConfirmation",
+    token_not_kept: bool = "tokenNotKept",
+    connected_from: String = "connectedFrom",
+    connected_since: String = "connectedSince",
+    will_need_confirmation: bool = "willNeedConfirmation",
+    needs_update: bool = "needsUpdate",
+    sessions: i64 = "sessions",
+    max_sessions: i64 = "maxSessions",
+    session_limit: i64 = "sessionLimit",
+    session_ceiling: i64 = "sessionCeiling",
+    session_limit_from: String = "sessionLimitFrom",
+    metrics: MachineMetricsView = "metrics",
+    agents: Vec<AgentState> = "agents",
+});
+record!(MachineMetricsView {
+    mem_total: i64 = "memTotal",
+    mem_available: i64 = "memAvailable",
+    cpu_percent: f64 = "cpuPercent",
+    load_avg: Vec<f64> = "loadAvg",
+    uptime_sec: i64 = "uptimeSec",
+    disks: Vec<MachineDiskView> = "disks",
+    reported_at: String = "reportedAt",
+});
+record!(MachineDiskView {
+    mount: String = "mount",
+    total: i64 = "total",
+    free: i64 = "free",
+});
+record!(AgentState {
+    state: String = "state",
+    paused_until: String = "pausedUntil",
+    machine_id: String = "machineId",
+    model: String = "model",
+    task_id: String = "taskId",
+    last_activity_at: String = "lastActivityAt",
+    no_answer_since: String = "noAnswerSince",
+    terminal: AgentTerminal = "terminal",
+});
+record!(AgentTerminal {
+    note: String = "note",
+    question: String = "question",
+    last_screen: String = "lastScreen",
+    last_screen_at: String = "lastScreenAt",
+});
+record!(GetMachineResponse {
+    machine: MachineView = "machine",
+});
+record!(UpdateMachineResponse {
+    machine: MachineView = "machine",
+});
+record!(MachineChanges {
+    name: String = "name",
+    enabled: bool = "enabled",
+    max_sessions: i64 = "maxSessions",
+});
+record!(CreateEnrolmentCodeResponse {
+    code: String = "code",
+    expires_at: String = "expiresAt",
+});
+record!(Operation {
+    status: String = "status",
+});
+record!(RestartMachine {
+    version: String = "version",
+});
+record!(MachineConfirmation {
+    connected_from: String = "connectedFrom",
+});
+record!(ListSessionsResponse {
+    sessions: Vec<SessionView> = "sessions",
+});
+record!(SessionView {
+    id: String = "id",
+    machine_id: String = "machineId",
+    machine_name: String = "machineName",
+    workspace_id: String = "workspaceId",
+    workspace_name: String = "workspaceName",
+    kind: String = "kind",
+    agent: String = "agent",
+    model: String = "model",
+    effort: String = "effort",
+    asking: bool = "asking",
+    status: String = "status",
+    exit_code: i64 = "exitCode",
+    restored: bool = "restored",
+    cols: i64 = "cols",
+    rows: i64 = "rows",
+    started_at: String = "startedAt",
+    ended_at: String = "endedAt",
+    created_at: String = "createdAt",
+});
+record!(AcpAgents {
+    agents: Vec<Value> = "agents",
+});
+record!(MachineCustomAgents {
+    agents: Vec<MachineCustomAgent> = "agents",
+    unavailable: String = "unavailable",
+    error: String = "error",
+});
+record!(MachineCustomAgent {
+    id: String = "id",
+    name: String = "name",
+    command: Vec<String> = "command",
+});
+record!(SaveMachineCustomAgentRequest {
+    name: String = "name",
+    command: Vec<String> = "command",
+});
+record!(MachineAcpGateway {
+    program: String = "program",
+    default: String = "default",
+    unavailable: String = "unavailable",
+    error: String = "error",
+});
+record!(SetMachineAcpGatewayRequest {
+    program: String = "program",
+});
+record!(AgentSignIn {
+    agent: String = "agent",
+    ways: Vec<AgentSignInWay> = "ways",
+});
+record!(AgentSignInWay {
+    id: String = "id",
+    kind: String = "kind",
+    name: String = "name",
+    key_label: String = "keyLabel",
+    key_link: String = "keyLink",
+    saved: bool = "saved",
+});
+record!(SaveAgentKeyRequest {
+    agent: String = "agent",
+    way: String = "way",
+    key: String = "key",
+});
+record!(AcpRegistryAgents {
+    agents: Vec<AcpRegistryAgent> = "agents",
+});
+record!(AcpRegistryAgent {
+    id: String = "id",
+    name: String = "name",
+    version: String = "version",
+    description: String = "description",
+    runtimes: Vec<String> = "runtimes",
+});
+record!(WorkspaceSessionResponse {
+    session: SessionView = "session",
+    sessions: Vec<SessionView> = "sessions",
+});
+record!(CreateSessionResponse {
+    session: SessionView = "session",
+});
+record!(LaunchAgent {
+    machine_id: String = "machineId",
+    kind: String = "kind",
+    model: String = "model",
+    effort: String = "effort",
+    autocompact: String = "autocompact",
+    agent: String = "agent",
+    mode: String = "mode",
+    allow_unverified: bool = "allowUnverified",
+    acp_version: String = "acpVersion",
+    cols: i64 = "cols",
+    rows: i64 = "rows",
+});
+record!(AcpModels {
+    models: Vec<Value> = "models",
+});
+record!(StartAgentSignInRequest {
+    machine_id: String = "machineId",
+    agent: String = "agent",
+    way: String = "way",
+    allow_unverified: bool = "allowUnverified",
+    cols: i64 = "cols",
+    rows: i64 = "rows",
+});
+record!(GetSessionResponse {
+    session: SessionView = "session",
+});
+record!(TerminalSize {
+    rows: i64 = "rows",
+    cols: i64 = "cols",
+});
+record!(TerminalTicketResponse {
+    ticket: String = "ticket",
+    expires_in: i64 = "expiresIn",
+});
+record!(AdminAuthConfig {
+    oidc: AdminOIDCButton = "oidc",
+    closed: bool = "closed",
+});
+record!(AdminOIDCButton {
+    name: String = "name",
+    icon: String = "icon",
+});
+record!(LoginResult {
+    token: String = "token",
+    status: String = "status",
+});
+record!(AdminSignIn {
+    root_token: String = "rootToken",
+});
+record!(AdminSession {
+    id: String = "id",
+    role: String = "role",
+    addons: Vec<String> = "addons",
+});
+record!(ListAppAdminsResponse {
+    admins: Vec<AppAdmin> = "admins",
+});
+record!(AppAdmin {
+    id: String = "id",
+    email: String = "email",
+    last_signed_in_at: String = "lastSignedInAt",
+    created_at: String = "createdAt",
+    deleted_at: String = "deletedAt",
+});
+record!(CreateAppAdminRequest {
+    email: String = "email",
+});
+record!(AdminOIDC {
+    enabled: bool = "enabled",
+    name: String = "name",
+    issuer: String = "issuer",
+    client_id: String = "clientId",
+    has_client_secret: bool = "hasClientSecret",
+    scopes: String = "scopes",
+    icon: String = "icon",
+    callback_urls: Vec<String> = "callbackUrls",
+});
+record!(UpdateAdminOIDCRequest {
+    enabled: bool = "enabled",
+    name: String = "name",
+    issuer: String = "issuer",
+    client_id: String = "clientId",
+    client_secret: String = "clientSecret",
+    scopes: String = "scopes",
+    icon: String = "icon",
+});
+record!(MaintenanceStatus {
+    phase: String = "phase",
+    message: String = "message",
+    ends_at: String = "endsAt",
+    started_at: String = "startedAt",
+    on_at: String = "onAt",
+    quiet: bool = "quiet",
+    unguarded: Vec<String> = "unguarded",
+    waiting_for: String = "waitingFor",
+    problem: String = "problem",
+    servers: Vec<MaintenanceServer> = "servers",
+    open_tables: Vec<String> = "openTables",
+});
+record!(MaintenanceServer {
+    name: String = "name",
+    drained: bool = "drained",
+});
+record!(MaintenanceChange {
+    message: String = "message",
+    ends_at: String = "endsAt",
+});
+record!(ListHooksResponse {
+    hooks: Vec<Hook> = "hooks",
+});
+record!(SetHookEnabledRequest {
+    enabled: bool = "enabled",
+});
+record!(ListAppConfigurationsResponse {
+    configurations: Vec<AppConfiguration> = "configurations",
+});
+record!(AppConfiguration {
+    key: String = "key",
+    value: Value = "value",
+    revision: String = "revision",
+    secrets_renewed: Vec<String> = "secretsRenewed",
+    unused_accounts: i64 = "unusedAccounts",
+    published_encryption_key: bool = "publishedEncryptionKey",
+    env: Value = "env",
+    app_url: String = "appUrl",
+    sign_in_urls: Vec<String> = "signInUrls",
+    default_base_url: String = "defaultBaseUrl",
+    waits_for_restart: Vec<String> = "waitsForRestart",
+    addon: AppConfigurationAddOn = "addon",
+});
+record!(AppConfigurationAddOn {
+    name: String = "name",
+    license: String = "license",
+    license_url: String = "licenseUrl",
+    license_email: String = "licenseEmail",
+    license_subject: String = "licenseSubject",
+    license_field: String = "licenseField",
+    server_licensed: bool = "serverLicensed",
+    enabled_env: String = "enabledEnv",
+    off_reason: String = "offReason",
+});
+record!(EditConfiguration {
+    configuration: AppConfiguration = "configuration",
+    revision: i64 = "revision",
+});
+record!(UpdateAppConfigurationRequest {
+    value: Value = "value",
+    revision: String = "revision",
+    reason: String = "reason",
+});
+record!(ListAppConfigurationHistoriesResponse {
+    current_version: i64 = "currentVersion",
+    histories: Vec<AppConfigurationHistory> = "histories",
+});
+record!(AppConfigurationHistory {
+    version: i64 = "version",
+    overridden_at: String = "overriddenAt",
+    overridden_by: String = "overriddenBy",
+    override_reason: String = "overrideReason",
+});
+record!(RollbackAppConfigurationRequest {
+    reason: String = "reason",
+});
+record!(AdminMailStatus {
+    set_up: bool = "setUp",
+    failing_since: String = "failingSince",
+    last_failed_at: String = "lastFailedAt",
+    reason: String = "reason",
+    test_address: String = "testAddress",
+});
+record!(SendTestEmailResponse {
+    sent_to: String = "sentTo",
+});
+record!(SendTestEmailRequest { to: String = "to" });
+record!(AdminMailings {
+    set_up: bool = "setUp",
+    test_address: String = "testAddress",
+    recipients: i64 = "recipients",
+    news_recipients: i64 = "newsRecipients",
+    per_minute: i64 = "perMinute",
+    mailings: Vec<AdminMailing> = "mailings",
+});
+record!(AdminMailing {
+    id: String = "id",
+    kind: String = "kind",
+    subject: String = "subject",
+    started_at: String = "startedAt",
+    stopped_at: String = "stoppedAt",
+    recipients: i64 = "recipients",
+    sent: i64 = "sent",
+    open: i64 = "open",
+    sending: i64 = "sending",
+    failed: i64 = "failed",
+    unsure: i64 = "unsure",
+});
+record!(AdminMailingPreview {
+    subject: String = "subject",
+    text: String = "text",
+    html: String = "html",
+});
+record!(AdminMailingText {
+    kind: String = "kind",
+    subject: String = "subject",
+    body: String = "body",
+});
+record!(AdminMailingTested {
+    id: String = "id",
+    sent_to: String = "sentTo",
+    recipients: i64 = "recipients",
+});
+record!(AdminMailingTestRequest { to: String = "to" });
+record!(AdminMailingRate {
+    per_minute: i64 = "perMinute",
+});
+record!(AdminCluster {
+    this: AdminClusterSelf = "self",
+    now: String = "now",
+    instances: Vec<AdminClusterInstance> = "instances",
+    settings: AdminClusterSettings = "settings",
+});
+record!(AdminClusterSelf {
+    instance_id: String = "instanceId",
+    upstream_addr: String = "upstreamAddr",
+    internal_addr: String = "internalAddr",
+    started_at: String = "startedAt",
+    node: AdminClusterNode = "node",
+});
+record!(AdminClusterNode {
+    number: i64 = "number",
+    holder: String = "holder",
+    pinned: bool = "pinned",
+});
+record!(AdminClusterInstance {
+    id: String = "id",
+    upstream_addr: String = "upstreamAddr",
+    started_at: String = "startedAt",
+    last_seen: String = "lastSeen",
+    draining: bool = "draining",
+    this: bool = "self",
+});
+record!(AdminClusterSettings {
+    secret_set: bool = "secretSet",
+    secret_previous_set: bool = "secretPreviousSet",
+    trusted_proxies: Vec<String> = "trustedProxies",
+    stores: Vec<AdminClusterStore> = "stores",
+});
+record!(AdminClusterStore {
+    name: String = "name",
+    storage: String = "storage",
+});
+record!(LicenseStatus {
+    edition: String = "edition",
+    setup_required: bool = "setupRequired",
+    status: String = "status",
+    reason: String = "reason",
+    locked: bool = "locked",
+    locks_at: String = "locksAt",
+    key: LicenseKey = "key",
+    accounts: i64 = "accounts",
+});
+record!(LicenseKey {
+    r#type: String = "type",
+    server_name: String = "serverName",
+    subject: String = "subject",
+    addons: Vec<String> = "addons",
+    max_users: i64 = "maxUsers",
+    max_running_agents_per_user: i64 = "maxRunningAgentsPerUser",
+    expires_at: String = "expiresAt",
+});
+record!(UploadLoginIconResponse {
+    url: String = "url",
+});
+record!(OrganizationResponse {
+    organization: Organization = "organization",
+    account_id: String = "accountId",
+});
+record!(Organization {
+    id: String = "id",
+    name: String = "name",
+    unnamed: bool = "unnamed",
+    plan: String = "plan",
+    license_type: String = "licenseType",
+    invite_people: bool = "invitePeople",
+    people: i64 = "people",
+    invited: i64 = "invited",
+    seats: i64 = "seats",
+    seats_unknown: bool = "seatsUnknown",
+    ordered: i64 = "ordered",
+    plans_url: String = "plansUrl",
+    members: Vec<Member> = "members",
+    deletable: bool = "deletable",
+});
+record!(Member {
+    user_id: String = "userId",
+    name: String = "name",
+    email: String = "email",
+    picture: String = "picture",
+    role: String = "role",
+    founder: bool = "founder",
+    joined_at: String = "joinedAt",
+});
+record!(CreateRequest {
+    name: String = "name",
+});
+record!(RenameRequest {
+    name: String = "name",
+});
+record!(DeleteRequest {
+    name: String = "name",
+});
+record!(WorkplacesResponse {
+    accounts: Vec<Workplace> = "accounts",
+    can_create: bool = "canCreate",
+    unsubscribed: Unsubscribed = "unsubscribed",
+});
+record!(Workplace {
+    account_id: String = "accountId",
+    name: String = "name",
+    role: String = "role",
+    founder: bool = "founder",
+});
+record!(Unsubscribed {
+    account_id: String = "accountId",
+    name: String = "name",
+    url: String = "url",
+});
+record!(RoleRequest {
+    role: String = "role",
+});
+record!(InvitationsResponse {
+    invite_people: bool = "invitePeople",
+    people: i64 = "people",
+    seats: i64 = "seats",
+    invitations: Vec<Invitation> = "invitations",
+});
+record!(Invitation {
+    id: String = "id",
+    email: String = "email",
+    role: String = "role",
+    invited_by: String = "invitedBy",
+    created_at: String = "createdAt",
+    expires_at: String = "expiresAt",
+});
+record!(InvitationResponse {
+    invitation: Invitation = "invitation",
+    link: String = "link",
+});
+record!(InviteRequest {
+    email: String = "email",
+    role: String = "role",
+});
+record!(InvitedListResponse {
+    invitations: Vec<Invited> = "invitations",
+});
+record!(Invited {
+    id: String = "id",
+    organization_name: String = "organizationName",
+    invited_by_name: String = "invitedByName",
+    role: String = "role",
+    email: String = "email",
+    expires_at: String = "expiresAt",
+});
+record!(InvitedResponse {
+    invitation: Invited = "invitation",
+    email_matches: bool = "emailMatches",
+});
+record!(TokenRequest {
+    token: String = "token",
+});
+record!(AcceptedResponse {
+    account_id: String = "accountId",
+});
+record!(IssueKeyResponse {
+    issue_key: String = "issueKey",
+});
+record!(SetIssueKeyRequest {
+    issue_key: String = "issueKey",
+});
+record!(SearchProjectsResponse {
+    projects: Vec<Project> = "projects",
+    next_cursor: String = "nextCursor",
+    caps: ProjectTeamCaps = "caps",
+});
+record!(Project {
+    id: String = "id",
+    team_id: String = "teamId",
+    name: String = "name",
+    summary: String = "summary",
+    description: String = "description",
+    icon: String = "icon",
+    color: String = "color",
+    status: String = "status",
+    priority: String = "priority",
+    lead: TeamOwner = "lead",
+    start_date: String = "startDate",
+    target_date: String = "targetDate",
+    sort_order: f64 = "sortOrder",
+    created_by: TeamOwner = "createdBy",
+    created_by_workspace_id: String = "createdByWorkspaceId",
+    version: i64 = "version",
+    counts: Value = "counts",
+    progress: ProjectProgress = "progress",
+    working: ProjectPeople = "working",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(ProjectProgress {
+    completed: i64 = "completed",
+    total: i64 = "total",
+    rejected: i64 = "rejected",
+});
+record!(ProjectPeople {
+    people: Vec<TeamOwner> = "people",
+    total: i64 = "total",
+});
+record!(ProjectTeamCaps {
+    max_projects: i64 = "maxProjects",
+    max_active_projects: i64 = "maxActiveProjects",
+    project_count: i64 = "projectCount",
+    active_project_count: i64 = "activeProjectCount",
+});
+record!(ProjectResponse {
+    project: Project = "project",
+    milestones: Vec<ProjectMilestone> = "milestones",
+    links: Vec<ProjectLink> = "links",
+    workspaces: Vec<ProjectWorkspace> = "workspaces",
+    caps: ProjectCaps = "caps",
+});
+record!(ProjectMilestone {
+    id: String = "id",
+    project_id: String = "projectId",
+    name: String = "name",
+    description: String = "description",
+    target_date: String = "targetDate",
+    sort_order: f64 = "sortOrder",
+    version: i64 = "version",
+    done: i64 = "done",
+    total: i64 = "total",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(ProjectLink {
+    id: String = "id",
+    project_id: String = "projectId",
+    kind: String = "kind",
+    provider: String = "provider",
+    url: String = "url",
+    doc_id: String = "docId",
+    title: String = "title",
+    added_by: TeamOwner = "addedBy",
+    by_workspace_id: String = "byWorkspaceId",
+    created_at: String = "createdAt",
+});
+record!(ProjectWorkspace {
+    project_id: String = "projectId",
+    workspace_id: String = "workspaceId",
+    name: String = "name",
+    team_workspace_id: String = "teamWorkspaceId",
+    shared_name: String = "sharedName",
+    owner: TeamOwner = "owner",
+    created_at: String = "createdAt",
+});
+record!(ProjectCaps {
+    max_milestones: i64 = "maxMilestones",
+    max_links: i64 = "maxLinks",
+    max_workspaces: i64 = "maxWorkspaces",
+    max_issues: i64 = "maxIssues",
+    max_links_per_issue: i64 = "maxLinksPerIssue",
+    max_blockers_per_issue: i64 = "maxBlockersPerIssue",
+});
+record!(ProjectRequest {
+    version: i64 = "version",
+    name: String = "name",
+    summary: String = "summary",
+    description: String = "description",
+    icon: String = "icon",
+    color: String = "color",
+    status: String = "status",
+    priority: String = "priority",
+    lead_user_id: String = "leadUserId",
+    start_date: String = "startDate",
+    target_date: String = "targetDate",
+    sort_order: f64 = "sortOrder",
+    issue_key: String = "issueKey",
+    team_version: i64 = "teamVersion",
+});
+record!(MilestoneRequest {
+    version: i64 = "version",
+    name: String = "name",
+    description: String = "description",
+    target_date: String = "targetDate",
+    sort_order: f64 = "sortOrder",
+});
+record!(ProjectLinkRequest {
+    url: String = "url",
+    doc_id: String = "docId",
+    title: String = "title",
+});
+record!(ProjectWorkspaceRequest {
+    workspace_id: String = "workspaceId",
+});
+record!(SearchIssuesResponse {
+    issues: Vec<Issue> = "issues",
+    next_cursor: String = "nextCursor",
+});
+record!(Issue {
+    id: String = "id",
+    team_id: String = "teamId",
+    number: i64 = "number",
+    identifier: String = "identifier",
+    project_id: String = "projectId",
+    project_name: String = "projectName",
+    milestone_id: String = "milestoneId",
+    milestone_name: String = "milestoneName",
+    parent_id: String = "parentId",
+    title: String = "title",
+    description: String = "description",
+    status: String = "status",
+    status_by_hand: bool = "statusByHand",
+    priority: String = "priority",
+    sort_order: f64 = "sortOrder",
+    created_by: TeamOwner = "createdBy",
+    created_by_workspace_id: String = "createdByWorkspaceId",
+    trigger_id: String = "triggerId",
+    task_id: String = "taskId",
+    task_status: String = "taskStatus",
+    workspace: IssueWorkspace = "workspace",
+    assignee: TeamOwner = "assignee",
+    worker: TeamOwner = "worker",
+    agent: String = "agent",
+    due_date: String = "dueDate",
+    started_at: String = "startedAt",
+    completed_at: String = "completedAt",
+    sub_issues: i64 = "subIssues",
+    sub_issues_completed: i64 = "subIssuesCompleted",
+    tasks: i64 = "tasks",
+    tasks_completed: i64 = "tasksCompleted",
+    tasks_rejected: i64 = "tasksRejected",
+    blocked_by_open: i64 = "blockedByOpen",
+    open_blockers: Vec<String> = "openBlockers",
+    version: i64 = "version",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(IssueWorkspace {
+    workspace_id: String = "workspaceId",
+    team_workspace_id: String = "teamWorkspaceId",
+    name: String = "name",
+});
+record!(IssueResponse {
+    issue: Issue = "issue",
+    parent: Issue = "parent",
+    sub_issues: Vec<Issue> = "subIssues",
+    tasks: Vec<IssueTask> = "tasks",
+    links: Vec<IssueLink> = "links",
+    blocked_by: Vec<IssueBlocker> = "blockedBy",
+    blocks: Vec<IssueBlocker> = "blocks",
+});
+record!(IssueTask {
+    task_id: String = "taskId",
+    title: String = "title",
+    status: String = "status",
+    owner: TeamOwner = "owner",
+    workspace: IssueWorkspace = "workspace",
+    agent: String = "agent",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(IssueLink {
+    id: String = "id",
+    issue_id: String = "issueId",
+    kind: String = "kind",
+    provider: String = "provider",
+    url: String = "url",
+    doc_id: String = "docId",
+    task_id: String = "taskId",
+    title: String = "title",
+    source: String = "source",
+    from_task_id: String = "fromTaskId",
+    from_task_title: String = "fromTaskTitle",
+    added_by: TeamOwner = "addedBy",
+    by_workspace_id: String = "byWorkspaceId",
+    agent: String = "agent",
+    workspace: String = "workspace",
+    created_at: String = "createdAt",
+});
+record!(IssueBlocker {
+    id: String = "id",
+    identifier: String = "identifier",
+    title: String = "title",
+    status: String = "status",
+    project_id: String = "projectId",
+});
+record!(IssueRequest {
+    version: i64 = "version",
+    title: String = "title",
+    description: String = "description",
+    status: String = "status",
+    priority: String = "priority",
+    project_id: String = "projectId",
+    milestone_id: String = "milestoneId",
+    parent_id: String = "parentId",
+    assignee_user_id: String = "assigneeUserId",
+    due_date: String = "dueDate",
+    sort_order: f64 = "sortOrder",
+});
+record!(WorkOnIssueResponse {
+    issue: IssueResponse = "issue",
+    task: TeamTask = "task",
+    workspace: TeamWorkspace = "workspace",
+    mapped_workspace_id: String = "mappedWorkspaceId",
+    open_blockers: Vec<IssueBlocker> = "openBlockers",
+});
+record!(WorkOnIssueRequest {
+    workspace_id: String = "workspaceId",
+    assignee: String = "assignee",
+    allow_all_commands: bool = "allowAllCommands",
+    clear_context: bool = "clearContext",
+    chosen_agent: String = "chosenAgent",
+    chosen_model: String = "chosenModel",
+    chosen_effort: String = "chosenEffort",
+    title: String = "title",
+    body: String = "body",
+});
+record!(IssueLinkRequest {
+    url: String = "url",
+    title: String = "title",
+    doc_id: String = "docId",
+});
+record!(IssueBlockerRequest {
+    blocker_id: String = "blockerId",
+});
+record!(IssueHistoryResponse {
+    activities: Vec<IssueActivity> = "activities",
+    next_cursor: String = "nextCursor",
+});
+record!(IssueActivity {
+    id: String = "id",
+    issue_id: String = "issueId",
+    action: String = "action",
+    actor: TeamOwner = "actor",
+    by_workspace_id: String = "byWorkspaceId",
+    agent: String = "agent",
+    from_id: String = "fromId",
+    to_id: String = "toId",
+    from: String = "from",
+    to: String = "to",
+    task_id: String = "taskId",
+    task_title: String = "taskTitle",
+    workspace: String = "workspace",
+    link_id: String = "linkId",
+    link_kind: String = "linkKind",
+    link_title: String = "linkTitle",
+    link_url: String = "linkUrl",
+    created_at: String = "createdAt",
+});
+record!(WebhookEventTypesResponse {
+    event_types: Vec<WebhookEventType> = "eventTypes",
+});
+record!(WebhookEventType {
+    r#type: String = "type",
+    description: String = "description",
+});
+record!(ListWebhooksResponse {
+    webhooks: Vec<Webhook> = "webhooks",
+});
+record!(Webhook {
+    id: String = "id",
+    workspace_id: String = "workspaceId",
+    url: String = "url",
+    description: String = "description",
+    events: Vec<String> = "events",
+    enabled: bool = "enabled",
+    disabled_reason: String = "disabledReason",
+    failing_since: String = "failingSince",
+    last_delivery_at: String = "lastDeliveryAt",
+    last_status: String = "lastStatus",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    secret: String = "secret",
+    previous_secret_expires_at: String = "previousSecretExpiresAt",
+});
+record!(WebhookResponse {
+    webhook: Webhook = "webhook",
+});
+record!(WebhookRequest {
+    url: String = "url",
+    description: String = "description",
+    events: Vec<String> = "events",
+    enabled: bool = "enabled",
+});
+record!(WebhookTest {
+    delivery: WebhookDelivery = "delivery",
+});
+record!(WebhookDelivery {
+    id: String = "id",
+    message_id: String = "messageId",
+    event_type: String = "eventType",
+    status: i64 = "status",
+    created_at: String = "createdAt",
+});
+record!(ListWebhookDeliveriesResponse {
+    deliveries: Vec<WebhookDelivery> = "deliveries",
+});
+record!(LimitEntry {
+    deletes_from: String = "deletesFrom",
+    kind: String = "kind",
+    value: String = "value",
+});
+record!(LimitCategory {
+    title: String = "title",
+    help: String = "help",
+});
+record!(LimitKind {
+    key: String = "key",
+    label: String = "label",
+    help: String = "help",
+    unit: String = "unit",
+    category: LimitCategory = "category",
+    least: i64 = "least",
+    deletes: bool = "deletes",
+});
+record!(LimitPlan {
+    id:i64 = "id",
+    name:String = "name",
+    agents_included:i64 = "agentsIncluded",
+    limits:Vec<LimitEntry> = "limits",
+});
+record!(LimitDefaultsResponse {
+    defaults: Vec<LimitEntry> = "defaults",
+    kinds: Vec<LimitKind> = "kinds",
+    plans: Vec<LimitPlan> = "plans",
+    plans_away: bool = "plansAway",
+});
+record!(Plan {
+    id: i64 = "id",
+    name: String = "name",
+    description: String = "description",
+    state: String = "state",
+    position: i64 = "position",
+    trial_days: i64 = "trialDays",
+    agents_included: i64 = "agentsIncluded",
+    agents_most: i64 = "agentsMost",
+    seat_month: i64 = "seatMonth",
+    seat_year: i64 = "seatYear",
+    agent_month: i64 = "agentMonth",
+    agent_year: i64 = "agentYear",
+    revision: i64 = "revision",
+    warned: i64 = "warned",
+    organizations: i64 = "organizations",
+    missing: bool = "missing",
+});
+record!(LimitSaveDefaultsRequest {
+    changes: Vec<LimitChange> = "changes",
+});
+record!(LimitChange {
+    kind: String = "kind",
+    value: String = "value",
+    was: String = "was",
+});
+record!(LimitPreviewResponse {
+    shorter: bool = "shorter",
+    days: i64 = "days",
+    tasks: i64 = "tasks",
+    all: bool = "all",
+    plans_away: bool = "plansAway",
+});
+record!(LimitPlanLimitsResponse {
+    limits: Vec<LimitEntry> = "limits",
+    kinds: Vec<LimitKind> = "kinds",
+});
+record!(LimitImpactResponse {
+    organizations: i64 = "organizations",
+    over: Value = "over",
+    all: bool = "all",
+});
+record!(PlansResponse {
+    plans: Vec<Plan> = "plans",
+    lacks: String = "lacks",
+    undecided: i64 = "undecided",
+    reopened: i64 = "reopened",
+    waiting: i64 = "waiting",
+    unknown_price: i64 = "unknownPrice",
+    canceled: i64 = "canceled",
+    deletes: bool = "deletes",
+    free_ends_at: String = "freeEndsAt",
+    free_ending: i64 = "freeEnding",
+    free_ends_for_all: bool = "freeEndsForAll",
+});
+record!(DecideResponse {
+    decided: i64 = "decided",
+});
+record!(DecideRequest {
+    free: bool = "free",
+    selling: bool = "selling",
+});
+record!(CanceledResponse {
+    organizations: Vec<CanceledOrganization> = "organizations",
+    count: i64 = "count",
+    deletes: bool = "deletes",
+});
+record!(CanceledOrganization {
+    id: String = "id",
+    name: String = "name",
+    admins: Vec<String> = "admins",
+    ended_at: String = "endedAt",
+    deletes_at: String = "deletesAt",
+    would_delete_at: String = "wouldDeleteAt",
+    confirmed: bool = "confirmed",
+    deleted_at: String = "deletedAt",
+});
+record!(ContentsResponse {
+    workspaces: i64 = "workspaces",
+    tasks: i64 = "tasks",
+    files: i64 = "files",
+    others: i64 = "others",
+});
+record!(FreePlanResponse {
+    organizations: i64 = "organizations",
+    kept: i64 = "kept",
+    endings: Vec<FreeEnding> = "endings",
+    ended: Vec<FreeEnding> = "ended",
+    deleted: i64 = "deleted",
+    mail: bool = "mail",
+    selling: bool = "selling",
+});
+record!(FreeEnding {
+    ends_at: String = "endsAt",
+    deletes_at: String = "deletesAt",
+    organizations: i64 = "organizations",
+    untold: i64 = "untold",
+});
+record!(EndFreeResponse {
+    changed: i64 = "changed",
+});
+record!(EndFreeRequest {
+    ends_at: String = "endsAt",
+    deletes_at: String = "deletesAt",
+    organization_id: String = "organizationId",
+    was: String = "was",
+    was_deletes: String = "wasDeletes",
+});
+record!(DeleteFreeRequest {
+    deletes_at: String = "deletesAt",
+    was: String = "was",
+});
+record!(KeepFreeRequest {
+    organization_id: String = "organizationId",
+    keep: bool = "keep",
+});
+record!(FreeListResponse {
+    organizations: Vec<FreeOrganization> = "organizations",
+    count: i64 = "count",
+});
+record!(FreeOrganization {
+    id: String = "id",
+    name: String = "name",
+    admins: Vec<String> = "admins",
+    status: String = "status",
+    kept: bool = "kept",
+    ends_at: String = "endsAt",
+    deletes_at: String = "deletesAt",
+    deleted_at: String = "deletedAt",
+});
+record!(FindResponse {
+    organizations: Vec<FreeOrganization> = "organizations",
+});
+record!(FindRequest {
+    email: String = "email",
+});
+record!(Billing {
+    status: String = "status",
+    organization_id: String = "organizationId",
+    plan: Offer = "plan",
+    period: String = "period",
+    seats: i64 = "seats",
+    extra_agents: i64 = "extraAgents",
+    people: i64 = "people",
+    invited: i64 = "invited",
+    seats_most: i64 = "seatsMost",
+    trial_used: bool = "trialUsed",
+    trial_elsewhere: bool = "trialElsewhere",
+    can_subscribe: bool = "canSubscribe",
+    has_customer: bool = "hasCustomer",
+    billed: bool = "billed",
+    paid_until: String = "paidUntil",
+    ends_at: String = "endsAt",
+    ended_at: String = "endedAt",
+    deletes_at: String = "deletesAt",
+    deleted_at: String = "deletedAt",
+    free_ends_at: String = "freeEndsAt",
+    pending_until: String = "pendingUntil",
+    changing: bool = "changing",
+    seats_unknown: bool = "seatsUnknown",
+    ordered: i64 = "ordered",
+    closed: bool = "closed",
+    unknown_price: bool = "unknownPrice",
+    seat_amount: i64 = "seatAmount",
+    agent_amount: i64 = "agentAmount",
+    adds_tax: bool = "addsTax",
+    promotion_codes: bool = "promotionCodes",
+    terms: Terms = "terms",
+    refunds: String = "refunds",
+    renewals: Value = "renewals",
+    next: Next = "next",
+    offers: Vec<Offer> = "offers",
+    british: bool = "british",
+    active_agents: i64 = "activeAgents",
+});
+record!(Offer {
+    id: i64 = "id",
+    name: String = "name",
+    description: String = "description",
+    trial_days: i64 = "trialDays",
+    agents_included: i64 = "agentsIncluded",
+    agents_most: i64 = "agentsMost",
+    seat_month: i64 = "seatMonth",
+    seat_year: i64 = "seatYear",
+    agent_month: i64 = "agentMonth",
+    agent_year: i64 = "agentYear",
+    limits: Value = "limits",
+    promises: Value = "promises",
+});
+record!(Terms {
+    url: String = "url",
+    version: String = "version",
+});
+record!(Next {
+    from: String = "from",
+    price_id: String = "priceId",
+    plan: Offer = "plan",
+    period: String = "period",
+    seats: i64 = "seats",
+    extra_agents: i64 = "extraAgents",
+});
+record!(Page {
+    url: String = "url",
+});
+record!(Order {
+    plan_id: i64 = "planId",
+    period: String = "period",
+    seats: i64 = "seats",
+    seat_amount: i64 = "seatAmount",
+    agent_amount: i64 = "agentAmount",
+    trial_days: i64 = "trialDays",
+    plan_name: String = "planName",
+    adds_tax: bool = "addsTax",
+    terms: Terms = "terms",
+    refunds: String = "refunds",
+    agrees_to_renew: bool = "agreesToRenew",
+    renewal: String = "renewal",
+    knows_deleted: bool = "knowsDeleted",
+    reminders_shown: String = "remindersShown",
+});
+record!(Payment {
+    amount: i64 = "amount",
+    taxed: bool = "taxed",
+    currency: String = "currency",
+    on_its_way: bool = "onItsWay",
+    discounted: bool = "discounted",
+});
+record!(Quote {
+    at_once: bool = "atOnce",
+    due: i64 = "due",
+    due_taxed: bool = "dueTaxed",
+    due_total: i64 = "dueTotal",
+    at: String = "at",
+    recurring: i64 = "recurring",
+    recurring_taxed: bool = "recurringTaxed",
+    recurring_total: i64 = "recurringTotal",
+    from: String = "from",
+    seats: i64 = "seats",
+    people: i64 = "people",
+    invited: i64 = "invited",
+    agent_amount: i64 = "agentAmount",
+    revision: i64 = "revision",
+    discounted: bool = "discounted",
+});
+record!(Change {
+    plan_id: i64 = "planId",
+    period: String = "period",
+    seats: i64 = "seats",
+    extra_agents: i64 = "extraAgents",
+    quote: Quote = "quote",
+});
+record!(Changed {
+    pay_url: String = "payUrl",
+});
+record!(Waiting {
+    pending_until: String = "pendingUntil",
+    from: String = "from",
+    price_id: String = "priceId",
+    seats: i64 = "seats",
+    extra_agents: i64 = "extraAgents",
+});
+record!(Founded {
+    subscriptions: Vec<FoundedSubscription> = "subscriptions",
+});
+record!(FoundedSubscription {
+    organization_id: String = "organizationId",
+    name: String = "name",
+    standing: String = "standing",
+    trial: bool = "trial",
+    until: String = "until",
+    waits: bool = "waits",
+    data_days: i64 = "dataDays",
+});
+record!(CanceledFounded {
+    until: String = "until",
+});
+record!(CancelFounded {
+    until: String = "until",
+});
+
 /// GET /api/v1/maintenance
-pub fn get_maintenance() -> Request<Value> {
+pub fn get_maintenance() -> Request<MaintenanceNotice> {
     Request::new(Method::GET, "/api/v1/maintenance", &[])
 }
 /// GET /api/v1/machines
-pub fn get_machines() -> Request<Value> {
+pub fn get_machines() -> Request<ListMachinesResponse> {
     Request::new(Method::GET, "/api/v1/machines", &[])
 }
 /// GET /api/v1/machines/{id}
-pub fn get_machines_id(id: &str) -> Request<Value> {
+pub fn get_machines_id(id: &str) -> Request<GetMachineResponse> {
     Request::new(Method::GET, "/api/v1/machines/{id}", &[id])
 }
 /// PATCH /api/v1/machines/{id}
-pub fn patch_machines_id(id: &str) -> Request<Value> {
-    Request::new(Method::PATCH, "/api/v1/machines/{id}", &[id])
+pub fn patch_machines_id(id: &str, body: &MachineChanges) -> Request<UpdateMachineResponse> {
+    Request::new(Method::PATCH, "/api/v1/machines/{id}", &[id]).json(body)
 }
 /// DELETE /api/v1/machines/{id}
-pub fn delete_machines_id(id: &str) -> Request<Value> {
+pub fn delete_machines_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/machines/{id}", &[id])
 }
 /// POST /api/v1/machines/codes
-pub fn post_machines_codes() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/machines/codes", &[])
+pub fn post_machines_codes() -> Request<CreateEnrolmentCodeResponse> {
+    Request::new(Method::POST, "/api/v1/machines/codes", &[]).json(&serde_json::json!({}))
 }
 /// POST /api/v1/machines/{id}/restart
-pub fn post_machines_id_restart(id: &str) -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/machines/{id}/restart", &[id])
+pub fn post_machines_id_restart(id: &str, body: &RestartMachine) -> Request<Operation> {
+    Request::new(Method::POST, "/api/v1/machines/{id}/restart", &[id]).json(body)
 }
 /// POST /api/v1/machines/{id}/confirm
-pub fn post_machines_id_confirm(id: &str) -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/machines/{id}/confirm", &[id])
+pub fn post_machines_id_confirm(id: &str, body: &MachineConfirmation) -> Request<Operation> {
+    Request::new(Method::POST, "/api/v1/machines/{id}/confirm", &[id]).json(body)
 }
 /// GET /api/v1/machines/{id}/sessions
-pub fn get_machines_id_sessions(id: &str) -> Request<Value> {
+pub fn get_machines_id_sessions(id: &str) -> Request<ListSessionsResponse> {
     Request::new(Method::GET, "/api/v1/machines/{id}/sessions", &[id])
 }
 /// GET /api/v1/machines/{id}/acp-agents
-pub fn get_machines_id_acp_agents(id: &str) -> Request<Value> {
+pub fn get_machines_id_acp_agents(id: &str) -> Request<AcpAgents> {
     Request::new(Method::GET, "/api/v1/machines/{id}/acp-agents", &[id])
 }
 /// GET /api/v1/machines/{id}/custom-agents
-pub fn get_machines_id_custom_agents(id: &str) -> Request<Value> {
+pub fn get_machines_id_custom_agents(id: &str) -> Request<MachineCustomAgents> {
     Request::new(Method::GET, "/api/v1/machines/{id}/custom-agents", &[id])
 }
 /// PUT /api/v1/machines/{id}/custom-agents/{agent}
-pub fn put_machines_id_custom_agents_agent(id: &str, agent: &str) -> Request<Value> {
+pub fn put_machines_id_custom_agents_agent(
+    id: &str,
+    agent: &str,
+    body: &SaveMachineCustomAgentRequest,
+) -> Request<MachineCustomAgents> {
     Request::new(
         Method::PUT,
         "/api/v1/machines/{id}/custom-agents/{agent}",
         &[id, agent],
     )
+    .json(body)
 }
 /// DELETE /api/v1/machines/{id}/custom-agents/{agent}
-pub fn delete_machines_id_custom_agents_agent(id: &str, agent: &str) -> Request<Value> {
+pub fn delete_machines_id_custom_agents_agent(
+    id: &str,
+    agent: &str,
+) -> Request<MachineCustomAgents> {
     Request::new(
         Method::DELETE,
         "/api/v1/machines/{id}/custom-agents/{agent}",
@@ -3479,244 +4754,265 @@ pub fn delete_machines_id_custom_agents_agent(id: &str, agent: &str) -> Request<
     )
 }
 /// GET /api/v1/machines/{id}/acp-gateway
-pub fn get_machines_id_acp_gateway(id: &str) -> Request<Value> {
+pub fn get_machines_id_acp_gateway(id: &str) -> Request<MachineAcpGateway> {
     Request::new(Method::GET, "/api/v1/machines/{id}/acp-gateway", &[id])
 }
 /// PUT /api/v1/machines/{id}/acp-gateway
-pub fn put_machines_id_acp_gateway(id: &str) -> Request<Value> {
-    Request::new(Method::PUT, "/api/v1/machines/{id}/acp-gateway", &[id])
+pub fn put_machines_id_acp_gateway(
+    id: &str,
+    body: &SetMachineAcpGatewayRequest,
+) -> Request<MachineAcpGateway> {
+    Request::new(Method::PUT, "/api/v1/machines/{id}/acp-gateway", &[id]).json(body)
 }
 /// GET /api/v1/machines/{id}/agent-sign-in
-pub fn get_machines_id_agent_sign_in(id: &str) -> Request<Value> {
+pub fn get_machines_id_agent_sign_in(id: &str) -> Request<AgentSignIn> {
     Request::new(Method::GET, "/api/v1/machines/{id}/agent-sign-in", &[id])
 }
 /// PUT /api/v1/machines/{id}/agent-sign-in/key
-pub fn put_machines_id_agent_sign_in_key(id: &str) -> Request<Value> {
+pub fn put_machines_id_agent_sign_in_key(
+    id: &str,
+    body: &SaveAgentKeyRequest,
+) -> Request<Operation> {
     Request::new(
         Method::PUT,
         "/api/v1/machines/{id}/agent-sign-in/key",
         &[id],
     )
+    .json(body)
 }
 /// GET /api/v1/acp-registry/agents
-pub fn get_acp_registry_agents() -> Request<Value> {
+pub fn get_acp_registry_agents() -> Request<AcpRegistryAgents> {
     Request::new(Method::GET, "/api/v1/acp-registry/agents", &[])
 }
 /// GET /api/v1/workspaces/{id}/session
-pub fn get_workspaces_id_session(id: &str) -> Request<Value> {
+pub fn get_workspaces_id_session(id: &str) -> Request<WorkspaceSessionResponse> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/session", &[id])
 }
 /// POST /api/v1/workspaces/{id}/agent
-pub fn post_workspaces_id_agent(id: &str) -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/workspaces/{id}/agent", &[id])
+pub fn post_workspaces_id_agent(id: &str, body: &LaunchAgent) -> Request<CreateSessionResponse> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/agent", &[id]).json(body)
 }
 /// GET /api/v1/workspaces/{id}/acp-models
-pub fn get_workspaces_id_acp_models(id: &str) -> Request<Value> {
+pub fn get_workspaces_id_acp_models(id: &str) -> Request<AcpModels> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/acp-models", &[id])
 }
 /// POST /api/v1/workspaces/{id}/agent/sign-in
-pub fn post_workspaces_id_agent_sign_in(id: &str) -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/sign-in", &[id])
+pub fn post_workspaces_id_agent_sign_in(
+    id: &str,
+    body: &StartAgentSignInRequest,
+) -> Request<CreateSessionResponse> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/sign-in", &[id]).json(body)
 }
 /// GET /api/v1/sessions/{id}
-pub fn get_sessions_id(id: &str) -> Request<Value> {
+pub fn get_sessions_id(id: &str) -> Request<GetSessionResponse> {
     Request::new(Method::GET, "/api/v1/sessions/{id}", &[id])
 }
 /// DELETE /api/v1/sessions/{id}
-pub fn delete_sessions_id(id: &str) -> Request<Value> {
+pub fn delete_sessions_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/api/v1/sessions/{id}", &[id])
 }
 /// POST /api/v1/sessions/{id}/interrupt
-pub fn post_sessions_id_interrupt(id: &str) -> Request<Value> {
+pub fn post_sessions_id_interrupt(id: &str) -> Request<()> {
     Request::new(Method::POST, "/api/v1/sessions/{id}/interrupt", &[id])
 }
 /// POST /api/v1/sessions/{id}/restart
-pub fn post_sessions_id_restart(id: &str) -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/sessions/{id}/restart", &[id])
+pub fn post_sessions_id_restart(id: &str, body: &TerminalSize) -> Request<CreateSessionResponse> {
+    Request::new(Method::POST, "/api/v1/sessions/{id}/restart", &[id]).json(body)
 }
 /// POST /api/v1/sessions/{id}/terminal/ticket
-pub fn post_sessions_id_terminal_ticket(id: &str) -> Request<Value> {
+pub fn post_sessions_id_terminal_ticket(id: &str) -> Request<TerminalTicketResponse> {
     Request::new(Method::POST, "/api/v1/sessions/{id}/terminal/ticket", &[id])
 }
 /// GET /auth/admin/config
-pub fn get_auth_admin_config() -> Request<Value> {
+pub fn get_auth_admin_config() -> Request<AdminAuthConfig> {
     Request::new(Method::GET, "/auth/admin/config", &[])
 }
 /// POST /auth/admin/login
-pub fn post_auth_admin_login() -> Request<Value> {
-    Request::new(Method::POST, "/auth/admin/login", &[])
+pub fn post_auth_admin_login(body: &AdminSignIn) -> Request<LoginResult> {
+    Request::new(Method::POST, "/auth/admin/login", &[]).json(body)
 }
 /// POST /auth/admin/logout
-pub fn post_auth_admin_logout() -> Request<Value> {
+pub fn post_auth_admin_logout() -> Request<LoginResult> {
     Request::new(Method::POST, "/auth/admin/logout", &[])
 }
 /// GET /admin/v1/session
-pub fn get_admin_v1_session() -> Request<Value> {
+pub fn get_admin_v1_session() -> Request<AdminSession> {
     Request::new(Method::GET, "/admin/v1/session", &[])
 }
 /// GET /admin/v1/admins
-pub fn get_admin_v1_admins() -> Request<Value> {
+pub fn get_admin_v1_admins() -> Request<ListAppAdminsResponse> {
     Request::new(Method::GET, "/admin/v1/admins", &[])
 }
 /// POST /admin/v1/admins
-pub fn post_admin_v1_admins() -> Request<Value> {
-    Request::new(Method::POST, "/admin/v1/admins", &[])
+pub fn post_admin_v1_admins(body: &CreateAppAdminRequest) -> Request<AppAdmin> {
+    Request::new(Method::POST, "/admin/v1/admins", &[]).json(body)
 }
 /// DELETE /admin/v1/admins/{id}
-pub fn delete_admin_v1_admins_id(id: &str) -> Request<Value> {
+pub fn delete_admin_v1_admins_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/admin/v1/admins/{id}", &[id])
 }
 /// GET /admin/v1/oidc
-pub fn get_admin_v1_oidc() -> Request<Value> {
+pub fn get_admin_v1_oidc() -> Request<AdminOIDC> {
     Request::new(Method::GET, "/admin/v1/oidc", &[])
 }
 /// PUT /admin/v1/oidc
-pub fn put_admin_v1_oidc() -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/oidc", &[])
+pub fn put_admin_v1_oidc(body: &UpdateAdminOIDCRequest) -> Request<AdminOIDC> {
+    Request::new(Method::PUT, "/admin/v1/oidc", &[]).json(body)
 }
 /// GET /admin/v1/maintenance
-pub fn get_admin_v1_maintenance() -> Request<Value> {
+pub fn get_admin_v1_maintenance() -> Request<MaintenanceStatus> {
     Request::new(Method::GET, "/admin/v1/maintenance", &[])
 }
 /// PUT /admin/v1/maintenance
-pub fn put_admin_v1_maintenance() -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/maintenance", &[])
+pub fn put_admin_v1_maintenance(body: &MaintenanceChange) -> Request<MaintenanceStatus> {
+    Request::new(Method::PUT, "/admin/v1/maintenance", &[]).json(body)
 }
 /// POST /admin/v1/maintenance/start
-pub fn post_admin_v1_maintenance_start() -> Request<Value> {
-    Request::new(Method::POST, "/admin/v1/maintenance/start", &[])
+pub fn post_admin_v1_maintenance_start(body: &MaintenanceChange) -> Request<MaintenanceStatus> {
+    Request::new(Method::POST, "/admin/v1/maintenance/start", &[]).json(body)
 }
 /// POST /admin/v1/maintenance/end
-pub fn post_admin_v1_maintenance_end() -> Request<Value> {
+pub fn post_admin_v1_maintenance_end() -> Request<MaintenanceStatus> {
     Request::new(Method::POST, "/admin/v1/maintenance/end", &[])
 }
 /// GET /admin/v1/hooks
-pub fn get_admin_v1_hooks() -> Request<Value> {
+pub fn get_admin_v1_hooks() -> Request<ListHooksResponse> {
     Request::new(Method::GET, "/admin/v1/hooks", &[])
 }
 /// POST /admin/v1/hooks
-pub fn post_admin_v1_hooks(bytes: Vec<u8>) -> Request<Value> {
+pub fn post_admin_v1_hooks(bytes: Vec<u8>) -> Request<Hook> {
     Request::new(Method::POST, "/admin/v1/hooks", &[]).upload(bytes, "application/wasm")
 }
 /// PUT /admin/v1/hooks/{id}
-pub fn put_admin_v1_hooks_id(id: &str, bytes: Vec<u8>) -> Request<Value> {
+pub fn put_admin_v1_hooks_id(id: &str, bytes: Vec<u8>) -> Request<Hook> {
     Request::new(Method::PUT, "/admin/v1/hooks/{id}", &[id]).upload(bytes, "application/wasm")
 }
 /// PATCH /admin/v1/hooks/{id}
-pub fn patch_admin_v1_hooks_id(id: &str) -> Request<Value> {
-    Request::new(Method::PATCH, "/admin/v1/hooks/{id}", &[id])
+pub fn patch_admin_v1_hooks_id(id: &str, body: &SetHookEnabledRequest) -> Request<Hook> {
+    Request::new(Method::PATCH, "/admin/v1/hooks/{id}", &[id]).json(body)
 }
 /// DELETE /admin/v1/hooks/{id}
-pub fn delete_admin_v1_hooks_id(id: &str) -> Request<Value> {
+pub fn delete_admin_v1_hooks_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/admin/v1/hooks/{id}", &[id])
 }
 /// GET /admin/v1/configurations
-pub fn get_admin_v1_configurations() -> Request<Value> {
+pub fn get_admin_v1_configurations() -> Request<ListAppConfigurationsResponse> {
     Request::new(Method::GET, "/admin/v1/configurations", &[])
 }
 /// PUT /admin/v1/configurations/{key}
-pub fn put_admin_v1_configurations_key(key: &str) -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/configurations/{key}", &[key])
+pub fn put_admin_v1_configurations_key(
+    key: &str,
+    body: &UpdateAppConfigurationRequest,
+) -> Request<EditConfiguration> {
+    Request::new(Method::PUT, "/admin/v1/configurations/{key}", &[key]).json(body)
 }
 /// GET /admin/v1/configuration-histories
-pub fn get_admin_v1_configuration_histories() -> Request<Value> {
+pub fn get_admin_v1_configuration_histories() -> Request<ListAppConfigurationHistoriesResponse> {
     Request::new(Method::GET, "/admin/v1/configuration-histories", &[])
 }
 /// POST /admin/v1/configuration-histories/{version}/rollback
-pub fn post_admin_v1_configuration_histories_version_rollback(version: &str) -> Request<Value> {
+pub fn post_admin_v1_configuration_histories_version_rollback(
+    version: &str,
+    body: &RollbackAppConfigurationRequest,
+) -> Request<EditConfiguration> {
     Request::new(
         Method::POST,
         "/admin/v1/configuration-histories/{version}/rollback",
         &[version],
     )
+    .json(body)
 }
 /// GET /admin/v1/email
-pub fn get_admin_v1_email() -> Request<Value> {
+pub fn get_admin_v1_email() -> Request<AdminMailStatus> {
     Request::new(Method::GET, "/admin/v1/email", &[])
 }
 /// POST /admin/v1/email/test
-pub fn post_admin_v1_email_test() -> Request<Value> {
-    Request::new(Method::POST, "/admin/v1/email/test", &[])
+pub fn post_admin_v1_email_test(body: &SendTestEmailRequest) -> Request<SendTestEmailResponse> {
+    Request::new(Method::POST, "/admin/v1/email/test", &[]).json(body)
 }
 /// GET /admin/v1/email/mailings
-pub fn get_admin_v1_email_mailings() -> Request<Value> {
+pub fn get_admin_v1_email_mailings() -> Request<AdminMailings> {
     Request::new(Method::GET, "/admin/v1/email/mailings", &[])
 }
 /// POST /admin/v1/email/mailings/preview
-pub fn post_admin_v1_email_mailings_preview() -> Request<Value> {
-    Request::new(Method::POST, "/admin/v1/email/mailings/preview", &[])
+pub fn post_admin_v1_email_mailings_preview(
+    body: &AdminMailingText,
+) -> Request<AdminMailingPreview> {
+    Request::new(Method::POST, "/admin/v1/email/mailings/preview", &[]).json(body)
 }
 /// POST /admin/v1/email/mailings/test
-pub fn post_admin_v1_email_mailings_test() -> Request<Value> {
-    Request::new(Method::POST, "/admin/v1/email/mailings/test", &[])
+pub fn post_admin_v1_email_mailings_test(
+    body: &AdminMailingTestRequest,
+) -> Request<AdminMailingTested> {
+    Request::new(Method::POST, "/admin/v1/email/mailings/test", &[]).json(body)
 }
 /// POST /admin/v1/email/mailings/{id}/send
-pub fn post_admin_v1_email_mailings_id_send(id: &str) -> Request<Value> {
+pub fn post_admin_v1_email_mailings_id_send(id: &str) -> Request<AdminMailing> {
     Request::new(Method::POST, "/admin/v1/email/mailings/{id}/send", &[id])
 }
 /// POST /admin/v1/email/mailings/{id}/stop
-pub fn post_admin_v1_email_mailings_id_stop(id: &str) -> Request<Value> {
+pub fn post_admin_v1_email_mailings_id_stop(id: &str) -> Request<AdminMailing> {
     Request::new(Method::POST, "/admin/v1/email/mailings/{id}/stop", &[id])
 }
 /// PUT /admin/v1/email/mailings/rate
-pub fn put_admin_v1_email_mailings_rate() -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/email/mailings/rate", &[])
+pub fn put_admin_v1_email_mailings_rate(body: &AdminMailingRate) -> Request<AdminMailings> {
+    Request::new(Method::PUT, "/admin/v1/email/mailings/rate", &[]).json(body)
 }
 /// GET /admin/v1/cluster
-pub fn get_admin_v1_cluster() -> Request<Value> {
+pub fn get_admin_v1_cluster() -> Request<AdminCluster> {
     Request::new(Method::GET, "/admin/v1/cluster", &[])
 }
 /// GET /admin/v1/license
-pub fn get_admin_v1_license() -> Request<Value> {
+pub fn get_admin_v1_license() -> Request<LicenseStatus> {
     Request::new(Method::GET, "/admin/v1/license", &[])
 }
 /// POST /admin/v1/login-icons
-pub fn post_admin_v1_login_icons(bytes: Vec<u8>) -> Request<Value> {
+pub fn post_admin_v1_login_icons(bytes: Vec<u8>) -> Request<UploadLoginIconResponse> {
     Request::new(Method::POST, "/admin/v1/login-icons", &[])
         .upload(bytes, "application/octet-stream")
 }
 /// GET /api/v1/organization
-pub fn get_organization() -> Request<Value> {
+pub fn get_organization() -> Request<OrganizationResponse> {
     Request::new(Method::GET, "/api/v1/organization", &[])
 }
 /// POST /api/v1/organization
-pub fn post_organization() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/organization", &[])
+pub fn post_organization(body: &CreateRequest) -> Request<OrganizationResponse> {
+    Request::new(Method::POST, "/api/v1/organization", &[]).json(body)
 }
 /// PUT /api/v1/organization
-pub fn put_organization() -> Request<Value> {
-    Request::new(Method::PUT, "/api/v1/organization", &[])
+pub fn put_organization(body: &RenameRequest) -> Request<OrganizationResponse> {
+    Request::new(Method::PUT, "/api/v1/organization", &[]).json(body)
 }
 /// DELETE /api/v1/organization
-pub fn delete_organization() -> Request<Value> {
-    Request::new(Method::DELETE, "/api/v1/organization", &[])
+pub fn delete_organization(body: &DeleteRequest) -> Request<Operation> {
+    Request::new(Method::DELETE, "/api/v1/organization", &[]).json(body)
 }
 /// GET /api/v1/organizations
-pub fn get_organizations() -> Request<Value> {
+pub fn get_organizations() -> Request<WorkplacesResponse> {
     Request::new(Method::GET, "/api/v1/organizations", &[])
 }
 /// PUT /api/v1/organization/members/{id}
-pub fn put_organization_members_id(id: &str) -> Request<Value> {
-    Request::new(Method::PUT, "/api/v1/organization/members/{id}", &[id])
+pub fn put_organization_members_id(id: &str, body: &RoleRequest) -> Request<OrganizationResponse> {
+    Request::new(Method::PUT, "/api/v1/organization/members/{id}", &[id]).json(body)
 }
 /// DELETE /api/v1/organization/members/{id}
-pub fn delete_organization_members_id(id: &str) -> Request<Value> {
+pub fn delete_organization_members_id(id: &str) -> Request<Operation> {
     Request::new(Method::DELETE, "/api/v1/organization/members/{id}", &[id])
 }
 /// DELETE /api/v1/organization/membership
-pub fn delete_organization_membership() -> Request<Value> {
+pub fn delete_organization_membership() -> Request<Operation> {
     Request::new(Method::DELETE, "/api/v1/organization/membership", &[])
 }
 /// GET /api/v1/organization/invitations
-pub fn get_organization_invitations() -> Request<Value> {
+pub fn get_organization_invitations() -> Request<InvitationsResponse> {
     Request::new(Method::GET, "/api/v1/organization/invitations", &[])
 }
 /// POST /api/v1/organization/invitations
-pub fn post_organization_invitations() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/organization/invitations", &[])
+pub fn post_organization_invitations(body: &InviteRequest) -> Request<InvitationResponse> {
+    Request::new(Method::POST, "/api/v1/organization/invitations", &[]).json(body)
 }
 /// DELETE /api/v1/organization/invitations/{id}
-pub fn delete_organization_invitations_id(id: &str) -> Request<Value> {
+pub fn delete_organization_invitations_id(id: &str) -> Request<Operation> {
     Request::new(
         Method::DELETE,
         "/api/v1/organization/invitations/{id}",
@@ -3724,7 +5020,7 @@ pub fn delete_organization_invitations_id(id: &str) -> Request<Value> {
     )
 }
 /// POST /api/v1/organization/invitations/{id}/send
-pub fn post_organization_invitations_id_send(id: &str) -> Request<Value> {
+pub fn post_organization_invitations_id_send(id: &str) -> Request<InvitationResponse> {
     Request::new(
         Method::POST,
         "/api/v1/organization/invitations/{id}/send",
@@ -3732,19 +5028,19 @@ pub fn post_organization_invitations_id_send(id: &str) -> Request<Value> {
     )
 }
 /// GET /api/v1/organization-invitations
-pub fn get_incoming_organization_invitations() -> Request<Value> {
+pub fn get_incoming_organization_invitations() -> Request<InvitedListResponse> {
     Request::new(Method::GET, "/api/v1/organization-invitations", &[])
 }
 /// POST /api/v1/organization-invitations/open
-pub fn post_organization_invitations_open() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/organization-invitations/open", &[])
+pub fn post_organization_invitations_open(body: &TokenRequest) -> Request<InvitedResponse> {
+    Request::new(Method::POST, "/api/v1/organization-invitations/open", &[]).json(body)
 }
 /// POST /api/v1/organization-invitations/later
-pub fn post_organization_invitations_later() -> Request<Value> {
+pub fn post_organization_invitations_later() -> Request<Operation> {
     Request::new(Method::POST, "/api/v1/organization-invitations/later", &[])
 }
 /// POST /api/v1/organization-invitations/{id}/accept
-pub fn post_organization_invitations_id_accept(id: &str) -> Request<Value> {
+pub fn post_organization_invitations_id_accept(id: &str) -> Request<AcceptedResponse> {
     Request::new(
         Method::POST,
         "/api/v1/organization-invitations/{id}/accept",
@@ -3752,7 +5048,7 @@ pub fn post_organization_invitations_id_accept(id: &str) -> Request<Value> {
     )
 }
 /// POST /api/v1/organization-invitations/{id}/decline
-pub fn post_organization_invitations_id_decline(id: &str) -> Request<Value> {
+pub fn post_organization_invitations_id_decline(id: &str) -> Request<Operation> {
     Request::new(
         Method::POST,
         "/api/v1/organization-invitations/{id}/decline",
@@ -3760,31 +5056,34 @@ pub fn post_organization_invitations_id_decline(id: &str) -> Request<Value> {
     )
 }
 /// POST /api/v1/auth/invitation
-pub fn post_auth_invitation() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/auth/invitation", &[])
+pub fn post_auth_invitation(body: &TokenRequest) -> Request<InvitedResponse> {
+    Request::new(Method::POST, "/api/v1/auth/invitation", &[]).json(body)
 }
 /// POST /api/v1/auth/invitation/yes
-pub fn post_auth_invitation_yes() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/auth/invitation/yes", &[])
+pub fn post_auth_invitation_yes(body: &TokenRequest) -> Request<AcceptedResponse> {
+    Request::new(Method::POST, "/api/v1/auth/invitation/yes", &[]).json(body)
 }
 /// GET /api/v1/teams/{team}/issue-key
-pub fn get_teams_team_issue_key(team: &str) -> Request<Value> {
+pub fn get_teams_team_issue_key(team: &str) -> Request<IssueKeyResponse> {
     Request::new(Method::GET, "/api/v1/teams/{team}/issue-key", &[team])
 }
 /// PUT /api/v1/teams/{team}/issue-key
-pub fn put_teams_team_issue_key(team: &str) -> Request<Value> {
-    Request::new(Method::PUT, "/api/v1/teams/{team}/issue-key", &[team])
+pub fn put_teams_team_issue_key(
+    team: &str,
+    body: &SetIssueKeyRequest,
+) -> Request<IssueKeyResponse> {
+    Request::new(Method::PUT, "/api/v1/teams/{team}/issue-key", &[team]).json(body)
 }
 /// GET /api/v1/teams/{team}/projects
-pub fn get_teams_team_projects(team: &str) -> Request<Value> {
+pub fn get_teams_team_projects(team: &str) -> Request<SearchProjectsResponse> {
     Request::new(Method::GET, "/api/v1/teams/{team}/projects", &[team])
 }
 /// POST /api/v1/teams/{team}/projects
-pub fn post_teams_team_projects(team: &str) -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/teams/{team}/projects", &[team])
+pub fn post_teams_team_projects(team: &str, body: &ProjectRequest) -> Request<ProjectResponse> {
+    Request::new(Method::POST, "/api/v1/teams/{team}/projects", &[team]).json(body)
 }
 /// GET /api/v1/teams/{team}/projects/{id}
-pub fn get_teams_team_projects_id(team: &str, id: &str) -> Request<Value> {
+pub fn get_teams_team_projects_id(team: &str, id: &str) -> Request<ProjectResponse> {
     Request::new(
         Method::GET,
         "/api/v1/teams/{team}/projects/{id}",
@@ -3792,15 +5091,20 @@ pub fn get_teams_team_projects_id(team: &str, id: &str) -> Request<Value> {
     )
 }
 /// PATCH /api/v1/teams/{team}/projects/{id}
-pub fn patch_teams_team_projects_id(team: &str, id: &str) -> Request<Value> {
+pub fn patch_teams_team_projects_id(
+    team: &str,
+    id: &str,
+    body: &ProjectRequest,
+) -> Request<ProjectResponse> {
     Request::new(
         Method::PATCH,
         "/api/v1/teams/{team}/projects/{id}",
         &[team, id],
     )
+    .json(body)
 }
 /// DELETE /api/v1/teams/{team}/projects/{id}
-pub fn delete_teams_team_projects_id(team: &str, id: &str) -> Request<Value> {
+pub fn delete_teams_team_projects_id(team: &str, id: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/projects/{id}",
@@ -3808,31 +5112,38 @@ pub fn delete_teams_team_projects_id(team: &str, id: &str) -> Request<Value> {
     )
 }
 /// POST /api/v1/teams/{team}/projects/{id}/milestones
-pub fn post_teams_team_projects_id_milestones(team: &str, id: &str) -> Request<Value> {
+pub fn post_teams_team_projects_id_milestones(
+    team: &str,
+    id: &str,
+    body: &MilestoneRequest,
+) -> Request<ProjectResponse> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/projects/{id}/milestones",
         &[team, id],
     )
+    .json(body)
 }
 /// PATCH /api/v1/teams/{team}/projects/{id}/milestones/{milestone}
 pub fn patch_teams_team_projects_id_milestones_milestone(
     team: &str,
     id: &str,
     milestone: &str,
-) -> Request<Value> {
+    body: &MilestoneRequest,
+) -> Request<ProjectResponse> {
     Request::new(
         Method::PATCH,
         "/api/v1/teams/{team}/projects/{id}/milestones/{milestone}",
         &[team, id, milestone],
     )
+    .json(body)
 }
 /// DELETE /api/v1/teams/{team}/projects/{id}/milestones/{milestone}
 pub fn delete_teams_team_projects_id_milestones_milestone(
     team: &str,
     id: &str,
     milestone: &str,
-) -> Request<Value> {
+) -> Request<ProjectResponse> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/projects/{id}/milestones/{milestone}",
@@ -3840,19 +5151,24 @@ pub fn delete_teams_team_projects_id_milestones_milestone(
     )
 }
 /// POST /api/v1/teams/{team}/projects/{id}/links
-pub fn post_teams_team_projects_id_links(team: &str, id: &str) -> Request<Value> {
+pub fn post_teams_team_projects_id_links(
+    team: &str,
+    id: &str,
+    body: &ProjectLinkRequest,
+) -> Request<ProjectResponse> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/projects/{id}/links",
         &[team, id],
     )
+    .json(body)
 }
 /// DELETE /api/v1/teams/{team}/projects/{id}/links/{link}
 pub fn delete_teams_team_projects_id_links_link(
     team: &str,
     id: &str,
     link: &str,
-) -> Request<Value> {
+) -> Request<ProjectResponse> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/projects/{id}/links/{link}",
@@ -3860,19 +5176,24 @@ pub fn delete_teams_team_projects_id_links_link(
     )
 }
 /// POST /api/v1/teams/{team}/projects/{id}/workspaces
-pub fn post_teams_team_projects_id_workspaces(team: &str, id: &str) -> Request<Value> {
+pub fn post_teams_team_projects_id_workspaces(
+    team: &str,
+    id: &str,
+    body: &ProjectWorkspaceRequest,
+) -> Request<ProjectResponse> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/projects/{id}/workspaces",
         &[team, id],
     )
+    .json(body)
 }
 /// DELETE /api/v1/teams/{team}/projects/{id}/workspaces/{workspace}
 pub fn delete_teams_team_projects_id_workspaces_workspace(
     team: &str,
     id: &str,
     workspace: &str,
-) -> Request<Value> {
+) -> Request<ProjectResponse> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/projects/{id}/workspaces/{workspace}",
@@ -3880,27 +5201,32 @@ pub fn delete_teams_team_projects_id_workspaces_workspace(
     )
 }
 /// GET /api/v1/teams/{team}/issues
-pub fn get_teams_team_issues(team: &str) -> Request<Value> {
+pub fn get_teams_team_issues(team: &str) -> Request<SearchIssuesResponse> {
     Request::new(Method::GET, "/api/v1/teams/{team}/issues", &[team])
 }
 /// POST /api/v1/teams/{team}/issues
-pub fn post_teams_team_issues(team: &str) -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/teams/{team}/issues", &[team])
+pub fn post_teams_team_issues(team: &str, body: &IssueRequest) -> Request<IssueResponse> {
+    Request::new(Method::POST, "/api/v1/teams/{team}/issues", &[team]).json(body)
 }
 /// GET /api/v1/teams/{team}/issues/{id}
-pub fn get_teams_team_issues_id(team: &str, id: &str) -> Request<Value> {
+pub fn get_teams_team_issues_id(team: &str, id: &str) -> Request<IssueResponse> {
     Request::new(Method::GET, "/api/v1/teams/{team}/issues/{id}", &[team, id])
 }
 /// PATCH /api/v1/teams/{team}/issues/{id}
-pub fn patch_teams_team_issues_id(team: &str, id: &str) -> Request<Value> {
+pub fn patch_teams_team_issues_id(
+    team: &str,
+    id: &str,
+    body: &IssueRequest,
+) -> Request<IssueResponse> {
     Request::new(
         Method::PATCH,
         "/api/v1/teams/{team}/issues/{id}",
         &[team, id],
     )
+    .json(body)
 }
 /// DELETE /api/v1/teams/{team}/issues/{id}
-pub fn delete_teams_team_issues_id(team: &str, id: &str) -> Request<Value> {
+pub fn delete_teams_team_issues_id(team: &str, id: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/issues/{id}",
@@ -3908,15 +5234,24 @@ pub fn delete_teams_team_issues_id(team: &str, id: &str) -> Request<Value> {
     )
 }
 /// POST /api/v1/teams/{team}/issues/{id}/work
-pub fn post_teams_team_issues_id_work(team: &str, id: &str) -> Request<Value> {
+pub fn post_teams_team_issues_id_work(
+    team: &str,
+    id: &str,
+    body: &WorkOnIssueRequest,
+) -> Request<WorkOnIssueResponse> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/issues/{id}/work",
         &[team, id],
     )
+    .json(body)
 }
 /// DELETE /api/v1/teams/{team}/issues/{id}/tasks/{task}
-pub fn delete_teams_team_issues_id_tasks_task(team: &str, id: &str, task: &str) -> Request<Value> {
+pub fn delete_teams_team_issues_id_tasks_task(
+    team: &str,
+    id: &str,
+    task: &str,
+) -> Request<IssueResponse> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/issues/{id}/tasks/{task}",
@@ -3924,15 +5259,24 @@ pub fn delete_teams_team_issues_id_tasks_task(team: &str, id: &str, task: &str) 
     )
 }
 /// POST /api/v1/teams/{team}/issues/{id}/links
-pub fn post_teams_team_issues_id_links(team: &str, id: &str) -> Request<Value> {
+pub fn post_teams_team_issues_id_links(
+    team: &str,
+    id: &str,
+    body: &IssueLinkRequest,
+) -> Request<IssueResponse> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/issues/{id}/links",
         &[team, id],
     )
+    .json(body)
 }
 /// DELETE /api/v1/teams/{team}/issues/{id}/links/{link}
-pub fn delete_teams_team_issues_id_links_link(team: &str, id: &str, link: &str) -> Request<Value> {
+pub fn delete_teams_team_issues_id_links_link(
+    team: &str,
+    id: &str,
+    link: &str,
+) -> Request<IssueResponse> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/issues/{id}/links/{link}",
@@ -3940,19 +5284,24 @@ pub fn delete_teams_team_issues_id_links_link(team: &str, id: &str, link: &str) 
     )
 }
 /// POST /api/v1/teams/{team}/issues/{id}/blockers
-pub fn post_teams_team_issues_id_blockers(team: &str, id: &str) -> Request<Value> {
+pub fn post_teams_team_issues_id_blockers(
+    team: &str,
+    id: &str,
+    body: &IssueBlockerRequest,
+) -> Request<IssueResponse> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/issues/{id}/blockers",
         &[team, id],
     )
+    .json(body)
 }
 /// DELETE /api/v1/teams/{team}/issues/{id}/blockers/{blocker}
 pub fn delete_teams_team_issues_id_blockers_blocker(
     team: &str,
     id: &str,
     blocker: &str,
-) -> Request<Value> {
+) -> Request<IssueResponse> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/issues/{id}/blockers/{blocker}",
@@ -3960,7 +5309,7 @@ pub fn delete_teams_team_issues_id_blockers_blocker(
     )
 }
 /// GET /api/v1/teams/{team}/issues/{id}/history
-pub fn get_teams_team_issues_id_history(team: &str, id: &str) -> Request<Value> {
+pub fn get_teams_team_issues_id_history(team: &str, id: &str) -> Request<IssueHistoryResponse> {
     Request::new(
         Method::GET,
         "/api/v1/teams/{team}/issues/{id}/history",
@@ -3968,27 +5317,32 @@ pub fn get_teams_team_issues_id_history(team: &str, id: &str) -> Request<Value> 
     )
 }
 /// GET /api/v1/webhooks/eventTypes
-pub fn get_webhooks_event_types() -> Request<Value> {
+pub fn get_webhooks_event_types() -> Request<WebhookEventTypesResponse> {
     Request::new(Method::GET, "/api/v1/webhooks/eventTypes", &[])
 }
 /// GET /api/v1/workspaces/{id}/webhooks
-pub fn get_workspaces_id_webhooks(id: &str) -> Request<Value> {
+pub fn get_workspaces_id_webhooks(id: &str) -> Request<ListWebhooksResponse> {
     Request::new(Method::GET, "/api/v1/workspaces/{id}/webhooks", &[id])
 }
 /// POST /api/v1/workspaces/{id}/webhooks
-pub fn post_workspaces_id_webhooks(id: &str) -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/workspaces/{id}/webhooks", &[id])
+pub fn post_workspaces_id_webhooks(id: &str, body: &WebhookRequest) -> Request<WebhookResponse> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/webhooks", &[id]).json(body)
 }
 /// PATCH /api/v1/workspaces/{id}/webhooks/{hook}
-pub fn patch_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<Value> {
+pub fn patch_workspaces_id_webhooks_hook(
+    id: &str,
+    hook: &str,
+    body: &WebhookRequest,
+) -> Request<WebhookResponse> {
     Request::new(
         Method::PATCH,
         "/api/v1/workspaces/{id}/webhooks/{hook}",
         &[id, hook],
     )
+    .json(body)
 }
 /// DELETE /api/v1/workspaces/{id}/webhooks/{hook}
-pub fn delete_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<Value> {
+pub fn delete_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
         "/api/v1/workspaces/{id}/webhooks/{hook}",
@@ -3996,7 +5350,10 @@ pub fn delete_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<Value
     )
 }
 /// POST /api/v1/workspaces/{id}/webhooks/{hook}/secret/reveal
-pub fn post_workspaces_id_webhooks_hook_secret_reveal(id: &str, hook: &str) -> Request<Value> {
+pub fn post_workspaces_id_webhooks_hook_secret_reveal(
+    id: &str,
+    hook: &str,
+) -> Request<WebhookResponse> {
     Request::new(
         Method::POST,
         "/api/v1/workspaces/{id}/webhooks/{hook}/secret/reveal",
@@ -4004,7 +5361,10 @@ pub fn post_workspaces_id_webhooks_hook_secret_reveal(id: &str, hook: &str) -> R
     )
 }
 /// POST /api/v1/workspaces/{id}/webhooks/{hook}/secret/rotate
-pub fn post_workspaces_id_webhooks_hook_secret_rotate(id: &str, hook: &str) -> Request<Value> {
+pub fn post_workspaces_id_webhooks_hook_secret_rotate(
+    id: &str,
+    hook: &str,
+) -> Request<WebhookResponse> {
     Request::new(
         Method::POST,
         "/api/v1/workspaces/{id}/webhooks/{hook}/secret/rotate",
@@ -4012,7 +5372,7 @@ pub fn post_workspaces_id_webhooks_hook_secret_rotate(id: &str, hook: &str) -> R
     )
 }
 /// POST /api/v1/workspaces/{id}/webhooks/{hook}/test
-pub fn post_workspaces_id_webhooks_hook_test(id: &str, hook: &str) -> Request<Value> {
+pub fn post_workspaces_id_webhooks_hook_test(id: &str, hook: &str) -> Request<WebhookTest> {
     Request::new(
         Method::POST,
         "/api/v1/workspaces/{id}/webhooks/{hook}/test",
@@ -4020,7 +5380,10 @@ pub fn post_workspaces_id_webhooks_hook_test(id: &str, hook: &str) -> Request<Va
     )
 }
 /// GET /api/v1/workspaces/{id}/webhooks/{hook}/deliveries
-pub fn get_workspaces_id_webhooks_hook_deliveries(id: &str, hook: &str) -> Request<Value> {
+pub fn get_workspaces_id_webhooks_hook_deliveries(
+    id: &str,
+    hook: &str,
+) -> Request<ListWebhookDeliveriesResponse> {
     Request::new(
         Method::GET,
         "/api/v1/workspaces/{id}/webhooks/{hook}/deliveries",
@@ -4028,15 +5391,19 @@ pub fn get_workspaces_id_webhooks_hook_deliveries(id: &str, hook: &str) -> Reque
     )
 }
 /// GET /admin/v1/addons/limits/defaults
-pub fn get_admin_v1_addons_limits_defaults() -> Request<Value> {
+pub fn get_admin_v1_addons_limits_defaults() -> Request<LimitDefaultsResponse> {
     Request::new(Method::GET, "/admin/v1/addons/limits/defaults", &[])
 }
 /// PUT /admin/v1/addons/limits/defaults
-pub fn put_admin_v1_addons_limits_defaults() -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/addons/limits/defaults", &[])
+pub fn put_admin_v1_addons_limits_defaults(
+    body: &LimitSaveDefaultsRequest,
+) -> Request<LimitDefaultsResponse> {
+    Request::new(Method::PUT, "/admin/v1/addons/limits/defaults", &[]).json(body)
 }
 /// GET /admin/v1/addons/limits/defaults/{kind}/preview
-pub fn get_admin_v1_addons_limits_defaults_kind_preview(kind: &str) -> Request<Value> {
+pub fn get_admin_v1_addons_limits_defaults_kind_preview(
+    kind: &str,
+) -> Request<LimitPreviewResponse> {
     Request::new(
         Method::GET,
         "/admin/v1/addons/limits/defaults/{kind}/preview",
@@ -4044,14 +5411,17 @@ pub fn get_admin_v1_addons_limits_defaults_kind_preview(kind: &str) -> Request<V
     )
 }
 /// PUT /admin/v1/addons/limits/plans/{plan}
-pub fn put_admin_v1_addons_limits_plans_plan(plan: &str) -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/addons/limits/plans/{plan}", &[plan])
+pub fn put_admin_v1_addons_limits_plans_plan(
+    plan: &str,
+    body: &LimitSaveDefaultsRequest,
+) -> Request<LimitPlanLimitsResponse> {
+    Request::new(Method::PUT, "/admin/v1/addons/limits/plans/{plan}", &[plan]).json(body)
 }
 /// GET /admin/v1/addons/limits/plans/{plan}/{kind}/preview
 pub fn get_admin_v1_addons_limits_plans_plan_kind_preview(
     plan: &str,
     kind: &str,
-) -> Request<Value> {
+) -> Request<LimitPreviewResponse> {
     Request::new(
         Method::GET,
         "/admin/v1/addons/limits/plans/{plan}/{kind}/preview",
@@ -4059,7 +5429,7 @@ pub fn get_admin_v1_addons_limits_plans_plan_kind_preview(
     )
 }
 /// GET /admin/v1/addons/limits/plans/{plan}/impact
-pub fn get_admin_v1_addons_limits_plans_plan_impact(plan: &str) -> Request<Value> {
+pub fn get_admin_v1_addons_limits_plans_plan_impact(plan: &str) -> Request<LimitImpactResponse> {
     Request::new(
         Method::GET,
         "/admin/v1/addons/limits/plans/{plan}/impact",
@@ -4067,31 +5437,31 @@ pub fn get_admin_v1_addons_limits_plans_plan_impact(plan: &str) -> Request<Value
     )
 }
 /// GET /admin/v1/addons/stripe/plans
-pub fn get_admin_v1_addons_stripe_plans() -> Request<Value> {
+pub fn get_admin_v1_addons_stripe_plans() -> Request<PlansResponse> {
     Request::new(Method::GET, "/admin/v1/addons/stripe/plans", &[])
 }
 /// POST /admin/v1/addons/stripe/plans
-pub fn post_admin_v1_addons_stripe_plans() -> Request<Value> {
-    Request::new(Method::POST, "/admin/v1/addons/stripe/plans", &[])
+pub fn post_admin_v1_addons_stripe_plans(body: &Plan) -> Request<Plan> {
+    Request::new(Method::POST, "/admin/v1/addons/stripe/plans", &[]).json(body)
 }
 /// PUT /admin/v1/addons/stripe/plans/{id}
-pub fn put_admin_v1_addons_stripe_plans_id(id: &str) -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/addons/stripe/plans/{id}", &[id])
+pub fn put_admin_v1_addons_stripe_plans_id(id: &str, body: &Plan) -> Request<Plan> {
+    Request::new(Method::PUT, "/admin/v1/addons/stripe/plans/{id}", &[id]).json(body)
 }
 /// DELETE /admin/v1/addons/stripe/plans/{id}
-pub fn delete_admin_v1_addons_stripe_plans_id(id: &str) -> Request<Value> {
+pub fn delete_admin_v1_addons_stripe_plans_id(id: &str) -> Request<()> {
     Request::new(Method::DELETE, "/admin/v1/addons/stripe/plans/{id}", &[id])
 }
 /// POST /admin/v1/addons/stripe/undecided
-pub fn post_admin_v1_addons_stripe_undecided() -> Request<Value> {
-    Request::new(Method::POST, "/admin/v1/addons/stripe/undecided", &[])
+pub fn post_admin_v1_addons_stripe_undecided(body: &DecideRequest) -> Request<DecideResponse> {
+    Request::new(Method::POST, "/admin/v1/addons/stripe/undecided", &[]).json(body)
 }
 /// GET /admin/v1/addons/stripe/canceled
-pub fn get_admin_v1_addons_stripe_canceled() -> Request<Value> {
+pub fn get_admin_v1_addons_stripe_canceled() -> Request<CanceledResponse> {
     Request::new(Method::GET, "/admin/v1/addons/stripe/canceled", &[])
 }
 /// GET /admin/v1/addons/stripe/canceled/{id}/contents
-pub fn get_admin_v1_addons_stripe_canceled_id_contents(id: &str) -> Request<Value> {
+pub fn get_admin_v1_addons_stripe_canceled_id_contents(id: &str) -> Request<ContentsResponse> {
     Request::new(
         Method::GET,
         "/admin/v1/addons/stripe/canceled/{id}/contents",
@@ -4099,23 +5469,25 @@ pub fn get_admin_v1_addons_stripe_canceled_id_contents(id: &str) -> Request<Valu
     )
 }
 /// GET /admin/v1/addons/stripe/free
-pub fn get_admin_v1_addons_stripe_free() -> Request<Value> {
+pub fn get_admin_v1_addons_stripe_free() -> Request<FreePlanResponse> {
     Request::new(Method::GET, "/admin/v1/addons/stripe/free", &[])
 }
 /// PUT /admin/v1/addons/stripe/free
-pub fn put_admin_v1_addons_stripe_free() -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/addons/stripe/free", &[])
+pub fn put_admin_v1_addons_stripe_free(body: &EndFreeRequest) -> Request<EndFreeResponse> {
+    Request::new(Method::PUT, "/admin/v1/addons/stripe/free", &[]).json(body)
 }
 /// PUT /admin/v1/addons/stripe/free/deletion
-pub fn put_admin_v1_addons_stripe_free_deletion() -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/addons/stripe/free/deletion", &[])
+pub fn put_admin_v1_addons_stripe_free_deletion(
+    body: &DeleteFreeRequest,
+) -> Request<EndFreeResponse> {
+    Request::new(Method::PUT, "/admin/v1/addons/stripe/free/deletion", &[]).json(body)
 }
 /// PUT /admin/v1/addons/stripe/free/keep
-pub fn put_admin_v1_addons_stripe_free_keep() -> Request<Value> {
-    Request::new(Method::PUT, "/admin/v1/addons/stripe/free/keep", &[])
+pub fn put_admin_v1_addons_stripe_free_keep(body: &KeepFreeRequest) -> Request<EndFreeResponse> {
+    Request::new(Method::PUT, "/admin/v1/addons/stripe/free/keep", &[]).json(body)
 }
 /// GET /admin/v1/addons/stripe/free/organizations
-pub fn get_admin_v1_addons_stripe_free_organizations() -> Request<Value> {
+pub fn get_admin_v1_addons_stripe_free_organizations() -> Request<FreeListResponse> {
     Request::new(
         Method::GET,
         "/admin/v1/addons/stripe/free/organizations",
@@ -4123,42 +5495,51 @@ pub fn get_admin_v1_addons_stripe_free_organizations() -> Request<Value> {
     )
 }
 /// POST /admin/v1/addons/stripe/free/find
-pub fn post_admin_v1_addons_stripe_free_find() -> Request<Value> {
-    Request::new(Method::POST, "/admin/v1/addons/stripe/free/find", &[])
+pub fn post_admin_v1_addons_stripe_free_find(body: &FindRequest) -> Request<FindResponse> {
+    Request::new(Method::POST, "/admin/v1/addons/stripe/free/find", &[]).json(body)
 }
 /// POST /api/v1/billing/refresh
-pub fn post_billing_refresh() -> Request<Value> {
+pub fn post_billing_refresh() -> Request<Billing> {
     Request::new(Method::POST, "/api/v1/billing/refresh", &[])
 }
 /// POST /api/v1/billing/checkout
-pub fn post_billing_checkout() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/billing/checkout", &[])
+pub fn post_billing_checkout(body: &Order) -> Request<Page> {
+    Request::new(Method::POST, "/api/v1/billing/checkout", &[]).json(body)
 }
 /// POST /api/v1/billing/portal
-pub fn post_billing_portal() -> Request<Value> {
+pub fn post_billing_portal() -> Request<Page> {
     Request::new(Method::POST, "/api/v1/billing/portal", &[])
 }
 /// GET /api/v1/billing/payment
-pub fn get_billing_payment() -> Request<Value> {
+pub fn get_billing_payment() -> Request<Payment> {
     Request::new(Method::GET, "/api/v1/billing/payment", &[])
 }
 /// POST /api/v1/billing/quote
-pub fn post_billing_quote() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/billing/quote", &[])
+pub fn post_billing_quote(body: &Change) -> Request<Quote> {
+    Request::new(Method::POST, "/api/v1/billing/quote", &[]).json(body)
 }
 /// POST /api/v1/billing/change
-pub fn post_billing_change() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/billing/change", &[])
+pub fn post_billing_change(body: &Change) -> Request<Changed> {
+    Request::new(Method::POST, "/api/v1/billing/change", &[]).json(body)
 }
 /// POST /api/v1/billing/change/undo
-pub fn post_billing_change_undo() -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/billing/change/undo", &[])
+pub fn post_billing_change_undo(body: &Waiting) -> Request<Changed> {
+    Request::new(Method::POST, "/api/v1/billing/change/undo", &[]).json(body)
 }
 /// GET /api/v1/billing/founded
-pub fn get_billing_founded() -> Request<Value> {
+pub fn get_billing_founded() -> Request<Founded> {
     Request::new(Method::GET, "/api/v1/billing/founded", &[])
 }
 /// POST /api/v1/billing/founded/{id}/cancel
-pub fn post_billing_founded_id_cancel(id: &str) -> Request<Value> {
-    Request::new(Method::POST, "/api/v1/billing/founded/{id}/cancel", &[id])
+pub fn post_billing_founded_id_cancel(id: &str, body: &CancelFounded) -> Request<CanceledFounded> {
+    Request::new(Method::POST, "/api/v1/billing/founded/{id}/cancel", &[id]).json(body)
+}
+
+/// GET /api/v1/workspaces/{id}/webhooks/{hook}
+pub fn get_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<WebhookResponse> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/webhooks/{hook}",
+        &[id, hook],
+    )
 }

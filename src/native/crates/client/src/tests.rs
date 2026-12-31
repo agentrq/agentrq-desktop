@@ -179,3 +179,59 @@ async fn pinned_server() {
         Err(Error::Expired)
     ));
 }
+
+#[tokio::test]
+async fn addon_and_file_contracts() {
+    let server = TestServer::start(|r| match r.target.as_str() {
+        "/api/v1/workspaces/w/webhooks/h" => {
+            reply("200 OK", &[], r#"{"webhook":{"id":"h","enabled":false}}"#)
+        }
+        "/api/v1/teams/t/projects" => {
+            reply("200 OK", &[], r#"{"projects":[{"id":"p","name":"Test"}]}"#)
+        }
+        "/api/v1/sessions/s/terminal/ticket" => {
+            reply("200 OK", &[], r#"{"ticket":"t","expiresIn":60}"#)
+        }
+        "/api/v1/account/export" => reply(
+            "200 OK",
+            &[
+                "Content-Disposition: attachment; filename=file.gz",
+                r#"X-AgentRQ-Export-Notes: [{"text":"note"}]"#,
+            ],
+            "contents",
+        ),
+        _ => reply("204 No Content", &[], ""),
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    let hook = get_workspaces_id_webhooks_hook("w", "h")
+        .send(&api)
+        .await
+        .unwrap();
+    assert_eq!(hook.webhook.unwrap().enabled, Some(false));
+    let projects = get_teams_team_projects("t").send(&api).await.unwrap();
+    assert_eq!(projects.projects.unwrap()[0].id.as_deref(), Some("p"));
+    let ticket = post_sessions_id_terminal_ticket("s")
+        .send(&api)
+        .await
+        .unwrap();
+    assert_eq!(ticket.ticket.as_deref(), Some("t"));
+    let export = get_account_export().response(&api).await.unwrap();
+    assert_eq!(export.notes[0].text, "note");
+    assert_eq!(export.body, b"contents");
+    post_machines_id_confirm(
+        "m",
+        &MachineConfirmation {
+            connected_from: Some("local".into()),
+            ..Default::default()
+        },
+    )
+    .send(&api)
+    .await
+    .unwrap();
+    let user = AuthenticatedUser::default();
+    assert!(matches!(
+        user.attachments(get_workspaces(), &[4 << 20]),
+        Err(Error::TooLarge)
+    ));
+}
