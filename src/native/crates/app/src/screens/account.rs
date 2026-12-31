@@ -16,7 +16,7 @@ macro_rules! request {
             } else {
                 req.account(&account)
             };
-            Ok(serde_json::to_value(req.send(&api).await?)?)
+            Ok::<_, Error>(serde_json::to_value(req.send(&api).await?)?)
         }
     }};
 }

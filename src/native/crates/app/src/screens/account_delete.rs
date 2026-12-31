@@ -5,9 +5,32 @@
 //! Deletion requires the exact phrase and a successful subscription lookup.
 use super::account::*;
 const PHRASE: &str = "DELETE ALL MY DATA";
-fn matches(input: &str, expected: &str) -> bool {
+pub(super) fn matches(input: &str, expected: &str) -> bool {
     !expected.is_empty() && input == expected
 }
+// A removed organization is no longer a valid page account. Query the
+// remaining memberships unbound and move this session to the first one.
+// If either read fails, re-identifying still reaches the recovery page.
+pub(super) async fn switch_after_removal(api: Api) -> client::api::Result<()> {
+    let api = api.for_account(None);
+    let accounts = r::get_organizations().send(&api).await?;
+    if let Some(id) = accounts
+        .accounts
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|a| a.account_id)
+        .find(|id| !id.is_empty())
+    {
+        r::post_auth_refresh_account(&r::PostAuthRefreshAccountBody {
+            account_id: Some(id),
+            ..Default::default()
+        })
+        .send(&api)
+        .await?;
+    }
+    Ok(())
+}
+
 pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> View {
     let name = org.map_or(PHRASE, |o| s(&o["name"])).to_owned();
     let org_id = org.map(|o| s(&o["id"]).to_owned());
@@ -68,10 +91,17 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
                     )
                 } else {
                     p.run(
-                        request!(r::delete_organization(&r::DeleteRequest {
-                            name: Some(name.clone()),
-                            ..Default::default()
-                        })),
+                        {
+                            let delete = request!(r::delete_organization(&r::DeleteRequest {
+                                name: Some(name.clone()),
+                                ..Default::default()
+                            }));
+                            move |api: Api, account| async move {
+                                delete(api.clone(), account).await?;
+                                let _ = switch_after_removal(api).await;
+                                Ok(Value::Null)
+                            }
+                        },
                         |p, _, cx| p.reload(cx),
                         cx,
                     )

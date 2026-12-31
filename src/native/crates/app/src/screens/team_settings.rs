@@ -8,8 +8,8 @@ const TABS: &[(&str, &str)] = &[
     ("members", "Members"),
     ("invitations", "Invitations"),
     ("activity", "Activity"),
-    ("workspaces", "Workspaces"),
-    ("data", "Your Data"),
+    ("workspaces", "Your workspaces"),
+    ("data", "Export"),
     ("danger", "Danger Zone"),
 ];
 fn send(p: &mut Page, mail: String, cx: &mut Ctx<Page>) {
@@ -234,15 +234,16 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 }));
             if p.mode == "delete" {
                 b = b
-                    .child(p.field(
-                        "confirm",
-                        &format!("Type {name} to delete the team"),
-                        "",
-                        cx,
-                    ))
+                    .child(p.help(format!(
+                        "Delete {name} for everyone in it? This cannot be undone."
+                    )))
+                    .child(p.field("confirm", &format!("Type {name} to confirm."), "", cx))
                     .child(p.choose("Cancel", "", cx))
                     .child(p.button("Delete team", cx, move |p, _, cx| {
-                        if p.value("confirm", cx) != s(&p.data["team"]["name"]) {
+                        if !super::account_delete::matches(
+                            p.fields["confirm"].read(cx).value(),
+                            s(&p.data["team"]["name"]),
+                        ) {
                             p.error = "The team name does not match.".into();
                             return;
                         }
@@ -253,7 +254,12 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         )
                     }))
             } else {
-                b = b.child(p.choose("Delete team", "delete", cx))
+                b = b
+                    .child(p.heading("Delete Team"))
+                    .child(
+                        p.help("Delete the team for everyone in it. This action is irreversible."),
+                    )
+                    .child(p.choose("Delete team", "delete", cx))
             }
         }
     }

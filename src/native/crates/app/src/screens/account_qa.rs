@@ -19,7 +19,11 @@ fn pinned_pro_screens() -> client::api::Result<()> {
         let mut profiles = client::session::Profiles::open(dir.clone())?;
         let cookies: Vec<String> =
             serde_json::from_slice(&std::fs::read(root.join(format!("{role}.json")))?)?;
-        runtime.block_on(profiles.choose("http://localhost:3100"))?;
+        let port = std::env::var("AGENTRQ_PRO_QA_PORT")
+            .unwrap_or_else(|_| "3100".into())
+            .parse::<u16>()
+            .unwrap();
+        runtime.block_on(profiles.choose(&format!("http://localhost:{port}")))?;
         let session = profiles.active()?;
         let user = runtime.block_on(
             session.start_sign_in()?.finish(
@@ -58,6 +62,8 @@ fn pinned_pro_screens() -> client::api::Result<()> {
         let issue = issues["issues"][0]["identifier"].as_str().unwrap();
         let mut routes = vec![
             ("/invitations".to_string(), "invitations"),
+            (format!("/teams/{team}/settings?tab=danger"), "team"),
+            (format!("/teams/{team}/settings?tab=data"), "team"),
             ("/team/new".to_string(), "import"),
             (format!("/teams/{team}/issues/{issue}"), "possible-projects"),
             (
@@ -85,13 +91,15 @@ fn pinned_pro_screens() -> client::api::Result<()> {
                 "hooks",
             ),
         ];
-        if role == "owner" {
-            routes.push(("/billing".into(), "billing"));
-        } else {
-            assert!(matches!(
-                runtime.block_on(r::get_billing().send(&api)),
-                Err(Error::Http(403, _))
-            ));
+        if user.addons.iter().flatten().any(|a| a == "stripe") {
+            if role == "owner" {
+                routes.push(("/billing".into(), "billing"));
+            } else {
+                assert!(matches!(
+                    runtime.block_on(r::get_billing().send(&api)),
+                    Err(Error::Http(403, _))
+                ));
+            }
         }
         // Release the bootstrap runtime's connection pool before GPUI starts.
         drop(runtime);

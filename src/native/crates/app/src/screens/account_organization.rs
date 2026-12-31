@@ -158,7 +158,11 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if me.is_some_and(|m| m["founder"] != true) {
         b = b.child(p.confirm("Leave organization", "leave", cx, |p, cx| {
             p.run(
-                request!(r::delete_organization_membership()),
+                |api, account| async move {
+                    request!(r::delete_organization_membership())(api.clone(), account).await?;
+                    let _ = account_delete::switch_after_removal(api).await;
+                    Ok(Value::Null)
+                },
                 |p, _, cx| p.reload(cx),
                 cx,
             )
