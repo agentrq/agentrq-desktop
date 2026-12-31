@@ -35,16 +35,8 @@ pub fn pump() {
 }
 
 use super::child::{Event, Question};
-use agentrq_desktop_core::side_panel::{
-    permissions::{ANSWER_DEADLINE_MS, origin_of, permission_keys},
-    platform_permissions::{NativeAsk, webkit_ask},
-};
-use std::{
-    cell::RefCell,
-    collections::VecDeque,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use agentrq_desktop_core::side_panel::platform_permissions::webkit_ask;
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use webkit2gtk::{
     FileChooserRequestExt, PermissionRequestExt, UserMediaPermissionRequest,
     UserMediaPermissionRequestExt, WebViewExt,
@@ -104,7 +96,7 @@ pub fn watch(
     });
     view.connect_permission_request(move |_, request| {
         let url = committed.borrow().clone();
-        let origin = origin_of(&url);
+
         let media = request.downcast_ref::<UserMediaPermissionRequest>();
         let audio = media.is_some_and(|m| m.is_for_audio_device());
         let video = media.is_some_and(|m| m.is_for_video_device());
@@ -115,33 +107,19 @@ pub fn watch(
             media.is_some() && !audio && !video,
             &url,
         );
-        if browser && super::policy::web(&url) && !origin.is_empty() {
-            match (ask, queue.upgrade()) {
-                (NativeAsk::Granted, _) => {
-                    request.allow();
-                    return true;
+        let request = request.clone();
+        super::child::ask(
+            if browser { queue.upgrade() } else { None },
+            &url,
+            ask,
+            move |allow| {
+                if allow {
+                    request.allow()
+                } else {
+                    request.deny()
                 }
-                (NativeAsk::Request(ask), Some(queue)) if queue.borrow().len() < 8 => {
-                    let keys = permission_keys(&ask.permission, Some(&ask.details));
-                    let request = request.clone();
-                    queue.borrow_mut().push_back(Question {
-                        origin,
-                        keys,
-                        expires: Instant::now() + Duration::from_millis(ANSWER_DEADLINE_MS),
-                        reply: Box::new(move |allow| {
-                            if allow {
-                                request.allow()
-                            } else {
-                                request.deny()
-                            }
-                        }),
-                    });
-                    return true;
-                }
-                _ => {}
-            }
-        }
-        request.deny();
+            },
+        );
         true
     });
 }

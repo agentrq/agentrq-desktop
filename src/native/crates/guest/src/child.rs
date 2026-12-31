@@ -31,11 +31,37 @@ impl Question {
         (self.reply)(allow)
     }
 }
+pub type Queue = std::rc::Rc<std::cell::RefCell<VecDeque<Question>>>;
+use agentrq_desktop_core::side_panel::{
+    permissions::{ANSWER_DEADLINE_MS, origin_of, permission_keys},
+    platform_permissions::NativeAsk,
+};
+
+pub fn ask(queue: Option<Queue>, url: &str, ask: NativeAsk, reply: impl Fn(bool) + 'static) {
+    use std::time::{Duration, Instant};
+    let Some(queue) = queue.filter(|_| policy::web(url)) else {
+        return reply(false);
+    };
+    match ask {
+        NativeAsk::Granted => reply(true),
+        NativeAsk::Request(req) | NativeAsk::MediaPart(req)
+            if queue.borrow().len() < 8 && req.permission != "unknown" =>
+        {
+            queue.borrow_mut().push_back(Question {
+                origin: origin_of(url),
+                keys: permission_keys(&req.permission, Some(&req.details)),
+                expires: Instant::now() + Duration::from_millis(ANSWER_DEADLINE_MS),
+                reply: Box::new(reply),
+            });
+        }
+        _ => reply(false),
+    }
+}
 pub struct Child {
     pub web: WebView,
     pub events: Receiver<Event>,
     pub send: Sender<Event>,
-    pub pending: std::rc::Rc<std::cell::RefCell<VecDeque<Question>>>,
+    pub pending: Queue,
     #[cfg(target_os = "linux")]
     parent: gdkx11::X11Window,
     _context: WebContext,
@@ -90,16 +116,14 @@ impl Child {
             use agentrq_desktop_core::side_panel::child::{GuestStore, guest_store};
             use wry::WebViewBuilderExtDarwin;
             let exit = send.clone();
-            let builder = builder.with_on_web_content_process_terminate_handler(move || {
-                let _ = exit.send(Event::Crashed);
-            });
-            let version = std::process::Command::new("/usr/bin/sw_vers")
-                .arg("-productVersion")
-                .output()
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(|s| s.trim().split('.').next()?.parse().ok())
-                .unwrap_or(0);
+            let builder = builder
+                .with_permission_handler(|_| wry::PermissionResponse::Deny)
+                .with_on_web_content_process_terminate_handler(move || {
+                    let _ = exit.send(Event::Crashed);
+                });
+            let version = objc2_foundation::NSProcessInfo::processInfo()
+                .operatingSystemVersion()
+                .majorVersion;
             match guest_store(profile, version) {
                 GuestStore::Named(id) if browser => builder.with_data_store_identifier(id),
                 _ => builder.with_incognito(true),
@@ -116,6 +140,12 @@ impl Child {
         let web = builder.build_as_child(handle).map_err(|e| e.to_string())?;
         #[cfg(target_os = "linux")]
         super::linux::watch(&web, send.clone(), &pending, browser);
+        #[cfg(target_os = "windows")]
+        super::windows::watch(&web, send.clone(), &pending, browser)?;
+        #[cfg(target_os = "macos")]
+        if browser {
+            super::macos::watch(&web, &pending);
+        }
         web.load_url(url).map_err(|e| e.to_string())?;
         Ok(Self {
             web,
@@ -151,6 +181,8 @@ impl Child {
 }
 impl Drop for Child {
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        super::macos::forget(&self.web);
         self.dismiss()
     }
 }

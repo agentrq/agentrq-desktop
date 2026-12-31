@@ -22,9 +22,13 @@ pub fn application(app: Application) -> Application {
 mod child;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 mod policy;
 mod preview;
 mod toolbar;
+#[cfg(target_os = "windows")]
+mod windows;
 use agentrq_desktop_core::side_panel::{
     find,
     permission_store::{PermissionDecision, PermissionStore},
@@ -161,7 +165,9 @@ impl Panel {
             forward: false,
         }
     }
-    pub fn contains_focus(&self,w:&Window,cx:&App)->bool { self.focus.contains_focused(w,cx) }
+    pub fn contains_focus(&self, w: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(w, cx)
+    }
     pub fn layout(&mut self, inset: f32, covered: bool, cx: &mut Context<Self>) {
         if self.inset != inset || self.covered != covered {
             self.inset = inset;

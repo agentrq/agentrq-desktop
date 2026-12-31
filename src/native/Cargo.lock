@@ -3128,14 +3128,18 @@ name = "guest"
 version = "0.0.0"
 dependencies = [
  "agentrq-desktop-core",
+ "block2 0.6.2",
  "gdkx11",
  "gpui",
  "gpui_platform",
  "gtk",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "raw-window-handle",
  "ui",
  "url",
  "webkit2gtk",
+ "webview2-com",
  "wry",
 ]
 
