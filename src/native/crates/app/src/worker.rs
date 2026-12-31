@@ -43,7 +43,7 @@ pub enum Update {
     Profiles(String, Vec<(String, String)>, bool),
     Browser(guest::SignIn),
     LoginEnded(Option<String>),
-    Signed(String, Api, String),
+    Signed(String, Api, String, crate::drafts::Drafts),
     SignedOut,
     Board(Board),
     Team(String, Vec<Task>),
@@ -149,11 +149,21 @@ async fn run(
         };
         let session = profiles_store.active()?;
         let _ = out.send(profiles(&profiles_store)).await;
+        let drafts = match crate::drafts::Drafts::open(&session, &user, out.clone()) {
+            Ok(drafts) => drafts,
+            Err(e) => {
+                let _ = out
+                    .send(Update::Notice(format!("Local drafts unavailable. {e}")))
+                    .await;
+                Default::default()
+            }
+        };
         let _ = out
             .send(Update::Signed(
                 user.name.or(user.email).unwrap_or_else(|| "Account".into()),
                 session.api.clone(),
                 session.id.clone(),
+                drafts,
             ))
             .await;
         let next = online(&session, &rx, &out, notifications.as_ref()).await?;

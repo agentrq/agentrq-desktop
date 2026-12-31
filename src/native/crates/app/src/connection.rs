@@ -19,6 +19,7 @@ pub(super) struct Connection {
     pub(super) login: Option<guest::SignIn>,
     profiles: Vec<(String, String)>,
     pub signed: bool,
+    pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
     pub team_tasks: Vec<Task>,
     pub team_id: String,
@@ -93,7 +94,8 @@ impl Desktop {
                 self.connection.busy = false;
                 self.toast = message;
             }
-            Update::Signed(name, api, id) => {
+            Update::Signed(name, api, id, drafts) => {
+                self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
                 self.profile = id;
                 self.account = name;
@@ -110,6 +112,7 @@ impl Desktop {
                 }
                 self.dismiss();
                 self.connection.signed = false;
+                self.connection.drafts = Default::default();
                 self.connection.busy = false;
                 self.threads.clear();
                 self.registry.clear();
@@ -210,6 +213,7 @@ impl Desktop {
                 );
             }
             Update::Sent(k, handoff) => {
+                self.connection.drafts.write(&k, "");
                 if let Some(t) = self.threads.get_mut(&k) {
                     t.sending = false;
                     t.empty = true;

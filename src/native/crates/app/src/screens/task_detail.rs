@@ -28,6 +28,8 @@ impl Desktop {
             .editor
             .get_or_insert_with(|| {
                 let candidates = self.board.candidates(&key, &thread.skills);
+                let draft = self.connection.drafts.take(&key).unwrap_or_default();
+                thread.empty = draft.is_empty();
                 let editor = cx.new(|cx| {
                     let mut e = Editor::new(
                         Mode::Composer,
@@ -36,6 +38,7 @@ impl Desktop {
                         cx,
                     );
                     e.candidates = candidates;
+                    e.set_value(&draft, cx);
                     e
                 });
                 let key = key.clone();
@@ -55,7 +58,9 @@ impl Desktop {
                     }
                     EditorEvent::Changed => {
                         if let Some(thread) = t.threads.get_mut(&key) {
-                            let empty = editor.read(cx).value().is_empty();
+                            let value = editor.read(cx).value();
+                            t.connection.drafts.write(&key, value);
+                            let empty = value.is_empty();
                             if thread.empty != empty {
                                 thread.empty = empty;
                                 cx.notify()
