@@ -4,7 +4,7 @@
 
 //! V015 · Recheck the license without abandoning the signed-in profile.
 use super::account::*;
-use gpui::{FontWeight, px};
+use gpui::FontWeight;
 
 pub(super) fn render(page: &mut Page, cx: &mut Ctx<Page>) -> View {
     let Some(user) = page.read(

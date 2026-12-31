@@ -4,7 +4,7 @@
 
 //! Route-local account state, dropped on navigation or profile switch.
 use crate::shell::Desktop;
-use gpui::{Context, Div, FontWeight, Role, WeakEntity, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, Role, WeakEntity, Window, div, prelude::*, rgb};
 use ui::theme::{self, Palette};
 
 macro_rules! request {
@@ -441,5 +441,156 @@ impl Page {
                     d.child(self.link("Back to AgentRQ", back, cx))
                 }),
         )
+    }
+}
+
+pub(super) use gpui::px;
+pub(super) fn row() -> Div {
+    div().flex().flex_wrap().items_center().gap(px(8.))
+}
+impl Page {
+    pub fn field(&mut self, key: &str, label: &str, value: &str, cx: &mut Context<Self>) -> Div {
+        self.input(key, label, value, ui::editor::Mode::Field, cx)
+    }
+    pub fn area(&mut self, key: &str, label: &str, value: &str, cx: &mut Context<Self>) -> Div {
+        self.input(key, label, value, ui::editor::Mode::TextArea(6), cx)
+    }
+    fn input(
+        &mut self,
+        key: &str,
+        label: &str,
+        value: &str,
+        mode: ui::editor::Mode,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let editor = self
+            .fields
+            .entry(key.into())
+            .or_insert_with(|| {
+                cx.new(|cx| {
+                    let mut e = ui::editor::Editor::new(mode, label, self.p, cx);
+                    e.set_value(value, cx);
+                    e
+                })
+            })
+            .clone();
+        editor.update(cx, |e, _| {
+            e.disabled = self.busy;
+            e.palette = self.p
+        });
+        col()
+            .min_w_0()
+            .gap(px(8.))
+            .child(line(label.to_uppercase(), 10., 15., self.p.quiet).font_weight(FontWeight::BOLD))
+            .child(editor)
+    }
+    pub fn value(&self, key: &str, cx: &Context<Self>) -> String {
+        self.fields
+            .get(key)
+            .map(|v| v.read(cx).value().trim().to_owned())
+            .unwrap_or_default()
+    }
+    pub fn set_mode(&mut self, mode: &str) {
+        self.mode = mode.into();
+        self.error.clear();
+        self.message.clear();
+        self.fields.clear()
+    }
+    pub fn choose(&self, label: &str, mode: &str, cx: &Context<Self>) -> Div {
+        let mode = mode.to_owned();
+        self.button(label, cx, move |p, _, _| p.set_mode(&mode))
+    }
+    pub fn refresh(&mut self) {
+        self.set_mode("");
+        self.data
+            .as_object_mut()
+            .unwrap()
+            .retain(|k, _| k == "user");
+        self.message = "Saved".into();
+    }
+    pub fn saved(p: &mut Self, _: Value, _: &mut Context<Self>) {
+        p.refresh()
+    }
+    pub fn copy(&self, label: &str, value: String, cx: &Context<Self>) -> Div {
+        self.button(label, cx, move |p, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
+            p.message = "Copied".into()
+        })
+    }
+    pub fn toggle(&self, key: &str, label: &str, on: bool, cx: &Context<Self>) -> Div {
+        let key = key.to_owned();
+        self.button(
+            &format!("{} {label}", if on { "✓" } else { "○" }),
+            cx,
+            move |p, _, _| {
+                p.choices.insert(key.clone(), (!on).to_string());
+            },
+        )
+    }
+    pub fn checked(&self, key: &str, default: bool) -> bool {
+        self.choices.get(key).map_or(default, |s| s == "true")
+    }
+    pub fn tabs(&self, tabs: &[(&str, &str)], current: &str, body: Div, cx: &Context<Self>) -> Div {
+        let mut menu = col()
+            .gap(px(4.))
+            .flex_shrink_0()
+            .when(!self.small, |d| d.w(px(192.)));
+        let path = self.path.split(['?', '#']).next().unwrap_or_default();
+        for &(id, name) in tabs {
+            let active = current == id;
+            let danger = id == "danger";
+            let target = format!("{path}?tab={id}");
+            if danger {
+                menu = menu.child(div().h(px(1.)).my(px(16.)).bg(rgb(self.p.line)))
+            }
+            let ink = if active {
+                if self.dark && !danger {
+                    0x18181b
+                } else {
+                    0xffffff
+                }
+            } else if danger {
+                0xfb2c36
+            } else {
+                self.p.quiet
+            };
+            let hover = self.p.hover;
+            let svg = super::account_icons::path(id);
+            menu = menu.child(
+                div()
+                    .id(format!("settings-tab-{id}"))
+                    .role(Role::Button)
+                    .aria_label(name.to_owned())
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .h(px(36.))
+                    .gap(px(12.))
+                    .px(px(16.))
+                    .rounded(px(4.))
+                    .hover(move |d| d.bg(rgb(hover)))
+                    .when(active, |d| {
+                        d.bg(rgb(if danger {
+                            0xe7000b
+                        } else if self.dark {
+                            0xffffff
+                        } else {
+                            self.p.ink
+                        }))
+                        .shadow_sm()
+                    })
+                    .child(ui::icons::icon(&format!("<path d=\"{svg}\"/>"), 16., ink))
+                    .child(line(name.to_uppercase(), 10., 15., ink).font_weight(FontWeight::BOLD))
+                    .on_click(cx.listener(move |p, _, _, cx| p.go(&target, cx))),
+            );
+        }
+        div()
+            .flex()
+            .when(self.small, |d| d.flex_col())
+            .gap(px(32.))
+            .child(menu)
+            .child(self.card().flex_1().min_w_0().min_h(px(500.)).child(body))
     }
 }

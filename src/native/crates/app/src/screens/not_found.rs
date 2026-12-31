@@ -4,7 +4,7 @@
 
 //! V019 · Missing address or disabled add-on.
 use super::account::*;
-use gpui::{Context, Div, FontWeight, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, rgb};
 
 pub(super) fn render(page: &mut Page, cx: &mut Context<Page>) -> Div {
     let p = page.p;

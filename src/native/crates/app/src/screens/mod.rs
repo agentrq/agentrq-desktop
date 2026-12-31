@@ -6,6 +6,7 @@
 use gpui::{Div, FontWeight, div, prelude::*, px};
 
 pub(crate) mod account;
+mod account_icons;
 mod account_settings;
 pub(crate) mod operations;
 mod analytics;
@@ -94,7 +95,7 @@ pub fn renderer(id: &str) -> Outlet {
         "AV007" => billing::render,
         "AV008" => no_plan::render,
         "AV009" => invitation_accept::render,
-        "AV010" => invitations::render,
+        "AV010" => return Outlet::Account(invitations::render),
         "AV011" => skills::render,
         "AV012" => team_analytics::render,
         "AV013" => team_new::render,
