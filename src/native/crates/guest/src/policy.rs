@@ -98,3 +98,32 @@ mod tests {
         assert_eq!(width(None, 300.), 300.);
     }
 }
+
+// Only accept the browser's numbered destination directly under Downloads.
+// A missing downloads directory must never fall back to the working directory.
+pub fn download(url: &str, path: &Path, downloads: Option<&Path>) -> bool {
+    web(url)
+        && downloads.is_some_and(|dir| path.parent() == Some(dir))
+        && path.is_absolute()
+        && path
+            .file_name()
+            .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
+        && path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+#[test]
+fn downloads_stay_in_the_chosen_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let url = "https://example.org/report";
+    let file = dir.join("report.pdf");
+    assert!(download(url, &file, Some(dir)));
+    assert!(!download(url, &file, None));
+    assert!(!download("file:///secret", &file, Some(dir)));
+    assert!(!download(url, &dir.join("../escape"), Some(dir)));
+    assert!(!download(url, &dir.join(".hidden"), Some(dir)));
+    std::fs::write(&file, "existing").unwrap();
+    assert!(!download(url, &file, Some(dir)));
+}

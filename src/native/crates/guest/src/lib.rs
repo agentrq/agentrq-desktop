@@ -304,6 +304,24 @@ impl Panel {
     }
     fn event(&mut self, e: Event, w: &mut Window, cx: &mut Context<Self>) {
         match e {
+            Event::Download(Some(path)) => {
+                let reply = w.prompt(
+                    PromptLevel::Info,
+                    "Download complete",
+                    Some(&path.to_string_lossy()),
+                    &["Show in folder", "Close"],
+                    cx,
+                );
+                w.spawn(cx, async move |cx| {
+                    if matches!(reply.await, Ok(0)) {
+                        let _ = cx.update(|_, cx| cx.reveal_path(&path));
+                    }
+                })
+                .detach();
+            }
+            Event::Download(None) => {
+                let _ = w.prompt(PromptLevel::Info, "Download failed", None, &["OK"], cx);
+            }
             Event::Open(url) => self.navigate(url, cx),
             Event::Loading(url) => {
                 self.loading = true;

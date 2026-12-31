@@ -3240,6 +3240,7 @@ dependencies = [
  "agentrq-desktop-core",
  "block2 0.6.2",
  "client",
+ "dirs 7.0.0",
  "gdkx11",
  "gpui",
  "gpui_platform",

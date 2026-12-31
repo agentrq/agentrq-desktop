@@ -12,6 +12,7 @@ use std::{
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
 pub enum Event {
+    Download(Option<std::path::PathBuf>),
     Loading(String),
     Ready(String),
     Failed(String),
@@ -110,6 +111,7 @@ impl Child {
         let mut context = WebContext::new(Some(store.to_owned()));
         let load = send.clone();
         let open = send.clone();
+        let downloads = send.clone();
         let panel = matches!(guest, Guest::SidePanel(_));
         let browser = panel && login.is_none();
         let builder = WebViewBuilder::new_with_web_context(&mut context)
@@ -133,7 +135,14 @@ impl Child {
                 }
                 NewWindowResponse::Deny
             })
-            .with_download_started_handler(|_, _| false)
+            .with_download_started_handler(move |url, path| {
+                browser && policy::download(&url, path, dirs::download_dir().as_deref())
+            })
+            .with_download_completed_handler(move |_, path, ok| {
+                if browser {
+                    let _ = downloads.send(Event::Download(path.filter(|_| ok)));
+                }
+            })
             .with_on_page_load_handler(move |event, url| {
                 let _ = load.send(match event {
                     PageLoadEvent::Started => Event::Loading(url),
