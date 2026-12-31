@@ -586,7 +586,7 @@ pub fn preview(name: &str, bytes: &[u8]) -> Preview {
     };
     Preview::parse(kind, bytes)
 }
-fn uploads(paths: Vec<PathBuf>) -> Result<Vec<r::Attachment>> {
+pub(crate) fn uploads(paths: Vec<PathBuf>) -> Result<Vec<r::Attachment>> {
     let mut remaining = 32 * 1024 * 1024_u64;
     paths
         .into_iter()

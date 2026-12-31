@@ -25,6 +25,8 @@ macro_rules! call {
 mod paused_work;
 #[path = "scheduled_task_instances.rs"]
 mod scheduled_task_instances;
+#[path = "task_form.rs"]
+mod task_form;
 #[path = "workspace_detail.rs"]
 mod workspace_detail;
 #[path = "workspace_form.rs"]
@@ -33,6 +35,9 @@ mod workspace_form;
 #[derive(Default)]
 pub(super) struct Pages {
     stack: bool,
+    files: HashMap<String, Vec<std::path::PathBuf>>,
+    schedules: HashMap<String, Entity<ui::forms::ScheduleInput>>,
+    originals: HashMap<String, Value>,
     session: Rc<()>,
     route: String,
     fields: HashMap<(String, String), Entity<Editor>>,
@@ -70,6 +75,9 @@ impl Pages {
     }
     fn clear(&mut self) {
         let path = base(&self.route);
+        self.files.remove(path);
+        self.schedules.remove(path);
+        self.originals.remove(path);
         self.fields.retain(|(k, _), _| k != path);
         self.values.retain(|(k, _), _| k != path);
     }
@@ -197,6 +205,7 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
+            "V027" => task_form::render(self, p, small, cx),
             "V032" => workspace_detail::render(self, p, small, cx),
             "V023" => scheduled_task_instances::render(self, p, small, cx),
             "V022" => paused_work::render(self, p, small, cx),

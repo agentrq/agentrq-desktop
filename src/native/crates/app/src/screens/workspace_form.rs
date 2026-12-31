@@ -115,7 +115,7 @@ pub(super) fn directory(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
             p,
         ))
 }
-fn placeholder(input: Entity<Editor>, label: &'static str, p: Palette, cx: &Cx) -> Div {
+pub(super) fn placeholder(input: Entity<Editor>, label: &'static str, p: Palette, cx: &Cx) -> Div {
     let empty = input.read(cx).value().is_empty();
     fill().relative().child(input).when(empty, |d| {
         d.child(

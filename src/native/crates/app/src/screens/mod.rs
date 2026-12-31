@@ -29,7 +29,6 @@ mod pano_doc;
 pub(crate) mod session_terminal;
 mod skills;
 mod slack_callback;
-mod task_form;
 mod team_analytics;
 mod team_issue;
 mod team_new;
@@ -117,7 +116,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V024" => session_terminal::render,
         "V025" => return Outlet::Account(slack_callback::render),
         "V026" => return Outlet::Conversation,
-        "V027" => task_form::render,
+        "V027" => return Outlet::Workspace,
         "V028" => return Outlet::Tasks,
         "V029" => return Outlet::Operations("V029"),
         "V030" => return Outlet::Operations("V030"),

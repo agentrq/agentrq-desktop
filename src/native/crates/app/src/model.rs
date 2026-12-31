@@ -272,6 +272,9 @@ pub struct History {
     future: Vec<String>,
 }
 impl History {
+    pub(crate) fn previous(&self) -> Option<&str> {
+        self.past.last().map(String::as_str)
+    }
     pub fn visit(&mut self, path: &mut String, next: String) {
         if *path != next {
             self.past.push(std::mem::replace(path, next));
