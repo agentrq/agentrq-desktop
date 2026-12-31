@@ -2,10 +2,345 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V010 · Hook New
-use super::Screen;
-use gpui::Div;
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Hook New")
+//! V010 · Hook manifest-driven registration editor.
+use super::*;
+pub(super) fn demo(_: &str) -> Value {
+    let mut d = hooks::demo("");
+    d["events"] = events::demo("")["events"].take();
+    d
+}
+pub(super) async fn load(api: Api, _: &str) -> Result<Value> {
+    let (hooks, events) = tokio::try_join!(get_hooks().send(&api), get_events().send(&api))?;
+    Ok(json!({"hooks":hooks.hooks,"events":events.events}))
+}
+fn parse(input: &Value, raw: &str) -> Option<Value> {
+    let number = |v: &str| v.parse::<serde_json::Number>().ok().map(Value::Number);
+    match s(&input["type"]) {
+        "number" => number(raw),
+        "array" => raw
+            .split(',')
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                if input["items"] == "number" {
+                    number(v)
+                } else {
+                    Some(json!(v))
+                }
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(Value::Array),
+        _ => Some(json!(raw)),
+    }
+}
+fn display(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().map(display).collect::<Vec<_>>().join(", "),
+        _ => v.to_string(),
+    }
+}
+impl Ops {
+    pub(super) fn secret(&mut self, key: String, label: &str, generate: bool, cx: &mut Cx) -> Div {
+        let (focus, value, reveal) = self
+            .secrets
+            .entry(key.clone())
+            .or_insert_with(|| (cx.focus_handle().tab_stop(true), String::new(), false));
+        let shown = if *reveal {
+            value.clone()
+        } else {
+            "•".repeat(value.chars().count())
+        };
+        let handle = focus.clone();
+        let k = key.clone();
+        let show = *reveal;
+        let field = div()
+            .id(format!("secret-{key}"))
+            .track_focus(focus)
+            .role(Role::TextInput)
+            .aria_label(label.to_owned())
+            .flex_1()
+            .min_w_0()
+            .border_1()
+            .rounded(px(6.))
+            .border_color(rgb(self.p.line))
+            .p(px(10.))
+            .h(px(38.))
+            .truncate()
+            .child(shown)
+            .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&handle, cx))
+            .on_key_down(cx.listener(move |o, e: &KeyDownEvent, _, cx| {
+                let v = &mut o.secrets.get_mut(&k).unwrap().1;
+                let key = &e.keystroke;
+                match key.key.as_str() {
+                    "tab" | "escape" => return,
+                    "backspace" => {
+                        v.pop();
+                    }
+                    "delete" => v.clear(),
+                    "v" if key.modifiers.control || key.modifiers.platform => {
+                        if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
+                            v.push_str(t.trim())
+                        }
+                    }
+                    _ => {
+                        if let Some(t) = &key.key_char {
+                            v.push_str(t)
+                        }
+                    }
+                }
+                cx.stop_propagation();
+                cx.notify()
+            }));
+        let k = key.clone();
+        let mut controls = wrap().child(field).child(self.action(
+            format!("show-{k}"),
+            if show { "Hide" } else { "Show" },
+            cx,
+            move |o, _| o.secrets.get_mut(&k).unwrap().2 = !show,
+        ));
+        if generate {
+            let k = key.clone();
+            controls = controls
+                .child(
+                    self.action(format!("generate-{k}"), "Generate", cx, move |o, _| {
+                        let mut bytes = [0u8; 32];
+                        if getrandom::fill(&mut bytes).is_err() {
+                            o.error = "Could not generate a secret.".into();
+                            return;
+                        }
+                        let (_, v, reveal) = o.secrets.get_mut(&k).unwrap();
+                        *v = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                        *reveal = true;
+                    }),
+                )
+                .child(
+                    self.action(format!("copy-{key}"), "Copy", cx, move |o, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(o.secrets[&key].1.clone()))
+                    }),
+                )
+        }
+        col()
+            .gap(px(4.))
+            .child(self.note(label.to_owned()))
+            .child(controls)
+    }
+    pub(super) fn registration(&mut self, editing: bool, cx: &mut Cx) -> Div {
+        let data = self.data.clone();
+        let reg = &data["registration"];
+        let mut form =
+            self.card()
+                .child(self.input("name", "Registration name", s(&reg["name"]), 1, cx));
+        let hooks = list(&data["hooks"]);
+        if hooks.is_empty() {
+            return form
+                .child(self.note("There are no hooks available."))
+                .child(self.link("Back to Hooks", "/events/hooks", cx));
+        }
+        if !editing {
+            let mut picker = wrap().child("Hook");
+            for h in hooks {
+                let k = id(h);
+                let selected = self.item["hookId"] == k;
+                picker = picker.child(
+                    self.action(format!("hook-{k}"), name(h), cx, move |o, _| {
+                        o.fields.retain(|k, _| k == "name");
+                        o.secrets.clear();
+                        o.item = json!({"hookId":k});
+                    })
+                    .when(selected, |d| d.bg(rgb(self.p.hover))),
+                )
+            }
+            form = form.child(picker)
+        }
+        let hook = hooks
+            .iter()
+            .find(|h| h["id"] == self.item["hookId"])
+            .cloned()
+            .unwrap_or_default();
+        if !hook.is_null() {
+            form = form.child(self.note(s(&hook["description"]).to_owned()));
+            for input in list(&hook["inputs"]) {
+                let key = name(input);
+                let field = format!("input-{key}");
+                let label = input["label"].as_str().unwrap_or(&key);
+                if input["secret"] == true {
+                    form = form.child(self.secret(field, label, input["fromProvider"] != true, cx));
+                    if list(&reg["secretsSet"]).contains(&input["name"]) {
+                        form = form.child(self.note("Set. Leave blank to keep it."))
+                    }
+                } else if input["type"] == "boolean" {
+                    if self.item[&field].is_null() {
+                        self.item[&field] = json!(reg["inputs"][&key] == true)
+                    }
+                    let set = self.item[&field] == true;
+                    form = form.child(self.action(
+                        field.clone(),
+                        format!("{} {label}", if set { "✓" } else { "○" }),
+                        cx,
+                        move |o, _| o.item[&field] = json!(!set),
+                    ))
+                } else {
+                    form =
+                        form.child(self.input(&field, label, &display(&reg["inputs"][&key]), 1, cx))
+                }
+            }
+            if !list(&hook["events"]).is_empty() {
+                form=form.child("Routes").child(self.note("Pick which of your events each request fires. One left unrouted is logged and fires nothing."));
+                if list(&data["events"]).is_empty() {
+                    form = form.child(self.link("Create an event", "/events", cx))
+                }
+                for ev in list(&hook["events"]) {
+                    let key = name(ev);
+                    let route = format!("route-{key}");
+                    if self.item[&route].is_null() {
+                        self.item[&route] = json!(s(&reg["routes"][&key]))
+                    }
+                    form = form
+                        .child(self.options(&route, &key, "events", true, cx))
+                        .child(self.note(s(&ev["description"]).to_owned()));
+                    if list(&data["events"])
+                        .iter()
+                        .any(|v| v["id"] == self.item[&route] && v["allowAllCommands"] == true)
+                    {
+                        form = form.child(self.note("This event allows commands without approval."))
+                    }
+                }
+            }
+        }
+        form.child(
+            wrap()
+                .justify_end()
+                .child(self.action("cancel", "Cancel", cx, move |o, cx| {
+                    if editing {
+                        o.close()
+                    } else {
+                        o.go("/events/hooks".into(), cx)
+                    }
+                }))
+                .child(self.primary(
+                    if editing {
+                        "Save changes"
+                    } else {
+                        "Register hook"
+                    },
+                    cx,
+                    move |o, cx| {
+                        let title = o.val("name", cx);
+                        if title.is_empty() || title.chars().count() > 64 || hook.is_null() {
+                            o.error = "Pick a hook and enter a name of up to 64 characters.".into();
+                            return;
+                        }
+                        let mut inputs = json!({});
+                        let mut routes = json!({});
+                        for field in list(&hook["inputs"]) {
+                            let key = name(field);
+                            let k = format!("input-{key}");
+                            if field["type"] == "boolean" {
+                                inputs[&key] = json!(o.item[&k] == true);
+                                continue;
+                            }
+                            let raw = if field["secret"] == true {
+                                o.secrets[&k].1.trim().to_string()
+                            } else {
+                                o.val(&k, cx)
+                            };
+                            if raw.is_empty() {
+                                if field["required"] == true
+                                    && !list(&o.data["registration"]["secretsSet"])
+                                        .contains(&field["name"])
+                                {
+                                    o.error = format!("{key} is required.");
+                                    return;
+                                }
+                                continue;
+                            }
+                            let Some(parsed) = parse(field, &raw) else {
+                                o.error = format!("Check the number in {key}.");
+                                return;
+                            };
+                            inputs[&key] = parsed;
+                        }
+                        for ev in list(&hook["events"]) {
+                            let key = name(ev);
+                            let picked = s(&o.item[format!("route-{key}")]);
+                            if !picked.is_empty() {
+                                routes[&key] = json!(picked)
+                            }
+                        }
+                        let req = HookRegistrationRequest {
+                            name: Some(title),
+                            hook_id: (!editing).then(|| id(&hook)),
+                            inputs: Some(inputs),
+                            routes: Some(routes),
+                            ..Default::default()
+                        };
+                        if editing {
+                            save!(o, cx, patch_hooks_registrations_id(&o.id, &req), Ops::saved)
+                        } else {
+                            save!(o, cx, post_hooks_registrations(&req), |o, d, _| {
+                                o.close();
+                                o.data["created"] = if o.demo {
+                                    hooks::demo("")["registrations"][0].clone()
+                                } else {
+                                    d
+                                };
+                            })
+                        }
+                    },
+                )),
+        )
+    }
+    pub(super) fn copy(&self, key: &str, value: String, cx: &Cx) -> Row {
+        self.action(key, "Copy", cx, move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(value.clone()))
+        })
+    }
+}
+pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
+    let mut page = col()
+        .flex_none()
+        .gap(px(16.))
+        .child(
+            line()
+                .child(o.link("Events", "/events", cx))
+                .child("/")
+                .child(o.link("Hooks", "/events/hooks", cx)),
+        )
+        .child(o.title(
+            "New registration",
+            "Pick a hook, fill in its inputs, and map its events to yours.",
+        ));
+    let created = &o.data["created"];
+    if !created.is_null() {
+        let url = created["urlWithToken"]
+            .as_str()
+            .unwrap_or(s(&created["url"]))
+            .to_owned();
+        return page.child(
+            o.card()
+                .child("Copy this URL now. Its token is shown only once.")
+                .child(url.clone())
+                .child(o.copy("copy-url", url, cx))
+                .child(o.link(
+                    "Open registration",
+                    format!("/events/hooks/{}", id(created)),
+                    cx,
+                )),
+        );
+    }
+    page = page.child(o.registration(false, cx));
+    page
+}
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    #[test]
+    fn input_types() {
+        let a = json!({"type":"array","items":"number"});
+        assert_eq!(super::parse(&a, "1, 2, ,3"), Some(json!([1, 2, 3])));
+        assert!(super::parse(&a, "1,b").is_none());
+        assert_eq!(super::display(&json!(["one", "two"])), "one, two");
+    }
 }

@@ -14,7 +14,7 @@ pub(super) async fn load(api: Api, _: &str) -> Result<Value> {
         json!({"registrations":regs.registrations,"hooks":hooks.hooks,"allowUserHooks":hooks.allow_user_hooks}),
     )
 }
-fn upload(o: &mut Ops, key: String, cx: &mut Cx) {
+fn upload(_o: &mut Ops, key: String, cx: &mut Cx) {
     let pick = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,

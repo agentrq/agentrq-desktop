@@ -87,6 +87,8 @@ macro_rules! save {
 mod event_detail;
 #[path = "events.rs"]
 mod events;
+#[path = "hook_new.rs"]
+mod hook_new;
 #[path = "hooks.rs"]
 mod hooks;
 
@@ -134,6 +136,7 @@ pub(crate) fn page(
             tab: String::new(),
             panel: String::new(),
             item: Value::Null,
+            secrets: HashMap::new(),
             fields: HashMap::new(),
             folded: HashSet::new(),
             selected: 0,
@@ -173,6 +176,7 @@ struct Ops {
     tab: String,
     panel: String,
     item: Value,
+    secrets: HashMap<String, (FocusHandle, String, bool)>,
     fields: HashMap<String, Entity<Editor>>,
     folded: HashSet<String>,
     selected: usize,
@@ -182,6 +186,7 @@ struct Ops {
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
+        "V010" => hook_new::load(api, id).await,
         "V012" => hooks::load(api, id).await,
         "V006" => event_detail::load(api, id).await,
         "V007" => events::load(api, id).await,
@@ -244,6 +249,7 @@ impl Ops {
         if self.demo {
             self.data = match key {
                 // Demo page
+                "V010" => hook_new::demo(&id),
                 "V012" => hooks::demo(&id),
                 "V006" => event_detail::demo(&id),
                 "V007" => events::demo(&id),
@@ -271,6 +277,7 @@ impl Ops {
     }
     fn close(&mut self) {
         self.panel.clear();
+        self.secrets.clear();
         self.item = Value::Null;
         self.fields.retain(|k, _| k == "search");
         self.error.clear()
@@ -546,6 +553,7 @@ impl Render for Ops {
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
+                "V010" => hook_new::render(self, cx),
                 "V012" => hooks::render(self, cx),
                 "V006" => event_detail::render(self, cx),
                 "V007" => events::render(self, cx),

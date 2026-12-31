@@ -37,7 +37,13 @@ fn task_body(item: &Value, title: String, body: String) -> Option<Value> {
     )
 }
 impl Ops {
-    fn choice(&self, key: &str, label: &str, choices: Vec<(String, String)>, cx: &Cx) -> Div {
+    pub(super) fn choice(
+        &self,
+        key: &str,
+        label: &str,
+        choices: Vec<(String, String)>,
+        cx: &Cx,
+    ) -> Div {
         let mut row = wrap().child(self.note(label.to_owned()));
         for (v, title) in choices {
             let k = key.to_owned();
@@ -55,7 +61,14 @@ impl Ops {
         }
         row
     }
-    fn options(&self, key: &str, label: &str, source: &str, empty: bool, cx: &Cx) -> Div {
+    pub(super) fn options(
+        &self,
+        key: &str,
+        label: &str,
+        source: &str,
+        empty: bool,
+        cx: &Cx,
+    ) -> Div {
         let mut choices: Vec<_> = list(&self.data[source])
             .iter()
             .map(|v| (id(v), name(v)))
@@ -65,7 +78,7 @@ impl Ops {
         }
         self.choice(key, label, choices, cx)
     }
-    fn toggle(&self, k: &'static str, label: &str, cx: &Cx) -> Row {
+    pub(super) fn toggle(&self, k: &'static str, label: &str, cx: &Cx) -> Row {
         let set = self.item[k] == true;
         self.action(
             k,
@@ -74,7 +87,7 @@ impl Ops {
             move |o, _| o.item[k] = json!(!set),
         )
     }
-    fn markdown(&self, body: &str, cx: &mut Cx) -> Div {
+    pub(super) fn markdown(&self, body: &str, cx: &mut Cx) -> Div {
         let view = content::View::new(
             self.p,
             std::rc::Rc::new(|a, _, cx| {
@@ -88,7 +101,7 @@ impl Ops {
         );
         content::Document::parse(body).view(&view)
     }
-    fn task_form(&mut self, cx: &mut Cx) -> Div {
+    pub(super) fn task_form(&mut self, cx: &mut Cx) -> Div {
         let item = self.item.clone();
         let mut form = col()
             .gap(px(10.))
@@ -125,7 +138,7 @@ impl Ops {
         }
         form.child(self.options("emitEventId", "Event on completion", "events", true, cx))
     }
-    fn task_input(&mut self, cx: &Cx) -> Option<Value> {
+    pub(super) fn task_input(&mut self, cx: &Cx) -> Option<Value> {
         let result = task_body(&self.item, self.val("title", cx), self.val("body", cx));
         if result.is_none() {
             self.error =
@@ -133,7 +146,7 @@ impl Ops {
         }
         result
     }
-    fn runs(&mut self, cx: &mut Cx) -> Div {
+    pub(super) fn runs(&mut self, cx: &mut Cx) -> Div {
         let tasks = list(&self.data["tasks"]).to_vec();
         let q = self.val("search", cx).to_lowercase();
         let mut rows = col().gap(px(8.)).child(self.search("runs", cx));

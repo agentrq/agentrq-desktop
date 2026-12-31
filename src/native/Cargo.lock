@@ -259,6 +259,7 @@ dependencies = [
  "chrono",
  "client",
  "content",
+ "getrandom 0.4.4",
  "gpui",
  "gpui_platform",
  "guest",
