@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use gpui::{prelude::*, *};
+use ui::editor::{Editor, EditorEvent, Mode};
 use ui::{Next, Previous, icons::*, rows::*, theme::*, virtual_list::VirtualList};
 
-/// --library [light|dark] [rows|sidebar] [output.png width height]
+/// --library [light|dark] [rows|sidebar|composer] [output.png width height]
 pub fn run(args: &[String]) -> bool {
     if args.first().map(String::as_str) != Some("--library") {
         return false;
@@ -42,12 +43,46 @@ struct Library {
     selected: usize,
     tab: usize,
     list: VirtualList<usize>,
+    editor: Entity<Editor>,
+    output: String,
 }
 impl Library {
     fn new(panel: String, dark: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = cx.focus_handle();
         w.focus(&root, cx);
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::new(
+                Mode::Composer,
+                "Message",
+                if dark { DARK } else { LIGHT },
+                cx,
+            );
+            editor.candidates = ["/review", "/plan", "@Sam", "@Jo"].map(String::from).into();
+            editor.attachments = vec!["notes.txt".into()];
+            editor.set_value("Hello 👋 مرحبا\n/re", cx);
+            editor
+        });
+        cx.subscribe(&editor, |this, editor, event, cx| {
+            match event {
+                EditorEvent::Submit(value) => {
+                    this.output = value.clone();
+                    editor.update(cx, |v, cx| {
+                        v.attachments.clear();
+                        v.set_value("", cx)
+                    })
+                }
+                EditorEvent::RemoveAttachment(i) => editor.update(cx, |v, cx| {
+                    v.attachments.remove(*i);
+                    cx.notify()
+                }),
+                _ => return,
+            }
+            cx.notify()
+        })
+        .detach();
         Self {
+            editor,
+            output: String::new(),
             root,
             panel,
             p: if dark { DARK } else { LIGHT },
@@ -215,6 +250,10 @@ impl Render for Library {
             .on_action(cx.listener(|_, _: &Next, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &Previous, w, cx| w.focus_prev(cx)))
             .child(match self.panel.as_str() {
+                "composer" => div()
+                    .p(px(16.))
+                    .child(text(self.output.clone(), 13., 20., self.p.ink))
+                    .child(self.editor.clone()),
                 "sidebar" => self.sidebar(cx),
                 _ => self.rows(w, cx),
             })

@@ -1,0 +1,697 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Share the platform input connection between composer and single-line fields.
+//! Subscribe to EditorEvent for intent. Owners decide when to clear a submitted draft.
+mod buffer;
+mod layout;
+use crate::{
+    icons::icon,
+    rows::{button, text},
+    theme::{DARK, Palette},
+};
+use buffer::*;
+use gpui::{prelude::*, *};
+use layout::*;
+use std::ops::Range;
+#[cfg(test)]
+use std::prelude::v1::test;
+
+pub enum EditorEvent {
+    Changed,
+    Submit(String),
+    RemoveAttachment(usize),
+    Suggest(String),
+}
+impl EventEmitter<EditorEvent> for Editor {}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Composer,
+    Field,
+}
+pub struct Editor {
+    handle: FocusHandle,
+    mode: Mode,
+    label: String,
+    pub palette: Palette,
+    pub attachments: Vec<String>,
+    /// Include the leading slash or at sign in each candidate.
+    pub candidates: Vec<String>,
+    pub disabled: bool,
+    buffer: Buffer,
+    rows: Vec<Row>,
+    bounds: Bounds<Pixels>,
+    scroll: Point<Pixels>,
+    active: usize,
+    dismissed: bool,
+    dragging: bool,
+    manual_scroll: bool,
+}
+impl Focusable for Editor {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.handle.clone()
+    }
+}
+impl Editor {
+    pub fn new(mode: Mode, label: impl Into<String>, p: Palette, cx: &mut Context<Self>) -> Self {
+        Self {
+            handle: cx.focus_handle().tab_stop(true),
+            label: label.into(),
+            mode,
+            palette: p,
+            attachments: vec![],
+            candidates: vec![],
+            disabled: false,
+            buffer: Buffer::default(),
+            rows: vec![],
+            bounds: Default::default(),
+            scroll: Default::default(),
+            active: 0,
+            dismissed: false,
+            dragging: false,
+            manual_scroll: false,
+        }
+    }
+    pub fn value(&self) -> &str {
+        &self.buffer.current.text
+    }
+    pub fn set_value(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.buffer = Buffer::default();
+        self.buffer.current.text = self.normalize(value);
+        self.buffer.current.cursor = self.value().len();
+        self.buffer.current.anchor = self.value().len();
+        self.manual_scroll = false;
+        self.active = 0;
+        self.dismissed = false;
+        cx.notify()
+    }
+    fn normalize(&self, s: &str) -> String {
+        let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        if self.mode == Mode::Field {
+            s.replace('\n', " ")
+        } else {
+            s
+        }
+    }
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.manual_scroll = false;
+        self.active = 0;
+        self.dismissed = false;
+        cx.emit(EditorEvent::Changed);
+        cx.notify()
+    }
+    fn options(&self) -> Vec<String> {
+        if self.dismissed || self.buffer.marked.is_some() {
+            return vec![];
+        }
+        let Some(range) = self.buffer.current.token() else {
+            return vec![];
+        };
+        let prefix = self.value()[range].to_lowercase();
+        self.candidates
+            .iter()
+            .filter(|v| v.to_lowercase().starts_with(&prefix))
+            .cloned()
+            .collect()
+    }
+    fn choose(&mut self, item: String, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(range) = self.buffer.current.token() {
+            self.buffer.edit(Some(range), &format!("{item} "));
+            self.changed(cx);
+            cx.emit(EditorEvent::Suggest(item));
+            w.focus(&self.handle, cx)
+        }
+    }
+    fn can_submit(&self) -> bool {
+        !self.disabled
+            && self.buffer.marked.is_none()
+            && (self.mode == Mode::Field
+                || !self.value().trim().is_empty()
+                || !self.attachments.is_empty())
+    }
+    fn submit(&self, cx: &mut Context<Self>) {
+        if self.can_submit() {
+            cx.emit(EditorEvent::Submit(self.value().to_owned()))
+        }
+    }
+    fn row(&self, index: usize) -> usize {
+        self.rows
+            .partition_point(|line| line.range.start <= index)
+            .saturating_sub(1)
+    }
+    fn position(&self, index: usize) -> Point<Pixels> {
+        let row = self.row(index);
+        point(
+            self.rows.get(row).map_or(px(0.), |r| r.x(index)),
+            px(row as f32 * LINE),
+        )
+    }
+    fn hit(&self, pos: Point<Pixels>) -> usize {
+        let rel = pos - self.bounds.origin + self.scroll;
+        let i = (f32::from(rel.y) / LINE).floor() as usize;
+        self.rows
+            .get(i)
+            .map_or(self.value().len(), |r| r.hit(rel.x))
+    }
+    fn select(&mut self, to: usize, extend: bool) {
+        if !self.value().is_char_boundary(to) {
+            return;
+        }
+        self.buffer.current.cursor = to;
+        if !extend {
+            self.buffer.current.anchor = to
+        }
+        self.manual_scroll = false;
+        self.active = 0;
+        self.dismissed = false;
+    }
+    fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled || self.buffer.marked.is_some() {
+            return;
+        }
+        let k = &e.keystroke;
+        let key = k.key.as_str();
+        let s = &self.buffer.current;
+        let range = s.selection();
+        let options = self.options();
+        let shift = k.modifiers.shift;
+        if k.modifiers.control || k.modifiers.platform {
+            match key {
+                "a" => {
+                    self.buffer.current.anchor = 0;
+                    self.buffer.current.cursor = self.value().len();
+                }
+                "x" | "c" if !range.is_empty() => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(self.value()[range].into()));
+                    if key == "x" {
+                        self.buffer.edit(None, "");
+                        self.changed(cx)
+                    }
+                }
+                "v" => {
+                    if let Some(item) = cx.read_from_clipboard() {
+                        self.paste(item, w, cx)
+                    }
+                }
+                "z" | "y" => {
+                    self.buffer.history(shift || key == "y");
+                    self.changed(cx)
+                }
+                _ => return,
+            }
+        } else if !options.is_empty() && matches!(key, "up" | "down" | "enter" | "escape") {
+            let n = options.len();
+            match key {
+                "escape" => self.dismissed = true,
+                "enter" => self.choose(options[self.active % n].clone(), w, cx),
+                "up" => self.active = (self.active + n - 1) % n,
+                _ => self.active = (self.active + 1) % n,
+            }
+        } else {
+            let i = self.row(s.cursor);
+            match key {
+                "enter" if shift && self.mode == Mode::Composer => {
+                    self.buffer.edit(None, "\n");
+                    self.changed(cx)
+                }
+                "enter" => self.submit(cx),
+                "left" | "right" => {
+                    let right = key == "right";
+                    let to = if !shift && !range.is_empty() {
+                        if right { range.end } else { range.start }
+                    } else {
+                        s.adjacent(right)
+                    };
+                    self.select(to, shift)
+                }
+                "up" | "down" if self.mode == Mode::Composer => {
+                    let target = if key == "up" {
+                        i.saturating_sub(1)
+                    } else {
+                        i + 1
+                    };
+                    let x = self.position(s.cursor).x;
+                    self.select(
+                        self.rows
+                            .get(target)
+                            .map_or(self.value().len(), |r| r.hit(x)),
+                        shift,
+                    )
+                }
+                "home" | "end" => {
+                    if let Some(row) = self.rows.get(i) {
+                        self.select(
+                            if key == "home" {
+                                row.range.start
+                            } else {
+                                row.range.end
+                            },
+                            shift,
+                        )
+                    }
+                }
+                "backspace" | "delete" => {
+                    let other = s.adjacent(key == "delete");
+                    let r = if range.is_empty() {
+                        s.cursor.min(other)..s.cursor.max(other)
+                    } else {
+                        range
+                    };
+                    if !r.is_empty() {
+                        self.buffer.edit(Some(r), "");
+                        self.changed(cx)
+                    }
+                }
+                _ => return,
+            }
+        }
+        w.prevent_default();
+        cx.stop_propagation();
+        cx.notify()
+    }
+    fn replace(
+        &mut self,
+        r: Option<Range<usize>>,
+        s: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        if self.disabled {
+            return None;
+        }
+        let bytes = match r {
+            Some(r) => Some(self.buffer.current.bytes(r)?),
+            None => None,
+        };
+        let inserted = self.buffer.edit(bytes, &self.normalize(s))?;
+        self.changed(cx);
+        Some(inserted)
+    }
+}
+impl EntityInputHandler for Editor {
+    fn text_for_range(
+        &mut self,
+        r: Range<usize>,
+        _: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        Some(self.value()[self.buffer.current.bytes(r)?].to_owned())
+    }
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let s = &self.buffer.current;
+        Some(UTF16Selection {
+            range: s.utf16(s.selection()),
+            reversed: s.cursor < s.anchor,
+        })
+    }
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.buffer
+            .marked
+            .clone()
+            .map(|r| self.buffer.current.utf16(r))
+    }
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.marked = None;
+        cx.notify()
+    }
+    fn replace_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        s: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace(r, s, cx);
+    }
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        s: &str,
+        sel: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(inserted) = self.replace(r, s, cx) {
+            let text = &self.value()[inserted.clone()];
+            if let Some(sel) = sel
+                && let (Some(a), Some(b)) = (byte(text, sel.start), byte(text, sel.end))
+            {
+                self.buffer.current.anchor = inserted.start + a;
+                self.buffer.current.cursor = inserted.start + b;
+            }
+            self.buffer.marked = Some(inserted)
+        }
+    }
+    fn bounds_for_range(
+        &mut self,
+        r: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let r = self.buffer.current.bytes(r)?;
+        let mut start = self.position(r.start);
+        let end = self.position(r.end);
+        let width = if start.y == end.y {
+            let w = (end.x - start.x).abs();
+            start.x = start.x.min(end.x);
+            w
+        } else {
+            px(1.)
+        };
+        Some(Bounds::new(
+            self.bounds.origin + start - self.scroll,
+            size(width.max(px(1.)), px(LINE)),
+        ))
+    }
+    fn character_index_for_point(
+        &mut self,
+        pos: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(self.value().get(..self.hit(pos))?.encode_utf16().count())
+    }
+}
+
+impl Editor {
+    fn paint(&self, bounds: Bounds<Pixels>, w: &mut Window, cx: &mut App) {
+        let focus = self.handle.is_focused(w);
+        let selection = self.buffer.current.selection();
+        let origin = bounds.origin - self.scroll;
+        for (i, row) in self.rows.iter().enumerate() {
+            let pos = origin + point(px(0.), px(i as f32 * LINE));
+            if pos.y + px(LINE) < bounds.top() || pos.y > bounds.bottom() {
+                continue;
+            }
+            if focus {
+                for (r, a, b) in &row.cells {
+                    let x = pos.x + (*a).min(*b);
+                    let width = (*a - *b).abs();
+                    if r.start < selection.end && selection.start < r.end {
+                        w.paint_quad(fill(
+                            Bounds::new(point(x, pos.y), size(width, px(LINE))),
+                            rgba(0x3584e455),
+                        ))
+                    }
+                    if self
+                        .buffer
+                        .marked
+                        .as_ref()
+                        .is_some_and(|m| m.contains(&r.start))
+                    {
+                        w.paint_quad(fill(
+                            Bounds::new(point(x, pos.y + px(LINE - 1.)), size(width, px(1.))),
+                            rgb(self.palette.ink),
+                        ))
+                    }
+                }
+            }
+            let _ = row.line.paint(pos, px(LINE), TextAlign::Left, None, w, cx);
+        }
+        if focus && selection.is_empty() {
+            w.paint_quad(fill(
+                Bounds::new(
+                    origin + self.position(selection.start),
+                    size(px(1.), px(LINE)),
+                ),
+                rgb(self.palette.ink),
+            ))
+        }
+    }
+}
+impl Render for Editor {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let multi = self.mode == Mode::Composer;
+        let focus = self.handle.is_focused(w);
+        let width = self.bounds.size.width.max(px(1.));
+        self.rows = rows(self.value(), width, multi, p.button, w, cx);
+        let total = px(LINE * self.rows.len() as f32);
+        let height = if multi {
+            total.clamp(px(28.), px(132.))
+        } else {
+            px(LINE)
+        };
+        let caret = self.position(self.buffer.current.cursor);
+        if !self.manual_scroll {
+            self.scroll.y = self.scroll.y.min(caret.y).max(caret.y + px(LINE) - height);
+        }
+        self.scroll.y = self.scroll.y.clamp(px(0.), (total - height).max(px(0.)));
+        self.scroll.x = if multi {
+            px(0.)
+        } else {
+            self.scroll.x.min(caret.x).max(caret.x + px(1.) - width)
+        };
+        let view = cx.entity();
+        let handle = self.handle.clone();
+        let input = canvas(
+            |_, _, _| (),
+            move |bounds, _, w, cx| {
+                view.update(cx, |this, cx| {
+                    if this.bounds.size.width != bounds.size.width {
+                        cx.notify()
+                    }
+                    this.bounds = bounds;
+                    this.paint(bounds, w, cx);
+                    if !this.disabled {
+                        w.handle_input(&handle, ElementInputHandler::new(bounds, view.clone()), cx)
+                    }
+                });
+            },
+        )
+        .w_full()
+        .h(height);
+        let field = div()
+            .id("editor")
+            .role(if multi {
+                Role::MultilineTextInput
+            } else {
+                Role::TextInput
+            })
+            .aria_label(self.label.clone())
+            .aria_value(self.value().to_owned())
+            .when(!self.disabled, |d| {
+                d.track_focus(&self.handle)
+                    .cursor_text()
+                    .on_key_down(cx.listener(Self::key))
+                    .on_scroll(cx.listener(move |v, e: &ScrollEvent, _, cx| {
+                        let y = (v.scroll.y - e.delta.pixel_delta(px(LINE)).y)
+                            .clamp(px(0.), (total - height).max(px(0.)));
+                        if v.scroll.y != y {
+                            v.scroll.y = y;
+                            v.manual_scroll = true;
+                            cx.stop_propagation();
+                            cx.notify()
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|v, e: &MouseDownEvent, w, cx| {
+                            w.focus(&v.handle, cx);
+                            v.dragging = true;
+                            v.select(v.hit(e.position), e.modifiers.shift);
+                            cx.notify()
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _, cx| {
+                        if e.dragging() && v.dragging {
+                            v.select(v.hit(e.position), true);
+                            cx.notify()
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|v, _, _, _| v.dragging = false),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|v, _, _, _| v.dragging = false),
+                    )
+            })
+            .overflow_hidden()
+            .child(input);
+        let dark = p.stage == DARK.stage;
+        let options = if !self.disabled {
+            self.options()
+        } else {
+            vec![]
+        };
+        let mut root = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .rounded(px(if multi { 4. } else { 8. }))
+            .border_1()
+            .border_color(rgb(if focus {
+                p.accent
+            } else if dark || !multi {
+                p.rail
+            } else {
+                p.line
+            }))
+            .bg(rgb(if dark && multi { p.line } else { p.stage }))
+            .when(self.disabled, |d| d.opacity(0.5))
+            .child(
+                div()
+                    .px(px(if multi { 14. } else { 12. }))
+                    .pt(px(if multi { 12. } else { 10. }))
+                    .pb(px(if multi { 6. } else { 10. }))
+                    .child(field),
+            );
+        if !options.is_empty() {
+            let active = self.active % options.len();
+            root = root.child(
+                div()
+                    .id("suggestions")
+                    .role(Role::ListBox)
+                    .aria_label("Suggestions")
+                    .children(
+                        options
+                            .into_iter()
+                            .enumerate()
+                            .skip(active.saturating_sub(4))
+                            .take(6)
+                            .map(|(i, item)| {
+                                let label = item.clone();
+                                button(
+                                    i,
+                                    item.clone(),
+                                    p,
+                                    cx.listener(move |v, _, w, cx| v.choose(item.clone(), w, cx)),
+                                )
+                                .role(Role::ListBoxOption)
+                                .aria_selected(i == active)
+                                .when(i == active, |d| d.bg(p.wash_on(rgb(p.stage))))
+                                .px(px(12.))
+                                .h(px(28.))
+                                .child(text(label, 13., 18., p.ink))
+                            }),
+                    ),
+            )
+        }
+        if multi {
+            let send = icon(
+                r#"<path stroke-width="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18"/>"#,
+                14.,
+                p.stage,
+            );
+            let enabled = self.can_submit();
+            let action = if enabled {
+                button(
+                    "send",
+                    "Send",
+                    p,
+                    cx.listener(|this, _, _, cx| this.submit(cx)),
+                )
+            } else {
+                div()
+                    .id("send")
+                    .role(Role::Button)
+                    .aria_label("Send")
+                    .aria_description("Disabled")
+                    .opacity(0.3)
+            };
+            root = root.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .pt(px(4.))
+                    .pb(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .children(self.attachments.iter().enumerate().map(|(i, file)| {
+                                button(
+                                    ("remove", i),
+                                    format!("Remove {file}"),
+                                    p,
+                                    cx.listener(move |v, _, _, cx| {
+                                        if !v.disabled {
+                                            cx.emit(EditorEvent::RemoveAttachment(i))
+                                        }
+                                    }),
+                                )
+                                .border_1()
+                                .border_color(rgb(p.rail))
+                                .px(px(6.))
+                                .min_w_0()
+                                .child(text(format!("{file} ×"), 12., 22., p.quiet).truncate())
+                            })),
+                    )
+                    .child(
+                        action
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .size(px(24.))
+                            .bg(rgb(p.accent))
+                            .child(send),
+                    ),
+            )
+        }
+        root
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn input_connection(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|w, cx| {
+        let mut editor = Editor::new(Mode::Composer, "Message", crate::theme::LIGHT, cx);
+        editor.candidates = vec!["@A".into(), "/help".into()];
+        w.focus(&editor.handle, cx);
+        editor
+    });
+    cx.simulate_resize(size(px(300.), px(340.)));
+    cx.update(|w, app| {
+        view.update(app, |v, cx| {
+            assert!(!v.can_submit());
+            v.replace_text_in_range(None, "👩‍💻\r\n", w, cx);
+            v.replace_and_mark_text_in_range(None, "ni", Some(1..2), w, cx);
+            assert_eq!(v.selected_text_range(false, w, cx).unwrap().range, 7..8);
+            assert_eq!(v.marked_text_range(w, cx), Some(6..8));
+            v.replace_and_mark_text_in_range(None, "に", None, w, cx);
+            v.unmark_text(w, cx);
+            assert_eq!(v.value(), "👩‍💻\nに");
+            assert_eq!(v.text_for_range(0..5, &mut None, w, cx).unwrap(), "👩‍💻");
+            assert!(v.replace(Some(0..1), "", cx).is_none());
+            v.buffer.history(false);
+            assert_eq!(v.value(), "👩‍💻\n");
+            v.replace_text_in_range(None, "/h", w, cx);
+            assert_eq!(v.options(), ["/help"]);
+            v.choose("/help".into(), w, cx);
+            assert!(v.can_submit());
+        })
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.update(|w, app| {
+        view.update(app, |v, cx| {
+            assert_eq!(v.rows.len(), 2);
+            let b = v.bounds_for_range(6..6, v.bounds, w, cx).unwrap();
+            assert_eq!(b.top(), v.bounds.top() + px(LINE));
+            assert_eq!(v.character_index_for_point(b.origin, w, cx), Some(6));
+            v.mode = Mode::Field;
+            v.set_value("a\nb", cx);
+            assert_eq!(v.value(), "a b");
+            v.disabled = true;
+            assert!(!v.can_submit());
+            assert!(v.replace(None, "x", cx).is_none());
+        })
+    });
+}

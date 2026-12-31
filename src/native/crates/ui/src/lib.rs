@@ -20,5 +20,6 @@ pub fn bind_navigation(cx: &mut gpui::App) {
     ]);
 }
 
+pub mod editor;
 pub mod rows;
 pub mod virtual_list;
