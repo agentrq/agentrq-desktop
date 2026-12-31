@@ -123,7 +123,7 @@ impl Desktop {
         let state = list_state(&mut self.lists, self.path.clone(), count);
         let list = list(
             state,
-            cx.processor(move |this, index, _, cx| {
+            cx.processor(move |this, index: usize, _, cx| {
                 let (status, length, task) = items[index];
                 let mut section = column()
                     .px(px(pad))

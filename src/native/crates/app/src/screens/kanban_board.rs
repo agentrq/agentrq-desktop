@@ -546,7 +546,7 @@ impl Desktop {
             let lane_scope = scope.clone();
             let list = gpui::list(
                 handle.clone(),
-                cx.processor(move |this, index, _, cx| {
+                cx.processor(move |this, index: usize, _, cx| {
                     let slot = column()
                         .px(px(8.))
                         .when(index > 0, |d| d.pt(px(8.)))
