@@ -715,7 +715,10 @@ impl Desktop {
                 "Delete",
                 r#"<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>"#,
             ),
-            ("Create task", PLUS),
+            (
+                "Create task",
+                r#"<path d="M9 5H5v16h14V5h-4M9 13l2 2 4-4"/><rect x="9" y="3" width="6" height="4" rx="1"/>"#,
+            ),
         ] {
             if label == "Create task" && doc.created_by_workspace_id.is_some() {
                 continue;
@@ -1100,7 +1103,7 @@ impl Desktop {
             .filter(|d| matches(d, &query, &color))
             .cloned()
             .collect::<Vec<_>>();
-        if !query.is_empty() || !color.is_empty() {
+        if !n.docs.is_empty() && (!query.trim().is_empty() || !color.is_empty()) {
             grid = grid.child(chip(
                 "reset",
                 format!("{} of {}    Reset", shown.len(), n.docs.len()),
@@ -1121,20 +1124,28 @@ impl Desktop {
                 cx,
                 |t, _, _| t.pages.refresh(),
             ))
-        }
-        if !n.loaded {
-            grid = grid.child("Loading the Pano…")
+        } else if !n.loaded {
+            grid = grid.child(text("Loading the Pano…", 11., 16.5, p.muted))
         } else {
-            let mut palette = row().rounded_full().p(px(6.)).gap(px(6.)).bg(rgb(p.hover));
+            let mut palette = row()
+                .rounded_full()
+                .py(px(6.))
+                .px(px(8.))
+                .gap(px(6.))
+                .bg(rgb(if dark { p.hover } else { 0xf3f4f6 }));
             for s in PAPERS {
                 palette = palette.child(
                     button(s.name, s.label, p, cx, move |t, _, _| {
                         t.visit(format!("/pano/new?color={}", s.name))
                     })
-                    .child(swatch(s.swatch, 20.)),
+                    .child(
+                        swatch(s.swatch, 20.)
+                            .border_1()
+                            .border_color(rgba(0x00000019)),
+                    ),
                 )
             }
-            let new=column().bg(rgba(if dark {0x18181b99} else {0xf9fafb99})).flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).relative().child(ui::rows::dashed_outline(p.rail,6.)).rounded(px(6.))
+            let new=column().bg(rgba(if dark {0x18181b99} else {0xffffff99})).flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).relative().child(ui::rows::dashed_outline(p.rail,6.)).rounded(px(6.))
  .child(button("new-note","New note",p,cx,|t,_,_|t.visit("/pano/new".into())).flex_col().gap(px(12.)).child(row().size(px(48.)).justify_center().rounded(px(12.)).bg(rgb(0xffdcb5)).child(icon(PLUS,24.,0x7a3d06))).child(text("New note",16.,24.,p.button).font_weight(FontWeight::BLACK)))
  .child(text(if n.docs.is_empty(){"Nothing on the Pano yet. Agents post here with the pano tool, or write the first note."}else{"Pick its paper, or press N"},11.,16.5,p.quiet).text_center()).child(palette);
             let mut cards = vec![new];

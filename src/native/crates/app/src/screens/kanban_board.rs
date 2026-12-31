@@ -1029,6 +1029,51 @@ impl Desktop {
         item
     }
 }
+fn workspace_color(board: &Board, id: &str, p: Palette) -> u32 {
+    let space = board.space(id);
+    let connected = space.is_some_and(|s| s.connected);
+    let mut active = false;
+    let mut blocked = false;
+    if space.is_some_and(|s| s.asking) {
+        return p.pending;
+    }
+    for task in board.tasks.iter().filter(|t| t.key.space == id) {
+        if task.pending {
+            return p.pending;
+        }
+        active |= task.status == "ongoing";
+        blocked |= task.status == "blocked";
+    }
+    if blocked || active && !connected {
+        0xfb2c36
+    } else if connected {
+        0x00c950
+    } else {
+        p.rail
+    }
+}
+#[test]
+fn workspace_dot_prioritizes_requests_then_blockers() {
+    let mut b = Board::demo();
+    let p = theme::LIGHT;
+    let id = b.tasks[0].key.space.clone();
+    b.tasks.truncate(1);
+    let i = b.spaces.iter().position(|s| s.id == id).unwrap();
+    b.spaces[i].asking = false;
+    b.spaces[i].connected = false;
+    b.tasks[0].pending = false;
+    b.tasks[0].status = "ongoing".into();
+    assert_eq!(workspace_color(&b, &id, p), 0xfb2c36);
+    b.spaces[i].connected = true;
+    assert_eq!(workspace_color(&b, &id, p), 0x00c950);
+    b.tasks[0].status = "blocked".into();
+    assert_eq!(workspace_color(&b, &id, p), 0xfb2c36);
+    b.tasks[0].pending = true;
+    assert_eq!(workspace_color(&b, &id, p), p.pending);
+    b.spaces[i].asking = true;
+    assert_eq!(workspace_color(&b, &id, p), p.pending);
+    assert_eq!(workspace_color(&b, "other", p), p.rail);
+}
 fn duration(seconds: i64) -> String {
     let seconds = seconds.max(0);
     let minutes = seconds / 60;
@@ -1329,11 +1374,7 @@ impl Desktop {
                             .flex_none()
                             .size(px(if narrow { 8. } else { 10. }))
                             .rounded_full()
-                            .bg(rgb(if space.is_some_and(|s| s.connected) {
-                                0x00c950
-                            } else {
-                                p.rail
-                            })),
+                            .bg(rgb(workspace_color(&self.board, id, p))),
                     )
                     .child(
                         text(
