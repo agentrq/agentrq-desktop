@@ -805,7 +805,7 @@ pub(super) fn render(
         .flex_wrap()
         .gap(px(if compact { 2. } else { 8. }))
         .min_w_0()
-        .flex_1();
+        .flex_shrink(1.);
     if !editing {
         toolbar = toolbar.child(
             button("attach", "Attach files", p, cx, attach)
@@ -841,6 +841,11 @@ pub(super) fn render(
             )),
         )
     } else {
+        if !editing {
+            toolbar = toolbar.child(
+                div().flex_none().mx(px(4.)).w(px(1.)).h(px(16.)).bg(rgb(p.line)),
+            );
+        }
         let mut group = bar(p).h(px(30.));
         for (label, v) in [("AGENT", "agent"), ("HUMAN", "human")] {
             let active = t.work.or("assignee", assigned) == v;
@@ -849,7 +854,7 @@ pub(super) fn render(
                     t.work.set("assignee", v)
                 })
                 .h(px(24.))
-                .px(px(12.))
+                .px(px(10.))
                 .when(active, |d| d.bg(rgb(p.stage)).shadow_sm())
                 .child(
                     text(label, 10., 14., if active { p.ink } else { p.quiet })
@@ -870,7 +875,10 @@ pub(super) fn render(
             "Wait for",
             r#"<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>"#,
         ),
-        ("On completion", r#"<path d="M3 12h18m-6-6l6 6-6 6"/>"#),
+        (
+            "On completion",
+            r#"<path stroke-width="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"/>"#,
+        ),
         ("Default", r#"<path d="M5 20l7-16 7 16M8 14h8"/>"#),
     ] {
         if editing && matches!(opt, "Fork" | "Wait for" | "On completion")
@@ -939,7 +947,7 @@ pub(super) fn render(
             );
             if !compact {
                 item = item
-                    .px(px(7.))
+                    .px(px(6.))
                     .child(
                         text(label.to_owned(), 10., 14., color)
                             .font_weight(FontWeight::SEMIBOLD)
@@ -956,7 +964,7 @@ pub(super) fn render(
             item = item.child(icon(svg, 14., color));
             if !compact && opt == "YOLO" {
                 item = item
-                    .px(px(9.))
+                    .px(px(10.))
                     .child(text(opt, 10., 14., color).font_weight(FontWeight::SEMIBOLD));
             }
         }
@@ -971,6 +979,7 @@ pub(super) fn render(
         .min_h(px(if compact { 45. } else { 53. }))
         .border_t_1()
         .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
+        .justify_between()
         .child(toolbar)
         .when(!compact, |d| {
             d.child(
@@ -984,6 +993,7 @@ pub(super) fn render(
                     15.,
                     p.muted,
                 )
+                .flex_none()
                 .font_weight(FontWeight::MEDIUM),
             )
         })
@@ -998,8 +1008,8 @@ pub(super) fn render(
             .size(px(if compact { 28. } else { 36. }))
             .rounded_full()
             .justify_center()
-            .bg(rgb(p.ink))
-            .when(!ready, |d| d.opacity(0.35))
+            .bg(rgb(p.accent))
+            .when(!ready, |d| d.opacity(0.30))
             .child(icon(r#"<path d="M12 20V4M5 11l7-7 7 7"/>"#, 16., p.stage)),
         );
     let mut files = actions();
@@ -1166,7 +1176,7 @@ pub(super) fn render(
                                     ui::rows::tracked(
                                         prompt,
                                         30.,
-                                        -0.75,
+                                        -1.15,
                                         p.button,
                                         FontWeight::BLACK,
                                     )
