@@ -199,6 +199,11 @@ impl Desktop {
                     });
                 }
             }
+            Update::Changed(key, path) => {
+                if Key::from_path(&self.path).as_ref() == Some(&key) {
+                    self.visit(path)
+                }
+            }
             Update::Terminal(key, id) => {
                 if Key::from_path(&self.path).as_ref() == Some(&key) {
                     self.visit(format!("/sessions/{id}"));

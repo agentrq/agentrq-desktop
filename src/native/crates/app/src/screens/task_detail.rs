@@ -43,6 +43,21 @@ impl Desktop {
                 });
                 let key = key.clone();
                 cx.subscribe(&editor, move |t, editor, event, cx| match event {
+                    EditorEvent::Attach(entries) => {
+                        let mut files = Vec::new();
+                        for entry in entries {
+                            match entry {
+                                gpui::ClipboardEntry::Image(image) => {
+                                    files.push(Upload::Pasted(std::sync::Arc::new(image.clone())))
+                                }
+                                gpui::ClipboardEntry::ExternalPaths(paths) => {
+                                    files.extend(paths.0.iter().cloned().map(Upload::File))
+                                }
+                                _ => {}
+                            }
+                        }
+                        t.add_files(&key, files, cx);
+                    }
                     EditorEvent::Submit(_) => t.send(&key, cx),
                     EditorEvent::RemoveAttachment(i) => {
                         if let Some(thread) = t.threads.get_mut(&key)
@@ -112,6 +127,8 @@ impl Desktop {
                     )),
             )
         }
+        let rename_key = key.clone();
+        let actions_key = key.clone();
         let header = row()
             .flex_none()
             .px(px(pad))
@@ -131,8 +148,35 @@ impl Desktop {
                     .font_weight(FontWeight::BLACK)
                     .text_size(px(if narrow { 17.5 } else { 19. }))
                     .line_height(px(25.))
+                    .id("rename-task")
+                    .when(self.team().is_empty(), |d| {
+                        d.cursor_text()
+                            .on_click(cx.listener(move |t, _, w, cx| {
+                                t.rename_task(rename_key.clone(), p, w, cx)
+                            }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |t, _, _, cx| {
+                                    t.selected = actions_key.clone();
+                                    t.popup = Some(Popup::Task);
+                                    cx.notify()
+                                }),
+                            )
+                    })
                     .child(title),
             )
+            .when(!self.demo && self.team().is_empty(), |d| {
+                d.child(
+                    button("task-actions", "Task actions", p, cx, |t, _, _| {
+                        if let Some(k) = Key::from_path(&t.path) {
+                            t.selected = k;
+                            t.popup = Some(Popup::Task);
+                        }
+                    })
+                    .size(px(22.))
+                    .child(icon(icons::MENU, 16., p.quiet)),
+                )
+            })
             .child(tabs)
             .child(
                 button("panel", "Open side panel", p, cx, |t, _, _| {
@@ -470,6 +514,11 @@ impl Desktop {
             .pb(px(if narrow { 32. } else { 16. }))
             .border_t_1()
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+            .on_drop(cx.listener(|t, paths: &gpui::ExternalPaths, _, cx| {
+                if let Some(k) = Key::from_path(&t.path) {
+                    t.add_files(&k, paths.0.iter().cloned().map(Upload::File).collect(), cx);
+                }
+            }))
             .child(inner)
             .when(staged.is_some(), |d| {
                 d.child(text(
@@ -492,35 +541,30 @@ impl Desktop {
             multiple: true,
             prompt: None,
         });
+        let profile = self.profile.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(files))) = select.await {
                 let _ = this.update(cx, |t, cx| {
-                    if let Some(thread) = t.threads.get_mut(&key) {
-                        if thread.sending {
-                            return;
-                        }
-                        thread.uploads.extend(files);
-                        if let Some(field) = &thread.editor {
-                            field.update(cx, |e, cx| {
-                                e.attachments = thread
-                                    .uploads
-                                    .iter()
-                                    .map(|p| {
-                                        format!(
-                                            "      {}",
-                                            p.file_name().unwrap_or_default().to_string_lossy()
-                                        )
-                                    })
-                                    .collect();
-                                cx.notify()
-                            })
-                        }
-                        cx.notify()
+                    if t.profile == profile {
+                        t.add_files(&key, files.into_iter().map(Upload::File).collect(), cx)
                     }
                 });
             }
         })
-        .detach();
+        .detach()
+    }
+    fn add_files(&mut self, key: &Key, files: Vec<Upload>, cx: &mut Context<Self>) {
+        if let Some(thread) = self.threads.get_mut(key)
+            && !thread.sending
+            && let Some(field) = &thread.editor
+        {
+            thread.uploads.extend(files);
+            field.update(cx, |e, cx| {
+                e.attachments = thread.uploads.iter().map(Upload::name).collect();
+                cx.notify()
+            });
+            cx.notify();
+        }
     }
     fn send(&mut self, key: &Key, cx: &mut Context<Self>) {
         if Key::from_path(&self.path).as_ref() != Some(key) {
@@ -560,15 +604,14 @@ impl Desktop {
         }
         let files = std::mem::take(&mut thread.uploads)
             .into_iter()
-            .map(|path| Attachment {
-                selected: Some(path.clone()),
+            .map(|file| Attachment {
+                filename: file.name(),
+                id: file.name(),
                 mime: String::new(),
-                id: path.to_string_lossy().into(),
-                filename: path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into(),
+                selected: match file {
+                    Upload::File(p) => Some(p),
+                    _ => None,
+                },
             })
             .collect();
         thread.empty = true;

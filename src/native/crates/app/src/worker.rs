@@ -21,13 +21,14 @@ use content::{
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 pub enum Command {
+    Change(Key, crate::shell::actions::Change),
     Login(String, String),
     Browser(String, String),
     Activate(String),
     Add,
     Logout,
     Open(Option<Key>),
-    Reply(Key, String, Vec<PathBuf>),
+    Reply(Key, String, Vec<Upload>),
     Registry,
     Yolo(Key, bool),
     Configure(Key, Pick),
@@ -40,6 +41,7 @@ pub enum Command {
     Terminal(Key),
 }
 pub enum Update {
+    Changed(Key, String),
     Profiles(String, Vec<(String, String)>, bool),
     Browser(guest::SignIn),
     LoginEnded(Option<String>),
@@ -551,6 +553,19 @@ async fn online(
                         }
                     }
                 }
+                Command::Change(key, change) => {
+                    match crate::shell::actions::submit(api, &key, change).await {
+                        Ok(path) => {
+                            live.reload();
+                            if let Some(path) = path {
+                                let _ = out.send(Update::Changed(key, path)).await;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = out.send(Update::Notice(e.to_string())).await;
+                        }
+                    }
+                }
                 Command::Terminal(key) => {
                     let result = match r::get_workspaces_id_session(&key.space).send(api).await {
                         Ok(reply) => {
@@ -611,6 +626,9 @@ async fn online(
                     };
                     match post(api, cmd).await {
                         Ok(()) => {
+                            if !sent || handoff {
+                                live.reload();
+                            }
                             if state.current.as_ref() == Some(&k) {
                                 live.open_task(&k.space, &k.id);
                             }
@@ -658,26 +676,61 @@ pub fn preview(name: &str, bytes: &[u8]) -> Preview {
     Preview::parse(kind, bytes)
 }
 pub(crate) fn uploads(paths: Vec<PathBuf>) -> Result<Vec<r::Attachment>> {
+    encode_files(paths.into_iter().map(Upload::File).collect())
+}
+fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
     let mut remaining = 32 * 1024 * 1024_u64;
     paths
         .into_iter()
         .enumerate()
         .map(|(i, path)| {
-            let info = path.metadata()?;
-            if !info.is_file() || info.len() > remaining {
-                return Err(Error::TooLarge);
-            }
-            remaining -= info.len();
+            let filename = path.name();
+            let (bytes, mime, size) = match path {
+                Upload::Pasted(image) => {
+                    if image.bytes.len() as u64 > remaining {
+                        return Err(Error::TooLarge);
+                    }
+                    (
+                        STANDARD.encode(&image.bytes),
+                        image.format.mime_type(),
+                        image.bytes.len(),
+                    )
+                }
+                Upload::File(path) => {
+                    let info = path.metadata()?;
+                    if !info.is_file() || info.len() > remaining {
+                        return Err(Error::TooLarge);
+                    }
+                    let data = std::fs::read(path)?;
+                    if data.len() as u64 > remaining {
+                        return Err(Error::TooLarge);
+                    }
+                    let mime = match filename
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase()
+                        .as_str()
+                    {
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "gif" => "image/gif",
+                        "webp" => "image/webp",
+                        "pdf" => "application/pdf",
+                        "txt" => "text/plain",
+                        "csv" => "text/csv",
+                        "md" => "text/markdown",
+                        _ => "application/octet-stream",
+                    };
+                    (STANDARD.encode(&data), mime, data.len())
+                }
+            };
+            remaining -= size as u64;
             Ok(r::Attachment {
                 id: Some(format!("file{i}")),
-                filename: Some(
-                    path.file_name()
-                        .ok_or(Error::Invalid("Invalid filename"))?
-                        .to_string_lossy()
-                        .into(),
-                ),
-                mime_type: Some("application/octet-stream".into()),
-                data: Some(STANDARD.encode(std::fs::read(path)?)),
+                filename: Some(filename),
+                mime_type: Some(mime.into()),
+                data: Some(bytes),
                 ..Default::default()
             })
         })
@@ -770,7 +823,7 @@ async fn start_agent(api: &Api, space: &str, agent: &str) -> Result<()> {
     .await?;
     Ok(())
 }
-async fn post(api: &Api, cmd: Command) -> Result<()> {
+pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
     match cmd {
         Command::Configure(k, pick) => {
             let agent = (!pick.agent.is_empty()).then_some(pick.agent);
@@ -837,7 +890,7 @@ async fn post(api: &Api, cmd: Command) -> Result<()> {
                     response: Some(r::PostWorkspacesIdTasksTaskIdRespondBodyResponse {
                         action: Some("text".into()),
                         text: Some(text),
-                        attachments: Some(uploads(paths)?),
+                        attachments: Some(encode_files(paths)?),
                         ..Default::default()
                     }),
                     ..Default::default()

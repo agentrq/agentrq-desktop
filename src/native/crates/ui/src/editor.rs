@@ -22,6 +22,7 @@ pub enum EditorEvent {
     Changed,
     Submit(String),
     RemoveAttachment(usize),
+    Attach(Vec<ClipboardEntry>),
     Suggest(String),
 }
 impl EventEmitter<EditorEvent> for Editor {}
@@ -307,6 +308,21 @@ impl Editor {
     }
 }
 impl EntityInputHandler for Editor {
+    fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        if self.mode == Mode::Composer
+            && item
+                .entries()
+                .iter()
+                .any(|v| !matches!(v, ClipboardEntry::String(_)))
+        {
+            cx.emit(EditorEvent::Attach(item.into_entries().collect()));
+        } else if let Some(text) = item.text() {
+            self.replace_text_in_range(None, &text, w, cx);
+        }
+    }
     fn text_for_range(
         &mut self,
         r: Range<usize>,

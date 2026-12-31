@@ -19,8 +19,11 @@ use ui::{
     theme::{self, Palette, Tone},
 };
 
+#[path = "actions.rs"]
+pub(crate) mod actions;
 #[path = "composer.rs"]
 mod composer;
+use actions::Change;
 #[path = "connection.rs"]
 mod connection;
 use crate::worker::Command;
@@ -40,6 +43,10 @@ const PLUS: &str = r#"<path d="M5 12h14m-7-7v14"/>"#;
 const SEARCH: &str = r#"<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/>"#;
 #[derive(Clone, Copy, PartialEq)]
 enum Popup {
+    Task,
+    Move,
+    Delete,
+    Rename,
     Agent,
     Emoji,
     Profile,
@@ -64,6 +71,8 @@ pub struct Desktop {
     folded: HashSet<String>,
     focus: Option<FocusHandle>,
     popup: Option<Popup>,
+    selected: Key,
+    rename: Option<Entity<ui::editor::Editor>>,
     pick: Pick,
     registry: Vec<(String, String)>,
     commands: Option<Entity<ui::overlay::Overlay>>,
@@ -183,6 +192,8 @@ impl Desktop {
             folded: HashSet::new(),
             focus: None,
             popup: None,
+            selected: Default::default(),
+            rename: None,
             pick: Default::default(),
             registry: vec![],
             commands: None,
@@ -210,6 +221,7 @@ impl Desktop {
         self.menu = false;
         self.preview = None;
         self.popup = None;
+        self.rename = None;
         self.query.clear();
         self.toast = None;
     }
@@ -343,10 +355,26 @@ impl Desktop {
                     self.query.push_str(s)
                 }
             }
+            _ if self.popup.is_some() || cmd || k.modifiers.alt => return,
+            "c" | "t" if router::resolve(&self.path).main == "V026" => {
+                self.trajectory = k.key == "t"
+            }
             "/" | "w" => self.popup = Some(Popup::Find),
             "?" | "f1" => self.popup = Some(Popup::Help),
             "p" => self.visit("/pano".into()),
             "m" => self.visit("/machines".into()),
+            "n" if self.path.starts_with("/workspaces/")
+                && self
+                    .path
+                    .split('/')
+                    .nth(2)
+                    .is_some_and(|v| self.board.space(v).is_some()) =>
+            {
+                self.visit(format!(
+                    "/workspaces/{}/tasks/new",
+                    self.path.split('/').nth(2).unwrap()
+                ))
+            }
             "n" | "c" => self.popup = Some(Popup::New),
             _ => return,
         }
@@ -385,6 +413,9 @@ impl Desktop {
             .child(text(s, 13., 18., p.button).truncate())
         };
         match popup {
+            Popup::Task | Popup::Move | Popup::Delete | Popup::Rename => {
+                panel = panel.child(self.task_menu(p, cx))
+            }
             Popup::Agent => panel = panel.child(self.agent_menu(p, cx)),
             Popup::Emoji => {
                 let mut options = row().flex_wrap();
@@ -577,6 +608,8 @@ impl Desktop {
                     "M    Machines",
                     "N    New task",
                     "P    Pano",
+                    "C / T    Chat / Trajectory",
+                    "Ctrl / Cmd + Enter    Send",
                     "Alt + ← / →    Back / Forward",
                     "Esc    Close",
                 ] {
@@ -638,7 +671,9 @@ impl Desktop {
                 .pending_file
                 .take()
                 .map(guest::Guest::Attachment)
-                .unwrap_or_else(|| guest::Guest::SidePanel(self.panel_url.take().unwrap_or_default()));
+                .unwrap_or_else(|| {
+                    guest::Guest::SidePanel(self.panel_url.take().unwrap_or_default())
+                });
             let panel =
                 cx.new(|cx| guest::Panel::new(destination, root, profile, self.dark, w, cx));
             cx.subscribe(&panel, |this, source, _: &guest::Closed, cx| {

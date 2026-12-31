@@ -82,6 +82,8 @@ pub struct Task {
     pub age: String,
     pub pending: bool,
     pub human: bool,
+    pub order: f64,
+    pub proposal: bool,
     pub yolo: bool,
     pub chosen: String,
 }
@@ -107,6 +109,8 @@ pub struct Attachment {
 pub struct Message {
     pub id: String,
     pub request: String,
+    pub metadata: serde_json::Value,
+    pub waiting: bool,
     pub document: Option<content::Document>,
     pub activity: Option<content::activity::Activity>,
     pub card: Option<content::card::Card>,
@@ -115,18 +119,33 @@ pub struct Message {
     pub text: String,
     pub files: Vec<Attachment>,
 }
+#[derive(Clone)]
+pub enum Upload {
+    File(std::path::PathBuf),
+    Pasted(std::sync::Arc<gpui::Image>),
+}
+impl Upload {
+    pub fn name(&self) -> String {
+        match self {
+            Self::File(p) => p.file_name().unwrap_or_default().to_string_lossy().into(),
+            Self::Pasted(img) => format!("image-{}.{}", img.id, img.format.extension()),
+        }
+    }
+}
 pub struct Thread {
     pub views: std::collections::HashMap<usize, content::View>,
     pub activity: Option<content::activity::Activity>,
     pub skills: Vec<String>,
     pub body_folded: bool,
+    pub raw: std::collections::HashSet<String>,
+    pub inspected: Option<String>,
     pub sending: bool,
     pub empty: bool,
     pub messages: Vec<Message>,
     pub list: ListState,
     pub editor: Option<gpui::Entity<ui::editor::Editor>>,
     pub staged: Option<Pick>,
-    pub uploads: Vec<std::path::PathBuf>,
+    pub uploads: Vec<Upload>,
 }
 impl Default for Thread {
     fn default() -> Self {
@@ -139,6 +158,8 @@ impl Default for Thread {
             activity: None,
             skills: vec![],
             body_folded: false,
+            raw: Default::default(),
+            inspected: None,
             sending: false,
             empty: true,
             messages: vec![Message::default()],

@@ -46,6 +46,15 @@ pub fn summary(t: api::Task) -> Option<Task> {
             space: t.workspace_id?,
             id: t.id?,
         },
+        order: t.sort_order.filter(|v| *v != 0.).unwrap_or_else(|| {
+            t.created_at
+                .as_deref()
+                .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+                .map_or(0., |v| v.timestamp_millis() as f64 / 1000.)
+        }),
+        proposal: status == "notstarted"
+            && t.assignee.as_deref() == Some("human")
+            && t.created_by.as_deref() == Some("agent"),
         status,
         pending,
         human: t.assignee.as_deref() == Some("human"),
@@ -305,6 +314,8 @@ pub fn message(m: api::Message) -> Message {
             })
             .collect(),
         request: field("requestId", "request_id"),
+        metadata: meta,
+        waiting: m.waits_for_agent == Some(true) || m.not_delivered == Some(true),
         activity,
         card,
         surface,

@@ -99,7 +99,7 @@ impl Desktop {
             .gap(px(16.))
             .pb(px(if narrow { 80. } else { 0. }));
         for &status in groups(filter) {
-            let rows: Vec<_> = if self.demo || self.team().is_empty() {
+            let mut rows: Vec<_> = if self.demo || self.team().is_empty() {
                 &self.board.tasks
             } else {
                 &self.connection.team_tasks
@@ -116,6 +116,9 @@ impl Desktop {
                 !self.demo || self.team().is_empty() || matches!(t.key.id.as_str(), "t0" | "t1")
             })
             .collect();
+            if status == "notstarted" {
+                rows.sort_by(|a, b| a.order.total_cmp(&b.order));
+            }
             if rows.is_empty()
                 && (matches!(status, "blocked" | "rejected")
                     || status == "cron" && filter != "scheduled")
@@ -229,17 +232,86 @@ impl Desktop {
                         .font_weight(FontWeight::MEDIUM)
                         .when(!narrow, |d| d.w(px(120.)).text_right()),
                     );
+                let selected = task.key.clone();
+                let menu_key = task.key.clone();
+                let review = task.key.clone();
+                let task_proposal = task.proposal;
                 section = section.child(
-                    button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
-                        t.visit(path.clone())
-                    })
-                    .flex_col()
-                    .justify_center()
-                    .h(px(if narrow { 48. } else { 40. }))
-                    .child(line)
-                    .when(narrow, |d| {
-                        d.child(workspace().w_full().h(px(16.)).pl(px(16.)))
-                    }),
+                    row()
+                        .group("task-row")
+                        .relative()
+                        .flex_none()
+                        .child(
+                            button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
+                                t.visit(path.clone())
+                            })
+                            .flex_col()
+                            .min_w_0()
+                            .flex_1()
+                            .when(self.team().is_empty(), |d| {
+                                d.on_mouse_down(
+                                    gpui::MouseButton::Right,
+                                    cx.listener(move |t, _, _, cx| {
+                                        t.selected = selected.clone();
+                                        t.popup = Some(Popup::Task);
+                                        cx.notify();
+                                    }),
+                                )
+                            })
+                            .justify_center()
+                            .h(px(if narrow { 48. } else { 40. }))
+                            .child(line)
+                            .when(narrow, |d| {
+                                d.child(workspace().w_full().h(px(16.)).pl(px(16.)))
+                            }),
+                        )
+                        .when(status == "pending" && self.team().is_empty(), |d| {
+                            d.child(
+                                button(
+                                    format!("review-{}", task.key.id),
+                                    "Review",
+                                    p,
+                                    cx,
+                                    move |t, _, _| {
+                                        if task_proposal {
+                                            t.selected = review.clone();
+                                            t.popup = Some(Popup::Task)
+                                        } else {
+                                            t.visit(review.path("/tasks/pending"))
+                                        }
+                                    },
+                                )
+                                .p(px(6.))
+                                .child("Review"),
+                            )
+                        })
+                        .when(self.team().is_empty(), |d| {
+                            d.child(
+                                button(
+                                    format!("more-{}", task.key.id),
+                                    "Task actions",
+                                    p,
+                                    cx,
+                                    move |t, _, _| {
+                                        t.selected = menu_key.clone();
+                                        t.popup = Some(Popup::Task)
+                                    },
+                                )
+                                .absolute()
+                                .right(px(if status == "pending" { 62. } else { 0. }))
+                                .size(px(24.))
+                                .bg(rgb(p.stage))
+                                .invisible()
+                                .group_hover("task-row", |d| d.visible())
+                                .focus_visible(|d| d.visible())
+                                .justify_center()
+                                .child(icon(
+                                    icons::MENU,
+                                    16.,
+                                    p.quiet,
+                                )),
+                            )
+                        }),
                 );
             }
             list = list.child(section)
