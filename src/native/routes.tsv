@@ -1,5 +1,6 @@
 path	parent	outlets	add-on	requires	off	flags
-/	-	default=V035	-	-	same	-
+/	-	default=V028	-	-	same	-
+/analytics	-	default=V036	-	-	same	-
 /workspaces/new	-	default=V033	-	-	same	-
 /tasks/paused	-	default=V022	-	-	same	-
 /tasks/:filter	-	default=V028	-	-	same	-

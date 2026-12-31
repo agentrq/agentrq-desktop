@@ -12,6 +12,8 @@ import { closedAccount } from '../agentrq/frontend/src/utils/closedAccount.js'
 
 // The route matrix covers server flags. Here the same signed-in person
 // switches accounts while Stripe is on. Only the two API reads are fixtures.
+// Team export has its own API. Isolate it from the account landing check.
+vi.mock("../agentrq-pro/stripe/frontend/components/TeamExports.vue", () => ({ default: () => null }))
 const account = vi.hoisted(() => ({ id: 'owner', accountId: 'shared' }))
 vi.mock('../agentrq/frontend/src/api.js', async original => ({
   ...await original(), fetchUser: async () => account,

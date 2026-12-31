@@ -33,3 +33,4 @@ web-admin	agentrq-pro/stripe/frontend/components/PlanLowerDialog.vue
 web-admin	agentrq-pro/stripe/frontend/components/PriceField.vue
 web-admin	agentrq-pro/stripe/frontend/views/PlansAdminView.vue
 unreferenced	agentrq/frontend/src/components/Sparkline.vue
+web-admin	agentrq/frontend/src/views/AdminMaintenanceView.vue
