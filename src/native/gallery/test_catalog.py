@@ -33,7 +33,6 @@ class Catalog(unittest.TestCase):
     def test_owners(self):
         self.assertEqual(sum(len(r["props"]) for r in self.rows.values()), 836)
         self.assertEqual(sum(len(r["elements"]) for r in self.rows.values()), 7799)
-        self.assertIn("X001", self.rows["C040"]["children"])
         self.assertIn("SL019", self.rows["C069"]["children"])
         self.assertIn("F032", self.rows["C157"]["children"])
         self.assertEqual(self.rows["SL019"]["site"]["tag"], "slot")

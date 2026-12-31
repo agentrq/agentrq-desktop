@@ -1,16 +1,14 @@
 # AgentRQ Desktop: codebase notes
 
-The AgentRQ desktop app on Tauri (preview; Electron, in
-[agentrq/agentrq](https://github.com/agentrq/agentrq), is still the default).
+The native Rust desktop app lives in `src/native`.
 
 ## Layout
 
-- `src/tauri/` — the app: `core/` is pure Rust, `src-tauri/` the shell, `src/`
-  the `window.agentrq` bridge, the guest script and the extension host.
+- `src/tauri/` — the shared core and legacy shell: `core/` is pure Rust, `src-tauri/` the shell, `src/`
+  the `window.agentrq` bridge and the guest script.
 - `src/agentrq/` — agentrq/agentrq as a **pinned git submodule**. The renderer
-  is its `desktop/src/renderer` built from its `frontend/src`, the extension
-  host runs its `desktop/src/main/extensions` unchanged, the tests run its
-  `examples/extensions`, and the verify scripts build its `backend/`. A path
+  is its `desktop/src/renderer` built from its `frontend/src`, and
+  the verify scripts build its `backend/`. A path
   such as `desktop/…` or `frontend/…` in the notes means `src/agentrq/…`.
   Never edit it here: change agentrq, then move the pin in a pull request.
 - `src/agentrq-pro/` — agentrq/agentrq-pro, the paid add-ons, as a second

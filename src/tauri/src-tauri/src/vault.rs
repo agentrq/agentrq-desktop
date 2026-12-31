@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! The keys the cookie jars and the extension secrets are encrypted with, and
+//! The keys the cookie jars are encrypted with, and
 //! the encryption.
 //!
 //! Each key is random and lives in a file only this user can read, beside what

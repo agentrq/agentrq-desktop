@@ -5,7 +5,7 @@
 // CI's check that the app's own window never shows WebView2's notification
 // prompt, run in the main webview through AGENTRQ_E2E_INIT_SCRIPT. It asks to
 // notify, as the Workspace settings' Enable Push does, and sends the answer to
-// extensions-server.mjs through the app's proxy. A prompt would leave the
+// notifications-server.mjs through the app's proxy. A prompt would leave the
 // answer pending, and the step would run out of time.
 if (window.top === window) {
   const report = (step, value) =>

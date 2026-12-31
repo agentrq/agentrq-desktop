@@ -40,12 +40,12 @@ template bindings, user data and provider responses require additional cases.
 | --- | --- |
 | Entry and identity | V002 blank, unreachable and saved server, V016 login and signup, V015 lock, OS006–007 auth and return. Try signed out, resumed callbacks, expired session, multiple profiles, missing account and missing IDs. |
 | Shell and menus | V001, C031, C087, C134, U001–002, U030–034 and OS001–005. Collapse, switch tabs, drag, update, mute and reopen. Check native focus, tray and keyboard behavior against the platform rows. |
-| Navigation and shortcuts | C097 and C022. Cmd/Ctrl+K finds tasks, N creates, W and M switch workspace and machine, P opens Pano, ? opens help. C/T select chat or trajectory. On lists / searches and C creates. In Projects use C and / for projects or issues, S to work on an issue. Check typing targets, dialogs, arrows, Enter and Escape. Test extension contributions via `useExtensionShortcuts.js`. |
+| Navigation and shortcuts | C097 and C022. Cmd/Ctrl+K finds tasks, N creates, W and M switch workspace and machine, P opens Pano, ? opens help. C/T select chat or trajectory. On lists / searches and C creates. In Projects use C and / for projects or issues, S to work on an issue. Check typing targets, dialogs, arrows, Enter and Escape. |
 | Desktop keys | OS002 and `tauri/core/src/menu.rs` cover the global Cmd/Ctrl+Shift+N, Cmd/Ctrl+backslash panel toggle, zoom, full screen, edit, reload and window commands. Repeat with guest focus. JS018–027 cover terminal paste, Escape, interrupt, Tab, reverse Tab, arrows and Return. |
 | Nested chat | RV001–005, C080, V026. Open a task under a list or workspace, a board chat, Pano board or document chat and team chat. Change only the task ID, resize across the split breakpoint, navigate back and forward and check scroll and draft retention. |
-| Dialogs and drawers | C069, DY006, TP006 and SL019 cover the shell. Check div and form, panel and standard, anchored and centered, widths, danger, icon, footer, backdrop, dismissal and focus return. Search fixtures for modal, dialog, popover and menu. C033, C034, C036, OS009 and JS002–008 cover Mermaid, math, HTML, zoom and fallback. JS030 covers extension drawers, including missing providers and failure. |
+| Dialogs and drawers | C069, DY006, TP006 and SL019 cover the shell. Check div and form, panel and standard, anchored and centered, widths, danger, icon, footer, backdrop, dismissal and focus return. Search fixtures for modal, dialog, popover and menu. C033, C034, C036, OS009 and JS002–008 cover Mermaid, math, HTML, zoom and fallback. |
 | Permissions | C013, C083, C133 and D001 cover approvals, consent and grants. C098, C099, U003–008 and U045–051 cover guest loading, permission request, allow, block, timeout, list, revoke, full view and failure. Repeat with an empty list, saved decisions and a removed site. |
-| Generated content | DY018 dispatches the 20 A2UI types in A014. Check unknown type, model update, repeated children, pending and answered actions, failed validation, pinned and embedded cards. X001–017 cover the extension tree, including nested groups, tone, link refusal, changing options and preserved drafts. |
+| Generated content | DY018 dispatches the 20 A2UI types in A014. Check unknown type, model update, repeated children, pending and answered actions, failed validation, pinned and embedded cards. |
 | Settings | V005 account tabs include general, notifications, presets, connections, profile and danger. V034 workspace tabs include general, automations, notifications, memories, presets, skills, git, Slack, input, storage, danger and contributed tabs. Test initial query, invalid query, explicit tab selection, fork restrictions and dirty navigation. |
 | Server flags | Test all seven bundled add-ons in combination. Projects routes also need Teams. V019 replaces gated screens when off. Public invitations still load and can report refusal. DY019 maps organization and billing, DY030 maps sharing and webhooks. Exercise member, owner and read-only variants. Authz and Limits contribute no desktop route. DY021 and DY023 have no bundled provider here. |
 
@@ -82,7 +82,7 @@ tab. No payment or subscription was created.
 
 The Linux archive on task `0oTsMa6j211` also covers the other 134 Vue owners
 and JS001 in a Tauri test window. It replays test inputs with fixture
-providers, including generated A2UI children and the extension form. Of
+providers, including generated A2UI children. Of
 773 replays, 737 had layout boxes. Hidden states count as mounts. For the
 796 Boolean assignments, 472 were observed by instrumenting Vue mounts and
 updates in the pinned test suites and 324 by separate WebKit replays.

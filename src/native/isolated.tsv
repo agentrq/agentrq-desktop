@@ -41,8 +41,6 @@ C035	diff_view	C035-0	gallery/C035-0.png	372707c696014bb4acf1d7717e2102e95bdd7ee
 C036	drawer_frame	C036-0	gallery/C036-0.png	19b4f5736ee0ce2eb344a84de728a0ea2f823450109da8108f67519eab9d0b65	agentrq/frontend/test/agentDraftBody.test.js
 C037	emoji_picker	C037-0	gallery/C037-0.png	1573606ad27e0d3ce8fb2400b23a0b3255b77ae420f7528b3e5a7c63b5651afe	agentrq/frontend/test/taskDetailReactions.test.js
 C038	event_trigger_form	C038-0	gallery/C038-0.png	39d04933acd1c8c728454a76cacb3040a0f37cf1ed109582138005f637d83c0f	agentrq/frontend/test/eventsUi.test.js
-C040	extension_node	C040-0	gallery/C040-0.png	00557c38d96f9ba6eca90ea01a0841f8809b410de29288641cae0ea6cb707f99	agentrq/frontend/test/agentDraftBody.test.js
-C041	extension_view_panel	C041-0	gallery/C041-0.png	f1561bb05a3679ec135db86af26d4191d39c06513a708015dc6ba50bd1603f33	native/access.spec.mjs
 C042	field_clash	C042-0	gallery/C042-0.png	2c9d9babe7f46552b7ffe56ab74bb3c4def741c5faf487e2d8e14a265b998e1d	agentrq/frontend/test/formsChangedElsewhere.test.js
 C043	field_error	C043-0	gallery/C043-0.png	b785ad1b2ec2e26c2edc2d57addc0ac6b73b3eaf88ac80d478cc61b0d48405d8	agentrq-pro/projects/frontend/test/projectDialogs.test.js
 C044	fork_icon	C044-0	gallery/C044-0.png	fbf5a4ec2fdc0ae453102b1c85193d703685d2ea7ea2c451550b68505d7ed725	agentrq/frontend/test/accountStatsForks.test.js
@@ -91,7 +89,6 @@ C147	imported_files	C147-0	gallery/C147-0.png	4dfde8d5cccb8bf62353c5cf7c4be9f51a
 C148	imported_texts	C148-0	gallery/C148-0.png	e5d6196ca61e5c965f3396be6a60d0a48f484fb92417990888d52addea68ae94	agentrq/frontend/test/importData.test.js
 C149	imported_work	C149-0	gallery/C149-0.png	1579b170c5ef321916da2998b5aa210825be2970a5fb65d4669e1e46ddc8a468	agentrq/frontend/test/importData.test.js
 C151	sign_ups_off	C151-0	gallery/C151-0.png	d0b341211571cc943c1e2e2c45dfd0a973c6962c360ecbae96f7b641763be1eb	agentrq/frontend/test/signUpsOff.test.js
-D001	extension_grant_dialog	D001-0	gallery/D001-0.png	e5997e571c6638c45ab5753ef454c846792b59a3b9d5129e239e531a5c8160d0	agentrq/frontend/test/extensionSecretFields.test.js
 JS001	fixture_js001	JS001-0	gallery/JS001-0.png	e9d1294d0efd7af5ff80b939c23cfc840f6f237d73181567e98e924529d5f5a9	native/access.spec.mjs
 ORG001	invitation_summary	ORG001-0	gallery/ORG001-0.png	3fadc4fc56ceaf64fdcb5ef1fa84403f606ba753533a74a2acee4c6de1c7cf6f	agentrq-pro/authn/frontend/test/invitationPage.test.js
 ORG002	organization_panel	ORG002-0	gallery/ORG002-0.png	188d61a7f72ab7af0650def1697446f0054e4bee69168b87182aae709889bcab	agentrq-pro/authn/frontend/test/people.test.js

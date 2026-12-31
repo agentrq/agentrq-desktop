@@ -82,8 +82,6 @@ C036	drawer_frame	agentrq/frontend/src/components/DrawerFrame.vue
 C037	emoji_picker	agentrq/frontend/src/components/EmojiPicker.vue
 C038	event_trigger_form	agentrq/frontend/src/components/EventTriggerForm.vue
 C039	events_tabs	agentrq/frontend/src/components/EventsTabs.vue
-C040	extension_node	agentrq/frontend/src/components/ExtensionNode.vue
-C041	extension_view_panel	agentrq/frontend/src/components/ExtensionViewPanel.vue
 C042	field_clash	agentrq/frontend/src/components/FieldClash.vue
 C043	field_error	agentrq/frontend/src/components/FieldError.vue
 C044	fork_icon	agentrq/frontend/src/components/ForkIcon.vue
@@ -195,7 +193,6 @@ C150	left_behind	agentrq/frontend/src/components/LeftBehind.vue
 C151	sign_ups_off	agentrq/frontend/src/components/SignUpsOff.vue
 C152	task_blockers	agentrq/frontend/src/components/TaskBlockers.vue
 C153	waiting_on_label	agentrq/frontend/src/components/WaitingOnLabel.vue
-D001	extension_grant_dialog	agentrq/frontend/src/desktop/ExtensionGrantDialog.vue
 JS001	fixture_js001	agentrq/frontend/src/components/CodeText.js
 ORG001	invitation_summary	agentrq-pro/authn/frontend/components/InvitationSummary.vue
 ORG002	organization_panel	agentrq-pro/authn/frontend/components/OrganizationPanel.vue
@@ -257,8 +254,6 @@ TM024	workspace_sharing	agentrq-pro/teams/frontend/components/WorkspaceSharing.v
 TM025	workspace_team_skills	agentrq-pro/teams/frontend/components/WorkspaceTeamSkills.vue
 V001	app	agentrq/frontend/src/App.vue
 V002	connection_view	agentrq/frontend/src/desktop/ConnectionView.vue
-V003	extension_page_view	agentrq/frontend/src/desktop/ExtensionPageView.vue
-V004	extensions_view	agentrq/frontend/src/desktop/ExtensionsView.vue
 V005	account_settings_view	agentrq/frontend/src/views/AccountSettingsView.vue
 V006	event_detail_view	agentrq/frontend/src/views/EventDetailView.vue
 V007	events_view	agentrq/frontend/src/views/EventsView.vue

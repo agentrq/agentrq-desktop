@@ -8,22 +8,13 @@
  * as in every webview, and refuses it).
  *
  * Run before the page's own scripts, in every frame. A frame gets only the
- * notification answer below; the rest is the top frame's. A web page gets only the two
- * functions the shell calls, as fixed no-ops it cannot replace, so that what
- * the shell hands an Extension's page can never reach a site the guest moved
- * to in the meantime. An Extension's own page (`agentrq-ext:`) gets `window.agentrq.panel`, whose
- * `send` is a `POST` to its own address on that scheme; the shell decides
- * which Extension answers from the guest's own address, the browser-set
- * `Origin` and the token it handed this page once it loaded, never from
- * anything the page says. The token stays in this closure: the page's own
- * scripts can neither read it nor replace the function that receives it.
+ * notification answer below. The rest is for the top frame.
  *
  * On WebView2, which shows the shell a key before the page sees it, every
  * page also tells the shell when it left a key unhandled, so that a menu key
  * runs only then, as in Electron.
  *
- * `__WEBVIEW2__` is filled in by the shell: on Windows an Extension's page is
- * served as `http://agentrq-ext.<name>/`. So is `__NO_NOTIFICATIONS__`: on
+ * The shell fills __NO_NOTIFICATIONS__ on
  * macOS WKWebView can never show a site's notification, nor ask the person,
  * so a site, and each of its frames, is told it is denied (by the
  * Permissions API too) rather than left at a "default" that no answer ever
@@ -77,80 +68,4 @@
       true
     )
   }
-  const extensionPage = webview2
-    ? /^https?:$/.test(location.protocol) && location.hostname.startsWith('agentrq-ext.')
-    : location.protocol === 'agentrq-ext:'
-  const receive = (name, value) =>
-    Object.defineProperty(window, name, { value, writable: false, configurable: false })
-  if (!extensionPage) {
-    const ignore = () => {}
-    receive('__agentrqPanelToken', ignore)
-    receive('__agentrqPanelMessage', ignore)
-    return
-  }
-
-  // Taken now, before the page can replace them.
-  const post = window.fetch.bind(window)
-  const defer = window.setTimeout.bind(window)
-  const stringify = JSON.stringify
-  const listeners = new Set()
-  let token = null
-  let tokenArrived
-  const arrival = new Promise((resolve) => {
-    tokenArrived = resolve
-  })
-  receive('__agentrqPanelToken', (value) => {
-    token = String(value)
-    tokenArrived()
-  })
-  // What the Extension posts, handed over by the shell with the token: a
-  // listener that throws is reported, and the others still hear it.
-  receive('__agentrqPanelMessage', (value, message) => {
-    if (token === null || String(value) !== token) return
-    for (const listener of [...listeners]) {
-      try {
-        listener(message)
-      } catch (error) {
-        defer(() => {
-          throw error
-        }, 0)
-      }
-    }
-  })
-
-  const panel = Object.freeze({
-    /**
-     * Ask this page's Extension something; resolves with its answer.
-     *
-     * @returns {Promise<unknown>} rejects with the reason it was refused
-     */
-    send: async (message) => {
-      // Handed over once the page has loaded.
-      if (token === null) await arrival
-      const response = await post('/.agentrq/panel-send', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-agentrq-panel-token': token },
-        body: stringify(message),
-      })
-      const result = await response.json().catch(() => null)
-      if (!result?.ok) throw new Error(result?.reason ?? 'The extension did not answer.')
-      return result.reply
-    },
-    /**
-     * Called with whatever the Extension `post`s to its pages.
-     *
-     * @returns {() => void} unsubscribe
-     */
-    onMessage: (callback) => {
-      listeners.add(callback)
-      return () => listeners.delete(callback)
-    },
-  })
-
-  Object.defineProperty(window, 'agentrq', {
-    value: Object.freeze({ panel }),
-    enumerable: true,
-    writable: false,
-    configurable: false,
-  })
 })()

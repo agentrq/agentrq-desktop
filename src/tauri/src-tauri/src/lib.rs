@@ -14,14 +14,9 @@ mod commands;
 mod cookie_jar;
 mod event_source;
 mod events;
-mod ext_host;
-mod ext_node;
-mod extensions;
 mod network;
 mod notify;
-mod oauth_window;
 mod panel_permissions;
-mod panel_scheme;
 mod panic_log;
 mod profiles;
 mod scheme;
@@ -54,16 +49,11 @@ use tauri_plugin_updater::UpdaterExt;
 use agentrq_desktop_core::notifications::Notification;
 use event_source::Streams;
 use events::EventStream;
-use ext_host::ExtHost;
-use extensions::{HostDrawers, PickedFolder, Picker, ShellServices};
 use network::Network;
 use notify::{Desk, Feed, Notifier};
-use oauth_window::{HeldSignIn, SignIn};
 use profiles::{app_origin, Profiles, Shell};
 use scheme::{Assets, Scheme, MAIN_WEBVIEW};
 use sign_in::CookieWebview;
-use tauri::path::BaseDirectory;
-use tauri_plugin_dialog::DialogExt;
 
 /// The Vite dev server, when this is `tauri dev`. The scheme forwards to it,
 /// so dev and release share one origin.
@@ -525,17 +515,10 @@ impl<R: Runtime> SignInWindow for SignInWebview<'_, R> {
 
 /// Sign the active profile in, in a window on the real server and on that
 /// profile's webview storage. Never the system browser: the cookie would land
-/// in a jar the app cannot read. It waits for an authorisation window on that
-/// store, and holds others off while it is open (`oauth_window::open_sign_in`).
+/// in a jar the app cannot read.
 pub(crate) fn open_sign_in<R: Runtime>(app: &AppHandle<R>, start_url: String) {
-    oauth_window::open_sign_in(app, start_url, Box::new(open_sign_in_window));
-}
-
-fn open_sign_in_window<R: Runtime>(app: &AppHandle<R>, start_url: String, held: SignIn) {
     let profiles = app.state::<Arc<Profiles>>().inner().clone();
-    let id = held.profile().to_string();
-    // The held profile's own server, not the active one's: a switch may
-    // land between the check and here.
+    let id = profiles.active_id();
     let Some(server) = profiles.server_of_profile(&id) else {
         return;
     };
@@ -573,9 +556,7 @@ fn open_sign_in_window<R: Runtime>(app: &AppHandle<R>, start_url: String, held: 
     };
     // Closing it before it is done is giving up.
     let on_close = flow.clone();
-    let held = HeldSignIn::new(held);
     window.on_window_event(move |event| {
-        held.on_window_event(event);
         if let WindowEvent::Destroyed = event {
             if let Some(flow) = lock_flow(&on_close).as_mut() {
                 flow.on_closed();
@@ -598,66 +579,6 @@ async fn finish_sign_in<R: Runtime>(window: WebviewWindow<R>, flow: Flow, id: St
     }
 }
 
-/// The extension host: the bundled entry, run by the Node the Extensions page
-/// downloads into the app data dir. It starts only once an installed
-/// extension is enabled and that Node is there.
-fn extension_host<R: Runtime>(
-    app: &AppHandle<R>,
-    network: Arc<Network>,
-    notifier: Arc<Notifier>,
-    data_dir: std::path::PathBuf,
-) -> tauri::Result<Arc<ExtHost>> {
-    let node = ext_node::Node::new(&data_dir);
-    // What a quit mid-download left behind.
-    node.sweep();
-    let entry = app
-        .path()
-        .resolve("ext-host/agentrq-ext-host.mjs", BaseDirectory::Resource)?;
-    let args = vec![
-        entry.into(),
-        data_dir.clone().into(),
-        app.package_info().version.to_string().into(),
-    ];
-    let (emitter, authorizer) = (app.clone(), app.clone());
-    let services = ShellServices::new(
-        network,
-        data_dir.join("secrets.key"),
-        Box::new(move |method, params| match method {
-            "changed" => {
-                let _ = emitter.emit("agentrq:extensions:changed", params);
-            }
-            "verdictRefused" => notifier.verdict_refused(params),
-            _ => side_panel::host_told(&emitter, method, params),
-        }),
-        Box::new(move |url, redirect| {
-            Box::pin(oauth_window::for_host(authorizer.clone(), url, redirect))
-        }),
-    );
-    let host = ExtHost::on_node(node, args, data_dir, Arc::new(services));
-    app.manage(host.clone());
-    Ok(host)
-}
-
-/// `chooseFolder`'s dialog, off the async runtime: it blocks until closed.
-fn pick_folder<R: Runtime>(window: tauri::Window<R>) -> PickedFolder {
-    Box::pin(async move {
-        let picked = tauri::async_runtime::spawn_blocking(move || {
-            window
-                .dialog()
-                .file()
-                .set_title("Choose an extension folder")
-                .set_parent(&window)
-                .blocking_pick_folder()
-        })
-        .await;
-        picked
-            .ok()
-            .flatten()
-            .and_then(|path| path.into_path().ok())
-            .map(|path| path.to_string_lossy().into_owned())
-    })
-}
-
 pub fn run() {
     #[cfg(target_os = "macos")]
     chrome::hide_system_full_screen_item();
@@ -672,29 +593,15 @@ pub fn run() {
                 responder.respond(scheme.handle(&webview, request).await);
             });
         })
-        // An Extension's pages in the side panel, and their bridge. Only a
-        // panel guest is answered (`panel_scheme.rs`).
-        .register_asynchronous_uri_scheme_protocol("agentrq-ext", |ctx, request, responder| {
-            let app = ctx.app_handle().clone();
-            let label = ctx.webview_label().to_string();
-            tauri::async_runtime::spawn(async move {
-                let top = app
-                    .get_webview(&label)
-                    .and_then(|webview| webview.url().ok())
-                    .map(|url| url.to_string());
-                let token = side_panel::token(&app, &label);
-                let scheme = app.state::<panel_scheme::PanelScheme>();
-                let page = panel_scheme::Page {
-                    top_url: top.as_deref(),
-                    token: token.as_deref(),
-                };
-                responder.respond(scheme.handle(&label, page, &request).await);
-            });
-        })
         // Tauri would serve its own assets on every webview, a guest's too:
         // the app's window loads its page through `app` instead, so nothing
         // is served here.
-        .register_uri_scheme_protocol("tauri", |_, _| panel_scheme::app_internal())
+        .register_uri_scheme_protocol("tauri", |_, _| {
+            http::Response::builder()
+                .status(403)
+                .body(Vec::<u8>::new())
+                .unwrap()
+        })
         .invoke_handler(commands::handler())
         .setup(|app| {
             if let Ok(dir) = app.path().app_log_dir() {
@@ -711,14 +618,8 @@ pub fn run() {
                 network.clone(),
                 Arc::new(TauriDesk(handle.clone())),
             ));
-            let host =
-                extension_host(&handle, network.clone(), notifier.clone(), data_dir.clone())?;
-            let events = Arc::new(events::ToolReviewEvents::new(
-                notifier.clone(),
-                host.clone(),
-            ));
             let feed = Arc::new(Feed {
-                stream: EventStream::spawn(network.clone(), events),
+                stream: EventStream::spawn(network.clone(), notifier.clone()),
                 notifier: notifier.clone(),
             });
             let profiles = Arc::new(Profiles::new(
@@ -730,7 +631,6 @@ pub fn run() {
             ));
             profiles.sweep();
             profiles.watch();
-            app.manage(profiles.auth_windows());
             app.manage(profiles.clone());
             #[cfg(target_os = "macos")]
             if let Some(mtm) = objc2::MainThreadMarker::new() {
@@ -762,18 +662,11 @@ pub fn run() {
             });
             app.manage(network.clone());
             app.manage(Streams::default());
-            app.manage(Picker::<tauri::Wry>(Box::new(pick_folder)));
-            let drawers = HostDrawers {
-                host: host.clone(),
-                origin: Box::new(move || app_origin(&profiles.active_id())),
-            };
             let scheme = Scheme::new(network, assets, &dev_url(&handle))
-                .drawers(Box::new(drawers))
                 .on_proxied(Box::new(move |method, path| notifier.proxied(method, path)));
             app.manage(scheme);
             init_updater(&handle);
             let side_panel = side_panel::SidePanelState::new(&handle, Box::new(open_link));
-            app.manage(side_panel::scheme(host.clone()));
             app.manage(side_panel);
             app.manage(panel_permissions::PanelPermissions::default());
             app.manage(chrome::Chrome::new(data_dir));
@@ -782,8 +675,6 @@ pub fn run() {
             app_menu::install(&handle)?;
             let _ = app_menu::install_tray(&handle);
             chrome::install_hooks(&handle);
-            // Off the async runtime: the first check of Node hashes it.
-            tauri::async_runtime::spawn_blocking(move || host.boot());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -816,8 +707,6 @@ pub fn run() {
                 rebuild_main(app);
             }
             RunEvent::Exit => {
-                let host = app.state::<Arc<ExtHost>>().inner().clone();
-                host.kill_sync();
                 if let Some(installer) = app.try_state::<ExitInstaller>() {
                     (installer.0)();
                 }

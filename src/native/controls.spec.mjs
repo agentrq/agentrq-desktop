@@ -5,7 +5,6 @@
 import { test, expect } from 'vitest'
 import { createApp, h } from 'vue'
 import { CONTROL_SIZE, fieldClass } from '../agentrq/frontend/src/utils/formStyles.js'
-import ExtensionNode from '../agentrq/frontend/src/components/ExtensionNode.vue'
 import ModalShell from '../agentrq/frontend/src/components/ModalShell.vue'
 import { combinations } from './variants.mjs'
 import { observe } from './observe.mjs'
@@ -24,46 +23,6 @@ test('F001–F005 preserve the 24 field combinations', () => {
     }
   }
   expect(variants.size).toBe(24)
-})
-
-test('C040 renders nested inputs with supplied values and forwards changes', () => {
-  const inputs = []
-  const children = ['text', 'multiline', 'secret', 'number'].map(input => ({
-    type: 'field', input, label: input, key: input,
-  }))
-  children.push({ type: 'select', key: 'pick', options: [{ label: 'A', value: 'a' }] },
-    { type: 'toggle', key: 'on' })
-  const tones = ['default', 'muted', 'positive', 'warning', 'critical']
-  const node = { type: 'group', children: [
-    { type: 'heading', value: 'Title' },
-    ...tones.flatMap(tone => ['text', 'badge', 'button'].map(type => ({ type, tone, value: tone, label: tone }))),
-    { type: 'rows', items: [{ type: 'row' }, { type: 'row', href: 'https://example.org' }] },
-    { type: 'link' }, { type: 'link', href: 'https://example.org' }, { type: 'empty' },
-    { type: 'form', children, action: 'save' },
-  ] }
-  const mount = document.createElement('div')
-  document.body.append(mount)
-  const app = createApp(() => h(ExtensionNode, {
-    node, values: { text: 'draft', pick: 'a', on: true },
-    onInput: event => inputs.push(event),
-  }))
-  app.mount(mount)
-  expect(mount.querySelectorAll('a')).toHaveLength(2)
-  expect(mount.querySelectorAll('dd')).toHaveLength(2)
-  expect(mount.querySelectorAll('button')).toHaveLength(6)
-  for (const selector of ['section > span', 'section > p']) {
-    const tones = [...mount.querySelectorAll(selector)].slice(0, 5)
-    expect(new Set(tones.map(e => e.className)).size).toBe(5)
-  }
-  const fields = [...mount.querySelectorAll('input,textarea,select')]
-  expect(fields.map(field => field.type)).toEqual(['text', 'textarea', 'password', 'number', 'select-one', 'checkbox'])
-  expect(fields[0].value).toBe('draft')
-  expect(fields[4].value).toBe('a')
-  expect(fields[5].checked).toBe(true)
-  fields[5].click()
-  expect(inputs).toEqual([{ key: 'on', value: false }])
-  app.unmount()
-  mount.remove()
 })
 
 test('the WebDriver probe identifies mounted owners and omits input content', () => {

@@ -38,7 +38,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # src/agentrq: the renderer, the extension host and the scratch backend.
+          # src/agentrq: the renderer and the scratch backend.
           submodules: true
 
       - name: Set up Node.js
@@ -99,11 +99,6 @@ jobs:
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
-
-      # tauri-build checks resources exist: the extension host's bundle.
-      - name: Bundle the extension host
-        working-directory: src/tauri
-        run: npm run build:ext-host
 
       # tauri::generate_context! reads frontendDist, so it must exist.
       - name: Build the renderer
@@ -183,42 +178,6 @@ jobs:
               node test/e2e/pixel.mjs shots/linux-$mode-window.png "$want"
             done'
 
-      # WP9's acceptance: the five examples through window.agentrq in the real
-      # app, its steps reported to test/e2e/extensions-server.mjs, which also
-      # streams the guardrail a tool call to refuse and answers the
-      # supervisor's OAuth with a real redirect to agentrq://. An xdg-open
-      # first on PATH records any call: the OAuth window must make none.
-      - name: Extensions in the app (Linux)
-        if: runner.os == 'Linux'
-        working-directory: src/tauri
-        run: |
-          node test/e2e/extensions-server.mjs 39117 > extension-steps.txt &
-          SERVER=$!
-          export AGENTRQ_SERVER_URL=http://127.0.0.1:39117
-          export AGENTRQ_E2E_INIT_SCRIPT="$(sed "s|__EXAMPLES__|$(cd ../agentrq/examples/extensions && pwd)|" test/e2e/extensions.js)"
-          export XDG_DATA_HOME="$RUNNER_TEMP/agentrq-data"
-          mkdir -p "$RUNNER_TEMP/opener"
-          printf '#!/bin/sh\necho "$@" >> "%s"\n' "$RUNNER_TEMP/opened.txt" > "$RUNNER_TEMP/opener/xdg-open"
-          chmod +x "$RUNNER_TEMP/opener/xdg-open"
-          export PATH="$RUNNER_TEMP/opener:$PATH"
-          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c '
-            WEBKIT_DISABLE_DMABUF_RENDERER=1 src-tauri/target/release/agentrq-tauri &
-            APP=$!
-            for i in $(seq 1 180); do kill -0 '$SERVER' 2>/dev/null || break; sleep 1; done
-            kill $APP
-            wait $APP || true'
-          cat extension-steps.txt
-          if kill -0 $SERVER 2>/dev/null; then kill $SERVER; echo 'The steps never finished.'; exit 1; fi
-          wait $SERVER
-          if [ -s "$RUNNER_TEMP/opened.txt" ]; then echo 'xdg-open was called:'; cat "$RUNNER_TEMP/opened.txt"; exit 1; fi
-
-      # desktop/test/examples and the five examples through the bundled host,
-      # on the Node.js the acceptance above downloaded.
-      - name: The examples on the app's own Node.js (Linux)
-        if: runner.os == 'Linux'
-        working-directory: src/tauri
-        run: npm run test:sidecar -- "$RUNNER_TEMP/agentrq-data/com.agentrq.desktop.tauri/bin/node"
-
       - name: Screenshots and window background (macOS)
         if: runner.os == 'macOS'
         working-directory: src/tauri
@@ -268,7 +227,7 @@ jobs:
 
       # The app's own window never shows WebView2's notification prompt (the
       # Workspace settings' Enable Push): main-notifications.js asks, and
-      # extensions-server.mjs takes the answer, which must be "denied". A
+      # notifications-server.mjs takes the answer, which must be "denied". A
       # prompt leaves it unanswered. A runner's WebView2 denies on its own, so
       # the shell's handler must also say on stderr that it refused.
       - name: The window refuses notifications (Windows)
@@ -277,7 +236,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: |
-          $server = Start-Process node -ArgumentList 'test/e2e/extensions-server.mjs', '39118' -RedirectStandardOutput notify-steps.txt -PassThru -NoNewWindow
+          $server = Start-Process node -ArgumentList 'test/e2e/notifications-server.mjs', '39118' -RedirectStandardOutput notify-steps.txt -PassThru -NoNewWindow
           # Read now, or ExitCode stays empty once it has exited.
           $null = $server.Handle
           $env:AGENTRQ_SERVER_URL = 'http://127.0.0.1:39118'
@@ -322,7 +281,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # src/agentrq: the renderer, the extension host and the scratch backend.
+          # src/agentrq: the renderer and the scratch backend.
           submodules: true
 
       - name: Set up Node.js

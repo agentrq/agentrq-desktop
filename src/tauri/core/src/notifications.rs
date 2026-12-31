@@ -247,27 +247,6 @@ pub fn map_event_to_notification(event: &Value, options: &MapOptions) -> Option<
     })
 }
 
-/// The notification for an extension's answer to a permission request that did
-/// not reach the agent, in the server's words: it may keep the answer for the
-/// agent's next connection, or not have used it.
-/// `None` when the workspace is muted.
-pub fn refused_verdict(refused: &Value, muted_workspaces: &[String]) -> Option<Notification> {
-    let text = |key: &str| js_string(refused.get(key));
-    let (workspace_id, task_id) = (text("workspaceId"), text("taskId"));
-    if muted_workspaces.contains(&workspace_id) {
-        return None;
-    }
-    Some(Notification {
-        title: format!(
-            "{}'s answer did not reach the agent",
-            truncate(&text("name"), 40)
-        ),
-        body: truncate(&text("reason"), 240),
-        route: format!("/workspaces/{workspace_id}/tasks/{task_id}"),
-        tag: format!("verdict-refused-{task_id}"),
-    })
-}
-
 /// The task ID a reply/respond request names, or `None` when the request is
 /// neither.
 ///
@@ -1450,23 +1429,6 @@ mod tests {
                 "{path}"
             );
         }
-    }
-
-    #[test]
-    fn words_a_refused_verdict_as_the_server_did() {
-        let refused = json!({
-            "name": "guardrail", "reason": "Not reachable.", "workspaceId": "w1", "taskId": "t1",
-        });
-        assert_eq!(
-            refused_verdict(&refused, &["w2".to_string()]),
-            Some(Notification {
-                title: "guardrail's answer did not reach the agent".into(),
-                body: "Not reachable.".into(),
-                route: "/workspaces/w1/tasks/t1".into(),
-                tag: "verdict-refused-t1".into(),
-            })
-        );
-        assert_eq!(refused_verdict(&refused, &["w1".to_string()]), None);
     }
 
     #[test]

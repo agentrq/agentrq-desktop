@@ -115,14 +115,6 @@ describe('window.agentrq', () => {
 
   it('defaults the options of an install and the context of an entry, as the contract does', async () => {
     const agentrq = bridge.createBridge('Linux')
-    await agentrq.extensions.installLocal('/x')
-    expect(tauri.invoke).toHaveBeenLastCalledWith('extensions_install_local', { path: '/x', grant: null, config: null })
-    await agentrq.extensions.installFromCatalogue('o/r', { grant: 'g' })
-    expect(tauri.invoke).toHaveBeenLastCalledWith('extensions_install_catalogue', { fullName: 'o/r', grant: 'g', config: null })
-    await agentrq.extensions.entries('page')
-    expect(tauri.invoke).toHaveBeenLastCalledWith('extensions_entries', { surface: 'page', context: {} })
-    await agentrq.extensions.invoke('t')
-    expect(tauri.invoke).toHaveBeenLastCalledWith('extensions_invoke', { target: 't', context: {} })
   })
 
   it('declares the Tauri side-panel guest', () => {
@@ -213,7 +205,6 @@ describe('an on* listener', () => {
   })
 
   it.each([
-    ['extensions', 'onChanged', 'agentrq:extensions:changed'],
     ['downloads', 'onFinished', 'agentrq:downloads:finished'],
     ['sidePanel', 'onOpen', 'agentrq:side-panel:open'],
     ['sidePanel', 'onPermissionRequest', 'agentrq:side-panel:permission-request'],
@@ -228,7 +219,7 @@ describe('an on* listener', () => {
 
   it('unsubscribes with the function it returns', async () => {
     const { unlisten } = fakeListen()
-    const off = bridge.createBridge('Linux').extensions.onChanged(() => {})
+    const off = bridge.createBridge('Linux').sidePanel.onPermissionSettled(() => {})
     await Promise.resolve()
     await Promise.resolve()
     expect(off()).toBeUndefined()

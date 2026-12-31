@@ -21,7 +21,6 @@ pub fn resolve(url: &str) -> Route {
     let outlets = TABLE
         .lines()
         .skip(1)
-        .filter(|line| !line.ends_with("\tout-of-scope"))
         .filter_map(|line| {
             let mut fields = line.split('\t');
             let pattern = fields.next()?.trim_end_matches('/');
@@ -69,10 +68,6 @@ mod tests {
             let path = fields.next().unwrap();
             let outlets = fields.nth(1).unwrap();
             let route = resolve(path);
-            if line.ends_with("\tout-of-scope") {
-                assert_eq!(route.main, "V019");
-                continue;
-            }
             for id in [Some(route.main), route.chat].into_iter().flatten() {
                 let _ = crate::screens::renderer(id);
             }

@@ -99,17 +99,13 @@ pub const DENY: &str = "deny";
 pub struct SidePanel<H: SidePanelHost> {
     host: H,
     platform: String,
-    webview2_ext_urls: bool,
 }
 
 impl<H: SidePanelHost> SidePanel<H> {
-    /// `platform` is `process.platform`. `webview2_ext_urls` is
-    /// True on Windows (the shell's `WEBVIEW2` const): see `normalize_ext_url`.
-    pub fn new(host: H, platform: &str, webview2_ext_urls: bool) -> Self {
+    pub fn new(host: H, platform: &str) -> Self {
         Self {
             host,
             platform: platform.to_string(),
-            webview2_ext_urls,
         }
     }
 
@@ -167,10 +163,7 @@ impl<H: SidePanelHost> SidePanel<H> {
     }
 
     fn navigation_options<'a>(&self, server_url: &'a str) -> NavigationOptions<'a> {
-        NavigationOptions {
-            server_url,
-            webview2_ext_urls: self.webview2_ext_urls,
-        }
+        NavigationOptions { server_url }
     }
 
     /// `setWindowOpenHandler`. Never a second window. A page that asks for one
@@ -283,7 +276,7 @@ mod tests {
             calls: calls.clone(),
             destroyed,
         };
-        (SidePanel::new(host, platform, false), calls)
+        (SidePanel::new(host, platform), calls)
     }
 
     fn key(key: &str, modifiers: &str) -> KeyInput {
@@ -479,7 +472,7 @@ mod tests {
 
     #[test]
     fn carries_on_without_a_broker() {
-        let panel = SidePanel::new(BareHost, "linux", false);
+        let panel = SidePanel::new(BareHost, "linux");
         panel.did_start_navigation(
             1,
             Some(NavigationStart {

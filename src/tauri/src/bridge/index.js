@@ -185,31 +185,6 @@ export function createBridge(userAgent) {
         ),
     },
 
-    extensions: {
-      state: () => invoke('extensions_state'),
-      refresh: () => invoke('extensions_refresh'),
-      chooseFolder: () => invoke('extensions_choose_folder'),
-      installLocal: (path, { grant = null, config = null } = {}) =>
-        invoke('extensions_install_local', { path, grant, config }),
-      installFromCatalogue: (fullName, { grant = null, config = null } = {}) =>
-        invoke('extensions_install_catalogue', { fullName, grant, config }),
-      uninstall: (name) => invoke('extensions_uninstall', { name }),
-      setEnabled: (name, enabled) => invoke('extensions_set_enabled', { name, enabled }),
-      configure: (name, values) => invoke('extensions_configure', { name, values }),
-      setHookConsent: (name, level) => invoke('extensions_set_hook_consent', { name, level }),
-      supervisor: () => invoke('extensions_supervisor'),
-      authorize: () => invoke('extensions_authorize'),
-      deauthorize: () => invoke('extensions_deauthorize'),
-      onChanged: (callback) => subscribe('agentrq:extensions:changed', (detail) => callback(detail)),
-      entries: (surface, context = {}) => invoke('extensions_entries', { surface, context }),
-      drawer: (format) => invoke('extensions_drawer', { format }),
-      invoke: (target, context = {}) => invoke('extensions_invoke', { target, context }),
-      // This app's own, not the contract's: it downloads Node for the extension host.
-      downloadNode: () => invoke('extensions_download_node'),
-      cancelNodeDownload: () => invoke('extensions_cancel_node_download'),
-      onNodeProgress: (callback) => subscribe('agentrq:extensions:node-progress', (detail) => callback(detail)),
-    },
-
     updates: {
       get: () => invoke('update_get'),
       check: () => invoke('update_check'),
@@ -230,7 +205,6 @@ export function createBridge(userAgent) {
       onToggle: (callback) => subscribe('agentrq:side-panel:toggle', () => callback()),
       onOpen: (callback) => subscribe('agentrq:side-panel:open', (url) => callback(url)),
       onFind: (callback) => subscribe('agentrq:side-panel:find', () => callback()),
-      pages: () => invoke('side_panel_pages'),
       openExternal: (url) => invoke('side_panel_open_external', { url }),
       onPermissionRequest: (callback) =>
         subscribe('agentrq:side-panel:permission-request', (question) => callback(question)),

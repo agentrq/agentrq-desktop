@@ -10,8 +10,7 @@
  * links go, how wide the panel may be. They cannot say whether a real webview
  * honours them: that a guest really is made, that a page's own redirect really
  * stays in the panel, that a reload of the app really takes every guest with
- * it, that an Extension's page really reaches its Extension and nothing else,
- * and that the Extension really reaches its page and the panel.
+ * it.
  *
  * The app is the real debug build on a scratch backend, signed in as the root
  * user, on a task whose message links to a stand-in site (lib/site.mjs).
@@ -20,9 +19,6 @@
  * own controls in the main page. A guest's death is a silence: its page beats
  * every 100 ms, so "closed" is read as "will never beat again", measured
  * against a page that is known to have started later, never as a wait.
- *
- * The Extension is a real one, installed through the Extensions bridge and
- * run by the extension host on the Node.js the app downloads from nodejs.org.
  *
  * What only a real OS can do is not here: SKIPPED says what, and why.
  *
@@ -40,64 +36,11 @@ import { stubShell } from './lib/shell-stub.mjs'
 import { DOWNLOAD_BODY, DOWNLOAD_NAME, startSite } from './lib/site.mjs'
 import { waitFor } from './lib/webdriver.mjs'
 
-const EXTENSION = 'verify-notes'
-const EXTENSION_PAGE = `agentrq-ext://${EXTENSION}/panel/index.html`
-
-/** The Extension: it echoes what its page sends, and posts to it, or opens the panel, when asked. */
-const extensionFiles = {
-  'package.json': JSON.stringify({ name: EXTENSION, version: '1.0.0', type: 'module', main: 'index.js', private: true }),
-  'agentrq-extension.json': JSON.stringify({
-    name: EXTENSION,
-    displayName: 'Verify notes',
-    version: '1.0.0',
-    description: 'The side panel verify script\'s Extension.',
-    license: 'MIT',
-    engines: { agentrq: '>=0.9' },
-    provides: { panels: [{ id: 'notes', label: 'Notes', entry: 'panel/index.html' }] },
-    artifact: { release: 'v1.0.0', asset: `${EXTENSION}-1.0.0.tgz`, sha256: '0'.repeat(64) },
-  }),
-  'index.js': `export const name = ${JSON.stringify(EXTENSION)}
-export const inject = ['panel']
-export function apply(ctx) {
-  ctx.panel.onMessage((message) => {
-    if (message?.type === 'post') setTimeout(() => ctx.panel.post({ type: 'posted', n: message.n }), 50)
-    if (message?.type === 'show') return ctx.panel.open({ url: message.url })
-    return { echo: message }
-  })
-}
-`,
-}
-
-/** The page an Extension shows in the panel: it asks its Extension, and tells the site. */
-const extensionPage = (origin) => `<!doctype html><html><body><script>
-  const gid = 'ext-' + Math.random().toString(36).slice(2);
-  const tell = (what) => { new Image().src = ${JSON.stringify(origin)} + '/beacon?gid=' + gid + '&' + what; };
-  const panel = window.agentrq && window.agentrq.panel;
-  tell('hello=1&page=' + location.pathname + '&keys=' + Object.keys(window.agentrq || {}).join() +
-    '&send=' + typeof (panel && panel.send) + '&node=' + typeof require);
-  // What the Extension posts, told to the site.
-  panel.onMessage((message) => tell('posted=' + encodeURIComponent(JSON.stringify(message))));
-  // Asked to post, once the page listens; and, given an address, to open the panel there.
-  panel.send({ type: 'post', n: 3 });
-  const show = new URLSearchParams(location.search).get('show');
-  if (show) panel.send({ type: 'show', url: show });
-  // Something to hand back to the Extension, and to be handed back.
-  panel.send({ type: 'ping', n: 7 }).then(
-    (answer) => tell('answer=' + encodeURIComponent(JSON.stringify(answer))),
-    (err) => tell('answer-failed=' + encodeURIComponent(String(err))));
-  // Another Extension's pages, and the Extension's own code, are not served.
-  fetch('agentrq-ext://' + ${JSON.stringify(EXTENSION)} + '/index.js').then((r) => tell('code=' + r.status), () => tell('code=error'));
-  // Asking to speak for somebody else changes nothing: the shell reads the sender.
-  panel.send({ type: 'ping', to: 'other' }).then((a) => tell('forged=' + typeof a), () => tell('forged=failed'));
-  setInterval(() => tell('beat=1'), 100);
-</script></body></html>`
-
 let backend
 let app
 let site
 let blocker
 let shell
-let dir
 let home
 
 const results = []
@@ -113,15 +56,11 @@ const SKIPPED = [
 
 await runVerify(
   async () => {
-    dir = await mkdtemp(join(tmpdir(), 'agentrq-verify-panel-'))
     home = await mkdtemp(join(tmpdir(), 'agentrq-verify-app-'))
     backend = await startBackend()
     site = await startSite()
     blocker = await startSite()
     shell = process.platform === 'linux' ? await stubShell() : null
-    await mkdir(join(dir, 'panel'))
-    await writeFile(join(dir, 'panel/index.html'), extensionPage(site.origin))
-    for (const [file, text] of Object.entries(extensionFiles)) await writeFile(join(dir, file), text)
     // launchApp points XDG_CONFIG_HOME at `home`, where WebKitGTK looks up
     // the Downloads folder: a run saves into a folder of its own.
     const downloads = join(home, 'Downloads')
@@ -175,18 +114,6 @@ await runVerify(
     })()`)
     const taskPath = `/workspaces/${ids.workspace}/tasks/${ids.task}`
 
-    // The Extension, installed as the Extensions page does: Node first. The
-    // download can outlast a script's run, so the page keeps the outcome.
-    await page(`(window.__verifyInstalled = null, (async () => {
-      const ext = window.agentrq.extensions
-      if (!(await ext.state()).node?.installed) {
-        const node = await ext.downloadNode()
-        if (!node?.ok) return node
-      }
-      return ext.installLocal(${JSON.stringify(dir)}, { grant: null })
-    })().then((answer) => (window.__verifyInstalled = answer ?? {}), (err) => (window.__verifyInstalled = { reason: String(err) })), true)`)
-    const installed = await inPage('the Extension to be installed', 'window.__verifyInstalled', { timeout: 300000 })
-    record('the Extension installs, Node.js and all', installed.ok === true, JSON.stringify(installed))
     /** Load the task and wait until it has drawn, with the panel as the page remembered it. */
     const openTask = async () => {
       // The old document is told apart from the new by a marker only it has.
@@ -582,33 +509,6 @@ await runVerify(
       record(notificationChecks, false, `CI must have Linux's stand-in notification server (python3-gi) and xdotool: ${shell?.notifications ? '' : 'no notification server; '}${xdotool ? '' : 'no xdotool'}`)
     } else SKIPPED.push(skip(notificationChecks, 'needs Linux\'s stand-in notification server and xdotool'))
 
-    // ── an Extension's page ─────────────────────────────────────────────────
-    since = mark()
-    await type(EXTENSION_PAGE)
-    const ext = await hello('the Extension\'s page to load', '/panel/index.html', since)
-    record('an Extension\'s page opens in the panel', true, EXTENSION_PAGE)
-    record('its page has the panel bridge and nothing else', ext.said.keys === 'panel' && ext.said.send === 'function' && ext.said.node === 'undefined',
-      JSON.stringify({ keys: ext.said.keys, send: ext.said.send, node: ext.said.node }))
-    const answer = await site.hit('the Extension to answer', (h) => h.query.get('gid') === ext.gid && (h.query.has('answer') || h.query.has('answer-failed')))
-    const said = answer.query.get('answer')
-    record('what the page sends reaches its Extension, and the answer comes back', said !== null && JSON.parse(said).echo?.n === 7, said ?? answer.query.get('answer-failed'))
-    const code = await site.hit('the Extension\'s own code to be asked for', (h) => h.query.get('gid') === ext.gid && h.query.has('code'))
-    record('the Extension\'s own code is never served', code.query.get('code') === '404', code.query.get('code'))
-    const forged = await site.hit('the forged message to be answered', (h) => h.query.get('gid') === ext.gid && h.query.has('forged'))
-    record('a message cannot choose another recipient', forged.query.get('forged') === 'object', forged.query.get('forged'))
-    await stillAlive(ext.gid)
-    const chosen = (await address()) === EXTENSION_PAGE
-    record('the address shows the Extension\'s page', chosen, await address())
-    const posted = await site.hit('the Extension to post to its page', (h) => h.query.get('gid') === ext.gid && h.query.has('posted'))
-    record('what the Extension posts reaches its page', JSON.parse(posted.query.get('posted')).n === 3, posted.query.get('posted'))
-    // The Extension opens the panel at an address of its choosing.
-    since = mark()
-    const shown = `${site.origin}/second`
-    await type(`${EXTENSION_PAGE}?show=${encodeURIComponent(shown)}`)
-    await hello('the page the Extension opened to load', '/second', since)
-    await addressIs(shown)
-    record('the Extension can open the panel at an address', true, shown)
-
     // ── a reply while a task is open ────────────────────────────────────────
     // Leaving a task with messages for one with none opens its description,
     // which once squeezed the conversation until replies arrived out of sight.
@@ -693,7 +593,6 @@ await runVerify(
     await site?.stop()
     await blocker?.stop()
     await backend?.stop()
-    if (dir) await rm(dir, { recursive: true, force: true })
     if (home) await rm(home, { recursive: true, force: true })
   }
 )

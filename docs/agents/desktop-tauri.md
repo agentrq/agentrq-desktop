@@ -9,7 +9,7 @@
 
 - **Pure logic goes in `core/`**, which has no Tauri dependency and a 100% line
   gate. `src-tauri/src/lib.rs` is wiring only and is outside the gate.
-- **`chrome.rs`, `app_menu.rs`, `side_panel/`'s platform files and `handlers.rs`, `notify/macos.rs`, and `oauth_window/handlers.rs`
+- **`chrome.rs`, `app_menu.rs`, `side_panel/`'s platform files and `handlers.rs`, `notify/macos.rs`
   are wiring and outside the coverage gate too**; a rule goes in `core/` or a
   gated file with its test. `side_panel.rs` is gated: llvm-cov counts a closure
   per generic instance, so keep closures out of its commands. An async command whose
@@ -55,11 +55,11 @@
 
 ## The bridge and its commands
 
-- **`bridge/index.js` keeps agentrq's `desktop/src/contract.js` member for member**:
+- **`bridge/index.js` keeps agentrq's `desktop/src/contract.js` for supported features**:
   each call invokes the command the contract names, with its payload keys, and each
   listener hears the event it names. `test/parity.test.js` holds the bridge to it, so
   a contract change fails CI here until the bridge follows. `commands.rs` holds one
-  command per call, sometimes with one in a module of its own (`extensions.rs`), which
+  command per call, which
   the parity test then reads too.
 - **A new command is five places:** `commands.rs`, its `generate_handler!`, `COMMANDS` in
   `build.rs`, `capabilities/main.json` (`allow-<name-with-dashes>`) and the bridge. Naming
@@ -69,7 +69,7 @@
   turns a key the bridge misspelled (`fileUrl` for `rawUrl`) into `None`, silently.
   The parity test checks every implemented command's parameter names against the bridge.
 - **Scope the capability with `webviews`, never `windows`.** A window grant also covers
-  every child webview in it, so side-panel guests and `agentrq-ext:` pages would
+  every child webview in it, so side-panel guests would
   inherit all our commands. Guests get no capability; a test reads every capability
   file and every `tauri*.conf.json` (Tauri merges the platform ones itself), refuses
   a glob in a label, and finds no `add_capability` in the shell.
@@ -110,7 +110,7 @@
   is exempt, with nosniff kept.**
 - **The app registers its own `tauri` scheme, a 403**, so no guest reaches the
   built-in asset server (`tauri://localhost`, `http://tauri.localhost`).
-- **The jars' and the extension secrets' keys are random files, never the OS
+- **The jars' keys are random files, never the OS
   keychain** (`vault::load_key`): on macOS an unsigned or re-signed build makes
   the keychain prompt for the login password, and a refusal signed every profile
   out.
@@ -136,20 +136,6 @@
   passing back what `cookies()` gave deletes nothing.
 - **Windows' `delete_cookie` is asynchronous.** Check the deletion after the next
   navigation, never straight after the call.
-- **The supervisor's authorisation window is lent the jar's cookies for its page**
-  (SameSite kept), and its `Lease` takes them back before the window is destroyed,
-  even when the run is dropped; every close waits for that, for 20 s at most, then
-  destroys it anyway: a stuck take-back would leave a window nothing can close. The
-  redirect is matched exactly and cancelled; on Windows wry never asks about
-  subframes, so `handlers.rs` guards them and external launches. WebKit asks about
-  a subframe as the page, so there `supervisor-auth.js`'s state check is the guard.
-- **A sign-in, or removing a profile, first ends that profile's authorisation
-  window and waits for its take-back** (`OAuthWindows::close_for`). They share the
-  store: a sign-in would move the lent `at` into the jar, and a removal would
-  delete a store still in use. While a sign-in window is open, an authorisation on
-  its store is refused (`OAuthWindows::sign_in`): its take-back would delete the
-  session the sign-in set. The window shows the held profile's store, never the
-  active one read again; a profile switch during the take-back drops the sign-in.
 
 ## Profiles and the main window
 
@@ -181,12 +167,7 @@
 - **On Linux, Tauri stacks child webviews in a GtkBox**, so the side panel lands
   below the page. Put the main webview in a GtkOverlay and place the child with
   `get-child-position`.
-- **Every webview but `main` gets 403 from the `app` scheme**, and only a
-  `panel-guest-*` gets anything from `agentrq-ext`: schemes are app-wide. A guest
-  has no capability, so its bridge is a `POST` to `/.agentrq/panel-send` on
-  `agentrq-ext`, routed by the guest's own URL. It must carry the guest's token,
-  which Rust pushes to the top frame on each load: WebKit sends no `Origin` on a
-  same-origin custom-scheme request, so a missing `Origin` proves nothing.
+- **Every webview but `main` gets 403 from the `app` scheme**. A guest has no capability.
 - **Every guest is destroyed when `main` starts a load** (reload, crash, sign-out,
   profile switch); the new page knows none of them.
 - **A guest's downloads go through `chrome::on_download`, as `main`'s do.** With
@@ -306,50 +287,6 @@
   `requestPermission()` without a person's click, which Chromium does not.
   WebView2 shows its own (runtime 128+), and `main` refuses one without a
   prompt. WKWebView cannot, so `panel.js` tells a site and its frames `denied`.
-
-## Extensions
-
-- **Extensions run in a Node process, `agentrq-ext-host`**, which imports
-  `desktop/src/main/extensions/*` unchanged; never fork them here. `tauri-build`
-  refuses to build until `dist/ext-host/` exists: run `npm run build:ext-host`.
-- **Node is never bundled; only `extensions_download_node` downloads it**, on the
-  person's click, and every other command answers `needsNode`. The pins live only
-  in `core::ext_node`; take a bump's hashes and sizes from the real archives.
-- **The binary is checked against its pin, never a file beside it**, which whoever
-  can write the binary can rewrite. The cache on size and mtime is a same-user gap,
-  moot since that user can edit the extensions. A sandboxed (App Store) build could
-  not run a downloaded Node at all.
-- **The host starts only when an installed extension is enabled.** A call a page
-  makes on every render (`entries`, `panelPages`, `drawerFor`) never starts it
-  (`core::ext_host::answer_without_host`), or every page load would spawn Node.
-- **The sidecar's stdout is the wire.** `main.js` sends `console.log` and stdout
-  to stderr before anything loads; an extension's print would otherwise end the
-  host.
-- **Every host is forked on `ext_host::fork`'s one thread, which never exits.** On
-  Linux `PR_SET_PDEATHSIG` fires when the forking *thread* exits: forked on a tokio
-  blocking thread, the host was killed 10 s after launch.
-- **A call past its deadline fails alone.** Only a missed `ping`, which `rpc.js`
-  answers ahead of every handler, kills the host, and that kill blames no
-  extension: three slow renders must not disable everything running.
-- **Extension secrets have a key file of their own** (`secrets.key`), read
-  under the vault's lock: two asks at once must not each make a key.
-- **A host call waits for `start`.** One that arrives while it runs and installs
-  what it is loading would load that extension twice.
-- **A hang blames the extension being loaded**, so three of them disable it, as a
-  crash does; a hang with nothing loading blames none.
-- **Tool-call reviews are asked in order and awaited apart** (`ask_running`, 32 at
-  most). `call` awaits the Node check first, so concurrent calls lose their order.
-  Only events with a pending tool call are sent (`awaits_review`), so others never
-  fill the 32; past them a tool call skips the guardrails and the person answers it.
-- **The panel bridge is agentrq's `side-panel/bridge.js`, run in the host; Rust only routes.**
-  A page's send goes to `panelSend` with the address Rust read off the guest, never
-  one the request names. `post` must count pages at once, so Rust keeps the host
-  told which Extensions have a page open (`panelOpen`, re-sent to every new host).
-  A post's script checks the page's `location` first, and a website gets fixed
-  no-op receivers: the guest may have left for a site since its token was read.
-- **The 1 MB message cap does not bound memory.** Tauri's scheme handler is
-  handed the whole body, already read, so any page can make the shell buffer a
-  large POST before it is refused; the protocol API offers no way to stop sooner.
 
 ## Releases, bundles and updater
 

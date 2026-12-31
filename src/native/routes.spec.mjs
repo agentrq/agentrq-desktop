@@ -51,6 +51,7 @@ test('all desktop paths, nested outlets and server gates match the review', asyn
   async function visit(records, parent = '') {
     for (const record of records) {
       const path = record.path.startsWith('/') ? record.path : parent + '/' + record.path
+      if (path === "/extensions" || path.startsWith("/extensions/")) continue
       const { meta = {}, redirect, component, components = component ? { default: component } : {} } = record
       const targets = async addons => {
         server.addons = addons
@@ -73,7 +74,6 @@ test('all desktop paths, nested outlets and server gates match the review', asyn
         }
       }
       const flags = Object.keys(meta).filter(key => key !== 'addOn' && meta[key])
-      if (path === "/extensions" || path.startsWith("/extensions/")) flags.push("out-of-scope")
       if (record.props?.signUp) flags.push('signUp')
       rows.push([path, parent || '-', on, meta.addOn || '-', required.join('+') || '-', on === off ? 'same' : off, flags.join(',') || '-'].join('\t'))
       await visit(record.children ?? [], path)

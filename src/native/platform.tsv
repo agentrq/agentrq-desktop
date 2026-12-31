@@ -51,65 +51,55 @@ line	feature or members	native owner	reference test to port	Linux	macOS	Windows
 103	Find in page	Guest host	`core::side_panel::wire`, `core::side_panel::find`, `src-tauri::side_panel`	open	open	open
 104	Site permissions bar, list, timeout	Site permissions	`core::side_panel::permissions`, `core::side_panel::permission_store`, `core::side_panel::platform_permissions`, `src-tauri::panel_permissions`	open	open	open
 105	A site's notifications: asked, shown, clicked, named for the site, limited, refused once removed or blocked	Site permissions	`core::side_panel::platform_permissions`, `core::side_panel::site_notifications`, `src-tauri::notify`, `panel-init.test.js`	open	open	open
-106	`agentrq-ext://` extension pages and their bridge	Extension host	`core::side_panel::ext_scheme`, `core::side_panel::child`, `src-tauri::panel_scheme`, `src-tauri::side_panel`, `panel-init.test.js`, `ext-host-runtime.test.js`	out-of-scope	out-of-scope	out-of-scope
-112	`file://` links: safe files open, others revealed	Files	`core::files`	open	open	open
-113	Copy-link button, shell clipboard	Files	A `verify-markdown-links` (with `xclip`) / M30	open	open	open
-114	Downloads: saved to Downloads, numbered, announced with their path, revealed	Files	`core::downloads`	open	open	open
-115	Folder chooser	File picker	M31	open	open	open
-116	Native emoji panel	Composer	`core::emoji_panel`	open	open	open
-117	Dictation (microphone)	Composer	M33	open	open	open
-118	Files dropped on the chat box, the new task box and a panel site	Drop target	M48	open	open	open
-124	Window shown on first load, background follows the theme	Window	`core::theme`	open	open	open
-125	Window position and size kept, clamped to the displays	Window	`core::window_state`, `core::normal_bounds`, `src-tauri::chrome_state`	open	open	open
-126	Application menu	Menu	`core::menu`	open	open	open
-127	Zoom and full screen	Window	`core::window_view`	open	open	open
-128	Theme follows AgentRQ's setting	Window	`core::theme`	open	open	open
-129	macOS title bar: drag region, traffic lights, window menu	Window	A `verify-connection` (no drag region off macOS) / M37	open	open	n/a
-130	Closing the window keeps the app; Dock reopens it	Window	M38	n/a	open	n/a
-131	Menu keys run by the bridge, not native accelerators	Shortcuts	`core::menu_keys`, `bridge.test.js` (menu keys)	open	n/a	open
-132	A crashed webview reloads	Window	`core::webview_crash`	open	open	open
-133	Window and launcher icon, `StartupWMClass`	Window	`core::app_icon`	open	n/a	n/a
-134	Panic log in the app's log folder	Diagnostics	`src-tauri::panic_log`	open	open	open
-140	Install, run, uninstall; settings; supervisor sign-in; drawers; tool-call review	Extension host	`ext-host-runtime.test.js`, `ext-host-examples.test.js`, `src-tauri::ext_host`, `src-tauri::extensions`, `src-tauri::oauth_window`, `src-tauri::events`	out-of-scope	out-of-scope	out-of-scope
-141	`desktop/test/examples/*` and the examples through the bundled host, on the downloaded Node.js	Extension host	`npm run test:sidecar`	out-of-scope	out-of-scope	out-of-scope
-142	Node.js downloaded on first use, checked against its pin, offered again when the pin moves	Extension host	`core::ext_node`, `src-tauri::ext_node`, `extensionCatalogue.test.js`, `extensionsViewNode.test.js` (frontend)	out-of-scope	out-of-scope	out-of-scope
-148	Unit tests (vitest, `cargo test`) and the 100% line gates	Test harness	Unit tests (vitest, `cargo test`) and the 100% line gates	open	open	open
-149	`verify-e2e`, `verify-connection`, `verify-markdown-links`, `verify-downloads`	Session	`verify-e2e`, `verify-connection`, `verify-markdown-links`, `verify-downloads`	open	open	open
-150	`verify-side-panel`	Guest host	`verify-side-panel`	open	open	open
-151	`verify-webmcp`, `verify-ui-telemetry`	WebMCP	`verify-webmcp`, `verify-ui-telemetry`	open	open	open
-152	`test/e2e/extensions.js`, in CI's test job	Extension host	`test/e2e/extensions.js`, in CI's test job	out-of-scope	out-of-scope	out-of-scope
-164	isDesktop, platform, versions	Platform	`bridge.test.js`	open	open	open
-165	attachments.forgetWorkspace, attachments.forgetTask, attachments.forgetAll	Attachments	`src-tauri::commands`, `core::attachment_store`	open	open	open
-166	connection.get, connection.validate, connection.save	Connection	`src-tauri::commands`, `core::server_config`	open	open	open
-167	connection.cancel	Connection	`core::profiles`	open	open	open
-168	notifications.get, notifications.setMuted	Notifications	`src-tauri::commands`	open	open	open
-169	profiles.get, profiles.switch, profiles.add, profiles.rename, profiles.remove	Profiles	`src-tauri::commands`, `src-tauri::profiles`, `core::profiles`	open	open	open
-170	files.open	Files	`core::files`	open	open	open
-171	clipboard.write	Files	A `verify-markdown-links` / M30	open	open	open
-172	downloads.onFinished, downloads.reveal	Files	`core::downloads`, `bridge.test.js`	open	open	open
-173	emoji.showPanel	Composer	`core::emoji_panel`	open	open	open
-174	dialog.chooseDirectory	File picker	M31	open	open	open
-175	navigation.onNavigate	Navigation	`bridge.test.js`	open	open	open
-176	extensions.state, extensions.refresh, extensions.chooseFolder, extensions.installLocal, extensions.installFromCatalogue, extensions.uninstall, extensions.setEnabled, extensions.configure, extensions.setHookConsent, extensions.supervisor, extensions.authorize, extensions.deauthorize, extensions.entries, extensions.drawer, extensions.invoke	Extension host	`src-tauri::extensions`, `core::ext_host`	out-of-scope	out-of-scope	out-of-scope
-177	extensions.downloadNode, extensions.cancelNodeDownload, extensions.onNodeProgress	Extension host	`src-tauri::ext_node`, `src-tauri::extensions`, `core::ext_node`, `parity.test.js`	out-of-scope	out-of-scope	out-of-scope
-178	extensions.onChanged	Extension host	`parity.test.js`, `src-tauri::extensions`, `src-tauri::ext_host`	out-of-scope	out-of-scope	out-of-scope
-179	updates.get, updates.onStatus	Updater	`core::updater`, `src-tauri::commands`, `bridge.test.js`	open	open	open
-180	updates.check	Updater	`core::updater`, `src-tauri::commands`	open	open	open
-181	updates.installNow	Updater	`core::updater`	open	open	open
-182	updates.installViaScript	Updater	`core::updater`, `core::install_log`	open	open	n/a
-183	sidePanel.guest	Side panel	`parity.test.js`	open	open	open
-184	sidePanel.onToggle	Side panel	`core::menu`	open	open	open
-185	sidePanel.onOpen	Side panel	`src-tauri::side_panel`	open	open	open
-186	sidePanel.onFind	Side panel	`core::side_panel::wire`	open	open	open
-187	sidePanel.pages	Side panel	`src-tauri::commands`	open	open	open
-188	sidePanel.openExternal	Side panel	`src-tauri::side_panel`	open	open	open
-189	sidePanel.onPermissionRequest, sidePanel.onPermissionSettled	Site permissions	`core::side_panel::permissions`, `src-tauri::panel_permissions`	open	open	open
-190	sidePanel.answerPermission, sidePanel.permissions, sidePanel.removePermission	Site permissions	`core::side_panel::permission_store`, `src-tauri::panel_permissions`	open	open	open
-191	view.get, view.zoom, view.toggleFullScreen	Window	`core::window_view`	open	open	open
-192	theme.set	Window	`core::theme`	open	open	open
-193	panel.send, panel.onMessage	Extension host	`panel-init.test.js`, `src-tauri::panel_scheme`, `src-tauri::side_panel`, `ext-host-runtime.test.js`	out-of-scope	out-of-scope	out-of-scope
-199	`EventSource` for same-origin streams	API client	`net.test.js`, `src-tauri::event_source`, `src-tauri::commands`	open	open	open
-200	`fetch` with flattened bodies	API client	`net.test.js`	open	open	open
-201	Menu keys	Shortcuts	`bridge.test.js`, `core::menu_keys`	open	n/a	open
-202	Side-panel guest	Guest host	`panel-guest.test.js`, `src-tauri::side_panel`	open	open	open
-203	Side-panel find	Guest host	`core::side_panel::find`, `src-tauri::side_panel`	open	open	open
+111	`file://` links: safe files open, others revealed	Files	`core::files`	open	open	open
+112	Copy-link button, shell clipboard	Files	A `verify-markdown-links` (with `xclip`) / M30	open	open	open
+113	Downloads: saved to Downloads, numbered, announced with their path, revealed	Files	`core::downloads`	open	open	open
+114	Folder chooser	File picker	M31	open	open	open
+115	Native emoji panel	Composer	`core::emoji_panel`	open	open	open
+116	Dictation (microphone)	Composer	M33	open	open	open
+117	Files dropped on the chat box, the new task box and a panel site	Drop target	M48	open	open	open
+123	Window shown on first load, background follows the theme	Window	`core::theme`	open	open	open
+124	Window position and size kept, clamped to the displays	Window	`core::window_state`, `core::normal_bounds`, `src-tauri::chrome_state`	open	open	open
+125	Application menu	Menu	`core::menu`	open	open	open
+126	Zoom and full screen	Window	`core::window_view`	open	open	open
+127	Theme follows AgentRQ's setting	Window	`core::theme`	open	open	open
+128	macOS title bar: drag region, traffic lights, window menu	Window	A `verify-connection` (no drag region off macOS) / M37	open	open	n/a
+129	Closing the window keeps the app; Dock reopens it	Window	M38	n/a	open	n/a
+130	Menu keys run by the bridge, not native accelerators	Shortcuts	`core::menu_keys`, `bridge.test.js` (menu keys)	open	n/a	open
+131	A crashed webview reloads	Window	`core::webview_crash`	open	open	open
+132	Window and launcher icon, `StartupWMClass`	Window	`core::app_icon`	open	n/a	n/a
+133	Panic log in the app's log folder	Diagnostics	`src-tauri::panic_log`	open	open	open
+139	Unit tests (vitest, `cargo test`) and the 100% line gates	Test harness	Unit tests (vitest, `cargo test`) and the 100% line gates	open	open	open
+140	`verify-e2e`, `verify-connection`, `verify-markdown-links`, `verify-downloads`	Session	`verify-e2e`, `verify-connection`, `verify-markdown-links`, `verify-downloads`	open	open	open
+141	`verify-side-panel`	Guest host	`verify-side-panel`	open	open	open
+142	`verify-webmcp`, `verify-ui-telemetry`	WebMCP	`verify-webmcp`, `verify-ui-telemetry`	open	open	open
+154	isDesktop, platform, versions	Platform	`bridge.test.js`	open	open	open
+155	attachments.forgetWorkspace, attachments.forgetTask, attachments.forgetAll	Attachments	`src-tauri::commands`, `core::attachment_store`	open	open	open
+156	connection.get, connection.validate, connection.save	Connection	`src-tauri::commands`, `core::server_config`	open	open	open
+157	connection.cancel	Connection	`core::profiles`	open	open	open
+158	notifications.get, notifications.setMuted	Notifications	`src-tauri::commands`	open	open	open
+159	profiles.get, profiles.switch, profiles.add, profiles.rename, profiles.remove	Profiles	`src-tauri::commands`, `src-tauri::profiles`, `core::profiles`	open	open	open
+160	files.open	Files	`core::files`	open	open	open
+161	clipboard.write	Files	A `verify-markdown-links` / M30	open	open	open
+162	downloads.onFinished, downloads.reveal	Files	`core::downloads`, `bridge.test.js`	open	open	open
+163	emoji.showPanel	Composer	`core::emoji_panel`	open	open	open
+164	dialog.chooseDirectory	File picker	M31	open	open	open
+165	navigation.onNavigate	Navigation	`bridge.test.js`	open	open	open
+166	updates.get, updates.onStatus	Updater	`core::updater`, `src-tauri::commands`, `bridge.test.js`	open	open	open
+167	updates.check	Updater	`core::updater`, `src-tauri::commands`	open	open	open
+168	updates.installNow	Updater	`core::updater`	open	open	open
+169	updates.installViaScript	Updater	`core::updater`, `core::install_log`	open	open	n/a
+170	sidePanel.guest	Side panel	`parity.test.js`	open	open	open
+171	sidePanel.onToggle	Side panel	`core::menu`	open	open	open
+172	sidePanel.onOpen	Side panel	`src-tauri::side_panel`	open	open	open
+173	sidePanel.onFind	Side panel	`core::side_panel::wire`	open	open	open
+174	sidePanel.openExternal	Side panel	`src-tauri::side_panel`	open	open	open
+175	sidePanel.onPermissionRequest, sidePanel.onPermissionSettled	Site permissions	`core::side_panel::permissions`, `src-tauri::panel_permissions`	open	open	open
+176	sidePanel.answerPermission, sidePanel.permissions, sidePanel.removePermission	Site permissions	`core::side_panel::permission_store`, `src-tauri::panel_permissions`	open	open	open
+177	view.get, view.zoom, view.toggleFullScreen	Window	`core::window_view`	open	open	open
+178	theme.set	Window	`core::theme`	open	open	open
+184	`EventSource` for same-origin streams	API client	`net.test.js`, `src-tauri::event_source`, `src-tauri::commands`	open	open	open
+185	`fetch` with flattened bodies	API client	`net.test.js`	open	open	open
+186	Menu keys	Shortcuts	`bridge.test.js`, `core::menu_keys`	open	n/a	open
+187	Side-panel guest	Guest host	`panel-guest.test.js`, `src-tauri::side_panel`	open	open	open
+188	Side-panel find	Guest host	`core::side_panel::find`, `src-tauri::side_panel`	open	open	open

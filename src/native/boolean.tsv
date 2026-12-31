@@ -148,8 +148,6 @@ C037	showMore=1	agentrq/frontend/test/taskDetailReactions.test.js	the composer e
 C038	busy=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
 C038	busy=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
 C039	-	agentrq/frontend/test/hooksUi.test.js	the Events tabs > marks the tab shown, and goes to the other
-C040	-	agentrq/frontend/test/markdownBodyDrawers.test.js	a message body with mermaid and math in it > draws both in sandboxed frames of their own, without any extension
-C041	-	flags.json	C041-0
 C042	code=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
 C042	code=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a workflow's text left open, on a server that checks the version > is refused when the workflow changed, and shows both
 C043	-	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > shows why an import failed
@@ -324,7 +322,6 @@ C069	anchored=0,danger=1,full=0,large=1,panel=1,show=0,teleport=1,wide=1	flags.j
 C069	anchored=1,danger=1,full=0,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-114
 C069	anchored=0,danger=1,full=1,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-115
 C069	anchored=1,danger=1,full=1,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-116
-C069	anchored=0,danger=0,full=0,large=0,panel=0,show=1,teleport=0,wide=0	agentrq/frontend/test/extensionsViewNode.test.js	ExtensionsView without Node.js > calls a newer pin an update
 C069	anchored=1,danger=0,full=0,large=0,panel=0,show=1,teleport=0,wide=0	agentrq-pro/projects/frontend/test/projectDialogs.test.js	AddLinkModal > reads nothing while closed, then lists your docs and the team's once each as it opens
 C069	anchored=0,danger=0,full=1,large=0,panel=0,show=1,teleport=0,wide=0	flags.json	C069-117
 C069	anchored=1,danger=0,full=1,large=0,panel=0,show=1,teleport=0,wide=0	flags.json	C069-118
@@ -619,7 +616,6 @@ C151	-	agentrq/frontend/test/signUpsOff.test.js	the sign-up page with sign-ups o
 C152	readOnly=0	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
 C152	readOnly=1	agentrq/frontend/test/taskBlockers.test.js	the panel on the task page > shows nothing to change once it started, for a reader, or on a repeating schedule
 C153	-	agentrq/frontend/test/kanbanBoardView.test.js	KanbanBoardView > the Scheduled column > comes first on every workspace's board, fetched, with no toggle
-D001	-	agentrq/frontend/test/extensionSecretFields.test.js	extension secret settings > are never remembered on the install screen
 ORG001	-	agentrq-pro/authn/frontend/test/noOrganizationPage.test.js	somebody in no organization > joins who invited them, or says no
 ORG002	-	agentrq-pro/authn/frontend/test/organizationPanel.test.js	the Organization tab > offers to try again where who reads it cannot be told
 ORG003	unread=0	agentrq-pro/authn/frontend/test/organizationPanel.test.js	the Organization tab > shows the name, the plan and the people with their role
@@ -748,8 +744,6 @@ V002	canCancel=0,isMac=0	flags.json	V002-0
 V002	canCancel=0,isMac=1	flags.json	V002-1
 V002	canCancel=1,isMac=0	flags.json	V002-2
 V002	canCancel=1,isMac=1	flags.json	V002-3
-V003	-	flags.json	V003-0
-V004	-	agentrq/frontend/test/extensionsViewNode.test.js	ExtensionsView without Node.js > says up front what it will download, and how big it is
 V005	-	agentrq/frontend/test/shellRequests.test.js	signed in > /settings loads the shell and opens one stream
 V006	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
 V007	-	agentrq/frontend/test/hooksUi.test.js	the Events tabs > shows on the Events page

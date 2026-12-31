@@ -103,7 +103,6 @@ CI's `Verify scripts` job).
 | Find in page | `core::side_panel::wire`, `core::side_panel::find`, `src-tauri::side_panel` | A `verify-side-panel` (the bar's count, and each step by the page's own selection); M29 (the key in the page) | M29 | M29 |
 | Site permissions bar, list, timeout | `core::side_panel::permissions`, `core::side_panel::permission_store`, `core::side_panel::platform_permissions`, `src-tauri::panel_permissions` | A `verify-side-panel` (location: the bar, Allow, remembered, listed); M26 | M26, M27 | M26, M28 |
 | A site's notifications: asked, shown, clicked, named for the site, limited, refused once removed or blocked | `core::side_panel::platform_permissions`, `core::side_panel::site_notifications`, `src-tauri::notify`, `panel-init.test.js` | A `verify-side-panel` | M47 (G: WKWebView cannot show one; the site reads "denied") | M47; A the app's own window is refused by the shell, without a prompt (CI) |
-| `agentrq-ext://` extension pages and their bridge | `core::side_panel::ext_scheme`, `core::side_panel::child`, `src-tauri::panel_scheme`, `src-tauri::side_panel`, `panel-init.test.js`, `ext-host-runtime.test.js` | A `verify-side-panel` | M25, M46 | M25, M46 |
 
 ### Files, clipboard and native helpers
 
@@ -133,14 +132,6 @@ CI's `Verify scripts` job).
 | Window and launcher icon, `StartupWMClass` | `core::app_icon` | M42 | — | — |
 | Panic log in the app's log folder | `src-tauri::panic_log` | A (unit) | A (unit) | A (unit) |
 
-### Extensions
-
-| Feature | Tests | Linux | macOS | Windows |
-|---|---|---|---|---|
-| Install, run, uninstall; settings; supervisor sign-in; drawers; tool-call review | `ext-host-runtime.test.js`, `ext-host-examples.test.js`, `src-tauri::ext_host`, `src-tauri::extensions`, `src-tauri::oauth_window`, `src-tauri::events` | A `test/e2e/extensions.js` | M43 | M43 |
-| `desktop/test/examples/*` and the examples through the bundled host, on the downloaded Node.js | `npm run test:sidecar` | A (CI's test job) | M43 | M43 |
-| Node.js downloaded on first use, checked against its pin, offered again when the pin moves | `core::ext_node`, `src-tauri::ext_node`, `extensionCatalogue.test.js`, `extensionsViewNode.test.js` (frontend) | A `test/e2e/extensions.js` | M45 | M45 |
-
 ### Whole-app checks
 
 | Check | Linux | macOS | Windows |
@@ -149,7 +140,6 @@ CI's `Verify scripts` job).
 | `verify-e2e`, `verify-connection`, `verify-markdown-links`, `verify-downloads` | A | M (no driver): M5, M6, M9, M30 | G follow-up: msedgedriver cannot start the app in CI; untried by hand |
 | `verify-side-panel` | A | M17–M25 | M17–M25 |
 | `verify-webmcp`, `verify-ui-telemetry` | A | M44 | M44 |
-| `test/e2e/extensions.js`, in CI's test job | A | M43 | M43 |
 
 ## Bridge members
 
@@ -173,9 +163,6 @@ with the arguments named as the command takes them. `verify-e2e` checks on Linux
 | `emoji.showPanel` | `emoji_show_panel` | `core::emoji_panel` | A (unit) | M32 | M32 |
 | `dialog.chooseDirectory` | `dialog_choose_directory` | — | M31 | M31 | M31 |
 | `navigation.onNavigate` | `agentrq:navigate`, `navigation_ready` | `bridge.test.js` | M11, M14, M15 | M11, M14, M15 | M11, M14, M15 |
-| `extensions.state`, `refresh`, `chooseFolder`, `installLocal`, `installFromCatalogue`, `uninstall`, `setEnabled`, `configure`, `setHookConsent`, `supervisor`, `authorize`, `deauthorize`, `entries`, `drawer`, `invoke` | `extensions_*` | `src-tauri::extensions`, `core::ext_host` | A `test/e2e/extensions.js` | M43 | M43 |
-| `extensions.downloadNode`, `cancelNodeDownload`, `onNodeProgress` (Tauri only: Electron bundles Node) | `extensions_download_node`, `extensions_cancel_node_download`, `agentrq:extensions:node-progress` | `src-tauri::ext_node`, `src-tauri::extensions`, `core::ext_node`, `parity.test.js` | A `test/e2e/extensions.js` | M45 | M45 |
-| `extensions.onChanged` | `agentrq:extensions:changed` | `parity.test.js`, `src-tauri::extensions`, `src-tauri::ext_host` | M43 | M43 | M43 |
 | `updates.get`, `onStatus` | `update_get`, `agentrq:update:status` | `core::updater`, `src-tauri::commands`, `bridge.test.js` | A `verify-e2e` (no banner); M3 | M3 | M3 |
 | `updates.check` | `update_check` | `core::updater`, `src-tauri::commands` | M3 | M3 | M3 |
 | `updates.installNow` | `update_install` | `core::updater` | M3 | M3 | M3 |
@@ -184,13 +171,11 @@ with the arguments named as the command takes them. `verify-e2e` checks on Linux
 | `sidePanel.onToggle` | `agentrq:side-panel:toggle` | `core::menu` | M17 | M17 | M17 |
 | `sidePanel.onOpen` | `agentrq:side-panel:open` | `src-tauri::side_panel` | M16 | M16 | M16 |
 | `sidePanel.onFind` | `agentrq:side-panel:find` | `core::side_panel::wire` | M29 | M29 | M29 |
-| `sidePanel.pages` | `side_panel_pages` | `src-tauri::commands` | A `test/e2e/extensions.js` | M43 | M43 |
 | `sidePanel.openExternal` | `side_panel_open_external` | `src-tauri::side_panel` | M17 | M17 | M17 |
 | `sidePanel.onPermissionRequest`, `onPermissionSettled` | `agentrq:side-panel:permission-*` | `core::side_panel::permissions`, `src-tauri::panel_permissions` | M26 | M26, M27 | M26, M28 |
 | `sidePanel.answerPermission`, `permissions`, `removePermission` | `side_panel_permission_answer`, `side_panel_permissions`, `side_panel_permission_remove` | `core::side_panel::permission_store`, `src-tauri::panel_permissions` | M26 | M26, M27 | M26, M28 |
 | `view.get`, `zoom`, `toggleFullScreen` | `view_get`, `view_zoom`, `view_fullscreen` | `core::window_view` | M36 | M36, M37 | M36 |
 | `theme.set` | `theme_set` | `core::theme` | A CI screenshots; M36 | A CI screenshots; M36 | A CI screenshots; M36 |
-| `panel.send`, `panel.onMessage` (guest) | `POST /.agentrq/panel-send` on `agentrq-ext`; a post is evaluated into the page | `panel-init.test.js`, `src-tauri::panel_scheme`, `src-tauri::side_panel`, `ext-host-runtime.test.js` | A `verify-side-panel`; M25 | M25, M46 | M25, M46 |
 
 The bridge's own commands, which Electron has no channel for:
 
@@ -289,7 +274,7 @@ screenshots, in the PR or task that ran the checklist.
 ### Side panel
 
 17. The checks of `desktop/scripts/verify-side-panel.mjs`, by hand, apart from
-    find, permissions and extension pages:
+    find and permissions:
     - The panel starts closed; `Cmd/Ctrl+\`, the task header button, the
       sidebar's **Panel** button and (macOS) the title-bar button open it.
     - Typing an address loads it, and the address field follows the page.
@@ -327,11 +312,7 @@ screenshots, in the PR or task that ran the checklist.
     to the system browser. The Cmd-click is read from `NSApp.currentEvent`, not
     the navigation, so a real fix needs a `decidePolicyForNavigationAction`
     swizzle or a wry change.
-25. From a web page in the panel, a `fetch` to
-    `agentrq-ext://…/.agentrq/panel-send` is refused, and `app://`,
-    `tauri://localhost` and `http://tauri.localhost` answer 403. Note the
-    `Origin` each request carried: WebKit sends none on a same-origin
-    custom-scheme request, which is why the guest's token is required.
+25. From a web page in the panel, requests to `app://`, `tauri://localhost` and `http://tauri.localhost` answer 403.
 26. Open webcamtests.com in the panel:
     - A camera request shows the bar once. **Allow** is remembered after a
       restart (`side-panel-permissions/<profileId>.json`).
@@ -406,29 +387,13 @@ screenshots, in the PR or task that ran the checklist.
 42. **[Linux]** The window and the dock show the AgentRQ icon, and the launcher
     groups the window under its entry (`StartupWMClass` `agentrq-tauri`).
 
-### Extensions and the rest
+### Other checks
 
-43. The five examples in `examples/extensions/` install, run and uninstall;
-    `npm run test:sidecar` passes on the Node.js the app downloaded; a
-    guardrail denies a tool call; the supervisor's authorisation window opens
-    on the consent page without a sign-in, and authorising closes it with
-    nothing handed to the system (no `agentrq://` prompt); the drawers open.
-    An extension that crashes the host three times is turned off, and the
-    Extensions page says why.
 44. **[macOS, Windows]** The checks of `desktop/scripts/verify-webmcp.mjs` and
     `verify-ui-telemetry.mjs`, by hand: the WebMCP tools appear in
     `document.modelContext`, run, and go on sign-out; a keypress, a copy, a
     search and a view switch each send a UI telemetry report for their
     workspace.
-45. **[macOS, Windows]** On a fresh profile, the Extensions page offers Node.js
-    with its size; Download fills the bar, Cancel stops it, and once it is
-    in place an example installs and runs. macOS: the downloaded `node` runs
-    as a child of the signed, hardened app. Windows: the rename succeeds with
-    an antivirus scanning `node.exe`.
-46. **[macOS, Windows]** Open the panel-notes example's page from its task
-    menu (**Add to notes**): the panel opens at it, typed notes are saved and
-    come back after a reload, and adding another task updates the open page.
-    Windows: the page's address is `http://agentrq-ext.panel-notes/…`.
 47. **[macOS, Windows]** A site's notifications in the panel. Use a page that
     asks on a click (`Notification.requestPermission()`), then shows
     `new Notification(...)` with an `onclick`. Re-run 10 and 11 too: the app's

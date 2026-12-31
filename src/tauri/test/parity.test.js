@@ -12,7 +12,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { agentrq as contract, members as declared, payloadOf } from '../../agentrq/desktop/src/contract.js'
+import { agentrq as contract, members as allMembers, payloadOf } from '../../agentrq/desktop/src/contract.js'
 
 const tauri = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), emit: vi.fn().mockResolvedValue(undefined), getTauriVersion: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke, Channel: class {} }))
@@ -37,14 +37,14 @@ function tree(obj, prefix = '', out = {}) {
 }
 
 /** The contract's members in the same terms: a call takes its params, a listener its callback. */
+const declared = () => allMembers().filter(([name]) => !name.startsWith("extensions.") && name !== "sidePanel.pages")
 const KIND = { call: (m) => `function/${m.params.length}`, event: () => 'function/1', value: (m) => m.type }
 const promised = Object.fromEntries(declared().map(([path, member]) => [path, KIND[member.kind](member)]))
 const spec = Object.fromEntries(declared())
 
 /**
  * Arguments that name each payload key uniquely: the params, then the
- * optional ones, then an options object. A member the contract does not
- * declare (`TAURI_ONLY`) takes none it reads.
+ * optional ones, then an options object.
  */
 function argsFor(path) {
   const member = spec[path]
@@ -58,17 +58,6 @@ function argsFor(path) {
 
 const members = (api) => Object.entries(tree(api)).filter(([, kind]) => kind.startsWith('function'))
 
-/**
- * The bridge's members the contract does not declare: this app downloads Node
- * for its extension host, where a shell that bundled Node would need none.
- */
-const TAURI_ONLY = {
-  'extensions.downloadNode': 'extensions_download_node',
-  'extensions.cancelNodeDownload': 'extensions_cancel_node_download',
-  'extensions.onNodeProgress': 'agentrq:extensions:node-progress',
-}
-const withoutTauriOnly = (members) =>
-  Object.fromEntries(Object.entries(members).filter(([path]) => !(path in TAURI_ONLY)))
 const at = (api, path) => path.split('.').reduce((o, k) => o[k], api)
 
 let agentrq
@@ -88,28 +77,7 @@ beforeAll(async () => {
 describe('the bridge keeps the window.agentrq contract', () => {
   it('exposes the same members, of the same kind and arity', () => {
     expect(Object.keys(promised).length).toBeGreaterThan(0)
-    expect(withoutTauriOnly(tree(agentrq))).toEqual(promised)
-  })
-
-  it('adds only the Node download, which the extension host needs and the contract leaves to the shell', async () => {
-    const ours = tree(agentrq)
-    expect(Object.keys(ours).filter((path) => !(path in promised))).toEqual(Object.keys(TAURI_ONLY))
-    for (const path of ['extensions.downloadNode', 'extensions.cancelNodeDownload']) {
-      tauri.invoke.mockReset().mockResolvedValue(undefined)
-      await at(agentrq, path)()
-      expect(tauri.invoke).toHaveBeenCalledWith(TAURI_ONLY[path])
-    }
-    const unlisten = vi.fn()
-    tauri.listen.mockReset().mockResolvedValue(unlisten)
-    const heard = vi.fn()
-    const off = agentrq.extensions.onNodeProgress(heard)
-    expect(tauri.listen.mock.calls[0][0]).toBe(TAURI_ONLY['extensions.onNodeProgress'])
-    tauri.listen.mock.calls[0][1]({ payload: { percent: 7 } })
-    expect(heard).toHaveBeenCalledWith({ percent: 7 })
-    await tauri.listen.mock.results[0].value
-    await Promise.resolve()
-    off()
-    expect(unlisten).toHaveBeenCalledTimes(1)
+    expect(tree(agentrq)).toEqual(promised)
   })
 
   it('reports its own versions, as the contract leaves to each shell', () => {
@@ -125,8 +93,8 @@ describe('the bridge keeps the window.agentrq contract', () => {
   describe('every call', () => {
     const calls = declared().filter(([, member]) => member.kind === 'call')
 
-    it('covers the 47 calls; the 48th, a panel page\'s send, is a POST on its own scheme', () => {
-      expect(calls).toHaveLength(47)
+    it('covers the 31 calls', () => {
+      expect(calls).toHaveLength(31)
     })
 
     it.each(calls.map(([path]) => [path]))('%s sends its payload to the command the contract names', async (path) => {
@@ -144,8 +112,8 @@ describe('the bridge keeps the window.agentrq contract', () => {
   describe('every listener', () => {
     const listeners = declared().filter(([, member]) => member.kind === 'event')
 
-    it('covers the 9 events', () => {
-      expect(listeners).toHaveLength(9)
+    it('covers the 8 events', () => {
+      expect(listeners).toHaveLength(8)
     })
 
     it.each(listeners.map(([path]) => [path]))('%s listens to the event the contract names, and unsubscribes', async (path) => {
@@ -188,7 +156,7 @@ describe('the command pattern', () => {
 
 describe('the Rust side serves what the bridge calls', () => {
   // The handler lives in commands.rs; the commands of a work package beside it.
-  const SOURCES = ['commands', 'chrome', 'app_menu', 'side_panel', 'panel_permissions', 'extensions']
+  const SOURCES = ['commands', 'chrome', 'app_menu', 'side_panel', 'panel_permissions']
   const sources = SOURCES.map((name) => read(`../src-tauri/src/${name}.rs`))
   const rust = sources[0]
   const defined = sources.flatMap((source) => [...source.matchAll(COMMAND_PATTERN)].map((m) => m[1])).sort()
@@ -220,13 +188,10 @@ describe('the Rust side serves what the bridge calls', () => {
     'side_panel_guest_stop_find',
   ]
   // The bridge's own, which the contract does not name either: the key
-  // listener's menu commands, `EventSource` (net.js), `navigation_ready`, and
-  // the Node download (TAURI_ONLY).
+  // listener's menu commands, `EventSource` (net.js), `navigation_ready`.
   const BRIDGE_ONLY = [
     'event_source_close',
     'event_source_open',
-    'extensions_cancel_node_download',
-    'extensions_download_node',
     'menu_key_bindings',
     'menu_run',
     'navigation_ready',
@@ -326,10 +291,6 @@ describe('the Rust side serves what the bridge calls', () => {
       profiles_switch: ['id'],
       profiles_rename: ['id', 'label'],
       profiles_remove: ['id'],
-      extensions_uninstall: ['name'],
-      extensions_set_enabled: ['name', 'enabled'],
-      extensions_configure: ['name'],
-      extensions_set_hook_consent: ['name', 'level'],
     }
     for (const [command, names] of Object.entries(required)) {
       for (const name of names) {

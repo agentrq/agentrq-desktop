@@ -3,11 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! The desktop side panel: permissions and the permission store, guest rules,
-//! find in page, the Extension bridge, the `agentrq-ext` scheme and the window wiring.
+//! find in page and window wiring.
 
-pub mod bridge;
 pub mod child;
-pub mod ext_scheme;
 pub mod find;
 pub mod guest;
 pub mod permission_store;

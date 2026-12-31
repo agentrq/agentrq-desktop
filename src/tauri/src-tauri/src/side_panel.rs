@@ -9,7 +9,7 @@
 //! What a guest is created with is the boundary, as `will-attach-webview` is
 //! in Electron: a label no capability names, its own storage, never the
 //! profile's (so never the `at` cookie), the panel init script, and handlers
-//! that let only `http`, `https`, `agentrq-ext` and `about:blank` load and
+//! that let only `http`, `https` and `about:blank` load and
 //! never open a window. Tauri still gives a guest's page its IPC object
 //! (`__TAURI_INTERNALS__`), as it does every webview's, and the ACL refuses
 //! every call it makes: no capability may reach a guest (`parity.test.js`).
@@ -26,15 +26,11 @@ use std::time::Duration;
 use agentrq_desktop_core::links::{classify_link, LinkOptions, LinkTarget};
 use agentrq_desktop_core::menu::ActionId;
 use agentrq_desktop_core::menu_keys::repeats;
-use agentrq_desktop_core::side_panel::bridge::extension_of;
 use agentrq_desktop_core::side_panel::child::{
     disposition, guest_init_script, guest_label, guest_number, is_app_internal, is_guest_label,
-    is_srcdoc, message_script, opens_elsewhere, place, reported_key, reported_url, sender_url,
-    token_of, token_script, webview_url, GuestEvent, HostRect, Modifiers,
+    is_srcdoc, opens_elsewhere, place, reported_key, GuestEvent, HostRect, Modifiers,
 };
-use agentrq_desktop_core::side_panel::ext_scheme::StdFs;
 use agentrq_desktop_core::side_panel::find::{clears_selection, FindSession, Found};
-use agentrq_desktop_core::side_panel::guest::EXT_SCHEME;
 use agentrq_desktop_core::side_panel::platform_permissions::NotificationSeeds;
 use agentrq_desktop_core::side_panel::wire::{
     KeyAction, KeyInput, NavigationAction, SidePanel, SidePanelHost,
@@ -46,9 +42,7 @@ use tauri::{
 };
 
 use crate::chrome::{self, MAIN};
-use crate::ext_host::ExtHost;
 use crate::network::Network;
-use crate::panel_scheme::PanelScheme;
 use crate::profiles::Profiles;
 
 #[cfg_attr(target_os = "linux", path = "side_panel/linux.rs")]
@@ -64,7 +58,6 @@ const PANEL_JS: &str = include_str!("../../src/guest/panel.js");
 /// What the window hears about a guest (`GuestEvent`).
 const GUEST_EVENT: &str = "agentrq:side-panel:guest";
 
-/// WebView2 serves `agentrq-ext://x` as `http://agentrq-ext.x`.
 #[cfg(windows)]
 const WEBVIEW2: bool = true;
 #[cfg(not(windows))]
@@ -144,7 +137,7 @@ impl<R: Runtime> SidePanelHost for Rules<R> {
     }
 }
 
-/// What one guest last told the window, and the token its page sends with.
+/// What one guest last told the window.
 #[derive(Default)]
 struct Seen {
     url: String,
@@ -152,11 +145,6 @@ struct Seen {
     /// Counts its loads, so a report that arrives after a later one's is
     /// dropped rather than undoing it.
     load: u64,
-    /// `None` from the moment a document starts loading until an
-    /// Extension's page has loaded and been handed a new one.
-    token: Option<String>,
-    /// The Extension whose page holds `token`.
-    owner: String,
 }
 
 /// The menu key each guest was last seen pressing, until its page says it
@@ -220,7 +208,7 @@ pub struct SidePanelState<R: Runtime> {
 impl<R: Runtime> SidePanelState<R> {
     pub fn new(app: &AppHandle<R>, open: OpenLink<R>) -> Self {
         Self {
-            rules: SidePanel::new(Rules(app.clone()), PLATFORM, WEBVIEW2),
+            rules: SidePanel::new(Rules(app.clone()), PLATFORM),
             next: AtomicU32::new(1),
             guests: Mutex::new(HashMap::new()),
             keys: PendingKeys::default(),
@@ -228,84 +216,6 @@ impl<R: Runtime> SidePanelState<R> {
             open,
             closed: AtomicU32::new(0),
         }
-    }
-}
-
-/// The `agentrq-ext` scheme's handler: the installed Extensions' pages, and
-/// their messages, which the extension host's `bridge.js` answers.
-pub fn scheme(host: Arc<ExtHost>) -> PanelScheme {
-    let installed = Arc::clone(&host);
-    PanelScheme::new(
-        Box::new(move |sender, message| {
-            let host = Arc::clone(&host);
-            Box::pin(async move {
-                let mut asked = json!({ "senderUrl": sender });
-                if let Some(message) = message {
-                    asked["message"] = message;
-                }
-                let answer = host.call("panelSend", asked).await;
-                answer.unwrap_or_else(|reason| json!({ "ok": false, "reason": reason }))
-            })
-        }),
-        Box::new(move || installed.installations()),
-        Box::new(StdFs),
-        WEBVIEW2,
-    )
-}
-
-/// What the extension host tells the shell for an Extension's `ctx.panel`:
-/// open the panel at an address, or post to its pages.
-pub fn host_told<R: Runtime>(app: &AppHandle<R>, method: &str, params: &Value) {
-    match method {
-        "panelShow" => show(app, params["url"].as_str().unwrap_or_default()),
-        "panelPost" => {
-            let owner = params["owner"].as_str().unwrap_or_default();
-            deliver(app, owner, &params["message"]);
-        }
-        _ => {}
-    }
-}
-
-/// The window opens its panel at `url`: an Extension's page or the web,
-/// which is all `bridge.js` asks for.
-fn show<R: Runtime>(app: &AppHandle<R>, url: &str) {
-    let opens = Url::parse(url)
-        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") || url.scheme() == EXT_SCHEME);
-    if opens {
-        let _ = app.emit_to(MAIN, "agentrq:side-panel:open", url);
-    }
-}
-
-/// Hands `message` to every page of `owner` that holds a token now: one
-/// that has loaded, as no other is listening yet. How many it reached.
-fn deliver<R: Runtime>(app: &AppHandle<R>, owner: &str, message: &Value) -> usize {
-    let held: Vec<(String, String)> = {
-        let state = app.state::<SidePanelState<R>>();
-        let guests = lock(&state.guests);
-        guests
-            .iter()
-            .filter(|(_, seen)| !owner.is_empty() && seen.owner == owner)
-            .filter_map(|(label, seen)| Some((label.clone(), seen.token.clone()?)))
-            .collect()
-    };
-    let page = webview_url(&sender_url(owner), WEBVIEW2);
-    held.iter()
-        .filter_map(|(label, token)| Some((app.get_webview(label)?, token)))
-        .filter(|(webview, token)| webview.eval(message_script(token, message, &page)).is_ok())
-        .count()
-}
-
-/// The extension host keeps a list of the Extension pages open, so that a
-/// `post` can say how many it reached at once, as Electron's does.
-fn tell_open<R: Runtime>(app: &AppHandle<R>, guests: &HashMap<String, Seen>) {
-    let mut owners: Vec<&str> = guests
-        .values()
-        .filter(|seen| seen.token.is_some())
-        .map(|seen| seen.owner.as_str())
-        .collect();
-    owners.sort_unstable();
-    if let Some(host) = app.try_state::<Arc<ExtHost>>() {
-        host.tell("panelOpen", json!({ "owners": owners }));
     }
 }
 
@@ -324,7 +234,7 @@ fn route_link<R: Runtime>(app: &AppHandle<R>, url: &str) {
 }
 
 fn navigate<R: Runtime>(webview: &Webview<R>, url: &str) {
-    let _ = Url::parse(&webview_url(url, WEBVIEW2)).map(|url| webview.navigate(url));
+    let _ = Url::parse(url).map(|url| webview.navigate(url));
 }
 
 fn emit<R: Runtime>(app: &AppHandle<R>, event: GuestEvent) {
@@ -332,20 +242,12 @@ fn emit<R: Runtime>(app: &AppHandle<R>, event: GuestEvent) {
 }
 
 fn address<R: Runtime>(webview: &Webview<R>) -> String {
-    webview
-        .url()
-        .map(|url| reported_url(url.as_str(), WEBVIEW2))
-        .unwrap_or_default()
+    webview.url().map(|url| url.to_string()).unwrap_or_default()
 }
 
 /// Tell the window where a guest is and whether it can go back. `load` is
-/// the load this reports, and `token` what that load's page is handed.
-async fn report<R: Runtime>(
-    webview: Webview<R>,
-    in_page: bool,
-    load: Option<u64>,
-    token: Option<String>,
-) {
+/// the load this reports.
+async fn report<R: Runtime>(webview: Webview<R>, in_page: bool, load: Option<u64>) {
     let (can_go_back, can_go_forward) = platform::history(&webview).await;
     let label = webview.label().to_string();
     let app = webview.app_handle().clone();
@@ -363,9 +265,6 @@ async fn report<R: Runtime>(
         seen.url.clone_from(&url);
         load.map(|_| seen.loading)
     };
-    if let Some(token) = token {
-        let _ = webview.eval(token_script(&token));
-    }
     emit(
         &app,
         GuestEvent::Navigate {
@@ -400,36 +299,16 @@ fn page_load<R: Runtime>(webview: Webview<R>, event: PageLoadEvent) {
     if let (true, Some(number)) = (loading, guest_number(&label)) {
         state.rules.did_start_navigation(number, None);
     }
-    // A new document: the old one's token goes with it, and an Extension's
-    // page that has loaded gets one of its own.
-    let owner = extension_of(&address(&webview), false);
-    let (load, token) = {
+    let load = {
         let mut guests = lock(&state.guests);
         let Some(seen) = guests.get_mut(&label) else {
             return;
         };
         seen.load += 1;
         seen.loading = loading;
-        seen.token = (!loading && !owner.is_empty()).then(new_token);
-        seen.owner = owner;
-        let told = (seen.load, seen.token.clone());
-        tell_open(&app, &guests);
-        told
+        seen.load
     };
-    tauri::async_runtime::spawn(report(webview, false, Some(load), token));
-}
-
-fn new_token() -> String {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).expect("the OS random source is available");
-    token_of(bytes)
-}
-
-/// The token a guest's page must send with a bridge call now, if it has one.
-pub fn token<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<String> {
-    let state = app.try_state::<SidePanelState<R>>()?;
-    let guests = lock(&state.guests);
-    guests.get(label).and_then(|seen| seen.token.clone())
+    tauri::async_runtime::spawn(report(webview, false, Some(load)));
 }
 
 /// A same-document move (a hash, `pushState`) loads nothing, so no platform
@@ -454,7 +333,7 @@ fn watch_in_page<R: Runtime>(
                 !seen.loading && !seen.url.is_empty() && seen.url != url
             };
             if changed {
-                report(webview, true, None, None).await;
+                report(webview, true, None).await;
             }
         }
     })
@@ -515,7 +394,7 @@ impl<R: Runtime> Guest<R> {
     fn new_window(&self, url: &str, held: Modifiers) -> NewWindowResponse<R> {
         self.app.state::<SidePanelState<R>>().rules.window_open(
             self.number,
-            &reported_url(url, WEBVIEW2),
+            url,
             disposition(held, PLATFORM),
         );
         NewWindowResponse::Deny
@@ -552,19 +431,14 @@ pub async fn side_panel_guest_open<R: Runtime>(
     let label = guest_label(number);
     // Tauri loads a `CustomProtocol` address as it is, whatever its scheme;
     // `External` would turn the dev server's into the app's own.
-    let start =
-        WebviewUrl::CustomProtocol(Url::parse(&webview_url(&url, WEBVIEW2)).map_err(failed)?);
+    let start = WebviewUrl::CustomProtocol(Url::parse(&url).map_err(failed)?);
 
     let guest = Guest {
         app: app.clone(),
         number,
     };
     let builder = WebviewBuilder::new(&label, start)
-        .initialization_script_for_all_frames(guest_init_script(
-            PANEL_JS,
-            WEBVIEW2,
-            NO_NOTIFICATIONS,
-        ))
+        .initialization_script_for_all_frames(guest_init_script(PANEL_JS, WEBVIEW2, NO_NOTIFICATIONS))
         // White, as a browser's canvas is.
         .background_color(tauri::window::Color(255, 255, 255, 255))
         // A site gets the files dropped on it, as in a browser.
@@ -765,7 +639,6 @@ fn forget<R: Runtime>(app: &AppHandle<R>, label: &str) {
     {
         let mut guests = lock(&state.guests);
         guests.remove(label);
-        tell_open(app, &guests);
     }
     lock(&state.finds).remove(label);
     state.keys.forget(label);
@@ -884,7 +757,6 @@ pub(crate) mod tests {
     const LOCAL: &str = "tauri://localhost";
 
     const SERVER: &str = "https://app.agentrq.com";
-    const PAGE: &str = "agentrq-ext://notes/panel/index.html";
     const RECT: HostRect = HostRect {
         x: 500.0,
         y: 50.0,
@@ -925,16 +797,11 @@ pub(crate) mod tests {
         fn events(&self) -> Vec<Value> {
             self.events.take()
         }
-        fn seen(&self, label: &str) -> Option<(String, bool, u64, Option<String>)> {
+        fn seen(&self, label: &str) -> Option<(String, bool, u64)> {
             let state = self.state();
             let guests = lock(&state.guests);
             let seen = guests.get(label)?;
-            Some((
-                seen.url.clone(),
-                seen.loading,
-                seen.load,
-                seen.token.clone(),
-            ))
+            Some((seen.url.clone(), seen.loading, seen.load))
         }
         fn open(&self, url: &str) -> String {
             call(
@@ -1077,21 +944,14 @@ pub(crate) mod tests {
         let label = rig.open("https://a.example/");
         assert_eq!(label, "panel-guest-1");
         assert!(is_guest_label(&label));
-        assert_eq!(rig.seen(&label), Some((String::new(), false, 0, None)));
-        // An Extension's page is served by the app's scheme.
-        let ext = rig.open(PAGE);
-        assert_eq!(ext, "panel-guest-2");
-        assert_eq!(
-            rig.webview(&ext).url().unwrap().as_str(),
-            webview_url(PAGE, WEBVIEW2)
-        );
+        assert_eq!(rig.seen(&label), Some((String::new(), false, 0)));
         // Hidden from the start.
         let hidden = call(
             &rig.main,
             "side_panel_guest_open",
             json!({"url": "https://b.example/", "rect": rect(), "visible": false}),
         );
-        assert_eq!(hidden, Ok(json!("panel-guest-3")));
+        assert_eq!(hidden, Ok(json!("panel-guest-2")));
         let panel = rig._profiles.profiles.panel_dir("default");
         assert_eq!(panel_dir(rig.handle(), "default"), panel);
     }
@@ -1292,7 +1152,7 @@ pub(crate) mod tests {
     fn a_reload_of_the_app_closes_every_guest_and_what_it_kept() {
         let rig = rig();
         let first = rig.open("https://a.example/");
-        let second = rig.open(PAGE);
+        let second = rig.open("https://b.example/");
         // One the shell no longer tracks, still in the window.
         lock(&rig.state().guests).remove(&second);
         rig.state().keys.press(&first, "r".into(), None, false);
@@ -1310,7 +1170,6 @@ pub(crate) mod tests {
         // An app with no side panel at all.
         let bare = mock_builder().build(mock_context(noop_assets())).unwrap();
         close_all(bare.handle());
-        assert_eq!(token(bare.handle(), "panel-guest-1"), None);
     }
 
     #[test]
@@ -1364,48 +1223,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_page_load_is_recorded_in_order_and_hands_an_extension_page_a_new_token() {
+    fn a_page_load_is_recorded_in_order() {
         let rig = rig();
-        let ext = rig.open(PAGE);
-        let webview = rig.webview(&ext);
-        page_load(webview.clone(), PageLoadEvent::Started);
-        let (_, loading, load, token_now) = rig.seen(&ext).unwrap();
-        assert!(loading);
-        assert_eq!((load, token_now), (1, None), "none while it loads");
-        page_load(webview.clone(), PageLoadEvent::Finished);
-        let (_, loading, load, first) = rig.seen(&ext).unwrap();
+        let web = rig.open("https://a.example/");
+        page_load(rig.webview(&web), PageLoadEvent::Started);
+        assert!(rig.seen(&web).unwrap().1);
+        page_load(rig.webview(&web), PageLoadEvent::Finished);
+        let (_, loading, load) = rig.seen(&web).unwrap();
         assert!(!loading);
         assert_eq!(load, 2);
-        let first = first.expect("a token once loaded");
-        assert_eq!(first.len(), 64);
-        assert_eq!(token(rig.handle(), &ext), Some(first.clone()));
-        wait_for("the load reported", &|| {
-            rig.events
-                .all()
-                .last()
-                .is_some_and(|e| e["kind"] == "loading" && e["loading"] == false)
-        });
-        assert_eq!(rig.seen(&ext).unwrap().0, PAGE, "reported");
-        let kinds: Vec<Value> = rig.events().iter().map(|e| e["kind"].clone()).collect();
-        assert!(
-            kinds.ends_with(&[json!("navigate"), json!("loading")]),
-            "{kinds:?}"
-        );
-
-        // A navigation: the old token is stale at once, and the next page
-        // gets another.
-        page_load(webview.clone(), PageLoadEvent::Started);
-        assert_eq!(token(rig.handle(), &ext), None);
-        page_load(webview.clone(), PageLoadEvent::Finished);
-        let second = token(rig.handle(), &ext).unwrap();
-        assert_ne!(second, first);
-
-        // A website gets none.
-        let web = rig.open("https://a.example/");
-        page_load(rig.webview(&web), PageLoadEvent::Finished);
-        assert_eq!(token(rig.handle(), &web), None);
-        assert_eq!(token(rig.handle(), "panel-guest-9"), None);
-
         // A webview the panel does not know of.
         page_load(rig.main.as_ref().clone(), PageLoadEvent::Started);
         assert!(rig.seen(MAIN).is_none());
@@ -1428,15 +1254,15 @@ pub(crate) mod tests {
         seen.url = "old".into();
         seen.loading = true;
         drop(guests);
-        tauri::async_runtime::block_on(report(webview.clone(), false, Some(1), None));
+        tauri::async_runtime::block_on(report(webview.clone(), false, Some(1)));
         assert_eq!(rig.seen(&label).unwrap().0, "old");
         assert!(rig.events().is_empty());
         // Its own report goes through; and a guest that has gone, nowhere.
-        tauri::async_runtime::block_on(report(webview.clone(), false, Some(2), Some("t".into())));
+        tauri::async_runtime::block_on(report(webview.clone(), false, Some(2)));
         assert_eq!(rig.seen(&label).unwrap().0, "https://a.example/");
         assert_eq!(rig.events().len(), 2);
         forget(rig.handle(), &label);
-        tauri::async_runtime::block_on(report(webview, true, None, None));
+        tauri::async_runtime::block_on(report(webview, true, None));
         assert!(rig.events().is_empty());
     }
 
@@ -1473,7 +1299,6 @@ pub(crate) mod tests {
         };
         assert!(guest.allows("https://a.example/", None));
         assert!(guest.allows("about:srcdoc", None));
-        assert!(guest.allows(PAGE, Some(LINK_KEY)));
         assert!(!guest.allows("tauri://localhost/", None));
         assert!(!guest.allows("http://tauri.localhost/", None));
         assert!(!guest.allows("javascript:alert(1)", None));
@@ -1554,82 +1379,6 @@ pub(crate) mod tests {
             rig.opened(),
             [(LinkTarget::System, "https://d.example/".to_string())]
         );
-    }
-
-    /// An extension host for the panel to tell, over `data_dir`.
-    fn manage_host(rig: &Rig, launch: &str) -> (Arc<ExtHost>, tempfile::TempDir) {
-        use crate::ext_host::tests::{script_launch, FakeServices};
-        let dir = tempfile::tempdir().unwrap();
-        let services = Arc::new(FakeServices::default());
-        let host = ExtHost::new(script_launch(launch), dir.path().into(), services);
-        rig.app.manage(Arc::clone(&host));
-        (host, dir)
-    }
-
-    #[test]
-    fn the_host_opens_the_panel_only_at_what_a_panel_may_show() {
-        let rig = rig();
-        let shown = Arc::new(Mutex::new(Vec::new()));
-        let log = Arc::clone(&shown);
-        rig.app.listen_any("agentrq:side-panel:open", move |event| {
-            lock(&log).push(event.payload().to_string());
-        });
-        for url in [
-            json!("javascript:alert(1)"),
-            json!("file:///etc/passwd"),
-            json!("not a url"),
-            Value::Null,
-            json!("https://a.example/"),
-            json!(PAGE),
-        ] {
-            host_told(rig.handle(), "panelShow", &json!({ "url": url }));
-        }
-        host_told(
-            rig.handle(),
-            "unknown",
-            &json!({"url": "https://b.example/"}),
-        );
-        wait_for("both shown", &|| lock(&shown).len() == 2);
-        assert_eq!(
-            *lock(&shown),
-            [
-                json!("https://a.example/").to_string(),
-                json!(PAGE).to_string()
-            ]
-        );
-    }
-
-    #[test]
-    fn a_post_reaches_its_extensions_loaded_pages_and_the_host_knows_them() {
-        let rig = rig();
-        let (host, _dir) = manage_host(&rig, "");
-        let notes = rig.open(PAGE);
-        let other = rig.open("agentrq-ext://other/panel/index.html");
-        let web = rig.open("https://a.example/");
-        assert_eq!(deliver(rig.handle(), "notes", &json!(1)), 0, "none loaded");
-        for label in [&notes, &other, &web] {
-            page_load(rig.webview(label), PageLoadEvent::Finished);
-        }
-        assert_eq!(
-            host.told_now("panelOpen"),
-            Some(json!({"owners": ["notes", "other"]}))
-        );
-        assert_eq!(deliver(rig.handle(), "notes", &json!({"a": 1})), 1);
-        assert_eq!(deliver(rig.handle(), "", &json!(1)), 0);
-        host_told(
-            rig.handle(),
-            "panelPost",
-            &json!({"owner": "other", "message": [1]}),
-        );
-        // A page loading anew holds no token, and hears nothing.
-        page_load(rig.webview(&notes), PageLoadEvent::Started);
-        assert_eq!(deliver(rig.handle(), "notes", &json!(1)), 0);
-        assert_eq!(
-            host.told_now("panelOpen"),
-            Some(json!({"owners": ["other"]}))
-        );
-        forget(rig.handle(), &other);
-        assert_eq!(host.told_now("panelOpen"), Some(json!({"owners": []})));
     }
 
     #[test]
@@ -1854,64 +1603,6 @@ pub(crate) mod tests {
             failed(Url::parse("not a url").unwrap_err()),
             "relative URL without a base"
         );
-    }
-
-    #[test]
-    fn the_scheme_asks_the_extension_host() {
-        let rig = rig();
-        // A host that fails every request it is asked.
-        let script = r#"require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
-            const m = JSON.parse(line)
-            if (m.id !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'it broke' } }) + '\n')
-        })"#;
-        let (host, dir) = manage_host(&rig, script);
-        let scheme = scheme(Arc::clone(&host));
-        let send_body = |body: &[u8]| {
-            http::Request::builder()
-                .method("POST")
-                .uri("agentrq-ext://notes/.agentrq/panel-send")
-                .header(agentrq_desktop_core::side_panel::child::TOKEN_HEADER, "t")
-                .body(body.to_vec())
-                .unwrap()
-        };
-        let send = || send_body(b"1");
-        let page = crate::panel_scheme::Page {
-            top_url: Some(PAGE),
-            token: Some("t"),
-        };
-        let answer = |request: http::Request<Vec<u8>>| -> Value {
-            let res =
-                tauri::async_runtime::block_on(scheme.handle("panel-guest-1", page, &request));
-            serde_json::from_slice(res.body()).unwrap()
-        };
-        // Nothing installed: no host is started to say so, before anything
-        // is said of the message.
-        for request in [send(), send_body(b"{")] {
-            assert_eq!(
-                answer(request),
-                json!({"ok": false, "reason": "notes does not listen to its page."})
-            );
-        }
-        let installed = r#"{"installations":[{"name":"notes","dir":"/nowhere","manifest":{"provides":{"panels":[{"entry":"panel/index.html"}]}}}]}"#;
-        std::fs::write(
-            dir.path()
-                .join(agentrq_desktop_core::ext_host::INSTALLED_FILE),
-            installed,
-        )
-        .unwrap();
-        assert_eq!(answer(send()), json!({"ok": false, "reason": "it broke"}));
-        assert_eq!(
-            answer(send_body(b"{")),
-            json!({"ok": false, "reason": "it broke"})
-        );
-        // Its files are the installed Extension's: not there, so not found.
-        let res = tauri::async_runtime::block_on(scheme.handle(
-            "panel-guest-1",
-            page,
-            &http::Request::builder().uri(PAGE).body(Vec::new()).unwrap(),
-        ));
-        assert_eq!(res.status(), 404);
-        tauri::async_runtime::block_on(async { host.stop() });
     }
 
     #[test]

@@ -49,7 +49,7 @@ npm ci
 To build against a newer agentrq, move the pin:
 `git -C src/agentrq fetch && git -C src/agentrq checkout <commit>`, then commit
 `src/agentrq`. A change there to `frontend/`, `desktop/src/renderer`,
-`desktop/src/contract.js` or `desktop/src/main/extensions` can break this build, so
+`desktop/src/contract.js` can break this build, so
 bump it in a pull request and let CI run.
 
 ## Running it
@@ -86,12 +86,7 @@ npm test                 # vitest
 npm run test:coverage    # vitest with the 100% gate
 npm run test:rust        # cargo test, core/ then src-tauri/
 npm run coverage:rust    # cargo llvm-cov with the 100% line gate
-npm run test:sidecar -- <node>   # the examples on the app's Node.js, through the bundled host
 ```
-
-`test:sidecar` takes the `node` the app downloaded (`<data dir>/bin/node`) and
-needs `npm run build:ext-host` first, and `npm ci` in `src/agentrq/frontend/`: Electron's
-examples import a frontend composable, which imports `vue`.
 
 `src-tauri` needs the built renderer (`npm run build:renderer`), because
 `tauri::generate_context!` reads it at compile time. `coverage:rust` needs

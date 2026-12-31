@@ -270,29 +270,11 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         crate::chrome::clipboard_write,
         crate::chrome::emoji_show_panel,
         crate::chrome::dialog_choose_directory,
-        crate::extensions::extensions_authorize,
-        crate::extensions::extensions_cancel_node_download,
-        crate::extensions::extensions_choose_folder,
-        crate::extensions::extensions_configure,
-        crate::extensions::extensions_deauthorize,
-        crate::extensions::extensions_download_node,
-        crate::extensions::extensions_drawer,
-        crate::extensions::extensions_entries,
-        crate::extensions::extensions_install_catalogue,
-        crate::extensions::extensions_install_local,
-        crate::extensions::extensions_invoke,
-        crate::extensions::extensions_refresh,
-        crate::extensions::extensions_set_enabled,
-        crate::extensions::extensions_set_hook_consent,
-        crate::extensions::extensions_state,
-        crate::extensions::extensions_supervisor,
-        crate::extensions::extensions_uninstall,
         update_check,
         update_get,
         update_install,
         update_install_via_script,
         crate::side_panel::side_panel_open_external,
-        crate::extensions::side_panel_pages,
         crate::panel_permissions::side_panel_permission_answer,
         crate::panel_permissions::side_panel_permission_remove,
         crate::panel_permissions::side_panel_permissions,
@@ -344,20 +326,11 @@ mod tests {
             ),
             None,
         );
-        let host = crate::ext_host::ExtHost::new(
-            crate::ext_host::Launch {
-                program: "node".into(),
-                args: vec![],
-            },
-            profiles.dir.path().into(),
-            Arc::new(crate::ext_host::tests::FakeServices::default()),
-        );
         let app = mock_builder()
             .invoke_handler(super::handler())
             .manage(profiles.network.clone())
             .manage(profiles.profiles.clone())
             .manage(Streams::default())
-            .manage(host)
             .build(mock_context(noop_assets()))
             .expect("mock app");
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -398,13 +371,6 @@ mod tests {
             call(&rig, "navigation_ready", serde_json::json!({})),
             Ok(serde_json::Value::Null)
         );
-    }
-
-    #[test]
-    fn lists_no_panel_pages_until_extensions_arrive() {
-        let rig = rig();
-        let pages = call(&rig, "side_panel_pages", serde_json::json!({})).unwrap();
-        assert_eq!(pages, serde_json::json!([]));
     }
 
     #[test]

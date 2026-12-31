@@ -942,19 +942,6 @@ mod tests {
     }
 
     #[test]
-    fn names_an_extension_page_by_its_own_origin() {
-        let s = setup(&[]);
-        let guest = GuestPage::new(1, "agentrq-ext://notes/panel/index.html");
-        s.broker.request(
-            Some(&guest),
-            "notifications",
-            CallbackSpy::default().call(),
-            None,
-        );
-        assert_eq!(s.asked.lock().unwrap()[0].origin, "agentrq-ext://notes");
-    }
-
-    #[test]
     fn says_when_each_question_stops_waiting_however_it_ended() {
         let store = Arc::new(MemoryStore::default());
         let settled_calls = Arc::new(Mutex::new(Vec::new()));

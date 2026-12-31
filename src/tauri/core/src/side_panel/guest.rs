@@ -11,18 +11,13 @@
 //! has no Node, no bridge to the app, and a cookie jar that is never the
 //! profile's, so it can never be sent with the `at` cookie.
 
-use std::borrow::Cow;
-
 use serde_json::{Map, Value};
 use url::Url;
 
 use crate::links::{classify_link, LinkOptions, LinkTarget};
 
-/// The scheme an Extension's own pages are served from.
-pub const EXT_SCHEME: &str = "agentrq-ext";
-
 /// What a guest may be created on. `about:blank` is the empty panel.
-const ATTACHABLE: [&str; 4] = ["http:", "https:", "agentrq-ext:", "about:"];
+const ATTACHABLE: [&str; 3] = ["http:", "https:", "about:"];
 
 /// The guest's cookie jar for a profile.
 ///
@@ -33,53 +28,12 @@ pub fn panel_partition_for(profile_id: &str) -> String {
     format!("persist:panel-{profile_id}")
 }
 
-/// An Extension page's address as the webview reports it.
-///
-/// WebView2 has no custom schemes, so wry serves `agentrq-ext://notes/x` as
-/// `http://agentrq-ext.notes/x` and reports that form from `url()` and the
-/// navigation events. This maps it back, exactly as wry's own
-/// `revert_uri_work_around` does (everything after `agentrq-ext.` is the host,
-/// so `http://agentrq-ext.notes.evil.com/` names `notes.evil.com`, which no
-/// Extension is). Any other address is returned as it came.
-///
-/// Only when `webview2_ext_urls` is true, and the shell sets that to
-/// True on Windows: only wry's WebView2 workaround rewrites `agentrq-ext://` to
-/// `http(s)://agentrq-ext.` and intercepts those requests, so they never reach
-/// the network. Elsewhere the scheme is native and that `http://` form is a
-/// real web page, which anyone on the LAN can serve; it must stay a web page.
-pub fn normalize_ext_url(raw: &str, webview2_ext_urls: bool) -> Cow<'_, str> {
-    if !webview2_ext_urls {
-        return Cow::Borrowed(raw);
-    }
-    let trimmed = raw.trim_matches(|c: char| c <= ' ');
-    for scheme in ["http", "https"] {
-        let prefix = format!("{scheme}://{EXT_SCHEME}.");
-        let Some(head) = trimmed.get(..prefix.len()) else {
-            continue;
-        };
-        if head.eq_ignore_ascii_case(&prefix) {
-            return Cow::Owned(format!("{EXT_SCHEME}://{}", &trimmed[prefix.len()..]));
-        }
-    }
-    Cow::Borrowed(raw)
-}
-
 /// `new URL(x).protocol`: the scheme and its colon, or `""` for anything that
 /// is not a URL.
 fn protocol_of(raw_url: &str) -> String {
     match Url::parse(raw_url) {
         Ok(url) => format!("{}:", url.scheme()),
         Err(_) => String::new(),
-    }
-}
-
-/// `new URL(x).host`: the host with its port, which is what names an Extension.
-/// `agentrq-ext://notes:1/` is not `notes`.
-pub(crate) fn host_of(url: &Url) -> String {
-    let host = url.host_str().unwrap_or("");
-    match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_string(),
     }
 }
 
@@ -182,21 +136,17 @@ pub enum PanelTarget {
 pub struct NavigationOptions<'a> {
     /// The configured server. Empty means none is chosen yet.
     pub server_url: &'a str,
-    /// Read `http(s)://agentrq-ext.<name>` as an Extension page. See
-    /// [`normalize_ext_url`]; the shell sets it to its `WEBVIEW2` const, true on Windows.
-    pub webview2_ext_urls: bool,
 }
 
 /// Where a guest navigating to `raw_url` should end up.
 ///
-/// The web and an Extension's pages stay in the panel. AgentRQ's sign-in does
+/// Web pages stay in the panel. AgentRQ's sign-in does
 /// not: the panel's cookie jar is not the profile's, so signing in there would
 /// succeed and leave the app signed out. Anything else is the existing link
 /// rule, which is what keeps `file:` and `javascript:` out.
 pub fn navigation_target(raw_url: &str, options: NavigationOptions<'_>) -> PanelTarget {
-    let raw_url = &*normalize_ext_url(raw_url, options.webview2_ext_urls);
     let protocol = protocol_of(raw_url);
-    if protocol == format!("{EXT_SCHEME}:") || raw_url == "about:blank" {
+    if raw_url == "about:blank" {
         return PanelTarget::Panel;
     }
 
@@ -231,10 +181,10 @@ pub struct OpenDetails<'a> {
 /// middle-click as `background-tab`, which is somebody asking for the page
 /// *somewhere else* — their browser. Every other disposition opens in the panel.
 pub fn open_target(details: OpenDetails<'_>, options: NavigationOptions<'_>) -> PanelTarget {
-    let url = normalize_ext_url(details.url, options.webview2_ext_urls);
-    let target = navigation_target(&url, options);
+    let url = details.url;
+    let target = navigation_target(url, options);
     if target == PanelTarget::Panel && details.disposition == "background-tab" {
-        let protocol = protocol_of(&url);
+        let protocol = protocol_of(url);
         return if protocol == "http:" || protocol == "https:" {
             PanelTarget::System
         } else {
@@ -316,12 +266,10 @@ mod tests {
     }
 
     #[test]
-    fn harden_accepts_the_web_an_extension_page_the_empty_panel_and_no_address_at_all() {
-        let ext_page = format!("{EXT_SCHEME}://notes/panel/index.html");
+    fn harden_accepts_the_web_the_empty_panel_and_no_address_at_all() {
         let sources = [
             Some("http://localhost:3000/"),
             Some("https://example.com"),
-            Some(ext_page.as_str()),
             Some("about:blank"),
             None,
         ];
@@ -413,89 +361,6 @@ mod tests {
     }
 
     #[test]
-    fn normalize_maps_the_webview2_form_back_and_touches_nothing_else() {
-        let n = |raw: &str| normalize_ext_url(raw, true).into_owned();
-        assert_eq!(
-            n("http://agentrq-ext.notes/panel/x.html?a=1#b"),
-            "agentrq-ext://notes/panel/x.html?a=1#b"
-        );
-        assert_eq!(n("https://agentrq-ext.notes/x"), "agentrq-ext://notes/x");
-        assert_eq!(n("HTTP://AGENTRQ-EXT.notes/x"), "agentrq-ext://notes/x");
-        assert_eq!(
-            n(" \thttps://AgentRQ-Ext.notes:1/x "),
-            "agentrq-ext://notes:1/x"
-        );
-        // As wry reverts it: all after `agentrq-ext.` is the host.
-        assert_eq!(
-            n("http://agentrq-ext.notes.evil.com/"),
-            "agentrq-ext://notes.evil.com/"
-        );
-        for untouched in [
-            "agentrq-ext://notes/x",
-            "http://agentrq-ext/x",
-            "http://agentrq-extra.notes/x",
-            "http://notes.agentrq-ext.example/x",
-            "http://example.com/agentrq-ext.notes",
-            "ftp://agentrq-ext.notes/x",
-            "http://agentrq-é",
-            "http://",
-            "",
-        ] {
-            assert!(
-                matches!(normalize_ext_url(untouched, true), Cow::Borrowed(same) if same == untouched),
-                "{untouched:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn normalize_does_nothing_without_the_webview2_flag() {
-        let raw = "http://agentrq-ext.notes/panel/x.html";
-        assert!(matches!(normalize_ext_url(raw, false), Cow::Borrowed(same) if same == raw));
-    }
-
-    #[test]
-    fn navigation_and_open_treat_the_http_form_as_a_web_page_without_the_flag() {
-        let off = NavigationOptions {
-            server_url: SERVER_URL,
-            webview2_ext_urls: false,
-        };
-        let url = "http://agentrq-ext.notes/panel/index.html";
-        // Still the panel (it is http), but the web, not the Extension: a
-        // Cmd/Ctrl-click goes to the browser like any other site.
-        assert_eq!(navigation_target(url, off), PanelTarget::Panel);
-        let details = OpenDetails {
-            url,
-            disposition: "background-tab",
-        };
-        assert_eq!(open_target(details, off), PanelTarget::System);
-        let details = OpenDetails {
-            url,
-            disposition: "foreground-tab",
-        };
-        assert_eq!(open_target(details, off), PanelTarget::Panel);
-    }
-
-    #[test]
-    fn navigation_and_open_treat_the_webview2_form_as_the_extension_page() {
-        for url in [
-            "http://agentrq-ext.notes/panel/index.html",
-            "https://AgentRQ-Ext.notes/panel/index.html",
-            "agentrq-ext://notes/panel/index.html",
-        ] {
-            assert_eq!(target(url), PanelTarget::Panel, "{url}");
-            // Cmd/Ctrl-click stays in the panel: never DNS for `agentrq-ext.notes`.
-            assert_eq!(open(url, "background-tab"), PanelTarget::Panel, "{url}");
-            assert_eq!(open(url, "foreground-tab"), PanelTarget::Panel, "{url}");
-        }
-        // Not the Extension scheme: an ordinary site stays an ordinary site.
-        assert_eq!(
-            open("http://agentrq-extra.notes/", "background-tab"),
-            PanelTarget::System
-        );
-    }
-
-    #[test]
     fn harden_leaves_a_refused_guest_untouched() {
         let mut web_preferences = object(json!({ "nodeIntegration": true }));
         let mut params = object(json!({ "src": "file:///x", "allowpopups": true }));
@@ -515,19 +380,14 @@ mod tests {
             url,
             NavigationOptions {
                 server_url: SERVER_URL,
-                webview2_ext_urls: true,
             },
         )
     }
 
     #[test]
-    fn navigation_keeps_the_web_and_extension_pages_in_the_panel() {
+    fn navigation_keeps_the_web_in_the_panel() {
         assert_eq!(target("https://example.com/docs"), PanelTarget::Panel);
         assert_eq!(target("http://192.168.1.10:3000/"), PanelTarget::Panel);
-        assert_eq!(
-            target(&format!("{EXT_SCHEME}://notes/panel/index.html")),
-            PanelTarget::Panel
-        );
         assert_eq!(target("about:blank"), PanelTarget::Panel);
     }
 
@@ -572,7 +432,6 @@ mod tests {
             OpenDetails { url, disposition },
             NavigationOptions {
                 server_url: SERVER_URL,
-                webview2_ext_urls: true,
             },
         )
     }
@@ -600,18 +459,6 @@ mod tests {
     }
 
     #[test]
-    fn open_keeps_a_cmd_ctrl_clicked_extension_page_in_the_panel_which_is_the_only_place_it_exists()
-    {
-        assert_eq!(
-            open(
-                &format!("{EXT_SCHEME}://notes/panel/other.html"),
-                "background-tab"
-            ),
-            PanelTarget::Panel
-        );
-    }
-
-    #[test]
     fn open_applies_the_navigation_rule_to_everything_else() {
         assert_eq!(
             open("file:///etc/passwd", "background-tab"),
@@ -621,13 +468,5 @@ mod tests {
             open("mailto:hi@example.com", "foreground-tab"),
             PanelTarget::System
         );
-    }
-
-    #[test]
-    fn host_includes_the_port_as_a_url_host_does() {
-        let host = |raw: &str| host_of(&Url::parse(raw).unwrap());
-        assert_eq!(host("agentrq-ext://notes/x"), "notes");
-        assert_eq!(host("agentrq-ext://notes:8080/x"), "notes:8080");
-        assert_eq!(host("agentrq-ext:///x"), "");
     }
 }

@@ -1,5 +1,5 @@
 id	fixture	source	part	screens	cases
-F001	form_styles_control_size_form	agentrq/frontend/src/utils/formStyles.js	CONTROL_SIZE.form	AV001,AV002,AV003,AV004,AV005,AV006,AV007,AV011,AV013,AV014,AV016,AV017,V001,V004,V005,V006,V007,V010,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V033,V034	42 px standard, 44 px coarse pointer
+F001	form_styles_control_size_form	agentrq/frontend/src/utils/formStyles.js	CONTROL_SIZE.form	AV001,AV002,AV003,AV004,AV005,AV006,AV007,AV011,AV013,AV014,AV016,AV017,V001,V005,V006,V007,V010,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V033,V034	42 px standard, 44 px coarse pointer
 F002	form_styles_control_size_chat	agentrq/frontend/src/utils/formStyles.js	CONTROL_SIZE.chat	AV014,V020,V026	32 px field with 13 px text
 F003	form_styles_control_size_compact	agentrq/frontend/src/utils/formStyles.js	CONTROL_SIZE.compact	AV011,AV017,V005,V034	36 px at narrow and wide sizes
 F004	form_styles_field_class	agentrq/frontend/src/utils/formStyles.js	fieldClass	AV002,AV004,AV005,AV006,AV007,AV011,AV014,AV017,V001,V005,V006,V007,V010,V011,V013,V017,V020,V026,V029,V030,V032,V034	Invalid, answered and focus states
@@ -7,11 +7,11 @@ F005	form_styles_readonly_field	agentrq/frontend/src/utils/formStyles.js	READONL
 F006	form_styles_label	agentrq/frontend/src/utils/formStyles.js	LABEL	AV001,AV002,AV004,AV005,AV006,AV011,AV013,AV014,AV016,AV017,V001,V005,V006,V007,V010,V011,V013,V016,V017,V020,V024,V026,V028,V029,V030,V032,V034	Weight and baseline
 F007	form_styles_help	agentrq/frontend/src/utils/formStyles.js	HELP	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV013,AV014,AV016,AV017,V001,V005,V006,V007,V010,V011,V013,V016,V017,V020,V024,V026,V027,V029,V030,V032,V034	Muted text and wrapping
 F008	form_styles_error	agentrq/frontend/src/utils/formStyles.js	ERROR	AV001,AV002,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV017,V001,V005,V006,V007,V010,V011,V013,V016,V017,V020,V024,V026,V028,V029,V030,V032,V034	Error color and spacing
-F009	form_styles_primary_button	agentrq/frontend/src/utils/formStyles.js	PRIMARY_BUTTON	AV001,AV002,AV003,AV004,AV005,AV006,AV007,AV009,AV010,AV011,AV013,AV016,AV017,V001,V003,V004,V005,V006,V007,V008,V009,V010,V011,V013,V015,V017,V018,V019,V020,V022,V024,V025,V026,V028,V029,V030,V032,V033,V034,V035	Contrast and padding
+F009	form_styles_primary_button	agentrq/frontend/src/utils/formStyles.js	PRIMARY_BUTTON	AV001,AV002,AV003,AV004,AV005,AV006,AV007,AV009,AV010,AV011,AV013,AV016,AV017,V001,V005,V006,V007,V008,V009,V010,V011,V013,V015,V017,V018,V019,V020,V022,V024,V025,V026,V028,V029,V030,V032,V033,V034,V035	Contrast and padding
 F010	form_styles_secondary_button	agentrq/frontend/src/utils/formStyles.js	SECONDARY_BUTTON	AV001,AV002,AV003,AV004,AV005,AV006,AV007,AV010,AV011,AV013,AV016,AV017,V001,V005,V006,V007,V011,V012,V017,V018,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	Border and fill
-F011	form_styles_cancel_button	agentrq/frontend/src/utils/formStyles.js	CANCEL_BUTTON	AV001,AV003,AV004,AV005,AV007,AV009,AV011,AV013,AV016,AV017,V001,V004,V005,V006,V007,V010,V011,V012,V013,V017,V020,V021,V022,V024,V026,V027,V028,V029,V030,V032,V033,V034	Quiet appearance
+F011	form_styles_cancel_button	agentrq/frontend/src/utils/formStyles.js	CANCEL_BUTTON	AV001,AV003,AV004,AV005,AV007,AV009,AV011,AV013,AV016,AV017,V001,V005,V006,V007,V010,V011,V012,V013,V017,V020,V021,V022,V024,V026,V027,V028,V029,V030,V032,V033,V034	Quiet appearance
 F012	form_styles_icon_button	agentrq/frontend/src/utils/formStyles.js	ICON_BUTTON	AV004,AV005,V017,V020,V024,V034	Icon centering and hit box
-F013	form_styles_danger_button	agentrq/frontend/src/utils/formStyles.js	DANGER_BUTTON	AV001,AV003,AV004,AV005,AV011,AV016,AV017,V001,V003,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	Destructive colors
+F013	form_styles_danger_button	agentrq/frontend/src/utils/formStyles.js	DANGER_BUTTON	AV001,AV003,AV004,AV005,AV011,AV016,AV017,V001,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	Destructive colors
 F014	form_styles_quiet_danger_button	agentrq/frontend/src/utils/formStyles.js	QUIET_DANGER_BUTTON	AV005,AV017,V017,V034	Quiet destructive state
 F015	form_styles_chat_primary_button	agentrq/frontend/src/utils/formStyles.js	CHAT_PRIMARY_BUTTON	AV011,AV017,V001,V013,V026,V028,V032	Compact primary action
 F016	form_styles_chat_secondary_button	agentrq/frontend/src/utils/formStyles.js	CHAT_SECONDARY_BUTTON	AV011,AV017,V012,V013,V026,V028,V032	Compact secondary action
@@ -20,9 +20,9 @@ F018	form_styles_compact_primary_button	agentrq/frontend/src/utils/formStyles.js
 F019	form_styles_compact_secondary_button	agentrq/frontend/src/utils/formStyles.js	COMPACT_SECONDARY_BUTTON	AV011,AV017,V006,V013,V017,V024,V027,V029,V032,V034	Height and border
 F020	form_styles_switch	agentrq/frontend/src/utils/formStyles.js	SWITCH	AV011,AV016,AV017,V005,V011,V017,V020,V026,V034	Track in both states
 F021	form_styles_switch_knob	agentrq/frontend/src/utils/formStyles.js	SWITCH_KNOB	AV011,AV016,AV017,V005,V011,V017,V020,V026,V034	Travel and shadow
-F022	form_styles_chat_toggle_track	agentrq/frontend/src/utils/formStyles.js	CHAT_TOGGLE_TRACK	AV004,AV005,AV006,AV007,AV012,AV014,V001,V003,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	Chat switch sizing
-F023	form_styles_chat_segment_class	agentrq/frontend/src/utils/formStyles.js	chatSegmentClass	AV004,AV005,AV006,AV007,AV012,AV014,V001,V003,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	Selected and unselected segments
-F024	form_styles_actions	agentrq/frontend/src/utils/formStyles.js	ACTIONS	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V003,V004,V005,V006,V007,V010,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	Action alignment
+F022	form_styles_chat_toggle_track	agentrq/frontend/src/utils/formStyles.js	CHAT_TOGGLE_TRACK	AV004,AV005,AV006,AV007,AV012,AV014,V001,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	Chat switch sizing
+F023	form_styles_chat_segment_class	agentrq/frontend/src/utils/formStyles.js	chatSegmentClass	AV004,AV005,AV006,AV007,AV012,AV014,V001,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	Selected and unselected segments
+F024	form_styles_actions	agentrq/frontend/src/utils/formStyles.js	ACTIONS	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V005,V006,V007,V010,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	Action alignment
 F025	form_styles_button_row	agentrq/frontend/src/utils/formStyles.js	BUTTON_ROW	AV009,AV011,AV017,V013,V020,V026,V027,V032	Wrapping at narrow widths
 F026	form_styles_card_foot	agentrq/frontend/src/utils/formStyles.js	CARD_FOOT	AV017,V034	Insets and corners
 F027	form_styles_form_card	agentrq/frontend/src/utils/formStyles.js	FORM_CARD	AV001,AV002,AV003,V006,V010,V011,V015	Shadow and border
@@ -35,9 +35,6 @@ I004	skill_import_form_url	agentrq/frontend/src/components/SkillImportForm.vue	u
 I005	login_view_password	agentrq/frontend/src/views/LoginView.vue	password	V016	Masking and focus
 I006	account_settings_view_profile_email	agentrq/frontend/src/views/AccountSettingsView.vue	profile-email	V005	Email field alignment
 I007	a2ui_slider_range	agentrq/frontend/src/components/a2ui/A2uiSlider.vue	range	AV014,V020,V026	Thumb and keyboard movement
-I008	extension_node_checkbox	agentrq/frontend/src/components/ExtensionNode.vue	checkbox	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Tick and label alignment
-I009	extension_node_select_control	agentrq/frontend/src/components/ExtensionNode.vue	select control	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Menu width and selected option
-I010	extension_node_textarea	agentrq/frontend/src/components/ExtensionNode.vue	textarea	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Multiline padding and resize
 I011	agent_draft_body_draft_block	agentrq/frontend/src/components/AgentDraftBody.vue	DraftBlock	V026	Block boundaries during streaming
 I012	run_glyphs_glyph_parts	agentrq/frontend/src/utils/runGlyphs.js	GlyphParts	V006,V011,V029	Nested shapes and strokes
 I013	project_glyphs_glyph_parts	agentrq-pro/projects/frontend/utils/projectGlyphs.js	GlyphParts	AV004,AV005,AV006,V006,V011,V029	Project glyph paths
@@ -74,27 +71,9 @@ M028	style_pano_status	agentrq/frontend/src/style.css	pano-status	AV014,V020	Dot
 M029	style_pano_mention	agentrq/frontend/src/style.css	pano-mention	AV014,V020	Mention color
 M030	style_pano_image	agentrq/frontend/src/style.css	pano-image	AV014,V020	Image sizing
 M031	style_pano_image_tools	agentrq/frontend/src/style.css	pano-image-tools	AV014,V020	Overlay and actions
-X001	extension_node_text	agentrq/frontend/src/components/ExtensionNode.vue	text	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	All tones
-X002	extension_node_heading	agentrq/frontend/src/components/ExtensionNode.vue	heading	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Tracking and case
-X003	extension_node_rows	agentrq/frontend/src/components/ExtensionNode.vue	rows	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Dividers and nesting
-X004	extension_node_row	agentrq/frontend/src/components/ExtensionNode.vue	row	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Truncation and tabular values
-X005	extension_node_badge	agentrq/frontend/src/components/ExtensionNode.vue	badge	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	All badge tones
-X006	extension_node_button	agentrq/frontend/src/components/ExtensionNode.vue	button	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Primary and critical actions
-X007	extension_node_link	agentrq/frontend/src/components/ExtensionNode.vue	link	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Allowed and unavailable
-X008	extension_node_empty	agentrq/frontend/src/components/ExtensionNode.vue	empty	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Dashed empty state
-X009	extension_node_diagram	agentrq/frontend/src/components/ExtensionNode.vue	diagram	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Label and output
-X010	extension_node_field_text	agentrq/frontend/src/components/ExtensionNode.vue	field.text	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Placeholder and edit
-X011	extension_node_field_multiline	agentrq/frontend/src/components/ExtensionNode.vue	field.multiline	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Wrapping and resize
-X012	extension_node_field_secret	agentrq/frontend/src/components/ExtensionNode.vue	field.secret	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Masked content
-X013	extension_node_field_number	agentrq/frontend/src/components/ExtensionNode.vue	field.number	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Numeric entry
-X014	extension_node_select	agentrq/frontend/src/components/ExtensionNode.vue	select	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Choices and value
-X015	extension_node_toggle	agentrq/frontend/src/components/ExtensionNode.vue	toggle	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Label hit area
-X016	extension_node_form	agentrq/frontend/src/components/ExtensionNode.vue	form	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Submission and draft retention
-X017	extension_node_group	agentrq/frontend/src/components/ExtensionNode.vue	group	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Nested spacing
 U001	app_sidebar_tasks	agentrq/frontend/src/App.vue	sidebar-tasks	V001	Selected task navigation
 U002	app_user_menu	agentrq/frontend/src/App.vue	user-menu	V001	Account and organization choices
 U003	side_panel_data_side_panel_address	agentrq/frontend/src/components/SidePanel.vue	data-side-panel-address	V001	URL editing and navigation
-U004	side_panel_data_side_panel_pages	agentrq/frontend/src/components/SidePanel.vue	data-side-panel-pages	V001	Extension page menu
 U005	side_panel_data_side_panel_find	agentrq/frontend/src/components/SidePanel.vue	data-side-panel-find	V001	Search, count and stepping
 U006	side_panel_data_side_panel_permission	agentrq/frontend/src/components/SidePanel.vue	data-side-panel-permission	V001	Allow and block prompt
 U007	side_panel_data_side_panel_host	agentrq/frontend/src/components/SidePanel.vue	data-side-panel-host	V001	Guest clipping and z-order
@@ -148,9 +127,8 @@ OS003	tray_tray_menu	tauri/src-tauri/src/app_menu.rs	Tray menu	V001	OS menu and 
 OS004	notify_desktop_notification	tauri/src-tauri/src/notify.rs	Desktop notification	V001	Title, body and task click
 OS005	notify_unread_badge	tauri/src-tauri/src/notify.rs	Unread badge	V001	Count and clearing
 OS006	sign_in_sign_in_window	tauri/src-tauri/src/sign_in.rs	Sign-in window	V016	Focus, cancellation and close
-OS007	oauth_window_authorization_window	tauri/src-tauri/src/oauth_window.rs	Authorization window	V004	Callback and return focus
 OS008	side_panel_browser_guest	tauri/src-tauri/src/side_panel.rs	Browser guest	V001	Resize, keyboard and close
-OS009	drawer_frame_drawer_content_host	agentrq/frontend/src/components/DrawerFrame.vue	Drawer content host	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Frame sizing and fallback
+OS009	drawer_frame_drawer_content_host	agentrq/frontend/src/components/DrawerFrame.vue	Drawer content host	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Frame sizing and fallback
 C001	account_list	agentrq/frontend/src/components/AccountList.vue	-	V001	Account rows and load failure
 C002	account_stats	agentrq/frontend/src/components/AccountStats.vue	-	V035	Totals, labels and empty ranges
 C003	agent_draft_body	agentrq/frontend/src/components/AgentDraftBody.vue	-	V026	Streaming text and completed blocks
@@ -183,15 +161,13 @@ C029	date_time_input	agentrq/frontend/src/components/DateTimeInput.vue	-	AV014,V
 C030	delete_modal	agentrq/frontend/src/components/DeleteModal.vue	-	AV001,AV003,AV004,AV005,AV011,AV016,AV017,V001,V005,V006,V007,V011,V012,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	Typed confirmation and alternate action
 C031	desktop_title_bar	agentrq/frontend/src/components/DesktopTitleBar.vue	-	V001	Drag region, tabs and title truncation
 C032	detail_actions	agentrq/frontend/src/components/DetailActions.vue	-	V006,V011,V029	Edit and delete visibility
-C033	diagram_block	agentrq/frontend/src/components/DiagramBlock.vue	-	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Format label and rendering failure
-C034	diagram_view	agentrq/frontend/src/components/DiagramView.vue	-	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Source view and zoom controls
+C033	diagram_block	agentrq/frontend/src/components/DiagramBlock.vue	-	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Format label and rendering failure
+C034	diagram_view	agentrq/frontend/src/components/DiagramView.vue	-	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Source view and zoom controls
 C035	diff_view	agentrq/frontend/src/components/DiffView.vue	-	V026	Added and removed lines
-C036	drawer_frame	agentrq/frontend/src/components/DrawerFrame.vue	-	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Frame bounds and resize
+C036	drawer_frame	agentrq/frontend/src/components/DrawerFrame.vue	-	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Frame bounds and resize
 C037	emoji_picker	agentrq/frontend/src/components/EmojiPicker.vue	-	V026	Category change and insertion
 C038	event_trigger_form	agentrq/frontend/src/components/EventTriggerForm.vue	-	V006	Target conflict and submit
 C039	events_tabs	agentrq/frontend/src/components/EventsTabs.vue	-	V007,V012	Active tab and tab change
-C040	extension_node	agentrq/frontend/src/components/ExtensionNode.vue	-	AV004,AV005,V001,V003,V013,V026,V028,V032,V034	Nested fields and submit routing
-C041	extension_view_panel	agentrq/frontend/src/components/ExtensionViewPanel.vue	-	V001,V013,V028,V032	Owner label and panel contents
 C042	field_clash	agentrq/frontend/src/components/FieldClash.vue	-	V006,V027,V029,V034	Conflicting values and resolution
 C043	field_error	agentrq/frontend/src/components/FieldError.vue	-	AV004,AV005,AV006,AV011,AV014,AV017,V001,V006,V007,V010,V011,V016,V020,V026,V029,V030,V034	Error wrapping and field association
 C044	fork_icon	agentrq/frontend/src/components/ForkIcon.vue	-	AV004,V001,V013,V017,V026,V028,V032,V034,V035	Branch stroke at small sizes
@@ -219,7 +195,7 @@ C065	markdown_body	agentrq/frontend/src/components/MarkdownBody.vue	-	AV004,AV00
 C066	merge_fork_modal	agentrq/frontend/src/components/MergeForkModal.vue	-	V001,V034	Merge message and confirmation
 C067	mission_strategy_fields	agentrq/frontend/src/components/MissionStrategyFields.vue	-	AV017,V034	Mission text and field wrapping
 C068	mission_template_picker	agentrq/frontend/src/components/MissionTemplatePicker.vue	-	AV017,V033,V034	Category navigation and template choice
-C069	modal_shell	agentrq/frontend/src/components/ModalShell.vue	-	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V003,V004,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	Backdrop, Escape and focus restoration
+C069	modal_shell	agentrq/frontend/src/components/ModalShell.vue	-	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	Backdrop, Escape and focus restoration
 C070	move_task_modal	agentrq/frontend/src/components/MoveTaskModal.vue	-	V013,V028,V032	Destination tabs and family selection
 C071	new_event_modal	agentrq/frontend/src/components/NewEventModal.vue	-	V007	Name validation and submit
 C072	new_task_button	agentrq/frontend/src/components/NewTaskButton.vue	-	V014,V028	Label, icon and activation
@@ -243,7 +219,7 @@ C089	report_issue_modal	agentrq/frontend/src/components/ReportIssueModal.vue	-	V
 C090	resize_handle	agentrq/frontend/src/components/ResizeHandle.vue	-	V001,V027	Drag grip and double-click reset
 C091	run_rows	agentrq/frontend/src/components/RunRows.vue	-	V006,V011,V029	Run history and load failure
 C092	run_status_icon	agentrq/frontend/src/components/RunStatusIcon.vue	-	V006,V011,V029	Each status shape and color
-C093	segmented_control	agentrq/frontend/src/components/SegmentedControl.vue	-	AV004,AV005,AV006,AV007,AV012,AV014,V001,V003,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	Selection indicator and animation
+C093	segmented_control	agentrq/frontend/src/components/SegmentedControl.vue	-	AV004,AV005,AV006,AV007,AV012,AV014,V001,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	Selection indicator and animation
 C094	session_action_icon	agentrq/frontend/src/components/SessionActionIcon.vue	-	V017,V024,V026,V032	Each action glyph
 C095	session_terminal	agentrq/frontend/src/components/SessionTerminal.vue	-	V024	Grid sizing, selection, paste and keys
 C096	settings_tabs	agentrq/frontend/src/components/SettingsTabs.vue	-	AV016,AV017,V005,V017,V034	Dirty marker and category switch
@@ -328,7 +304,6 @@ A021	a2ui_text	agentrq/frontend/src/components/a2ui/A2uiText.vue	-	AV014,V020,V0
 A022	a2ui_text_field	agentrq/frontend/src/components/a2ui/A2uiTextField.vue	-	AV014,V020,V026	Editing and value binding
 A023	a2ui_video	agentrq/frontend/src/components/a2ui/A2uiVideo.vue	-	AV014,V020,V026	Playback controls and aspect ratio
 A024	pano_a2ui	agentrq/frontend/src/components/a2ui/PanoA2ui.vue	-	AV014,V020	Embedded card within paper
-D001	extension_grant_dialog	agentrq/frontend/src/desktop/ExtensionGrantDialog.vue	-	V004	Consent selection and cancellation
 ORG001	invitation_summary	agentrq-pro/authn/frontend/components/InvitationSummary.vue	-	AV001,AV003,AV007,V005	Long organization name and details
 ORG002	organization_panel	agentrq-pro/authn/frontend/components/OrganizationPanel.vue	-	V005	Organization controls and error
 ORG003	people_section	agentrq-pro/authn/frontend/components/PeopleSection.vue	-	V005	People and seat availability
@@ -399,8 +374,6 @@ WH005	webhooks_panel	agentrq-pro/webhook/frontend/components/WebhooksPanel.vue	-
 WH006	webhooks_tab	agentrq-pro/webhook/frontend/components/WebhooksTab.vue	-	V034	Selected tab and panel position
 V001	app	agentrq/frontend/src/App.vue	-	V001	Sidebar expansion, account menu and routed content
 V002	connection_view	agentrq/frontend/src/desktop/ConnectionView.vue	-	V002	Server URL, validation and retry
-V003	extension_page_view	agentrq/frontend/src/desktop/ExtensionPageView.vue	-	V003	Page bounds and navigation
-V004	extensions_view	agentrq/frontend/src/desktop/ExtensionsView.vue	-	V004	Runtime prompt and installed list
 V005	account_settings_view	agentrq/frontend/src/views/AccountSettingsView.vue	-	V005	Time format and account controls
 V006	event_detail_view	agentrq/frontend/src/views/EventDetailView.vue	-	V006	Name and guidelines
 V007	events_view	agentrq/frontend/src/views/EventsView.vue	-	V007	New action and failure
@@ -450,13 +423,13 @@ AV015	team_pano_view	agentrq-pro/teams/frontend/views/TeamPanoView.vue	-	AV015	W
 AV016	team_settings_view	agentrq-pro/teams/frontend/views/TeamSettingsView.vue	-	AV016	Waiting and settings sections
 AV017	team_workspace_settings_view	agentrq-pro/teams/frontend/views/TeamWorkspaceSettingsView.vue	-	AV017	Workspace name and settings
 JS001	fixture_js001	agentrq/frontend/src/components/CodeText.js	CodeText	V013,V026,V028,V032	Keep mixed left-to-right and right-to-left command arguments in order in ApprovalInput and PermissionAnswer
-JS002	fixture_js002	agentrq/frontend/src/drawers/panZoom.js	zoomOut	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Minus icon, minimum scale and disabled state
-JS003	fixture_js003	agentrq/frontend/src/drawers/panZoom.js	zoomIn	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Plus icon, maximum scale and disabled state
-JS004	fixture_js004	agentrq/frontend/src/drawers/panZoom.js	drawing	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Pointer pan, wheel, pinch, double tap and reset on redraw
-JS005	fixture_js005	agentrq/frontend/src/drawers/mermaid.js	Mermaid drawing	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	SVG size, theme, labels and failure fallback
-JS006	fixture_js006	agentrq/frontend/src/drawers/math.js	Math drawing	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Typesetting, fonts, sizing, overflow and invalid expressions
-JS007	fixture_js007	agentrq/frontend/src/drawers/htmlPage.js	HTML preview frame	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Nested page bounds and sandboxed failure
-JS008	fixture_js008	agentrq/frontend/src/drawers/builtIn.js	builtInBlock	AV004,AV005,AV014,V001,V003,V013,V020,V026,V028,V032,V034	Unclaimed, empty and refused fences remain readable source
+JS002	fixture_js002	agentrq/frontend/src/drawers/panZoom.js	zoomOut	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Minus icon, minimum scale and disabled state
+JS003	fixture_js003	agentrq/frontend/src/drawers/panZoom.js	zoomIn	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Plus icon, maximum scale and disabled state
+JS004	fixture_js004	agentrq/frontend/src/drawers/panZoom.js	drawing	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Pointer pan, wheel, pinch, double tap and reset on redraw
+JS005	fixture_js005	agentrq/frontend/src/drawers/mermaid.js	Mermaid drawing	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	SVG size, theme, labels and failure fallback
+JS006	fixture_js006	agentrq/frontend/src/drawers/math.js	Math drawing	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Typesetting, fonts, sizing, overflow and invalid expressions
+JS007	fixture_js007	agentrq/frontend/src/drawers/htmlPage.js	HTML preview frame	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Nested page bounds and sandboxed failure
+JS008	fixture_js008	agentrq/frontend/src/drawers/builtIn.js	builtInBlock	AV004,AV005,AV014,V001,V013,V020,V026,V028,V032,V034	Unclaimed, empty and refused fences remain readable source
 JS009	fixture_js009	agentrq/frontend/src/composables/usePano.js	Copy image	AV014,V020	Clipboard success and denied access
 JS010	fixture_js010	agentrq/frontend/src/composables/usePano.js	Copy link	AV014,V020	Feedback and correct target
 JS011	fixture_js011	agentrq/frontend/src/composables/usePano.js	Open image	AV014,V020	Linked and standalone images
@@ -478,13 +451,12 @@ JS026	fixture_js026	agentrq/frontend/src/composables/useTerminalKeys.js	right	V0
 JS027	fixture_js027	agentrq/frontend/src/composables/useTerminalKeys.js	enter	V024	Return key and repeat behavior
 JS028	fixture_js028	agentrq/frontend/src/desktop/useDesktopDownloads.js	Download completion	V001	Destination text, duplicate filename and reveal action
 JS029	fixture_js029	agentrq/frontend/src/composables/useDirectoryPicker.js	Directory selection	V033,V034	Native picker, cancellation and inaccessible folder
-JS030	fixture_js030	agentrq/frontend/src/composables/useExtensionRenderers.js	Extension drawing	AV004,AV005,V026	Renderer availability, failure and readable source fallback
 DY001	fixture_dy001	agentrq/frontend/src/App.vue:147:9	part.switcher	V001	TM015 / absent
 DY002	fixture_dy002	agentrq/frontend/src/App.vue:158:11	modeParts.sidebar	V001	TM013 / personal navigation
 DY003	fixture_dy003	agentrq/frontend/src/App.vue:517:13	Component	V001	routes.tsv default / chat / empty
 DY004	fixture_dy004	agentrq/frontend/src/App.vue:520:9	modeParts.bar	V001	TM008 via I014 / absent
 DY005	fixture_dy005	agentrq/frontend/src/components/AccountStats.vue:64:11	row.name ? 'router-link' : 'div'	V035	router-link / div
-DY006	fixture_dy006	agentrq/frontend/src/components/ModalShell.vue:63:7	as	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V003,V004,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	div / form
+DY006	fixture_dy006	agentrq/frontend/src/components/ModalShell.vue:63:7	as	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	div / form
 DY007	fixture_dy007	agentrq/frontend/src/components/RunRows.vue:116:25	icon	V006,V011,V029	PR025 / C092
 DY008	fixture_dy008	agentrq/frontend/src/components/RunRows.vue:121:45	icon	V006,V011,V029	PR025 / C092
 DY009	fixture_dy009	agentrq/frontend/src/components/RunRows.vue:123:13	row.to ? 'RouterLink' : 'span'	V006,V011,V029	RouterLink / span
@@ -529,18 +501,18 @@ SL013	fixture_sl013	agentrq/frontend/src/components/ListGroup.vue:38:84	end	V006
 SL014	fixture_sl014	agentrq/frontend/src/components/ListGroup.vue:41:7	default slot	V006,V007,V011,V012,V029,V030	absent / fallback / supplied
 SL015	fixture_sl015	agentrq/frontend/src/components/MissionStrategyFields.vue:16:7	mission-help	AV017,V034	absent / fallback / supplied
 SL016	fixture_sl016	agentrq/frontend/src/components/MissionStrategyFields.vue:23:7	strategy-help	AV017,V034	absent / fallback / supplied
-SL017	fixture_sl017	agentrq/frontend/src/components/ModalShell.vue:72:11	default slot	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V003,V004,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	absent / fallback / supplied
-SL018	fixture_sl018	agentrq/frontend/src/components/ModalShell.vue:85:13	icon	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V003,V004,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	absent / fallback / supplied
-SL019	fixture_sl019	agentrq/frontend/src/components/ModalShell.vue:90:15	default slot	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V003,V004,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	absent / fallback / supplied
-SL020	fixture_sl020	agentrq/frontend/src/components/ModalShell.vue:95:11	footer	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V003,V004,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	absent / fallback / supplied
+SL017	fixture_sl017	agentrq/frontend/src/components/ModalShell.vue:72:11	default slot	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	absent / fallback / supplied
+SL018	fixture_sl018	agentrq/frontend/src/components/ModalShell.vue:85:13	icon	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	absent / fallback / supplied
+SL019	fixture_sl019	agentrq/frontend/src/components/ModalShell.vue:90:15	default slot	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	absent / fallback / supplied
+SL020	fixture_sl020	agentrq/frontend/src/components/ModalShell.vue:95:11	footer	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	absent / fallback / supplied
 SL021	fixture_sl021	agentrq/frontend/src/components/PageActionButton.vue:14:5	default slot	AV004,AV005,AV006,V006,V007,V012,V014,V018,V028,V030,V032,V035	absent / fallback / supplied
 SL022	fixture_sl022	agentrq/frontend/src/components/PermissionAnswer.vue:18:7	default slot	V013,V028,V032	absent / fallback / supplied
 SL023	fixture_sl023	agentrq/frontend/src/components/RunRows.vue:103:7	empty	V006,V011,V029	absent / fallback / supplied
 SL024	fixture_sl024	agentrq/frontend/src/components/RunRows.vue:111:9	head-end	V006,V011,V029	absent / fallback / supplied
 SL025	fixture_sl025	agentrq/frontend/src/components/RunRows.vue:130:11	end	V006,V011,V029	absent / fallback / supplied
-SL026	fixture_sl026	agentrq/frontend/src/components/SegmentedControl.vue:67:7	default slot	AV004,AV005,AV006,AV007,AV012,AV014,V001,V003,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	absent / fallback / supplied
-SL027	fixture_sl027	agentrq/frontend/src/components/SegmentedControl.vue:78:7	default slot	AV004,AV005,AV006,AV007,AV012,AV014,V001,V003,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	absent / fallback / supplied
-SL028	fixture_sl028	agentrq/frontend/src/components/SegmentedControl.vue:91:7	default slot	AV004,AV005,AV006,AV007,AV012,AV014,V001,V003,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	absent / fallback / supplied
+SL026	fixture_sl026	agentrq/frontend/src/components/SegmentedControl.vue:67:7	default slot	AV004,AV005,AV006,AV007,AV012,AV014,V001,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	absent / fallback / supplied
+SL027	fixture_sl027	agentrq/frontend/src/components/SegmentedControl.vue:78:7	default slot	AV004,AV005,AV006,AV007,AV012,AV014,V001,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	absent / fallback / supplied
+SL028	fixture_sl028	agentrq/frontend/src/components/SegmentedControl.vue:91:7	default slot	AV004,AV005,AV006,AV007,AV012,AV014,V001,V005,V006,V007,V010,V011,V012,V013,V017,V018,V020,V021,V024,V026,V027,V028,V029,V031,V032,V034,V035	absent / fallback / supplied
 SL029	fixture_sl029	agentrq/frontend/src/components/SessionTerminal.vue:245:7	title	V024	absent / fallback / supplied
 SL030	fixture_sl030	agentrq/frontend/src/components/SessionTerminal.vue:247:9	actions	V024	absent / fallback / supplied
 SL031	fixture_sl031	agentrq/frontend/src/components/SkillCard.vue:20:9	meta	V034	absent / fallback / supplied
@@ -565,7 +537,7 @@ TP002	fixture_tp002	agentrq/frontend/src/components/AgentModelPicker.vue:46:5	Te
 TP003	fixture_tp003	agentrq/frontend/src/components/AgentPickerChip.vue:382:5	Teleport	AV004,V021,V026,V027	closed / open / dismiss / restore focus
 TP004	fixture_tp004	agentrq/frontend/src/components/ContextMenu.vue:94:3	Teleport	AV005,V001,V013,V028,V032	closed / open / dismiss / restore focus
 TP005	fixture_tp005	agentrq/frontend/src/components/HeatmapChart.vue:60:5	Teleport	AV012,AV014,V020,V026,V031,V035	closed / open / dismiss / restore focus
-TP006	fixture_tp006	agentrq/frontend/src/components/ModalShell.vue:59:3	Teleport	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V003,V004,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	closed / open / dismiss / restore focus
+TP006	fixture_tp006	agentrq/frontend/src/components/ModalShell.vue:59:3	Teleport	AV001,AV003,AV004,AV005,AV006,AV007,AV011,AV014,AV016,AV017,V001,V005,V006,V007,V011,V012,V013,V017,V020,V021,V022,V024,V026,V028,V029,V030,V032,V034	closed / open / dismiss / restore focus
 TP007	fixture_tp007	agentrq/frontend/src/components/ProProjectsRow.vue:29:3	Teleport	V001	closed / open / dismiss / restore focus
 TP008	fixture_tp008	agentrq/frontend/src/components/SidebarWorkspaces.vue:143:5	Teleport	V001	closed / open / dismiss / restore focus
 TP009	fixture_tp009	agentrq/frontend/src/components/SpinUpPopover.vue:110:3	Teleport	V013,V032	closed / open / dismiss / restore focus

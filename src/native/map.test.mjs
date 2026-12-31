@@ -21,7 +21,7 @@ const retired = new Set(['C138', 'V035'])
 const added = new Set(['C154','C155','C156','C157','C158','C159','C160','C161','B005','B006','B007','V036'])
 
 test('each checklist ID has a distinct fixture, a source, consuming screens and cases', () => {
-  assert.equal(byId.size, 603)
+  assert.equal(byId.size, 575)
   assert.equal(fixtures.length, byId.size)
   assert.equal(new Set(fixtures.map(row => row[1])).size, byId.size)
   for (const [id, fixture, source] of rows('components')) {
@@ -48,24 +48,22 @@ test('each reference feature and each qualified bridge member has an owner, test
   const platform = rows('platform').slice(1)
   const source = parity.flatMap((line, i) =>
     /^\| (?!Feature \||Member \||Check \|)/.test(line) ? [i + 1] : [])
-  assert.equal(source.length, 114)
+  assert.equal(source.length, 104)
   assert.deepEqual(platform.map(row => Number(row[0])), source)
   const bridge = []
   for (const [line, label, owner, proof, ...status] of platform) {
     const cells = parity[line - 1].slice(1, -1).split(' | ').map(c => c.trim())
     assert.ok(owner && proof && proof !== '—', label)
-    const excluded = [106, 140, 141, 142, 152, 176, 177, 178, 193].includes(Number(line))
-    assert.deepEqual(status, excluded ? Array(3).fill('out-of-scope') : cells.slice(-3).map(c => c.startsWith('—') ? 'n/a' : 'open'))
-    if (line >= 164 && line <= 193) {
+    assert.deepEqual(status, cells.slice(-3).map(c => c.startsWith('—') ? 'n/a' : 'open'))
+    if (line >= 154 && line <= 178) {
       const names = label.split(', ')
       for (const name of names) assert.ok(cells[0].includes('`' + name.split('.').at(-1) + '`') ||
         cells[0].includes('`' + name + '`'), name)
       bridge.push(...names)
     } else assert.equal(label, cells[0])
   }
-  const contract = members().map(([path]) => path)
-  assert.deepEqual(bridge.sort(), [...contract, 'extensions.downloadNode', 'extensions.cancelNodeDownload',
-    'extensions.onNodeProgress', 'panel.send', 'panel.onMessage'].sort())
+  const contract = members().map(([path]) => path).filter(path => !path.startsWith("extensions.") && path !== "sidePanel.pages")
+  assert.deepEqual(bridge.sort(), contract.sort())
 })
 
 test('both Linux reference runs sampled every Step 01 route, with separate connection and generated controls', () => {
@@ -117,7 +115,7 @@ test('each owner missing from the original route scan has a separate Linux fixtu
     captures.set(image, digest)
     if (source !== 'agentrq/frontend/test/accountStatsForks.test.js') assert.ok(existsSync(file('../' + source)), source)
   }
-  assert.equal(captures.size, 134)
+  assert.equal(captures.size, 131)
 })
 
 test('billing captures distinguish the server, injected responses and recovery', () => {

@@ -24,8 +24,6 @@ core	/events/hooks	/events/hooks	C021,C022,C030,C039,C056,C058,C063,C069,C078,C0
 core	/events/hooks/new	/events/hooks/new	C019,C021,C022,C030,C046,C052,C056,C063,C069,C078,C085,C086,C089,C097,C123,C141,V001,V010	a=15,button=6,submit=1,text=1
 core	/events/hooks/:id	/events/hooks/:id	C021,C022,C030,C056,C063,C069,C078,C085,C086,C089,C097,C123,C141,V001,V011	a=14,button=6
 core	/events/:id	/events/:id	C021,C022,C030,C056,C063,C069,C078,C085,C086,C089,C093,C097,C123,C141,V001,V006	a=14,button=7,radio=3,radiogroup=1
-core	/extensions	/extensions	C021,C022,C030,C056,C063,C069,C078,C085,C086,C089,C097,C123,C141,V001,V004	a=13,button=10
-core	/extensions/:name/:pageId	/extensions/:name/:pageId	C021,C022,C030,C056,C063,C069,C078,C085,C086,C089,C097,C123,C141,V001,V003	a=13,button=8
 core	/machines	/machines	C021,C022,C027,C030,C056,C063,C069,C078,C085,C086,C089,C093,C097,C123,C141,V001,V018	a=14,button=12,radio=3,radiogroup=1,textbox=3
 core	/machines/:id	/machines/:id	C021,C022,C030,C056,C063,C069,C078,C085,C086,C089,C097,C123,C141,V001,V017	a=13,button=8
 core	/pano	/pano	C021,C022,C023,C024,C030,C056,C063,C069,C078,C085,C086,C089,C097,C112,C123,C141,V001,V021	a=22,button=7,radio=8,radiogroup=1,search=1,submit=1,textarea=1
@@ -113,8 +111,6 @@ pro	/events/hooks	/events/hooks	C021,C022,C030,C039,C056,C058,C063,C069,C078,C08
 pro	/events/hooks/new	/events/hooks/new	C019,C021,C022,C030,C046,C052,C056,C063,C069,C078,C089,C097,C123,C141,TM015,V001,V010	a=15,button=5,submit=1,text=1
 pro	/events/hooks/:id	/events/hooks/:id	C021,C022,C030,C056,C063,C069,C078,C089,C097,C123,C141,TM015,V001,V011	a=14,button=5
 pro	/events/:id	/events/:id	C021,C022,C030,C056,C063,C069,C078,C089,C093,C097,C123,C141,TM015,V001,V006	a=14,button=6,radio=3,radiogroup=1
-pro	/extensions	/extensions	C021,C022,C030,C056,C063,C069,C078,C089,C097,C123,C141,TM015,V001,V004	a=13,button=9
-pro	/extensions/:name/:pageId	/extensions/:name/:pageId	C021,C022,C030,C056,C063,C069,C078,C089,C097,C123,C141,TM015,V001,V003	a=13,button=7
 pro	/machines	/machines	C021,C022,C027,C030,C056,C063,C069,C078,C089,C093,C097,C123,C141,TM015,V001,V018	a=14,button=11,radio=3,radiogroup=1,textbox=3
 pro	/machines/:id	/machines/:id	C021,C022,C030,C056,C063,C069,C078,C089,C097,C123,C141,TM015,V001,V017	a=13,button=7
 pro	/pano	/pano	C021,C022,C023,C024,C030,C056,C063,C069,C078,C089,C097,C112,C123,C141,TM015,V001,V021	a=22,button=6,radio=8,radiogroup=1,search=1,submit=1,textarea=1

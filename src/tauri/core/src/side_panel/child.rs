@@ -7,16 +7,13 @@
 //! Electron's guest is a `<webview>` element; Tauri's is a webview of its own,
 //! laid over the main one. What that changes is decided here: the label that
 //! tells a guest from the app, where its storage lives, where it is placed,
-//! what a frame may load, which clicks mean "in my browser", and the panel
-//! bridge, which reaches Rust through the `agentrq-ext` scheme because a guest
-//! has no IPC at all.
+//! what a frame may load, which clicks mean "in my browser".
 
 use serde::Serialize;
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
 use url::Url;
 
-use super::bridge::{extension_of, Refusal, MAX_MESSAGE_BYTES};
-use super::guest::{host_of, normalize_ext_url, EXT_SCHEME};
 use crate::profiles::data_store_id;
 
 /// Every guest's label starts with this, and nothing else's does. The main
@@ -37,8 +34,6 @@ pub fn guest_number(label: &str) -> Option<u32> {
         .and_then(|n| n.parse().ok())
 }
 
-/// Whether a webview is a side panel guest. Custom schemes are app-wide, so
-/// this is what keeps the app's own window off `agentrq-ext://`.
 pub fn is_guest_label(label: &str) -> bool {
     guest_number(label).is_some()
 }
@@ -190,168 +185,12 @@ pub fn is_srcdoc(url: &str) -> bool {
     url == "about:srcdoc"
 }
 
-/// The path an Extension page's `window.agentrq.panel.send` posts to. Its
-/// first segment starts with a dot, which [`super::ext_scheme::panel_path_of`]
-/// never serves, so no Extension file can stand in its place.
-pub const BRIDGE_PATH: &str = "/.agentrq/panel-send";
-
-/// A request on the `agentrq-ext` scheme, as far as the bridge is concerned.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BridgeCall {
-    /// Not for the bridge: a file of the Extension, served as one.
-    File,
-    /// For the bridge, and refused before any Extension hears of it.
-    Refused(String),
-    /// For the bridge, from a page of the Extension `owner`.
-    Send { owner: String, is_main_frame: bool },
-}
-
-/// The header an Extension page's `send` carries its token in.
-pub const TOKEN_HEADER: &str = "x-agentrq-panel-token";
-
-/// A guest's bridge token, from 32 random bytes the shell draws: lower-case
-/// hex, which needs no escaping in a header or a script.
-pub fn token_of(bytes: [u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Whether a request carries the token its guest holds now, compared in a
-/// time that does not depend on where they differ. No token yet, none sent,
-/// or an empty one is never a match.
-pub fn same_token(sent: Option<&str>, expected: Option<&str>) -> bool {
-    let (Some(sent), Some(expected)) = (sent, expected) else {
-        return false;
-    };
-    if expected.is_empty() || sent.len() != expected.len() {
-        return false;
-    }
-    sent.bytes()
-        .zip(expected.bytes())
-        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-        == 0
-}
-
-/// The script that hands an Extension page its token, run in the guest's top
-/// frame once a page has loaded. The init script took the function before
-/// the page's own scripts ran, and nothing can replace it.
-pub fn token_script(token: &str) -> String {
-    format!("window.__agentrqPanelToken && window.__agentrqPanelToken(\"{token}\")")
-}
-
-/// What hands `message` to the page holding `token`: its Extension's
-/// `post`. JSON is a JavaScript expression, so the message goes in as it is.
-///
-/// The guest may have left for a website since its token was read, so the
-/// script first checks that it still shows `page`, the Extension's own
-/// address as the webview sees it (`webview_url`): `location` is the one
-/// thing a page cannot fake, while it can define the function itself.
-pub fn message_script(token: &str, message: &Value, page: &str) -> String {
-    let page = Value::from(page);
-    format!(
-        "location.protocol + \"//\" + location.host + \"/\" === {page} && window.__agentrqPanelMessage && window.__agentrqPanelMessage(\"{token}\", {message})"
-    )
-}
-
-/// `scheme://host:port`, after the WebView2 form is undone, or `None` for
-/// anything with no host.
-fn origin_of(raw: &str, webview2_ext_urls: bool) -> Option<String> {
-    let url = Url::parse(&normalize_ext_url(raw, webview2_ext_urls)).ok()?;
-    url.has_host()
-        .then(|| format!("{}://{}", url.scheme(), host_of(&url)))
-}
-
-/// Classify a request on the scheme.
-///
-/// `top_url` is the guest webview's own address, never anything the request
-/// says; `origin` is the request's `Origin` header, which the browser sets
-/// and a page cannot. The call is answered only when it is a `POST` to
-/// [`BRIDGE_PATH`] of the very Extension whose page is open, carrying the
-/// token the guest holds now (`expected`, [`same_token`]): only the init
-/// script of the page in the top frame has it, and a navigation replaces it.
-/// It counts as the main frame only when the frame that sent it is that
-/// page's own origin: an `<iframe>` of a website, or of another Extension, is
-/// refused, as Electron refuses every subframe. An `Origin` is checked
-/// whenever there is one; WebKit sends none on a same-origin request to a
-/// custom scheme, and the token stands for it then.
-pub fn bridge_call(
-    method: &str,
-    request_url: &str,
-    origin: Option<&str>,
-    token: Option<&str>,
-    expected: Option<&str>,
-    top_url: &str,
-    webview2_ext_urls: bool,
-) -> BridgeCall {
-    let Ok(request) = Url::parse(&normalize_ext_url(request_url, webview2_ext_urls)) else {
-        return BridgeCall::File;
-    };
-    if request.path() != BRIDGE_PATH {
-        return BridgeCall::File;
-    }
-    if method != "POST" {
-        return BridgeCall::Refused("The panel bridge takes a POST.".to_string());
-    }
-    let owner = extension_of(top_url, webview2_ext_urls);
-    if owner.is_empty() || host_of(&request) != owner {
-        return BridgeCall::Refused("Only an extension’s own pages can send to it.".to_string());
-    }
-    if !same_token(token, expected) {
-        return BridgeCall::Refused("That page cannot send to its extension.".to_string());
-    }
-    let page = origin_of(top_url, webview2_ext_urls);
-    let sender = match origin {
-        None => page.clone(),
-        Some(origin) => origin_of(origin, webview2_ext_urls),
-    };
-    BridgeCall::Send {
-        owner,
-        is_main_frame: page.is_some() && sender == page,
-    }
-}
-
-/// The message a bridge request carries, or why it carries none, in
-/// `bridge.js`'s words for the Extension `owner`.
-pub fn bridge_message(body: &[u8], owner: &str) -> Result<Value, Refusal> {
-    if body.len() > MAX_MESSAGE_BYTES {
-        return Err(Refusal {
-            reason: format!("{owner}: that message is larger than 1 MB."),
-        });
-    }
-    serde_json::from_slice(body).map_err(|_| not_plain_data(owner))
-}
-
-/// `bridge.js`'s refusal of a message that is not JSON, which it also answers
-/// when asked with no message at all by an Extension that listens.
-pub fn not_plain_data(owner: &str) -> Refusal {
-    Refusal {
-        reason: format!("{owner}: that message is not plain data."),
-    }
-}
-
-/// The address a call from `owner`'s page is said to come from: the page's
-/// own, as Electron's `senderFrame.url` is, and never anything it sent.
-pub fn sender_url(owner: &str) -> String {
-    format!("{EXT_SCHEME}://{owner}/")
-}
-
-/// What the page's `send` reads back: `{ ok, reply }` or `{ ok, reason }`, as
-/// Electron's `agentrq:panel:send` answers.
-pub fn bridge_reply(result: Result<Value, Refusal>) -> Vec<u8> {
-    let value = match result {
-        Ok(reply) => json!({ "ok": true, "reply": reply }),
-        Err(refusal) => json!({ "ok": false, "reason": refusal.reason }),
-    };
-    value.to_string().into_bytes()
-}
-
-/// The guest's init script, from `src/guest/panel.js`: `__WEBVIEW2__` is
-/// whether an Extension's page arrives as `http://agentrq-ext.<name>/`, and
-/// `__NO_NOTIFICATIONS__` whether the webview can never show a site's
+/// Fill in the platform and whether the webview can never show a site's
 /// notification (WKWebView).
-pub fn guest_init_script(source: &str, webview2_ext_urls: bool, no_notifications: bool) -> String {
+pub fn guest_init_script(source: &str, webview2: bool, no_notifications: bool) -> String {
     let literal = |value: bool| if value { "true" } else { "false" };
     source
-        .replace("__WEBVIEW2__", literal(webview2_ext_urls))
+        .replace("__WEBVIEW2__", literal(webview2))
         .replace("__NO_NOTIFICATIONS__", literal(no_notifications))
 }
 
@@ -401,21 +240,6 @@ pub enum GuestEvent {
         active: u32,
         total: u32,
     },
-}
-
-/// The guest's address as the page should see it: the WebView2 form undone.
-pub fn reported_url(raw: &str, webview2_ext_urls: bool) -> String {
-    normalize_ext_url(raw, webview2_ext_urls).into_owned()
-}
-
-/// The address to hand the webview for `url`: on WebView2 an Extension's page
-/// is loaded as `http://agentrq-ext.<name>/`, which wry serves from the scheme.
-pub fn webview_url(url: &str, webview2_ext_urls: bool) -> String {
-    let prefix = format!("{EXT_SCHEME}://");
-    match url.strip_prefix(&prefix) {
-        Some(rest) if webview2_ext_urls => format!("http://{EXT_SCHEME}.{rest}"),
-        _ => url.to_string(),
-    }
 }
 
 #[cfg(test)]
@@ -526,287 +350,15 @@ mod tests {
         assert!(!is_srcdoc("about:srcdoc#x"));
     }
 
-    const PAGE: &str = "agentrq-ext://notes/panel/index.html";
-    const OK: Option<&str> = Some("t0k3n");
-    const SEND: &str = "agentrq-ext://notes/.agentrq/panel-send";
-
-    fn send(main: bool) -> BridgeCall {
-        BridgeCall::Send {
-            owner: "notes".to_string(),
-            is_main_frame: main,
-        }
-    }
-
-    #[test]
-    fn a_file_is_not_a_bridge_call() {
-        for url in [
-            "agentrq-ext://notes/panel/x.js",
-            "not a url",
-            "agentrq-ext://notes/.agentrq/panel-send/x",
-        ] {
-            assert_eq!(
-                bridge_call("GET", url, None, OK, OK, PAGE, false),
-                BridgeCall::File,
-                "{url}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_page_itself_reaches_its_own_extension() {
-        let call = bridge_call(
-            "POST",
-            SEND,
-            Some("agentrq-ext://notes"),
-            OK,
-            OK,
-            PAGE,
-            false,
-        );
-        assert_eq!(call, send(true));
-        // WebKit's same-origin request, which has no `Origin`.
-        assert_eq!(
-            bridge_call("POST", SEND, None, OK, OK, PAGE, false),
-            send(true)
-        );
-    }
-
-    #[test]
-    fn no_call_without_the_token_the_guest_holds_now() {
-        let refused = BridgeCall::Refused("That page cannot send to its extension.".to_string());
-        let origin = Some("agentrq-ext://notes");
-        for (sent, expected) in [
-            // Missing: a frame, or a page the init script did not run in.
-            (None, OK),
-            (None, None),
-            // Wrong.
-            (Some("guess"), OK),
-            (Some("t0k3m"), OK),
-            (Some(""), Some("")),
-            // Stale: the guest has navigated since, and holds none yet...
-            (OK, None),
-            // ...or a newer one.
-            (OK, Some("n3w")),
-        ] {
-            assert_eq!(
-                bridge_call("POST", SEND, origin, sent, expected, PAGE, false),
-                refused,
-                "{sent:?} for {expected:?}"
-            );
-            assert_eq!(
-                bridge_call("POST", SEND, None, sent, expected, PAGE, false),
-                refused,
-                "no Origin is never the page on its own"
-            );
-        }
-        // The token never makes another origin the page.
-        assert_eq!(
-            bridge_call(
-                "POST",
-                SEND,
-                Some("https://evil.example"),
-                OK,
-                OK,
-                PAGE,
-                false
-            ),
-            send(false)
-        );
-    }
-
-    #[test]
-    fn tokens_are_hex_and_compared_whole() {
-        let token = token_of([0xab; 32]);
-        assert_eq!(token, "ab".repeat(32));
-        assert_eq!(token_of([0; 32]), "0".repeat(64));
-        assert!(same_token(Some(&token), Some(&token)));
-        assert!(!same_token(Some(&token[..63]), Some(&token)));
-        assert!(!same_token(Some(&token), None));
-        assert!(!same_token(None, Some(&token)));
-        assert_eq!(
-            token_script("ab"),
-            "window.__agentrqPanelToken && window.__agentrqPanelToken(\"ab\")"
-        );
-    }
-
-    #[test]
-    fn a_frame_of_another_origin_is_not_the_page() {
-        for origin in [
-            Some("https://evil.example"),
-            Some("agentrq-ext://other"),
-            Some("null"),
-            Some("agentrq-ext://notes:1"),
-        ] {
-            let call = bridge_call("POST", SEND, origin, OK, OK, PAGE, false);
-            assert_eq!(call, send(false), "{origin:?}");
-        }
-    }
-
-    #[test]
-    fn the_route_is_the_pages_own_address_never_the_requests() {
-        let refused =
-            BridgeCall::Refused("Only an extension’s own pages can send to it.".to_string());
-        // Another Extension's bridge, from this one's page.
-        let other = "agentrq-ext://other/.agentrq/panel-send";
-        assert_eq!(
-            bridge_call(
-                "POST",
-                other,
-                Some("agentrq-ext://notes"),
-                OK,
-                OK,
-                PAGE,
-                false
-            ),
-            refused
-        );
-        // A website in the panel.
-        assert_eq!(
-            bridge_call(
-                "POST",
-                SEND,
-                Some("https://a.example"),
-                OK,
-                OK,
-                "https://a.example/",
-                false
-            ),
-            refused
-        );
-        assert_eq!(
-            bridge_call("GET", SEND, None, OK, OK, PAGE, false),
-            BridgeCall::Refused("The panel bridge takes a POST.".to_string())
-        );
-    }
-
-    #[test]
-    fn webview2s_http_form_is_the_extension_only_where_webview2_serves_it() {
-        let page = "http://agentrq-ext.notes/panel/index.html";
-        let request = "http://agentrq-ext.notes/.agentrq/panel-send";
-        assert_eq!(
-            bridge_call(
-                "POST",
-                request,
-                Some("http://agentrq-ext.notes"),
-                OK,
-                OK,
-                page,
-                true
-            ),
-            send(true)
-        );
-        // Elsewhere that address is a web page like any other.
-        assert!(matches!(
-            bridge_call(
-                "POST",
-                request,
-                Some("http://agentrq-ext.notes"),
-                OK,
-                OK,
-                page,
-                false
-            ),
-            BridgeCall::Refused(_)
-        ));
-    }
-
-    #[test]
-    fn a_message_is_json_of_at_most_a_megabyte() {
-        assert_eq!(bridge_message(br#"{"a":1}"#, "notes"), Ok(json!({"a": 1})));
-        assert_eq!(
-            bridge_message(b"{", "notes"),
-            Err(Refusal {
-                reason: "notes: that message is not plain data.".to_string()
-            })
-        );
-        let big = format!("\"{}\"", "x".repeat(MAX_MESSAGE_BYTES));
-        assert_eq!(
-            bridge_message(big.as_bytes(), "notes"),
-            Err(Refusal {
-                reason: "notes: that message is larger than 1 MB.".to_string()
-            })
-        );
-    }
-
-    #[test]
-    fn the_sender_is_the_owners_page() {
-        assert_eq!(sender_url("notes"), "agentrq-ext://notes/");
-        assert_eq!(extension_of(&sender_url("notes"), false), "notes");
-    }
-
-    #[test]
-    fn a_post_reaches_the_page_holding_the_token() {
-        let message = json!({"type": "changed", "text": "a \"b\"\n</script>\u{2028}"});
-        let script = message_script("t0k3n", &message, "agentrq-ext://notes/");
-        assert_eq!(
-            script,
-            format!("location.protocol + \"//\" + location.host + \"/\" === \"agentrq-ext://notes/\" && window.__agentrqPanelMessage && window.__agentrqPanelMessage(\"t0k3n\", {message})")
-        );
-        // The message reads back from the script as it was.
-        let arg = script
-            .split_once("\"t0k3n\", ")
-            .unwrap()
-            .1
-            .trim_end_matches(')');
-        assert_eq!(serde_json::from_str::<Value>(arg).unwrap(), message);
-    }
-
-    /// `test/panel-init.test.js` runs these very scripts in a page, on each
-    /// platform's form of the Extension's address.
-    #[test]
-    fn the_guest_test_runs_the_post_scripts_built_here() {
-        assert_eq!(
-            webview_url(&sender_url("notes"), true),
-            "http://agentrq-ext.notes/"
-        );
-        let (token, message) = ("tk", json!({"n": 1}));
-        let form = |webview2| {
-            json!({
-                "href": webview_url("agentrq-ext://notes/panel/index.html", webview2),
-                "script": message_script(token, &message, &webview_url(&sender_url("notes"), webview2)),
-            })
-        };
-        let fixture = json!({
-            "token": token,
-            "message": message,
-            "webkit": form(false),
-            "webview2": form(true),
-        });
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../test/fixtures/message-scripts.json"
-        );
-        let want = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
-        let have = std::fs::read_to_string(path)
-            .unwrap_or_default()
-            .replace("\r\n", "\n");
-        assert_eq!(
-            have, want,
-            "test/fixtures/message-scripts.json is stale: write it as the right side"
-        );
-    }
-
-    #[test]
-    fn the_reply_is_what_electrons_preload_reads() {
-        let ok: Value = serde_json::from_slice(&bridge_reply(Ok(json!([1])))).unwrap();
-        assert_eq!(ok, json!({"ok": true, "reply": [1]}));
-        let refused = Err(Refusal {
-            reason: "no".to_string(),
-        });
-        let no: Value = serde_json::from_slice(&bridge_reply(refused)).unwrap();
-        assert_eq!(no, json!({"ok": false, "reason": "no"}));
-    }
-
     #[test]
     fn the_init_script_learns_the_platforms_form() {
-        let source = "const W = __WEBVIEW2__, N = __NO_NOTIFICATIONS__";
         assert_eq!(
-            guest_init_script(source, true, false),
-            "const W = true, N = false"
+            guest_init_script("__NO_NOTIFICATIONS__", false, true),
+            "true"
         );
         assert_eq!(
-            guest_init_script(source, false, true),
-            "const W = false, N = true"
+            guest_init_script("__NO_NOTIFICATIONS__", false, false),
+            "false"
         );
     }
 
@@ -830,12 +382,7 @@ mod tests {
         ));
         assert!(!opens_elsewhere(page, ctrl, "darwin", false));
         assert!(!opens_elsewhere(page, ctrl, "win32", true));
-        assert!(!opens_elsewhere(
-            "agentrq-ext://notes/",
-            ctrl,
-            "linux",
-            false
-        ));
+        assert!(!opens_elsewhere("about:blank", ctrl, "linux", false));
     }
 
     #[test]
@@ -907,7 +454,7 @@ mod tests {
         for url in [
             "https://a.example/",
             "https://tauri.localhost.example/",
-            "agentrq-ext://notes/",
+            "https://notes.example/",
             "about:blank",
             "not a url",
         ] {
@@ -963,33 +510,6 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&found).unwrap(),
             json!({"kind": "found", "label": "l", "active": 1, "total": 3})
-        );
-    }
-
-    #[test]
-    fn webview2_loads_an_extension_page_in_its_http_form() {
-        let page = "agentrq-ext://notes/panel/index.html";
-        assert_eq!(
-            webview_url(page, true),
-            "http://agentrq-ext.notes/panel/index.html"
-        );
-        assert_eq!(webview_url(page, false), page);
-        assert_eq!(
-            webview_url("https://a.example/", true),
-            "https://a.example/"
-        );
-        assert_eq!(reported_url(&webview_url(page, true), true), page);
-    }
-
-    #[test]
-    fn the_reported_url_undoes_webview2s_form() {
-        assert_eq!(
-            reported_url("http://agentrq-ext.notes/a", true),
-            "agentrq-ext://notes/a"
-        );
-        assert_eq!(
-            reported_url("http://agentrq-ext.notes/a", false),
-            "http://agentrq-ext.notes/a"
         );
     }
 }

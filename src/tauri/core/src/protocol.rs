@@ -39,12 +39,6 @@ use url::Url;
 /// `/mcp/workspace` match.
 pub const PROXY_PREFIXES: [&str; 3] = ["/api/", "/mcp", "/.well-known/"];
 
-/// The document an extension's drawer runs in. Not a renderer asset.
-pub const DRAWER_FRAME_PATH: &str = "/__agentrq/drawer-frame.html";
-
-/// A drawer's code, for the frame to import: `<prefix><format>.js`.
-pub const DRAWER_CODE_PREFIX: &str = "/__agentrq/drawer/";
-
 /// How long a forwarded request may take to produce *response headers*.
 ///
 /// A request that never settles is worse than one that fails: the renderer's
@@ -263,10 +257,6 @@ pub fn sends_body(method: &str, has_body: bool) -> bool {
 pub enum Route {
     /// 403: the path [`traverses`], whatever it starts with.
     Forbidden,
-    /// The extension drawer's document, matched exactly.
-    DrawerFrame,
-    /// A drawer's code, by format. `None` when the name's escapes are malformed.
-    DrawerCode(Option<String>),
     /// Forwarded to the AgentRQ server.
     Proxy,
     /// Forwarded to the dev server, which has its own SPA fallback.
@@ -281,13 +271,6 @@ pub fn route(pathname: &str, dev: bool) -> Route {
     // the path means, and `/api/../x` does not mean `/api/`.
     if traverses(pathname) {
         return Route::Forbidden;
-    }
-    if pathname == DRAWER_FRAME_PATH {
-        return Route::DrawerFrame;
-    }
-    if let Some(rest) = pathname.strip_prefix(DRAWER_CODE_PREFIX) {
-        let format = rest.strip_suffix(".js").unwrap_or(rest);
-        return Route::DrawerCode(decode_uri_component(format));
     }
     if is_proxy_path(pathname) {
         return Route::Proxy;
@@ -648,89 +631,6 @@ pub fn forbidden_reply() -> Reply {
 /// The 404 for an asset that does not exist.
 pub fn not_found_reply() -> Reply {
     Reply::text(404, "Not Found")
-}
-
-/// The drawer frame's own answer. The document and its policy come from the
-/// extension code; both are served together and never cached, because the
-/// document is generated and a stale bootstrap is the kind of thing nobody
-/// thinks to look for.
-pub fn drawer_frame_reply(html: &str, csp: &str) -> Reply {
-    Reply {
-        status: 200,
-        headers: vec![
-            (
-                "content-type".to_string(),
-                "text/html; charset=utf-8".to_string(),
-            ),
-            ("content-security-policy".to_string(), csp.to_string()),
-            ("cache-control".to_string(), "no-store".to_string()),
-        ],
-        body: html.to_string(),
-    }
-}
-
-/// What a drawer's 404 says when nothing supplies drawers at all.
-pub const NO_DRAWER_SOURCE: &str = "Extensions are unavailable.";
-
-/// What the extensions layer says about a drawer format.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DrawerLookup {
-    Found { code: String },
-    Refused { reason: Option<String> },
-}
-
-impl Default for DrawerLookup {
-    /// No source of drawers: every format is refused, saying so.
-    fn default() -> Self {
-        Self::Refused {
-            reason: Some(NO_DRAWER_SOURCE.to_string()),
-        }
-    }
-}
-
-/// The largest drawer the shell serves: `fetch-source.js`'s `MAX_DRAWER_BYTES`,
-/// checked again on the shell's side of the wire.
-pub const MAX_DRAWER_BYTES: usize = 16 * 1024 * 1024;
-
-/// The extension host's `drawerFor` answer, as a lookup.
-pub fn drawer_lookup(answer: &serde_json::Value) -> DrawerLookup {
-    let reason = || answer["reason"].as_str().map(str::to_string);
-    match answer["code"].as_str() {
-        Some(code) if answer["ok"] == true && code.len() <= MAX_DRAWER_BYTES => {
-            DrawerLookup::Found {
-                code: code.to_string(),
-            }
-        }
-        Some(_) if answer["ok"] == true => DrawerLookup::Refused {
-            reason: Some("That drawer is larger than 16 MB.".to_string()),
-        },
-        _ => DrawerLookup::Refused { reason: reason() },
-    }
-}
-
-/// The answer for a drawer's code.
-pub fn drawer_code_reply(found: &DrawerLookup) -> Reply {
-    match found {
-        DrawerLookup::Refused { reason } => {
-            Reply::text(404, reason.as_deref().unwrap_or("No such drawer"))
-        }
-        DrawerLookup::Found { code } => Reply {
-            status: 200,
-            headers: vec![
-                (
-                    "content-type".to_string(),
-                    "text/javascript; charset=utf-8".to_string(),
-                ),
-                // The frame's origin is opaque, so an ES module import from it
-                // is a cross-origin request that needs CORS to be readable.
-                ("access-control-allow-origin".to_string(), "*".to_string()),
-                // What is installed can change under the app, and a cached
-                // drawer would outlive the extension that supplied it.
-                ("cache-control".to_string(), "no-store".to_string()),
-            ],
-            body: code.clone(),
-        },
-    }
 }
 
 /// Why a request could not be forwarded.
@@ -1808,165 +1708,6 @@ mod tests {
         }
     }
 
-    // the drawer frame
-
-    #[test]
-    fn serves_the_frame_document_with_a_policy_of_its_own() {
-        assert_eq!(route(DRAWER_FRAME_PATH, false), Route::DrawerFrame);
-        assert_eq!(route(DRAWER_FRAME_PATH, true), Route::DrawerFrame);
-
-        let reply = drawer_frame_reply("<html>frame</html>", "default-src 'none'");
-        assert_eq!(reply.status, 200);
-        assert!(reply.header("content-type").unwrap().contains("text/html"));
-        assert_eq!(
-            reply.header("content-security-policy"),
-            Some("default-src 'none'")
-        );
-        assert_eq!(reply.body, "<html>frame</html>");
-    }
-
-    #[test]
-    fn never_caches_the_frame_because_the_nonce_inside_it_changes() {
-        let reply = drawer_frame_reply("", "default-src 'none'");
-        assert_eq!(reply.header("cache-control"), Some("no-store"));
-    }
-
-    // It is matched exactly, so it cannot be reached by a path that merely
-    // starts the same way, and it does not shadow a real asset.
-    #[test]
-    fn is_one_path_and_not_a_prefix() {
-        let near = format!("{DRAWER_FRAME_PATH}/extra");
-        assert_eq!(route(&near, false), Route::Static);
-        // The drawer branch is asked before the dev branch, so dev changes nothing.
-        assert_eq!(route(&near, true), Route::DevServer);
-        assert_eq!(route(DRAWER_FRAME_PATH, true), Route::DrawerFrame);
-
-        // It falls through to the app, which means the app's own policy, not the
-        // frame's permissive one, which would be the dangerous way to be wrong.
-        let serve = plan_static_request(&near, &|_| false)
-            .serve()
-            .expect("served");
-        let csp = get(
-            &serve.headers(&|| proto(SERVER).csp()),
-            "content-security-policy",
-        )
-        .unwrap()
-        .to_string();
-        assert!(csp.contains("default-src 'self'"));
-        assert!(!csp.contains("default-src 'none'"));
-    }
-
-    // the extension host's answer for a drawer
-
-    #[test]
-    fn reads_the_hosts_drawer_answer() {
-        use serde_json::json;
-        assert_eq!(
-            drawer_lookup(&json!({"ok": true, "code": "export default 1", "owner": "x"})),
-            DrawerLookup::Found {
-                code: "export default 1".into()
-            }
-        );
-        assert_eq!(
-            drawer_lookup(&json!({"ok": false, "reason": "Nothing installed draws \"x\"."})),
-            DrawerLookup::Refused {
-                reason: Some("Nothing installed draws \"x\".".into())
-            }
-        );
-        assert_eq!(
-            drawer_lookup(&json!(null)),
-            DrawerLookup::Refused { reason: None }
-        );
-        assert_eq!(
-            drawer_lookup(&json!({"ok": "yes", "code": "x"})),
-            DrawerLookup::Refused { reason: None }
-        );
-        let big = "x".repeat(MAX_DRAWER_BYTES + 1);
-        assert_eq!(
-            drawer_lookup(&json!({"ok": true, "code": big})),
-            DrawerLookup::Refused {
-                reason: Some("That drawer is larger than 16 MB.".into())
-            }
-        );
-        let limit = "x".repeat(MAX_DRAWER_BYTES);
-        assert!(matches!(
-            drawer_lookup(&json!({"ok": true, "code": limit})),
-            DrawerLookup::Found { .. }
-        ));
-    }
-
-    // a drawer's code
-
-    #[test]
-    fn routes_a_drawer_by_format_with_the_suffix_and_escapes_removed() {
-        assert_eq!(
-            route(&format!("{DRAWER_CODE_PREFIX}mermaid.js"), false),
-            Route::DrawerCode(Some("mermaid".to_string()))
-        );
-        assert_eq!(
-            route(&format!("{DRAWER_CODE_PREFIX}vega%2Dlite.js"), false),
-            Route::DrawerCode(Some("vega-lite".to_string()))
-        );
-        // Only one trailing `.js` is a suffix.
-        assert_eq!(
-            route(&format!("{DRAWER_CODE_PREFIX}a.js.js"), false),
-            Route::DrawerCode(Some("a.js".to_string()))
-        );
-        assert_eq!(
-            route(&format!("{DRAWER_CODE_PREFIX}plain"), false),
-            Route::DrawerCode(Some("plain".to_string()))
-        );
-    }
-
-    #[test]
-    fn a_drawer_name_with_a_malformed_escape_routes_without_a_format() {
-        // The JS throws from `decodeURIComponent` and the handler rejects; here
-        // `traverses` refuses the escape first, so the name never gets that far.
-        assert_eq!(
-            route(&format!("{DRAWER_CODE_PREFIX}%zz.js"), false),
-            Route::Forbidden
-        );
-        assert_eq!(decode_uri_component("%zz"), None);
-    }
-
-    #[test]
-    fn serves_the_code_readable_from_an_opaque_origin() {
-        let reply = drawer_code_reply(&DrawerLookup::Found {
-            code: "export default () => {}".to_string(),
-        });
-
-        assert_eq!(reply.status, 200);
-        assert!(reply.header("content-type").unwrap().contains("javascript"));
-        // The frame's origin is opaque, so importing a module from it is a
-        // cross-origin request that needs CORS to be readable at all.
-        assert_eq!(reply.header("access-control-allow-origin"), Some("*"));
-        assert!(reply.body.contains("export default"));
-    }
-
-    #[test]
-    fn does_not_cache_a_drawer_because_what_is_installed_changes_under_the_app() {
-        let reply = drawer_code_reply(&DrawerLookup::Found {
-            code: String::new(),
-        });
-        assert_eq!(reply.header("cache-control"), Some("no-store"));
-    }
-
-    #[test]
-    fn answers_404_for_a_format_nothing_draws_saying_why_when_there_is_a_why() {
-        let reply = drawer_code_reply(&DrawerLookup::Refused {
-            reason: Some("Nothing draws \"vega-lite\".".to_string()),
-        });
-        assert_eq!(reply.status, 404);
-        assert!(reply.body.contains("Nothing draws"));
-    }
-
-    #[test]
-    fn still_answers_404_when_the_refusal_carries_no_reason() {
-        let reply = drawer_code_reply(&DrawerLookup::Refused { reason: None });
-        assert_eq!(reply.status, 404);
-        assert_eq!(reply.body, "No such drawer");
-    }
-
     // bundled assets
 
     fn serve(raw: &str, exists: bool) -> StaticOutcome {
@@ -2418,16 +2159,6 @@ mod tests {
     fn stores_an_absent_disposition_as_empty() {
         assert_eq!(stored_content_disposition(None), "");
         assert_eq!(stored_content_disposition(Some("inline")), "inline");
-    }
-
-    // drawers
-
-    #[test]
-    fn answers_a_missing_drawer_source_with_the_extensions_message() {
-        assert_eq!(NO_DRAWER_SOURCE, "Extensions are unavailable.");
-        let reply = drawer_code_reply(&DrawerLookup::default());
-        assert_eq!(reply.status, 404);
-        assert_eq!(reply.body, NO_DRAWER_SOURCE);
     }
 
     // a host cannot inject into the policy
