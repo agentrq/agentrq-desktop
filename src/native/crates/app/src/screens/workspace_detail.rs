@@ -4,10 +4,11 @@
 
 //! V032 · Keep each task's owning workspace when displaying a whole fork family.
 use super::*;
-pub(super) const STATS: &str = r#"<path d="M3 3h18v14H3zM7 12l4-4 3 3 4-5M10 17l-3 4m7-4 3 4"/>"#;
+pub(super) const STATS: &str =
+    r#"<path d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"/>"#;
 pub(super) const SKILLS: &str = r#"<path d="M12 11v10C9 19 6 19 3 19V9c4 0 7 1 9 2 2-1 5-2 9-2v10c-3 0-6 0-9 2M15 2v5m-2-2h5M8 4v3M6 5h4"/>"#;
-const SETTINGS: &str = r#"<circle cx="12" cy="12" r="3"/><path d="m10 3 4 0 1 2 3 1 2 3-1 3 1 3-2 3-3 1-1 2h-4l-1-2-3-1-2-3 1-3-1-3 2-3 3-1z"/>"#;
-fn active(path: &str) -> &str {
+const SETTINGS: &str = workspace_settings::TABS[0].2;
+pub(super) fn active(path: &str) -> &str {
     if query(path, "scheduled") == "true" {
         "scheduled"
     } else {
@@ -306,14 +307,19 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .child(icon(svg, 14., if view == filter { p.ink } else { p.quiet })),
         );
     }
-    let mut tools = row().gap(px(8.)).child(
-        button("search", "Search tasks", p, cx, |t, _, _| {
-            let on = t.work.get("search") == "yes";
-            t.work.set("search", if on { "" } else { "yes" })
+    let mut tools = row()
+        .gap(px(8.))
+        .when(!t.work.stack, |d| {
+            d.child(workspace_settings::search_hint(p))
         })
-        .p(px(4.))
-        .child(icon(SEARCH, 14., p.quiet)),
-    );
+        .child(
+            button("search", "Search tasks", p, cx, |t, _, _| {
+                let on = t.work.get("search") == "yes";
+                t.work.set("search", if on { "" } else { "yes" })
+            })
+            .p(px(4.))
+            .child(icon(SEARCH, 14., p.quiet)),
+        );
     if !small {
         tools = tools.child(tabs)
     } else {

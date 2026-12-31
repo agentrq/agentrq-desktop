@@ -48,6 +48,7 @@ mod workspace_settings;
 pub(super) struct Pages {
     stack: bool,
     compact: bool,
+    narrow: bool,
     features: Option<Value>,
     charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
     files: HashMap<String, Vec<std::path::PathBuf>>,
@@ -265,6 +266,7 @@ impl Desktop {
         self.work.stack = width < 1024.;
         self.work.compact = width < 640.;
         let small = width < 768.;
+        self.work.narrow = small;
         if self.work.route != self.path {
             self.work.refresh();
             self.work.route = self.path.clone();

@@ -86,6 +86,7 @@ fn choose(t: &mut Desktop, _: &mut Window, cx: &mut Cx) {
     .detach();
 }
 pub(super) fn directory(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx) -> Div {
+    let settings = base(&t.path).ends_with("/settings");
     let input = t.field("Working directory", initial, 1, p, cx);
     let hint_path = if cfg!(windows) {
         r"C:\Users\you\Code\project"
@@ -101,8 +102,15 @@ pub(super) fn directory(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
         .child(
             row()
                 .justify_between()
-                .child(caption("Working directory", p))
-                .child(hint("Optional", p)),
+                .child(caption(
+                    if settings {
+                        "Working Directory"
+                    } else {
+                        "Working directory"
+                    },
+                    p,
+                ))
+                .when(!settings, |d| d.child(hint("Optional", p))),
         )
         .child(
             row()
@@ -111,7 +119,11 @@ pub(super) fn directory(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
                 .child(chip("BROWSE", false, p, cx, choose).h(px(42.)).px(px(16.))),
         )
         .child(hint(
-            "The absolute path the agent starts in on its machine.",
+            if settings {
+                "Optional. Absolute path the agent should work in."
+            } else {
+                "The absolute path the agent starts in on its machine."
+            },
             p,
         ))
 }

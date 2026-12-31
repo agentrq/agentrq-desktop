@@ -6,7 +6,7 @@
 use super::*;
 #[path = "workspace_integrations.rs"]
 mod integrations;
-const TABS: &[(&str, &str, &str)] = &[
+pub(super) const TABS: &[(&str, &str, &str)] = &[
     (
         "general",
         "General",
@@ -146,7 +146,19 @@ fn commit(t: &mut Desktop, id: String, base: Value, draft: Value, cx: &mut Cx) {
     )
 }
 fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &Cx) -> Div {
-    let mut line = actions().justify_end();
+    let mut line = actions()
+        .justify_end()
+        .px(px(if t.work.compact { 16. } else { 20. }))
+        .py(px(12.))
+        .border_t_1()
+        .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
+        .bg(if t.dark {
+            rgba(0x09090b66)
+        } else {
+            rgba(0xf9fafb99)
+        })
+        .gap(px(12.))
+        .when(t.work.compact, |d| d.flex_col_reverse().items_stretch());
     let key = t.work.get("conflict").to_owned();
     if !key.is_empty() {
         let msg = format!(
@@ -171,45 +183,83 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
             );
     }
     let id = id.to_owned();
-    line = line.child(
-        chip("SAVE CHANGES", true, p, cx, move |t, _, cx| {
-            if draft
-                .get("name")
-                .is_some_and(|v| v.as_str().unwrap_or_default().trim().is_empty())
-            {
-                t.work.error = "Enter a workspace name.".into();
-                return;
-            }
-            commit(t, id.clone(), base.clone(), draft.clone(), cx)
-        })
-        .h(px(36.))
-        .px(px(28.)),
-    );
+    line = line
+        .child(
+            button("cancel-settings", "Cancel", p, cx, |t, _, _| t.back(false))
+                .justify_center()
+                .h(px(38.))
+                .px(px(16.))
+                .child(caps("Cancel", p.quiet)),
+        )
+        .child(
+            button(
+                "save-settings",
+                "Update Workspace",
+                Palette {
+                    line: p.accent,
+                    ..p
+                },
+                cx,
+                move |t, _, cx| {
+                    if draft
+                        .get("name")
+                        .is_some_and(|v| v.as_str().unwrap_or_default().trim().is_empty())
+                    {
+                        t.work.error = "Enter a workspace name.".into();
+                        return;
+                    }
+                    commit(t, id.clone(), base.clone(), draft.clone(), cx)
+                },
+            )
+            .h(px(38.))
+            .px(px(20.))
+            .justify_center()
+            .bg(rgb(p.accent))
+            .rounded(px(4.))
+            .child(ui::rows::tracked(
+                if t.work.saving {
+                    "SAVING…"
+                } else {
+                    "UPDATE WORKSPACE"
+                },
+                11.,
+                1.1,
+                p.stage,
+                FontWeight::BLACK,
+            )),
+        );
     line
 }
 fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -> (Div, Value) {
-    let stack = t.work.stack;
+    let stack = t.work.narrow;
     let mut head = div()
         .flex()
         .gap(px(24.))
         .when(stack, |d| d.flex_col())
-        .child(div().when(!stack, |d| d.w(px(162.))).child(field_row(
-            t,
-            "Workspace Name",
-            string(base, "name"),
-            1,
-            p,
-            cx,
-        )));
+        .child(
+            div()
+                .min_w_0()
+                .when(!stack, |d| {
+                    d.w(gpui::relative(0.25)).pr(px(18.)).mr(px(-18.))
+                })
+                .child(field_row(t, "Workspace Name", string(base, "name"), 1, p, cx).gap(px(8.))),
+        );
     let directory = string(base, "workingDirectory");
     head = head.child(if fork {
         column()
+            .when(!stack, |d| d.flex_1())
             .child(caption("Working Directory", p))
             .child(hint(directory.to_owned(), p))
+            .child(hint(
+                "Made by the machine for this fork. Merging leaves it where it is.",
+                p,
+            ))
     } else {
         workspace_form::directory(t, directory, p, cx)
+            .when(stack, |d| d.flex_none())
+            .gap(px(8.))
     });
-    let mut content = column().gap(px(36.)).child(head);
+    let mut content = column().gap(px(32.)).child(head);
     let name = t.work.value("Workspace Name", cx);
     let mut draft = json!({});
     if name != string(base, "name") {
@@ -228,7 +278,7 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
             "Self-Learning Strategy",
             "Self-learning loop",
             5,
-            "Extract successful workarounds and record them in skills.md files…",
+            "Extract successful workarounds and record them in skills md files...",
         ),
     ] {
         let mut group = column().gap(px(8.)).child(caption(label, p));
@@ -238,14 +288,17 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
         }
         let input = t.field(field, string(base, key), lines, p, cx);
         if key == "description" {
-            group = group.child(workspace_form::templates(t, string(base, key), p, cx))
+            group = group.child(workspace_form::templates(t, string(base, key), p, cx).pb(px(4.)))
         }
         group = group.child(workspace_form::placeholder(input, placeholder, p, cx));
         if key != "description" {
-            group = group.child(hint(
-                "Guidance for the agent to optimize its strategy over time.",
-                p,
-            ))
+            group = group.mt(px(6.)).child(
+                hint(
+                    "Guidance for the agent to optimize its strategy over time.",
+                    p,
+                )
+                .mt(px(10.)),
+            )
         }
         content = content.child(group);
         let value = t.work.value(field, cx);
@@ -393,7 +446,7 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                     t,
                     "delay",
                     if n == 0 {
-                        "Immediate".into()
+                        "Off".into()
                     } else {
                         format!("{n}s")
                     },
@@ -410,7 +463,12 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
         }
         _ => (body, draft) = general(t, &base, fork, p, cx),
     }
-    body.child(save_row(t, id, base, draft, p, cx))
+    let pad = if t.work.compact { 16. } else { 32. };
+    body.child(
+        save_row(t, id, base, draft, p, cx)
+            .mx(px(-pad))
+            .mb(px(-pad)),
+    )
 }
 fn storage(t: &mut Desktop, dev: &Value, p: Palette, cx: &mut Cx) -> Div {
     let on = string(dev, "cache") == "true";
@@ -594,9 +652,39 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         _ => settings(t, id, tab, &data, p, cx),
     }
 }
+pub(super) fn search_hint(p: Palette) -> Div {
+    row()
+        .gap(px(6.))
+        .mr(px(4.))
+        .child(
+            ui::rows::tracked(
+                if cfg!(target_os = "macos") {
+                    "⌘K"
+                } else {
+                    "CTRL+K"
+                },
+                9.,
+                0.9,
+                p.muted,
+                FontWeight::BLACK,
+            )
+            .border_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.stage))
+            .rounded(px(4.))
+            .px(px(6.))
+            .h(px(18.)),
+        )
+        .child(text("Search tasks", 10., 15., p.muted).font_weight(FontWeight::MEDIUM))
+}
 pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool, cx: &Cx) -> Div {
-    let home = format!("/workspaces/{id}");
     let space = t.board.space(&id).cloned().unwrap_or_default();
+    let list = if space.parent.is_empty() {
+        id
+    } else {
+        &space.parent
+    };
+    let home = format!("/workspaces/{list}");
     let path = home.clone();
     let title = row()
         .gap(px(12.))
@@ -606,34 +694,49 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             div()
                 .size(px(if small { 8. } else { 10. }))
                 .rounded_full()
-                .bg(rgb(if space.connected { 0x00c950 } else { p.muted })),
+                .bg(rgb(if space.connected { 0x00c950 } else { p.rail })),
         )
         .child(
             button("back", "Back to workspace", p, cx, move |t, _, _| {
                 t.visit(path.clone())
             })
             .min_w_0()
-            .child(
-                heading(format!("{} / {page}", space.name.to_lowercase()), small, p)
-                    .text_color(rgb(p.muted)),
-            ),
+            .child(heading(workspace_form::slug(&space.name), small, p).opacity(0.5)),
+        )
+        .child(
+            heading("/", small, p)
+                .mx(px(-6.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(p.rail))
+                .flex_none(),
+        )
+        .child(
+            heading(page.to_owned(), small, p)
+                .text_color(rgb(p.muted))
+                .flex_none(),
         );
-    let mut tools = row().gap(px(8.)).child(
-        button("search", "Search tasks", p, cx, |t, _, _| {
-            t.popup = Some(Popup::Find)
-        })
-        .when(small, |d| {
-            d.size(px(32.))
-                .justify_center()
-                .border_1()
-                .border_color(rgb(p.line))
-                .bg(rgb(p.stage))
-        })
-        .when(!small, |d| d.child(hint("CTRL+K   Search tasks", p)))
-        .when(small, |d| d.child(icon(SEARCH, 14., p.quiet))),
-    );
+    let mut tools = row().gap(px(8.));
+    if small {
+        tools = tools.child(
+            button("search", "Search tasks", p, cx, |t, _, _| {
+                t.popup = Some(Popup::Find)
+            })
+            .size(px(32.))
+            .justify_center()
+            .border_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.stage))
+            .child(icon(SEARCH, 14., p.quiet)),
+        );
+    } else if !t.work.stack {
+        tools = tools.child(search_hint(p));
+    }
     let mut views = bar(p);
     for (k, svg) in task_list::VIEWS {
+        if k == "kanban" && t.work.stack {
+            continue;
+        }
+        let selected = k == workspace_detail::active(&t.path);
         let path = if k == "kanban" {
             format!("{home}/board")
         } else {
@@ -644,12 +747,15 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
                 .w(px(30.))
                 .h(px(28.))
                 .justify_center()
-                .child(icon(svg, 14., p.quiet)),
+                .when(selected, |d| {
+                    d.bg(rgb(if t.dark { p.rail } else { p.stage })).shadow_sm()
+                })
+                .child(icon(svg, 14., if selected { p.ink } else { p.quiet })),
         )
     }
     let mut views = Some(views);
     if !small {
-        tools = tools.child(views.take().unwrap())
+        tools = tools.child(views.take().unwrap().mr(px(8.)))
     } else {
         tools = tools.child(
             button("filters", "Filters", p, cx, |t, _, _| {
@@ -674,7 +780,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             workspace_detail::STATS,
             format!("{home}/analytics"),
         ),
-        ("Settings", TABS[0].2, format!("{home}/settings")),
+        ("Settings", TABS[0].2, format!("/workspaces/{id}/settings")),
     ];
     if page == "Analytics" {
         buttons.insert(
@@ -682,9 +788,12 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             (
                 "Skills",
                 workspace_detail::SKILLS,
-                format!("{home}/settings?tab=skills"),
+                format!("/workspaces/{id}/settings?tab=skills"),
             ),
         )
+    }
+    if small && !space.connected {
+        buttons.insert(buttons.len()-1,("Start an agent",r#"<path d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z"/>"#,format!("/workspaces/{id}")));
     }
     for (label, svg, path) in buttons {
         tools = tools.child(
@@ -693,10 +802,13 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
                 .justify_center()
                 .border_1()
                 .border_color(rgb(p.line))
+                .bg(rgb(p.stage))
+                .shadow_sm()
                 .child(icon(svg, 14., p.quiet)),
         )
     }
-    let to = new_task(&id, &space.parent);
+    let to = new_task(id, &space.parent);
+    tools = tools.child(div().h(px(16.)).w(px(1.)).bg(rgb(p.line)));
     tools = tools.child(
         button(
             "new",
@@ -707,10 +819,10 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
         )
         .gap(px(8.))
         .h(px(32.))
-        .px(px(12.))
+        .px(px(if t.work.compact { 11. } else { 12. }))
         .bg(rgb(p.ink))
         .child(icon(PLUS, 16., p.stage))
-        .when(!small, |d| {
+        .when(!t.work.compact, |d| {
             d.child(text("NEW TASK", 10., 14., p.stage).font_weight(FontWeight::BOLD))
         }),
     );
@@ -740,17 +852,37 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .map_or("general", |entry| entry.0);
     let home = format!("/workspaces/{id}");
     let header = header(t, &id, "Settings", p, small, cx);
+    let panel = panel(t, &id, tab, p, cx);
     let mut nav = column()
         .gap(px(4.))
         .flex_shrink_0()
         .when(!small, |d| d.w(px(192.)));
-    for &(k, label, svg) in TABS {
-        if k != tab
-            && (t.demo && matches!(k, "git" | "addon-webhook-webhooks")
-                || t.work.features.as_ref().is_some_and(|f| f[k] == false))
-        {
-            continue;
+    let visible = TABS
+        .iter()
+        .filter(|&&(k, _, _)| {
+            k == tab
+                || match k {
+                    "git" | "sharing" | "addon-webhook-webhooks" => {
+                        if t.demo {
+                            k == "sharing"
+                        } else {
+                            t.work.features.as_ref().is_some_and(|f| f[k] == true)
+                        }
+                    }
+                    _ => true,
+                }
+        })
+        .copied()
+        .collect::<Vec<_>>();
+    let order = visible.iter().map(|item| item.0).collect::<Vec<_>>();
+    nav = nav.on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
+        if let Some(next) = adjacent(&order, tab, &e.keystroke.key) {
+            t.visit(format!("/workspaces/{id}/settings?tab={next}"));
+            cx.stop_propagation();
+            cx.notify();
         }
+    }));
+    for (k, label, svg) in visible {
         if k == "danger" {
             nav = nav.child(div().my(px(16.)).h(px(1.)).bg(rgb(p.line)))
         }
@@ -775,20 +907,35 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 cx,
                 move |t, _, _| t.visit(to.clone()),
             )
+            .tab_stop(selected)
+            .aria_selected(selected)
             .h(px(36.))
             .px(px(16.))
             .gap(px(12.))
-            .when(selected, |d| d.bg(rgb(p.ink)).shadow_sm())
+            .rounded(px(4.))
+            .when(selected, |d| {
+                d.bg(rgb(if k == "danger" { 0xdc2626 } else { p.ink }))
+                    .shadow_sm()
+            })
             .child(icon(svg, 16., color))
-            .child(text(label.to_uppercase(), 10., 15., color).font_weight(FontWeight::BOLD)),
+            .child(ui::rows::tracked(
+                &label.to_uppercase(),
+                10.,
+                1.,
+                color,
+                FontWeight::BOLD,
+            )),
         )
     }
-    let panel = panel(t, &id, tab, p, cx);
+
     let content = card(p)
         .rounded(px(3.))
+        .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
+        .min_h(px(500.))
+        .overflow_hidden()
         .min_w_0()
         .when(!small, |d| d.flex_1())
-        .p(px(if small { 16. } else { 32. }))
+        .p(px(if t.work.compact { 16. } else { 32. }))
         .child(panel);
     let panels = div()
         .flex()
@@ -804,7 +951,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .p(px(if small { 24. } else { 16. }))
         .gap(px(32.))
         .child(header)
-        .child(scroll(&t.path).pr(px(6.)).child(panels))
+        .child(scroll(&t.path).child(panels))
 }
 
 #[test]
@@ -825,4 +972,32 @@ fn concurrent_workspace_edits() {
         "name"
     );
     assert!(patch(&base, &latest, &json!({"name":"Two"}), true).is_ok());
+}
+
+fn adjacent<'a>(order: &[&'a str], current: &str, key: &str) -> Option<&'a str> {
+    let i = order.iter().position(|&v| v == current)?;
+    let n = order.len();
+    Some(
+        order[match key {
+            "up" => (i + n - 1) % n,
+            "down" => (i + 1) % n,
+            "home" => 0,
+            "end" => n - 1,
+            _ => return None,
+        }],
+    )
+}
+#[test]
+fn navigate_visible_settings_tabs() {
+    let order = ["general", "skills", "danger"];
+    for (key, want) in [
+        ("up", "danger"),
+        ("down", "skills"),
+        ("end", "danger"),
+        ("home", "general"),
+    ] {
+        assert_eq!(adjacent(&order, "general", key), Some(want));
+    }
+    assert_eq!(adjacent(&order, "skills", "escape"), None);
+    assert_eq!(adjacent(&[], "skills", "up"), None);
 }
