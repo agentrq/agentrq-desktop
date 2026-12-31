@@ -33,6 +33,7 @@ fn selected_section_tracks_descendants_without_matching_similar_ids() {
         ("/events/hooks/new", "/events"),
         ("/machines/m", "/machines"),
         ("/pano/d/chat/w/t", "/pano"),
+        ("/teams/a/pano/d", "/teams/a/pano"),
         ("/workspaces/a/settings/skills/a#edit", "/workspaces/a"),
         ("/workspaces/a/board/chat/t", "/workspaces/a"),
     ] {
@@ -130,7 +131,7 @@ impl Desktop {
             .overflow_y_scroll()
             .mt(px(12.))
             .child(group("Overview").h(px(20.)).mb(px(10.)))
-            .child(link("Pano", "/pano", PANO))
+            .child(link("Pano", &format!("{}/pano", self.team()), PANO))
             .child(link(
                 "Tasks",
                 &format!("{}/tasks/active", self.team()),
