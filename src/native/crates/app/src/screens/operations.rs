@@ -26,13 +26,6 @@ type Cx<'a> = Context<'a, Ops>;
 type Row = Stateful<Div>;
 const PENCIL: &str = r#"<path d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" />"#;
 const BIN: &str = r#"<path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />"#;
-const FIXED_FACE: &str = if cfg!(target_os = "linux") {
-    "Liberation Mono"
-} else if cfg!(target_os = "macos") {
-    "Menlo"
-} else {
-    "Consolas"
-};
 const PLUS: &str = r#"<path d="M12 4v16m8-8H4" stroke-width="3"/>"#;
 
 fn col() -> Div {
@@ -638,7 +631,7 @@ impl Ops {
                         cx,
                     );
                     if key == "workflow-text" {
-                        e.code_face = Some(FIXED_FACE)
+                        e.code_face = Some(ui::fonts::system_mono())
                     }
                     e.set_value(initial, cx);
                     e
@@ -727,7 +720,7 @@ impl Ops {
                     .child(text("/", size, h, self.p.rail).font_weight(FontWeight::MEDIUM))
                     .child(
                         grow()
-                            .font_family(FIXED_FACE)
+                            .font_family(ui::fonts::system_mono())
                             .font_weight(FontWeight::BLACK)
                             .truncate()
                             .child(

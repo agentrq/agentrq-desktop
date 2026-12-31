@@ -758,7 +758,7 @@ fn input_connection(cx: &mut TestAppContext) {
             assert_eq!(b.top(), v.bounds.top() + px(LINE));
             assert_eq!(v.character_index_for_point(b.origin, w, cx), Some(6));
             v.mode = Mode::TextArea(8);
-            v.code_face = Some("monospace");
+            v.code_face = Some(crate::fonts::system_mono());
             assert_eq!(v.line_height(), 19.5);
             assert_eq!(
                 rows(

@@ -154,7 +154,6 @@ pub(super) fn prepare(o: &mut Ops, w: &mut Window, cx: &mut Cx) {
         && !matches!(s(&v["status"]), "exited" | "killed" | "failed" | "ended")
         && o.term.is_none()
     {
-        terminal::register_font(cx);
         let term = cx.new(|cx| {
             Terminal::session(o.id.clone(), o.p.stage == ui::theme::DARK.stage, o.demo, cx)
         });

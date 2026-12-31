@@ -751,7 +751,7 @@ impl Render for Desktop {
             .overflow_hidden()
             .track_focus(&focus)
             .on_key_down(cx.listener(Self::key))
-            .font_family("Inter")
+            .font_family(ui::fonts::SANS)
             .text_size(px(12.))
             .line_height(px(16.))
             .bg(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))

@@ -8,7 +8,7 @@ use std::{fs::File, io::BufWriter, sync::Arc};
 
 /// Create an offscreen renderer with the platform text system.
 pub fn context() -> HeadlessAppContext {
-    HeadlessAppContext::with_platform(
+    let cx = HeadlessAppContext::with_platform(
         // GPUI 0.3 uses NoopTextSystem on headless Windows. Initialize
         // DirectWrite while keeping the rendering surface offscreen.
         gpui_platform::current_platform(!cfg!(windows)).text_system(),
@@ -21,7 +21,9 @@ pub fn context() -> HeadlessAppContext {
             #[cfg(not(target_os = "windows"))]
             gpui_platform::current_headless_renderer()
         },
-    )
+    );
+    crate::fonts::install(cx.text_system());
+    cx
 }
 
 /// Draw the settled window at its current scale and save an RGBA PNG.

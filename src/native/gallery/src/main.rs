@@ -24,6 +24,7 @@ fn main() {
         let panel = args.get(1).cloned().unwrap_or_else(|| "form".into());
         let smoke = args[0] == "--smoke";
         gpui_platform::application().run(move |cx| {
+            ui::fonts::install(cx.text_system());
             bind_navigation(cx);
             cx.open_window(Default::default(), move |window, cx| {
                 if smoke {

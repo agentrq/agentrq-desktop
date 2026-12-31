@@ -4,6 +4,7 @@
 
 //! Shared native controls, input, font and color tokens, and icon geometry.
 pub mod controls;
+pub mod fonts;
 pub mod gallery;
 pub mod headless;
 pub mod icons;

@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 serde_json = "1.0.158"
 gpui.workspace = true
+ui.workspace = true
 vt100 = "0.18.1"
 tungstenite = { version = "0.30.0", features = ["native-tls"] }
 client = { path = "../client" }

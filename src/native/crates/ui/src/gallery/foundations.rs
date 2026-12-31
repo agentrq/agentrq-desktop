@@ -56,9 +56,6 @@ impl Sheet {
             );
         }
         for (i, w) in MONO.into_iter().enumerate() {
-            // Fontsource ships Greek separately and leaves box drawing to the OS.
-            let mut greek = face(true, w);
-            greek.family = format!("GalleryMonogreek{w}").into();
             sheet = sheet.child(
                 at(16., 128. + i as f32 * LINE_HEIGHT)
                     .flex()
@@ -66,7 +63,7 @@ impl Sheet {
                     .child(format!("Mono {w} "))
                     .child(div().font_family(self.monospace.clone()).child("├─"))
                     .child(" ")
-                    .child(div().font(greek).child("λ"))
+                    .child("λ")
                     .child(" 012"),
             );
         }

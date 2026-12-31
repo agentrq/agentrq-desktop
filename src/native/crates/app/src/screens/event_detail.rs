@@ -440,7 +440,7 @@ impl Ops {
                 })
                 .px(px(6.))
                 .py(px(2.))
-                .font_family(FIXED_FACE)
+                .font_family(ui::fonts::system_mono())
                 .text_size(px(10.))
                 .text_color(rgb(if self.p.stage == ui::theme::DARK.stage {
                     0xa684ff

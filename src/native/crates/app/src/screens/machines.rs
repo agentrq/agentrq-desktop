@@ -58,7 +58,7 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
     ] {
         panel = panel.child(title).child(
             line()
-                .child(grow().font_family(FIXED_FACE).child(cmd.clone()))
+                .child(grow().font_family(ui::fonts::system_mono()).child(cmd.clone()))
                 .child(o.copy(title, cmd, cx)),
         )
     }

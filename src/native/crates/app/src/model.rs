@@ -316,6 +316,15 @@ pub fn label(status: &str) -> &'static str {
 }
 pub fn demo_thread(key: &Key) -> Thread {
     let mut t = Thread::default();
+    if key.id == "t2" {
+        let text = "**Catalogue review** · 3 observations\n\nKeep the rows with a valid exposure.\n\n```python\nfor row in catalogue:\n    if row.exposure > 0:\n        print(row.name, row.exposure)\n```";
+        t.messages[0] = Message {
+            id: "catalogue".into(),
+            document: Some(content::Document::parse(text)),
+            text: text.into(),
+            ..Default::default()
+        };
+    }
     if key.id == "t0" {
         t.messages[0] = Message {
             text: "Compare readings.".into(),

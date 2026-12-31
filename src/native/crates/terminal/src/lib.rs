@@ -339,7 +339,7 @@ impl Render for Terminal {
         };
         let compact = window.viewport_size().width < px(768.);
         let ts = cx.text_system();
-        let w = f32::from(ts.layout_width(ts.resolve_font(&font("JetBrains Mono")), px(13.), 'M'))
+        let w = f32::from(ts.layout_width(ts.resolve_font(&font(ui::fonts::MONO)), px(13.), 'M'))
             .round()
             .max(1.);
         let h = 16.;
@@ -356,7 +356,7 @@ impl Render for Terminal {
             .relative()
             .flex_1()
             .overflow_hidden()
-            .font_family("JetBrains Mono")
+            .font_family(ui::fonts::MONO)
             .text_size(px(13.))
             .line_height(px(h))
             .child(
@@ -493,7 +493,7 @@ impl Render for Terminal {
                                 paper,
                             );
                             let glyph = glyphs.entry(key).or_insert_with(|| {
-                                let mut face = font("JetBrains Mono");
+                                let mut face = font(ui::fonts::MONO);
                                 if cell.bold() {
                                     face = face.bold()
                                 }
@@ -641,13 +641,6 @@ impl Render for Terminal {
                     .child(grid),
             )
     }
-}
-pub fn register_font(cx: &App) {
-    let _ = cx
-        .text_system()
-        .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
-            "../fonts/mono.ttf"
-        ))]);
 }
 #[core::prelude::v1::test]
 fn input_modes() {

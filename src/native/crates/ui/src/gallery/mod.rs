@@ -115,7 +115,7 @@ impl Render for Gallery {
                 stage.items_start().child(
                     div()
                         .mt(px(top))
-                        .font_family("GalleryInter400")
+                        .font_family(crate::fonts::SANS)
                         .flex()
                         .flex_col()
                         .w(px(160.))
@@ -124,7 +124,7 @@ impl Render for Gallery {
                             div()
                                 .text_size(px(12.))
                                 .line_height(px(16.))
-                                .font_family("GalleryInter700")
+                                .font_family(crate::fonts::SANS)
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(rgb(if dark { 0xe4e4e7 } else { 0x1e2939 }))
                                 .child(label.clone()),
@@ -151,7 +151,7 @@ impl Render for Gallery {
                             div()
                                 .text_size(px(11.))
                                 .line_height(px(16.5))
-                                .font_family("GalleryInter500")
+                                .font_family(crate::fonts::SANS)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(if dark { 0x9f9fa9 } else { 0x6a7282 }))
                                 .child(description.clone()),

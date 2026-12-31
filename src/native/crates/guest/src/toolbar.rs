@@ -467,7 +467,7 @@ impl Render for Panel {
             .h_full()
             .py(px(16.))
             .pr(px(16.))
-            .font_family("Inter")
+            .font_family(ui::fonts::SANS)
             .text_size(px(12.))
             .line_height(px(16.))
             .text_color(rgb(if self.dark { 0xe4e4e7 } else { 0x364153 }))

@@ -272,7 +272,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 wrap()
                     .child(
                         grow()
-                            .font_family(FIXED_FACE)
+                            .font_family(ui::fonts::system_mono())
                             .text_size(px(12.))
                             .bg(rgb(o.p.hover))
                             .rounded(px(8.))

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Foundation tokens v1. Keep upstream-only values out of the desktop tracks.
-use gpui::{Font, FontFallbacks, FontFeatures, FontWeight, font};
+use gpui::{Font, FontFeatures, FontWeight, font};
 
 pub const VERSION: &str = "v1";
 pub const INTER: [u16; 5] = [400, 500, 600, 700, 900];
@@ -21,9 +21,9 @@ pub fn baseline_shift(scale: f32) -> f32 {
 
 pub fn face(mono: bool, weight: u16) -> Font {
     let mut face = font(if mono {
-        format!("GalleryMonolatin{weight}")
+        crate::fonts::MONO
     } else {
-        format!("GalleryInter{weight}")
+        crate::fonts::SANS
     });
     face.weight = FontWeight(weight as f32);
     face.features = FontFeatures(std::sync::Arc::new(
@@ -31,12 +31,6 @@ pub fn face(mono: bool, weight: u16) -> Font {
             .map(|s| (s.to_string(), 1))
             .into(),
     ));
-    if mono {
-        face.fallbacks = Some(FontFallbacks(std::sync::Arc::new(vec![
-            format!("GalleryMonogreek{weight}"),
-            "monospace".into(),
-        ])));
-    }
     face
 }
 

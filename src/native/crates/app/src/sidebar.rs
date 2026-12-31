@@ -301,7 +301,7 @@ impl Desktop {
                 .child(fill())
                 .child(
                     text(concat!("v", env!("CARGO_PKG_VERSION")), 10., 14., p.muted)
-                        .font_family("monospace"),
+                        .font_family(ui::fonts::system_mono()),
                 ),
             )
             .child(

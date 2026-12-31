@@ -153,7 +153,7 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
     } else if data["memory"].is_null() {
         hint(format!("Nothing saved under {name} yet."), p).text_color(rgb(0xd97706))
     } else if raw {
-        text(content.to_string(), 12., 18., p.ink).font_family("monospace")
+        text(content.to_string(), 12., 18., p.ink).font_family(ui::fonts::system_mono())
     } else {
         let desktop = cx.weak_entity();
         let ws = ws.to_string();

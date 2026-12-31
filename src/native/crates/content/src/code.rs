@@ -214,7 +214,7 @@ impl Page<'_> {
                     .whitespace_nowrap()
                     .child(
                         div()
-                            .font_family("GalleryMonolatin400")
+                            .font_family(ui::fonts::system_mono())
                             .text_color(rgb(p.muted))
                             .text_right()
                             .child(numbers),

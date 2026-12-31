@@ -192,7 +192,7 @@ impl Ops {
                             .flex_1()
                             .child(
                                 text(name(h), 14., 20., self.p.ink)
-                                    .font_family(FIXED_FACE)
+                                    .font_family(ui::fonts::system_mono())
                                     .font_weight(FontWeight::BOLD)
                                     .truncate(),
                             )

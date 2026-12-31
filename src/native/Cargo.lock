@@ -7150,6 +7150,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tungstenite",
+ "ui",
  "url",
  "vt100",
 ]

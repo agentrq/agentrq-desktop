@@ -42,7 +42,7 @@ jobs:
         with:
           node-version: '26'
       - run: node src/tauri/scripts/check-versions.mjs
-      - run: node --test src/native/package.test.mjs
+      - run: node --test src/native/package.test.mjs src/native/fonts.test.mjs
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -79,7 +79,10 @@ jobs:
             grep -F x-scheme-handler/agentrq-tauri "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
             binary=agentrq-tauri
           fi
-          "$RUNNER_TEMP/installed/usr/bin/$binary" --screenshot /login "$RUNNER_TEMP/login.png"
+          mkdir "$RUNNER_TEMP/screens"
+          "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /tasks/active "$RUNNER_TEMP/screens/tasks.png"
+          "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /tasks/active/w2/t2 "$RUNNER_TEMP/screens/conversation.png"
+          "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /login "$RUNNER_TEMP/screens/login.png"
       - name: Launch the archived macOS application
         if: runner.os == 'macOS' && env.PREVIEW == 'true'
         run: |
@@ -91,7 +94,10 @@ jobs:
           for key in CFBundleURLTypes CFBundleDocumentTypes; do
             if plutil -extract "$key" xml1 -o - "$plist"; then exit 1; fi
           done
-          "$app/Contents/MacOS/agentrq-preview" --screenshot /login "$RUNNER_TEMP/login.png"
+          mkdir "$RUNNER_TEMP/screens"
+          "$app/Contents/MacOS/agentrq-preview" --demo --screenshot /tasks/active "$RUNNER_TEMP/screens/tasks.png"
+          "$app/Contents/MacOS/agentrq-preview" --demo --screenshot /tasks/active/w2/t2 "$RUNNER_TEMP/screens/conversation.png"
+          "$app/Contents/MacOS/agentrq-preview" --demo --screenshot /login "$RUNNER_TEMP/screens/login.png"
       - name: Extract the packaged Windows executable
         if: runner.os == 'Windows' && env.PREVIEW == 'true'
         shell: pwsh
@@ -115,17 +121,21 @@ jobs:
           $key = 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
           reg.exe add $key /v $env:VK_DRIVER_FILES /t REG_DWORD /d 0 /f
           try {
-            $app = Start-Process .\preview\agentrq-preview.exe -ArgumentList '--screenshot /login login.png' -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru -RedirectStandardError preview.log
-            Get-Content preview.log
-            if ($app.ExitCode) { throw "Preview exited with $($app.ExitCode)" }
-            Get-Item login.png
+            New-Item -ItemType Directory screens
+            $routes = @{ tasks='/tasks/active'; conversation='/tasks/active/w2/t2'; login='/login' }
+            foreach ($page in $routes.Keys) {
+              $app = Start-Process .\preview\agentrq-preview.exe -ArgumentList "--demo --screenshot $($routes[$page]) screens/$page.png" -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru -RedirectStandardError preview.log
+              Get-Content preview.log
+              if ($app.ExitCode) { throw "Preview exited with $($app.ExitCode)" }
+              Get-Item "screens/$page.png"
+            }
           } finally {
             reg.exe delete $key /v $env:VK_DRIVER_FILES /f
           }
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: screenshot-${{ matrix.platform }}-${{ matrix.arch }}
-          path: ${{ runner.temp }}/login.png
+          path: ${{ runner.temp }}/screens/
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2

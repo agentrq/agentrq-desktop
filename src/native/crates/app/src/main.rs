@@ -50,6 +50,7 @@ fn main() -> std::io::Result<()> {
     let app = guest::application(gpui_platform::application());
     events.attach(&app);
     app.run(move |cx| {
+        ui::fonts::install(cx.text_system());
         let updates = system::updates::Settings::default();
         cx.set_global(updates);
         system::install(cx, events.clone(), updates.enabled);

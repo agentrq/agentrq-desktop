@@ -1794,7 +1794,7 @@ impl Desktop {
                                 .min_w_0()
                                 .child(
                                     text(name, 12., 18., p.button)
-                                        .font_family("monospace")
+                                        .font_family(ui::fonts::system_mono())
                                         .underline()
                                         .truncate(),
                                 ),

@@ -55,7 +55,7 @@ pub(super) fn rows(
     } else {
         14.
     });
-    let mut font = font(code_face.unwrap_or("Inter"));
+    let mut font = font(code_face.unwrap_or(crate::fonts::SANS));
     if mode == super::Mode::Composer {
         font.weight = FontWeight::MEDIUM
     }

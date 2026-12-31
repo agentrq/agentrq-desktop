@@ -296,7 +296,7 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate()
                 .when(is_event, |d| {
-                    d.font_family(FIXED_FACE).font_weight(FontWeight::BOLD)
+                    d.font_family(ui::fonts::system_mono()).font_weight(FontWeight::BOLD)
                 }),
             );
         if narrow {

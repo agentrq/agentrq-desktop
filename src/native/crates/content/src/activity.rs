@@ -119,7 +119,7 @@ impl Tool {
 fn literal(text: &str, v: &View) -> Div {
     div()
         .bg(rgb(v.palette.hover))
-        .font_family("GalleryMonolatin400")
+        .font_family(ui::fonts::system_mono())
         .rounded(px(5.))
         .p(px(8.))
         .child(text.to_owned())

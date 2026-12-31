@@ -28,6 +28,7 @@ pub fn run(args: &[String]) -> bool {
         ui::headless::save(&mut cx, window.into(), path).unwrap();
     } else {
         gpui_platform::application().run(move |cx| {
+            ui::fonts::install(cx.text_system());
             ui::bind_navigation(cx);
             cx.open_window(Default::default(), move |w, cx| {
                 cx.new(|cx| Library::new(panel, dark, w, cx))
@@ -446,7 +447,7 @@ impl Render for Library {
             .track_focus(&self.root)
             .size_full()
             .bg(rgb(self.p.stage))
-            .font_family("Inter")
+            .font_family(ui::fonts::SANS)
             .on_action(cx.listener(|_, _: &Next, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &Previous, w, cx| w.focus_prev(cx)))
             .child(match self.panel.as_str() {
