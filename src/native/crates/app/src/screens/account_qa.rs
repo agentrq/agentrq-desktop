@@ -88,6 +88,12 @@ fn pinned_pro_screens() -> client::api::Result<()> {
                 "skills",
             ),
             (format!("/teams/{team}/projects"), "projects"),
+            (format!("/teams/{team}/projects"), "key"),
+            (format!("/teams/{team}/projects/{project}"), "roster"),
+            (
+                format!("/teams/{team}/projects/{project}?edit=milestone"),
+                "issues",
+            ),
             (format!("/teams/{team}/projects/{project}"), "issues"),
             (format!("/teams/{team}/issues/{issue}"), "history"),
             (
@@ -138,6 +144,15 @@ fn pinned_pro_screens() -> client::api::Result<()> {
             };
             win.update(&mut cx, |p, _, cx| {
                 *p = Page::new(p.desktop.clone(), draw, &path, role, false, false);
+                if key == "key" {
+                    p.set_mode("create");
+                }
+                if key == "roster" {
+                    p.set_mode("edit");
+                }
+                if path.ends_with("?edit=milestone") {
+                    p.set_mode("milestone");
+                }
                 if key == "types" {
                     p.set_mode("add");
                 }
@@ -182,6 +197,45 @@ fn pinned_pro_screens() -> client::api::Result<()> {
                 }
             })
             .unwrap();
+            // Exercise the common failed-write path with the actual mounted
+            // editors. Never send the test drafts to the server.
+            let drafts = win
+                .update(&mut cx, |p, _, cx| {
+                    let fields = p
+                        .fields
+                        .keys()
+                        .filter(|k| k.as_str() != "q")
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    for key in &fields {
+                        p.fields[key].update(cx, |e, cx| e.set_value("Unsent draft", cx));
+                    }
+                    fields
+                })
+                .unwrap();
+            if !drafts.is_empty() {
+                eprintln!("checking drafts {drafts:?}");
+                for error in [
+                    Error::Network("offline".into()),
+                    Error::Http(400, json!({"error":"Rejected"})),
+                ] {
+                    win.update(&mut cx, |p, _, cx| {
+                        p.failed(error);
+                        cx.notify();
+                    })
+                    .unwrap();
+                    cx.update_window(win.into(), |_, w, cx| w.draw(cx).clear(cx))
+                        .unwrap();
+                    cx.run_until_parked();
+                    win.update(&mut cx, |p, _, cx| {
+                        assert!(!p.error.is_empty());
+                        for key in &drafts {
+                            assert_eq!(p.value(key, cx), "Unsent draft", "{path} {key}");
+                        }
+                    })
+                    .unwrap();
+                }
+            }
         }
         drop(cx);
         drop(profiles);

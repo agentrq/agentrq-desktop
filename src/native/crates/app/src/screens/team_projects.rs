@@ -4,6 +4,8 @@
 
 //! AV006 · Search projects and edit project and issue properties.
 use super::account::*;
+use gpui::{Focusable, FontWeight, KeyDownEvent, Role, div, rgb};
+use ui::icons::icon;
 const STATUS: &[&str] = &[
     "backlog",
     "notstarted",
@@ -160,19 +162,480 @@ pub(super) fn append(page: &mut Value, key: &str, next: Value) {
     }
     page["nextCursor"] = next["nextCursor"].clone()
 }
+const GROUPS: &[(&str, &str)] = &[
+    ("ongoing", "Ongoing"),
+    ("blocked", "Blocked"),
+    ("notstarted", "Not started"),
+    ("backlog", "Backlog"),
+    ("completed", "Completed"),
+    ("rejected", "Rejected"),
+    ("archived", "Archived"),
+];
+
+fn matches_project(project: &Value, filter: &str, words: &str) -> bool {
+    let visible = match s(&project["status"]) {
+        "archived" => filter == "archived",
+        "completed" | "rejected" => filter == "all",
+        _ => filter != "archived",
+    };
+    visible && (words.is_empty() || s(&project["name"]).to_lowercase().contains(words))
+}
+
+fn cap(caps: &Value) -> Option<String> {
+    for (limit, count, kind, action) in [
+        (
+            "maxProjects",
+            "projectCount",
+            "",
+            "Archived projects count too. Delete one the team no longer needs, or ask your server’s admin to raise the limit.",
+        ),
+        (
+            "maxActiveProjects",
+            "activeProjectCount",
+            "active ",
+            "Complete or archive one first, or ask your server’s admin to raise the limit.",
+        ),
+    ] {
+        let n = caps[limit].as_u64().unwrap_or_default();
+        if n > 0 && caps[count].as_u64().unwrap_or_default() >= n {
+            let plural = if n == 1 { "" } else { "s" };
+            return Some(format!(
+                "This team has reached its limit of {n} {kind}project{plural}. {action}"
+            ));
+        }
+    }
+    None
+}
+
+async fn projects(api: Api, account: String, team: String) -> client::api::Result<Value> {
+    let statuses = GROUPS
+        .iter()
+        .map(|(key, _)| *key)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut result = json!({"projects":[]});
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let cursor = s(&result["nextCursor"]);
+        if !seen.insert(cursor.to_owned()) {
+            return Err(Error::Invalid("repeated project cursor"));
+        }
+        let request = r::get_teams_team_projects(&team)
+            .query("status", &statuses)
+            .query("limit", 50)
+            .query("cursor", cursor);
+        let request = if account.is_empty() {
+            request
+        } else {
+            request.account(&account)
+        };
+        let next = serde_json::to_value(request.send(&api).await?)?;
+        if next["caps"].is_object() {
+            result["caps"] = next["caps"].clone();
+        }
+        append(&mut result, "projects", next);
+        if s(&result["nextCursor"]).is_empty() {
+            return Ok(result);
+        }
+    }
+}
+
+fn status_mark(p: &Page, status: &str) -> gpui::Svg {
+    use ui::theme::Tone;
+    let tone = match status {
+        "ongoing" => Tone::Ongoing,
+        "blocked" => Tone::Blocked,
+        "notstarted" => Tone::NotStarted,
+        "completed" => Tone::Completed,
+        "archived" => {
+            return icon(
+                r#"<path d="M3 4h18v5H3zM5 9v11h14V9m-10 4h6"/>"#,
+                14.,
+                p.p.muted,
+            );
+        }
+        "rejected" => {
+            return icon(
+                r#"<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>"#,
+                14.,
+                p.p.muted,
+            );
+        }
+        _ => return icon(r#"<path d="M3 5v12l9 4 9-4V5"/>"#, 14., p.p.muted),
+    };
+    ui::icons::mark(tone, p.p, 0, true).size(px(14.))
+}
+
+fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
+    let name = s(&project["name"]);
+    let path = format!("/teams/{}/projects/{}", p.segment(2), s(&project["id"]));
+    let open = path.clone();
+    let progress = &project["progress"];
+    let total = progress["total"].as_u64().unwrap_or_default();
+    let done = progress["completed"].as_u64().unwrap_or_default();
+    let fraction = done.min(total) as f32 / total.max(1) as f32;
+    let count = project["working"]["total"].as_u64().unwrap_or_default();
+    let lead = s(&project["lead"]["name"])
+        .chars()
+        .take(1)
+        .collect::<String>();
+    let hover = p.p.hover;
+    let priority = match s(&project["priority"]) {
+        "urgent" => "!",
+        "high" => "▲",
+        "medium" => "≡",
+        "low" => "▼",
+        _ => "–",
+    };
+    div().child(
+        div()
+            .id(path.clone())
+            .role(Role::Button)
+            .aria_label(name.to_owned())
+            .focusable()
+            .tab_stop(true)
+            .flex()
+            .items_center()
+            .w_full()
+            .min_w_0()
+            .h(px(40.))
+            .gap(px(12.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(move |d| d.bg(rgb(hover)))
+            .focus_visible(move |d| d.bg(rgb(hover)))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .flex_1()
+                    .min_w_0()
+                    .child(status_mark(p, s(&project["status"])).flex_none())
+                    .child(
+                        icon(
+                            r#"<path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/>"#,
+                            14.,
+                            p.p.quiet,
+                        )
+                        .flex_none(),
+                    )
+                    .child(
+                        line(name.to_owned(), 13., 20., p.p.ink)
+                            .font_weight(FontWeight::MEDIUM)
+                            .min_w_0()
+                            .truncate(),
+                    ),
+            )
+            .when(wide, |d| {
+                d.child(line(priority, 14., 18., p.p.quiet).text_center().w(px(56.)))
+            })
+            .child(
+                p.help(lead)
+                    .w(px(if wide { 40. } else { 24. }))
+                    .text_center(),
+            )
+            .when(wide, |d| {
+                d.child(
+                    p.help(if count > 0 {
+                        count.to_string()
+                    } else {
+                        String::new()
+                    })
+                    .w(px(64.)),
+                )
+                .child(
+                    p.help(s(&project["targetDate"]).to_owned())
+                        .w(px(96.))
+                        .text_right(),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .w(px(if wide { 176. } else { 80. }))
+                    .when(wide, |d| d.pl(px(12.)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(4.))
+                            .bg(rgb(p.p.line))
+                            .rounded_full()
+                            .child(
+                                div()
+                                    .w(gpui::relative(fraction))
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(rgb(p.p.ink)),
+                            ),
+                    )
+                    .child(
+                        line(format!("{done} / {total}"), 11., 16., p.p.quiet)
+                            .text_right()
+                            .min_w(px(44.)),
+                    ),
+            )
+            .on_key_down(cx.listener(move |p, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter" {
+                    p.go(&open, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_click(cx.listener(move |p, _, _, cx| p.go(&path, cx))),
+    )
+}
+
+fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
+    let wide = !p.compact;
+    let mut body = col();
+    let header = div()
+        .flex()
+        .items_start()
+        .gap(px(12.))
+        .child(
+            col()
+                .flex_1()
+                .min_w_0()
+                .child(p.page_title("Projects"))
+                .child(
+                    p.help("What the team is building, and how far each has come.")
+                        .mt(px(2.))
+                        .truncate(),
+                ),
+        )
+        .child(
+            div()
+                .id("new-project")
+                .focusable()
+                .tab_stop(true)
+                .role(Role::Button)
+                .aria_label("New project")
+                .cursor_pointer()
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(if p.small { 8. } else { 10. }))
+                .rounded(px(4.))
+                .bg(rgb(p.p.ink))
+                .shadow_sm()
+                .child(icon(r#"<path d="M12 4v16M4 12h16"/>"#, 16., p.p.stage))
+                .when(!p.small, |d| {
+                    d.child(ui::rows::tracked(
+                        "NEW PROJECT",
+                        10.,
+                        1.,
+                        p.p.stage,
+                        FontWeight::BOLD,
+                    ))
+                })
+                .on_click(cx.listener(|p, _, _, cx| {
+                    p.set_mode("create");
+                    cx.notify()
+                })),
+        );
+    if projects.is_empty() {
+        return p.with_header(header,body.items_center().py(px(64.)).gap(px(20.)).child(p.help("A project gathers the team’s milestones, links, workspaces and progress towards one goal.")).child(p.choose("New project","create",cx)));
+    }
+    let first = !p.fields.contains_key("q");
+    let q = p.choices.get("q").cloned().unwrap_or_default();
+    p.field("q", "Search", &q, cx);
+    let search = p.fields["q"].clone();
+    if first {
+        search.update(cx, |e, _| {
+            e.inline = Some(ui::editor::Inline {
+                size: 12.,
+                line: 16.,
+                height: 30.,
+                weight: FontWeight::NORMAL,
+            })
+        });
+        cx.subscribe(&search, |p, e, event, cx| {
+            if matches!(event, ui::editor::EditorEvent::Changed) {
+                p.choices.insert("q".into(), e.read(cx).value().to_owned());
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+    let words = p.value("q", cx).to_lowercase();
+    let filter = p
+        .choices
+        .get("filter:projects")
+        .map_or("active", String::as_str);
+    let mut bar = div()
+        .flex()
+        .h(px(32.))
+        .border_1()
+        .border_color(rgb(p.p.line))
+        .rounded(px(8.))
+        .p(px(4.))
+        .bg(rgb(if p.dark { 0x27272a } else { 0xf3f4f6 }));
+    for (key, label) in [
+        ("active", "Active"),
+        ("all", "All"),
+        ("archived", "Archived"),
+    ] {
+        let active = filter == key;
+        bar = bar.child(
+            div()
+                .id(key)
+                .role(Role::Button)
+                .aria_label(label)
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .flex()
+                .justify_center()
+                .items_center()
+                .w(px(if p.small {
+                    56.
+                } else if key == "all" {
+                    56.
+                } else if key == "archived" {
+                    85.
+                } else {
+                    72.
+                }))
+                .rounded(px(6.))
+                .when(active, |d| d.bg(rgb(p.p.stage)).shadow_sm())
+                .child(
+                    line(label, 10., 15., if active { p.p.ink } else { p.p.quiet })
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    p.choices.insert("filter:projects".into(), key.into());
+                    cx.notify()
+                })),
+        )
+    }
+    body = body.child(
+        row().justify_between().mb(px(16.)).child(bar).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .w(px(if wide { 224. } else { 144. }))
+                .h(px(32.))
+                .border_1()
+                .border_color(rgb(p.p.line))
+                .rounded(px(8.))
+                .child(icon(
+                    r#"<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>"#,
+                    14.,
+                    p.p.muted,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .relative()
+                        .child(search.clone())
+                        .when(search.read(cx).value().is_empty(), |d| {
+                            d.child(
+                                line("Search", 12., 16., p.p.muted)
+                                    .absolute()
+                                    .top(px(7.))
+                                    .left(px(0.)),
+                            )
+                        }),
+                ),
+        ),
+    );
+    if wide {
+        let caption = |label| line(label, 11., 16., p.p.muted);
+        body = body.child(
+            row()
+                .gap(px(12.))
+                .h(px(24.))
+                .child(caption("Name").flex_1())
+                .child(caption("Priority").w(px(56.)).text_center())
+                .child(caption("Lead").w(px(40.)).text_center())
+                .child(caption("Working").w(px(64.)).pl(px(4.)))
+                .child(caption("Target").w(px(96.)).text_right())
+                .child(caption("Progress").w(px(176.)).pl(px(12.))),
+        );
+    }
+    let mut shown = 0;
+    for &(key, label) in GROUPS {
+        let group: Vec<_> = projects
+            .iter()
+            .filter(|pr| pr["status"] == key && matches_project(pr, filter, &words))
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        shown += group.len();
+        body = body.child(
+            row()
+                .mt(px(12.))
+                .h(px(32.))
+                .child(status_mark(p, key))
+                .child(line(label, 12., 16., p.p.ink).font_weight(FontWeight::SEMIBOLD))
+                .child(p.help(group.len().to_string())),
+        );
+        for pr in group {
+            body = body.child(project_row(p, pr, wide, cx))
+        }
+    }
+    if shown == 0 {
+        body = body.child(
+            p.help(if !words.is_empty() {
+                "No project matches."
+            } else if filter == "archived" {
+                "Nothing archived."
+            } else {
+                "Every project is done or archived."
+            })
+            .py(px(24.)),
+        )
+    }
+    p.with_header(header, body)
+        .capture_key_down(cx.listener(move |p, e: &KeyDownEvent, w, cx| {
+            let focus = search.focus_handle(cx);
+            let typing = focus.is_focused(w);
+            match e.keystroke.key.as_str() {
+                "escape" if typing && !search.read(cx).value().is_empty() => {
+                    search.update(cx, |e, cx| e.set_value("", cx));
+                    p.choices.remove("q");
+                    cx.notify()
+                }
+                "escape" if typing => w.blur(cx),
+                "escape" | "/" if !typing => w.focus(&focus, cx),
+                "down" if shown > 0 => w.focus_next(cx),
+                "up" if !typing => w.focus_prev(cx),
+                "c" if !typing
+                    && !e.keystroke.modifiers.control
+                    && !e.keystroke.modifiers.platform =>
+                {
+                    p.set_mode("create");
+                    cx.notify()
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+        }))
+}
+
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let team = p.segment(2);
-    let q = p.choices.get("q").cloned().unwrap_or_default();
+    let id = team.clone();
     let Some(data) = p.read(
         "projects",
         json!({"projects":[example()]}),
-        request!(r::get_teams_team_projects(&team).query("q", &q)),
+        move |api, account| projects(api, account, id),
         cx,
     ) else {
         return p.wait(cx);
     };
     let mut b = col().gap(px(16.));
     if p.mode == "create" {
+        if let Some(reason) = cap(&data["caps"]) {
+            return p.layout("Project limit reached", &reason, p.choose("Close", "", cx));
+        }
         if !roster(p, cx) {
             return p.wait(cx);
         }
@@ -184,10 +647,22 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         ) else {
             return p.wait(cx);
         };
-        b = b.child(properties(p, &Value::Null, false, cx));
+
         if s(&keys["issueKey"]).is_empty() {
-            b = b.child(p.field("issueKey", "Issue key", "", cx))
+            let Some(info) = p.read(
+                "team",
+                Value::Null,
+                request!(r::get_teams_team_id(&team)),
+                cx,
+            ) else {
+                return p.wait(cx);
+            };
+            let key = super::team_settings::suggest_key(s(&info["name"]));
+            b = b
+                .child(p.field("issueKey", "Your team’s issue key", &key, cx))
+                .child(p.help("Three capital letters. Once set, the key cannot be changed."))
         }
+        b = b.child(properties(p, &Value::Null, false, cx));
         b = b.child(row().child(p.choose("Cancel", "", cx)).child(p.button(
             "Create project",
             cx,
@@ -195,7 +670,15 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 if p.required("name", cx).is_none() {
                     return;
                 }
-                let fields = patch(p, cx, &Value::Null);
+                let mut fields = patch(p, cx, &Value::Null);
+                if p.fields.contains_key("issueKey") {
+                    let key = p.value("issueKey", cx).to_ascii_uppercase();
+                    if key.len() != 3 || !key.bytes().all(|b| b.is_ascii_uppercase()) {
+                        p.error = "Use three capital letters for the issue key.".into();
+                        return;
+                    }
+                    fields["issueKey"] = json!(key);
+                }
                 p.run(
                     request!(
                         r::post_teams_team_projects(&p.segment(2), &Default::default())
@@ -216,64 +699,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             },
         )));
     } else {
-        b = b.child(
-            row()
-                .child(p.field("q", "Search projects", &q, cx).flex_1())
-                .child(p.button("Search", cx, |p, _, cx| {
-                    p.choices.insert("q".into(), p.value("q", cx));
-                    p.refresh()
-                }))
-                .child(p.choose("New project", "create", cx)),
-        );
-        let projects = list(&data["projects"]);
-        if projects.is_empty() {
-            b = b.child(p.help(if q.is_empty() {
-                "No projects yet."
-            } else {
-                "No matching projects."
-            }))
-        }
-        for &status in STATUS {
-            let group = projects
-                .iter()
-                .filter(|pr| pr["status"] == status)
-                .collect::<Vec<_>>();
-            if group.is_empty() {
-                continue;
-            }
-            b = b.child(p.heading(format!("{} · {}", status, group.len())));
-            for pr in group {
-                b = b.child(
-                    row()
-                        .child(p.link(
-                            s(&pr["name"]),
-                            format!("/teams/{team}/projects/{}", s(&pr["id"])),
-                            cx,
-                        ))
-                        .child(p.help(s(&pr["summary"]).to_owned()).flex_1())
-                        .child(p.help(format!(
-                            "{}   {}   {}",
-                            s(&pr["priority"]),
-                            s(&pr["lead"]["name"]),
-                            s(&pr["targetDate"])
-                        ))),
-                );
-            }
-        }
-        let cursor = s(&data["nextCursor"]).to_owned();
-        if !cursor.is_empty() {
-            b = b.child(p.button("Load more", cx, move |p, _, cx| {
-                p.run(
-                    request!(
-                        r::get_teams_team_projects(&team)
-                            .query("q", &q)
-                            .query("cursor", &cursor)
-                    ),
-                    |p, v, _| append(&mut p.data["projects"], "projects", v),
-                    cx,
-                )
-            }))
-        }
+        return project_list(p, list(&data["projects"]), cx);
     }
     p.layout(
         "Projects",
@@ -287,4 +713,29 @@ fn last_page() {
     append(&mut v, "projects", json!({"projects":[2]}));
     assert_eq!(v["projects"], json!([1, 2]));
     assert!(s(&v["nextCursor"]).is_empty())
+}
+
+#[test]
+fn filters_search_and_limits() {
+    for &(key, _) in GROUPS {
+        let pr = json!({"name":"Ångström Project","status":key});
+        assert_eq!(
+            matches_project(&pr, "active", "ångström"),
+            matches!(key, "ongoing" | "blocked" | "notstarted" | "backlog")
+        );
+        assert_eq!(matches_project(&pr, "all", "project"), key != "archived");
+        assert_eq!(matches_project(&pr, "archived", ""), key == "archived");
+        assert!(!matches_project(&pr, "all", "unrelated"));
+    }
+    assert!(cap(&json!({"maxProjects":0,"projectCount":7})).is_none());
+    assert!(
+        cap(&json!({"maxProjects":1,"projectCount":1}))
+            .unwrap()
+            .contains("1 project.")
+    );
+    assert!(
+        cap(&json!({"maxActiveProjects":2,"activeProjectCount":3}))
+            .unwrap()
+            .contains("2 active projects.")
+    );
 }

@@ -105,25 +105,20 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .filter(|w| w["teamWorkspaceId"] == ws && s(&w["forkOfId"]).is_empty())
             {
                 let id = s(&w["id"]).to_owned();
-                body = body.child(p.confirm(
-                    &format!("Copy from {}", s(&w["name"])),
-                    &id.clone(),
-                    cx,
-                    move |p, cx| {
-                        p.run(
-                            request!(
-                                r::put_teams_team_id_team_workspaces_team_workspace_id(
-                                    &p.segment(2),
-                                    &p.segment(4),
-                                    &Default::default()
-                                )
-                                .json(&json!({"version":v,"fromWorkspaceId":id}))
-                            ),
-                            Page::saved,
-                            cx,
-                        )
-                    },
-                ))
+                body = body.child(p.confirm(&copy_label(w), &id.clone(), cx, move |p, cx| {
+                    p.run(
+                        request!(
+                            r::put_teams_team_id_team_workspaces_team_workspace_id(
+                                &p.segment(2),
+                                &p.segment(4),
+                                &Default::default()
+                            )
+                            .json(&json!({"version":v,"fromWorkspaceId":id}))
+                        ),
+                        Page::saved,
+                        cx,
+                    )
+                }))
             }
         }
     }
@@ -259,4 +254,20 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
 fn done(p: &mut Page, _: Value, _: &mut Ctx<Page>) {
     p.choices.clear();
     p.refresh()
+}
+
+fn copy_label(w: &Value) -> String {
+    let name = s(&w["name"]);
+    match s(&w["owner"]["name"]) {
+        "" => format!("Copy from {name}"),
+        owner => format!("Copy from {name} · {owner}"),
+    }
+}
+#[test]
+fn distinguish_instructions_with_the_same_shared_name() {
+    assert_eq!(
+        copy_label(&json!({"name":"Design","owner":{"name":"Ada"}})),
+        "Copy from Design · Ada"
+    );
+    assert_eq!(copy_label(&json!({"name":"Design"})), "Copy from Design");
 }

@@ -33,7 +33,7 @@ pub(crate) struct Page {
     pub p: Palette,
     pub dark: bool,
     pub small: bool,
-    compact: bool,
+    pub(super) compact: bool,
     tight: bool,
     pub path: String,
     pub profile: String,

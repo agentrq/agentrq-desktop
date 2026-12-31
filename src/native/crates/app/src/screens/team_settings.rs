@@ -55,7 +55,7 @@ fn rename(p: &mut Page, cx: &mut Ctx<Page>) {
         cx,
     )
 }
-fn suggest_key(name: &str) -> String {
+pub(super) fn suggest_key(name: &str) -> String {
     let upper = name.to_uppercase();
     let words = upper
         .split(|c: char| !c.is_ascii_uppercase())
