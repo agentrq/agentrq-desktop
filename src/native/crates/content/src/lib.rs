@@ -578,5 +578,34 @@ mod view_tests {
                 Some(if y < 100. { "alpha" } else { "bravo omega" })
             );
         }
+        // Select all is the selection's document too, and a drag may end
+        // outside it.
+        let copy = |cx: &mut gpui::VisualTestContext, keys: &str| {
+            cx.simulate_keystrokes(keys);
+            cx.read_from_clipboard().and_then(|item| item.text())
+        };
+        assert_eq!(copy(cx, "ctrl-a ctrl-c").as_deref(), Some("bravo omega"));
+        cx.simulate_mouse_down(
+            point(px(0.), px(10.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        cx.simulate_mouse_move(
+            point(px(900.), px(10.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        cx.simulate_mouse_up(
+            point(px(900.), px(150.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        cx.simulate_mouse_move(
+            point(px(0.), px(10.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert_eq!(copy(cx, "ctrl-c").as_deref(), Some("alpha"));
     }
 }

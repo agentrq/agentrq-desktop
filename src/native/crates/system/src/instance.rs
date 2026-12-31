@@ -136,6 +136,24 @@ fn only_this_user_reaches_the_running_app() {
     assert!(root.path().join("instance.sock").exists());
 }
 
+#[cfg(all(test, unix))]
+#[test]
+fn a_long_profile_path_and_a_taken_address_still_start() {
+    let root = tempfile::tempdir().unwrap();
+    // Too long for a socket's own path.
+    let deep = root.path().join("x".repeat(100));
+    let (tx, _rx) = super::channel();
+    assert!(primary(&deep, None, tx.clone()).unwrap());
+    assert!(!primary(&deep, None, tx.clone()).unwrap());
+    assert!(!deep.join("instance.sock").exists());
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into);
+    fs::remove_file(runtime.join(hashed(&deep))).unwrap();
+
+    let taken = root.path().join("taken");
+    fs::create_dir_all(taken.join("instance.sock/file")).unwrap();
+    assert!(primary(&taken, None, tx).unwrap());
+}
+
 #[test]
 fn a_relaunch_after_an_update_waits_for_the_old_app() {
     let root = tempfile::tempdir().unwrap();

@@ -678,6 +678,13 @@ fn input_modes() {
         ("insert", "\x1b[2~"),
         ("delete", "\x1b[3~"),
         ("f1", "\x1bOP"),
+        ("f2", "\x1bOQ"),
+        ("f3", "\x1bOR"),
+        ("f6", "\x1b[17~"),
+        ("f7", "\x1b[18~"),
+        ("f8", "\x1b[19~"),
+        ("f9", "\x1b[20~"),
+        ("f11", "\x1b[23~"),
         ("f4", "\x1bOS"),
         ("f5", "\x1b[15~"),
         ("f10", "\x1b[21~"),
@@ -694,6 +701,9 @@ fn input_modes() {
             Some(bytes),
             "{name}"
         );
+    }
+    for name in ["shift-insert", "ctrl-insert"] {
+        assert_eq!(key(&Keystroke::parse(name).unwrap(), false), None, "{name}");
     }
     assert_eq!(paste("a\r\nb\nc", false), "a\rb\rc");
     assert_eq!(paste("hi\x1b", true), "\x1b[200~hi\x1b[201~");

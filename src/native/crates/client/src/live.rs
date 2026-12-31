@@ -838,6 +838,17 @@ mod tests {
             .map(|k| &*k.1)
             .collect();
         assert_eq!(order, ["a", "b", "c"]);
+        // A message or a tool call sent again replaces itself in the order.
+        let call = json!({"id":"k","createdAt":"2026-01-01T00:00:00Z"});
+        for _ in 0..2 {
+            s.event(&event(
+                "task.updated",
+                json!({"id":"t","messages":[next],"toolCalls":[call]}),
+            ))
+            .unwrap();
+        }
+        assert_eq!(s.state.tasks["t"].message_order.len(), 3);
+        assert_eq!(s.state.tasks["t"].call_order.len(), 1);
         // One reply to a task not held is one unread, not its whole history.
         s.event(&event(
             "reply.received",
