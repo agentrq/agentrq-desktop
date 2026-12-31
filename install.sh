@@ -370,8 +370,10 @@ else
 		*) src_icon="128x128@2x.png" ;;
 		esac
 		if mkdir -p "$icons_dir/$size/apps" 2>/dev/null &&
-			curl -fsL -o "$icons_dir/$size/apps/$BIN_NAME.png" \
-				"$RAW/$tag/src/tauri/src-tauri/icons/$src_icon" </dev/null; then
+			{ curl -fsL -o "$icons_dir/$size/apps/$BIN_NAME.png" \
+				"$RAW/$tag/src/native/bundle/icons/$src_icon" </dev/null ||
+			  curl -fsL -o "$icons_dir/$size/apps/$BIN_NAME.png" \
+				"$RAW/$tag/src/tauri/src-tauri/icons/$src_icon" </dev/null; }; then
 			icon_ok=1
 		else
 			rm -f "$icons_dir/$size/apps/$BIN_NAME.png"

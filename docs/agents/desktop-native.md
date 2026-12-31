@@ -1,9 +1,9 @@
-# Native desktop on rust-desktop
+# Native desktop
 
 Work in `src/native` with its single Cargo.lock. In `crates/`, `app` owns the
 window and routes. Both the gallery and app use `ui` for controls, input,
 icons, fonts and theme. `client` owns profiles, auth, typed records and events
-via `src/tauri/core`, without GPUI. `content` owns document parsers and views,
+via `crates/core`, without GPUI. `content` owns document parsers and views,
 `terminal` the emulator and view, `system` OS integration. Only `guest` may
 use webviews for attachment previews and the side panel.
 Native desktop excludes extensions, including routes, drawers, settings, shortcuts, hosting and Node downloads.
@@ -15,7 +15,7 @@ this box, so copy the checkout including .git. Cargo writes to `/target` in
 the container. Run in one shell from an empty directory.
 
 ```sh
-git clone --depth 1 -b rust-desktop https://github.com/agentrq/agentrq-desktop.git native
+git clone --depth 1 https://github.com/agentrq/agentrq-desktop.git native
 cd native
 git submodule update --init --depth 1
 box=native-$(date +%s)
@@ -72,8 +72,8 @@ path-scoped refresh cookie), then let the profile worker verify the session.
 
 ## Preview packages
 
-On `rust-desktop`, use `[preview]` in the tip commit for all five targets or
-run `npm ci --ignore-scripts --prefix src/tauri` and
+Use `[preview]` in the tip commit for all five targets or
+run `npm ci --ignore-scripts --prefix src/native` and
 `node src/native/package.mjs --preview` locally (Windows needs rc.exe on PATH).
 Installers and symbols land separately in `src/native/target/{packages,symbols}`.
 Only `AgentRQ-Preview-*` with the amber dot installs alongside AgentRQ.
@@ -99,3 +99,19 @@ The first microphone click asks before downloading multilingual Whisper Base
 (148 MB). Only the model is cached. Workspace settings → Input selects the
 language and can remove the shared model. Leaving the screen or closing the
 window drops the session, including when macOS hides the window.
+
+## Release compatibility
+
+The Release workflow runs `src/native/package.mjs` on five targets. The
+installer CLI runs only at build time in a temporary project. Keep
+`bundle/tauri.conf.json` for the installed identifier, executable, URL scheme,
+feed endpoints and public key. Keep the signed archive byte-for-byte.
+The draft must contain all five signed updater targets before publication.
+
+Before the first release, verify the paired pins, review the reference tests
+and confirm that the version exceeds the last published one. Record its tag
+for rollback. Check the updater key and password, Mac certificate and password,
+Apple account, app-specific password and team ID in the existing release
+secrets. Check that branch protection requires the native Test jobs. Exercise
+upgrade and rollback on a copy of each installed platform with real signing
+before enabling automatic tagging. See [upgrade behavior](../../README.md#upgrading-and-going-back).

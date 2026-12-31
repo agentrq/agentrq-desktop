@@ -149,8 +149,8 @@ test('Linux: writes the launcher entry and fetches the icons at the tag', () => 
     '',
   ].join('\n'));
   assert.deepEqual(icons, [
-    `ICON https://raw.githubusercontent.com/agentrq/agentrq-desktop/${TAG}/src/tauri/src-tauri/icons/icon.png`,
-    `ICON https://raw.githubusercontent.com/agentrq/agentrq-desktop/${TAG}/src/tauri/src-tauri/icons/128x128@2x.png`,
+    `ICON https://raw.githubusercontent.com/agentrq/agentrq-desktop/${TAG}/src/native/bundle/icons/icon.png`,
+    `ICON https://raw.githubusercontent.com/agentrq/agentrq-desktop/${TAG}/src/native/bundle/icons/128x128@2x.png`,
   ]);
 });
 

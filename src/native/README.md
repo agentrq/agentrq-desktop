@@ -50,7 +50,7 @@ observations when comparing a new build.
   from the running reference, including the new routes.
 - Keep `fixtures.tsv` in sync with the checklist. Use compiler coordinates
   for dynamic sites and verify providers against the new renderer.
-  Update `platform.tsv` with the Tauri checklist.
+  Keep native source paths in `platform.tsv` current.
 
 - Keep the three tab-separated columns of `components.tsv` in order. They
   are the permanent checklist ID, fixture name and source path. Preserve

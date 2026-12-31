@@ -86,7 +86,7 @@ jobs:
           fi
 
   # The release's assets are named AgentRQ-Tauri-*, which the installer's
-  # --tauri and the feed look for.
+  # asset selection and the updater feed both require.
   build:
     name: Build native ${{ matrix.platform }}-${{ matrix.arch }}
     needs: versions
