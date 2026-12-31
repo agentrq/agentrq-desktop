@@ -669,7 +669,16 @@ impl Ops {
                     if events {
                         o.go(if i == 0 { "/events" } else { "/events/hooks" }.into(), cx)
                     } else if !active {
-                        o.close();
+                        if o.workflow_dirty(cx) {
+                            if t == "Graph" {
+                                o.error = "Save or discard your text changes first.".into();
+                                return;
+                            }
+                            o.error.clear();
+                        } else {
+                            o.close();
+                        }
+                        o.selected = 0;
                         o.tab = t.into()
                     }
                 })
@@ -797,7 +806,7 @@ impl Ops {
     fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
         let key = e.keystroke.key.as_str();
         if key == "escape" {
-            if !self.panel.is_empty() {
+            if !self.panel.is_empty() && !self.workflow_dirty(cx) {
                 self.close();
             }
             w.focus(&self.focus, cx)
@@ -857,7 +866,14 @@ impl Render for Ops {
             page = page.child(
                 wrap()
                     .child(text(self.error.clone(), 13., 20., 0xef4444))
-                    .child(self.action("retry", "Try again", cx, |o, cx| o.reload(cx))),
+                    .child(self.action("retry", "Try again", cx, |o, cx| {
+                        if o.workflow_dirty(cx) {
+                            o.tab = "Text".into();
+                            o.error.clear()
+                        } else {
+                            o.reload(cx)
+                        }
+                    })),
             )
         }
         if !self.data.is_null() {

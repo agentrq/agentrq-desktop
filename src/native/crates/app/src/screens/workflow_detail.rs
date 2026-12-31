@@ -360,6 +360,15 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             ),
     )
 }
+impl Ops {
+    pub(super) fn workflow_dirty(&self, cx: &App) -> bool {
+        self.key == "V029"
+            && self
+                .fields
+                .get("workflow-text")
+                .is_some_and(|f| f.read(cx).value() != s(&self.data["text"]))
+    }
+}
 fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
     let Some(initial) = o.data["text"].as_str().map(str::to_owned) else {
         return o.card().child("Workflow text didn’t load.").child(o.action(
@@ -374,7 +383,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.panel == "Conflict" {
         panel=panel.child("This workflow changed while you were editing. Review the saved text before replacing it.").child(o.note(s(&o.item["text"]).to_owned())).child(wrap()
  .child(o.action("saved","Use saved",cx,|o,_|{o.data["text"]=o.item["text"].clone();o.data["version"]=o.item["version"].clone();o.close()}))
- .child(o.action("mine","Keep mine",cx,|o,_|{o.data["version"]=o.item["version"].clone();o.panel.clear()})));
+ .child(o.action("mine","Keep mine",cx,|o,_|{o.data["version"]=o.item["version"].clone();o.data["text"]=o.item["text"].clone();o.panel.clear()})));
     }
     panel.child(
         wrap()
@@ -387,6 +396,8 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                 let written = o.fields["workflow-text"].read(cx).value().to_owned();
                 let key = o.id.clone();
                 let version = o.data["version"].clone();
+                let submitted = written.clone();
+                let unchanged = written == s(&o.data["text"]);
                 if o.demo {
                     o.data["text"] = json!(written);
                     return;
@@ -397,6 +408,9 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                         let now = get_workflows_id_text(&key).send(&api).await?;
                         if json!(now.version) != version {
                             return Ok(json!(now));
+                        }
+                        if unchanged {
+                            return Ok(Value::Null);
                         }
                         put_workflows_id_text(
                             &key,
@@ -410,9 +424,25 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                         .await?;
                         Ok(Value::Null)
                     },
-                    |o, d, cx| {
+                    move |o, d, cx| {
                         if d.is_null() {
-                            o.saved(d, cx)
+                            if o.fields
+                                .get("workflow-text")
+                                .is_some_and(|e| e.read(cx).value() != submitted)
+                            {
+                                o.data["text"] = json!(submitted);
+                                let id = o.id.clone();
+                                save!(o, cx, get_workflows_id_text(&id), |o, current, _| {
+                                    if current["text"] == o.data["text"] {
+                                        o.data["version"] = current["version"].clone()
+                                    } else {
+                                        o.panel = "Conflict".into();
+                                        o.item = current
+                                    }
+                                });
+                            } else {
+                                o.saved(d, cx)
+                            }
                         } else {
                             o.panel = "Conflict".into();
                             o.item = d
@@ -435,6 +465,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         cx,
     ));
     if !o.narrow
+        && !o.workflow_dirty(cx)
         && o.data["positions"]
             .as_object()
             .is_some_and(|p| !p.is_empty())
@@ -448,15 +479,17 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if !o.narrow {
         header = header.child(tabs)
     }
-    header = header
-        .child(
-            o.action("edit", "", cx, |o, _| {
-                o.open("Edit workflow", o.data["workflow"].clone())
-            })
-            .aria_label("Edit workflow")
-            .child(icon(PENCIL, 16., o.p.muted)),
-        )
-        .child(o.delete(&w, cx));
+    if !o.workflow_dirty(cx) {
+        header = header
+            .child(
+                o.action("edit", "", cx, |o, _| {
+                    o.open("Edit workflow", o.data["workflow"].clone())
+                })
+                .aria_label("Edit workflow")
+                .child(icon(PENCIL, 16., o.p.muted)),
+            )
+            .child(o.delete(&w, cx));
+    }
     let mut page = col().flex_none().gap(px(32.)).child(
         col().gap(px(12.)).child(header).when(o.narrow, |d| {
             d.child(o.tabs(&["Graph", "Text", "Runs"], cx))
@@ -520,6 +553,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.tab == "Runs" {
         return page.child(o.runs(cx));
     }
+    if o.tab == "Text" {
+        return page.child(workflow_text(o, cx));
+    }
     if s(&w["startEventId"]).is_empty() {
         let mut picker = o
             .card()
@@ -541,9 +577,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         return page.child(picker.child(o.link("Manage events", "/events", cx)));
     }
-    if o.tab == "Text" {
-        return page.child(workflow_text(o, cx));
-    }
+
     if o.data["partial"] == true {
         page = page
             .child(o.note("Some global triggers couldn’t be loaded."))
