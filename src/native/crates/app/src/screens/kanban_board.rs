@@ -2,10 +2,1197 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! V013 · Kanban Board
-use super::Screen;
-use gpui::Div;
+//! V013. The scope of a board and the workspace that owns a card can differ.
+use super::*;
+use gpui::{MouseButton, Render};
+use ui::editor::{Editor, Mode};
 
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Kanban Board")
+const LANES: [(&str, &str, u32); 5] = [
+    ("cron", "Scheduled", 0x53eafd),
+    ("notstarted", "Not Started", 0x99a1af),
+    ("ongoing", "Ongoing", 0x00c950),
+    ("blocked", "Blocked", 0xfb2c36),
+    ("completed", "Done", 0x00c950),
+];
+const BOT: &str = r#"<path d="M12 8V4H8M2 14h2M20 14h2M15 13v2M9 13v2"/><rect width="16" height="12" x="4" y="8" rx="2"/>"#;
+const PERSON: &str =
+    r#"<path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>"#;
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Scope {
+    workspace: String,
+    team: String,
+}
+impl Scope {
+    fn resolve(path: &str, board: &Board) -> Self {
+        let parent = |id: &str| {
+            board
+                .space(id)
+                .map(|s| s.parent.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| id.into())
+        };
+        match base(path).split('/').collect::<Vec<_>>().as_slice() {
+            ["", "workspaces", id, "board"] => Self {
+                workspace: parent(id),
+                ..Default::default()
+            },
+            ["", "teams", id, "kanban"] => Self {
+                team: id.to_string(),
+                ..Default::default()
+            },
+            _ => Self::default(),
+        }
+    }
+    fn chat(&self, key: &Key, path: &str) -> String {
+        let mut link = if self.workspace.is_empty() {
+            key.path(&format!("{}/chat", base(path)))
+        } else {
+            format!("/workspaces/{}/board/chat/{}", key.space, key.id)
+        };
+        link.push_str(suffix(path));
+        link
+    }
+}
+#[derive(Clone, Default)]
+struct Card {
+    task: Task,
+    human: bool,
+    agent: String,
+    schedule: String,
+    order: f64,
+    changed: i64,
+    permission: Option<(String, String)>,
+    proposed: bool,
+    worked: i64,
+    since: i64,
+    working: i64,
+}
+fn stamp(raw: Option<&str>) -> i64 {
+    raw.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map_or(0, |d| d.timestamp_millis())
+}
+fn age(secs: i64) -> String {
+    for (unit, n) in [
+        ("year", 31536000),
+        ("month", 2592000),
+        ("day", 86400),
+        ("hour", 3600),
+        ("minute", 60),
+    ] {
+        if secs >= n {
+            return format!(
+                "{} {unit}{} ago",
+                secs / n,
+                if secs / n == 1 { "" } else { "s" }
+            );
+        }
+    }
+    "Just now".into()
+}
+impl Card {
+    fn from_wire(mut t: r::Task, scope: &Scope) -> Option<Self> {
+        if t.workspace_id.is_none() {
+            t.workspace_id = Some(scope.workspace.clone())
+        }
+        let created = stamp(t.created_at.as_deref());
+        let human = t.assignee.as_deref() != Some("agent");
+        let timing = t.timing.clone().unwrap_or_default();
+        let permission = t.messages.iter().flatten().rev().find_map(|m| {
+            let v = m.metadata.as_ref()?;
+            if v["type"] != "permission_request" || v["status"] != "pending" {
+                return None;
+            }
+            Some((
+                m.id.clone()?,
+                v["requestId"]
+                    .as_str()
+                    .or_else(|| v["request_id"].as_str())?
+                    .into(),
+            ))
+        });
+        let mut card = Self {
+            human,
+            permission,
+            agent: t.agent.clone().unwrap_or_default(),
+            schedule: t.cron_schedule.clone().unwrap_or_default(),
+            proposed: human
+                && t.status.as_deref() == Some("notstarted")
+                && t.created_by.as_deref() == Some("agent"),
+            order: t
+                .sort_order
+                .filter(|v| *v != 0.)
+                .unwrap_or(created as f64 / 1000.),
+            changed: stamp(t.updated_at.as_deref()),
+            worked: timing.worked_seconds.unwrap_or_default(),
+            since: stamp(timing.status_since.as_deref()),
+            working: stamp(timing.working_since.as_deref()),
+            task: crate::records::summary(t)?,
+        };
+        card.task.age = age(if created > 0 {
+            (chrono::Utc::now().timestamp_millis() - created) / 1000
+        } else {
+            0
+        });
+        Some(card)
+    }
+    fn lane(&self) -> usize {
+        match self.task.status.as_str() {
+            "paused" if !self.schedule.is_empty() => 0,
+            "paused" => 1,
+            "rejected" => 4,
+            s => LANES.iter().position(|v| v.0 == s).unwrap_or(1),
+        }
+    }
+    fn movable(&self) -> bool {
+        !matches!(self.task.status.as_str(), "paused" | "cron")
+    }
+}
+#[derive(Default)]
+pub(super) struct State {
+    machines: Option<(Key, String, Vec<r::MachineView>)>,
+    scope: Option<Scope>,
+    cards: Vec<Card>,
+    more: [bool; 5],
+    limits: [usize; 5],
+    revision: u64,
+    loading: bool,
+    error: Option<String>,
+    busy: bool,
+}
+impl State {
+    fn sorted(&self, lane: usize) -> Vec<&Card> {
+        let mut cards = self
+            .cards
+            .iter()
+            .filter(|c| c.lane() == lane)
+            .collect::<Vec<_>>();
+        if lane == 4 {
+            cards.sort_by_key(|c| std::cmp::Reverse(c.changed))
+        } else {
+            cards.sort_by(|a, b| a.order.total_cmp(&b.order))
+        }
+        cards
+    }
+    fn target(&self, k: &Key, lane: usize, before: Option<&Key>) -> Option<Change> {
+        let card = self.cards.iter().find(|c| &c.task.key == k)?;
+        if !card.movable()
+            || lane == 0
+            || lane >= 5
+            || before == Some(k)
+            || lane == 4 && card.lane() == 4
+        {
+            return None;
+        }
+        let status = (card.lane() != lane).then(|| LANES[lane].0.to_owned());
+        let order = (lane != 4).then(|| {
+            let mut rest = self.sorted(lane);
+            rest.retain(|c| &c.task.key != k);
+            let i = rest
+                .iter()
+                .position(|c| Some(&c.task.key) == before)
+                .unwrap_or(rest.len());
+            match (rest[..i].last(), rest.get(i)) {
+                (Some(a), Some(b)) => (a.order + b.order) / 2.,
+                (Some(a), None) => a.order + 1.,
+                (None, Some(b)) => b.order - 1.,
+                _ => chrono::Utc::now().timestamp_millis() as f64 / 1000.,
+            }
+        });
+        Some(Change::Drop(status, order))
+    }
+}
+async fn load(api: &Api, scope: &Scope, limits: [usize; 5]) -> Result<(Vec<Card>, [bool; 5])> {
+    let mut cards = Vec::new();
+    let mut more = [false; 5];
+    let mut keys = HashSet::new();
+    for (i, (status, _, _)) in LANES.iter().enumerate() {
+        let status = if i == 4 {
+            "completed,rejected"
+        } else {
+            *status
+        };
+        for offset in (0..limits[i]).step_by(10) {
+            let batch = if !scope.team.is_empty() {
+                r::get_teams_team_id_tasks(&scope.team)
+                    .query("status", status)
+                    .query("limit", 10)
+                    .query("offset", offset)
+                    .send(api)
+                    .await?
+                    .tasks
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|t| serde_json::from_value(serde_json::to_value(t)?))
+                    .collect::<std::result::Result<Vec<r::Task>, _>>()?
+            } else {
+                let req = if scope.workspace.is_empty() {
+                    r::get_tasks()
+                } else {
+                    r::get_workspaces_id_tasks(&scope.workspace).query("withForks", true)
+                };
+                req.query("status", status)
+                    .query("limit", 10)
+                    .query("offset", offset)
+                    .send(api)
+                    .await?
+                    .tasks
+                    .unwrap_or_default()
+            };
+            more[i] = batch.len() == 10;
+            cards.extend(
+                batch
+                    .into_iter()
+                    .filter_map(|t| Card::from_wire(t, scope))
+                    .filter(|c| keys.insert(c.task.key.clone())),
+            );
+            if !more[i] {
+                break;
+            }
+        }
+    }
+    Ok((cards, more))
+}
+#[derive(Debug, PartialEq)]
+enum Change {
+    Drop(Option<String>, Option<f64>),
+    Move(String),
+    Proposal(bool),
+    Spin(String, r::LaunchAgent),
+}
+async fn move_to(api: &Api, k: &Key, dest: &str) -> Result<()> {
+    r::patch_workspaces_id_tasks_task_id_workspace(&k.space, &k.id, &Default::default())
+        .json(&json!({"workspace":{"value":dest}}))
+        .send(api)
+        .await?;
+    Ok(())
+}
+async fn change(api: &Api, k: &Key, action: Change) -> Result<()> {
+    let (s, id) = (&k.space, &k.id);
+    match action {
+        Change::Drop(status, order) => {
+            if let Some(status) = status {
+                r::patch_workspaces_id_tasks_task_id_status(s, id, &Default::default())
+                    .json(&json!({"status":{"value":status}}))
+                    .send(api)
+                    .await?;
+            }
+            if let Some(order) = order {
+                r::patch_workspaces_id_tasks_task_id_order(s, id, &Default::default())
+                    .json(&json!({"order":{"value":order}}))
+                    .send(api)
+                    .await?;
+            }
+        }
+        Change::Move(dest) => move_to(api, k, &dest).await?,
+        Change::Proposal(true) => {
+            r::patch_workspaces_id_tasks_task_id_assignee(s, id, &Default::default())
+                .json(&json!({"assignee":{"value":"agent"}}))
+                .send(api)
+                .await?;
+        }
+        Change::Proposal(false) => {
+            r::post_workspaces_id_tasks_task_id_respond(s, id, &Default::default())
+                .json(&json!({"response":{"action":"reject"}}))
+                .send(api)
+                .await?;
+        }
+        Change::Spin(name, launch) => {
+            let fork = r::post_workspaces_id_forks(
+                s,
+                &r::PostWorkspacesIdForksBody {
+                    name: Some(name),
+                    ..Default::default()
+                },
+            )
+            .send(api)
+            .await?
+            .workspace
+            .and_then(|w| w.id)
+            .ok_or(Error::Invalid("Missing fork id"))?;
+            move_to(api, k, &fork)
+                .await
+                .map_err(|e| Error::Network(format!("Fork created, move failed. {e}")))?;
+            r::post_workspaces_id_agent(&fork, &launch)
+                .send(api)
+                .await
+                .map_err(|e| Error::Network(format!("Task moved, launch failed. {e}")))?;
+        }
+    }
+    Ok(())
+}
+struct Drag(Key, String, Palette);
+impl Render for Drag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        text(self.1.clone(), 13., 18., self.2.ink)
+            .p(px(12.))
+            .w(px(180.))
+            .truncate()
+            .bg(rgb(self.2.hover))
+            .rounded(px(12.))
+            .shadow_md()
+    }
+}
+impl Desktop {
+    fn load_cards(&mut self, scope: &Scope, cx: &mut Context<Self>) {
+        let rev = self.pages.revision;
+        let state = &mut self.pages.board;
+        if state.scope.as_ref() != Some(scope) {
+            *state = State {
+                scope: Some(scope.clone()),
+                limits: [10; 5],
+                revision: rev.wrapping_sub(1),
+                ..Default::default()
+            };
+            if self.demo {
+                state.cards = self
+                    .board
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, t)| {
+                        let id = &t.key.space;
+                        (scope.team.is_empty() || *i < 2)
+                            && (scope.workspace.is_empty()
+                                || scope.workspace == *id
+                                || self
+                                    .board
+                                    .space(id)
+                                    .is_some_and(|s| s.parent == scope.workspace))
+                    })
+                    .map(|(i, t)| Card {
+                        task: Task {
+                            age: "1 hour ago".into(),
+                            ..t.clone()
+                        },
+                        order: i as f64 + 1.,
+                        ..Default::default()
+                    })
+                    .collect();
+            }
+        }
+        if self.demo || state.loading || state.busy || state.revision == rev {
+            return;
+        }
+        state.loading = true;
+        state.revision = rev;
+        let scope = scope.clone();
+        let target = scope.clone();
+        let limits = state.limits;
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move { load(&api, &target, limits).await },
+            move |t, result, _| {
+                let state = &mut t.pages.board;
+                if state.scope.as_ref() != Some(&scope) {
+                    return;
+                }
+                state.loading = false;
+                match result {
+                    Ok((cards, more)) => {
+                        state.cards = cards;
+                        state.more = more;
+                        state.error = None
+                    }
+                    Err(e) => state.error = Some(failure(&e)),
+                }
+            },
+        )
+    }
+    fn change_card(&mut self, k: Key, action: Change, cx: &mut Context<Self>) {
+        if !self.team().is_empty() || self.pages.board.busy {
+            return;
+        }
+        if self.demo {
+            if let Some(card) = self.pages.board.cards.iter_mut().find(|c| c.task.key == k) {
+                match action {
+                    Change::Drop(status, order) => {
+                        if let Some(s) = status {
+                            card.task.status = s;
+                            card.changed = chrono::Utc::now().timestamp_millis()
+                        }
+                        if let Some(o) = order {
+                            card.order = o
+                        }
+                    }
+                    Change::Move(dest) => card.task.key.space = dest,
+                    _ => card.task.pending = false,
+                }
+            }
+        } else {
+            self.pages.board.busy = true;
+            run(
+                self.profile.clone(),
+                cx,
+                move |api| async move { change(&api, &k, action).await },
+                |t, result, _| {
+                    t.pages.board.busy = false;
+                    t.pages.refresh();
+                    if let Err(e) = result {
+                        t.toast = Some(format!("Move failed. {e}"))
+                    }
+                },
+            );
+        }
+        cx.notify()
+    }
+    fn drop_card(&mut self, d: &Drag, i: usize, before: Option<&Key>, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if let Some(action) = self.pages.board.target(&d.0, i, before) {
+            self.change_card(d.0.clone(), action, cx)
+        }
+    }
+    pub(super) fn kanban_page(&mut self, p: Palette, compact: bool, cx: &mut Context<Self>) -> Div {
+        let scope = Scope::resolve(&self.path, &self.board);
+        let chat = self.path.contains("/chat/");
+        if compact && chat {
+            return div();
+        }
+        self.load_cards(&scope, cx);
+        let mut root = column().flex_1().min_w_0().h_full();
+        let global = scope.workspace.is_empty();
+        if !global {
+            root = root.child(self.board_header(&scope.workspace, p, cx));
+        }
+        let state = &self.pages.board;
+        if let Some(error) = &state.error {
+            root = root.child(
+                button("retry", "Retry", p, cx, |t, _, _| t.pages.refresh())
+                    .p(px(12.))
+                    .child(format!("{error}   Retry")),
+            )
+        } else if state.loading && state.cards.is_empty() {
+            return root.items_center().justify_center().child("Loading board…");
+        }
+        let mut lanes = row()
+            .items_start()
+            .min_h_0()
+            .flex_1()
+            .gap(px(12.))
+            .px(px(8.))
+            .py(px(16.));
+        for (i, (_, title, color)) in LANES.into_iter().enumerate() {
+            if i == 0 && chat {
+                continue;
+            }
+            let cards = state.sorted(i);
+            let handle = self
+                .scrolls
+                .entry(format!("board/{}/{}/{i}", scope.team, scope.workspace))
+                .or_default()
+                .clone();
+            let mut list = column()
+                .id(("lane", i))
+                .track_scroll(&handle)
+                .overflow_y_scroll()
+                .min_h_0()
+                .flex_1()
+                .gap(px(8.))
+                .px(px(8.))
+                .pb(px(12.));
+            let head = row()
+                .gap(px(6.))
+                .px(px(12.))
+                .py(px(10.))
+                .child(div().size(px(6.)).rounded_full().bg(rgb(if i == 1 {
+                    p.muted
+                } else {
+                    color
+                })))
+                .child(
+                    caps(title, p.quiet)
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(fill())
+                .child(badge(cards.len(), p));
+            if cards.is_empty() {
+                list = list.child(
+                    text("No tasks", 11., 16.5, p.muted)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_center()
+                        .border_1()
+                        .border_dashed()
+                        .border_color(rgb(p.line))
+                        .rounded(px(12.))
+                        .py(px(24.)),
+                )
+            }
+            for c in cards {
+                list = list.child(self.card(c, p, &scope, cx))
+            }
+            if state.more[i] {
+                list = list.child(
+                    button(("more", i), "Load more", p, cx, move |t, _, _| {
+                        t.pages.board.limits[i] += 10;
+                        t.pages.refresh()
+                    })
+                    .p(px(8.))
+                    .justify_center()
+                    .child("Load more"),
+                )
+            }
+            lanes = lanes.child(
+                column()
+                    .id(("column", i))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .rounded(px(12.))
+                    .child(head)
+                    .child(list)
+                    .when(i > 0 && scope.team.is_empty(), |d| {
+                        d.drag_over::<Drag>(move |style, _, _, _| style.bg(rgb(p.hover)))
+                            .on_drop(
+                                cx.listener(move |t, d: &Drag, _, cx| t.drop_card(d, i, None, cx)),
+                            )
+                    }),
+            )
+        }
+        root.child(lanes)
+    }
+}
+
+struct LaunchForm(Vec<Entity<Editor>>);
+impl Render for LaunchForm {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        column()
+            .px(px(16.))
+            .gap(px(6.))
+            .children(self.0.iter().cloned())
+    }
+}
+impl Desktop {
+    fn spin(&mut self, k: Key, title: String, _p: Palette, cx: &mut Context<Self>) {
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move { r::get_machines().send(&api).await },
+            move |t, res, cx| {
+                let machines = match res {
+                    Ok(v) => v.machines.unwrap_or_default(),
+                    Err(e) => {
+                        t.toast = Some(failure(&e));
+                        return;
+                    }
+                };
+                t.pages.board.machines = Some((
+                    k,
+                    title,
+                    machines
+                        .into_iter()
+                        .filter(|m| m.online == Some(true) && m.enabled != Some(false))
+                        .collect(),
+                ));
+                cx.notify()
+            },
+        )
+    }
+    pub(super) fn launch_picker(&mut self, p: Palette, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((key, title, machines)) = self.pages.board.machines.take() else {
+            return;
+        };
+        if machines.is_empty() {
+            self.toast = Some("No online machines available".into());
+            return;
+        }
+        self.choose(
+            "Spin up in a fork",
+            machines
+                .iter()
+                .map(|m| m.name.clone().unwrap_or_default())
+                .collect(),
+            None,
+            p,
+            w,
+            cx,
+            move |t, i, w, cx| {
+                let machine_id = machines[i].id.clone();
+                let mut fields = vec![];
+                for label in [
+                    "Fork name",
+                    "ACP agent (blank for default)",
+                    "Model",
+                    "Effort",
+                    "Mode",
+                    "Autocompact",
+                ] {
+                    fields.push(cx.new(|cx| Editor::new(Mode::Field, label, p, cx)))
+                }
+                let name = title
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("-")
+                    .to_lowercase()
+                    .chars()
+                    .take(48)
+                    .collect::<String>();
+                fields[0].update(cx, |e, cx| e.set_value(&name, cx));
+                let form = cx.new(|_| LaunchForm(fields.clone()));
+                let key = key.clone();
+                t.choose(
+                    "Start agent",
+                    vec!["Cancel".into(), "Spin up".into()],
+                    Some(form.into()),
+                    p,
+                    w,
+                    cx,
+                    move |t, i, _, cx| {
+                        if i == 0 {
+                            return;
+                        }
+                        let value = |j: usize| {
+                            Some(fields[j].read(cx).value().trim().to_string())
+                                .filter(|v| !v.is_empty())
+                        };
+                        let Some(name) = value(0) else {
+                            t.toast = Some("Enter a fork name".into());
+                            return;
+                        };
+                        let launch = r::LaunchAgent {
+                            machine_id: machine_id.clone(),
+                            kind: Some(
+                                if value(1).is_some() {
+                                    "acp-gateway"
+                                } else {
+                                    "claude-code"
+                                }
+                                .into(),
+                            ),
+                            agent: value(1),
+                            model: value(2),
+                            effort: value(3),
+                            mode: value(4),
+                            autocompact: value(5),
+                            cols: Some(100),
+                            rows: Some(30),
+                            ..Default::default()
+                        };
+                        t.change_card(key.clone(), Change::Spin(name, launch), cx)
+                    },
+                )
+            },
+        )
+    }
+    fn card(&self, c: &Card, p: Palette, scope: &Scope, cx: &Context<Self>) -> Stateful<Div> {
+        let t = &c.task;
+        let k = &t.key;
+        let space = self.board.space(&k.space);
+        let known = space.is_some() && scope.team.is_empty();
+        let spin = known
+            && matches!(t.status.as_str(), "notstarted" | "blocked")
+            && space.is_some_and(|s| s.parent.is_empty());
+        let path = scope.chat(k, &self.path);
+        let mut top = row().gap(px(8.)).mb(px(8.)).w_full().child(icon(
+            if c.human { PERSON } else { BOT },
+            14.,
+            p.quiet,
+        ));
+        let mut identity = row().min_w_0().flex_1().gap(px(6.));
+        if scope.workspace.is_empty() || k.space != scope.workspace {
+            let name = space.map_or(k.space.clone(), |s| {
+                if !scope.workspace.is_empty() {
+                    self.board
+                        .space(&scope.workspace)
+                        .and_then(|p| s.name.strip_prefix(&format!("{}-", p.name)))
+                        .unwrap_or(&s.name)
+                        .to_string()
+                } else {
+                    s.name.clone()
+                }
+            });
+            identity=identity.child(if !scope.team.is_empty(){text(t.owner.chars().next().unwrap_or('?').to_string(),10.,15.,p.quiet)}
+ else if !scope.workspace.is_empty(){div().child(icon(r#"<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/><path d="M6 7v3q0 2 6 2t6-2V7m-6 5v5"/>"#,12.,p.quiet))}
+ else{div().size(px(6.)).rounded_full().bg(rgb(if space.is_some_and(|s|s.connected){0x00c950}else{p.rail}))})
+ .child(text(name,10.,15.,p.quiet).truncate())
+        }
+        top = top.child(identity);
+        if spin {
+            let key = k.clone();
+            let title = t.title.clone();
+            top = top.child(
+                button(
+                    format!("spin-{}", k.id),
+                    "Spin up in a fork",
+                    p,
+                    cx,
+                    move |t, _, cx| {
+                        cx.stop_propagation();
+                        t.spin(key.clone(), title.clone(), p, cx)
+                    },
+                )
+                .opacity(0.)
+                .group_hover("card", |s| s.opacity(1.))
+                .child(icon(
+                    r#"<path d="M13 10V3L4 14h7v7l9-11h-7z"/>"#,
+                    14.,
+                    p.quiet,
+                )),
+            )
+        }
+        let age = match t.status.as_str() {
+            "cron" => c.schedule.clone(),
+            "paused" => "Paused".into(),
+            _ => t.age.clone(),
+        };
+        top = top.child(
+            row().flex_none().gap(px(0.5)).children(
+                age.to_uppercase()
+                    .chars()
+                    .map(|s| text(s.to_string(), 10., 15., p.quiet)),
+            ),
+        );
+        let accent = match t.status.as_str() {
+            "paused" => 0xff8904,
+            "rejected" => 0xfb2c36,
+            _ if t.pending && t.status != "blocked" => 0xfdc700,
+            "notstarted" => p.rail,
+            _ => LANES[c.lane()].2,
+        };
+        let mut item = button(
+            format!("card-{}", k.id),
+            t.title.clone(),
+            p,
+            cx,
+            move |t, _, _| t.visit(path.clone()),
+        )
+        .group("card")
+        .relative()
+        .flex_col()
+        .items_start()
+        .flex_none()
+        .w_full()
+        .rounded(px(12.))
+        .p(px(12.))
+        .pl(px(16.))
+        .bg(rgb(if self.dark { p.hover } else { 0xf3f4f6 }))
+        .font_weight(FontWeight::MEDIUM)
+        .child(
+            div()
+                .absolute()
+                .top(px(12.))
+                .bottom(px(12.))
+                .left_0()
+                .w(px(4.))
+                .rounded_full()
+                .bg(rgb(accent)),
+        )
+        .child(top)
+        .child(
+            text(
+                t.title.clone(),
+                13.,
+                17.875,
+                if c.lane() == 4 {
+                    p.muted
+                } else if self.dark {
+                    0xe4e4e7
+                } else {
+                    0x364153
+                },
+            )
+            .w_full()
+            .truncate(),
+        );
+        if !c.agent.is_empty() {
+            item = item.child(
+                text(c.agent.clone(), 10., 15., p.quiet)
+                    .mt(px(6.))
+                    .truncate(),
+            )
+        }
+        if c.since > 0 {
+            let now = chrono::Utc::now().timestamp_millis();
+            let worked = c.worked
+                + if c.working > 0 {
+                    (now - c.working) / 1000
+                } else {
+                    0
+                };
+            item = item.child(
+                row()
+                    .w_full()
+                    .mt(px(8.))
+                    .pt(px(6.))
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .when(worked > 0, |d| {
+                        d.child(text(format!("{}m", worked / 60), 10., 15., p.quiet))
+                    })
+                    .child(fill())
+                    .child(text(age_label(now - c.since), 10., 15., p.quiet)),
+            )
+        }
+        if known && space.is_some_and(|s| s.connected) && (c.proposed || c.permission.is_some()) {
+            let mut controls = row().gap(px(8.)).mt(px(12.)).flex_wrap();
+            for allow in [true, false] {
+                let label = if !allow {
+                    "Deny"
+                } else if c.proposed {
+                    "Assign to agent"
+                } else {
+                    "Allow"
+                };
+                let key = k.clone();
+                let perm = c.permission.clone();
+                controls = controls.child(
+                    button(
+                        format!("{label}-{}", k.id),
+                        label,
+                        p,
+                        cx,
+                        move |t, _, cx| {
+                            cx.stop_propagation();
+                            if let Some((m, r)) = &perm {
+                                t.dispatch(Command::Permission(
+                                    key.clone(),
+                                    m.clone(),
+                                    r.clone(),
+                                    allow,
+                                ))
+                            } else {
+                                t.change_card(key.clone(), Change::Proposal(allow), cx)
+                            }
+                        },
+                    )
+                    .px(px(8.))
+                    .py(px(4.))
+                    .bg(rgb(if allow { p.ink } else { 0xc10007 }))
+                    .child(text(label, 11., 16., p.stage)),
+                )
+            }
+            item = item.child(controls)
+        }
+        if known {
+            let key = k.clone();
+            item = item.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |t, _, w, cx| {
+                    cx.stop_propagation();
+                    let spaces: Vec<_> = t
+                        .board
+                        .spaces
+                        .iter()
+                        .filter(|s| s.id != key.space)
+                        .cloned()
+                        .collect();
+                    let k = key.clone();
+                    t.choose(
+                        "Move task to workspace",
+                        spaces.iter().map(|s| s.name.clone()).collect(),
+                        None,
+                        p,
+                        w,
+                        cx,
+                        move |t, i, _, cx| {
+                            t.change_card(k.clone(), Change::Move(spaces[i].id.clone()), cx)
+                        },
+                    )
+                }),
+            );
+            if c.movable() {
+                item = item
+                    .cursor_grab()
+                    .on_drag(Drag(k.clone(), t.title.clone(), p), |d, _, _, cx| {
+                        cx.new(|_| Drag(d.0.clone(), d.1.clone(), d.2))
+                    })
+            }
+            let lane = c.lane();
+            if lane != 0 && lane != 4 {
+                let key = k.clone();
+                item = item
+                    .drag_over::<Drag>(move |s, _, _, _| s.border_t_2().border_color(rgb(p.ink)))
+                    .on_drop(
+                        cx.listener(move |t, d: &Drag, _, cx| t.drop_card(d, lane, Some(&key), cx)),
+                    )
+            }
+        }
+        item
+    }
+}
+fn age_label(ms: i64) -> String {
+    age(ms / 1000).trim_end_matches(" ago").into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn routing_and_ownership() {
+        let b = Board::demo();
+        let k = &b.tasks[1].key;
+        let scope = Scope::resolve("/workspaces/w1/board/chat/t1?q=x", &b);
+        assert_eq!(scope.workspace, "w0");
+        assert_eq!(
+            scope.chat(k, "/workspaces/w0/board?q=x"),
+            "/workspaces/w1/board/chat/t1?q=x"
+        );
+        assert_eq!(Scope::default().chat(k, "/kanban"), "/kanban/chat/w1/t1");
+    }
+    #[test]
+    fn order_and_constraints() {
+        let mut state = State::default();
+        for (i, s) in [
+            "ongoing", "ongoing", "rejected", "cron", "paused", "blocked",
+        ]
+        .iter()
+        .enumerate()
+        {
+            state.cards.push(
+                Card::from_wire(
+                    serde_json::from_value(json!({"id":i.to_string(),"status":s,"sortOrder":i+1}))
+                        .unwrap(),
+                    &Scope::default(),
+                )
+                .unwrap(),
+            )
+        }
+        let key = |i: usize| &state.cards[i].task.key;
+        assert_eq!(
+            state.target(key(5), 2, Some(key(1))),
+            Some(Change::Drop(Some("ongoing".into()), Some(1.5)))
+        );
+        assert_eq!(
+            state.target(key(5), 2, Some(key(0))),
+            Some(Change::Drop(Some("ongoing".into()), Some(0.)))
+        );
+        assert_eq!(
+            state.target(key(0), 2, None),
+            Some(Change::Drop(None, Some(3.)))
+        );
+        assert_eq!(state.target(key(2), 4, None), None);
+        assert_eq!(state.target(key(3), 2, None), None);
+        assert_eq!(state.target(key(4), 2, None), None);
+        assert_eq!(state.target(key(0), 0, None), None);
+        assert_eq!(
+            state.target(key(0), 4, None),
+            Some(Change::Drop(Some("completed".into()), None))
+        );
+        assert_eq!(age(60), "1 minute ago");
+        assert_eq!(age(7200), "2 hours ago");
+        assert_eq!(age(0), "Just now")
+    }
+}
+
+// Uses a disposable root account on the pinned container only.
+#[cfg(test)]
+pub(super) async fn test_api() -> Api {
+    let api = Api::new("http://localhost:3000").unwrap();
+    r::post_auth_root_login(&r::PostAuthRootLoginBody {
+        root_token: Some(std::env::var("BOARDS_TEST_TOKEN").unwrap()),
+        ..Default::default()
+    })
+    .send(&api)
+    .await
+    .unwrap();
+    api
+}
+#[tokio::test]
+#[ignore = "requires the isolated pinned server"]
+async fn live_board() {
+    let api = test_api().await;
+    let name = format!("boards-{}", chrono::Utc::now().timestamp_millis());
+    let parent = r::post_workspaces(&Default::default())
+        .json(&json!({"workspace":{"name":name}}))
+        .send(&api)
+        .await
+        .unwrap()
+        .workspace
+        .unwrap()
+        .id
+        .unwrap();
+    // Workspace creation and forking share a rate bucket.
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    let fork = r::post_workspaces_id_forks(
+        &parent,
+        &r::PostWorkspacesIdForksBody {
+            name: Some("child".into()),
+            ..Default::default()
+        },
+    )
+    .send(&api)
+    .await
+    .unwrap()
+    .workspace
+    .unwrap()
+    .id
+    .unwrap();
+    let task = r::post_workspaces_id_tasks(&fork, &Default::default())
+        .json(&json!({"task":{"title":"Board check","body":"Check board ownership","assignee":"agent","createdBy":"human","status":"notstarted"}}))
+        .send(&api)
+        .await
+        .unwrap()
+        .task
+        .unwrap();
+    let key = Key {
+        space: fork,
+        id: task.id.unwrap(),
+    };
+    let scope = Scope {
+        workspace: parent.clone(),
+        ..Default::default()
+    };
+    let (cards, _) = load(&api, &scope, [10; 5]).await.unwrap();
+    assert!(cards.iter().any(|c| c.task.key == key));
+    change(&api, &key, Change::Drop(Some("ongoing".into()), Some(42.)))
+        .await
+        .unwrap();
+    let (cards, _) = load(&api, &Scope::default(), [10; 5]).await.unwrap();
+    assert!(
+        cards
+            .iter()
+            .any(|c| c.task.key == key && c.lane() == 2 && c.order == 42.)
+    );
+    change(&api, &key, Change::Drop(Some("completed".into()), None))
+        .await
+        .unwrap();
+    change(&api, &key, Change::Move(parent)).await.unwrap();
+}
+
+impl Desktop {
+    pub(super) fn board_header(&self, id: &str, p: Palette, cx: &Context<Self>) -> Div {
+        let global = id.is_empty();
+        let ws = format!("/workspaces/{id}");
+        let mut head = row()
+            .w_full()
+            .flex_none()
+            .items_start()
+            .px(px(16.))
+            .pt(px(16.))
+            .gap(px(8.))
+            .h(px(if global { 72. } else { 80. }));
+        let mut group = bar(p);
+        for (key, svg) in task_list::VIEWS {
+            if key == "pending" && !self.team().is_empty() {
+                continue;
+            }
+            let path = if global {
+                if key == "kanban" {
+                    format!("{}/kanban", self.team())
+                } else {
+                    format!("{}/tasks/{key}", self.team())
+                }
+            } else if key == "kanban" {
+                format!("{ws}/board")
+            } else {
+                format!("{ws}?filter={key}")
+            };
+            group = group.child(
+                button(key, key, p, cx, move |t, _, _| t.visit(path.clone()))
+                    .w(px(30.))
+                    .h(px(28.))
+                    .justify_center()
+                    .when(key == "kanban", |d| {
+                        d.bg(rgb(if self.dark { p.rail } else { p.stage }))
+                            .shadow_sm()
+                    })
+                    .child(icon(
+                        svg,
+                        14.,
+                        if key == "kanban" { p.accent } else { p.quiet },
+                    )),
+            )
+        }
+        if global {
+            head = head
+                .child(
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(text("Kanban", 24., 30., p.button).font_weight(FontWeight::BLACK))
+                        .child(
+                            text("Every workspace's tasks on one board.", 12., 16., p.quiet)
+                                .truncate(),
+                        ),
+                )
+                .child(group)
+        } else {
+            let space = self.board.space(id);
+            let path = ws.clone();
+            let name = space
+                .map_or(id, |s| s.name.as_str())
+                .to_lowercase()
+                .replace(' ', "-");
+            head = head
+                .child(
+                    button("to-list", "Back to the task list", p, cx, move |t, _, _| {
+                        t.visit(path.clone())
+                    })
+                    .flex_1()
+                    .gap(px(12.))
+                    .min_w_0()
+                    .child(div().size(px(10.)).rounded_full().bg(rgb(
+                        if space.is_some_and(|s| s.connected) {
+                            0x00c950
+                        } else {
+                            p.rail
+                        },
+                    )))
+                    .child(
+                        text(format!("{name} / Board"), 24., 30., p.muted)
+                            .font_weight(FontWeight::BLACK)
+                            .truncate(),
+                    ),
+                )
+                .child(
+                    button("board-search", "Search tasks", p, cx, |t, _, _| {
+                        t.popup = Some(Popup::Find)
+                    })
+                    .h(px(32.))
+                    .child(text("CTRL+K   Search tasks", 10., 15., p.quiet)),
+                )
+                .child(group);
+            for (label, part, svg) in [
+                (
+                    "Analytics",
+                    "analytics",
+                    r#"<path d="M3 4h18M5 4v13h14V4M8 13l3-3 2 2 3-4M10 17l-3 4m7-4 3 4"/>"#,
+                ),
+                (
+                    "Skills",
+                    "settings?tab=skills",
+                    r#"<path d="M4 7l8 3 8-3v12l-8 2-8-2zM12 10v11M12 2v5m-2-3h4"/>"#,
+                ),
+                (
+                    "Settings",
+                    "settings",
+                    r#"<circle cx="12" cy="12" r="3"/><path d="M8 4l4-2 4 2 5 4v8l-5 4-4 2-4-2-5-4V8z"/>"#,
+                ),
+            ] {
+                let path = format!("{ws}/{part}");
+                head = head.child(
+                    button(label, label, p, cx, move |t, _, _| t.visit(path.clone()))
+                        .size(px(32.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .justify_center()
+                        .child(icon(svg, 14., p.quiet)),
+                )
+            }
+        }
+        if global && !self.team().is_empty() {
+            return head;
+        }
+        let ink = if self.dark { 0x09090b } else { 0xffffff };
+        head.child(div().mt(px(8.)).w(px(1.)).h(px(16.)).bg(rgb(p.line)))
+            .child(
+                button("new", "New task", p, cx, move |t, _, _| {
+                    if global {
+                        t.popup = Some(Popup::New)
+                    } else {
+                        t.visit(format!("{ws}/tasks/new"))
+                    }
+                })
+                .w(px(107.))
+                .h(px(32.))
+                .gap(px(8.))
+                .justify_center()
+                .bg(rgb(p.ink))
+                .rounded(px(4.))
+                .child(icon(PLUS, 16., ink))
+                .child(caps("New task", ink).font_weight(FontWeight::BOLD)),
+            )
+    }
 }

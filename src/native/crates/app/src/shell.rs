@@ -22,6 +22,8 @@ use ui::{
 #[path = "connection.rs"]
 mod connection;
 use crate::worker::Command;
+#[path = "screens/boards.rs"]
+mod boards;
 #[path = "sidebar.rs"]
 mod sidebar;
 #[path = "screens/task_detail.rs"]
@@ -48,6 +50,7 @@ pub struct Desktop {
     history: History,
     client: client::Client,
     demo: bool,
+    pages: boards::Pages,
     board: Board,
     threads: HashMap<Key, Thread>,
     scrolls: HashMap<String, ScrollHandle>,
@@ -159,6 +162,7 @@ impl Desktop {
                 client::Client::default()
             },
             demo,
+            pages: Default::default(),
             board: if demo {
                 Board::demo()
             } else {
@@ -686,7 +690,19 @@ impl Render for Desktop {
                         cx,
                     ),
                     Outlet::Workspace => self.workspace_page(id, p, width, cx),
+                    Outlet::Boards => self.board_page(id, p, compact, w, cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
+                    Outlet::Conversation if route.chat.is_some() => div()
+                        .flex_none()
+                        .h_full()
+                        .w(if compact {
+                            w.viewport_size().width
+                        } else {
+                            (w.viewport_size().width * 0.34).clamp(px(360.), px(520.))
+                        })
+                        .border_l_1()
+                        .border_color(rgb(p.line))
+                        .child(self.conversation(p, true, cx)),
                     Outlet::Conversation => self.conversation(p, narrow, cx),
                     Outlet::Page(render) => render(&Screen {
                         client: &self.client,

@@ -112,6 +112,7 @@ impl Desktop {
                 self.connection.signed = false;
                 self.connection.busy = false;
                 self.threads.clear();
+                self.pages = Default::default();
                 self.board = Board::default();
                 self.scrolls.clear();
                 self.history = History::default();
@@ -147,6 +148,7 @@ impl Desktop {
                         cx.notify()
                     });
                 }
+                self.pages.refresh();
                 self.board = board
             }
             Update::Team(id, tasks) => {

@@ -21,7 +21,6 @@ mod invitation;
 mod invitation_accept;
 mod invitations;
 mod kanban;
-mod kanban_board;
 mod license_locked;
 mod login;
 mod machine_detail;
@@ -79,6 +78,7 @@ pub enum Outlet {
     Operations(&'static str),
     Account(account::Draw),
     Workspace,
+    Boards,
     Tasks,
     Conversation,
     Page(fn(&Screen) -> Div),
@@ -111,7 +111,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V010" => hook_new::render,
         "V011" => hook_registration::render,
         "V012" => return Outlet::Operations("V012"),
-        "V013" => kanban_board::render,
+        "V013" => return Outlet::Boards,
         "V014" => kanban::render,
         "V015" => return Outlet::Account(license_locked::render),
         "V016" => login::render,
