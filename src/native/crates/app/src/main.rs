@@ -113,6 +113,7 @@ fn main() -> std::io::Result<()> {
                     |desktop: &mut Desktop, event, cx| match event {
                         system::Event::Navigate(path) => desktop.visit(path),
                         system::Event::Menu(system::Command::Action(system::ActionId::LogOut)) => {
+                            desktop.close_guest(cx);
                             if cx.has_global::<Background>() {
                                 cx.remove_global::<Background>();
                             }

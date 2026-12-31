@@ -56,6 +56,9 @@ pub struct Desktop {
     account: String,
     trajectory: bool,
     panel: bool,
+    guest: Option<Entity<guest::Panel>>,
+    pending_file: Option<guest::Attachment>,
+    request: u64,
     preview: Option<String>,
 }
 fn row() -> Div {
@@ -154,6 +157,9 @@ impl Desktop {
             toast: None,
             trajectory: false,
             panel: false,
+            guest: None,
+            pending_file: None,
+            request: 0,
             preview: None,
             account: if demo { "Kai Patel" } else { "Sign in" }.into(),
         }
@@ -377,11 +383,94 @@ impl Desktop {
             .child(panel)
     }
 }
+impl Desktop {
+    fn profile(&self, cx: &Context<Self>) -> String {
+        if self.demo { "demo".into() } else {
+            cx.try_global::<crate::Account>().map(|a| a.0.id.clone()).unwrap_or_else(|| "signed-out".into())
+        }
+    }
+
+    pub(crate) fn close_guest(&mut self, cx: &mut Context<Self>) {
+        self.request += 1;
+        self.pending_file = None;
+        self.panel = false;
+        if let Some(panel) = self.guest.take() {
+            panel.update(cx, |panel, cx| panel.close(cx));
+        }
+    }
+
+    fn sync_guest(&mut self, w: &Window, cx: &mut Context<Self>) {
+        let profile = self.profile(cx);
+        if let Some(panel) = &self.guest {
+            if !self.panel || self.pending_file.is_some() {
+                self.guest.take().unwrap().update(cx, |panel, cx| panel.close(cx));
+            } else {
+                panel.update(cx, |panel, cx| panel.session_changed(Some(&profile), cx));
+            }
+        }
+        if self.panel && self.guest.is_none() && let Ok(root) = system::directory() {
+            let destination = self.pending_file.take().map(guest::Guest::Attachment)
+                .unwrap_or_else(|| guest::Guest::SidePanel(String::new()));
+            let panel = cx.new(|cx| guest::Panel::new(destination, root, profile, self.dark, w, cx));
+            cx.subscribe(&panel, |this, source, _: &guest::Closed, cx| {
+                if this.guest.as_ref() == Some(&source) {
+                    this.guest = None;
+                    this.panel = false;
+                    cx.notify();
+                }
+            }).detach();
+            self.guest = Some(panel);
+        }
+    }
+
+    fn preview_file(&mut self, file: Attachment, cx: &mut Context<Self>) {
+        let mime = match file.filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+            "html" | "htm" => "text/html",
+            "pdf" => "application/pdf",
+            "md" | "txt" | "json" | "csv" | "png" | "jpg" | "jpeg" | "gif" => {
+                self.preview = Some(file.id);
+                return;
+            }
+            _ => "text/plain",
+        };
+        let Some(key) = Key::from_path(&self.path) else {return};
+        let profile = self.profile(cx);
+        let api = cx.try_global::<crate::Account>().map(|a| a.0.api.clone());
+        self.request += 1;
+        let request = self.request;
+        cx.spawn(async move |this, cx| {
+            let data = cx.background_executor().spawn(async move {
+                // Only the file picker supplies a path. A server ID is never a path.
+                if let Some(path) = file.selected {
+                    use std::io::Read;
+                    let mut bytes = Vec::new();
+                    std::fs::File::open(path).ok()?.take(32*1024*1024+1).read_to_end(&mut bytes).ok()?;
+                    return (bytes.len() <= 32*1024*1024).then_some(bytes);
+                }
+                let api = api?;
+                let get = client::routes::get_workspaces_id_tasks_task_id_attachments_attachment_id(&key.space, &key.id, &file.id);
+                tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?.block_on(get.send(&api)).ok()
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                if request != this.request || profile != this.profile(cx) {return}
+                if let Some(bytes) = data {
+                    this.pending_file = Some(guest::Attachment::new(file.filename, mime, bytes));
+                    this.panel = true;
+                } else {
+                    this.toast = Some("Cannot preview this attachment".into());
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+}
+
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = if self.dark { theme::DARK } else { theme::LIGHT };
         let width = w.viewport_size().width.as_f32();
         let compact = width < 1024.;
+        self.sync_guest(w, cx);
         let sidebar = if compact { self.menu } else { !self.collapsed };
         let narrow =
             width - if sidebar { 256. } else { 0. } - if compact { 0. } else { 34. } < 768.;
@@ -414,7 +503,7 @@ impl Render for Desktop {
         if sidebar {
             frame = frame.child(self.sidebar(p, cx))
         }
-        if !compact || !self.menu {
+        if (!compact || !self.menu) && !self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
             let mut page = div()
                 .flex()
                 .size_full()
@@ -442,6 +531,12 @@ impl Render for Desktop {
                     .when(!compact, |d| d.py(px(16.)).pr(px(16.)))
                     .child(page),
             )
+        }
+        if let Some(panel) = &self.guest {
+            panel.update(cx, |panel, cx| {
+                panel.layout(if sidebar { 256. } else { 0. }, self.popup.is_some() || self.menu, cx);
+            });
+            frame = frame.child(panel.clone());
         }
         if compact || self.collapsed {
             frame = frame.child(

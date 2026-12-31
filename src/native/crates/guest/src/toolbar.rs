@@ -424,7 +424,8 @@ impl Render for Panel {
                 .flex_1(),
             )
         }
-        let room = f32::from(w.viewport_size().width);
+        let right = f32::from(w.viewport_size().width);
+        let room = (right - self.inset).max(0.);
         let width = if self.full {
             room
         } else {
@@ -477,7 +478,7 @@ impl Render for Panel {
                             w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                                 if phase.capture() {
                                     let _ = drag.update(cx, |this, cx| {
-                                        this.width = Some(room - f32::from(e.position.x));
+                                        this.width = Some(right - f32::from(e.position.x));
                                         cx.notify()
                                     });
                                 }

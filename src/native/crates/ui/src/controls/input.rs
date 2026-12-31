@@ -340,6 +340,8 @@ impl Render for Field {
                         px(0.),
                         px(0.),
                         rgba(match (self.error, self.dark) {
+                            (_, true) if self.placeholder.is_some() => 0x52525cff,
+                            (_, false) if self.placeholder.is_some() => 0xd1d5dcff,
                             (true, true) => 0xfb2c3633,
                             (true, false) => 0xfb2c3626,
                             (false, true) => 0xffffff1a,

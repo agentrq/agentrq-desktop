@@ -186,13 +186,14 @@ impl Desktop {
                     .mt(px(if i == 0 { 32. } else { 8. }));
             for file in &m.files {
                 let id = file.id.clone();
+                let attachment = file.clone();
                 chips = chips.child(
                     button(
                         format!("file-{i}-{id}"),
                         file.filename.clone(),
                         p,
                         cx,
-                        move |t, _, _| t.preview = Some(id.clone()),
+                        move |t, _, cx| t.preview_file(attachment.clone(), cx),
                     )
                     .h(px(42.))
                     .px(px(17.))
@@ -338,6 +339,7 @@ impl Desktop {
         let files = std::mem::take(&mut thread.uploads)
             .into_iter()
             .map(|path| Attachment {
+                selected: Some(path.clone()),
                 id: path.to_string_lossy().into(),
                 filename: path
                     .file_name()

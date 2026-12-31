@@ -65,6 +65,7 @@ impl Task {
 }
 #[derive(Clone, Default)]
 pub struct Attachment {
+    pub selected: Option<std::path::PathBuf>,
     pub id: String,
     pub filename: String,
 }
@@ -213,6 +214,7 @@ pub fn demo_thread(key: &Key) -> Thread {
             files: [("markdown", "md"), ("csv", "csv"), ("text", "txt")]
                 .into_iter()
                 .map(|(id, suffix)| Attachment {
+                    selected: None,
                     id: id.into(),
                     filename: format!("readings.{suffix}"),
                 })

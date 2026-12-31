@@ -75,6 +75,8 @@ pub struct Panel {
     generation: u64,
     width: Option<f32>,
     pub full: bool,
+    covered: bool,
+    inset: f32,
     dragging: bool,
     invalid: bool,
     back: bool,
@@ -149,15 +151,36 @@ impl Panel {
             generation: 0,
             width: None,
             full: false,
+            covered: false,
+            inset: 0.,
             dragging: false,
             invalid: false,
             back: false,
             forward: false,
         }
     }
+    pub fn layout(&mut self, inset: f32, covered: bool, cx: &mut Context<Self>) {
+        if self.inset != inset || self.covered != covered {
+            self.inset = inset;
+            self.covered = covered;
+            cx.notify()
+        }
+    }
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.dismiss();
         self.child = None;
+        #[cfg(target_os = "linux")]
+        if gtk::is_initialized_main_thread() {
+            cx.spawn(async move |_, cx| {
+                for _ in 0..40 {
+                    linux::pump();
+                    cx.background_executor()
+                        .timer(Duration::from_millis(25))
+                        .await;
+                }
+            })
+            .detach();
+        }
         self.closed = true;
         cx.emit(Closed);
         cx.notify();
@@ -288,7 +311,7 @@ impl Panel {
             self.event(e, w, cx)
         }
         let Some(c) = &self.child else { return };
-        let visible = !self.permissions && self.error.is_none() && !self.dragging;
+        let visible = !self.covered && !self.permissions && self.error.is_none() && !self.dragging;
         if self.visible != visible {
             if !visible {
                 c.return_focus()
