@@ -8,6 +8,8 @@ use gpui::{App, ElementInputHandler, EntityInputHandler, Pixels, Point, UTF16Sel
 use std::ops::Range;
 
 pub struct Field {
+    placeholder: Option<&'static str>,
+    width: Pixels,
     index: usize,
     handle: FocusHandle,
     text: String,
@@ -27,6 +29,8 @@ pub struct Field {
 impl Field {
     pub fn new(index: usize, state: &str, dark: bool, cx: &mut Context<Self>) -> Self {
         Self {
+            placeholder: None,
+            width: px(132.),
             index,
             layout: Default::default(),
             origin: None,
@@ -41,6 +45,28 @@ impl Field {
             error: state == "error",
             dark,
         }
+    }
+    /// Flexible single-line input with the toolbar's compact metrics.
+    pub fn toolbar(label: &'static str, dark: bool, cx: &mut Context<Self>) -> Self {
+        let mut field = Self::new(0, "", dark, cx);
+        field.placeholder = Some(label);
+        field.set_text(String::new(), cx);
+        field
+    }
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+    pub fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
+        self.text = text;
+        let end = self.text.encode_utf16().count();
+        self.selection = end..end;
+        self.marked = None;
+        cx.notify();
+    }
+    pub fn select_all(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus(w, cx);
+        self.selection = 0..self.text.encode_utf16().count();
+        cx.notify();
     }
     pub fn focus(&self, w: &mut Window, cx: &mut App) {
         if !self.disabled {
@@ -195,6 +221,7 @@ impl Render for Field {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = if self.dark { DARK } else { LIGHT };
         let (label, height, radius, padding, font, line) = match self.index {
+            _ if self.placeholder.is_some() => (self.placeholder.unwrap(), 28., 6., 10., 12., 16.),
             1 => ("compact", 36., 4., 12., 12., 18.),
             2 => ("chat", 32., 4., 8., 13., 18.),
             _ => (
@@ -226,7 +253,11 @@ impl Render for Field {
             _ => p.rail,
         };
         let scale = w.scale_factor();
-        let edge = scale.floor() / scale;
+        let edge = if self.placeholder.is_some() {
+            0.
+        } else {
+            scale.floor() / scale
+        };
         let h = if self.coarse && height == 44. {
             height
         } else {
@@ -245,7 +276,7 @@ impl Render for Field {
             .shape_line(self.text.clone().into(), px(font), &[run], None);
         let caret = self.x(self.selection.end);
         let start = self.x(self.selection.start);
-        let capacity = px(132. - 2. * (padding + edge) - 1.);
+        let capacity = (self.width - px(2. * (padding + edge) + 1.)).max(px(0.));
         self.scroll = if focus {
             self.scroll.min(caret).max(caret - capacity)
         } else {
@@ -258,6 +289,13 @@ impl Render for Field {
             .h(px(line))
             .whitespace_nowrap()
             .child(div().absolute().left(-self.scroll).child(self.text.clone()));
+        if let Some(label) = self.placeholder.filter(|_| self.text.is_empty()) {
+            content = content.child(
+                div()
+                    .text_color(rgb(if self.dark { 0x71717b } else { 0x99a1af }))
+                    .child(label),
+            );
+        }
         if focus && (self.index != 3 || !self.selection.is_empty()) {
             content = content.child(
                 div()
@@ -313,6 +351,13 @@ impl Render for Field {
                 ])
             })
             .child(content);
+        if self.placeholder.is_some() {
+            field = field
+                .flex_1()
+                .min_w_0()
+                .bg(rgb(if self.dark { 0x27272a } else { 0xf3f4f6 }))
+                .text_color(rgb(if self.dark { 0xf4f4f5 } else { 0x1e2939 }));
+        }
         if self.disabled {
             return field
                 .opacity(if self.answered { 1. } else { 0.5 })
@@ -324,7 +369,9 @@ impl Render for Field {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &gpui::MouseDownEvent, w, cx| {
-                    if let Some(i) = this.character_index_for_point(e.position, w, cx) {
+                    if this.placeholder.is_some() && !this.handle.is_focused(w) {
+                        this.select_all(w, cx);
+                    } else if let Some(i) = this.character_index_for_point(e.position, w, cx) {
                         this.selection = i..i;
                         cx.notify()
                     }
@@ -370,6 +417,7 @@ impl Render for Field {
                 |_, _, _| (),
                 move |bounds, _, w, cx| {
                     view.update(cx, |this, _| {
+                        this.width = bounds.size.width;
                         this.origin = Some(bounds.left() + px(padding))
                     });
                     if !readonly {
@@ -386,6 +434,19 @@ impl Render for Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[gpui::test]
+    fn toolbar_replaces_selected_address(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| Field::toolbar("Address", false, cx));
+        cx.update(|w, app| {
+            view.update(app, |v, cx| {
+                assert!(v.text().is_empty());
+                v.set_text("a🌍".into(), cx);
+                v.select_all(w, cx);
+                v.edit(None, "next");
+                assert_eq!(v.text(), "next");
+            })
+        });
+    }
     #[gpui::test]
     fn selection_editing_and_composition(cx: &mut gpui::TestAppContext) {
         let (view, cx) = cx.add_window_view(|_, cx| Field::new(0, "default", false, cx));
