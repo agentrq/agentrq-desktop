@@ -2162,6 +2162,8 @@ fn mention_navigation_follows_results() {
     assert_eq!(menu.selection("@s", 1), Some(0));
 }
 fn mention_targets(text: &str, spaces: &[Space]) -> Vec<(Space, Option<String>)> {
+    let whole =
+        |tail: &str| !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '-');
     let mut targets = vec![];
     for s in spaces {
         let mut found = false;
@@ -2170,8 +2172,14 @@ fn mention_targets(text: &str, spaces: &[Space]) -> Vec<(Space, Option<String>)>
             if start > 0 && !text[..start].ends_with(char::is_whitespace) {
                 continue;
             }
-            let tail = &text[start + s.name.len() + 1..];
-            if tail.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '-') {
+            let named = &text[start + 1..];
+            let tail = &named[s.name.len()..];
+            // "Ops" inside "@Ops north" names the longer workspace only.
+            let longer = spaces.iter().any(|o| {
+                o.name.len() > s.name.len()
+                    && named.strip_prefix(o.name.as_str()).is_some_and(whole)
+            });
+            if !whole(tail) || longer {
                 continue;
             }
             found = true;
@@ -2201,6 +2209,28 @@ fn mention_requires_an_explicit_task() {
     assert_eq!(targets.len(), 2);
     assert_eq!(targets[0].1.as_deref(), Some("t0"));
     assert!(targets[1].1.is_none());
+}
+
+#[test]
+fn a_longer_workspace_name_is_not_also_its_prefix() {
+    let spaces: Vec<Space> = ["Ops", "Ops north"]
+        .iter()
+        .map(|name| Space {
+            id: (*name).into(),
+            name: (*name).into(),
+            ..Default::default()
+        })
+        .collect();
+    let named = |text| {
+        mention_targets(text, &spaces)
+            .into_iter()
+            .map(|(s, _)| s.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(named("@Ops north please"), ["Ops north"]);
+    assert_eq!(named("@Ops north #t1"), ["Ops north"]);
+    assert_eq!(named("@Ops northern"), ["Ops"]);
+    assert_eq!(named("@Ops, @Ops north"), ["Ops", "Ops north"]);
 }
 
 fn expiry(doc: &Doc) -> String {
