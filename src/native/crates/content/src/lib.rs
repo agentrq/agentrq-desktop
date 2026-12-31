@@ -4,7 +4,9 @@
 
 //! Immutable parsed documents and local interaction state. Hosts resolve media
 //! and handle navigation, never pass untrusted paths directly to the OS.
+pub mod card;
 mod code;
+mod icons;
 mod markdown;
 use gpui::{prelude::*, *};
 pub use markdown::*;
@@ -13,12 +15,15 @@ use ui::theme::{Palette, face};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    Card(card::Interaction),
+    Media(String),
     Link(String),
 }
 pub type SendAction = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 #[derive(Clone)]
 pub struct View {
+    tabs: Rc<RefCell<std::collections::HashMap<usize, usize>>>,
     raw: Rc<RefCell<std::collections::HashSet<usize>>>,
     pub palette: Palette,
     pub send: SendAction,
@@ -42,6 +47,7 @@ impl View {
         Self {
             palette,
             send,
+            tabs: Default::default(),
             raw: Default::default(),
             image: Rc::new(|_| None),
             focus: cx.focus_handle(),

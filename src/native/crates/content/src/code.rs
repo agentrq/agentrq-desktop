@@ -67,21 +67,17 @@ impl View {
         click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
         let p = self.palette;
-        div()
-            .id(id)
-            .cursor_pointer()
-            .px(px(7.))
-            .py(px(5.))
-            .rounded(px(6.))
-            .text_size(px(12.))
-            .line_height(px(16.))
-            .text_color(rgb(p.quiet))
-            .hover(move |s| s.bg(rgb(p.hover)).text_color(rgb(p.ink)))
-            .child(label.into())
-            .on_click(move |_, w, cx| {
-                cx.stop_propagation();
-                click(w, cx)
-            })
+        let label = label.into();
+        ui::rows::button(id, label.clone(), p, move |_, w, cx| {
+            cx.stop_propagation();
+            click(w, cx)
+        })
+        .px(px(7.))
+        .py(px(5.))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(rgb(p.quiet))
+        .child(label)
     }
 }
 impl Page<'_> {

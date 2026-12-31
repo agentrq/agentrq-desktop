@@ -215,7 +215,7 @@ impl Document {
             .spawn(async move { old.update(&source) })
     }
 }
-fn target(s: &str) -> Option<String> {
+pub(crate) fn target(s: &str) -> Option<String> {
     matches!(
         s.split_once(':')?.0.to_ascii_lowercase().as_str(),
         "http" | "https" | "mailto" | "tel" | "sms" | "memory" | "skill" | "file" | "attachment"
