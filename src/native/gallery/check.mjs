@@ -35,12 +35,18 @@ try {
     await page.fill('#query', id)
     assert.equal(await page.locator('nav a').count(), 0)
   }
-  for (const id of ['C125', 'SL019', 'DY018', 'DY030', 'DY036']) {
+  for (const id of ['C125', 'SL019', 'DY018', 'SL010', 'DY030', 'DY036']) {
     await page.fill('#query', id)
     await page.locator('nav a').first().click()
     await page.waitForFunction(id => document.querySelector('h1').innerText.startsWith(id), id)
-    if (id === 'C125') assert.equal(await page.locator('#controls option').count(), 12)
-    else assert.match(await page.getByRole('status').innerText(), /Missing/)
+    const expected = { C125: 12, DY018: 12, SL010: 24 }[id]
+    assert.equal(await page.locator('#controls option').count(), expected ?? 0)
+    if (!expected) assert.match(await page.getByRole('status').innerText(), /Missing/)
+    if (id === 'SL010' || id === 'DY018') {
+      await page.getByText('Side by side', { exact: true }).click()
+      await page.selectOption('#controls select', id === 'SL010' ? 'light-form-2' : 'dark-horizontal-2')
+      await capture(id)
+    }
   }
   const picker = page.getByLabel('Provider source')
   await picker.selectOption('B005')

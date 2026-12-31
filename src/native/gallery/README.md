@@ -22,13 +22,18 @@ cargo build --locked --manifest-path src/native/gallery/Cargo.toml
 node src/native/gallery/prepare.mjs "$out"
 (cd "$out/pins/src/agentrq/frontend" && npm ci && npx vite build --config vite.capture.mjs)
 (cd "$out" && npm install --no-save playwright@1.66.1 && npx playwright install chromium webkit)
+python3 -m venv "$out/font-env"
+source "$out/font-env/bin/activate"
+python -m pip install fonttools==4.69.1 brotli==1.2.1
+export PYTHON="$(python -c 'import sys; print(sys.executable)')"
 node src/native/gallery/run.mjs "$out" src/native/gallery/target/debug/agentrq-gallery
 python3 src/native/gallery/catalog.py "$out/registers" "$out/evidence"
 node src/native/gallery/check.mjs "$out"
 (cd src/native/gallery && REGISTERS="$out/registers" EVIDENCE="$out/evidence" python3 -B -m unittest test_catalog)
 ```
 
-On Windows use the .exe suffix. With an existing CI artifact, extract its
+On Windows create the environment with `python`, activate it from
+`Scripts/activate` and use the .exe suffix for the Rust binary. With an existing CI artifact, extract its
 files under `$out/evidence` and run the catalog command with the same
 register. Open `evidence/index.html` locally. Keep the generated catalog
 private to reviewers because it includes Pro template attributes. The
@@ -45,8 +50,18 @@ the checklist routes are separate. A prior observation records only what
 the Step 01 fixture exercised. The six retired IDs are history only.
 
 The index supplies a deterministic starting descriptor for each ID.
-Only C125, F020 and F021 have paired renderers so far. The same 12 captures
-exercise the switch, track and knob. No screen is assembled. Add a real
+The 48 paired cases on each OS cover 16 IDs, with shared captures
+credited only to the checks each mount exercises.
+
+- C125 exercises F020 and F021 in both switch states.
+- A014 dispatches A009 via DY018 with a horizontal or vertical divider.
+- C046 exercises SL010 and SL011 with a supplied input and description.
+  Form, chat, compact and read-only examples cover F001–F007. The GPUI
+  field is a visual specimen. Editing, selection, error and focus states
+  are still open. FontTools derives three private test faces from the
+  pinned Inter Latin WOFF2 so GPUI can use its actual weights.
+
+No screen is assembled. Add a real
 mount, GPUI implementation and paired run before claiming another ID.
 The runner archives both gitlinks at HEAD, loads the pinned stylesheet
 and ToggleSwitch, and records the browser, scale, dimensions, state,
@@ -59,6 +74,13 @@ RGBA without tolerance. Pink means any channel differs. Never approve
 on the strength of counts or an apparently clean overlay alone.
 
 ## Platform checks
+
+The Linux gallery job runs `guest.py` under Xvfb. It launches a GPUI
+window and embeds a separate ephemeral WebKitGTK child with sandboxing
+required and scripts disabled. It captures the document, opens a GTK
+popup over it, clicks the first item and checks the restored pixels.
+This verifies the X11 experiment only. The OS must allow WebKit to
+create its sandbox. Never disable isolation for this check.
 
 Run the same binary with `--window` for interactive checks, or `--smoke`
 for one frame with adapter details. Test separately with X11 and Wayland.

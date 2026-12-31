@@ -73,8 +73,29 @@ class Catalog(unittest.TestCase):
                     ValueError, "No pinned fixture"):
             build(self.registers, self.directory)
 
+    def test_paired_owners(self):
+        cases = self.results["cases"]
+        self.assertEqual(len({case["key"] for case in cases}), 48)
+        for state, expected in [
+            ("form", {"F001", "F004", "F006", "F007", "C046", "SL010", "SL011"}),
+            ("chat", {"F002", "F004", "F006", "F007", "C046", "SL010", "SL011"}),
+            ("compact", {"F003", "F004", "F006", "F007", "C046", "SL010", "SL011"}),
+            ("readonly", {"F001", "F004", "F005", "F006", "F007", "C046", "SL010", "SL011"}),
+            ("horizontal", {"A009", "A014", "DY018"}),
+            ("vertical", {"A009", "A014", "DY018"}),
+            ("off", {"C125", "F020", "F021"}),
+            ("on", {"C125", "F020", "F021"}),
+        ]:
+            group = [c for c in cases if c["sample"]["state"] == state]
+            self.assertEqual(len(group), 6)
+            self.assertEqual({(c["sample"]["theme"], c["sample"]["scale"]) for c in group},
+                             {(t, s) for t in ("dark", "light") for s in (1, 1.5, 2)})
+            for case in group:
+                self.assertEqual(set(case["ids"]), expected)
+                self.assertIn(case["sample"]["specimen"], expected)
+
     def test_evidence(self):
-        self.assertEqual(len(self.results["cases"]), 12)
+        self.assertEqual(len(self.results["cases"]), 48)
         for case in self.results["cases"]:
             self.assertEqual(case["width"], case["sample"]["scale"] * 192)
             self.assertEqual(case["height"], case["sample"]["scale"] * 96)
