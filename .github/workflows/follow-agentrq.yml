@@ -8,8 +8,9 @@ name: Follow agentrq
 # check leaves the pull request open: nothing ships on that release until it
 # is fixed on its branch.
 #
-# When agentrq changed its desktop code since the old pin, that change may
-# need porting to src/native, so the pull request is left unarmed for a review.
+# The app draws its own screens, so when agentrq or an add-on changed its
+# desktop or web code since the old pin, that change may need porting to
+# src/native, and the pull request is left unarmed for a review.
 #
 # agentrq's Release workflow sends agentrq-release once a release is
 # published, and agentrq-pro's sends agentrq-pro-release once it has
@@ -125,16 +126,20 @@ jobs:
           cargo metadata --locked --no-deps --format-version 1 > /dev/null
           git diff --stat
 
-      - name: Look for desktop changes to port
+      - name: Look for screen changes to port
         id: port
         if: steps.release.outputs.follow == 'true'
         env:
           OLD: ${{ steps.release.outputs.old }}
           NEW: ${{ steps.release.outputs.new }}
+          PRO: ${{ steps.release.outputs.pro }}
         run: |
           # Without blobs: the log only reads commits and trees.
           git clone -q --bare --filter=blob:none https://github.com/agentrq/agentrq.git "$RUNNER_TEMP/agentrq"
-          git -C "$RUNNER_TEMP/agentrq" log --format='- %s (%h)' "v$OLD..v$NEW" -- desktop ':!desktop/package.json' ':!desktop/package-lock.json' > "$RUNNER_TEMP/port.md"
+          git -C "$RUNNER_TEMP/agentrq" log --format='- %s (%h)' "v$OLD..v$NEW" -- desktop frontend ':!desktop/package.json' ':!desktop/package-lock.json' ':!frontend/package.json' ':!frontend/package-lock.json' > "$RUNNER_TEMP/port.md"
+          # HEAD still holds the add-ons' old pin: nothing is committed yet.
+          git clone -q --bare --filter=blob:none https://github.com/agentrq/agentrq-pro.git "$RUNNER_TEMP/agentrq-pro"
+          git -C "$RUNNER_TEMP/agentrq-pro" log --format='- add-ons: %s (%h)' "$(git rev-parse HEAD:src/agentrq-pro)..$PRO" -- ':(glob)*/frontend/**' >> "$RUNNER_TEMP/port.md"
           if [ -s "$RUNNER_TEMP/port.md" ]; then
             echo "review=true" >> "$GITHUB_OUTPUT"
             cat "$RUNNER_TEMP/port.md"
@@ -159,18 +164,18 @@ jobs:
             echo "Moves the agentrq pin from v$OLD to its latest release, [v$NEW](https://github.com/agentrq/agentrq/releases/tag/v$NEW), and the add-ons' agentrq-pro pin to [$PRO](https://github.com/agentrq/agentrq-pro/releases/tag/$PRO), built on it, and stamps the app with v$NEW. Opened by the Follow agentrq workflow."
             echo
             if [ "$REVIEW" = true ]; then
-              echo "**Not armed:** agentrq changed its desktop code since v$OLD, which may need porting to \`src/native\`:"
+              echo "**Not armed:** agentrq changed its screens since v$OLD, which may need porting to \`src/native\`:"
               echo
               cat "$RUNNER_TEMP/port.md"
               echo
               echo "Port what is needed on this branch, then add the \`automerge\` label."
             else
-              echo "agentrq changed no desktop code since v$OLD, so the UI arrives through the shared renderer and nothing needs porting. Armed with \`automerge\`: it merges once every check passes, and Tag the release then tags v$NEW. If a check fails, fix it on this branch."
+              echo "No desktop or web code changed since v$OLD, so there is no screen to port. Armed with \`automerge\`: it merges once every check passes, and Tag the release then tags v$NEW. If a check fails, fix it on this branch."
             fi
           } > "$RUNNER_TEMP/body.md"
           gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
           if [ "$REVIEW" = true ]; then
-            echo "::warning::agentrq v$NEW changed desktop code: the pull request waits for a review."
+            echo "::warning::agentrq v$NEW changed screens: the pull request waits for a review."
           else
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$(gh pr view "$BRANCH" --json number --jq .number)/labels" -f 'labels[]=automerge' > /dev/null
           fi
