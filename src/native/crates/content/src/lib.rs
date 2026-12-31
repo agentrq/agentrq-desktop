@@ -33,8 +33,14 @@ pub enum Action {
 }
 pub type SendAction = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
+// The gallery registers a separate family for each weight. The desktop
+// uses the installed family, with weight carried by the text run.
+struct DocumentFonts(bool);
+impl Global for DocumentFonts {}
+
 #[derive(Clone)]
 pub struct View {
+    gallery_fonts: bool,
     editors: Rc<RefCell<card::Editors>>,
     dialog: card::DialogSlot,
     tabs: Rc<RefCell<std::collections::HashMap<usize, usize>>>,
@@ -67,8 +73,24 @@ impl Selection {
     }
 }
 impl View {
+    fn run_font(&self, mono: bool, weight: u16) -> Font {
+        let mut font = face(mono, weight);
+        if !self.gallery_fonts {
+            font.family = if mono { "monospace" } else { "Inter" }.into();
+        }
+        font
+    }
     pub fn new(palette: Palette, send: SendAction, cx: &mut App) -> Self {
+        if cx.try_global::<DocumentFonts>().is_none() {
+            let gallery = cx
+                .text_system()
+                .all_font_names()
+                .iter()
+                .any(|name| name == "GalleryInter400");
+            cx.set_global(DocumentFonts(gallery));
+        }
         Self {
+            gallery_fonts: cx.global::<DocumentFonts>().0,
             palette,
             send,
             dialog: Default::default(),
@@ -104,7 +126,9 @@ impl Page<'_> {
         for (idx, (r, s)) in line.runs.iter().enumerate() {
             let start = display.len();
             display.push_str(&line.text[r.clone()]);
-            let mut font = face(s.mono, if s.bold { 700 } else { weight });
+            let mut font = self
+                .view
+                .run_font(s.mono, if s.bold { 700 } else { weight });
             if s.italic {
                 font.style = FontStyle::Italic
             }
@@ -162,7 +186,7 @@ impl Page<'_> {
                 ));
                 runs.push(TextRun {
                     len: display.len() - at,
-                    font: face(false, 400),
+                    font: self.view.run_font(false, 400),
                     color: rgb(color).into(),
                     background_color: None,
                     underline: None,
