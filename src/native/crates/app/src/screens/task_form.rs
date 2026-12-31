@@ -499,43 +499,6 @@ fn options(
                 }
             }
         }
-        "Presets" => {
-            for skill in list(data, "skills") {
-                let name = string(skill, "name").to_owned();
-                row = row.child(chip(format!("/{name}"), false, p, cx, move |t, _, cx| {
-                    let before = t.work.value("Instructions", cx);
-                    t.work
-                        .replace("Instructions", &format!("{before}/{name} "), cx);
-                    t.work.set("option", "")
-                }))
-            }
-            row = row.child(link(
-                "Manage skills",
-                format!("/workspaces/{root}/settings?tab=skills"),
-                p,
-                cx,
-            ));
-            for preset in list(data, "presets").iter().chain(list(data, "account")) {
-                let body = string(preset, "body").to_string();
-                row = row.child(chip(
-                    string(preset, "name"),
-                    false,
-                    p,
-                    cx,
-                    move |t, _, cx| {
-                        let before = t.work.value("Instructions", cx);
-                        t.work
-                            .replace("Instructions", &format!("{before}{body}"), cx);
-                    },
-                ))
-            }
-            row = row.child(link(
-                "Manage presets",
-                format!("/workspaces/{root}/settings?tab=presets"),
-                p,
-                cx,
-            ))
-        }
         "Default" => {
             for (name, k) in CHOICE {
                 panel = panel.child(field_row(t, name, string(original, k), 1, p, cx))
@@ -670,6 +633,33 @@ fn grip(side: Edge, size: f32, p: Palette, cx: &Cx) -> Stateful<Div> {
     }
 }
 
+fn task_presets(data: &Value) -> Vec<(String, String)> {
+    let mut seen = std::collections::HashSet::new();
+    list(data, "presets")
+        .iter()
+        .chain(list(data, "account"))
+        .filter_map(|v| {
+            let name = string(v, "name");
+            (!name.is_empty() && seen.insert(name))
+                .then(|| (format!("#{name}"), string(v, "body").to_owned()))
+        })
+        .collect()
+}
+
+#[test]
+fn workspace_presets_take_precedence() {
+    let data = json!({"presets":[{"name":"review","body":"local"}],
+        "account":[{},{"name":"review","body":"other"},{"name":"publish","body":"share"}]});
+    assert_eq!(
+        task_presets(&data),
+        vec![
+            ("#review".into(), "local".into()),
+            ("#publish".into(), "share".into())
+        ]
+    );
+    assert!(task_presets(&Value::Null).is_empty());
+}
+
 fn has_triggers(data: &Value) -> bool {
     ["events", "workflows"]
         .iter()
@@ -795,6 +785,11 @@ pub(super) fn render(
         cx,
     );
     body.update(cx, |e, _| {
+        e.presets = task_presets(&data);
+        e.candidates = list(&data, "skills")
+            .iter()
+            .map(|skill| format!("/{}", string(skill, "name")))
+            .collect();
         e.inline = Some(Inline {
             size: 13.,
             weight: FontWeight::MEDIUM,
@@ -1057,7 +1052,7 @@ pub(super) fn render(
                 ),
         )
         .child(
-            div().relative().h(px(height)).px(px(16.)).pt(px(12.)).pb(px(8.))
+            div().relative().min_h(px(height)).px(px(16.)).pt(px(12.)).pb(px(8.))
                 .child(body.clone()).when(body.read(cx).value().is_empty(),|d|d.child(text("Provide detailed context or instructions...",13.,19.5,p.muted).font_weight(FontWeight::MEDIUM).absolute().top(px(12.)).left(px(16.)).right(px(16.))))
                 .child(grip(Edge::Bottom,height,p,cx)))
         .child(files);

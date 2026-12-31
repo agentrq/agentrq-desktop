@@ -63,14 +63,28 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.panel == "New event" {
         let hint = |label| text(label, 11., 16.5, p.quiet);
         let label = |name| text(name, 12., 16., p.button).font_weight(FontWeight::BOLD);
+        let mut field = |key, label, placeholder: &'static str, lines| {
+            let input = o.field(key, label, "", lines, cx);
+            let empty = input.read(cx).value().is_empty();
+            div().relative().child(input).when(empty, |d| {
+                d.child(
+                    text(placeholder, 14., 20., p.muted)
+                        .absolute()
+                        .top(px(11.))
+                        .left(px(13.))
+                        .right(px(13.))
+                        .when(lines == 1, |d| d.font_family(ui::fonts::system_mono())),
+                )
+            })
+        };
         let body = col()
             .gap(px(6.))
-            .child(o.note("Agents and hooks fire it by name, and its triggers turn it into tasks.").mb(px(14.)))
+            .child(text("Agents and hooks fire it by name. Its triggers turn it into tasks.", 12.,18.,p.quiet).mb(px(14.)))
             .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
-            .child(o.field("name", "deploy_done", "", 1, cx))
+            .child(field("name", "Name", "deploy_done", 1))
             .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores when saved.").mb(px(17.)))
             .child(line().justify_between().child(label("Payload guidelines")).child(text("Optional",11.,16.,p.muted)))
-            .child(o.field("guidelines", "The commit SHA, the failing job’s name and a link to its log.", "", 4, cx))
+            .child(field("guidelines", "Payload guidelines", "The commit SHA, the failing job's name and a link to its log.", 4))
             .child(hint("Agents read this before they fire the event, so the payload carries what its tasks need.").mt(px(6.)));
         page = page.child(o.form("New event", body, "Create event", cx, create))
     } else if o.panel == "Delete" {

@@ -52,6 +52,8 @@ pub struct Editor {
     pub attachments: Vec<String>,
     /// Include the leading slash or at sign in each candidate.
     pub candidates: Vec<String>,
+    /// Task form only. A preset replaces the #token with its full body.
+    pub presets: Vec<(String, String)>,
     /// Optional fixed-width face for source text.
     pub code_face: Option<&'static str>,
     pub disabled: bool,
@@ -80,6 +82,7 @@ impl Editor {
             palette: p,
             attachments: vec![],
             candidates: vec![],
+            presets: vec![],
             code_face: None,
             inline: None,
             disabled: false,
@@ -140,13 +143,18 @@ impl Editor {
         let prefix = self.value()[range].to_lowercase();
         self.candidates
             .iter()
+            .chain(self.presets.iter().map(|(name, _)| name))
             .filter(|v| v.to_lowercase().starts_with(&prefix))
             .cloned()
             .collect()
     }
     fn choose(&mut self, item: String, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(range) = self.buffer.current.token() {
-            self.buffer.edit(Some(range), &format!("{item} "));
+            if let Some((_, body)) = self.presets.iter().find(|(name, _)| name == &item) {
+                self.buffer.edit(Some(range), body);
+            } else {
+                self.buffer.edit(Some(range), &format!("{item} "));
+            }
             self.changed(cx);
             cx.emit(EditorEvent::Suggest(item));
             w.focus(&self.handle, cx)
@@ -743,6 +751,26 @@ impl Render for Editor {
         }
         root
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn task_preset_replaces_only_the_current_word(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        Editor::new(Mode::TextArea(4), "Instructions", crate::theme::LIGHT, cx)
+    });
+    cx.update(|w, app| {
+        view.update(app, |v, cx| {
+            v.replace_text_in_range(None, "Plan #Rev", w, cx);
+            assert!(v.options().is_empty());
+            v.presets.push(("#review".into(), "Check\n✓".into()));
+            assert_eq!(v.options(), ["#review"]);
+            v.choose("#review".into(), w, cx);
+            assert_eq!(v.value(), "Plan Check\n✓");
+            v.buffer.history(false);
+            assert_eq!(v.value(), "Plan #Rev");
+        })
+    });
 }
 
 #[cfg(test)]

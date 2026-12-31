@@ -203,10 +203,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             page = page.child(o.note("No matching deliveries."))
         }
         for (label, items) in groups {
-            page = page.child(
-                o.group(&label, items.len(), "", cx)
-                    .child(run_icon(s(&items[0]["status"]), p)),
-            );
+            page = page.child(o.group_heading(
+                &label,
+                items.len(),
+                "",
+                Some(run_icon(s(&items[0]["status"]), p)),
+                cx,
+            ));
             if o.folded.contains(&label) {
                 continue;
             }
@@ -221,6 +224,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
 
                 page = page.child(
                     wrap()
+                        .pl(px(28.))
+                        .gap(px(12.))
+                        .min_h(px(40.))
                         .child(run_icon(status, p))
                         .child(
                             grow()

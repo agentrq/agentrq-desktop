@@ -540,10 +540,13 @@ impl Ops {
             });
             for (label, items) in run_groups(filtered, issues, false) {
                 found = true;
-                rows = rows.child(
-                    self.group(&label, items.len(), "", cx)
-                        .child(run_icon(s(&items[0]["status"]), self.p)),
-                );
+                rows = rows.child(self.group_heading(
+                    &label,
+                    items.len(),
+                    "",
+                    Some(run_icon(s(&items[0]["status"]), self.p)),
+                    cx,
+                ));
                 if self.folded.contains(&label) {
                     continue;
                 }
@@ -554,7 +557,7 @@ impl Ops {
                         .w_full()
                         .min_h(px(40.))
                         .gap(px(12.))
-                        .pl(px(8.))
+                        .pl(px(28.))
                         .child(run_icon(s(&task["status"]), self.p))
                         .when(issues, |d| {
                             d.child(self.note(s(&task["identifier"]).to_owned()))

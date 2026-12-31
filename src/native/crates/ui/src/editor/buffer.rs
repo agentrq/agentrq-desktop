@@ -44,7 +44,8 @@ impl Snapshot {
         }
         let s = &self.text[..self.cursor];
         let word = s.split_whitespace().next_back()?;
-        (word.starts_with(['@', '/']) && s.ends_with(word)).then(|| s.len() - word.len()..s.len())
+        (word.starts_with(['@', '/', '#']) && s.ends_with(word))
+            .then(|| s.len() - word.len()..s.len())
     }
 }
 

@@ -55,8 +55,6 @@ fn name(v: &Value) -> String {
 fn count(v: &Value) -> usize {
     v.as_u64().unwrap_or_default() as usize
 }
-// Keep unknown statuses at the end in the order received. Within a
-// status the server already returns newest first.
 fn run_icon(status: &str, p: Palette) -> Svg {
     let frame = r#"<path d="M7 1.25 12.75 7 7 12.75 1.25 7Z"/>"#;
     let (color, shape, inner) = match status {
@@ -94,6 +92,8 @@ fn run_icon(status: &str, p: Palette) -> Svg {
         .text_color(rgb(color))
 }
 
+// Keep unknown statuses at the end in the order received. Within a
+// status the server already returns newest first.
 fn run_groups<'a>(
     items: impl Iterator<Item = &'a Value>,
     issues: bool,
@@ -906,6 +906,9 @@ impl Ops {
             })
     }
     fn group(&self, label: &str, n: usize, hint: &str, cx: &Cx) -> Div {
+        self.group_heading(label, n, hint, None, cx)
+    }
+    fn group_heading(&self, label: &str, n: usize, hint: &str, mark: Option<Svg>, cx: &Cx) -> Div {
         let key = label.to_owned();
         let folded = self.folded.contains(label);
         line()
@@ -926,8 +929,16 @@ impl Ops {
                     12.,
                     self.p.muted,
                 ))
-                .child(label.to_owned())
-                .child(self.note(n.to_string())),
+                .h(px(32.))
+                .px(px(8.))
+                .gap(px(8.))
+                .children(mark)
+                .child(
+                    text(label.to_owned(), 12., 16., self.p.button)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate(),
+                )
+                .child(text(n.to_string(), 12., 16., self.p.muted)),
             )
             .child(text(hint.to_owned(), 11., 16., self.p.muted).truncate())
     }
