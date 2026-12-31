@@ -9,7 +9,7 @@ name: Follow agentrq
 # is fixed on its branch.
 #
 # When agentrq changed its desktop code since the old pin, that change may
-# need porting to src/tauri, so the pull request is left unarmed for a review.
+# need porting to src/native, so the pull request is left unarmed for a review.
 #
 # agentrq's Release workflow sends agentrq-release once a release is
 # published, and agentrq-pro's sends agentrq-pro-release once it has
@@ -66,7 +66,7 @@ jobs:
             echo "::error::agentrq's latest release is $latest, not vX.Y.Z"
             exit 1
           fi
-          old=$(node -p "require('./src/tauri/package.json').version")
+          old=$(node -p "require('./src/native/package.json').version")
           new="${latest#v}"
           branch="agentrq-$latest"
           if [ "$new" = "$old" ]; then
@@ -110,23 +110,20 @@ jobs:
           git -C src/agentrq-pro fetch -q --depth=1 origin "refs/tags/$PRO:refs/tags/$PRO"
           git -C src/agentrq-pro checkout -q "$PRO"
           E=$(echo "$OLD" | sed 's/\./\\./g')
-          cd src/tauri
-          sed -i "0,/\"version\": \"$E\"/s//\"version\": \"$NEW\"/" package.json src-tauri/tauri.conf.json
+          cd src/native
+          sed -i "0,/\"version\": \"$E\"/s//\"version\": \"$NEW\"/" package.json bundle/tauri.conf.json
           sed -i "1,15s/^\(  \|      \)\"version\": \"$E\"/\1\"version\": \"$NEW\"/" package-lock.json
-          sed -i "0,/^version = \"$E\"/s//version = \"$NEW\"/" src-tauri/Cargo.toml core/Cargo.toml
-          for f in core/Cargo.lock src-tauri/Cargo.lock; do
-            sed -i "/^name = \"agentrq-\(desktop-core\|tauri\)\"$/{n;s/^version = \"$E\"$/version = \"$NEW\"/}" "$f"
-          done
+          sed -i "0,/^version = \"$E\"/s//version = \"$NEW\"/" Cargo.toml crates/core/Cargo.toml
+          # Only workspace packages have no source entry in Cargo.lock.
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const lock = readFileSync('Cargo.lock', 'utf8').split('[[package]]')
+          writeFileSync('Cargo.lock', lock.map(entry => entry.includes('\nsource =') ? entry :
+            entry.replace('\nversion = "' + process.env.OLD + '"', '\nversion = "' + process.env.NEW + '"')).join('[[package]]'))
+          JS
           node scripts/check-versions.mjs
-          cd ../..
-          # 7 stamp files and the two pins, 11 lines, or one pin if agentrq-pro
-          # was moved to its release by hand: anything else is a sed gone wrong.
-          stat=$(git diff --shortstat)
-          echo "$stat"
-          case "$stat" in
-            *" 9 files changed, 11 insertions(+), 11 deletions(-)"* | *" 8 files changed, 10 insertions(+), 10 deletions(-)"*) ;;
-            *) echo "::error::expected 9 files and 11 lines to change, got: $stat"; git diff; exit 1 ;;
-          esac
+          cargo metadata --locked --no-deps --format-version 1 > /dev/null
+          git diff --stat
 
       - name: Look for desktop changes to port
         id: port
@@ -154,7 +151,7 @@ jobs:
         run: |
           title="chore: build agentrq v$NEW for parity, and bump version to v$NEW"
           git switch -c "$BRANCH"
-          git add -A src/agentrq src/agentrq-pro src/tauri
+          git add -A src/agentrq src/agentrq-pro src/native
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -q -m "$title"
           git push -q origin "$BRANCH"
@@ -162,7 +159,7 @@ jobs:
             echo "Moves the agentrq pin from v$OLD to its latest release, [v$NEW](https://github.com/agentrq/agentrq/releases/tag/v$NEW), and the add-ons' agentrq-pro pin to [$PRO](https://github.com/agentrq/agentrq-pro/releases/tag/$PRO), built on it, and stamps the app with v$NEW. Opened by the Follow agentrq workflow."
             echo
             if [ "$REVIEW" = true ]; then
-              echo "**Not armed:** agentrq changed its desktop code since v$OLD, which may need porting to \`src/tauri\`:"
+              echo "**Not armed:** agentrq changed its desktop code since v$OLD, which may need porting to \`src/native\`:"
               echo
               cat "$RUNNER_TEMP/port.md"
               echo

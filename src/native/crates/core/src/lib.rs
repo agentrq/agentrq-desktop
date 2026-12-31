@@ -12,7 +12,6 @@ pub mod attachment_store;
 pub mod auth;
 pub mod deep_link;
 pub mod identity;
-pub mod install_log;
 pub mod links;
 pub mod menu;
 pub mod menu_keys;

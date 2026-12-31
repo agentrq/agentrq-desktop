@@ -214,7 +214,7 @@ mod tests {
     /// A path in the agentrq checkout this app builds from.
     fn repo_path(relative: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../agentrq")
+            .join("../../../agentrq")
             .join(relative)
     }
 

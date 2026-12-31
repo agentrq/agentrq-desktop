@@ -12,14 +12,14 @@ on:
         type: boolean
         default: true
   push:
-    branches: [rust-desktop]
+    branches: [rust-desktop, replace-tauri, main]
 
 permissions:
   contents: read
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/rust-desktop' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[package]') || contains(github.event.head_commit.message, '[preview]'))
+    if: (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[package]') || contains(github.event.head_commit.message, '[preview]'))
     env:
       PREVIEW: ${{ inputs.preview || contains(github.event.head_commit.message, '[preview]') }}
     runs-on: ${{ matrix.os }}
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '26'
-      - run: node src/tauri/scripts/check-versions.mjs
+      - run: node src/native/scripts/check-versions.mjs
       - run: node --test src/native/package.test.mjs src/native/fonts.test.mjs
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -57,7 +57,7 @@ jobs:
           $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
           (Get-ChildItem "$kits\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
       - name: Install the pinned bundler
-        working-directory: src/tauri
+        working-directory: src/native
         run: npm ci --ignore-scripts
       - name: Measure Preview without voice on the same runner
         if: env.PREVIEW == 'true' && contains(github.event.head_commit.message, '[voice-cost]')

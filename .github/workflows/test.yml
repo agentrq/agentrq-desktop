@@ -1,349 +1,273 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
 name: Test
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
   workflow_dispatch:
+  push:
+    branches: [main, rust-desktop, replace-tauri]
+  pull_request:
+    branches: [main, rust-desktop, replace-tauri]
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  CARGO_TERM_COLOR: always
+concurrency:
+  group: rust-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    name: Test and build
-    # Each OS has its own webview, and the Rust compiles per platform.
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - run: npm ci
+        working-directory: src/agentrq/frontend
+      - name: Check frontend route, API and bridge drift
+        run: src/agentrq/frontend/node_modules/.bin/vitest run --config src/native/routes.config.mjs
+      - run: npm ci --ignore-scripts && npm test
+        working-directory: src/native
+      - run: node --test test/install.test.js
+
+  workspace:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    permissions:
-      contents: read
-
+    runs-on: ${{ matrix.os }}
     steps:
-      # The debug, coverage and release builds of the app do not fit in the
-      # Linux runner's free disk together. Toolchains this job never uses
-      # make the room.
-      - name: Free disk space (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL
-          df -h /
-
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          # src/agentrq: the renderer and the scratch backend.
           submodules: true
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV'
+      - run: rustup update stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: src/native
+      - run: cargo +stable build --workspace --locked
+        working-directory: src/native
+      - name: Transcribe a recorded speech locally
+        working-directory: src/native
+        shell: bash
+        run: |
+          export VOICE_MODEL="$RUNNER_TEMP/ggml-base.bin" VOICE_WAV="$RUNNER_TEMP/jfk.wav"
+          curl --proto '=https' -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/c331e9ca30b539cb5104150cabd654b6d6cd011c/samples/jfk.wav -o "$VOICE_WAV"
+          cargo +stable test --locked -p voice download_model -- --ignored
+          cargo +stable test --locked -p voice -- --ignored --skip download_model
+      - run: cargo +stable test --workspace --locked
+        working-directory: src/native
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a dbus-run-session -- cargo +stable test --locked -p guest --lib linux::isolated_engines
+        working-directory: src/native
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+  captures:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[reference]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: '26'
-
-      - name: Use npm 12.2.0
-        run: npm install -g npm@12.2.0
-
-      # WebKitGTK and friends. libxdo is what Tauri's menu accelerators link.
-      - name: Install the Linux webview packages
-        if: runner.os == 'Linux'
+      - name: Build both archived renderer pairs
+        shell: bash
         run: |
-          # A trickling mirror once ate 27 minutes of a job. apt drops a connection
-          # silent for 30 s and retries that file; the cap only ends a try that is
-          # still stuck, and the next resumes from the packages already fetched.
-          for try in 1 2 3; do
-            timeout -k 30 300 sudo apt-get update -q -o Acquire::http::Timeout=30 -o Acquire::Retries=5 &&
-              timeout -k 30 900 sudo apt-get install -y -q -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=60 -o Acquire::http::Timeout=30 -o Acquire::Retries=5 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev && break
-            rc=$?
-            [ "$try" = 3 ] && exit 1
-            echo "::warning::apt try $try failed or stalled (exit $rc); retrying"
-            # -k kills sudo, not its child: end what is left before recovering.
-            sudo pkill -9 -x apt-get || true
-            sudo pkill -9 -x dpkg || true
-            timeout -k 10 120 sudo dpkg --configure -a || true
-            sleep 10
+          set -eo pipefail
+          mkdir reference
+          node src/native/capture/prepare.mjs reference
+          for pair in pins preview; do
+            (cd reference/$pair/src/agentrq/frontend && npm ci && npx vite build --config vite.capture.mjs)
           done
-
-      - name: Install frontend dependencies
-        working-directory: src/agentrq/frontend
-        run: npm ci
-
-      - name: Install dependencies
-        working-directory: src/tauri
-        run: npm ci
-
-      - name: Check the version stamps agree
-        run: node src/tauri/scripts/check-versions.mjs
-
-      - name: Test the JS with coverage
-        working-directory: src/tauri
-        # The thresholds in vitest.config.mjs are the gate.
-        run: npm run test:coverage
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy, llvm-tools-preview
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            src/tauri/core -> target
-            src/tauri/src-tauri -> target
-
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
-
-      # tauri::generate_context! reads frontendDist, so it must exist.
-      - name: Build the renderer
-        working-directory: src/tauri
-        run: npm run build:renderer
-
-      - name: cargo fmt --check
-        working-directory: src/tauri
-        run: |
-          cargo fmt --manifest-path core/Cargo.toml --check
-          cargo fmt --manifest-path src-tauri/Cargo.toml --check
-
-      - name: cargo clippy
-        working-directory: src/tauri
-        run: |
-          cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-          # The configuration that ships: no `e2e` feature, so its `#[cfg]` code is gone.
-          cargo clippy --manifest-path src-tauri/Cargo.toml --release -- -D warnings
-
-      - name: cargo test
-        working-directory: src/tauri
-        run: npm run test:rust
-
-      # 100% of lines over core/ and the pure src-tauri modules. lib.rs and
-      # main.rs are the wiring and are left out, as desktop/'s index.js is.
-      - name: Rust coverage gate
-        working-directory: src/tauri
-        run: npm run coverage:rust
-
-      - name: Build the app
-        working-directory: src/tauri
-        run: npx tauri build --no-bundle --features e2e
-
-      # Window chrome on each OS, light and dark, for the pull request to read.
-      # test/e2e/theme-seed.js seeds localStorage `theme` and asks the shell to
-      # paint the window, as the renderer's main.js does once a server is set
-      # (WP4); then it hides the page, so the second shot of each pair is the
-      # window's own background, which pixel.mjs holds to the theme's colour.
-      - name: Install the screenshot tools
-        if: runner.os == 'Linux'
-        run: |
-          # A trickling mirror once ate 27 minutes of a job. apt drops a connection
-          # silent for 30 s and retries that file; the cap only ends a try that is
-          # still stuck, and the next resumes from the packages already fetched.
-          for try in 1 2 3; do
-            timeout -k 30 300 sudo apt-get update -q -o Acquire::http::Timeout=30 -o Acquire::Retries=5 &&
-              timeout -k 30 900 sudo apt-get install -y -q -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=60 -o Acquire::http::Timeout=30 -o Acquire::Retries=5 xvfb imagemagick && break
-            rc=$?
-            [ "$try" = 3 ] && exit 1
-            echo "::warning::apt try $try failed or stalled (exit $rc); retrying"
-            # -k kills sudo, not its child: end what is left before recovering.
-            sudo pkill -9 -x apt-get || true
-            sudo pkill -9 -x dpkg || true
-            timeout -k 10 120 sudo dpkg --configure -a || true
-            sleep 10
-          done
-
-      - name: Screenshots and window background (Linux)
-        if: runner.os == 'Linux'
-        working-directory: src/tauri
-        run: |
-          mkdir -p shots
-          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c '
-            set -e
-            for mode in light dark; do
-              if [ "$mode" = dark ]; then want="#09090b"; else want="#fafafa"; fi
-              export AGENTRQ_E2E_INIT_SCRIPT="$(sed "s/__THEME__/$mode/" test/e2e/theme-seed.js)"
-              WEBKIT_DISABLE_DMABUF_RENDERER=1 src-tauri/target/release/agentrq-tauri &
-              APP=$!
-              sleep 10
-              import -window root PNG24:shots/linux-$mode.png
-              sleep 12
-              import -window root PNG24:shots/linux-$mode-window.png
-              kill $APP
-              wait $APP || true
-              node test/e2e/pixel.mjs shots/linux-$mode-window.png "$want"
-            done'
-
-      - name: Screenshots and window background (macOS)
-        if: runner.os == 'macOS'
-        working-directory: src/tauri
-        run: |
-          mkdir -p shots
-          for mode in light dark; do
-            killall -9 agentrq-tauri 2>/dev/null || true
-            if [ "$mode" = dark ]; then want="#09090b"; else want="#fafafa"; fi
-            export AGENTRQ_E2E_INIT_SCRIPT="$(sed "s/__THEME__/$mode/" test/e2e/theme-seed.js)"
-            src-tauri/target/release/agentrq-tauri &
-            APP=$!
-            sleep 10
-            screencapture -x shots/macos-$mode.png
-            sleep 12
-            screencapture -x shots/macos-$mode-window.png
-            kill -9 $APP 2>/dev/null || kill $APP || true
-            sleep 3
-            node test/e2e/pixel.mjs shots/macos-$mode-window.png "$want" 12
-          done
-
-      - name: Screenshots and window background (Windows)
-        if: runner.os == 'Windows'
-        working-directory: src/tauri
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force shots | Out-Null
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          function Shoot($path) {
-            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save($path)
-          }
-          foreach ($mode in 'light', 'dark') {
-            $want = if ($mode -eq 'dark') { '#09090b' } else { '#fafafa' }
-            $env:AGENTRQ_E2E_INIT_SCRIPT = (Get-Content -Raw test\e2e\theme-seed.js).Replace('__THEME__', $mode)
-            $app = Start-Process src-tauri\target\release\agentrq-tauri.exe -PassThru
-            Start-Sleep 10
-            Shoot "shots\windows-$mode.png"
-            Start-Sleep 12
-            Shoot "shots\windows-$mode-window.png"
-            Stop-Process -Id $app.Id -Force
-            Start-Sleep 3
-            node test/e2e/pixel.mjs "shots\windows-$mode-window.png" $want 12
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-          }
-
-      # The app's own window never shows WebView2's notification prompt (the
-      # Workspace settings' Enable Push): main-notifications.js asks, and
-      # notifications-server.mjs takes the answer, which must be "denied". A
-      # prompt leaves it unanswered. A runner's WebView2 denies on its own, so
-      # the shell's handler must also say on stderr that it refused.
-      - name: The window refuses notifications (Windows)
-        if: runner.os == 'Windows'
-        working-directory: src/tauri
-        shell: pwsh
-        timeout-minutes: 5
-        run: |
-          $server = Start-Process node -ArgumentList 'test/e2e/notifications-server.mjs', '39118' -RedirectStandardOutput notify-steps.txt -PassThru -NoNewWindow
-          # Read now, or ExitCode stays empty once it has exited.
-          $null = $server.Handle
-          $env:AGENTRQ_SERVER_URL = 'http://127.0.0.1:39118'
-          $env:AGENTRQ_E2E_INIT_SCRIPT = Get-Content -Raw test\e2e\main-notifications.js
-          $app = Start-Process src-tauri\target\release\agentrq-tauri.exe -RedirectStandardError notify-app.txt -PassThru
-          $answered = $server.WaitForExit(90000)
-          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
-          Get-Content notify-steps.txt
-          if (-not $answered) {
-            Stop-Process -Id $server.Id -Force
-            Write-Output 'The window was never answered: WebView2 asked the person.'
-            exit 1
-          }
-          if ($server.ExitCode -ne 0) { exit 1 }
-          if (-not (Select-String -Path notify-app.txt -Pattern 'the main window refused WebView2 permission kind' -Quiet)) {
-            Get-Content notify-app.txt
-            Write-Output 'Denied, but not by the shell: its handler never ran.'
-            exit 1
-          }
-
-      - name: Upload the screenshots
+          cd reference
+          npm install --no-save playwright@1.66.1
+      - name: Install the capture browser
+        working-directory: reference
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ runner.os == 'Windows' && 'chromium' || 'webkit' }}
+      - name: Record interactions
+        run: node src/native/capture/motion.mjs reference
+      - name: Capture isolated examples and screens
+        run: node src/native/capture/run.mjs reference
+      - name: Check dimensions, metadata and digests
+        env:
+          VISUAL_EVIDENCE: reference/evidence
+        run: node --test src/native/capture.test.mjs
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: chrome-shots-${{ runner.os }}
-          path: src/tauri/shots
-          if-no-files-found: ignore
+          name: reference-${{ runner.os }}
+          path: reference/evidence
+          if-no-files-found: error
 
-  # The headless parity checks (src/tauri/scripts/verify-*.mjs): the real
-  # debug app, driven by tauri-driver, against a scratch backend built from
-  # backend/. Linux only: macOS has no WKWebView driver, so it stays a manual
-  # row, and on Windows msedgedriver cannot start the app ("DevToolsActivePort
-  # file doesn't exist"), so that row is manual too.
-  verify:
-    name: Verify scripts
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-
+  # Hosted VMs check the replay, never the physical display thresholds.
+  benchmark:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[benchmark]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          # src/agentrq: the renderer and the scratch backend.
           submodules: true
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: '26'
-
-      - name: Use npm 12.2.0
-        run: npm install -g npm@12.2.0
-
-      # WebKitGTK to build against; WebKitWebDriver for tauri-driver; Xvfb and a
-      # session bus to run the app on; xclip to read the clipboard it writes;
-      # xdotool to click in a panel site, which WebKitGTK needs before it asks to notify.
-      - name: Install the Linux packages
+      - name: Replay the pinned renderer and the short thread control
+        shell: bash
         run: |
-          # A trickling mirror once ate 27 minutes of a job. apt drops a connection
-          # silent for 30 s and retries that file; the cap only ends a try that is
-          # still stuck, and the next resumes from the packages already fetched.
-          for try in 1 2 3; do
-            timeout -k 30 300 sudo apt-get update -q -o Acquire::http::Timeout=30 -o Acquire::Retries=5 &&
-              # Ubuntu 26.04 renamed webkit2gtk-driver to webkitgtk-webdriver.
-              driver=$(apt-cache show webkitgtk-webdriver >/dev/null 2>&1 && echo webkitgtk-webdriver || echo webkit2gtk-driver) &&
-              timeout -k 30 900 sudo apt-get install -y -q -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=60 -o Acquire::http::Timeout=30 -o Acquire::Retries=5 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev "$driver" xvfb xclip xdotool dbus-x11 python3-gi && break
-            rc=$?
-            [ "$try" = 3 ] && exit 1
-            echo "::warning::apt try $try failed or stalled (exit $rc); retrying"
-            # -k kills sudo, not its child: end what is left before recovering.
-            sudo pkill -9 -x apt-get || true
-            sudo pkill -9 -x dpkg || true
-            timeout -k 10 120 sudo dpkg --configure -a || true
-            sleep 10
+          set -eo pipefail
+          mkdir replay
+          node src/native/benchmark/prepare.mjs replay --pins-only
+          (cd replay/pins/src/agentrq/frontend && npm ci && npx vite build --config vite.capture.mjs)
+          cd replay
+          npm install --no-save playwright@1.66.1
+          npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+          cd ..
+          for mode in smoke control; do
+            node src/native/benchmark/run.mjs replay pins "$mode"
+            node src/native/benchmark/report.mjs "replay/results/pins-chromium-$mode"
           done
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
         with:
-          go-version-file: src/agentrq/backend/go.mod
-          cache-dependency-path: src/agentrq/backend/go.sum
+          name: benchmark-${{ runner.os }}
+          path: replay/results
+          if-no-files-found: error
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+  gallery:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[gallery]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
         with:
-          workspaces: src/tauri/src-tauri -> target
-
-      - name: Install tauri-driver
-        run: cargo install tauri-driver --locked --version 2.1.0
-
-      - name: Install frontend dependencies
-        working-directory: src/agentrq/frontend
-        run: npm ci
-
-      - name: Install dependencies
-        working-directory: src/tauri
-        run: npm ci
-
-      - name: Build the debug app
-        working-directory: src/tauri
-        run: npm run build:debug
-
-      - name: Verify scripts
-        working-directory: src/tauri
-        run: xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- npm run verify
+          submodules: true
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev
+      - name: Build the GPUI specimen
+        working-directory: src/native/gallery
+        run: |
+          rustup update stable
+          cargo +stable build --locked
+          CONTROLS_A11Y=../../target/controls-a11y cargo +stable test --locked -p ui
+      - name: Build pinned CSS and capture device pixels
+        run: |
+          mkdir gallery
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -m venv gallery/font-env
+            source gallery/font-env/Scripts/activate
+          else
+            python3 -m venv gallery/font-env
+            source gallery/font-env/bin/activate
+          fi
+          python -m pip install fonttools==4.69.1 brotli==1.2.1
+          export PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          node src/native/gallery/prepare.mjs gallery
+          (cd gallery/pins/src/agentrq/frontend && npm ci && npx vite build --config vite.capture.mjs)
+          (cd gallery && npm install --no-save playwright@1.66.1 && npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ runner.os == 'Windows' && 'chromium' || 'webkit' }})
+          # Hosted Windows has no Vulkan adapter. Use the software ICD that
+          # ships with the installed Playwright browser for offscreen tests.
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            chrome=$(cd gallery && node -p "require('node:path').dirname(require('playwright').chromium.executablePath())")
+            export VK_DRIVER_FILES="$chrome\vk_swiftshader_icd.json"
+            export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+            cp "$(cygpath -u "$chrome")/vulkan-1.dll" src/native/target/debug/
+            # The Vulkan loader ignores driver overrides for elevated processes.
+            # Register only this browser ICD on the disposable hosted VM.
+            regkey='HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
+            MSYS2_ARG_CONV_EXCL='*' reg.exe add "$regkey" /v "$VK_DRIVER_FILES" /t REG_DWORD /d 0 /f
+            trap 'MSYS2_ARG_CONV_EXCL="*" reg.exe delete "$regkey" /v "$VK_DRIVER_FILES" /f' EXIT
+            export VK_LOADER_DEBUG=error,warn
+          fi
+          node src/native/gallery/run.mjs gallery src/native/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+          if [[ "$RUN_THEME" == true || "$RUN_CONTROLS" == true ]]; then
+            mkdir gallery/theme
+            node src/native/gallery/prepare-theme.mjs gallery/theme src
+            for pair in pins desktop preview; do
+              (cd gallery/theme/$pair/src/agentrq/frontend && npm ci && npx vite build --config vite.capture.mjs)
+            done
+            modules=gallery/theme/pins/src/agentrq/frontend/node_modules
+            python src/native/gallery/fonts.py "$modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2" gallery/theme/faces "$modules/@fontsource/jetbrains-mono/files"
+            if [[ "$RUN_THEME" == true ]]; then
+              node src/native/gallery/run-theme.mjs gallery/theme src/native/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+            fi
+            if [[ "$RUN_CONTROLS" == true ]]; then
+              for pair in pins desktop preview; do
+                root=gallery/theme/$pair/src/agentrq/frontend
+                cp src/native/gallery/controls-entry.mjs "$root/entry.mjs"
+                (cd "$root" && npx vite build --config vite.capture.mjs)
+              done
+              node src/native/gallery/run-controls.mjs gallery/theme src/native/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+            fi
+          fi
+        env:
+          # These Vite mounts never run Node inference. Avoid the optional
+          # out-of-package ONNX download on every archived frontend install.
+          ONNXRUNTIME_NODE_INSTALL: skip
+          RUN_THEME: ${{ contains(github.event.head_commit.message, '[theme]') }}
+          RUN_CONTROLS: ${{ contains(github.event.head_commit.message, '[controls]') }}
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && contains(github.event.head_commit.message, '[theme]')
+        with:
+          name: foundations-${{ runner.os }}
+          path: gallery/theme/theme-evidence
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && contains(github.event.head_commit.message, '[controls]')
+        with:
+          name: controls-${{ runner.os }}
+          path: |
+            gallery/theme/controls-evidence
+            src/native/target/controls-a11y
+          if-no-files-found: error
+      - name: Verify an isolated WebKit child and popup on GPUI
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y python3-gi gir1.2-webkit2-4.1 xdotool xvfb xauth dbus-x11
+          export GDK_BACKEND=x11
+          timeout 90s xvfb-run -a -s "-screen 0 1600x1200x24" dbus-run-session -- \
+            /usr/bin/python3 src/native/gallery/guest.py src/native/target/debug/agentrq-gallery gallery/evidence
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: gallery-${{ runner.os }}
+          path: gallery/evidence
+          if-no-files-found: error
