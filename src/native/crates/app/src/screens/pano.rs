@@ -339,7 +339,7 @@ pub(super) fn stamp(d: &Doc) -> String {
         .map(|v| chrono::Utc::now().timestamp() - v.timestamp())
         .unwrap_or(3600);
     match secs {
-        ..=59 => "now".into(),
+        ..=59 => "just now".into(),
         60..=3599 => format!("{}m ago", secs / 60),
         3600..=86399 => format!("{}h ago", secs / 3600),
         _ => format!("{}d ago", secs / 86400),
@@ -565,9 +565,9 @@ pub(super) fn layout(items: Vec<Div>, n: usize) -> Div {
             .w_full()
             .gap(px(20.))
             .flex_none()
-            .child(first);
+            .child(fill().min_w_0().flex().child(first));
         for _ in 1..n {
-            line = line.child(iter.next().unwrap_or_else(fill))
+            line = line.child(fill().min_w_0().flex().children(iter.next()))
         }
         grid = grid.child(line)
     }
@@ -826,18 +826,36 @@ impl Desktop {
     fn note_chat(&mut self, p: Palette, cx: &mut Cx) -> Div {
         let notes = &mut self.pages.notes;
         let field = notes.field("board", "Message supervisor", "", Mode::Composer, p, cx);
-        let mut area = column().flex_none().p(px(16.)).gap(px(6.));
+        let mut area = column().flex_none().p(px(16.)).gap(px(8.));
         let ws = self
             .board
             .spaces
             .iter()
             .find(|s| s.name == "supervisor" && s.parent.is_empty());
         let live = self.demo || ws.is_some_and(|s| s.connected);
+        if field.read(cx).disabled == live {
+            field.update(cx, |e, cx| {
+                e.disabled = !live;
+                cx.notify()
+            });
+        }
         if !live {
             let path = ws
                 .map(|s| format!("/workspaces/{}", s.id))
                 .unwrap_or_else(|| "/workspaces/new".into());
-            return area.child(field).child(button("connect","Connect",p,cx,move|t,_,_|t.visit(path.clone())).child(text("Supervisor offline. Connect your supervisor agent to start chatting.   Connect",11.,18.,0xef4444)));
+            let dark = self.dark;
+            return area.child(column().relative()
+                .child(field)
+                .when(notes.value("board","Message supervisor",cx).is_empty(), |d| d.child(
+                    text("Connect your supervisor agent to start chatting.",14.,20.,p.muted)
+                    .absolute().top(px(12.)).left(px(14.)))))
+                .child(row().gap(px(12.)).h(px(34.)).px(px(12.)).rounded(px(6.)).border_1()
+                    .border_color(rgb(if dark {0x82181a} else {0xffc9c9}))
+                    .bg(rgb(if dark {0x361014} else {0xfef2f2}))
+                    .child(swatch(0xfb2c36,10.))
+                    .child(text("Supervisor offline. Connect your supervisor agent to start chatting.",11.,16.5,if dark {0xffa2a2}else{0xc10007}).font_weight(FontWeight::BOLD))
+                    .child(fill())
+                    .child(button("connect","Connect",p,cx,move|t,_,_|t.visit(path.clone())).child(text("Connect",11.,16.5,if dark {0xffa2a2}else{0xc10007}).underline().font_weight(FontWeight::BOLD))));
         }
         let input = field.read(cx).value().to_string();
         if let Some(q) = input
@@ -1048,28 +1066,33 @@ impl Desktop {
             ))
             .flex_none()
             .child(
-                column()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .max_w(px(if size >= 640. { 384. } else { size }))
-                            .relative()
-                            .h(px(34.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(rgb(p.rail))
-                            .overflow_hidden()
-                            .child(div().mt(px(-5.)).child(field))
-                            .when(query.is_empty(), |d| {
-                                d.child(
-                                    text("Filter by title", 12., 16., p.muted)
-                                        .absolute()
-                                        .left(px(12.))
-                                        .top(px(9.)),
-                                )
-                            }),
-                    )
-                    .child(pills),
+                (if size >= 1136. {
+                    row().gap(px(16.))
+                } else {
+                    column().gap(px(8.))
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .flex_none()
+                        .max_w(px(if size >= 640. { 384. } else { size }))
+                        .relative()
+                        .h(px(34.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.rail))
+                        .overflow_hidden()
+                        .child(div().mt(px(-5.)).child(field))
+                        .when(query.is_empty(), |d| {
+                            d.child(
+                                text("Filter by title", 12., 16., p.muted)
+                                    .absolute()
+                                    .left(px(12.))
+                                    .top(px(9.)),
+                            )
+                        }),
+                )
+                .child(pills),
             );
         let shown = n
             .docs
@@ -1111,7 +1134,7 @@ impl Desktop {
                     .child(swatch(s.swatch, 20.)),
                 )
             }
-            let new=column().bg(rgba(if dark {0x18181b99} else {0xf9fafb99})).flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).border_1().border_dashed().border_color(rgb(p.rail)).rounded(px(6.))
+            let new=column().bg(rgba(if dark {0x18181b99} else {0xf9fafb99})).flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).relative().child(ui::rows::dashed_outline(p.rail,6.)).rounded(px(6.))
  .child(button("new-note","New note",p,cx,|t,_,_|t.visit("/pano/new".into())).flex_col().gap(px(12.)).child(row().size(px(48.)).justify_center().rounded(px(12.)).bg(rgb(0xffdcb5)).child(icon(PLUS,24.,0x7a3d06))).child(text("New note",16.,24.,p.button).font_weight(FontWeight::BLACK)))
  .child(text(if n.docs.is_empty(){"Nothing on the Pano yet. Agents post here with the pano tool, or write the first note."}else{"Pick its paper, or press N"},11.,16.5,p.quiet).text_center()).child(palette);
             let mut cards = vec![new];
@@ -1127,7 +1150,8 @@ impl Desktop {
             .min_w_0()
             .flex_1()
             .h_full()
-            .p(px(8.))
+            .when(w.viewport_size().width < px(1024.), |d| d.p(px(8.)))
+            .when(w.viewport_size().width >= px(1024.), |d| d.pt(px(8.)))
             .child(list)
             .when(
                 w.viewport_size().width >= px(1024.) && !self.path.contains("/chat/"),

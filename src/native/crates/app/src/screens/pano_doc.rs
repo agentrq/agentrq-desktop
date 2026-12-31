@@ -26,6 +26,7 @@ pub(super) struct Article {
     share_error: Option<String>,
     initialized: bool,
     draft_version: Option<i64>,
+    mention: MentionMenu,
 }
 pub(super) fn doc_action(
     id: &'static str,
@@ -311,7 +312,7 @@ impl Desktop {
             (
                 "Write in markdown",
                 d.markdown.clone().unwrap_or_default(),
-                Mode::TextArea(18),
+                Mode::TextArea(12),
             ),
             (
                 "Lives for",
@@ -1142,7 +1143,7 @@ impl Desktop {
         }
         if let Some(doc) = doc {
             page = page.child(if editing {
-                self.note_editor(doc, p, cx)
+                self.note_editor(doc, width_for_page, p, cx)
             } else {
                 self.note_reader(doc, false, p, w, cx)
             })
@@ -1197,7 +1198,7 @@ impl Desktop {
             self.path = base(&self.path).into()
         }
     }
-    fn note_editor(&mut self, d: Doc, p: Palette, cx: &mut Cx) -> Div {
+    fn note_editor(&mut self, d: Doc, width: f32, p: Palette, cx: &mut Cx) -> Div {
         let id = d.id.clone().unwrap_or_default();
         let a = self.article();
         let color = paper(&a.color);
@@ -1247,12 +1248,18 @@ impl Desktop {
                         )
                         .font_weight(FontWeight::BLACK),
                     )
-                    .child(text(
-                        "Pano · every workspace can read it",
-                        11.,
-                        16.,
-                        p.quiet,
-                    )),
+                    .child(
+                        text(
+                            format!(
+                                "Pano · {}",
+                                d.title.as_deref().unwrap_or("every workspace can read it")
+                            ),
+                            11.,
+                            16.5,
+                            p.quiet,
+                        )
+                        .truncate(),
+                    ),
             )
             .child(
                 button("close-note", "Cancel", p, cx, |t, _, _| t.cancel_edit())
@@ -1294,8 +1301,12 @@ impl Desktop {
         let mut surface = sheet(color)
             .flex_none()
             .gap(px(12.))
-            .p(px(24.))
-            .min_h(px(420.));
+            .px(px(if width >= 640. { 20. } else { 12. }))
+            .pt(px(22.))
+            .pb(px(16.))
+            .w_full()
+            .max_w(px(672.))
+            .min_h(px(445.));
         if preview {
             surface = surface
                 .child(
@@ -1325,87 +1336,153 @@ impl Desktop {
             surface=surface.child(div().relative().pt(px(3.)).child(title.clone()).when(title.read(cx).value().is_empty(),|v|v.child(text("Title",24.,30.,color.ink).opacity(0.4).font_weight(FontWeight::BLACK).absolute().top(px(13.)))))
  .child(div().relative().border_t_1().border_color(rgba(0x00000019)).child(md.clone()).when(md.read(cx).value().is_empty(),|v|v.child(text("Write in markdown. - [ ] starts a checklist item.\n\nFiles you add are linked here, like ![chart](chart.png).",14.,23.,color.ink).opacity(0.4).absolute().inset_0().pt(px(12.)))))
         }
-        let mut tools = row().flex_wrap().gap(px(6.));
-        for label in ["Bold", "Italic", "List", "Checklist item", "Code"] {
+        let mut tools = row()
+            .flex_wrap()
+            .gap(px(4.))
+            .p(px(4.))
+            .rounded(px(8.))
+            .bg(rgb(p.hover));
+        for (label, path) in [
+            (
+                "Bold",
+                "M6 4h7a4 4 0 0 1 0 8H6V4Zm0 8h8a4 4 0 0 1 0 8H6v-8Z",
+            ),
+            ("Italic", "M11 4h8M5 20h8M15 4 9 20"),
+            ("List", "M8 7h12M8 12h12M8 17h12M3 7h1M3 12h1M3 17h1"),
+            ("Checklist item", "M9 13l2 2 4-5M5 5h14v14H5z"),
+            ("Code", "M17 7l5 5-5 5M7 7l-5 5 5 5M14 4l-4 16"),
+            (
+                "Add a file",
+                "M18 10 10 18a4 4 0 0 1-6-6l9-9a5 5 0 0 1 7 7L9 21a3 3 0 0 1-4-4L15 7",
+            ),
+        ] {
             let f = md.clone();
-            tools = tools.child(chip(label, label, p, cx, move |_, w, cx| {
-                format_field(&f, label, w, cx)
-            }))
+            let path = format!(r#"<path d="{path}"/>"#);
+            tools = tools.child(
+                button(label, label, p, cx, move |t, w, cx| {
+                    if t.article().busy {
+                        return;
+                    }
+                    if label == "Add a file" {
+                        t.note_files(true, cx)
+                    } else {
+                        t.article().preview = false;
+                        format_field(&f, label, w, cx)
+                    }
+                })
+                .size(px(36.))
+                .justify_center()
+                .child(icon(&path, 16., p.quiet)),
+            )
         }
-        tools = tools.child(chip("add", "Add file", p, cx, |t, _, cx| {
-            t.note_files(true, cx)
-        }));
+        let mut uploads = column().gap(px(4.));
         for (i, f) in files.iter().enumerate() {
-            let key = id.clone();
-            tools = tools.child(chip(
+            uploads = uploads.child(chip(
                 ("remove", i),
                 format!("{} ×", f.filename.as_deref().unwrap_or_default()),
                 p,
                 cx,
-                move |t, _, cx| {
+                move |t, _, _| {
                     let a = t.article();
                     if a.busy || i >= a.files.len() {
                         return;
                     }
-                    let f = a.files.remove(i);
-                    let n = &t.pages.notes;
-                    let value = n
-                        .value(&key, "Write in markdown", cx)
-                        .replace(&link(&f), "");
-                    n.set(&key, "Write in markdown", &value, cx)
+                    a.files.remove(i);
                 },
             ))
         }
-        let mut colors = row()
-            .gap(px(8.))
-            .flex_wrap()
-            .child(text(color.label, 12., 16., p.quiet));
+        let mut colors = row().gap(px(8.));
         for s in PAPERS {
             colors = colors.child(
                 button(s.name, s.label, p, cx, move |t, _, _| {
-                    t.article().color = s.name.into()
+                    if !t.article().busy {
+                        t.article().color = s.name.into()
+                    }
                 })
-                .rounded_full()
+                .flex_1()
+                .h(px(44.))
+                .justify_center()
+                .rounded(px(8.))
+                .bg(rgb(s.swatch))
                 .border_1()
-                .border_color(rgb(if color.name == s.name { p.ink } else { p.line }))
-                .child(swatch(s.swatch, 20.)),
+                .border_color(rgba(0x00000019))
+                .when(color.name == s.name, |d| {
+                    d.border_2().border_color(rgb(p.ink)).child(icon(
+                        r#"<path d="m5 12 4 4 10-10"/>"#,
+                        16.,
+                        s.ink,
+                    ))
+                }),
             )
         }
+        let save_label = if id == "new" {
+            "Post note"
+        } else {
+            "Save changes"
+        };
         let actions = row()
             .gap(px(8.))
+            .flex_wrap()
             .when(id != "new", |v| {
-                v.child(chip("delete", "Delete", p, cx, move |t, w, cx| {
-                    t.delete_note(d.clone(), p, w, cx)
+                v.child(doc_action("delete", "Delete", p, cx, move |t, w, cx| {
+                    if !t.article().busy {
+                        t.delete_note(d.clone(), p, w, cx)
+                    }
                 }))
             })
             .child(fill())
-            .child(chip("cancel", "Cancel", p, cx, |t, _, _| t.cancel_edit()))
             .child(
-                chip("save", "Save", p, cx, move |t, _, cx| t.save_draft(&id, cx))
-                    .when(disabled, |s| s.opacity(0.5)),
+                button("cancel", "Cancel", p, cx, |t, _, _| t.cancel_edit())
+                    .p(px(8.))
+                    .child(caps("Cancel", p.quiet)),
+            )
+            .child(
+                button("save", save_label, p, cx, move |t, _, cx| {
+                    t.save_draft(&id, cx)
+                })
+                .h(px(38.))
+                .px(px(14.))
+                .bg(rgb(p.ink))
+                .child(caps(save_label, p.stage))
+                .when(
+                    disabled
+                        || title.read(cx).value().trim().is_empty()
+                        || md.read(cx).value().trim().is_empty(),
+                    |s| s.opacity(0.5),
+                ),
             );
+        let label = |s: &'static str| text(s, 13., 19.5, p.button).font_weight(FontWeight::BLACK);
+        let wide = width >= 1024.;
+        let aside=column().min_w_0().gap(px(24.)).p(px(if width>=640.{24.}else{20.}))
+            .when(wide,|s|s.w(px(340.)).flex_none().border_l_1())
+            .when(!wide,|s|s.border_t_1()).border_color(rgb(p.line))
+            .child(column().gap(px(8.)).child(row().child(label("Paper")).child(fill()).child(text(color.label,11.,16.5,p.quiet).font_weight(FontWeight::BOLD))).child(colors))
+            .child(column().gap(px(8.)).child(label("Formatting")).child(tools)
+                .child(text("A file is linked from the note as you add it, and dropped on save once nothing links it.",11.,16.5,p.muted))
+                .when(!files.is_empty(),|d|d.child(uploads)))
+            .child(column().gap(px(8.)).child(label("Lives for")).child(row().gap(px(8.)).child(div().w(px(96.)).child(ttl)).child(text("days after each save",12.,16.,p.quiet))))
+            .child(column().gap(px(8.)).pt(px(8.)).child(actions).child(text("⌘ S to save · Esc to cancel",10.,15.,p.muted).text_right()));
+        let surface_area = column()
+            .min_w_0()
+            .when(wide, |s| s.flex_1())
+            .p(px(if width >= 640. { 32. } else { 20. }))
+            .gap(px(24.))
+            .bg(rgb(p.hover))
+            .child(tabs)
+            .child(row().justify_center().child(surface));
         column()
             .rounded(px(12.))
             .border_1()
             .border_color(rgb(p.line))
             .child(head)
             .child(
-                column()
-                    .p(px(20.))
-                    .gap(px(24.))
-                    .bg(rgb(p.hover))
-                    .child(tabs)
-                    .child(surface)
-                    .child(colors)
-                    .child(tools)
-                    .child(
-                        row()
-                            .gap(px(12.))
-                            .child("Lives for")
-                            .child(div().w(px(96.)).child(ttl))
-                            .child("days"),
-                    )
-                    .child(actions),
+                (if wide {
+                    row().items_stretch()
+                } else {
+                    column()
+                })
+                .child(surface_area)
+                .child(aside),
             )
     }
 }
@@ -1973,6 +2050,7 @@ impl Desktop {
             .notes
             .field(&id, "Comment", "", Mode::TextArea(3), p, cx);
         let raw = input.read(cx).value().to_owned();
+        let mut options = vec![];
         if let Some((prefix, q)) = raw
             .rsplit_once(" #")
             .filter(|(_, q)| !q.contains(char::is_whitespace))
@@ -1991,14 +2069,7 @@ impl Desktop {
                 .take(6)
             {
                 let next = format!("{prefix} #{} ", task.key.id);
-                let key = id.clone();
-                side = side.child(chip(
-                    format!("mention-task-{}", task.key.id),
-                    format!("#{} {}", task.key.id, task.title),
-                    p,
-                    cx,
-                    move |t, _, cx| t.pages.notes.set(&key, "Comment", &next, cx),
-                ))
+                options.push((format!("#{} {}", task.key.id, task.title), next));
             }
         }
         if let Some((prefix, q)) = raw
@@ -2013,22 +2084,37 @@ impl Desktop {
                 .take(5)
             {
                 let next = format!("{prefix}@{} ", space.name);
+                options.push((format!("@{}", space.name), next));
+            }
+        }
+        let selected = self.article().mention.selection(&raw, options.len());
+        if let Some(index) = selected {
+            for (i, (label, next)) in options.iter().enumerate() {
                 let key = id.clone();
-                side = side.child(chip(
-                    format!("mention-{}", space.id),
-                    format!("@{}", space.name),
-                    p,
-                    cx,
-                    move |t, _, cx| t.pages.notes.set(&key, "Comment", &next, cx),
-                ))
+                let next = next.clone();
+                side = side.child(
+                    chip(("mention", i), label.clone(), p, cx, move |t, _, cx| {
+                        t.pages.notes.set(&key, "Comment", &next, cx)
+                    })
+                    .when(index == i, |s| s.bg(rgb(p.hover))),
+                );
             }
         }
         let submit = d.clone();
-        side.child(column().relative().id("note-comment").on_key_down(cx.listener(move |t,e:&KeyDownEvent,_,cx|{
-            if e.keystroke.key=="enter" && (e.keystroke.modifiers.platform || e.keystroke.modifiers.control) {
-                cx.stop_propagation();
+        side.child(column().relative().id("note-comment").capture_key_down(cx.listener(move |t,e:&KeyDownEvent,_,cx|{
+            let key=e.keystroke.key.as_str();
+            let cmd=e.keystroke.modifiers.platform || e.keystroke.modifiers.control;
+            if cmd && key=="enter" {
                 t.post_comment(submit.clone(),cx)
-            }
+            } else if !cmd && let Some(index)=selected {
+                match key {
+                    "up"|"down"|"escape" => t.article().mention.navigate(key,options.len()),
+                    "enter"|"tab" => t.pages.notes.set(&id,"Comment",&options[index].1,cx),
+                    _=>return,
+                }
+            } else {return}
+            cx.stop_propagation();
+            cx.notify();
         })).child(input)
         .when(raw.is_empty(),|s|s.child(text("Comment, @ a workspace to ping its agent, # after it for one of its tasks (⌘ + Enter to send)",13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
         .child(button("comment", "Comment", p, cx, move |t, _, cx|t.post_comment(d.clone(),cx))
@@ -2036,6 +2122,44 @@ impl Desktop {
     }
 }
 
+#[derive(Default)]
+struct MentionMenu {
+    query: String,
+    index: usize,
+    dismissed: bool,
+}
+impl MentionMenu {
+    fn selection(&mut self, raw: &str, count: usize) -> Option<usize> {
+        if self.query != raw {
+            self.query = raw.into();
+            self.dismissed = false;
+            self.index = 0;
+        }
+        self.index = self.index.min(count.saturating_sub(1));
+        (count > 0 && !self.dismissed).then_some(self.index)
+    }
+    fn navigate(&mut self, key: &str, count: usize) {
+        match key {
+            "escape" => self.dismissed = true,
+            "up" => self.index = (self.index + count - 1) % count,
+            _ => self.index = (self.index + 1) % count,
+        }
+    }
+}
+#[test]
+fn mention_navigation_follows_results() {
+    let mut menu = MentionMenu::default();
+    assert_eq!(menu.selection("@", 0), None);
+    assert_eq!(menu.selection("@", 3), Some(0));
+    menu.navigate("up", 3);
+    assert_eq!(menu.selection("@", 3), Some(2));
+    assert_eq!(menu.selection("@", 2), Some(1));
+    menu.navigate("down", 2);
+    assert_eq!(menu.selection("@", 2), Some(0));
+    menu.navigate("escape", 2);
+    assert_eq!(menu.selection("@", 2), None);
+    assert_eq!(menu.selection("@s", 1), Some(0));
+}
 fn mention_targets(text: &str, spaces: &[Space]) -> Vec<(Space, Option<String>)> {
     let mut targets = vec![];
     for s in spaces {

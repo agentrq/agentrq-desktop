@@ -549,11 +549,10 @@ impl Desktop {
                     text("No tasks", 11., 16.5, p.muted)
                         .font_weight(FontWeight::MEDIUM)
                         .text_center()
-                        .border_1()
-                        .border_dashed()
-                        .border_color(rgb(p.line))
+                        .relative()
+                        .child(ui::rows::dashed_outline(p.line, 12.))
                         .rounded(px(12.))
-                        .py(px(24.)),
+                        .py(px(25.)),
                 )
             }
             for (index, c) in cards.iter().enumerate() {
@@ -847,7 +846,12 @@ impl Desktop {
                     .truncate(),
             )
         }
-        if c.since > 0 {
+        if c.since > 0
+            && matches!(
+                t.status.as_str(),
+                "ongoing" | "blocked" | "completed" | "rejected"
+            )
+        {
             let now = chrono::Utc::now().timestamp_millis();
             let worked = c.worked
                 + if c.working > 0 {
@@ -855,18 +859,54 @@ impl Desktop {
                 } else {
                     0
                 };
+            let active = t.status == "ongoing";
+            let blocked = t.status == "blocked";
+            let tone = match (active, blocked, self.dark) {
+                (true, _, false) => 0x008236,
+                (true, _, true) => 0x05df72,
+                (_, true, false) => 0xe7000b,
+                (_, true, true) => 0xff6467,
+                _ => p.muted,
+            };
             item = item.child(
                 row()
                     .w_full()
                     .mt(px(8.))
                     .pt(px(6.))
+                    .gap(px(4.))
                     .border_t_1()
                     .border_color(rgb(p.line))
-                    .when(worked > 0, |d| {
-                        d.child(text(format!("{}m", worked / 60), 10., 15., p.quiet))
+                    .when(active || worked > 0, |d| {
+                        d.child(icon(
+                            r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
+                            12.,
+                            p.quiet,
+                        ))
+                        .child(text(duration(worked), 10., 12., p.quiet))
                     })
                     .child(fill())
-                    .child(text(age_label(now - c.since), 10., 15., p.quiet)),
+                    .when(active, |d| {
+                        d.child(
+                            div()
+                                .size(px(6.))
+                                .mx(px(3.))
+                                .bg(rgb(0x00c950))
+                                .rounded_full(),
+                        )
+                    })
+                    .when(blocked, |d| {
+                        d.child(icon(
+                            r#"<circle cx="12" cy="12" r="9"/><path d="M10 9v6m4-6v6"/>"#,
+                            12.,
+                            tone,
+                        ))
+                    })
+                    .child(text(
+                        state_label(&t.status, (now - c.since) / 1000),
+                        10.,
+                        12.,
+                        tone,
+                    )),
             )
         }
         if known && space.is_some_and(|s| s.connected) && (c.proposed || c.permission.is_some()) {
@@ -989,10 +1029,45 @@ impl Desktop {
         item
     }
 }
-fn age_label(ms: i64) -> String {
-    age(ms / 1000).trim_end_matches(" ago").into()
+fn duration(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let minutes = seconds / 60;
+    let hours = minutes / 60;
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{minutes}m"),
+        3600..86400 if minutes % 60 != 0 => format!("{hours}h {}m", minutes % 60),
+        3600..86400 => format!("{hours}h"),
+        _ if hours % 24 != 0 => format!("{}d {}h", hours / 24, hours % 24),
+        _ => format!("{}d", hours / 24),
+    }
 }
-
+fn state_label(status: &str, seconds: i64) -> String {
+    let mark = match status {
+        "completed" => "✓",
+        "rejected" => "✗",
+        _ => return duration(seconds),
+    };
+    match seconds {
+        ..60 => format!("{mark} now"),
+        60..3600 => format!("{mark} {}m ago", seconds / 60),
+        3600..86400 => format!("{mark} {}h ago", seconds / 3600),
+        _ => format!("{mark} {}d ago", seconds / 86400),
+    }
+}
+#[test]
+fn card_times() {
+    assert_eq!(
+        [-1, 59, 60, 3600, 3660, 86400, 90000].map(duration),
+        ["0s", "59s", "1m", "1h", "1h 1m", "1d", "1d 1h"]
+    );
+    assert_eq!(state_label("ongoing", 45), "45s");
+    assert_eq!(state_label("rejected", 0), "✗ now");
+    assert_eq!(
+        [60, 3600, 86400].map(|n| state_label("completed", n)),
+        ["✓ 1m ago", "✓ 1h ago", "✓ 1d ago"]
+    );
+}
 #[cfg(test)]
 mod tests {
     use super::*;
