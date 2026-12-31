@@ -426,7 +426,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .px(px(if p.small { 8. } else { 10. }))
                 .rounded(px(4.))
                 .bg(rgb(p.p.ink))
-                .shadow_sm()
+                .shadow(ui::theme::shadow_sm())
                 .child(icon(r#"<path d="M12 4v16M4 12h16"/>"#, 16., p.p.stage))
                 .when(!p.small, |d| {
                     d.child(ui::rows::tracked(
@@ -506,7 +506,9 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                     72.
                 }))
                 .rounded(px(6.))
-                .when(active, |d| d.bg(rgb(p.p.stage)).shadow_sm())
+                .when(active, |d| {
+                    d.bg(rgb(p.p.stage)).shadow(ui::theme::shadow_sm())
+                })
                 .child(
                     line(label, 10., 15., if active { p.p.ink } else { p.p.quiet })
                         .font_weight(FontWeight::SEMIBOLD),

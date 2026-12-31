@@ -196,7 +196,7 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
                 "save-settings",
                 "Update Workspace",
                 Palette {
-                    line: p.accent,
+                    hover: p.accent,
                     ..p
                 },
                 cx,
@@ -832,7 +832,8 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
                 .h(px(28.))
                 .justify_center()
                 .when(selected, |d| {
-                    d.bg(rgb(if t.dark { p.rail } else { p.stage })).shadow_sm()
+                    d.bg(rgb(if t.dark { p.rail } else { p.stage }))
+                        .shadow(ui::theme::shadow_sm())
                 })
                 .child(icon(svg, 14., if selected { p.ink } else { p.quiet })),
         )
@@ -851,11 +852,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             .justify_center()
             .border_1()
             .border_color(rgb(p.line))
-            .child(icon(
-                ui::icons::FILTERS,
-                14.,
-                p.quiet,
-            )),
+            .child(icon(ui::icons::FILTERS, 14., p.quiet)),
         )
     }
     let mut buttons = vec![
@@ -894,7 +891,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
                 .border_1()
                 .border_color(rgb(p.line))
                 .bg(rgb(p.stage))
-                .shadow_sm()
+                .shadow(ui::theme::shadow_sm())
                 .child(icon(svg, 14., p.quiet)),
         )
     }
@@ -1011,7 +1008,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .rounded(px(4.))
             .when(selected, |d| {
                 d.bg(rgb(if k == "danger" { 0xdc2626 } else { p.ink }))
-                    .shadow_sm()
+                    .shadow(ui::theme::shadow_sm())
             })
             .child(icon(svg, 16., color))
             .child(ui::rows::tracked(

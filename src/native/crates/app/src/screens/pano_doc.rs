@@ -1320,7 +1320,9 @@ impl Desktop {
                         )
                         .font_weight(FontWeight::BOLD),
                     )
-                    .when(on == preview, |d| d.shadow_sm().bg(rgb(p.stage))),
+                    .when(on == preview, |d| {
+                        d.shadow(ui::theme::shadow_sm()).bg(rgb(p.stage))
+                    }),
             )
         }
         let tabs = row()
@@ -1992,7 +1994,7 @@ impl Desktop {
                                 .size(px(16.))
                                 .rounded_full()
                                 .bg(rgb(0xffffff))
-                                .shadow_sm(),
+                                .shadow(ui::theme::shadow_sm()),
                         ),
                 ),
             )

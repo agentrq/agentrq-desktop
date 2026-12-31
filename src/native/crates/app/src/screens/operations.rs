@@ -622,7 +622,9 @@ impl Ops {
         let weak = cx.weak_entity();
         let key = key.into();
         let mut palette = self.p;
-        if key.starts_with("primary-")
+        if key == "Stop" || key == "delete" {
+            palette.hover = ui::forms::Action::QuietDanger.colors(self.p).hover;
+        } else if key.starts_with("primary-")
             || (self.key == "V011" && key == "copy")
             || (self.key == "V017"
                 && (self.tab == key
@@ -849,7 +851,7 @@ impl Ops {
                 .text_color(rgb(if active { self.p.ink } else { self.p.quiet }))
                 .when(active, |d| {
                     d.bg(rgb(if dark { self.p.line } else { self.p.stage }))
-                        .shadow_sm()
+                        .shadow(ui::theme::shadow_sm())
                 }),
             )
         }
@@ -996,9 +998,9 @@ impl Ops {
         let title = title.into();
         let danger = matches!(submit, "Stop" | "Delete" | "Remove" | "Clear");
         let session = matches!(self.panel.as_str(), "Stop" | "Restart");
-        let label = submit.to_uppercase();
+        let dark = p.stage == ui::theme::DARK.stage;
         let event = self.panel == "New event";
-        let inset = if event && !self.narrow { 32. } else { 24. };
+        let inset = if !self.narrow { 32. } else { 24. };
         let large = matches!(
             self.panel.as_str(),
             "New event" | "New workflow" | "Edit workflow" | "Step" | "Trigger"
@@ -1019,14 +1021,15 @@ impl Ops {
             .bg(rgb(p.stage))
             .border_1()
             .border_color(rgb(p.line))
-            .rounded(px(6.))
-            .shadow_xl()
+            .rounded(px(4.))
+            .shadow(ui::theme::shadow_2xl())
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 line()
                     .flex_none()
                     .px(px(inset))
-                    .pt(px(if event { 32. } else { 22. }))
+                    .pt(px(if self.narrow { 28. } else { 32. }))
+                    .gap(px(16.))
                     .when(session, |d| {
                         d.child(
                             line()
@@ -1041,22 +1044,22 @@ impl Ops {
                                 )),
                         )
                     })
-                    .child(
-                        text(title, 20., 32., p.ink)
-                            .font_weight(FontWeight::BOLD)
-                            .flex_1(),
-                    )
+                    .child(ui::typography::Style::Dialog.text(title, p).flex_1())
                     .child(
                         self.action("dismiss-form", "", cx, |o, _| o.close())
                             .aria_label("Close")
-                            .child(icon(r#"<path d="M6 18 18 6M6 6l12 12"/>"#, 20., p.muted)),
+                            .child(icon(
+                                r#"<path d="M6 18L18 6M6 6l12 12" stroke-width="2"/>"#,
+                                16.,
+                                p.muted,
+                            )),
                     ),
             )
             .child(
                 body.flex_none()
                     .px(px(inset))
-                    .pt(px(if event { 6. } else { 20. }))
-                    .pb(px(if event { 30. } else { 20. })),
+                    .pt(px(8.))
+                    .pb(px(if self.narrow { 24. } else { 28. })),
             );
         if !self.error.is_empty() {
             dialog = dialog.child(
@@ -1071,7 +1074,10 @@ impl Ops {
                     dialog.child(
                         line()
                             .flex_none()
-                            .px(px(20.))
+                            .px(px(if self.narrow { 16. } else { 20. }))
+                            .gap(px(if self.narrow { 8. } else { 12. }))
+                            .when(self.narrow, |d| d.flex_col_reverse().items_stretch())
+                            .bg(rgb(if dark { 0x121215 } else { 0xfbfcfd }))
                             .py(px(12.))
                             .when(event && !self.narrow, |d| {
                                 d.child(
@@ -1085,36 +1091,37 @@ impl Ops {
                                 )
                             })
                             .border_t_1()
-                            .border_color(rgb(p.line))
+                            .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
                             .justify_end()
+                            .child(ui::forms::Action::Cancel.render(
+                                "cancel",
+                                "Cancel",
+                                p,
+                                self.busy,
+                                cx.listener(|o, _, _, cx| {
+                                    o.close();
+                                    cx.notify()
+                                }),
+                            ))
                             .child(
-                                self.action("cancel", "", cx, |o, _| o.close())
-                                    .aria_label("Cancel")
-                                    .px(px(16.))
-                                    .h(px(38.))
-                                    .child(ui::rows::tracked(
-                                        "CANCEL",
-                                        11.,
-                                        1.1,
-                                        p.quiet,
-                                        FontWeight::BLACK,
-                                    )),
-                            )
-                            .child(
-                                self.action("submit-form", "", cx, f)
-                                    .aria_label(label.clone())
-                                    .rounded(px(4.))
-                                    .px(px(20.))
-                                    .h(px(38.))
-                                    .bg(rgb(if danger { 0xe7000b } else { p.accent }))
-                                    .when(self.busy, |d| d.opacity(0.5))
-                                    .child(ui::rows::tracked(
-                                        &label,
-                                        11.,
-                                        1.1,
-                                        if danger { 0xffffff } else { p.stage },
-                                        FontWeight::BLACK,
-                                    )),
+                                (if danger {
+                                    ui::forms::Action::Danger
+                                } else {
+                                    ui::forms::Action::Primary
+                                })
+                                .render(
+                                    "submit-form",
+                                    submit,
+                                    p,
+                                    self.busy,
+                                    cx.listener(move |o, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if !o.busy {
+                                            f(o, cx);
+                                            cx.notify()
+                                        }
+                                    }),
+                                ),
                             ),
                     ),
                 )

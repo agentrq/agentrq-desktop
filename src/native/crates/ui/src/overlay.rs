@@ -222,7 +222,7 @@ impl Render for Overlay {
             } else {
                 4.
             }))
-            .shadow_lg()
+            .shadow(crate::theme::shadow_2xl())
             .flex()
             .flex_col()
             .max_h((viewport.height - px(32.)).max(px(1.)))
@@ -399,7 +399,7 @@ pub fn toast(
         .border_1()
         .border_color(rgb(0xe8e6dc))
         .rounded(px(8.))
-        .shadow_md()
+        .shadow(crate::theme::shadow_md())
         .px(px(14.))
         .py(px(12.))
         .flex()

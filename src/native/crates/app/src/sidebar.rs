@@ -134,7 +134,9 @@ impl Desktop {
                     .px(px(12.))
                     .h_full()
                     .when(self.team().is_empty(), |d| {
-                        d.bg(rgb(selected)).text_color(rgb(p.accent)).shadow_sm()
+                        d.bg(rgb(selected))
+                            .text_color(rgb(p.accent))
+                            .shadow(ui::theme::shadow_sm())
                     })
                     .child("Me"),
             )
@@ -441,7 +443,7 @@ impl Desktop {
                         .child(
                             ui::rows::avatar(&self.account, p, 16., None)
                                 .bg(rgb(p.stage))
-                                .shadow_sm(),
+                                .shadow(ui::theme::shadow_sm()),
                         )
                         .child(text(self.account.clone(), 12., 16., p.button))
                         .child(fill())

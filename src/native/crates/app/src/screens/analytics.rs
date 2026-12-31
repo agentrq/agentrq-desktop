@@ -117,7 +117,7 @@ fn number(d: &Value, k: &str) -> u64 {
 fn panel(title: &str, subtitle: &str, color: u32, p: Palette) -> Div {
     card(p)
         .rounded(px(4.))
-        .shadow_sm()
+        .shadow(ui::theme::shadow_sm())
         .p(px(24.))
         .gap(px(24.))
         .child(
@@ -668,7 +668,7 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     }
     let body = card(p)
         .rounded(px(4.))
-        .shadow_sm()
+        .shadow(ui::theme::shadow_sm())
         .p(px(24.))
         .gap(px(24.))
         .child(
@@ -792,7 +792,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
                 d.bg(rgb(if t.dark { p.line } else { p.stage }))
                     .border_1()
                     .border_color(rgb(p.rail))
-                    .shadow_sm()
+                    .shadow(ui::theme::shadow_sm())
             })
             .child(
                 text(
@@ -887,7 +887,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
         for &(key, label, color) in chunk {
             band = band.child(
                 card(p)
-                    .shadow_sm()
+                    .shadow(ui::theme::shadow_sm())
                     .flex_1()
                     .min_w_0()
                     .h(px(93.))

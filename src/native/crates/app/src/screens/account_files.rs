@@ -5,11 +5,7 @@
 //! The file stays local between checking and approval. Confirmation sends
 //! exactly the checked bytes, even if the selected file has since changed.
 use super::account::*;
-use std::{
-    io::Read,
-    path::Path,
-    sync::Arc,
-};
+use std::{io::Read, path::Path, sync::Arc};
 
 const DEFAULT_LIMIT: u64 = 16 << 20;
 const MAX_LIMIT: u64 = 128 << 20;
@@ -275,8 +271,7 @@ impl Page {
             body = body.child(self.help(format!("{waiting} files waiting to transfer.")));
         }
         for missing in list(&last["files"]["missing"]) {
-            body = body.child(
-                self.help(visible(&format!(
+            body = body.child(self.help(visible(&format!(
                     "{} · {} · {}",
                     s(&missing["host"]),
                     s(&missing["why"]),
@@ -285,8 +280,7 @@ impl Page {
                         .map(s)
                         .collect::<Vec<_>>()
                         .join(", ")
-                ))),
-            );
+                ))));
         }
         if matches!(status, "running" | "queued") || waiting > 0 {
             if !self.demo && self.error.is_empty() && self.data["followingImport"] != true {
@@ -319,7 +313,9 @@ impl Page {
                     }))
                 });
         }
-        body.child(self.button(
+        body.items_end().child(self.action(
+            ui::forms::Action::Secondary,
+            false,
             if team {
                 "Import a team"
             } else {

@@ -169,7 +169,7 @@ impl Desktop {
                 .justify_center()
                 .when(tools == self.trajectory, |d| {
                     d.bg(rgb(if self.dark { p.rail } else { p.stage }))
-                        .shadow_sm()
+                        .shadow(ui::theme::shadow_sm())
                 })
                 .child(icon(
                     svg,
@@ -983,7 +983,7 @@ impl Desktop {
                     .max_w_full()
                     .px(px(16.))
                     .gap(px(12.))
-                    .shadow_sm()
+                    .shadow(ui::theme::shadow_sm())
                     .bg(rgb(match (self.dark, narrow) {
                         (true, true) => p.stage,
                         (true, false) => 0x202023,
@@ -1172,7 +1172,7 @@ impl Desktop {
             .relative()
             .rounded(px(4.))
             .bg(rgb(if self.dark { p.line } else { p.stage }))
-            .shadow_sm()
+            .shadow(ui::theme::shadow_sm())
             .child(field)
             .when(empty, |d| {
                 d.child(

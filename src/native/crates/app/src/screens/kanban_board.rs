@@ -380,7 +380,7 @@ impl Render for Drag {
             .truncate()
             .bg(rgb(self.2.hover))
             .rounded(px(12.))
-            .shadow_md()
+            .shadow(ui::theme::shadow_md())
     }
 }
 impl Desktop {
@@ -1428,7 +1428,7 @@ impl Desktop {
                     .justify_center()
                     .when(key == "kanban", |d| {
                         d.bg(rgb(if self.dark { p.rail } else { p.stage }))
-                            .shadow_sm()
+                            .shadow(ui::theme::shadow_sm())
                     })
                     .child(icon(
                         svg,

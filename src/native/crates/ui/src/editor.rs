@@ -635,8 +635,14 @@ impl Render for Editor {
             .flex_col()
             .rounded(px(if composer { 4. } else { 8. }))
             .border_1()
-            .border_color(rgb(if focus {
-                p.accent
+            .border_color(rgb(if focus && !self.disabled {
+                if composer {
+                    p.accent
+                } else if dark {
+                    0xd4d4d8
+                } else {
+                    p.ink
+                }
             } else if dark || !composer {
                 p.rail
             } else {
@@ -644,11 +650,20 @@ impl Render for Editor {
             }))
             .bg(rgb(if dark && composer {
                 p.line
-            } else if dark && matches!(self.mode, Mode::TextArea(_)) {
+            } else if dark {
                 0x09090b
             } else {
                 p.stage
             }))
+            .when(
+                focus && !self.disabled && !composer && self.inline.is_none(),
+                |d| {
+                    d.shadow(crate::theme::ring(
+                        if dark { 0xffffff1a } else { 0x1018281a },
+                        2.,
+                    ))
+                },
+            )
             .when(self.inline.is_some(), |d| d.border_0().bg(rgb(p.stage)))
             .when(self.disabled, |d| d.opacity(0.5))
             .child(

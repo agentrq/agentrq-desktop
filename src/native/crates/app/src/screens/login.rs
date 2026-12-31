@@ -165,7 +165,7 @@ impl Desktop {
                     .border_color(rgb(divider))
                     .p(px(32.))
                     .rounded(px(24.))
-                    .shadow_2xl()
+                    .shadow(ui::theme::shadow_2xl())
                     .child(
                         server::brand(p, "Task manager and orchestrator for AI agents").mb(px(24.)),
                     )
@@ -280,7 +280,7 @@ impl Desktop {
                     .border_1()
                     .border_color(rgb(if dark { 0x3f3f46 } else { 0xe5e7eb }))
                     .bg(rgb(if dark { 0x27272a } else { 0xffffff }))
-                    .shadow_sm()
+                    .shadow(ui::theme::shadow_sm())
                     .gap(px(12.))
                     .min_h(px(58.))
                     .px(px(24.))
@@ -330,7 +330,7 @@ impl Desktop {
                     .rounded(px(16.))
                     .justify_center()
                     .bg(rgb(if dark { 0x27272a } else { 0x101828 }))
-                    .shadow_sm()
+                    .shadow(ui::theme::shadow_sm())
                     .child(
                         text(
                             if self.connection.busy {

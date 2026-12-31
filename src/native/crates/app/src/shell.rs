@@ -730,8 +730,8 @@ impl Desktop {
             .max_h_full()
             .overflow_y_scroll()
             .bg(rgb(p.stage))
-            .rounded(px(10.))
-            .shadow_lg()
+            .rounded(px(8.))
+            .shadow(ui::theme::shadow_2xl())
             .border_1()
             .border_color(rgb(p.line))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -1268,7 +1268,7 @@ impl Render for Desktop {
                     .occlude()
                     .bg(rgb(p.stage))
                     .p(px(16.))
-                    .shadow_lg()
+                    .shadow(ui::theme::shadow_lg())
                     .child(
                         row().child(name.clone()).child(fill()).child(
                             button("close-file", "Close", p, cx, |t, _, _| t.preview = None)
@@ -1290,7 +1290,7 @@ impl Render for Desktop {
                 .top(px(16.))
                 .p(px(12.))
                 .bg(rgb(p.stage))
-                .shadow_md()
+                .shadow(ui::theme::shadow_md())
                 .child(s.clone()),
             )
         }

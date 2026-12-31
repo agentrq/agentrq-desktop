@@ -418,7 +418,7 @@ impl Controls {
                     .px(px(10.))
                     .when(selected, |e| {
                         e.bg(rgb(if self.dark { p.rail } else { p.stage }))
-                            .shadow_sm()
+                            .shadow(crate::theme::shadow_sm())
                     })
                     .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, w, cx| {
                         if matches!(ev.keystroke.key.as_str(), "right" | "down" | "left" | "up") {

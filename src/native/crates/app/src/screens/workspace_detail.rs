@@ -5,8 +5,8 @@
 //! V032 · Keep each task's owning workspace when displaying a whole fork family.
 use super::*;
 pub(super) use ui::icons::ANALYTICS as STATS;
-pub(super) use ui::icons::{SKILLS, TERMINAL};
 use ui::icons::SETTINGS;
+pub(super) use ui::icons::{SKILLS, TERMINAL};
 pub(super) fn active(path: &str) -> &str {
     if query(path, "scheduled") == "true" {
         "scheduled"
@@ -95,7 +95,7 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 .border_1()
                 .border_color(rgb(p.line))
                 .bg(rgb(p.stage))
-                .shadow_sm()
+                .shadow(ui::theme::shadow_sm())
                 .mb(px(12.))
                 .child(icon(workspace_settings::TABS[1].2, 32., p.muted)),
         )
@@ -385,7 +385,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .w(px(30.))
             .h(px(28.))
             .justify_center()
-            .when(view == filter, |d| d.bg(rgb(p.stage)).shadow_sm())
+            .when(view == filter, |d| {
+                d.bg(rgb(p.stage)).shadow(ui::theme::shadow_sm())
+            })
             .child(icon(svg, 14., if view == filter { p.ink } else { p.quiet })),
         );
     }
@@ -396,13 +398,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     if !small {
         tools = tools.child(tabs.mr(px(8.)))
     } else {
-        for (label, svg) in [
-            ("Search tasks", SEARCH),
-            (
-                "Filters",
-                ui::icons::FILTERS,
-            ),
-        ] {
+        for (label, svg) in [("Search tasks", SEARCH), ("Filters", ui::icons::FILTERS)] {
             tools = tools.child(
                 button(label, label, p, cx, move |t, _, _| {
                     if label == "Filters" {
@@ -452,7 +448,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     .border_1()
                     .border_color(rgb(p.line))
                     .bg(rgb(p.stage))
-                    .shadow_sm()
+                    .shadow(ui::theme::shadow_sm())
                     .child(icon(svg, 14., p.quiet)),
             )
         }

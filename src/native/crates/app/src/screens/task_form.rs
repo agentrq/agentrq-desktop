@@ -821,7 +821,13 @@ pub(super) fn render(
         #[cfg(feature = "voice")]
         {
             toolbar = toolbar.child(t.microphone(
-                &body, voice_workspace, true, compact, t.work.saving, p, cx,
+                &body,
+                voice_workspace,
+                true,
+                compact,
+                t.work.saving,
+                p,
+                cx,
             ));
         }
     }
@@ -843,7 +849,12 @@ pub(super) fn render(
     } else {
         if !editing {
             toolbar = toolbar.child(
-                div().flex_none().mx(px(4.)).w(px(1.)).h(px(16.)).bg(rgb(p.line)),
+                div()
+                    .flex_none()
+                    .mx(px(4.))
+                    .w(px(1.))
+                    .h(px(16.))
+                    .bg(rgb(p.line)),
             );
         }
         let mut group = bar(p).h(px(30.));
@@ -855,7 +866,9 @@ pub(super) fn render(
                 })
                 .h(px(24.))
                 .px(px(10.))
-                .when(active, |d| d.bg(rgb(p.stage)).shadow_sm())
+                .when(active, |d| {
+                    d.bg(rgb(p.stage)).shadow(ui::theme::shadow_sm())
+                })
                 .child(
                     text(label, 10., 14., if active { p.ink } else { p.quiet })
                         .font_weight(FontWeight::BOLD),
@@ -1032,7 +1045,7 @@ pub(super) fn render(
         ))
     }
     let mut box_ = card(p)
-        .border_color(rgb(p.ink)).shadow_lg().relative()
+        .border_color(rgb(p.ink)).shadow(ui::theme::shadow_lg()).relative()
         .child(
             row()
                 .h(px(39.)).pt(px(8.)).gap(px(8.))
@@ -1070,9 +1083,13 @@ pub(super) fn render(
     {
         box_ = box_.children(t.voice_status(&body, voice_workspace, p, cx));
     }
-    box_ = box_.child(toolbar)
+    box_ = box_
+        .child(toolbar)
         .child(options(t, &home, &target, &data, &original, p, cx))
-        .when(!small,|d|d.child(grip(Edge::Left,width,p,cx)).child(grip(Edge::Right,width,p,cx)));
+        .when(!small, |d| {
+            d.child(grip(Edge::Left, width, p, cx))
+                .child(grip(Edge::Right, width, p, cx))
+        });
     let host = cx.weak_entity();
     let dragging = t.work.form_size.drag.is_some();
     box_ = box_.child(

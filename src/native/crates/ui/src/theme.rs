@@ -76,6 +76,42 @@ pub fn ring(color: u32, width: f32) -> Vec<gpui::BoxShadow> {
     vec![BoxShadow::new(px(0.), px(0.), rgba(color).into()).spread_radius(px(width))]
 }
 
+// CSS defines the blur diameter. The renderer takes the gaussian sigma.
+fn shadow(layers: &[(f32, f32, f32, u32)]) -> Vec<gpui::BoxShadow> {
+    use gpui::{BoxShadow, px, rgba};
+    layers
+        .iter()
+        .map(|&(y, blur, spread, alpha)| {
+            BoxShadow::new(px(0.), px(y), rgba(alpha).into())
+                .blur_radius(px(blur * 0.5))
+                .spread_radius(px(spread))
+        })
+        .collect()
+}
+pub fn shadow_sm() -> Vec<gpui::BoxShadow> {
+    shadow(&[(1., 3., 0., 26), (1., 2., -1., 26)])
+}
+pub fn shadow_md() -> Vec<gpui::BoxShadow> {
+    shadow(&[(4., 6., -1., 26), (2., 4., -2., 26)])
+}
+pub fn shadow_lg() -> Vec<gpui::BoxShadow> {
+    shadow(&[(10., 15., -3., 26), (4., 6., -4., 26)])
+}
+pub fn shadow_xl() -> Vec<gpui::BoxShadow> {
+    shadow(&[(20., 25., -5., 26), (8., 10., -6., 26)])
+}
+pub fn shadow_2xl() -> Vec<gpui::BoxShadow> {
+    shadow(&[(25., 50., -12., 64)])
+}
+#[test]
+fn card_shadow_uses_half_css_blur() {
+    let layers = shadow_sm();
+    assert_eq!(layers.len(), 2);
+    assert_eq!(layers[0].blur_radius, gpui::px(1.5));
+    assert_eq!(layers[1].spread_radius, gpui::px(-1.));
+    assert_eq!(shadow_2xl()[0].blur_radius, gpui::px(25.));
+}
+
 pub const LIGHT: Palette = Palette {
     stage: 0xffffff,
     accent: 0,

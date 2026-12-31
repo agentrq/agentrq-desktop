@@ -193,7 +193,7 @@ fn chip(
         name.clone(),
         if selected {
             Palette {
-                line: p.accent,
+                hover: p.accent,
                 ..p
             }
         } else {
@@ -236,7 +236,7 @@ fn card(p: Palette) -> Div {
         .bg(rgb(p.stage))
         .border_1()
         .border_color(rgb(p.line))
-        .shadow_sm()
+        .shadow(ui::theme::shadow_sm())
 }
 fn scroll(id: &str) -> Stateful<Div> {
     column()
@@ -453,7 +453,11 @@ impl Desktop {
         let failed = match result {
             Ok(data) => data["error"]
                 .as_str()
-                .or_else(|| data["conflict"].as_str().map(|_| "it changed on the server"))
+                .or_else(|| {
+                    data["conflict"]
+                        .as_str()
+                        .map(|_| "it changed on the server")
+                })
                 .map(String::from)
                 .ok_or(data["launchError"].as_str().map(String::from)),
             Err(e) => Ok(failure(e)),
@@ -635,6 +639,45 @@ fn confirm(
 ) -> Div {
     let key = id.to_owned();
     let mut line = actions().id(format!("confirm-{id}"));
+    if id == "delete" {
+        use ui::forms::Action;
+        if t.work.get("confirm") == id {
+            line = line
+                .child(Action::Cancel.render(
+                    "cancel-delete",
+                    "Cancel",
+                    p,
+                    false,
+                    cx.listener(|t, _, _, cx| {
+                        t.work.set("confirm", "");
+                        cx.notify()
+                    }),
+                ))
+                .child(Action::Danger.render(
+                    "confirm-delete",
+                    label,
+                    p,
+                    false,
+                    cx.listener(move |t, _, _, cx| {
+                        t.work.set("confirm", "");
+                        run(t, cx);
+                        cx.notify()
+                    }),
+                ));
+        } else {
+            line = line.child(Action::QuietDanger.render(
+                "ask-delete",
+                label,
+                p,
+                false,
+                cx.listener(move |t, _, _, cx| {
+                    t.work.set("confirm", &key);
+                    cx.notify()
+                }),
+            ))
+        }
+        return div().child(line);
+    }
     if t.work.get("confirm") == id {
         line = line
             .child(chip("Cancel", false, p, cx, |t, _, _| {
@@ -745,9 +788,17 @@ mod tests {
                 assert!(toast.starts_with("Not saved: "), "{toast}");
                 for (answer, said, keeps) in [
                     (json!({}), "Created.", false),
-                    (json!({"launchError":"No agent."}), "Created. No agent.", false),
+                    (
+                        json!({"launchError":"No agent."}),
+                        "Created. No agent.",
+                        false,
+                    ),
                     (json!({"error":"No room."}), "Not saved: No room.", true),
-                    (json!({"conflict":"title"}), "Not saved: it changed on the server", true),
+                    (
+                        json!({"conflict":"title"}),
+                        "Not saved: it changed on the server",
+                        true,
+                    ),
                 ] {
                     draft(d);
                     d.answered_elsewhere("/workspaces/new", Ok(answer));

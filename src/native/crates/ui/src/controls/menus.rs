@@ -145,7 +145,7 @@ impl Controls {
             trigger
                 .rounded(px(6.))
                 .bg(rgb(fill))
-                .when(chosen, |el| el.shadow_sm())
+                .when(chosen, |el| el.shadow(crate::theme::shadow_sm()))
                 .on_hover(cx.listener(|this, hover, _, cx| {
                     this.hover_tool = *hover;
                     cx.notify()

@@ -88,7 +88,7 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
             .justify_center()
             .border_1()
             .border_color(rgb(p.line))
-            .shadow_sm()
+            .shadow(ui::theme::shadow_sm())
             .when(page == id, |d| d.bg(rgb(p.line)))
             .child(icon(svg, 14., if page == id { p.ink } else { p.quiet }))
     };
@@ -117,11 +117,7 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
                 .justify_center()
                 .border_1()
                 .border_color(rgb(p.line))
-                .child(icon(
-                    ui::icons::FILTERS,
-                    14.,
-                    p.quiet,
-                )),
+                .child(icon(ui::icons::FILTERS, 14., p.quiet)),
             );
     } else {
         tools = tools.child(tabs.take().unwrap())

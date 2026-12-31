@@ -85,6 +85,11 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if !workspace.is_empty() && label.is_empty() {
         crumb = crumb.child(o.link("WORKSPACE", ws.clone(), cx).h(px(16.5)))
     }
+    let size = if o.narrow { 18. } else { 20. };
+    let name = ui::rows::tracked(title, size, -0.025 * size, p.ink, FontWeight::BLACK)
+        .line_height(px(28.))
+        .min_w_0()
+        .truncate();
     let mut heading = col().flex_1().min_w_0().child(crumb);
     if !workspace.is_empty() && !label.is_empty() {
         heading = heading
@@ -92,26 +97,14 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 o.link("", ws.clone(), cx)
                     .aria_label(title.to_owned())
                     .min_w_0()
-                    .child(
-                        text(
-                            title.to_owned(),
-                            if o.narrow { 18. } else { 20. },
-                            28.,
-                            p.ink,
-                        )
-                        .min_w_0()
-                        .truncate(),
-                    )
+                    .child(name)
                     .h(px(28.))
                     .px_0()
-                    .justify_start()
-                    .font_weight(FontWeight::BLACK)
-                    .text_size(px(if o.narrow { 18. } else { 20. })),
+                    .justify_start(),
             )
             .child(text(s(&v["kind"]).to_string(), 11., 16.5, p.quiet))
     } else {
-        heading =
-            heading.child(text(title.to_owned(), 20., 28., p.ink).font_weight(FontWeight::BLACK))
+        heading = heading.child(name)
     }
     let mut header = line()
         .flex_none()
@@ -127,42 +120,32 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             if label == "Restart" && !machine_detail::can_restart(&v) {
                 continue;
             }
+            let colors = (if label == "Stop" {
+                ui::forms::Action::QuietDanger
+            } else {
+                ui::forms::Action::Secondary
+            })
+            .colors(p);
             header = header.child(
                 o.action(label, "", cx, move |o, _| {
                     o.open(label, o.data["session"].clone())
                 })
                 .aria_label(format!("{label} this session"))
                 .px_0()
-                .child(machine_detail::session_icon(
-                    label,
-                    if label == "Stop" {
-                        if p.stage == ui::theme::DARK.stage {
-                            0xff6467
-                        } else {
-                            0xe7000b
-                        }
-                    } else {
-                        p.ink
-                    },
-                ))
+                .justify_center()
+                .child(
+                    div()
+                        .size(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(machine_detail::session_icon(label, colors.ink)),
+                )
                 .size(px(38.))
                 .rounded(px(4.))
                 .border_1()
-                .bg(rgb(if p.stage == ui::theme::DARK.stage {
-                    0x18181b
-                } else {
-                    p.stage
-                }))
-                .border_color(rgb(
-                    match (label == "Stop", p.stage == ui::theme::DARK.stage) {
-                        (true, true) => 0x5a2024,
-                        (true, false) => 0xffc9c9,
-                        (false, true) => 0x3f3f46,
-                        _ => p.line,
-                    },
-                ))
-                .text_size(px(18.))
-                .text_color(rgb(if label == "Stop" { 0xe7000b } else { p.ink })),
+                .bg(rgb(colors.fill))
+                .border_color(rgb(colors.edge)),
             )
         }
     }

@@ -101,7 +101,9 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
         }
     }
     body.child(p.field("confirmation", &format!("Type {name} to confirm"), "", cx))
-        .child(row().child(p.choose("Close", "", cx)).child(p.button(
+        .child(row().child(p.choose("Close", "", cx)).child(p.action(
+            ui::forms::Action::Danger,
+            !matches(p.fields["confirmation"].read(cx).value(), &name),
             if account {
                 "Delete my account"
             } else {

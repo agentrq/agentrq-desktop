@@ -15,6 +15,123 @@ use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use gpui::{prelude::*, *};
 use std::{rc::Rc, time::Instant};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Primary,
+    Secondary,
+    Cancel,
+    QuietDanger,
+    Danger,
+}
+#[derive(Clone, Copy)]
+pub struct Colors {
+    pub fill: u32,
+    pub ink: u32,
+    pub edge: u32,
+    pub hover: u32,
+}
+impl Action {
+    pub fn colors(self, p: Palette) -> Colors {
+        let dark = p.stage == DARK.stage;
+        match self {
+            Self::Primary => Colors {
+                fill: p.accent,
+                ink: p.stage,
+                edge: p.accent,
+                hover: p.accent,
+            },
+            Self::Secondary => Colors {
+                fill: p.stage,
+                ink: p.button,
+                edge: if dark { p.rail } else { p.line },
+                hover: p.hover,
+            },
+            Self::Cancel => Colors {
+                fill: p.stage,
+                ink: if dark { 0xd4d4d8 } else { 0x4a5565 },
+                edge: p.stage,
+                hover: if dark { p.hover } else { 0xf3f4f6 },
+            },
+            Self::QuietDanger => Colors {
+                fill: p.stage,
+                ink: if dark { 0xff6467 } else { 0xe7000b },
+                edge: if dark { 0x4d181b } else { 0xffc9c9 },
+                hover: if dark { 0x2f1a1e } else { 0xfef2f2 },
+            },
+            Self::Danger => Colors {
+                fill: 0xe7000b,
+                ink: 0xffffff,
+                edge: 0xe7000b,
+                hover: 0xc10007,
+            },
+        }
+    }
+    pub fn render(
+        self,
+        id: impl Into<ElementId>,
+        label: &str,
+        p: Palette,
+        disabled: bool,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let c = self.colors(p);
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label.to_owned())
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .max_w_full()
+            .flex_none()
+            .h(px(38.))
+            .px(px(if self == Self::Cancel { 16. } else { 20. }))
+            .rounded(px(4.))
+            .border_1()
+            .when(self != Self::Cancel, |d| {
+                d.bg(rgb(c.fill)).border_color(rgb(c.edge))
+            })
+            .when(disabled, |d| d.opacity(0.3))
+            .when(!disabled, |d| {
+                d.focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .hover(move |s| match self {
+                        Self::Primary => s.opacity(0.9),
+                        Self::Danger => s.bg(rgb(c.hover)).border_color(rgb(c.hover)),
+                        _ => s.bg(rgb(c.hover)),
+                    })
+                    .active(|s| s.opacity(0.85))
+                    .focus_visible(crate::rows::focus_ring)
+                    .on_click(click)
+            })
+            .child(
+                crate::typography::Style::Button
+                    .text(label.to_uppercase(), p)
+                    .text_color(rgb(c.ink)),
+            )
+    }
+}
+#[::core::prelude::v1::test]
+fn danger_is_solid_only_at_confirmation() {
+    for p in [crate::theme::LIGHT, DARK] {
+        let first = Action::QuietDanger.colors(p);
+        let last = Action::Danger.colors(p);
+        assert_eq!(first.fill, p.stage);
+        assert_ne!(first.ink, p.ink);
+        assert_ne!(first.edge, p.line);
+        assert_ne!(first.fill, first.hover);
+        assert_eq!(
+            (last.fill, last.ink, last.hover),
+            (0xe7000b, 0xffffff, 0xc10007)
+        );
+        assert_eq!(Action::Primary.colors(p).ink, p.stage);
+        assert_eq!(Action::Secondary.colors(p).hover, p.hover);
+        assert_ne!(Action::Cancel.colors(p).ink, p.stage);
+    }
+}
+
 fn toggled(on: bool) -> Toggled {
     if on { Toggled::True } else { Toggled::False }
 }
@@ -441,7 +558,7 @@ impl Render for Select {
                 .border_1()
                 .border_color(rgb(p.line))
                 .rounded(px(12.))
-                .shadow_lg()
+                .shadow(crate::theme::shadow_lg())
                 .p(px(8.))
                 .on_mouse_down_out(cx.listener(|v, e: &MouseDownEvent, _, cx| {
                     if !v.anchor.contains(&e.position) {

@@ -135,7 +135,7 @@ impl Ops {
             .p(px(if self.narrow { 16. } else { 24. }))
             .gap(px(24.))
             .bg(rgb(self.p.stage))
-            .shadow_sm()
+            .shadow(ui::theme::shadow_sm())
             .child(
                 col()
                     .gap(px(6.))

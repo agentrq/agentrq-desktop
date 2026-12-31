@@ -59,7 +59,7 @@ fn general(p: &Page, cx: &Ctx<Page>) -> View {
                     d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
                         .border_1()
                         .border_color(rgb(if p.dark { 0x3f3f46 } else { p.p.line }))
-                        .shadow_sm()
+                        .shadow(ui::theme::shadow_sm())
                 })
                 .child(
                     line(

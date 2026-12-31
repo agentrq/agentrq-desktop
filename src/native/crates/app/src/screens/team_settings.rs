@@ -502,20 +502,31 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     )))
                     .child(p.field("confirm", &format!("Type {name} to confirm."), "", cx))
                     .child(p.choose("Cancel", "", cx))
-                    .child(p.button("Delete team", cx, move |p, _, cx| {
-                        if !super::account_delete::matches(
+                    .child(p.action(
+                        ui::forms::Action::Danger,
+                        !super::account_delete::matches(
                             p.fields["confirm"].read(cx).value(),
-                            s(&p.data["team"]["name"]),
-                        ) {
-                            p.error = "The team name does not match.".into();
-                            return;
-                        }
-                        p.run(
-                            request!(r::delete_teams_team_id(&p.segment(2)).query("version", v)),
-                            |p, _, cx| p.go("/", cx),
-                            cx,
-                        )
-                    }))
+                            &name,
+                        ),
+                        "Delete team",
+                        cx,
+                        move |p, _, cx| {
+                            if !super::account_delete::matches(
+                                p.fields["confirm"].read(cx).value(),
+                                s(&p.data["team"]["name"]),
+                            ) {
+                                p.error = "The team name does not match.".into();
+                                return;
+                            }
+                            p.run(
+                                request!(
+                                    r::delete_teams_team_id(&p.segment(2)).query("version", v)
+                                ),
+                                |p, _, cx| p.go("/", cx),
+                                cx,
+                            )
+                        },
+                    ))
             } else {
                 b = b
                     .child(p.heading("Delete Team"))

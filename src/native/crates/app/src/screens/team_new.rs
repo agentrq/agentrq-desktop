@@ -26,33 +26,35 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         .card()
         .when(first, |d| d.child(p.heading("Create your first team")))
         .child(name)
-        .child(
-            row()
-                .justify_end()
-                .child(p.button("Create", cx, |p, _, cx| {
-                    let name = p.value("name", cx);
-                    if !valid(&name) {
-                        p.error = "Enter a team name of up to 100 characters.".into();
-                        return;
-                    }
-                    p.run(
-                        request!(r::post_teams(&r::TeamNameRequest {
-                            name: Some(name),
-                            ..Default::default()
-                        })),
-                        |p, v, cx| {
-                            p.go(
-                                &format!("/teams/{}/settings?tab=invitations", s(&v["id"])),
-                                cx,
-                            )
-                        },
-                        cx,
-                    )
-                })),
-        );
+        .child(row().justify_end().child(p.action(
+            ui::forms::Action::Primary,
+            !valid(&p.value("name", cx)),
+            "Create",
+            cx,
+            |p, _, cx| {
+                let name = p.value("name", cx);
+                if !valid(&name) {
+                    p.error = "Enter a team name of up to 100 characters.".into();
+                    return;
+                }
+                p.run(
+                    request!(r::post_teams(&r::TeamNameRequest {
+                        name: Some(name),
+                        ..Default::default()
+                    })),
+                    |p, v, cx| {
+                        p.go(
+                            &format!("/teams/{}/settings?tab=invitations", s(&v["id"])),
+                            cx,
+                        )
+                    },
+                    cx,
+                )
+            },
+        )));
     let count = list(&invites["invitations"]).len();
     let body=col().max_w(px(544.)).gap(px(16.)).child(form).child(p.card().child(p.heading("Import a team"))
- .child(p.help("Bring in a file that Export the team downloaded on another server. The best order to import is: the team, then your account, then the same team file once more. Your account is imported in Your Data, and that last import adds only what is missing. Nobody else comes in with a file, so invite your teammates afterwards. Imports take up to 16 MB.")).child(import))
+ .child(ui::typography::Style::Help.text("Bring in a file that Export the team downloaded on another server. The best order to import is: the team, then your account, then the same team file once more. Your account is imported in Your Data, and that last import adds only what is missing. Nobody else comes in with a file, so invite your teammates afterwards. Imports take up to 16 MB.", p.p)).child(import))
  .child(if count==0{p.help("You have no invitations.")}else{p.link(&format!("Invitations ({count})"),"/invitations",cx)});
     p.layout(if first{"Teams"}else{"Create a team"},"Teams let you see each other's workspaces and tasks, read-only. You choose which of yours to share.",body)
 }

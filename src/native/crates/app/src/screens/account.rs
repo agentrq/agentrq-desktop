@@ -197,39 +197,34 @@ impl Page {
         cx: &Context<Self>,
         act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Div {
+        self.action(ui::forms::Action::Primary, false, label, cx, act)
+    }
+    pub fn action(
+        &self,
+        style: ui::forms::Action,
+        disabled: bool,
+        label: &str,
+        cx: &Context<Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Div {
         let index = self.serial.get();
         self.serial.set(index + 1);
-        div().flex().max_w_full().flex_shrink_0().child(
-            div()
-                .max_w_full()
-                .id(("account-action", index))
-                .role(Role::Button)
-                .aria_label(label.to_owned())
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(px(38.))
-                .px(px(21.))
-                .rounded(px(4.))
-                .bg(rgb(self.p.accent))
-                .text_color(rgb(if self.dark { 0x18181b } else { 0xffffff }))
-                .text_size(px(11.))
-                .line_height(px(20.))
-                .font_weight(FontWeight::BLACK)
-                .hover(|d| d.opacity(0.9))
-                .focus_visible(|d| d.border_2().border_color(rgb(0x51a2ff)))
-                .child(label.to_uppercase())
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    if this.busy {
-                        return;
+        div()
+            .flex()
+            .max_w_full()
+            .flex_shrink_0()
+            .child(style.render(
+                ("account-action", index),
+                label,
+                self.p,
+                disabled || self.busy,
+                cx.listener(move |this, _, w, cx| {
+                    if !this.busy {
+                        act(this, w, cx);
+                        cx.notify()
                     }
-                    act(this, w, cx);
-                    cx.notify()
-                })),
-        )
+                }),
+            ))
     }
     pub fn link(&self, label: &str, path: impl Into<String>, cx: &Context<Self>) -> Div {
         let path = path.into();
@@ -485,7 +480,7 @@ impl Page {
             .border_1()
             .border_color(rgb(if self.dark { self.p.line } else { 0xf3f4f6 }))
             .rounded(px(4.))
-            .shadow_sm()
+            .shadow(ui::theme::shadow_sm())
     }
     pub fn title(&self, t: impl Into<gpui::SharedString>) -> Div {
         line(t, 20., 25., self.p.ink).font_weight(FontWeight::BLACK)
@@ -738,7 +733,8 @@ impl Page {
         mode: ui::editor::Mode,
         cx: &mut Context<Self>,
     ) -> Div {
-        if !self.fields.contains_key(key) {
+        let new = !self.fields.contains_key(key);
+        if new {
             self.originals.insert(key.into(), value.to_owned());
         }
         let editor = self
@@ -752,6 +748,14 @@ impl Page {
                 })
             })
             .clone();
+        if new && matches!(key, "name" | "confirm" | "confirmation") {
+            cx.subscribe(&editor, |_, _, event, cx| {
+                if matches!(event, ui::editor::EditorEvent::Changed) {
+                    cx.notify()
+                }
+            })
+            .detach();
+        }
         let original = self.originals.entry(key.into()).or_default();
         let conflict = editor.update(cx, |e, cx| {
             e.disabled = self.busy;
@@ -773,7 +777,7 @@ impl Page {
             .child(if matches!(key, "confirm" | "confirmation") {
                 line(label.to_owned(), 12., 16., self.p.quiet).font_weight(FontWeight::MEDIUM)
             } else {
-                line(label.to_uppercase(), 10., 15., self.p.quiet).font_weight(FontWeight::BOLD)
+                ui::typography::Style::Label.text(label.to_owned(), self.p)
             })
             .child(editor)
             .when(conflict, |d| {
@@ -798,7 +802,12 @@ impl Page {
     }
     pub fn choose(&self, label: &str, mode: &str, cx: &Context<Self>) -> Div {
         let mode = mode.to_owned();
-        self.button(label, cx, move |p, _, _| p.set_mode(&mode))
+        let style = match mode.as_str() {
+            "delete" => ui::forms::Action::QuietDanger,
+            "" => ui::forms::Action::Cancel,
+            _ => ui::forms::Action::Primary,
+        };
+        self.action(style, false, label, cx, move |p, _, _| p.set_mode(&mode))
     }
     pub fn refresh(&mut self) {
         self.team_changed = false;
@@ -883,7 +892,7 @@ impl Page {
                         } else {
                             self.p.ink
                         }))
-                        .shadow_sm()
+                        .shadow(ui::theme::shadow_sm())
                     })
                     .child(ui::icons::icon(&format!("<path d=\"{svg}\"/>"), 16., ink))
                     .child(

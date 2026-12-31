@@ -729,7 +729,7 @@ pub fn tabs(
                     key(j, w, cx);
                     cx.stop_propagation()
                 })
-                .when(i == selected, |d| d.bg(rgb(p.stage)).shadow_sm())
+                .when(i == selected, |d| d.bg(rgb(p.stage)).shadow(crate::theme::shadow_sm()))
                 .px(px(10.))
                 .h(px(24.))
                 .child(text(

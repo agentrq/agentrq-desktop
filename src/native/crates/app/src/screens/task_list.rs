@@ -25,7 +25,7 @@ impl Desktop {
                         .rounded(px(8.))
                         .justify_center()
                         .bg(rgb(p.stage))
-                        .shadow_sm()
+                        .shadow(ui::theme::shadow_sm())
                         .border_1()
                         .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
                         .child(icon(svg, 14., p.quiet)),
@@ -68,7 +68,7 @@ impl Desktop {
                     .justify_center()
                     .when(id == filter, |d| {
                         d.bg(rgb(if self.dark { p.rail } else { p.stage }))
-                            .shadow_sm()
+                            .shadow(ui::theme::shadow_sm())
                     })
                     .child(icon(
                         svg,
@@ -91,7 +91,7 @@ impl Desktop {
                 .gap(px(8.))
                 .h(px(32.))
                 .bg(rgb(p.ink))
-                .shadow_sm()
+                .shadow(ui::theme::shadow_sm())
                 .rounded(px(4.))
                 .child(icon(ui::icons::ADD, 14., ink))
                 .when(!narrow, |d| {

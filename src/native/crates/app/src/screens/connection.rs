@@ -15,7 +15,7 @@ pub(super) fn brand(p: Palette, subtitle: &str) -> Div {
                 .size(px(64.))
                 .rounded(px(16.))
                 .justify_center()
-                .shadow_xl()
+                .shadow(ui::theme::shadow_xl())
                 .child(icon(
                     r#"<rect x="1.3333" y="1.3333" width="21.3333" height="21.3333" rx="5.3333" fill="black" stroke="none" transform="rotate(3 12 12)"/>"#,
                     72.,
@@ -103,7 +103,7 @@ impl Desktop {
             .rounded(px(24.))
             .border_1()
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-            .shadow_2xl()
+            .shadow(ui::theme::shadow_2xl())
             .child(brand(p, "Connect to your workspace server").mb(px(40.)))
             .child(addr);
         if let Some(message) = &self.toast {

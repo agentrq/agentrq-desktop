@@ -174,7 +174,7 @@ fn sections(o: &Ops, cx: &mut Cx) -> Div {
             .rounded(px(2.))
             .px(px(16.))
             .gap(px(12.))
-            .when(active, |d| d.bg(rgb(p.ink)).shadow_sm())
+            .when(active, |d| d.bg(rgb(p.ink)).shadow(ui::theme::shadow_sm()))
             .child(icon(path, 16., color))
             .child(ui::rows::tracked(
                 &label.to_uppercase(),
@@ -195,7 +195,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
     let running = rows.iter().filter(|s| live(s)).count();
     let mut page = o
         .card()
-        .shadow_sm()
+        .shadow(ui::theme::shadow_sm())
         .p(px(if o.narrow { 24. } else { 32. }))
         .gap(px(16.))
         .bg(rgb(if dark { 0x18181b } else { p.stage }))
@@ -914,9 +914,16 @@ fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(o.action("restart-machine", "Restart daemon", cx, |o, _| {
                 o.open("Daemon", o.data["machine"].clone())
             }))
-            .child(o.action("delete", "Delete machine", cx, |o, _| {
-                o.open("Remove machine", o.data["machine"].clone())
-            })),
+            .child(ui::forms::Action::QuietDanger.render(
+                "delete",
+                "Delete machine",
+                o.p,
+                o.busy,
+                cx.listener(|o, _, _, cx| {
+                    o.open("Remove machine", o.data["machine"].clone());
+                    cx.notify()
+                }),
+            )),
     )
 }
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
