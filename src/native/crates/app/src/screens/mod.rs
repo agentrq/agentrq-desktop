@@ -11,7 +11,6 @@ mod account_files;
 mod account_icons;
 mod account_settings;
 pub(crate) mod operations;
-mod analytics;
 mod billing;
 mod connection;
 mod git_hub_callback;
@@ -125,7 +124,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V032" => return Outlet::Workspace,
         "V033" => return Outlet::Workspace,
         "V034" => workspace_settings::render,
-        "V036" => analytics::render,
+        "V036" => return Outlet::Workspace,
         _ => panic!("unregistered screen {id}"),
     })
 }

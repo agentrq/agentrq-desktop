@@ -21,6 +21,8 @@ macro_rules! call {
         move |api: Api| async move { Ok(serde_json::to_value(req.send(&api).await?)?) }
     }};
 }
+#[path = "analytics.rs"]
+mod analytics;
 #[path = "paused_work.rs"]
 mod paused_work;
 #[path = "scheduled_task_instances.rs"]
@@ -35,6 +37,7 @@ mod workspace_form;
 #[derive(Default)]
 pub(super) struct Pages {
     stack: bool,
+    charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
     files: HashMap<String, Vec<std::path::PathBuf>>,
     schedules: HashMap<String, Entity<ui::forms::ScheduleInput>>,
     originals: HashMap<String, Value>,
@@ -82,6 +85,7 @@ impl Pages {
         self.values.retain(|(k, _), _| k != path);
     }
     fn refresh(&mut self) {
+        self.charts.clear();
         self.revision += 1;
         self.loading = false;
         self.error.clear();
@@ -205,6 +209,7 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
+            "V036" => analytics::render(self, p, small, cx),
             "V027" => task_form::render(self, p, small, cx),
             "V032" => workspace_detail::render(self, p, small, cx),
             "V023" => scheduled_task_instances::render(self, p, small, cx),
