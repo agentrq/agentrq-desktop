@@ -81,8 +81,10 @@ impl Editor {
     pub fn set_value(&mut self, value: &str, cx: &mut Context<Self>) {
         self.buffer = Buffer::default();
         self.buffer.current.text = self.normalize(value);
-        self.buffer.current.cursor = self.value().len();
-        self.buffer.current.anchor = self.value().len();
+        if !matches!(self.mode, Mode::TextArea(_)) {
+            self.buffer.current.cursor = self.value().len();
+            self.buffer.current.anchor = self.value().len();
+        }
         self.manual_scroll = false;
         self.active = 0;
         self.dismissed = false;
@@ -142,16 +144,23 @@ impl Editor {
             .partition_point(|line| line.range.start <= index)
             .saturating_sub(1)
     }
+    fn line_height(&self) -> f32 {
+        if matches!(self.mode, Mode::TextArea(_)) {
+            22.75
+        } else {
+            LINE
+        }
+    }
     fn position(&self, index: usize) -> Point<Pixels> {
         let row = self.row(index);
         point(
             self.rows.get(row).map_or(px(0.), |r| r.x(index)),
-            px(row as f32 * LINE),
+            px(row as f32 * self.line_height()),
         )
     }
     fn hit(&self, pos: Point<Pixels>) -> usize {
         let rel = pos - self.bounds.origin + self.scroll;
-        let i = (f32::from(rel.y) / LINE).floor() as usize;
+        let i = (f32::from(rel.y) / self.line_height()).floor() as usize;
         self.rows
             .get(i)
             .map_or(self.value().len(), |r| r.hit(rel.x))
@@ -372,7 +381,7 @@ impl EntityInputHandler for Editor {
         };
         Some(Bounds::new(
             self.bounds.origin + start - self.scroll,
-            size(width.max(px(1.)), px(LINE)),
+            size(width.max(px(1.)), px(self.line_height())),
         ))
     }
     fn character_index_for_point(
@@ -391,8 +400,8 @@ impl Editor {
         let selection = self.buffer.current.selection();
         let origin = bounds.origin - self.scroll;
         for (i, row) in self.rows.iter().enumerate() {
-            let pos = origin + point(px(0.), px(i as f32 * LINE));
-            if pos.y + px(LINE) < bounds.top() || pos.y > bounds.bottom() {
+            let pos = origin + point(px(0.), px(i as f32 * self.line_height()));
+            if pos.y + px(self.line_height()) < bounds.top() || pos.y > bounds.bottom() {
                 continue;
             }
             if focus {
@@ -401,7 +410,7 @@ impl Editor {
                     let width = (*a - *b).abs();
                     if r.start < selection.end && selection.start < r.end {
                         w.paint_quad(fill(
-                            Bounds::new(point(x, pos.y), size(width, px(LINE))),
+                            Bounds::new(point(x, pos.y), size(width, px(self.line_height()))),
                             rgba(0x3584e455),
                         ))
                     }
@@ -412,19 +421,24 @@ impl Editor {
                         .is_some_and(|m| m.contains(&r.start))
                     {
                         w.paint_quad(fill(
-                            Bounds::new(point(x, pos.y + px(LINE - 1.)), size(width, px(1.))),
+                            Bounds::new(
+                                point(x, pos.y + px(self.line_height() - 1.)),
+                                size(width, px(1.)),
+                            ),
                             rgb(self.palette.ink),
                         ))
                     }
                 }
             }
-            let _ = row.line.paint(pos, px(LINE), TextAlign::Left, None, w, cx);
+            let _ = row
+                .line
+                .paint(pos, px(self.line_height()), TextAlign::Left, None, w, cx);
         }
         if focus && selection.is_empty() {
             w.paint_quad(fill(
                 Bounds::new(
                     origin + self.position(selection.start),
-                    size(px(1.), px(LINE)),
+                    size(px(1.), px(self.line_height())),
                 ),
                 rgb(self.palette.ink),
             ))
@@ -438,10 +452,11 @@ impl Render for Editor {
         let multi = self.mode != Mode::Field;
         let focus = self.handle.is_focused(w);
         let width = self.bounds.size.width.max(px(1.));
-        self.rows = rows(self.value(), width, multi, p.button, w, cx);
-        let total = px(LINE * self.rows.len() as f32);
+        self.rows = rows(self.value(), width, self.mode, p.button, w, cx);
+        let line_height = self.line_height();
+        let total = px(line_height * self.rows.len() as f32);
         let height = if let Mode::TextArea(lines) = self.mode {
-            px(LINE * f32::from(lines.max(1)))
+            px(line_height * f32::from(lines.max(1)))
         } else if multi {
             total.clamp(px(28.), px(132.))
         } else {
@@ -449,7 +464,11 @@ impl Render for Editor {
         };
         let caret = self.position(self.buffer.current.cursor);
         if !self.manual_scroll {
-            self.scroll.y = self.scroll.y.min(caret.y).max(caret.y + px(LINE) - height);
+            self.scroll.y = self
+                .scroll
+                .y
+                .min(caret.y)
+                .max(caret.y + px(line_height) - height);
         }
         self.scroll.y = self.scroll.y.clamp(px(0.), (total - height).max(px(0.)));
         self.scroll.x = if multi || !focus || self.rows[0].line.width < width {
@@ -490,7 +509,7 @@ impl Render for Editor {
                     .cursor_text()
                     .on_key_down(cx.listener(Self::key))
                     .on_scroll(cx.listener(move |v, e: &ScrollEvent, _, cx| {
-                        let y = (v.scroll.y - e.delta.pixel_delta(px(LINE)).y)
+                        let y = (v.scroll.y - e.delta.pixel_delta(px(line_height)).y)
                             .clamp(px(0.), (total - height).max(px(0.)));
                         if v.scroll.y != y {
                             v.scroll.y = y;
@@ -545,7 +564,13 @@ impl Render for Editor {
             } else {
                 p.line
             }))
-            .bg(rgb(if dark && composer { p.line } else { p.stage }))
+            .bg(rgb(if dark && composer {
+                p.line
+            } else if dark && matches!(self.mode, Mode::TextArea(_)) {
+                0x09090b
+            } else {
+                p.stage
+            }))
             .when(self.disabled, |d| d.opacity(0.5))
             .child(
                 div()

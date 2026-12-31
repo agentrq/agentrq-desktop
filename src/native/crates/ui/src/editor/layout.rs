@@ -41,14 +41,19 @@ impl Row {
 pub(super) fn rows(
     text: &str,
     width: Pixels,
-    multiline: bool,
+    mode: super::Mode,
     color: u32,
     w: &Window,
     cx: &App,
 ) -> Vec<Row> {
-    let size = px(if multiline { 13. } else { 14. });
+    let multiline = mode != super::Mode::Field;
+    let size = px(if mode == super::Mode::Composer {
+        13.
+    } else {
+        14.
+    });
     let mut font = font("Inter");
-    if multiline {
+    if mode == super::Mode::Composer {
         font.weight = FontWeight::MEDIUM
     }
     let mut wrapper = cx.text_system().line_wrapper(font.clone(), size);

@@ -53,6 +53,7 @@ impl Desktop {
     }
     pub(super) fn route_changed(&mut self) {
         self.request += 1;
+        self.work.leave();
         self.preview = None;
         self.trajectory = false;
         let team = self.team().trim_start_matches("/teams/").to_string();
@@ -102,6 +103,7 @@ impl Desktop {
                 self.route_changed()
             }
             Update::SignedOut => {
+                self.work = Default::default();
                 self.close_guest(cx);
                 if cx.has_global::<terminal::SessionClient>() {
                     cx.remove_global::<terminal::SessionClient>();

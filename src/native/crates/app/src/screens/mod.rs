@@ -50,7 +50,6 @@ mod workflow_detail;
 mod workflows;
 mod workspace_analytics;
 mod workspace_detail;
-mod workspace_form;
 mod workspace_settings;
 
 pub struct Screen<'a> {
@@ -80,6 +79,7 @@ impl Screen<'_> {
 pub enum Outlet {
     Operations(&'static str),
     Account(account::Draw),
+    Workspace,
     Tasks,
     Conversation,
     Page(fn(&Screen) -> Div),
@@ -132,7 +132,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V030" => workflows::render,
         "V031" => workspace_analytics::render,
         "V032" => workspace_detail::render,
-        "V033" => workspace_form::render,
+        "V033" => return Outlet::Workspace,
         "V034" => workspace_settings::render,
         "V036" => analytics::render,
         _ => panic!("unregistered screen {id}"),

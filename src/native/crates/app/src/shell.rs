@@ -28,6 +28,8 @@ mod sidebar;
 mod task_detail;
 #[path = "screens/task_list.rs"]
 mod task_list;
+#[path = "screens/work.rs"]
+mod work;
 
 const BACK: &str = r#"<path d="M15 18l-6-6 6-6"/>"#;
 const PLUS: &str = r#"<path d="M5 12h14m-7-7v14"/>"#;
@@ -63,6 +65,7 @@ pub struct Desktop {
     panel: bool,
     preview: Option<(String, content::preview::Preview, bool)>,
     connection: connection::Connection,
+    work: work::Pages,
     profile: String,
     pending_file: Option<guest::Attachment>,
     request: u64,
@@ -179,6 +182,7 @@ impl Desktop {
             request: 0,
             preview: None,
             connection: Default::default(),
+            work: Default::default(),
             profile: "demo".into(),
             account: if demo { "Kai Patel" } else { "Sign in" }.into(),
         }
@@ -226,6 +230,9 @@ impl Desktop {
         }
         let k = &event.keystroke;
         let cmd = k.modifiers.control || k.modifiers.platform;
+        if !k.modifiers.alt && !matches!(k.key.as_str(), "escape" | "tab") && self.work.editing(_w, cx) {
+            return;
+        }
         if !self.demo && !self.connection.signed && k.key != "tab" {
             return;
         }
@@ -676,6 +683,7 @@ impl Render for Desktop {
                         w,
                         cx,
                     ),
+                    Outlet::Workspace => self.workspace_page(id, p, width, cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
                     Outlet::Conversation => self.conversation(p, narrow, cx),
                     Outlet::Page(render) => render(&Screen {

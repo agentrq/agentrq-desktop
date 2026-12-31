@@ -1,0 +1,344 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Native workspace pages share editor lifetimes, navigation and the signed-in client.
+use super::*;
+use client::{
+    api::{Api, Result as ApiResult},
+    routes as r,
+};
+use serde_json::{Value, json};
+use std::rc::Rc;
+use ui::editor::{Editor, EditorEvent, Mode};
+
+type Cx<'a> = Context<'a, Desktop>;
+
+// Keep route constructors typed. The view can also consume an offline fixture.
+macro_rules! call {
+    ($req:expr) => {{
+        let req = $req;
+        move |api: Api| async move { Ok(serde_json::to_value(req.send(&api).await?)?) }
+    }};
+}
+#[path = "workspace_form.rs"]
+mod workspace_form;
+
+#[derive(Default)]
+pub(super) struct Pages {
+    stack: bool,
+    session: Rc<()>,
+    route: String,
+    fields: HashMap<(String, String), Entity<Editor>>,
+    values: HashMap<(String, String), String>,
+    data: Option<Value>,
+    loading: bool,
+    saving: bool,
+    error: String,
+    revision: u64,
+}
+fn base(path: &str) -> &str {
+    path.split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/')
+}
+impl Pages {
+    pub(super) fn leave(&mut self) {
+        self.refresh();
+        self.route.clear();
+    }
+    pub(super) fn editing(&self, w: &Window, cx: &Cx) -> bool {
+        self.fields
+            .values()
+            .any(|e| e.focus_handle(cx).is_focused(w))
+    }
+    fn key(&self, k: &str) -> (String, String) {
+        (base(&self.route).into(), k.into())
+    }
+    fn get(&self, k: &str) -> &str {
+        self.values.get(&self.key(k)).map_or("", String::as_str)
+    }
+    fn set(&mut self, k: &str, v: impl Into<String>) {
+        self.values.insert(self.key(k), v.into());
+    }
+    fn clear(&mut self) {
+        let path = base(&self.route);
+        self.fields.retain(|(k, _), _| k != path);
+        self.values.retain(|(k, _), _| k != path);
+    }
+    fn refresh(&mut self) {
+        self.revision += 1;
+        self.loading = false;
+        self.error.clear();
+        self.data = None;
+    }
+    fn value(&self, k: &str, cx: &Cx) -> String {
+        self.fields
+            .get(&self.key(k))
+            .map(|e| e.read(cx).value().to_string())
+            .unwrap_or_default()
+    }
+    fn replace(&mut self, k: &str, s: &str, cx: &mut Cx) {
+        if let Some(e) = self.fields.get(&self.key(k)) {
+            e.update(cx, |e, cx| e.set_value(s, cx))
+        }
+    }
+}
+
+fn chip(
+    label: impl Into<String>,
+    selected: bool,
+    p: Palette,
+    cx: &Cx,
+    act: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let name = label.into();
+    button(
+        name.clone(),
+        name.clone(),
+        if selected {
+            Palette {
+                line: p.accent,
+                ..p
+            }
+        } else {
+            p
+        },
+        cx,
+        act,
+    )
+    .flex_shrink_0()
+    .justify_center()
+    .px(px(10.))
+    .h(px(27.))
+    .border_1()
+    .border_color(rgb(if selected { p.accent } else { p.rail }))
+    .when(selected, |b| b.bg(rgb(p.accent)))
+    .child(
+        text(name, 11., 16., if selected { p.stage } else { p.button })
+            .font_weight(FontWeight::SEMIBOLD),
+    )
+}
+fn link(label: impl Into<String>, to: impl Into<String>, p: Palette, cx: &Cx) -> Stateful<Div> {
+    let path = to.into();
+    chip(label, false, p, cx, move |t, _, _| t.visit(path.clone()))
+}
+fn heading(name: impl Into<SharedString>, small: bool, p: Palette) -> Div {
+    text(
+        name,
+        if small { 18. } else { 24. },
+        if small { 23. } else { 30. },
+        p.button,
+    )
+    .font_weight(FontWeight::BLACK)
+    .min_w_0()
+    .truncate()
+}
+fn caption(name: impl Into<SharedString>, p: Palette) -> Div {
+    text(name, 12., 16., p.button).font_weight(FontWeight::BOLD)
+}
+fn hint(name: impl Into<SharedString>, p: Palette) -> Div {
+    text(name, 11., 16., p.quiet).font_weight(FontWeight::MEDIUM)
+}
+fn card(p: Palette) -> Div {
+    column()
+        .flex_shrink_0()
+        .rounded(px(12.))
+        .bg(rgb(p.stage))
+        .border_1()
+        .border_color(rgb(p.line))
+        .shadow_sm()
+}
+fn scroll(id: &str) -> Stateful<Div> {
+    column()
+        .id(id.to_owned())
+        .min_h_0()
+        .flex_1()
+        .overflow_y_scroll()
+        .pb(px(80.))
+}
+fn actions() -> Div {
+    row().flex_wrap().gap(px(6.))
+}
+fn string<'a>(data: &'a Value, k: &str) -> &'a str {
+    data[k].as_str().unwrap_or_default()
+}
+fn list<'a>(data: &'a Value, k: &str) -> &'a [Value] {
+    data[k].as_array().map_or(&[], Vec::as_slice)
+}
+
+impl Desktop {
+    pub(super) fn workspace_page(&mut self, id: &str, p: Palette, width: f32, cx: &mut Cx) -> Div {
+        self.work.stack = width < 1024.;
+        let small = width < 768.;
+        if self.work.route != self.path {
+            self.work.refresh();
+            self.work.route = self.path.clone();
+        }
+        let mut page = column().size_full().min_w_0();
+        if !self.work.error.is_empty() {
+            page = page.child(
+                row()
+                    .p(px(10.))
+                    .gap(px(12.))
+                    .child(text(self.work.error.clone(), 12., 18., 0xef4444).flex_1())
+                    .child(chip("Retry", false, p, cx, |t, _, _| t.work.refresh())),
+            );
+        }
+        if self.work.saving {
+            page = page.child(hint("Saving…", p).p(px(8.)))
+        }
+        page.child(match id {
+            "V033" => workspace_form::render(self, p, small, cx),
+            _ => unreachable!(),
+        })
+    }
+    fn field(
+        &mut self,
+        k: &str,
+        initial: &str,
+        lines: u16,
+        p: Palette,
+        cx: &mut Cx,
+    ) -> Entity<Editor> {
+        let key = self.work.key(k);
+        let e = self.work.fields.entry(key.clone()).or_insert_with(|| {
+            let mode = if lines == 1 {
+                Mode::Field
+            } else {
+                Mode::TextArea(lines)
+            };
+            let e = cx.new(|cx| {
+                let mut e = Editor::new(mode, k, p, cx);
+                e.set_value(initial, cx);
+                e
+            });
+            cx.subscribe(&e, move |_, e, event, cx| {
+                if let EditorEvent::Changed = event {
+                    if key.1 == "Name" {
+                        let v = e.read(cx).value();
+                        let clean = workspace_form::live_name(v);
+                        if clean != v {
+                            e.update(cx, |e, cx| e.set_value(&clean, cx))
+                        }
+                    }
+                    cx.notify();
+                }
+            })
+            .detach();
+            e
+        });
+        if e.read(cx).palette.stage != p.stage {
+            e.update(cx, |e, cx| {
+                e.palette = p;
+                cx.notify()
+            });
+        }
+        e.clone()
+    }
+    fn load<F: Future<Output = ApiResult<Value>> + Send + 'static>(
+        &mut self,
+        demo: Value,
+        request: impl FnOnce(Api) -> F + Send + 'static,
+        cx: &mut Cx,
+    ) -> Option<Value> {
+        if self.demo {
+            return Some(demo);
+        }
+        if self.work.data.is_none() && !self.work.loading && self.work.error.is_empty() {
+            self.work.loading = true;
+            self.run_request(request, false, |t, data, _| t.work.data = Some(data), cx);
+        }
+        self.work.data.clone()
+    }
+    fn pending(&self, p: Palette) -> Div {
+        hint(
+            if self.work.loading {
+                "Loading…"
+            } else {
+                "Unable to load this page."
+            },
+            p,
+        )
+        .p(px(24.))
+    }
+    fn save<F: Future<Output = ApiResult<Value>> + Send + 'static>(
+        &mut self,
+        request: impl FnOnce(Api) -> F + Send + 'static,
+        done: impl FnOnce(&mut Desktop, Value, &mut Cx) + 'static,
+        cx: &mut Cx,
+    ) {
+        if self.work.saving {
+            return;
+        }
+        self.work.error.clear();
+        if self.demo {
+            done(self, Value::Null, cx);
+            return;
+        }
+        self.work.saving = true;
+        self.run_request(request, true, done, cx);
+    }
+    fn run_request<F: Future<Output = ApiResult<Value>> + Send + 'static>(
+        &mut self,
+        request: impl FnOnce(Api) -> F + Send + 'static,
+        write: bool,
+        done: impl FnOnce(&mut Desktop, Value, &mut Cx) + 'static,
+        cx: &mut Cx,
+    ) {
+        let api = cx
+            .try_global::<terminal::SessionClient>()
+            .map(|a| a.0.clone());
+        let session = self.work.session.clone();
+        let revision = self.work.revision;
+        let route = self.path.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let Some(api) = api else {
+                        return Err(client::api::Error::Expired);
+                    };
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?
+                        .block_on(request(api))
+                })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                if !Rc::ptr_eq(&session, &t.work.session) {
+                    return;
+                }
+                if write {
+                    t.work.saving = false;
+                    cx.notify()
+                }
+                if revision != t.work.revision || route != t.path {
+                    return;
+                }
+                if !write {
+                    t.work.loading = false
+                }
+                match result {
+                    Ok(data) => {
+                        if write {
+                            t.work.refresh()
+                        }
+                        done(t, data, cx)
+                    }
+                    Err(e) => {
+                        t.work.error = match e {
+                            client::api::Error::Network(_) | client::api::Error::Timeout => {
+                                "Offline. Check your connection and try again.".into()
+                            }
+                            _ => e.to_string(),
+                        }
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+}
