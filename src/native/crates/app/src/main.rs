@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Native desktop entry point. The OS owns the title bar and window controls.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod attachment;
 mod model;
 mod options;
@@ -57,7 +58,7 @@ fn main() -> std::io::Result<()> {
                 ..Default::default()
             }),
             app_id: Some(
-                system::app_icon::launcher_entry_name("agentrq-desktop-native")
+                system::app_icon::launcher_entry_name("agentrq-tauri")
                     .trim_end_matches(".desktop")
                     .to_owned(),
             ),
