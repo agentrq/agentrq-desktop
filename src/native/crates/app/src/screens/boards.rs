@@ -13,6 +13,9 @@ use std::future::Future;
 #[path = "kanban_board.rs"]
 mod kanban_board;
 
+#[path = "kanban.rs"]
+mod kanban;
+
 #[derive(Default)]
 pub(super) struct Pages {
     board: kanban_board::State,
@@ -90,6 +93,7 @@ impl Desktop {
         self.launch_picker(p, w, cx);
         match id {
             "V013" => self.kanban_page(p, compact, cx),
+            "V014" => self.global_board(p, compact, cx),
             _ => unreachable!(),
         }
     }

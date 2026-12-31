@@ -19,7 +19,6 @@ mod hook_registration;
 mod invitation;
 mod invitation_accept;
 mod invitations;
-mod kanban;
 mod license_locked;
 mod login;
 mod machine_detail;
@@ -111,7 +110,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V011" => hook_registration::render,
         "V012" => return Outlet::Operations("V012"),
         "V013" => return Outlet::Boards,
-        "V014" => kanban::render,
+        "V014" => return Outlet::Boards,
         "V015" => return Outlet::Account(license_locked::render),
         "V016" => login::render,
         "V017" => machine_detail::render,

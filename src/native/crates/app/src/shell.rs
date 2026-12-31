@@ -219,7 +219,7 @@ impl Desktop {
     }
     fn team(&self) -> &str {
         if self.path.starts_with("/teams/") {
-            self.path.split_once("/tasks").map_or("", |v| v.0)
+            self.path.split_once("/tasks").or_else(|| self.path.split_once("/kanban")).or_else(|| self.path.split_once("/pano")).map_or("", |v| v.0)
         } else {
             ""
         }
