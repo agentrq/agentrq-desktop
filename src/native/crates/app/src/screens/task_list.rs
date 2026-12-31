@@ -21,7 +21,8 @@ impl Desktop {
             ] {
                 toolbar = toolbar.child(
                     button(id, id, p, cx, move |t, _, _| t.popup = Some(popup))
-                        .size(px(32.)).rounded(px(8.))
+                        .size(px(32.))
+                        .rounded(px(8.))
                         .justify_center()
                         .bg(rgb(p.stage))
                         .shadow_sm()
@@ -31,11 +32,16 @@ impl Desktop {
                 );
             }
         } else {
-            let mut switch = bar(p);
-            for (id, svg) in VIEWS {
-                if !self.team().is_empty() && id == "pending" {
-                    continue;
-                }
+            let mut switch = bar(p)
+                .id("views")
+                .role(Role::TabList)
+                .aria_label("Task views");
+            let team = !self.team().is_empty();
+            for (index, (id, svg)) in VIEWS
+                .into_iter()
+                .filter(|(id, _)| !team || *id != "pending")
+                .enumerate()
+            {
                 let path = if id == "kanban" {
                     format!("{}/kanban", self.team())
                 } else {
@@ -53,7 +59,11 @@ impl Desktop {
                         cx,
                         move |t, _, _| t.visit(path.clone()),
                     )
-                    .w(px(30.)).rounded(px(4.))
+                    .role(Role::Tab)
+                    .aria_selected(id == filter)
+                    .on_key_down(ui::rows::tab_arrows(index, VIEWS.len() - usize::from(team)))
+                    .w(px(30.))
+                    .rounded(px(4.))
                     .h(px(28.))
                     .justify_center()
                     .when(id == filter, |d| {
@@ -90,6 +100,7 @@ impl Desktop {
             );
         let pad = if narrow { 24. } else { 16. };
         let mut items = Vec::new();
+        let mut position = 0;
         let tasks = self.search_tasks();
         for &status in groups(filter) {
             let mut rows: Vec<_> = tasks
@@ -117,7 +128,10 @@ impl Desktop {
                 continue;
             }
             items.push((status, rows.len(), None));
-            items.extend(rows.into_iter().map(|i| (status, 0, Some(i))));
+            items.extend(rows.into_iter().map(|i| {
+                position += 1;
+                (status, position, Some(i))
+            }));
         }
         let next = self
             .team()
@@ -125,10 +139,41 @@ impl Desktop {
             .then(|| self.board.pages.get(filter).copied().flatten())
             .flatten();
         let count = items.len() + usize::from(next.is_some());
+        let mut stops: Vec<_> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (_, _, task))| task.map(|_| index))
+            .collect();
+        let total = stops.len();
+        if next.is_some() {
+            stops.push(items.len());
+        }
+        let stops = std::rc::Rc::new(stops);
         let state = list_state(&mut self.lists, self.path.clone(), count);
         let list = list(
             state,
             cx.processor(move |this, index: usize, _, cx| {
+                let row_focus = this.navigation.target(&this.path, index);
+                let stops = stops.clone();
+                let navigate = cx.listener(move |t, e: &KeyDownEvent, w, cx| {
+                    if e.keystroke.modifiers != gpui::Modifiers::default() {
+                        return;
+                    }
+                    let Ok(position) = stops.binary_search(&index) else {
+                        return;
+                    };
+                    let row = match e.keystroke.key.as_str() {
+                        "home" => 0,
+                        "end" => stops.len() - 1,
+                        "up" => position.saturating_sub(1),
+                        "down" => (position + 1).min(stops.len() - 1),
+                        _ => return,
+                    };
+                    if position != row {
+                        t.reveal(t.path.clone(), stops[row], w, cx);
+                    }
+                    cx.stop_propagation();
+                });
                 if index == items.len() {
                     let name = crate::model::filter(&this.path).to_owned();
                     return column()
@@ -140,6 +185,8 @@ impl Desktop {
                             button("next-page", "Load More", p, cx, move |t, _, _| {
                                 t.dispatch(Command::Page(name.clone(), next.unwrap()))
                             })
+                            .when_some(row_focus, |d, h| d.track_focus(h))
+                            .on_key_down(navigate)
                             .h(px(29.))
                             .border_1()
                             .border_dashed()
@@ -221,12 +268,18 @@ impl Desktop {
                                 )
                             });
                     let selected = task.key.clone();
+                    let context = selected.clone();
                     let swipe = task.key.clone();
                     let menu_key = task.key.clone();
                     let review = task.key.clone();
 
                     section = section.child(
                         row()
+                            .id(("task-row", index))
+                            .role(Role::ListItem)
+                            .aria_label(format!("{}, {}, {}", task.title, name, label(status)))
+                            .aria_size_of_set(total)
+                            .aria_position_in_set(length)
                             .group("task-row")
                             .relative()
                             .flex_none()
@@ -234,11 +287,28 @@ impl Desktop {
                                 button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
                                     t.visit(path.clone())
                                 })
+                                .when_some(row_focus, |d, h| d.track_focus(h))
+                                .aria_description(format!("{name}, {}", label(status)))
+                                .on_key_down(navigate)
                                 .flex_col()
                                 .min_w_0()
                                 .flex_1()
                                 .when(this.team().is_empty(), |d| {
-                                    d.on_scroll(cx.listener(
+                                    d.on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
+                                        if e.keystroke.key == "f10"
+                                            && e.keystroke.modifiers
+                                                == (gpui::Modifiers {
+                                                    shift: true,
+                                                    ..Default::default()
+                                                })
+                                        {
+                                            t.selected = context.clone();
+                                            t.popup = Some(Popup::Task);
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .on_scroll(cx.listener(
                                         move |t, e: &gpui::ScrollEvent, _, cx| {
                                             let delta = e.delta.pixel_delta(px(16.));
                                             if delta.x < px(-8.) && delta.x.abs() > delta.y.abs() {
@@ -389,6 +459,10 @@ impl Desktop {
                     };
                     section = section.when(index > 0, |d| d.pt(px(16.))).child(
                         row()
+                            .id(("group-heading", index))
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .aria_label(format!("{title}, {length}"))
                             .gap(px(12.))
                             .h(px(15.))
                             .relative()
@@ -439,7 +513,15 @@ impl Desktop {
                     )
                     .child(toolbar),
             )
-            .child(list)
+            .child(
+                column()
+                    .id("task-list")
+                    .role(Role::List)
+                    .aria_label(format!("Tasks, {total}"))
+                    .flex_1()
+                    .min_h_0()
+                    .child(list),
+            )
     }
 }
 pub(super) const VIEWS: [(&str, &str); 6] = [
@@ -455,7 +537,10 @@ pub(super) const VIEWS: [(&str, &str); 6] = [
         "pending",
         r#"<path stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
     ),
-    ("ongoing", r#"<path stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>"#),
+    (
+        "ongoing",
+        r#"<path stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>"#,
+    ),
     (
         "completed",
         r#"<path stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,

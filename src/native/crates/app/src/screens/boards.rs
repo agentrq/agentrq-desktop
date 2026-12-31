@@ -226,7 +226,32 @@ impl Desktop {
         let width = self.chat_width(room);
         let handle = row()
             .id("chat-splitter")
+            .role(Role::Slider)
             .aria_label("Resize the chat")
+            .aria_numeric_value(width as f64)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(ui::rows::focus_ring)
+            .on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.modifiers != gpui::Modifiers::default() {
+                    return;
+                }
+                let requested = match e.keystroke.key.as_str() {
+                    "left" => width - 32.,
+                    "right" => width + 32.,
+                    "home" => 320.,
+                    "end" => room,
+                    "enter" => 480.,
+                    _ => return,
+                };
+                t.pages.chat_width = Some(split_width(
+                    requested,
+                    room - if t.collapsed { 0. } else { 256. },
+                ));
+                t.remember_width();
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .flex_none()
             .w(px(16.))
             .h_full()

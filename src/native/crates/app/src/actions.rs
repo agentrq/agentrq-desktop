@@ -304,7 +304,7 @@ impl Desktop {
         &mut self,
         k: Key,
         p: Palette,
-        w: &mut Window,
+        _w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(task) = self.board.task(&k) else {
@@ -321,7 +321,6 @@ impl Desktop {
             }
         })
         .detach();
-        w.focus(&field.focus_handle(cx), cx);
         self.rename = Some(field);
         self.selected = k;
         self.popup = Some(Popup::Rename);

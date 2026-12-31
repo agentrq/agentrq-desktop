@@ -57,6 +57,7 @@ pub struct Editor {
     /// Optional fixed-width face for source text.
     pub code_face: Option<&'static str>,
     pub disabled: bool,
+    pub error: Option<String>,
     /// A staged handoff may be submitted without a message.
     pub allow_empty: bool,
     buffer: Buffer,
@@ -86,6 +87,7 @@ impl Editor {
             code_face: None,
             inline: None,
             disabled: false,
+            error: None,
             allow_empty: false,
             buffer: Buffer::default(),
             rows: vec![],
@@ -570,6 +572,14 @@ impl Render for Editor {
                 Role::TextInput
             })
             .aria_label(self.label.clone())
+            .when_some(self.error.clone(), |d, error| {
+                d.aria_description(error)
+                    .a11y_synthetic_children(crate::rows::invalid)
+            })
+            .when(self.disabled, |d| {
+                d.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+            })
+            .focus_visible(crate::rows::focus_ring)
             .aria_value(self.value().to_owned())
             .when(!self.disabled, |d| {
                 d.key_context("NativeEditor")

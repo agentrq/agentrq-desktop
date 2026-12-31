@@ -6,6 +6,33 @@
 use crate::{icons::*, theme::*};
 use gpui::{prelude::*, *};
 
+/// GPUI exposes the underlying node here even for properties without a Div setter.
+pub fn announce(tree: &mut A11ySubtreeBuilder) {
+    tree.parent_node().set_live(accesskit::Live::Polite);
+}
+
+pub fn alert(tree: &mut A11ySubtreeBuilder) {
+    tree.parent_node().set_live(accesskit::Live::Assertive);
+}
+
+pub fn invalid(tree: &mut A11ySubtreeBuilder) {
+    tree.parent_node().set_invalid(accesskit::Invalid::True);
+}
+
+pub fn status_message(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    urgent: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .size(px(1.))
+        .role(if urgent { Role::Alert } else { Role::Status })
+        .aria_label(label)
+        .a11y_synthetic_children(if urgent { alert } else { announce })
+}
+
 /// An opaque ring leaves both the fill and the layout of the button intact.
 pub fn focus_ring(s: StyleRefinement) -> StyleRefinement {
     s.shadow(vec![
@@ -154,38 +181,34 @@ impl RenderOnce for SpacedLine {
         space_line(&mut line, self.spacing);
         let dots = shape("…".into());
         let width = line.width();
-        div()
-            .w(width)
-            .max_w_full()
-            .h(height)
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, cx| {
-                        let paint = |line: &ShapedLine, x, window: &mut Window, cx: &mut App| {
-                            let _ = line.paint(
-                                point(x, bounds.top()),
-                                height,
-                                TextAlign::Left,
-                                None,
-                                window,
-                                cx,
-                            );
-                        };
-                        if bounds.size.width >= width.floor() {
-                            paint(&line, bounds.left(), window, cx);
-                        } else {
-                            let end = line
-                                .index_for_x((bounds.size.width - dots.width()).max(px(0.)))
-                                .unwrap_or(0);
-                            let (prefix, _) = line.split_at(end);
-                            paint(&prefix, bounds.left(), window, cx);
-                            paint(&dots, bounds.left() + prefix.width(), window, cx);
-                        }
-                    },
-                )
-                .size_full(),
+        div().w(width).max_w_full().h(height).child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let paint = |line: &ShapedLine, x, window: &mut Window, cx: &mut App| {
+                        let _ = line.paint(
+                            point(x, bounds.top()),
+                            height,
+                            TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        );
+                    };
+                    if bounds.size.width >= width.floor() {
+                        paint(&line, bounds.left(), window, cx);
+                    } else {
+                        let end = line
+                            .index_for_x((bounds.size.width - dots.width()).max(px(0.)))
+                            .unwrap_or(0);
+                        let (prefix, _) = line.split_at(end);
+                        paint(&prefix, bounds.left(), window, cx);
+                        paint(&dots, bounds.left() + prefix.width(), window, cx);
+                    }
+                },
             )
+            .size_full(),
+        )
     }
 }
 

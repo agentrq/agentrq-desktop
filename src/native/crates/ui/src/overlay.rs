@@ -137,7 +137,21 @@ impl Overlay {
         }
     }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let mods = e.keystroke.modifiers;
+        if mods.control || mods.platform || mods.alt {
+            return;
+        }
         match e.keystroke.key.as_str() {
+            "tab" => self.tab(mods.shift, w, cx),
+            "home" | "end" if self.query.is_none() && !self.matches.is_empty() => {
+                self.active = if e.keystroke.key == "home" {
+                    0
+                } else {
+                    self.matches.len() - 1
+                };
+                self.scroll.scroll_to_reveal_item(self.active);
+                cx.notify();
+            }
             "escape" => self.close(Outcome::Dismissed, w, cx),
             "up" | "left" => self.step(true, w, cx),
             "down" | "right" => self.step(false, w, cx),
@@ -197,6 +211,7 @@ impl Render for Overlay {
             .occlude()
             .role(if menu { Role::Menu } else { Role::Dialog })
             .aria_label(self.options.title.clone())
+            .aria_description(self.options.description.clone())
             .bg(rgb(p.stage))
             .border_1()
             .border_color(rgb(p.line))
@@ -243,7 +258,20 @@ impl Render for Overlay {
             _ => card.w((viewport.width - px(32.)).max(px(0.)).min(px(448.))),
         };
         if let Some(query) = &self.query {
-            card = card.child(div().p(px(12.)).child(query.clone()))
+            let status = self.matches.get(self.active).map_or_else(
+                || "No results".to_owned(),
+                |&i| {
+                    format!(
+                        "{}, {} of {}",
+                        self.options.actions[i],
+                        self.active + 1,
+                        self.matches.len()
+                    )
+                },
+            );
+            card = card
+                .child(crate::rows::status_message("selection", status, false))
+                .child(div().p(px(12.)).child(query.clone()))
         } else if !menu {
             card = card
                 .child(
@@ -296,6 +324,11 @@ impl Render for Overlay {
             )
             .role(if menu { Role::MenuItem } else { Role::Button })
             .aria_selected(selected)
+            .aria_position_in_set(pos + 1)
+            .aria_size_of_set(this.matches.len())
+            .when(selected && this.query.is_none(), |d| {
+                d.aria_active_descendant()
+            })
             .flex_none()
             .px(px(12.))
             .h(px(if palette { 42. } else { 32. }))

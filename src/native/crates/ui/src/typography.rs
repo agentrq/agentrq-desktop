@@ -55,7 +55,16 @@ impl Style {
             Footer => (11., 700., 16.5, 0., if dark { p.muted } else { p.quiet }),
         };
         let label = label.into();
-        if spacing == 0. {
+        let heading = matches!(self, Page { .. } | Dialog | Login | Headline).then(|| {
+            div()
+                .id(format!("heading-{label}"))
+                .absolute()
+                .inset_0()
+                .role(gpui::Role::Heading)
+                .aria_level(if matches!(self, Dialog) { 2 } else { 1 })
+                .aria_label(label.clone())
+        });
+        let body = if spacing == 0. {
             div()
                 .text_size(px(size))
                 .font_weight(FontWeight(weight))
@@ -64,7 +73,8 @@ impl Style {
                 .child(label)
         } else {
             tracked(&label, size, spacing, color, FontWeight(weight)).line_height(px(line))
-        }
+        };
+        body.children(heading)
     }
 }
 

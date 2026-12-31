@@ -148,10 +148,24 @@ impl Render for Page {
         col()
             .size_full()
             .when(!self.error.is_empty(), |d| {
-                d.child(line(self.error.clone(), 13., 19., 0xef4444).p(px(12.)))
+                d.child(
+                    line(self.error.clone(), 13., 19., 0xef4444)
+                        .id("error")
+                        .role(Role::Alert)
+                        .aria_label(self.error.clone())
+                        .a11y_synthetic_children(ui::rows::alert)
+                        .p(px(12.)),
+                )
             })
             .when(!self.message.is_empty(), |d| {
-                d.child(line(self.message.clone(), 13., 19., self.p.quiet).p(px(12.)))
+                d.child(
+                    line(self.message.clone(), 13., 19., self.p.quiet)
+                        .id("notice")
+                        .role(Role::Status)
+                        .aria_label(self.message.clone())
+                        .a11y_synthetic_children(ui::rows::announce)
+                        .p(px(12.)),
+                )
             })
             .when(self.team_changed && !self.busy, |d| {
                 d.child(
@@ -432,9 +446,15 @@ impl Page {
                 d.child(line("Loading…", 14., 20., self.p.quiet))
             })
             .when(!self.error.is_empty(), |d| {
-                d.child(line(self.error.clone(), 14., 20., 0xef4444))
-                    .child(self.button("Try again", cx, |page, _, _| page.error.clear()))
-                    .child(self.link("Go to Tasks", "/", cx))
+                d.child(
+                    line(self.error.clone(), 14., 20., 0xef4444)
+                        .id("load-error")
+                        .role(Role::Alert)
+                        .aria_label(self.error.clone())
+                        .a11y_synthetic_children(ui::rows::alert),
+                )
+                .child(self.button("Try again", cx, |page, _, _| page.error.clear()))
+                .child(self.link("Go to Tasks", "/", cx))
             })
     }
     pub fn center(&self, body: Div) -> Div {
@@ -735,6 +755,7 @@ impl Page {
         let original = self.originals.entry(key.into()).or_default();
         let conflict = editor.update(cx, |e, cx| {
             e.disabled = self.busy;
+            e.error = (self.error == format!("Enter {key}.")).then(|| self.error.clone());
             e.palette = self.p;
             if *original != value {
                 if e.value() == original {

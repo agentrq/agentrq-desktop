@@ -250,6 +250,11 @@ impl Panel {
     }
     fn question(&self, q: &child::Question, p: Palette, cx: &mut Context<Self>) -> Div {
         let mut bar = row()
+            .child(ui::rows::status_message(
+                "permission",
+                format!("Allow {} to use {}?", q.origin, q.keys.join(" and ")),
+                true,
+            ))
             .px(px(12.))
             .py(px(8.))
             .bg(rgb(if self.dark { 0x452307 } else { 0xfffbeb }))

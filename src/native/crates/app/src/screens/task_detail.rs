@@ -147,7 +147,12 @@ impl Desktop {
         let status = task.map_or("", |t| t.status.as_str());
 
         let pad = if narrow { 14. } else { 16. };
-        let mut tabs = bar(p).id("task-views").role(Role::TabList).aria_label("Task view").h(px(29.)).rounded(px(8.));
+        let mut tabs = bar(p)
+            .id("task-views")
+            .role(Role::TabList)
+            .aria_label("Task view")
+            .h(px(29.))
+            .rounded(px(8.));
         for (id, svg, tools) in [("Chat", CHAT, false), ("Trajectory", TOOLS, true)] {
             tabs = tabs.child(
                 button(id, id, p, cx, move |t, _, _| {
@@ -400,6 +405,10 @@ impl Desktop {
                 );
             }
         }
+        let count = thread
+            .messages
+            .len()
+            .saturating_sub(1 + thread.chat.hidden.len());
         let queued = self.queued(&key, p, cx);
         let feed = list(
             list_state,
@@ -420,7 +429,15 @@ impl Desktop {
             .min_w_0()
             .child(header)
             .children(pinned)
-            .child(feed)
+            .child(
+                column()
+                    .id("messages")
+                    .role(Role::List)
+                    .aria_label(format!("Messages, {count}"))
+                    .min_h_0()
+                    .flex_1()
+                    .child(feed),
+            )
             .child(queued)
             .child(composer)
     }
@@ -471,12 +488,41 @@ impl Desktop {
                         17.,
                         p.quiet,
                     )
+                    .id("working")
+                    .role(Role::ProgressIndicator)
+                    .aria_label("Agent is working")
                     .mt(px(4.))
                     .font_weight(FontWeight::MEDIUM),
                 )
             }
             return body;
         };
+        let sender = if i == 0 {
+            "Task"
+        } else if m.mine {
+            "You"
+        } else {
+            "Agent"
+        };
+        let label = if m.metadata["type"] == "permission_request" {
+            format!(
+                "Permission request, {}",
+                m.metadata["status"].as_str().unwrap_or_default()
+            )
+        } else {
+            format!("{sender}, {}", m.text)
+        };
+        body = body.child(
+            div()
+                .id(("message-content", i))
+                .absolute()
+                .role(if i == 0 {
+                    Role::Article
+                } else {
+                    Role::ListItem
+                })
+                .aria_label(label),
+        );
         let mut tools = None;
         let mut block = column().relative().text_size(px(13.)).line_height(px(20.));
         if i > 0 {
@@ -552,7 +598,9 @@ impl Desktop {
                             .child(text(m.text.clone(), 11., 16., p.quiet).flex_1().min_w_0())
                             .child(
                                 row()
-                                    .when(!w.last_input_was_keyboard(), |d| d.opacity(0.).group_hover("reply", |d| d.opacity(1.)))
+                                    .when(!w.last_input_was_keyboard(), |d| {
+                                        d.opacity(0.).group_hover("reply", |d| d.opacity(1.))
+                                    })
                                     .child(copy),
                             ),
                     )

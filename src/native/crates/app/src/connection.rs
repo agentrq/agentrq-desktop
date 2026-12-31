@@ -73,6 +73,8 @@ impl Desktop {
         }));
     }
     pub(super) fn route_changed(&mut self) {
+        self.announcements.clear();
+        self.navigation = Default::default();
         self.cancel_voice();
         self.request += 1;
         self.work.leave();
@@ -176,6 +178,7 @@ impl Desktop {
             #[cfg(feature = "voice")]
             Update::VoiceLanguages(languages) => self.voice_languages = languages,
             Update::SignedOut(expired) => {
+                self.announcements.clear();
                 self.cancel_voice();
                 #[cfg(feature = "voice")]
                 self.voice_languages.clear();
@@ -271,6 +274,13 @@ impl Desktop {
                         t.list.splice(start..end, changes.len());
                         if let Some(anchor) = anchor {
                             t.list.scroll_to(anchor)
+                        }
+                        if Key::from_path(&self.path).as_ref() == Some(&key) {
+                            let updates =
+                                announcements(&t.messages[start..], &changes, t.activity.is_some());
+                            if !updates.is_empty() {
+                                self.announcements = updates;
+                            }
                         }
                         t.messages.truncate(start);
                         t.messages.extend(changes);
@@ -599,4 +609,70 @@ fn rendering_a_disconnected_view_never_starts_a_worker(cx: &mut gpui::TestAppCon
         assert!(c.address.is_some());
         assert!(c.tx.is_none() && c.pump.is_none());
     });
+}
+
+// Feed updates replace a suffix. A reconnect, edit or scroll must not replay
+// messages. On first load only pending questions need immediate attention.
+fn announcements(
+    old: &[Message],
+    changes: &[Message],
+    loaded: bool,
+) -> Vec<(String, String, bool)> {
+    let mut known: HashSet<_> = old.iter().map(|m| m.id.as_str()).collect();
+    changes
+        .iter()
+        .filter_map(|m| {
+            if m.mine || m.id.is_empty() || !known.insert(&m.id) || m.metadata["type"] == "draft" {
+                return None;
+            }
+            let kind = m.metadata["type"].as_str();
+            let question = matches!(kind, Some("permission_request" | "elicitation_request"));
+            let text = if question {
+                if m.metadata["status"] != "pending" {
+                    return None;
+                }
+                if let Some(content::activity::Activity::Permission { tool, .. }) = &m.activity {
+                    format!("Permission requested for {tool}. Review before allowing.")
+                } else {
+                    format!("Question from agent. {}", m.text)
+                }
+            } else if loaded && !m.text.trim().is_empty() {
+                format!("New message. {}", m.text)
+            } else if loaded && !m.files.is_empty() {
+                format!("New message with {} attachments", m.files.len())
+            } else {
+                return None;
+            };
+            Some((m.id.clone(), text.chars().take(512).collect(), question))
+        })
+        .collect()
+}
+
+#[test]
+fn feed_announces_once_without_reading_history_or_permission_arguments() {
+    let message = |id: &str, kind: &str| {
+        crate::records::message(
+            serde_json::from_value(serde_json::json!({
+                "id": id, "sender":"agent", "text":"hello", "metadata":{
+                    "type":kind, "status":"pending", "toolName":"Read", "inputPreview":"private"
+                }
+            }))
+            .unwrap(),
+        )
+    };
+    let mut batch = vec![
+        message("a", "text"),
+        message("b", "permission_request"),
+        message("a", "text"),
+        message("d", "draft"),
+    ];
+    let initial = announcements(&[], &batch, false);
+    assert_eq!(initial.len(), 1);
+    assert!(initial[0].2 && initial[0].1.contains("Read") && !initial[0].1.contains("private"));
+    assert_eq!(announcements(&[], &batch, true).len(), 2);
+    assert!(announcements(&batch, &batch, true).is_empty());
+    batch[0].mine = true;
+    batch[2].mine = true;
+    batch[1].metadata["status"] = "answered".into();
+    assert!(announcements(&[], &batch, true).is_empty());
 }

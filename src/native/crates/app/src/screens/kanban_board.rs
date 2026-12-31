@@ -180,6 +180,25 @@ impl State {
         }
         cards
     }
+    fn adjacent_card(
+        &self,
+        lane: usize,
+        row: usize,
+        key: &str,
+        chat: bool,
+    ) -> Option<(usize, usize)> {
+        let len = |n| self.cards.iter().filter(|c| c.lane() == n).count();
+        let target = match key {
+            "left" => (usize::from(chat)..lane).rev().find(|&i| len(i) > 0)?,
+            "right" => (lane + 1..LANES.len()).find(|&i| len(i) > 0)?,
+            "up" => return Some((lane, row.checked_sub(1)?)),
+            "down" if row + 1 < len(lane) => return Some((lane, row + 1)),
+            "home" => return Some((lane, 0)),
+            "end" => return Some((lane, len(lane).checked_sub(1)?)),
+            _ => return None,
+        };
+        Some((target, row.min(len(target) - 1)))
+    }
     fn step(&self, k: &Key, key: &str) -> Option<Change> {
         let lane = self.cards.iter().find(|c| &c.task.key == k)?.lane();
         match key {
@@ -516,6 +535,7 @@ impl Desktop {
                 continue;
             }
             let cards = state.indices(i);
+            let size = cards.len();
             let count = cards.len().max(1) + usize::from(state.more[i]);
             let handle = list_state(
                 &mut self.lists,
@@ -523,6 +543,10 @@ impl Desktop {
                 count,
             );
             let head = row()
+                .id(("lane-heading", i))
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(format!("{title}, {size}"))
                 .gap(px(6.))
                 .px(px(12.))
                 .py(px(10.))
@@ -595,6 +619,8 @@ impl Desktop {
             lanes = lanes.child(
                 column()
                     .id(("column", i))
+                    .role(Role::List)
+                    .aria_label(format!("{title}, {size}"))
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -856,6 +882,9 @@ impl Desktop {
             "notstarted" => p.rail,
             _ => LANES[c.lane()].2,
         };
+        let lane = c.lane();
+        let index = slot.1;
+        let scope_key = format!("board/{}/{}", scope.team, scope.workspace);
         let mut item = button(
             format!("card-{}", k.id),
             t.title.clone(),
@@ -863,6 +892,28 @@ impl Desktop {
             cx,
             move |t, _, _| t.visit(path.clone()),
         )
+        .when_some(
+            self.navigation
+                .target(&format!("{scope_key}/{lane}"), index),
+            |d, h| d.track_focus(h),
+        )
+        .aria_description(format!(
+            "{} card. Arrow keys navigate. Alt and arrows move the task.",
+            LANES[lane].1
+        ))
+        .on_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
+            if e.keystroke.modifiers == gpui::Modifiers::default()
+                && let Some((next, row)) = t.pages.board.adjacent_card(
+                    lane,
+                    index,
+                    &e.keystroke.key,
+                    t.path.contains("/chat/"),
+                )
+            {
+                t.reveal(format!("{scope_key}/{next}"), row, w, cx);
+                cx.stop_propagation();
+            }
+        }))
         .group("card")
         .min_w_0()
         .overflow_hidden()
@@ -1210,6 +1261,13 @@ mod tests {
                 .unwrap(),
             )
         }
+        assert_eq!(state.adjacent_card(2, 0, "down", false), Some((2, 1)));
+        assert_eq!(state.adjacent_card(2, 1, "right", false), Some((3, 0)));
+        assert_eq!(state.adjacent_card(1, 0, "left", true), None);
+        assert_eq!(state.adjacent_card(1, 0, "left", false), Some((0, 0)));
+        assert_eq!(state.adjacent_card(2, 1, "up", false), Some((2, 0)));
+        assert_eq!(state.adjacent_card(2, 1, "home", false), Some((2, 0)));
+        assert_eq!(state.adjacent_card(2, 0, "end", false), Some((2, 1)));
         let key = |i: usize| &state.cards[i].task.key;
         assert_eq!(
             state.target(key(5), 2, Some(key(1))),
@@ -1397,11 +1455,7 @@ impl Desktop {
                 .justify_center()
                 .border_1()
                 .border_color(rgb(p.line))
-                .child(icon(
-                    ui::icons::FILTERS,
-                    14.,
-                    p.quiet,
-                )),
+                .child(icon(ui::icons::FILTERS, 14., p.quiet)),
             );
         }
         if global {
@@ -1478,11 +1532,7 @@ impl Desktop {
                 .child(group);
             for (label, part, svg) in [
                 ("Analytics", "analytics", ui::icons::ANALYTICS),
-                (
-                    "Skills",
-                    "settings?tab=skills",
-                    ui::icons::SKILLS,
-                ),
+                ("Skills", "settings?tab=skills", ui::icons::SKILLS),
                 (
                     "Settings",
                     "settings",

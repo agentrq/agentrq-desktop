@@ -7845,6 +7845,7 @@ dependencies = [
 name = "ui"
 version = "0.39.3"
 dependencies = [
+ "accesskit",
  "chrono",
  "gpui",
  "gpui_platform",

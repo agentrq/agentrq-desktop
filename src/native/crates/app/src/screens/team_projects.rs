@@ -360,6 +360,12 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
                     .child(
                         div()
                             .flex_1()
+                            .id("completion")
+                            .role(Role::ProgressIndicator)
+                            .aria_label("Completed issues")
+                            .aria_min_numeric_value(0.)
+                            .aria_max_numeric_value(total as f64)
+                            .aria_numeric_value(done as f64)
                             .h(px(4.))
                             .bg(rgb(p.p.line))
                             .rounded_full()

@@ -348,3 +348,88 @@ fn every_route_has_named_reachable_controls(cx: &mut TestAppContext) {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[track_caller]
+fn focused_label(cx: &mut gpui::VisualTestContext) -> String {
+    let tree = tree(cx);
+    let key = tree["gpui_focus"].as_str().expect("missing keyboard focus");
+    tree["nodes"][key]["aria"]["label"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[gpui::test]
+fn keyboard_can_reach_the_last_task_and_return_from_its_menu(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut desktop = Desktop::new("/tasks/active".into(), true, false);
+        desktop.board.tasks = (0..120)
+            .map(|i| Task {
+                title: format!("Task {i}"),
+                status: "ongoing".into(),
+                key: Key {
+                    space: "w0".into(),
+                    id: format!("task{i}"),
+                },
+                order: i as f64,
+                ..Default::default()
+            })
+            .collect();
+        desktop
+    });
+    cx.simulate_resize(size(px(460.), px(640.)));
+    cx.simulate_accessibility_activation();
+    tree(cx);
+    cx.simulate_keystrokes("tab tab tab tab");
+    assert_eq!(focused_label(cx), "Task 0");
+    cx.simulate_keystrokes("end");
+    assert_eq!(focused_label(cx), "Task 119");
+    cx.simulate_keystrokes("up");
+    assert_eq!(focused_label(cx), "Task 118");
+    cx.simulate_keystrokes("shift-f10");
+    tree(cx);
+    cx.update(|w, cx| {
+        w.simulate_next_frame(cx);
+    });
+    cx.update(|w, cx| {
+        assert!(app.read(cx).popup == Some(Popup::Task));
+        assert!(w.focused(cx).unwrap().is_rendered(w));
+    });
+    cx.simulate_keystrokes("down tab shift-tab escape");
+    assert_eq!(focused_label(cx), "Task 118");
+    cx.simulate_keystrokes("home");
+    assert_eq!(focused_label(cx), "Task 0");
+}
+
+#[gpui::test]
+fn finder_returns_to_the_editor_and_leaves_modified_keys_alone(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(ROUTE.into(), true, false));
+    cx.simulate_resize(size(px(1220.), px(800.)));
+    cx.simulate_accessibility_activation();
+    tree(cx);
+    let previous = cx.update(|w, cx| {
+        let editor = app.read(cx).threads[&Key::from_path(ROUTE).unwrap()]
+            .editor
+            .as_ref()
+            .unwrap()
+            .focus_handle(cx);
+        w.focus(&editor, cx);
+        editor
+    });
+    let key = if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    };
+    cx.simulate_keystrokes(&format!("shift-{key}"));
+    cx.update(|_, cx| assert!(app.read(cx).commands.is_none()));
+    cx.simulate_keystrokes(key);
+    tree(cx);
+    cx.update(|_, cx| assert!(app.read(cx).commands.is_some()));
+    cx.simulate_keystrokes("down tab shift-tab escape");
+    tree(cx);
+    cx.update(|w, cx| {
+        assert!(app.read(cx).commands.is_none());
+        assert!(previous.is_focused(w));
+    });
+}

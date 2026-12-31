@@ -89,6 +89,12 @@ impl Desktop {
                 cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx))
             })
             .clone();
+        if addr.read(cx).error != self.toast {
+            addr.update(cx, |field, cx| {
+                field.error = self.toast.clone();
+                cx.notify();
+            });
+        }
         let mut card = column()
             .w_full()
             .max_w(px(448.))
@@ -101,7 +107,14 @@ impl Desktop {
             .child(brand(p, "Connect to your workspace server").mb(px(40.)))
             .child(addr);
         if let Some(message) = &self.toast {
-            card = card.child(text(message.clone(), 14., 20., 0xef4444).mt(px(16.)))
+            card = card.child(
+                text(message.clone(), 14., 20., 0xef4444)
+                    .id("connection-error")
+                    .role(Role::Alert)
+                    .aria_label(message.clone())
+                    .a11y_synthetic_children(ui::rows::alert)
+                    .mt(px(16.)),
+            )
         }
         card = card.child(
             button("connect", "Connect", p, cx, |t, _, cx| t.probe_server(cx))

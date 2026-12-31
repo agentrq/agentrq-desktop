@@ -315,6 +315,9 @@ impl Render for Field {
             .id("input")
             .role(Role::TextInput)
             .aria_label(label)
+            .when(self.error, |d| {
+                d.a11y_synthetic_children(crate::rows::invalid)
+            })
             .aria_value(self.text.clone())
             .flex()
             .items_center()

@@ -67,6 +67,10 @@ impl Desktop {
             .id("token")
             .role(Role::PasswordInput)
             .aria_label("Root access token")
+            .when_some(self.toast.clone(), |d, message| {
+                d.aria_description(message)
+                    .a11y_synthetic_children(ui::rows::invalid)
+            })
             .w_full()
             .track_focus(&secret)
             .tab_stop(true)
@@ -147,6 +151,9 @@ impl Desktop {
             "Sign in"
         };
         let mut form = column()
+            .id("login-form")
+            .role(Role::Form)
+            .aria_label(title)
             .flex_shrink_0()
             .w_full()
             .max_w(px(if wide { 384. } else { 448. }))
@@ -195,7 +202,13 @@ impl Desktop {
                 )
             });
         if let Some(message) = &self.toast {
-            form = form.child(text(message.clone(), 14., 20., 0xef4444))
+            form = form.child(
+                text(message.clone(), 14., 20., 0xef4444)
+                    .id("sign-in-error")
+                    .role(Role::Alert)
+                    .aria_label(message.clone())
+                    .a11y_synthetic_children(ui::rows::alert),
+            )
         }
         if let Some(regions) = &config.regions {
             for region in regions {

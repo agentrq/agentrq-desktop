@@ -26,6 +26,8 @@ mod composer;
 #[cfg(feature = "voice")]
 #[path = "dictation.rs"]
 mod dictation;
+#[path = "keyboard.rs"]
+mod keyboard;
 use actions::Change;
 #[path = "connection.rs"]
 mod connection;
@@ -84,6 +86,7 @@ pub struct Desktop {
     collapsed: bool,
     folded: HashSet<String>,
     focus: Option<FocusHandle>,
+    navigation: keyboard::Navigation,
     popup: Option<Popup>,
     selected: Key,
     rename: Option<Entity<ui::editor::Editor>>,
@@ -92,6 +95,7 @@ pub struct Desktop {
     commands: Option<Entity<ui::overlay::Overlay>>,
     machines: Option<Vec<(String, String)>>,
     toast: Option<String>,
+    announcements: Vec<(String, String, bool)>,
     pub(crate) new_hook_url: Option<(String, String)>,
     account: String,
     trajectory: bool,
@@ -288,6 +292,7 @@ impl Desktop {
             collapsed: false,
             folded: HashSet::new(),
             focus: None,
+            navigation: Default::default(),
             popup: None,
             selected: Default::default(),
             rename: None,
@@ -296,6 +301,7 @@ impl Desktop {
             commands: None,
             machines: None,
             toast: None,
+            announcements: Vec::new(),
             new_hook_url: None,
             trajectory: false,
             panel: false,
@@ -424,7 +430,39 @@ impl Desktop {
             return;
         }
         let k = &event.keystroke;
+        if self.commands.is_some() {
+            return;
+        }
         let cmd = k.modifiers.control || k.modifiers.platform;
+        let primary = if cfg!(target_os = "macos") {
+            k.modifiers.platform && !k.modifiers.control
+        } else {
+            k.modifiers.control && !k.modifiers.platform
+        };
+        let finder = primary && !k.modifiers.alt && !k.modifiers.shift && k.key == "k";
+        if (cmd || k.modifiers.alt) && matches!(k.key.as_str(), "escape" | "tab" | "f10") {
+            return;
+        }
+        if self.popup.is_some() || self.preview.is_some() {
+            match k.key.as_str() {
+                "escape" => {
+                    if self.popup.take().is_some() {
+                        self.rename = None;
+                        self.machines = None;
+                    } else {
+                        self.preview = None;
+                    }
+                }
+                "tab" => self.navigation.step(k.modifiers.shift, _w, cx),
+                "up" | "down" if !cmd && !k.modifiers.alt && self.popup.is_some() => {
+                    self.navigation.step(k.key == "up", _w, cx)
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if !cmd
             && !k.modifiers.alt
             && !matches!(k.key.as_str(), "escape" | "tab")
@@ -440,7 +478,8 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if !k.modifiers.alt
+        if !finder
+            && !k.modifiers.alt
             && !matches!(k.key.as_str(), "escape" | "tab")
             && (self.work.editing(_w, cx) || self.pages.editing(_w, cx))
         {
@@ -461,10 +500,10 @@ impl Desktop {
             return;
         }
         match k.key.as_str() {
-            "escape" => {
-                self.preview = None;
-                self.dismiss()
-            }
+            "escape" if self.menu => self.menu = false,
+            "escape" if self.toast.is_some() => self.toast = None,
+            "escape" if self.panel => self.close_guest(cx),
+            "escape" => _w.focus(&self.focus.clone().unwrap(), cx),
             "f10" if self.commands.is_none() => {
                 use ui::overlay::{Kind, Options, Outcome, Overlay};
                 let entries = system::commands(
@@ -492,14 +531,9 @@ impl Desktop {
                 .detach();
                 self.commands = Some(overlay);
             }
-            "k" if cmd => {
-                self.popup = Some(Popup::Find);
-                if let Some(f) = &self.focus {
-                    _w.focus(f, cx)
-                }
-            }
-            "left" if k.modifiers.alt => self.back(false),
-            "right" if k.modifiers.alt => self.back(true),
+            "k" if finder => self.popup = Some(Popup::Find),
+            "left" if k.modifiers.alt && !cmd && !k.modifiers.shift => self.back(false),
+            "right" if k.modifiers.alt && !cmd && !k.modifiers.shift => self.back(true),
             "tab" if k.modifiers.shift => _w.focus_prev(cx),
             "tab" => _w.focus_next(cx),
             _ if self.popup.is_some() || cmd || k.modifiers.alt => return,
@@ -528,7 +562,7 @@ impl Desktop {
                     self.path.split('/').nth(2).unwrap()
                 ))
             }
-            "n" | "c" => self.popup = Some(Popup::New),
+            "n" => self.popup = Some(Popup::New),
             _ => return,
         }
         cx.stop_propagation();
@@ -681,9 +715,12 @@ impl Desktop {
             },
         );
     }
-    fn overlay(&self, popup: Popup, p: Palette, cx: &Context<Self>) -> Div {
+    fn overlay(&self, popup: Popup, scope: &FocusHandle, p: Palette, cx: &Context<Self>) -> Div {
         let mut panel = column()
             .id("popup")
+            .role(Role::Dialog)
+            .aria_label(popup.title())
+            .track_focus(scope)
             .occlude()
             .px(px(12.))
             .py(px(10.))
@@ -1010,6 +1047,9 @@ impl Render for Desktop {
             p.stage
         };
         let mut frame = div()
+            .children(self.announcements.iter().map(|(id, label, urgent)| {
+                ui::rows::status_message(format!("announcement-{id}"), label.clone(), *urgent)
+            }))
             .relative()
             .flex()
             .size_full()
@@ -1175,6 +1215,8 @@ impl Render for Desktop {
                                 this.collapsed = false
                             }
                         })
+                        .aria_label(if self.menu { "Close menu" } else { "Menu" })
+                        .aria_expanded(self.menu)
                         .occlude()
                         .gap(px(8.))
                         .px(px(16.))
@@ -1194,6 +1236,12 @@ impl Render for Desktop {
                     ),
             )
         }
+        if let Some(popup) = self.popup {
+            self.picker(popup, p, w, cx)
+        }
+        let scope = self
+            .navigation
+            .layer(self.popup, self.preview.is_some(), w, cx);
         if let Some((name, preview, raw)) = &self.preview {
             let v = content::View::new(
                 p,
@@ -1209,6 +1257,12 @@ impl Render for Desktop {
             );
             frame = frame.child(
                 column()
+                    .id("preview-dialog")
+                    .role(Role::Dialog)
+                    .aria_label(name.clone())
+                    .when(self.popup.is_none(), |d| {
+                        d.track_focus(scope.as_ref().unwrap())
+                    })
                     .absolute()
                     .inset(px(20.))
                     .occlude()
@@ -1227,21 +1281,21 @@ impl Render for Desktop {
         }
         if let Some(s) = &self.toast {
             frame = frame.child(
-                button("toast", "Dismiss", p, cx, |this, _, _| this.toast = None)
-                    .absolute()
-                    .right(px(16.))
-                    .top(px(16.))
-                    .p(px(12.))
-                    .bg(rgb(p.stage))
-                    .shadow_md()
-                    .child(s.clone()),
+                button("toast", format!("Dismiss, {s}"), p, cx, |this, _, _| {
+                    this.toast = None
+                })
+                .a11y_synthetic_children(ui::rows::announce)
+                .absolute()
+                .right(px(16.))
+                .top(px(16.))
+                .p(px(12.))
+                .bg(rgb(p.stage))
+                .shadow_md()
+                .child(s.clone()),
             )
         }
-        if let Some(popup) = self.popup {
-            self.picker(popup, p, w, cx)
-        }
-        if let Some(popup) = self.popup {
-            frame = frame.child(self.overlay(popup, p, cx))
+        if let (Some(popup), Some(scope)) = (self.popup, scope) {
+            frame = frame.child(self.overlay(popup, &scope, p, cx))
         }
         frame.children(self.commands.clone())
     }

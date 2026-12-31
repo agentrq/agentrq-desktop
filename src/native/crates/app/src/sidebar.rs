@@ -171,11 +171,17 @@ impl Desktop {
         let mut skipped = 0.;
         let mut nav = div()
             .id("navigation")
+            .role(Role::Navigation)
+            .aria_label("Workspace navigation")
             .track_scroll(scroll)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(group(if team_mode { "Team" } else { "Overview" }).pt(px(3.)).h(px(40.)))
+            .child(
+                group(if team_mode { "Team" } else { "Overview" })
+                    .pt(px(3.))
+                    .h(px(40.)),
+            )
             .child(link("Pano", &format!("{}/pano", self.team()), PANO))
             .child(link(
                 "Tasks",
