@@ -219,6 +219,7 @@ impl Editor {
                     self.buffer.history(shift || key == "y");
                     self.changed(cx)
                 }
+                "enter" if self.mode == Mode::Composer => self.submit(cx),
                 _ => return,
             }
         } else if !options.is_empty() && matches!(key, "up" | "down" | "enter" | "escape") {
@@ -232,10 +233,7 @@ impl Editor {
         } else {
             let i = self.row(s.cursor);
             match key {
-                "enter"
-                    if matches!(self.mode, Mode::TextArea(_))
-                        || shift && self.mode == Mode::Composer =>
-                {
+                "enter" if matches!(self.mode, Mode::TextArea(_) | Mode::Composer) => {
                     self.buffer.edit(None, "\n");
                     self.changed(cx)
                 }
@@ -786,4 +784,34 @@ fn input_connection(cx: &mut TestAppContext) {
             assert!(v.replace(None, "x", cx).is_none());
         })
     });
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn composer_sends_only_with_the_command_key(cx: &mut TestAppContext) {
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = sent.clone();
+    let (view, cx) = cx.add_window_view(|w, cx| {
+        let mut editor = Editor::new(Mode::Composer, "Message", crate::theme::LIGHT, cx);
+        editor.set_value("first", cx);
+        w.focus(&editor.handle, cx);
+        editor
+    });
+    cx.update(|_, app| {
+        app.subscribe(&view, move |_, event, _| {
+            if let EditorEvent::Submit(text) = event {
+                seen.borrow_mut().push(text.clone())
+            }
+        })
+        .detach();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.simulate_keystrokes("enter");
+    assert!(sent.borrow().is_empty());
+    view.read_with(cx, |v, _| assert_eq!(v.value(), "first\n"));
+    cx.simulate_keystrokes("shift-enter");
+    view.read_with(cx, |v, _| assert_eq!(v.value(), "first\n\n"));
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(*sent.borrow(), ["first\n\n", "first\n\n"]);
 }
