@@ -149,7 +149,19 @@ jobs:
           } finally {
             reg.exe delete $key /v $env:VK_DRIVER_FILES /f
           }
+      - name: Exercise the packaged Preview in the desktop session
+        if: runner.os != 'Linux' && env.PREVIEW == 'true'
+        timeout-minutes: 9
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            app="$RUNNER_TEMP/preview/agentrq-preview.exe"
+          else
+            app="$RUNNER_TEMP/AgentRQ Preview.app/Contents/MacOS/agentrq-preview"
+          fi
+          node src/native/smoke.mjs "$app" "$RUNNER_TEMP/screens"
       - uses: actions/upload-artifact@v7.0.2
+        if: always() && (runner.os == 'Linux' || env.PREVIEW == 'true')
         with:
           name: screenshot-${{ matrix.platform }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/screens/

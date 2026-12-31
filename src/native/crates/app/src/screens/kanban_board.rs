@@ -161,15 +161,22 @@ pub(super) struct State {
 }
 impl State {
     fn sorted(&self, lane: usize) -> Vec<&Card> {
-        let mut cards = self
+        self.indices(lane)
+            .into_iter()
+            .map(|i| &self.cards[i])
+            .collect()
+    }
+    fn indices(&self, lane: usize) -> Vec<usize> {
+        let mut cards: Vec<_> = self
             .cards
             .iter()
-            .filter(|c| c.lane() == lane)
-            .collect::<Vec<_>>();
+            .enumerate()
+            .filter_map(|(i, c)| (c.lane() == lane).then_some(i))
+            .collect();
         if lane == 4 {
-            cards.sort_by_key(|c| std::cmp::Reverse(c.changed))
+            cards.sort_by_key(|&i| std::cmp::Reverse(self.cards[i].changed))
         } else {
-            cards.sort_by(|a, b| a.order.total_cmp(&b.order))
+            cards.sort_by(|&a, &b| self.cards[a].order.total_cmp(&self.cards[b].order))
         }
         cards
     }
@@ -508,21 +515,13 @@ impl Desktop {
             if i == 0 && chat {
                 continue;
             }
-            let cards = state.sorted(i);
-            let handle = self
-                .scrolls
-                .entry(format!("board/{}/{}/{i}", scope.team, scope.workspace))
-                .or_default()
-                .clone();
-            let mut list = column()
-                .id(("lane", i))
-                .track_scroll(&handle)
-                .overflow_y_scroll()
-                .min_h_0()
-                .flex_1()
-                .gap(px(8.))
-                .px(px(8.))
-                .pb(px(if floating_menu { 48. } else { 12. }));
+            let cards = state.indices(i);
+            let count = cards.len().max(1) + usize::from(state.more[i]);
+            let handle = list_state(
+                &mut self.lists,
+                format!("board/{}/{}/{i}", scope.team, scope.workspace),
+                count,
+            );
             let head = row()
                 .gap(px(6.))
                 .px(px(12.))
@@ -544,31 +543,53 @@ impl Desktop {
                 )
                 .child(fill())
                 .child(badge(cards.len(), p));
-            if cards.is_empty() {
-                list = list.child(
-                    text("No tasks", 11., 16.5, p.muted)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_center()
-                        .relative()
-                        .child(ui::rows::dashed_outline(p.line, 12.))
-                        .rounded(px(12.))
-                        .py(px(25.)),
-                )
-            }
-            for (index, c) in cards.iter().enumerate() {
-                list = list.child(self.card(c, p, &scope, (handle.clone(), index), cx))
-            }
-            if state.more[i] {
-                list = list.child(
-                    button(("more", i), "Load more", p, cx, move |t, _, _| {
-                        t.pages.board.limits[i] += 10;
-                        t.pages.refresh()
-                    })
-                    .p(px(8.))
-                    .justify_center()
-                    .child("Load more"),
-                )
-            }
+            let lane_scope = scope.clone();
+            let list = gpui::list(
+                handle.clone(),
+                cx.processor(move |this, index: usize, _, cx| {
+                    let slot = column()
+                        .px(px(8.))
+                        .when(index > 0, |d| d.pt(px(8.)))
+                        .when(index + 1 == count, |d| {
+                            d.pb(px(if floating_menu { 48. } else { 12. }))
+                        });
+                    if let Some(&card) = cards.get(index) {
+                        slot.child(this.card(
+                            &this.pages.board.cards[card],
+                            p,
+                            &lane_scope,
+                            (handle.clone(), index),
+                            cx,
+                        ))
+                        .into_any_element()
+                    } else if index == 0 {
+                        slot.child(
+                            text("No tasks", 11., 16.5, p.muted)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_center()
+                                .relative()
+                                .child(ui::rows::dashed_outline(p.line, 12.))
+                                .rounded(px(12.))
+                                .py(px(25.)),
+                        )
+                        .into_any_element()
+                    } else {
+                        slot.child(
+                            button(("more", i), "Load more", p, cx, move |t, _, _| {
+                                t.pages.board.limits[i] += 10;
+                                t.pages.refresh()
+                            })
+                            .p(px(8.))
+                            .justify_center()
+                            .child("Load more"),
+                        )
+                        .into_any_element()
+                    }
+                }),
+            )
+            .min_h_0()
+            .flex_1()
+            .w_full();
             lanes = lanes.child(
                 column()
                     .id(("column", i))
@@ -717,7 +738,7 @@ impl Desktop {
         c: &Card,
         p: Palette,
         scope: &Scope,
-        slot: (gpui::ScrollHandle, usize),
+        slot: (gpui::ListState, usize),
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let t = &c.task;
@@ -1037,9 +1058,9 @@ impl Desktop {
             if lane != 0 && lane != 4 {
                 let key = k.clone();
                 let below = move |w: &Window| {
-                    slot.0
-                        .bounds_for_item(slot.1)
-                        .is_some_and(|b| w.mouse_position().y > b.center().y + slot.0.offset().y)
+                    slot.0.bounds_for_item(slot.1).is_some_and(|b| {
+                        w.mouse_position().y > b.center().y + px(if slot.1 == 0 { 0. } else { 4. })
+                    })
                 };
                 let indicator = below.clone();
                 item = item

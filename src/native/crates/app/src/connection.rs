@@ -39,7 +39,10 @@ impl Desktop {
             let _ = tx.try_send(cmd);
         }
     }
-    pub(super) fn connect(&mut self, p: Palette, cx: &mut Context<Self>) {
+    // Start once when the interactive window opens. Rendering must never start
+    // an OS thread or bind its updates to a transient view scheduler.
+    pub(crate) fn connect(&mut self, cx: &mut Context<Self>) {
+        let p = if self.dark { theme::DARK } else { theme::LIGHT };
         if self.demo || self.connection.tx.is_some() {
             return;
         }
@@ -189,6 +192,7 @@ impl Desktop {
                 self.pages = Default::default();
                 self.board = Board::default();
                 self.scrolls.clear();
+                self.lists.clear();
                 self.history = History::default();
                 self.path = "/tasks/active".into();
                 self.client = client::Client::default();
@@ -558,4 +562,19 @@ fn pinned_offline_board() {
         assert!(t.editor.as_ref().unwrap().read(cx).disabled);
     })
     .unwrap();
+}
+
+#[cfg(feature = "preview")]
+#[path = "smoke.rs"]
+pub mod smoke;
+
+#[gpui::test]
+fn rendering_a_disconnected_view_never_starts_a_worker(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/login".into(), false, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let c = &app.read(cx).connection;
+        assert!(c.address.is_some());
+        assert!(c.tx.is_none() && c.pump.is_none());
+    });
 }

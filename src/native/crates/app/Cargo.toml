@@ -12,7 +12,7 @@ publish.workspace = true
 [features]
 default = ["voice"]
 voice = ["dep:voice"]
-preview = ["system/preview"]
+preview = ["system/preview", "guest/preview"]
 distribution = ["system/distribution"]
 
 [dependencies]

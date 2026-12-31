@@ -62,6 +62,8 @@ enum Popup {
     Help,
     New,
 }
+#[cfg(feature = "preview")]
+pub use connection::smoke;
 pub struct Desktop {
     #[cfg(feature = "voice")]
     voice: Option<dictation::State>,
@@ -75,6 +77,7 @@ pub struct Desktop {
     board: Board,
     threads: HashMap<Key, Thread>,
     scrolls: HashMap<String, ScrollHandle>,
+    lists: HashMap<String, gpui::ListState>,
     dark: bool,
     menu: bool,
     collapsed: bool,
@@ -88,7 +91,7 @@ pub struct Desktop {
     commands: Option<Entity<ui::overlay::Overlay>>,
     machines: Option<Vec<(String, String)>>,
     toast: Option<String>,
-    pub(crate) new_hook_url: Option<(String,String)>,
+    pub(crate) new_hook_url: Option<(String, String)>,
     account: String,
     trajectory: bool,
     panel: bool,
@@ -101,6 +104,41 @@ pub struct Desktop {
     request: u64,
     guest: Option<Entity<guest::Panel>>,
 }
+// Preserve measured heights and the visible position across navigation.
+fn list_state(
+    lists: &mut HashMap<String, gpui::ListState>,
+    key: String,
+    count: usize,
+) -> gpui::ListState {
+    let state = lists
+        .entry(key)
+        .or_insert_with(|| gpui::ListState::new(count, gpui::ListAlignment::Top, px(96.)));
+    let old = state.item_count();
+    if old != count {
+        let common = count.min(old);
+        state.splice(common..old, count - common);
+    }
+    state.clone()
+}
+
+#[std::prelude::v1::test]
+fn list_growth_preserves_position_and_shrink_clamps_it() {
+    let mut lists = HashMap::new();
+    let state = list_state(&mut lists, "tasks".into(), 5000);
+    state.scroll_to(gpui::ListOffset {
+        item_ix: 50,
+        offset_in_item: px(5.),
+    });
+    assert_eq!(
+        list_state(&mut lists, "tasks".into(), 5010)
+            .logical_scroll_top()
+            .item_ix,
+        50
+    );
+    assert_eq!(list_state(&mut lists, "tasks".into(), 2).item_count(), 2);
+    assert_eq!(list_state(&mut lists, "tasks".into(), 0).item_count(), 0);
+}
+
 fn row() -> Div {
     div().flex().items_center()
 }
@@ -133,14 +171,16 @@ fn answer(
     cx: &Context<Desktop>,
     act: impl Fn(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
 ) -> Stateful<Div> {
-    pressable(id, label, p).on_click(ui::rows::once(cx.listener(
-        move |this, _, window, cx| {
-            act(this, window, cx);
-            cx.notify()
-        },
-    )))
+    pressable(id, label, p).on_click(ui::rows::once(cx.listener(move |this, _, window, cx| {
+        act(this, window, cx);
+        cx.notify()
+    })))
 }
-fn pressable(id: impl Into<ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+fn pressable(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
     row()
         .id(id)
         .role(Role::Button)
@@ -209,6 +249,7 @@ impl Desktop {
             },
             threads: HashMap::new(),
             scrolls: HashMap::new(),
+            lists: HashMap::new(),
             dark,
             menu: false,
             collapsed: false,
@@ -264,7 +305,7 @@ impl Desktop {
         self.dismiss()
     }
     fn search_tasks(&self) -> &[Task] {
-        if self.team().is_empty() {
+        if self.demo || self.team().is_empty() {
             &self.board.tasks
         } else {
             &self.connection.team_tasks
@@ -397,11 +438,14 @@ impl Desktop {
         let mut links = Vec::new();
         let title = match popup {
             Popup::Find => {
+                let names: HashMap<_, _> = self
+                    .board
+                    .spaces
+                    .iter()
+                    .map(|s| (&s.id, s.name.as_str()))
+                    .collect();
                 for task in self.search_tasks() {
-                    let space = self
-                        .board
-                        .space(&task.key.space)
-                        .map_or("", |s| s.name.as_str());
+                    let space = names.get(&task.key.space).copied().unwrap_or("");
                     links.push((
                         format!("{}  ·  {space}  ·  {}", task.title, task.key.id),
                         task.key.path(&format!("{}/tasks/active", self.team())),
@@ -774,7 +818,6 @@ impl Render for Desktop {
         if w.focused(cx).is_none() {
             w.focus(&focus, cx)
         }
-        self.connect(p, cx);
         let route = router::resolve(&self.path);
         if (compact && self.menu) || self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
             self.cancel_voice();
@@ -836,7 +879,7 @@ impl Render for Desktop {
             ));
         }
         if sidebar {
-            frame = frame.child(self.sidebar(p, cx))
+            frame = frame.child(self.sidebar(p, w, cx))
         }
         if (!compact || !self.menu) && !self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
             let mut page = div()
@@ -883,7 +926,9 @@ impl Render for Desktop {
                         w,
                         cx,
                     ),
-                    Outlet::Workspace => self.workspace_page(id, p, width, w.viewport_size().height.as_f32(), cx),
+                    Outlet::Workspace => {
+                        self.workspace_page(id, p, width, w.viewport_size().height.as_f32(), cx)
+                    }
                     Outlet::Boards => self.board_page(id, p, compact, w, cx),
                     Outlet::Connect | Outlet::Login => self.tasks(p, narrow, cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),

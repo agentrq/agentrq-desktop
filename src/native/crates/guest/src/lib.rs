@@ -206,6 +206,15 @@ impl Panel {
             forward: false,
         }
     }
+    #[cfg(feature = "preview")]
+    pub fn smoke_ready(&self, visible: bool) -> bool {
+        assert!(self.error.is_none(), "guest failed: {:?}", self.error);
+        self.child.is_some() && !self.loading && self.visible == visible
+    }
+    #[cfg(feature = "preview")]
+    pub fn focus_page(&self) {
+        self.child.as_ref().unwrap().web.focus().unwrap();
+    }
     pub fn contains_focus(&self, w: &Window, cx: &App) -> bool {
         self.focus.contains_focused(w, cx)
     }

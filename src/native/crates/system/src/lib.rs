@@ -79,7 +79,19 @@ pub const BINARY: &str = if cfg!(feature = "preview") {
     "agentrq-tauri"
 };
 
+/// Isolate Preview automation from both installed profiles and normal Preview data.
+pub fn smoke_directory() -> Option<PathBuf> {
+    if cfg!(feature = "preview") {
+        std::env::var_os("AGENTRQ_PREVIEW_SMOKE_DIR").map(PathBuf::from)
+    } else {
+        None
+    }
+}
+
 pub fn directory() -> std::io::Result<PathBuf> {
+    if let Some(dir) = smoke_directory() {
+        return Ok(dir);
+    }
     dirs::data_local_dir()
         .map(|dir| {
             dir.join(if cfg!(feature = "preview") {
@@ -92,6 +104,9 @@ pub fn directory() -> std::io::Result<PathBuf> {
 }
 /// Tauri's app_data_dir uses roaming data on Windows. Keep it read-only.
 pub fn installed_profiles() -> Option<PathBuf> {
+    if smoke_directory().is_some() {
+        return None;
+    }
     let id = "com.agentrq.desktop.tauri";
     dirs::data_dir().map(|dir| {
         dir.join(id)
