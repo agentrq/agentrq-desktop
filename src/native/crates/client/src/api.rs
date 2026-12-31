@@ -1,0 +1,261 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! A request owns its parameters. Drop its send future (or abort its task)
+//! to cancel, including while waiting for another request to renew the session.
+use crate::{
+    server_config,
+    upstream::{self, BodyLimits, Outgoing},
+};
+use agentrq_desktop_core::protocol::{self, ProxyError};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{sync::Arc, time::Duration};
+use tokio::sync::Mutex;
+use url::Url;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid server or route: {0}")]
+    Invalid(&'static str),
+    #[error("session expired")]
+    Expired,
+    #[error("maintenance or temporary outage")]
+    Maintenance(Value),
+    #[error("HTTP {0}: {1}")]
+    Http(u16, Value),
+    #[error("request timed out")]
+    Timeout,
+    #[error("transfer exceeds size limit")]
+    TooLarge,
+    #[error("connection failed: {0}")]
+    Network(String),
+    #[error("invalid payload: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+impl From<ProxyError> for Error {
+    fn from(e: ProxyError) -> Self {
+        match e {
+            ProxyError::Timeout | ProxyError::Stalled => Self::Timeout,
+            ProxyError::TooLarge => Self::TooLarge,
+            ProxyError::Unreachable(s) => Self::Network(s),
+            _ => Self::Invalid("forbidden path"),
+        }
+    }
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Clones share a cookie jar and a single refresh flight. Create one per profile.
+#[derive(Clone)]
+pub struct Api {
+    pub(crate) base: String,
+    pub(crate) http: reqwest::Client,
+    generation: Arc<Mutex<u64>>,
+}
+impl Api {
+    pub fn new(server: &str) -> Result<Self> {
+        Self::build(server, reqwest::Client::builder().cookie_store(true))
+    }
+    pub(crate) fn build(server: &str, builder: reqwest::ClientBuilder) -> Result<Self> {
+        let base = server_config::normalize_server_url(server).map_err(Error::Invalid)?;
+        let parsed = Url::parse(&base).map_err(|_| Error::Invalid("bad server"))?;
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(Error::Invalid("credentials in server URL"));
+        }
+        let http = builder
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| Error::Network(e.to_string()))?;
+        Ok(Self {
+            http,
+            base,
+            generation: Default::default(),
+        })
+    }
+    pub fn server(&self) -> &str {
+        &self.base
+    }
+
+    async fn once<T>(&self, req: &Request<T>) -> Result<Vec<u8>> {
+        let mut url = Url::parse(&format!("{}{}", self.base, req.path))
+            .map_err(|_| Error::Invalid("bad path"))?;
+        if !req.query.is_empty() {
+            url.query_pairs_mut().extend_pairs(&req.query);
+        }
+        let body = match &req.body {
+            Some(Ok(bytes)) => Some(bytes.clone()),
+            Some(Err(_)) => return Err(Error::Invalid("cannot encode request")),
+            None => None,
+        };
+        if body.as_ref().is_some_and(|b| b.len() as u64 > req.upload) {
+            return Err(Error::TooLarge);
+        }
+        let reply = upstream::send(
+            &self.http,
+            Outgoing {
+                method: req.method.clone(),
+                url: url.into(),
+                headers: req.headers.clone(),
+                body,
+                timeout_ms: req.timeout_ms,
+                limits: req.limits,
+            },
+        )
+        .await?;
+        let bytes = reply.body?;
+        let detail = || serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        match reply.status {
+            200..=299 => Ok(bytes),
+            503 => Err(Error::Maintenance(detail())),
+            401 if req.renew => Err(Error::Expired),
+            s => Err(Error::Http(s, detail())),
+        }
+    }
+    pub(crate) async fn renew(&self, observed: u64) -> Result<()> {
+        let mut current = self.generation.lock().await;
+        if *current == observed {
+            let mut refresh =
+                Request::<Value>::new(http::Method::POST, "/api/v1/auth/refresh", &[]);
+            refresh.renew = false;
+            match self.once(&refresh).await {
+                Err(Error::Http(401, _)) => return Err(Error::Expired),
+                other => {
+                    other?;
+                }
+            }
+            *current += 1;
+        }
+        Ok(())
+    }
+    pub(crate) async fn generation(&self) -> u64 {
+        *self.generation.lock().await
+    }
+}
+
+/// Built by [crate::routes]. Query values and path segments are encoded separately.
+pub struct Request<T> {
+    method: http::Method,
+    path: String,
+    query: Vec<(String, String)>,
+    headers: Vec<(String, String)>,
+    body: Option<serde_json::Result<Vec<u8>>>,
+    upload: u64,
+    limits: BodyLimits,
+    timeout_ms: u64,
+    renew: bool,
+    valid: bool,
+    decode: fn(Vec<u8>) -> Result<T>,
+}
+impl<T: DeserializeOwned> Request<T> {
+    pub(crate) fn new(method: http::Method, template: &str, args: &[&str]) -> Self {
+        let mut path = String::new();
+        let mut parts = template.split('/');
+        parts.next();
+        let mut args = args.iter();
+        let mut valid = true;
+        for part in parts {
+            path.push('/');
+            if part.starts_with('{') {
+                let arg = args.next().unwrap();
+                for (i, p) in arg.split('/').enumerate() {
+                    if i > 0 {
+                        valid &= part == "{path}";
+                        path.push('/');
+                    }
+                    valid &= !p.is_empty() && !matches!(p, "." | "..") && !p.contains('\\');
+                    path.extend(
+                        url::form_urlencoded::byte_serialize(p.as_bytes())
+                            .map(|x| if x == "+" { "%20" } else { x }),
+                    );
+                }
+            } else {
+                path.push_str(part)
+            }
+        }
+        let renew = path.starts_with("/api/v1/")
+            && !matches!(
+                path.as_str(),
+                "/api/v1/auth/root/login"
+                    | "/api/v1/auth/config"
+                    | "/api/v1/auth/refresh"
+                    | "/api/v1/auth/logout"
+            );
+        Self {
+            method,
+            path,
+            valid,
+            renew,
+            query: vec![],
+            headers: vec![("x-requested-with".into(), "fetch".into())],
+            body: None,
+            limits: Default::default(),
+            upload: protocol::MAX_PROXIED_BODY_BYTES,
+            timeout_ms: protocol::PROXY_TIMEOUT_MS,
+            decode: |b| {
+                Ok(serde_json::from_slice(if b.is_empty() {
+                    b"null"
+                } else {
+                    &b
+                })?)
+            },
+        }
+    }
+    pub fn query(mut self, key: &str, value: impl ToString) -> Self {
+        self.query.push((key.to_owned(), value.to_string()));
+        self
+    }
+    pub fn json(mut self, value: &impl Serialize) -> Self {
+        self.body = Some(serde_json::to_vec(value));
+        self.content_type("application/json")
+    }
+    fn content_type(mut self, mime: &str) -> Self {
+        self.headers.retain(|(k, _)| k != "content-type");
+        self.headers.push(("content-type".into(), mime.into()));
+        self
+    }
+    /// Raw import archive, compressed hook or image. Use limits for server-specific caps.
+    pub fn upload(mut self, bytes: Vec<u8>, mime: &str) -> Self {
+        self.body = Some(Ok(bytes));
+        if mime == "application/wasm" {
+            self.headers
+                .push(("content-encoding".into(), "gzip".into()));
+        }
+        if mime == "application/gzip" {
+            self.upload = 16 << 20;
+        }
+        self.content_type(mime)
+    }
+    pub fn limits(mut self, upload: u64, download: u64) -> Self {
+        self.upload = upload;
+        self.limits.max_bytes = download.min(protocol::MAX_PROXIED_BODY_BYTES);
+        self
+    }
+    pub fn timeout(mut self, wait: Duration) -> Self {
+        self.timeout_ms = wait.as_millis() as u64;
+        self.limits.idle_ms = self.timeout_ms;
+        self
+    }
+    pub async fn send(self, api: &Api) -> Result<T> {
+        if !self.valid || protocol::traverses(&self.path) {
+            return Err(Error::Invalid("bad route segment"));
+        }
+        let generation = api.generation().await;
+        let bytes = match api.once(&self).await {
+            Err(Error::Expired) => {
+                api.renew(generation).await?;
+                api.once(&self).await?
+            }
+            r => r?,
+        };
+        (self.decode)(bytes)
+    }
+}
+impl Request<Vec<u8>> {
+    pub(crate) fn binary(mut self) -> Self {
+        self.decode = Ok;
+        self
+    }
+}

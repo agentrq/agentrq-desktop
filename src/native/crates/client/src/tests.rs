@@ -1,0 +1,156 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+use crate::{
+    api::{Api, Error},
+    routes::*,
+    test_server::{TestServer, reply},
+};
+use serde_json::json;
+
+#[tokio::test]
+async fn server_failures_and_encoded_routes() {
+    let server = TestServer::start(|r| match r.target.as_str() {
+        "/base/api/v1/workspaces" => {
+            reply("503 Unavailable", &[], r#"{"error":{"message":"upgrade"}}"#)
+        }
+        "/base/api/v1/workspaces/a%20b?filter=a%26b" => {
+            reply("200 OK", &[], r#"{"workspace":{"id":"a b","newField":1}}"#)
+        }
+        _ => reply("401 Unauthorized", &[], ""),
+    })
+    .await;
+    let api = Api::new(&format!("{}/base", server.url)).unwrap();
+    assert!(
+        matches!(get_workspaces().send(&api).await,Err(Error::Maintenance(v)) if v["error"]["message"]=="upgrade")
+    );
+    assert_eq!(server.requests().len(), 1);
+    let ws = get_workspaces_id("a b")
+        .query("filter", "a&b")
+        .send(&api)
+        .await
+        .unwrap()
+        .workspace
+        .unwrap();
+    assert_eq!(ws.additional["newField"], 1);
+    assert!(matches!(
+        get_workspaces_id("..").send(&api).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        get_auth_user().send(&api).await,
+        Err(Error::Expired)
+    ));
+    assert_eq!(
+        server.requests().last().unwrap().target,
+        "/base/api/v1/auth/refresh"
+    );
+}
+
+#[tokio::test]
+async fn renew_once_and_bound_transfers() {
+    let server = TestServer::start(|r| {
+        if r.target.ends_with("refresh") {
+            reply("200 OK", &["Set-Cookie: at=valid; Path=/"], "{}")
+        } else if r.header("cookie") == Some("at=valid") {
+            reply("200 OK", &[], "{}")
+        } else {
+            reply("401 Unauthorized", &[], "")
+        }
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    let (a, b) = tokio::join!(get_workspaces().send(&api), get_workspaces().send(&api));
+    a.unwrap();
+    b.unwrap();
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.target.ends_with("refresh"))
+            .count(),
+        1
+    );
+    assert!(matches!(
+        get_workspaces().limits(1, 1).send(&api).await,
+        Err(Error::TooLarge)
+    ));
+    assert!(matches!(
+        post_account_import(vec![1, 2])
+            .limits(1, 5)
+            .send(&api)
+            .await,
+        Err(Error::TooLarge)
+    ));
+    assert_eq!(
+        get_workspaces_id_tasks_task_id_attachments_attachment_id("a", "b", "c")
+            .send(&api)
+            .await
+            .unwrap(),
+        b"{}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated pinned server with root login enabled"]
+async fn pinned_server() {
+    let api = Api::new(&std::env::var("CLIENT_TEST_SERVER").unwrap()).unwrap();
+    assert_eq!(
+        get_auth_config()
+            .send(&api)
+            .await
+            .unwrap()
+            .root_login_enabled,
+        Some(true)
+    );
+    post_auth_root_login(&PostAuthRootLoginBody {
+        root_token: Some(std::env::var("CLIENT_TEST_TOKEN").unwrap()),
+        ..Default::default()
+    })
+    .send(&api)
+    .await
+    .unwrap();
+    let user = get_auth_user().send(&api).await.unwrap();
+    assert!(user.id.is_some());
+    let body = serde_json::from_value(json!({"workspace":{"name":"test","description":"scratch"}}))
+        .unwrap();
+    let id = post_workspaces(&body)
+        .send(&api)
+        .await
+        .unwrap()
+        .workspace
+        .unwrap()
+        .id
+        .unwrap();
+    assert!(
+        get_workspaces()
+            .send(&api)
+            .await
+            .unwrap()
+            .workspaces
+            .unwrap()
+            .iter()
+            .any(|w| w.id.as_ref() == Some(&id))
+    );
+    let task=serde_json::from_value(json!({"task":{"title":"trial","body":"scratch","createdBy":"human","assignee":"agent","status":"notstarted"}})).unwrap();
+    let task_id = post_workspaces_id_tasks(&id, &task)
+        .send(&api)
+        .await
+        .unwrap()
+        .task
+        .unwrap()
+        .id
+        .unwrap();
+    get_workspaces_id_tasks_task_id(&id, &task_id)
+        .send(&api)
+        .await
+        .unwrap();
+    post_auth_refresh().send(&api).await.unwrap();
+    delete_workspaces_id(&id).send(&api).await.unwrap();
+    post_auth_logout().send(&api).await.unwrap();
+    assert!(matches!(
+        get_auth_user().send(&api).await,
+        Err(Error::Expired)
+    ));
+}

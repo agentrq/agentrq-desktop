@@ -37,3 +37,19 @@ fn demo_is_isolated() {
     assert!(Client::default().workspaces.is_empty());
     assert_eq!(Client::demo().workspaces[0].name, "Observatory");
 }
+
+pub mod api;
+pub mod routes;
+pub use agentrq_desktop_core::{identity, server_config};
+
+// These transport modules have no shell dependency. Compile exactly the
+// same source in both clients, including the scripted loopback tests.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../../tauri/src-tauri/src/test_server.rs"]
+mod test_server;
+#[path = "../../../../tauri/src-tauri/src/upstream.rs"]
+pub mod upstream;
+
+#[cfg(test)]
+mod tests;

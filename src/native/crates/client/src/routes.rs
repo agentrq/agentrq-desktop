@@ -1,0 +1,4164 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Request constructors and wire types from the pinned backend and teams
+//! OpenAPI documents, supplemented by the desktop and add-on calls.
+//! Optional fields distinguish omitted patches from explicit false or zero.
+//! Extra keys round-trip newer server fields. For open payloads use Request::json.
+use crate::api::Request;
+use http::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+macro_rules! record {
+ ($name:ident {$($key:ident: $ty:ty = $wire:literal),*$(,)?}) => {
+ #[derive(Default,Clone,Debug,Serialize,Deserialize)]
+ pub struct $name {
+ $(#[serde(rename=$wire,default,skip_serializing_if="Option::is_none")]
+ pub $key: Option<$ty>,)*
+ #[serde(flatten)]
+ pub additional: serde_json::Map<String,Value>,
+ }
+ };
+}
+record!(GitLabConnection {
+    host: String = "host",
+    enabled: bool = "enabled",
+    authorize_url: String = "authorizeUrl",
+    username: String = "username",
+    can_write: bool = "canWrite",
+    write_authorize_url: String = "writeAuthorizeUrl",
+});
+record!(GitSyncRepositoriesItem {
+    provider: String = "provider",
+    repo: String = "repo",
+});
+record!(GitSync {
+    enabled: bool = "enabled",
+    provider: String = "provider",
+    repo: String = "repo",
+    branch: String = "branch",
+    last_synced_at: String = "lastSyncedAt",
+    last_commit: String = "lastCommit",
+    last_url: String = "lastUrl",
+    last_error: String = "lastError",
+    repositories: Vec<GitSyncRepositoriesItem> = "repositories",
+});
+record!(GitHubConnectionInstallationsItem {
+    installation_id: i64 = "installationId",
+    account: String = "account",
+    account_type: String = "accountType",
+    created_at: String = "createdAt",
+});
+record!(GitHubConnection {
+    enabled: bool = "enabled",
+    install_url: String = "installUrl",
+    installations: Vec<GitHubConnectionInstallationsItem> = "installations",
+});
+record!(ErrorResponseError {
+    message: String = "message",
+    code: i64 = "code",
+    reason: String = "reason",
+    reasons: Vec<String> = "reasons",
+    retry_at: String = "retryAt",
+});
+record!(ErrorResponse {
+    error: ErrorResponseError = "error",
+});
+record!(SimpleError {
+    error: String = "error",
+});
+record!(AuthenticatedUserNoAccount {
+    pages: Vec<String> = "pages",
+});
+record!(AuthenticatedUserAttachmentLimits {
+    file_bytes: i64 = "fileBytes",
+    request_bytes: i64 = "requestBytes",
+});
+record!(AuthenticatedUserRegion {
+    id: String = "id",
+    name: String = "name",
+    app_url: String = "appUrl",
+});
+record!(AuthenticatedUser {
+    id: String = "id",
+    email: String = "email",
+    name: String = "name",
+    picture: String = "picture",
+    no_account: AuthenticatedUserNoAccount = "noAccount",
+    cache_key: String = "cacheKey",
+    addons: Vec<String> = "addons",
+    linked_addons: Vec<String> = "linkedAddons",
+    attachment_limits: AuthenticatedUserAttachmentLimits = "attachmentLimits",
+    app_origins: Vec<String> = "appOrigins",
+    exports_off: Vec<String> = "exportsOff",
+    region: AuthenticatedUserRegion = "region",
+});
+record!(WorkspaceAgentModels {
+    config_id: String = "configId",
+    current_model: String = "currentModel",
+    can_set: bool = "canSet",
+    models: Vec<AgentModel> = "models",
+});
+record!(WorkspaceAgentEffortEffortsItem {
+    id: String = "id",
+    name: String = "name",
+    description: String = "description",
+});
+record!(WorkspaceAgentEffort {
+    config_id: String = "configId",
+    current_effort: String = "currentEffort",
+    can_set: bool = "canSet",
+    efforts: Vec<WorkspaceAgentEffortEffortsItem> = "efforts",
+});
+record!(WorkspaceForkOf {
+    id: String = "id",
+    name: String = "name",
+});
+record!(WorkspaceTeamTextsItem {
+    team_id: String = "teamId",
+    team_name: String = "teamName",
+    team_workspace_id: String = "teamWorkspaceId",
+    name: String = "name",
+    mission: String = "mission",
+    self_learning_loop_note: String = "selfLearningLoopNote",
+    mission_in_use: bool = "missionInUse",
+    self_learning_loop_note_in_use: bool = "selfLearningLoopNoteInUse",
+});
+record!(Workspace {
+    id: String = "id",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    name: String = "name",
+    description: String = "description",
+    archived_at: String = "archivedAt",
+    icon: String = "icon",
+    notification_settings: NotificationSettings = "notificationSettings",
+    agent_connected: bool = "agentConnected",
+    agent_asking: bool = "agentAsking",
+    no_answer_since: String = "noAnswerSince",
+    no_answer_session_id: String = "noAnswerSessionId",
+    no_answer_task_ids: Vec<String> = "noAnswerTaskIds",
+    agent_supports_stop: bool = "agentSupportsStop",
+    agent_ends_turns: bool = "agentEndsTurns",
+    agent_models: WorkspaceAgentModels = "agentModels",
+    agent_effort: WorkspaceAgentEffort = "agentEffort",
+    mcp_url: String = "mcpUrl",
+    mcp_token: String = "mcpToken",
+    auto_allowed_tools: Vec<String> = "autoAllowedTools",
+    allow_all_commands: bool = "allowAllCommands",
+    clear_context_default: bool = "clearContextDefault",
+    self_learning_loop_note: String = "selfLearningLoopNote",
+    input_send_delay_seconds: i64 = "inputSendDelaySeconds",
+    working_directory: String = "workingDirectory",
+    slack: SlackConfig = "slack",
+    fork_of_id: String = "forkOfId",
+    fork_of: WorkspaceForkOf = "forkOf",
+    fork_count: i64 = "forkCount",
+    unfinished_tasks: i64 = "unfinishedTasks",
+    team_texts: Vec<WorkspaceTeamTextsItem> = "teamTexts",
+});
+record!(AgentModels {
+    config_id: String = "configId",
+    current_model: String = "currentModel",
+    can_set: bool = "canSet",
+    models: Vec<AgentModel> = "models",
+});
+record!(AgentModel {
+    id: String = "id",
+    name: String = "name",
+    description: String = "description",
+    current: bool = "current",
+    group: String = "group",
+});
+record!(AgentEffortEffortsItem {
+    id: String = "id",
+    name: String = "name",
+    description: String = "description",
+});
+record!(AgentEffort {
+    config_id: String = "configId",
+    current_effort: String = "currentEffort",
+    can_set: bool = "canSet",
+    efforts: Vec<AgentEffortEffortsItem> = "efforts",
+});
+record!(SlackConfig {
+    enabled: bool = "enabled",
+    installed: bool = "installed",
+    channel_id: String = "channelId",
+    channel_name: String = "channelName",
+    auto_created: bool = "autoCreated",
+    client_id: String = "clientId",
+    auth_url: String = "authUrl",
+});
+record!(NotificationSettings {
+    task_created: bool = "taskCreated",
+    task_status_updated: bool = "taskStatusUpdated",
+    task_received_message: bool = "taskReceivedMessage",
+    workspace_archived: bool = "workspaceArchived",
+    workspace_unarchived: bool = "workspaceUnarchived",
+    agent_needs_input: bool = "agentNeedsInput",
+    channels: Vec<String> = "channels",
+    channel_switches: Value = "channelSwitches",
+});
+record!(Memory {
+    id: String = "id",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    workspace_id: String = "workspaceId",
+    name: String = "name",
+    size_bytes: i64 = "sizeBytes",
+    content: String = "content",
+});
+record!(AccountExportFile {
+    id: String = "id",
+    name: String = "name",
+    r#type: String = "type",
+    size: i64 = "size",
+    url: String = "url",
+    linked: bool = "linked",
+});
+record!(AccountExportProfile {
+    id: String = "id",
+    email: String = "email",
+    name: String = "name",
+});
+record!(AccountExportPresetsItem {
+    workspace_id: String = "workspaceId",
+    name: String = "name",
+    body: String = "body",
+    created_at: String = "createdAt",
+});
+record!(AccountExportWorkspacesItemNotifications {
+    task_created: bool = "taskCreated",
+    task_status_updated: bool = "taskStatusUpdated",
+    task_received_message: bool = "taskReceivedMessage",
+    workspace_archived: bool = "workspaceArchived",
+    workspace_unarchived: bool = "workspaceUnarchived",
+    agent_needs_input: bool = "agentNeedsInput",
+    email: bool = "email",
+});
+record!(AccountExportWorkspacesItem {
+    id: String = "id",
+    name: String = "name",
+    description: String = "description",
+    icon: String = "icon",
+    working_directory: String = "workingDirectory",
+    self_learning_loop_note: String = "selfLearningLoopNote",
+    fork_of_id: String = "forkOfId",
+    created_at: String = "createdAt",
+    archived_at: String = "archivedAt",
+    notifications: AccountExportWorkspacesItemNotifications = "notifications",
+    clear_context_default: bool = "clearContextDefault",
+    input_send_delay_seconds: i64 = "inputSendDelaySeconds",
+    allow_all_commands: bool = "allowAllCommands",
+    allowed_tools: bool = "allowedTools",
+});
+record!(AccountExportMemoriesItem {
+    workspace_id: String = "workspaceId",
+    name: String = "name",
+    content: String = "content",
+    updated_at: String = "updatedAt",
+});
+record!(AccountExportPanoDocsItem {
+    id: String = "id",
+    title: String = "title",
+    markdown: String = "markdown",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    files: Vec<AccountExportFile> = "files",
+});
+record!(AccountExportEventsItem {
+    id: String = "id",
+    name: String = "name",
+    payload_guidelines: String = "payloadGuidelines",
+});
+record!(AccountExportTriggersItem {
+    id: String = "id",
+    event_id: String = "eventId",
+    emit_event_id: String = "emitEventId",
+    workspace_id: String = "workspaceId",
+    title: String = "title",
+    body: String = "body",
+    assignee: String = "assignee",
+    created_by: String = "createdBy",
+    allow_all_commands: bool = "allowAllCommands",
+    paused: bool = "paused",
+    target_kind: String = "targetKind",
+    target_id: String = "targetId",
+});
+record!(AccountExportWorkflowsItem {
+    id: String = "id",
+    name: String = "name",
+    description: String = "description",
+    start_event_id: String = "startEventId",
+    layout: Value = "layout",
+});
+record!(AccountExportWorkflowStepsItem {
+    id: String = "id",
+    workflow_id: String = "workflowId",
+    event_id: String = "eventId",
+    emit_event_id: String = "emitEventId",
+    workspace_id: String = "workspaceId",
+    title: String = "title",
+    body: String = "body",
+    assignee: String = "assignee",
+    created_by: String = "createdBy",
+    allow_all_commands: bool = "allowAllCommands",
+    paused: bool = "paused",
+});
+record!(AccountExportSkillsItem {
+    id: String = "id",
+    name: String = "name",
+    disabled: bool = "disabled",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(AccountExportSkillFilesItem {
+    skill_id: String = "skillId",
+    path: String = "path",
+    content: String = "content",
+});
+record!(AccountExportSkillWorkspacesItem {
+    skill_id: String = "skillId",
+    workspace_id: String = "workspaceId",
+});
+record!(AccountExportTaskBlockersItem {
+    task_id: String = "taskId",
+    blocker_id: String = "blockerId",
+});
+record!(AccountExportPanoDocTasksItem {
+    doc_id: String = "docId",
+    task_id: String = "taskId",
+    unticked: bool = "unticked",
+});
+record!(AccountExportTasksItemMessagesItem {
+    sender: String = "sender",
+    person_name: String = "personName",
+    text: String = "text",
+    created_at: String = "createdAt",
+    attachments: Vec<AccountExportFile> = "attachments",
+});
+record!(AccountExportTasksItem {
+    id: String = "id",
+    workspace_id: String = "workspaceId",
+    parent_id: String = "parentId",
+    title: String = "title",
+    body: String = "body",
+    status: String = "status",
+    created_by: String = "createdBy",
+    created_by_name: String = "createdByName",
+    assignee: String = "assignee",
+    cron_schedule: String = "cronSchedule",
+    missed_at: String = "missedAt",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    completion_trigger_type: i64 = "completionTriggerType",
+    event_id: String = "eventId",
+    workflow_id: String = "workflowId",
+    workflow_depth: i64 = "workflowDepth",
+    from_event_id: String = "fromEventId",
+    attachments: Vec<AccountExportFile> = "attachments",
+    messages: Vec<AccountExportTasksItemMessagesItem> = "messages",
+});
+record!(AccountExport {
+    version: i64 = "version",
+    exported_at: String = "exportedAt",
+    profile: AccountExportProfile = "profile",
+    settings: AccountSettings = "settings",
+    presets: Vec<AccountExportPresetsItem> = "presets",
+    workspaces: Vec<AccountExportWorkspacesItem> = "workspaces",
+    memories: Vec<AccountExportMemoriesItem> = "memories",
+    pano_docs: Vec<AccountExportPanoDocsItem> = "panoDocs",
+    events: Vec<AccountExportEventsItem> = "events",
+    triggers: Vec<AccountExportTriggersItem> = "triggers",
+    workflows: Vec<AccountExportWorkflowsItem> = "workflows",
+    workflow_steps: Vec<AccountExportWorkflowStepsItem> = "workflowSteps",
+    skills: Vec<AccountExportSkillsItem> = "skills",
+    skill_files: Vec<AccountExportSkillFilesItem> = "skillFiles",
+    skill_workspaces: Vec<AccountExportSkillWorkspacesItem> = "skillWorkspaces",
+    task_blockers: Vec<AccountExportTaskBlockersItem> = "taskBlockers",
+    pano_doc_tasks: Vec<AccountExportPanoDocTasksItem> = "panoDocTasks",
+    tasks: Vec<AccountExportTasksItem> = "tasks",
+    sections: Value = "sections",
+});
+record!(AccountImportTextResponse {
+    text: String = "text",
+});
+record!(AccountImportResponseImportCountsAddOnsItem {
+    label: String = "label",
+    count: i64 = "count",
+});
+record!(AccountImportResponseImportCountsShownItem {
+    label: String = "label",
+    items: Vec<String> = "items",
+});
+record!(AccountImportResponseImportCountsAgentTextsItem {
+    kind: String = "kind",
+    title: String = "title",
+    text: String = "text",
+});
+record!(AccountImportResponseImportCountsFiles {
+    fetch: i64 = "fetch",
+    r#from: Vec<String> = "from",
+    left: Vec<String> = "left",
+});
+record!(AccountImportResponseImportCounts {
+    workspaces: i64 = "workspaces",
+    tasks: i64 = "tasks",
+    messages: i64 = "messages",
+    memories: i64 = "memories",
+    presets: i64 = "presets",
+    pano_docs: i64 = "panoDocs",
+    settings: i64 = "settings",
+    events: i64 = "events",
+    triggers: i64 = "triggers",
+    workflows: i64 = "workflows",
+    skills: i64 = "skills",
+    active_triggers: Vec<String> = "activeTriggers",
+    active_steps: Vec<String> = "activeSteps",
+    add_ons: Vec<AccountImportResponseImportCountsAddOnsItem> = "addOns",
+    schedules: Vec<String> = "schedules",
+    active_trigger_texts: Vec<String> = "activeTriggerTexts",
+    active_step_texts: Vec<String> = "activeStepTexts",
+    schedule_texts: Vec<String> = "scheduleTexts",
+    schedule_times: Vec<String> = "scheduleTimes",
+    completed_tasks: Vec<String> = "completedTasks",
+    completed_task_texts: Vec<String> = "completedTaskTexts",
+    completed_workspaces: Vec<String> = "completedWorkspaces",
+    shown: Vec<AccountImportResponseImportCountsShownItem> = "shown",
+    agent_texts: Vec<AccountImportResponseImportCountsAgentTextsItem> = "agentTexts",
+    held_back: String = "heldBack",
+    files: AccountImportResponseImportCountsFiles = "files",
+    unchanged: i64 = "unchanged",
+    skipped: Vec<String> = "skipped",
+});
+record!(AccountImportResponseImportFilesMissingItem {
+    host: String = "host",
+    why: String = "why",
+    files: i64 = "files",
+    names: Vec<String> = "names",
+});
+record!(AccountImportResponseImportFiles {
+    waiting: i64 = "waiting",
+    r#in: i64 = "in",
+    missing: Vec<AccountImportResponseImportFilesMissingItem> = "missing",
+});
+record!(AccountImportResponseImportAddOnNotesItem {
+    text: String = "text",
+    link: String = "link",
+    link_text: String = "linkText",
+});
+record!(AccountImportResponseImport {
+    id: String = "id",
+    status: String = "status",
+    created_at: String = "createdAt",
+    finished_at: String = "finishedAt",
+    counts: AccountImportResponseImportCounts = "counts",
+    files: AccountImportResponseImportFiles = "files",
+    reasons: Vec<String> = "reasons",
+    notes: Vec<String> = "notes",
+    add_on_notes: Vec<AccountImportResponseImportAddOnNotesItem> = "addOnNotes",
+    approval: String = "approval",
+});
+record!(AccountImportResponse {
+    max_bytes: i64 = "maxBytes",
+    import: AccountImportResponseImport = "import",
+});
+record!(AccountSettingsDisplay {
+    time_format: String = "timeFormat",
+});
+record!(AccountSettings {
+    display: AccountSettingsDisplay = "display",
+});
+record!(Preset {
+    id: String = "id",
+    created_at: String = "createdAt",
+    workspace_id: String = "workspaceId",
+    name: String = "name",
+    body: String = "body",
+});
+record!(PanoDoc {
+    id: String = "id",
+    title: String = "title",
+    excerpt: String = "excerpt",
+    markdown: String = "markdown",
+    created_by_workspace_id: String = "createdByWorkspaceId",
+    updated_by_workspace_id: String = "updatedByWorkspaceId",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    ttl_days: i64 = "ttlDays",
+    expires_at: String = "expiresAt",
+    color: String = "color",
+    checklist_done: i64 = "checklistDone",
+    checklist_total: i64 = "checklistTotal",
+    version: i64 = "version",
+    files: Vec<PanoFile> = "files",
+    attachments: Vec<PanoFile> = "attachments",
+    comments: Vec<PanoComment> = "comments",
+    tasks: Vec<PanoDocTask> = "tasks",
+});
+record!(PanoDocTask {
+    task_id: String = "taskId",
+    workspace_id: String = "workspaceId",
+    status: String = "status",
+});
+record!(PanoFile {
+    id: String = "id",
+    filename: String = "filename",
+    mime_type: String = "mimeType",
+    size: i64 = "size",
+    url: String = "url",
+    workspace_id: String = "workspaceId",
+    created_at: String = "createdAt",
+});
+record!(PanoComment {
+    id: String = "id",
+    workspace_id: String = "workspaceId",
+    body: String = "body",
+    created_at: String = "createdAt",
+});
+record!(PanoUpload {
+    filename: String = "filename",
+    mime_type: String = "mimeType",
+    data: String = "data",
+});
+record!(SavePanoDocRequest {
+    version: i64 = "version",
+    title: String = "title",
+    markdown: String = "markdown",
+    ttl_days: i64 = "ttlDays",
+    color: String = "color",
+    files: Vec<PanoUpload> = "files",
+});
+record!(PanoDocResponse {
+    doc: PanoDoc = "doc",
+});
+record!(Skill {
+    id: String = "id",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    name: String = "name",
+    description: String = "description",
+    source_type: String = "sourceType",
+    source_repo: String = "sourceRepo",
+    source_ref: String = "sourceRef",
+    source_commit: String = "sourceCommit",
+    source_path: String = "sourcePath",
+    locally_modified: bool = "locallyModified",
+    file_count: i64 = "fileCount",
+    total_bytes: i64 = "totalBytes",
+    enabled: bool = "enabled",
+    workspace_ids: Vec<String> = "workspaceIds",
+    workspace_enabled: bool = "workspaceEnabled",
+    files: Vec<SkillFile> = "files",
+});
+record!(SkillFile {
+    path: String = "path",
+    size_bytes: i64 = "sizeBytes",
+    updated_at: String = "updatedAt",
+    content: String = "content",
+    url: String = "url",
+    version: i64 = "version",
+});
+record!(SkillImportReportImportedItem {
+    name: String = "name",
+    file_count: i64 = "fileCount",
+    total_bytes: i64 = "totalBytes",
+});
+record!(SkillImportReportSkippedItem {
+    name: String = "name",
+    path: String = "path",
+    reason: String = "reason",
+});
+record!(SkillImportReportCandidatesItem {
+    name: String = "name",
+    path: String = "path",
+    size_bytes: i64 = "sizeBytes",
+    reason: String = "reason",
+});
+record!(SkillImportReport {
+    imported: Vec<SkillImportReportImportedItem> = "imported",
+    skipped: Vec<SkillImportReportSkippedItem> = "skipped",
+    candidates: Vec<SkillImportReportCandidatesItem> = "candidates",
+    source_repo: String = "sourceRepo",
+    source_ref: String = "sourceRef",
+    source_commit: String = "sourceCommit",
+});
+record!(TerminalText {
+    question_session_id: String = "questionSessionId",
+    question: String = "question",
+    screen_session_id: String = "screenSessionId",
+    screen: String = "screen",
+    screen_at: String = "screenAt",
+});
+record!(WorkspaceStatsSummary {
+    tasks_completed: i64 = "tasksCompleted",
+    tasks_scheduled: i64 = "tasksScheduled",
+    messages: i64 = "messages",
+    manual_approvals: i64 = "manualApprovals",
+    auto_approvals: i64 = "autoApprovals",
+    denies: i64 = "denies",
+});
+record!(WorkspaceStatsTimeseries {
+    tasks_completed: Vec<DailyStat> = "tasksCompleted",
+    messages: Vec<DailyStat> = "messages",
+});
+record!(WorkspaceStatsHeatmap {
+    granularity: String = "granularity",
+    range_start: i64 = "rangeStart",
+    range_end: i64 = "rangeEnd",
+    tasks_completed: Vec<HeatmapStat> = "tasksCompleted",
+    messages: Vec<HeatmapStat> = "messages",
+});
+record!(WorkspaceStats {
+    summary: WorkspaceStatsSummary = "summary",
+    timeseries: WorkspaceStatsTimeseries = "timeseries",
+    heatmap: WorkspaceStatsHeatmap = "heatmap",
+});
+record!(UserStatsSummary {
+    tasks_completed: i64 = "tasksCompleted",
+    tasks_scheduled: i64 = "tasksScheduled",
+    messages: i64 = "messages",
+    manual_approvals: i64 = "manualApprovals",
+    auto_approvals: i64 = "autoApprovals",
+    denies: i64 = "denies",
+});
+record!(UserStatsTimeseries {
+    tasks_completed: Vec<DailyStat> = "tasksCompleted",
+    messages: Vec<DailyStat> = "messages",
+});
+record!(UserStatsHeatmap {
+    granularity: String = "granularity",
+    range_start: i64 = "rangeStart",
+    range_end: i64 = "rangeEnd",
+    tasks_completed: Vec<HeatmapStat> = "tasksCompleted",
+    messages: Vec<HeatmapStat> = "messages",
+});
+record!(UserStats {
+    summary: UserStatsSummary = "summary",
+    timeseries: UserStatsTimeseries = "timeseries",
+    heatmap: UserStatsHeatmap = "heatmap",
+    workspaces: Vec<WorkspaceStatsBreakdown> = "workspaces",
+});
+record!(TaskLatencyValue {
+    seconds: i64 = "seconds",
+    count: i64 = "count",
+});
+record!(TaskLatencySummaryStartToClose {
+    seconds: i64 = "seconds",
+    count: i64 = "count",
+});
+record!(TaskLatencySummary {
+    closed: i64 = "closed",
+    start_to_close: TaskLatencySummaryStartToClose = "startToClose",
+    worked: TaskLatencyValue = "worked",
+    blocked: TaskLatencyValue = "blocked",
+    needs_input: TaskLatencyValue = "needsInput",
+});
+record!(TaskLatencyPointStartToClose {
+    seconds: i64 = "seconds",
+    count: i64 = "count",
+});
+record!(TaskLatencyPoint {
+    period_start: i64 = "periodStart",
+    closed: i64 = "closed",
+    start_to_close: TaskLatencyPointStartToClose = "startToClose",
+    worked: TaskLatencyValue = "worked",
+    blocked: TaskLatencyValue = "blocked",
+    needs_input: TaskLatencyValue = "needsInput",
+});
+record!(TaskLatencyStats {
+    granularity: String = "granularity",
+    aggregate: String = "aggregate",
+    range_start: i64 = "rangeStart",
+    range_end: i64 = "rangeEnd",
+    points: Vec<TaskLatencyPoint> = "points",
+    summary: TaskLatencySummary = "summary",
+});
+record!(WorkspaceStatsBreakdown {
+    workspace_id: String = "workspaceId",
+    name: String = "name",
+    tasks_completed: i64 = "tasksCompleted",
+    messages: i64 = "messages",
+});
+record!(DailyStat {
+    date: String = "date",
+    count: i64 = "count",
+});
+record!(HeatmapStat {
+    bucket: String = "bucket",
+    count: i64 = "count",
+});
+pub type TaskStatus = String;
+record!(PausedTaskPerson {
+    id: String = "id",
+    name: String = "name",
+    email: String = "email",
+});
+record!(PausedTask {
+    id: String = "id",
+    workspace_id: String = "workspaceId",
+    title: String = "title",
+    cron_schedule: String = "cronSchedule",
+    created_at: String = "createdAt",
+    paused_at: String = "pausedAt",
+    made_by: PausedTaskPerson = "madeBy",
+    changed_by: PausedTaskPerson = "changedBy",
+});
+record!(Automation {
+    id: String = "id",
+    kind: String = "kind",
+    title: String = "title",
+    workspace_id: String = "workspaceId",
+    event_id: String = "eventId",
+    event_name: String = "eventName",
+    workflow_id: String = "workflowId",
+    workflow_name: String = "workflowName",
+    cron_schedule: String = "cronSchedule",
+    paused_at: String = "pausedAt",
+    made_by: PausedTaskPerson = "madeBy",
+    changed_by: PausedTaskPerson = "changedBy",
+});
+record!(Task {
+    id: String = "id",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    workspace_id: String = "workspaceId",
+    created_by: String = "createdBy",
+    assignee: String = "assignee",
+    status: TaskStatus = "status",
+    title: String = "title",
+    body: String = "body",
+    response: String = "response",
+    reply_text: String = "replyText",
+    attachments: Vec<Attachment> = "attachments",
+    metadata: Value = "metadata",
+    messages: Vec<Message> = "messages",
+    tool_calls: Vec<ToolCall> = "toolCalls",
+    tool_call_count: i64 = "toolCallCount",
+    cron_schedule: String = "cronSchedule",
+    missed_at: String = "missedAt",
+    parent_id: String = "parentId",
+    sort_order: f64 = "sortOrder",
+    allow_all_commands: bool = "allowAllCommands",
+    clear_context: bool = "clearContext",
+    event_id: String = "eventId",
+    workflow_id: String = "workflowId",
+    completion_trigger_type: i64 = "completionTriggerType",
+    created_by_workspace_id: String = "createdByWorkspaceId",
+    created_by_user_id: String = "createdByUserId",
+    agent: String = "agent",
+    timing: TaskListTiming = "timing",
+    agent_note: String = "agentNote",
+    waiting_on: i64 = "waitingOn",
+    chosen_agent: String = "chosenAgent",
+    chosen_model: String = "chosenModel",
+    chosen_effort: String = "chosenEffort",
+    chosen_mode: String = "chosenMode",
+});
+record!(TaskBlocker {
+    id: String = "id",
+    workspace_id: String = "workspaceId",
+    title: String = "title",
+    status: TaskStatus = "status",
+});
+record!(TaskEnvelope {
+    task: Task = "task",
+});
+record!(TaskDetailEnvelopePanoDocsItem {
+    id: String = "id",
+    title: String = "title",
+});
+record!(TaskDetailEnvelopeAgentDraft {
+    turn: i64 = "turn",
+    text: String = "text",
+    thought: String = "thought",
+});
+record!(TaskDetailEnvelope {
+    task: Task = "task",
+    state_transitions: Vec<TaskStateTransition> = "stateTransitions",
+    timing: TaskTiming = "timing",
+    pano_docs: Vec<TaskDetailEnvelopePanoDocsItem> = "panoDocs",
+    blocked_by: Vec<TaskBlocker> = "blockedBy",
+    blocks: Vec<TaskBlocker> = "blocks",
+    agent_draft: TaskDetailEnvelopeAgentDraft = "agentDraft",
+    updates_keep_omitted: bool = "updatesKeepOmitted",
+});
+record!(TaskStateTransition {
+    from_state: String = "fromState",
+    to_state: String = "toState",
+    by_user_id: String = "byUserId",
+    agent: String = "agent",
+    agent_model: String = "agentModel",
+    created_at: String = "createdAt",
+});
+record!(TaskListTiming {
+    worked_seconds: i64 = "workedSeconds",
+    working_since: String = "workingSince",
+    status_since: String = "statusSince",
+});
+record!(TaskTiming {
+    started_at: String = "startedAt",
+    closed_at: String = "closedAt",
+    start_to_close_seconds: i64 = "startToCloseSeconds",
+    blocked_seconds: i64 = "blockedSeconds",
+    needs_input_seconds: i64 = "needsInputSeconds",
+    worked_seconds: i64 = "workedSeconds",
+});
+record!(TaskList {
+    tasks: Vec<Task> = "tasks",
+});
+record!(Message {
+    id: String = "id",
+    created_at: String = "createdAt",
+    task_id: String = "taskId",
+    user_id: String = "userId",
+    sender: String = "sender",
+    by_user_id: String = "byUserId",
+    text: String = "text",
+    attachments: Vec<Attachment> = "attachments",
+    metadata: Value = "metadata",
+    agent: String = "agent",
+    agent_model: String = "agentModel",
+    agent_effort: String = "agentEffort",
+    waits_for_agent: bool = "waitsForAgent",
+    not_delivered: bool = "notDelivered",
+});
+record!(ToolCall {
+    id: String = "id",
+    created_at: String = "createdAt",
+    task_id: String = "taskId",
+    tool_name: String = "toolName",
+    description: String = "description",
+    input_preview: String = "inputPreview",
+    status: String = "status",
+    output: String = "output",
+});
+record!(TaskPlan {
+    id: String = "id",
+    content: String = "content",
+    version: i64 = "version",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(Attachment {
+    id: String = "id",
+    filename: String = "filename",
+    mime_type: String = "mimeType",
+    data: String = "data",
+    url: String = "url",
+});
+record!(HookInputsItem {
+    name: String = "name",
+    label: String = "label",
+    placeholder: String = "placeholder",
+    r#type: String = "type",
+    items: String = "items",
+    secret: bool = "secret",
+    from_provider: bool = "fromProvider",
+    required: bool = "required",
+});
+record!(HookEventsItem {
+    name: String = "name",
+    description: String = "description",
+});
+record!(Hook {
+    id: String = "id",
+    built_in: bool = "builtIn",
+    name: String = "name",
+    version: String = "version",
+    description: String = "description",
+    icon: String = "icon",
+    sha256: String = "sha256",
+    size_bytes: i64 = "sizeBytes",
+    abi_version: i64 = "abiVersion",
+    inputs: Vec<HookInputsItem> = "inputs",
+    events: Vec<HookEventsItem> = "events",
+    enabled: bool = "enabled",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(HookRegistration {
+    id: String = "id",
+    hook_id: String = "hookId",
+    hook_name: String = "hookName",
+    hook_available: bool = "hookAvailable",
+    name: String = "name",
+    enabled: bool = "enabled",
+    inputs: Value = "inputs",
+    secrets_set: Vec<String> = "secretsSet",
+    routes: Value = "routes",
+    url: String = "url",
+    url_with_token: String = "urlWithToken",
+    allow_all_commands_events: Vec<String> = "allowAllCommandsEvents",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(HookDelivery {
+    id: String = "id",
+    registration_id: String = "registrationId",
+    received_at: String = "receivedAt",
+    status: String = "status",
+    attempts: i64 = "attempts",
+    event_names: Vec<String> = "eventNames",
+    error: String = "error",
+    duration_ms: i64 = "durationMs",
+    replayable: bool = "replayable",
+});
+record!(HookRegistrationRequest {
+    hook_id: String = "hookId",
+    name: String = "name",
+    enabled: bool = "enabled",
+    inputs: Value = "inputs",
+    routes: Value = "routes",
+});
+record!(Event {
+    id: String = "id",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    name: String = "name",
+    payload_guidelines: String = "payloadGuidelines",
+});
+record!(EventTrigger {
+    status: String = "status",
+    id: String = "id",
+    created_at: String = "createdAt",
+    event_id: String = "eventId",
+    workspace_id: String = "workspaceId",
+    target_kind: String = "targetKind",
+    target_id: String = "targetId",
+    title: String = "title",
+    body: String = "body",
+    assignee: String = "assignee",
+    cron_schedule: String = "cronSchedule",
+    allow_all_commands: bool = "allowAllCommands",
+    emit_event_id: String = "emitEventId",
+});
+record!(EventTriggerInput {
+    workspace_id: String = "workspaceId",
+    target_kind: String = "targetKind",
+    target_id: String = "targetId",
+    title: String = "title",
+    body: String = "body",
+    assignee: String = "assignee",
+    cron_schedule: String = "cronSchedule",
+    allow_all_commands: bool = "allowAllCommands",
+    emit_event_id: String = "emitEventId",
+});
+record!(Workflow {
+    id: String = "id",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    name: String = "name",
+    description: String = "description",
+    start_event_id: String = "startEventId",
+    layout: Value = "layout",
+});
+record!(WorkflowStep {
+    id: String = "id",
+    created_at: String = "createdAt",
+    workflow_id: String = "workflowId",
+    event_id: String = "eventId",
+    workspace_id: String = "workspaceId",
+    emit_event_id: String = "emitEventId",
+    title: String = "title",
+    body: String = "body",
+    assignee: String = "assignee",
+    allow_all_commands: bool = "allowAllCommands",
+    status: String = "status",
+});
+record!(TeamOwner {
+    user_id: String = "userId",
+    name: String = "name",
+    picture: String = "picture",
+});
+record!(TeammateMemory {
+    user_id: String = "userId",
+    name: String = "name",
+    picture: String = "picture",
+    workspace_id: String = "workspaceId",
+    updated_at: String = "updatedAt",
+    included: bool = "included",
+});
+record!(TeamWorkspace {
+    id: String = "id",
+    name: String = "name",
+    shared_name: String = "sharedName",
+    owner: TeamOwner = "owner",
+    fork_of_id: String = "forkOfId",
+    team_workspace_id: String = "teamWorkspaceId",
+    tasks: bool = "tasks",
+});
+record!(TeamTask {
+    id: String = "id",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    workspace_id: String = "workspaceId",
+    created_by: String = "createdBy",
+    assignee: String = "assignee",
+    status: TaskStatus = "status",
+    title: String = "title",
+    body: String = "body",
+    response: String = "response",
+    reply_text: String = "replyText",
+    attachments: Vec<Attachment> = "attachments",
+    metadata: Value = "metadata",
+    messages: Vec<Message> = "messages",
+    tool_calls: Vec<ToolCall> = "toolCalls",
+    tool_call_count: i64 = "toolCallCount",
+    cron_schedule: String = "cronSchedule",
+    missed_at: String = "missedAt",
+    parent_id: String = "parentId",
+    sort_order: f64 = "sortOrder",
+    allow_all_commands: bool = "allowAllCommands",
+    clear_context: bool = "clearContext",
+    event_id: String = "eventId",
+    workflow_id: String = "workflowId",
+    completion_trigger_type: i64 = "completionTriggerType",
+    created_by_workspace_id: String = "createdByWorkspaceId",
+    created_by_user_id: String = "createdByUserId",
+    agent: String = "agent",
+    timing: TaskListTiming = "timing",
+    agent_note: String = "agentNote",
+    waiting_on: i64 = "waitingOn",
+    chosen_agent: String = "chosenAgent",
+    chosen_model: String = "chosenModel",
+    chosen_effort: String = "chosenEffort",
+    chosen_mode: String = "chosenMode",
+    owner: TeamOwner = "owner",
+    shared_name: String = "sharedName",
+});
+record!(TeamTaskDetailPlan {
+    id: String = "id",
+    content: String = "content",
+    version: i64 = "version",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(TeamTaskDetail {
+    task: Task = "task",
+    state_transitions: Vec<TaskStateTransition> = "stateTransitions",
+    timing: TaskTiming = "timing",
+    workspace: TeamWorkspace = "workspace",
+    owner: TeamOwner = "owner",
+    plan: TeamTaskDetailPlan = "plan",
+});
+record!(TeamActivity {
+    id: String = "id",
+    action: String = "action",
+    actor: TeamOwner = "actor",
+    target_user: TeamOwner = "targetUser",
+    target_email: String = "targetEmail",
+    target_workspace_id: String = "targetWorkspaceId",
+    details: Value = "details",
+    created_at: String = "createdAt",
+});
+record!(TeamConflictResponseError {
+    message: String = "message",
+    code: i64 = "code",
+});
+record!(TeamConflictResponse {
+    error: TeamConflictResponseError = "error",
+    conflict: bool = "conflict",
+    version: i64 = "version",
+});
+record!(TeamWorkspaceSkill {
+    id: String = "id",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    name: String = "name",
+    description: String = "description",
+    source_type: String = "sourceType",
+    source_repo: String = "sourceRepo",
+    source_ref: String = "sourceRef",
+    source_commit: String = "sourceCommit",
+    source_path: String = "sourcePath",
+    locally_modified: bool = "locallyModified",
+    file_count: i64 = "fileCount",
+    total_bytes: i64 = "totalBytes",
+    enabled: bool = "enabled",
+    workspace_ids: Vec<String> = "workspaceIds",
+    workspace_enabled: bool = "workspaceEnabled",
+    files: Vec<SkillFile> = "files",
+    team_id: String = "teamId",
+    team_workspace_id: String = "teamWorkspaceId",
+    team_workspace_name: String = "teamWorkspaceName",
+    on: bool = "on",
+    clash: bool = "clash",
+});
+record!(TeamWorkspaceRef {
+    id: String = "id",
+    name: String = "name",
+    team_id: String = "teamId",
+    team_name: String = "teamName",
+});
+record!(TeamWorkspaceSkillResponse {
+    skill: TeamWorkspaceSkill = "skill",
+});
+record!(TeamWorkspaceSkillFileResponse {
+    skill: TeamWorkspaceSkill = "skill",
+    file: SkillFile = "file",
+});
+record!(Team {
+    id: String = "id",
+    name: String = "name",
+    version: i64 = "version",
+    member_count: i64 = "memberCount",
+    created_at: String = "createdAt",
+});
+record!(TeamNameRequest {
+    name: String = "name",
+    version: i64 = "version",
+});
+record!(TeamVersionRequest {
+    version: i64 = "version",
+});
+record!(ShareWorkspaceRequest {
+    version: i64 = "version",
+    tasks: bool = "tasks",
+    memory: bool = "memory",
+    auto_opt_in_skills: bool = "autoOptInSkills",
+    team_mission: bool = "teamMission",
+    team_self_learning_note: bool = "teamSelfLearningNote",
+});
+record!(SetTeamWorkspaceRequest {
+    version: i64 = "version",
+    mission: String = "mission",
+    self_learning_loop_note: String = "selfLearningLoopNote",
+    from_workspace_id: String = "fromWorkspaceId",
+});
+record!(TeamWorkspaceDetail {
+    id: String = "id",
+    team_id: String = "teamId",
+    name: String = "name",
+    mission: String = "mission",
+    self_learning_loop_note: String = "selfLearningLoopNote",
+    updated_at: String = "updatedAt",
+    version: i64 = "version",
+});
+record!(TeamMember {
+    user_id: String = "userId",
+    name: String = "name",
+    email: String = "email",
+    picture: String = "picture",
+    joined_at: String = "joinedAt",
+    you: bool = "you",
+});
+record!(TeamInvitationImported {
+    id: String = "id",
+    name: String = "name",
+    email: String = "email",
+    work: String = "work",
+});
+record!(TeamInvitation {
+    id: String = "id",
+    team_id: String = "teamId",
+    team_name: String = "teamName",
+    email: String = "email",
+    invited_by: String = "invitedBy",
+    invited_by_name: String = "invitedByName",
+    created_at: String = "createdAt",
+    expires_at: String = "expiresAt",
+    imported: TeamInvitationImported = "imported",
+});
+record!(TeamImportedMember {
+    id: String = "id",
+    name: String = "name",
+    email: String = "email",
+    work: String = "work",
+});
+record!(CreateTeamInvitationRequest {
+    email: String = "email",
+    version: i64 = "version",
+});
+record!(CreateTeamInvitationResponse {
+    invitation: TeamInvitation = "invitation",
+    email_sent: bool = "emailSent",
+    link: String = "link",
+    version: i64 = "version",
+});
+record!(TeamInvitationTokenRequest {
+    token: String = "token",
+});
+record!(TeamInvitationPreviewImported {
+    id: String = "id",
+    name: String = "name",
+    email: String = "email",
+    work: String = "work",
+});
+record!(TeamInvitationPreview {
+    team_id: String = "teamId",
+    team_name: String = "teamName",
+    invited_by_name: String = "invitedByName",
+    email: String = "email",
+    email_matches: bool = "emailMatches",
+    expires_at: String = "expiresAt",
+    imported: TeamInvitationPreviewImported = "imported",
+});
+record!(PanoDocShare {
+    team_id: String = "teamId",
+    team_name: String = "teamName",
+    doc_id: String = "docId",
+    created_at: String = "createdAt",
+    version: i64 = "version",
+});
+record!(TeamPanoDoc {
+    id: String = "id",
+    title: String = "title",
+    excerpt: String = "excerpt",
+    markdown: String = "markdown",
+    created_by_workspace_id: String = "createdByWorkspaceId",
+    updated_by_workspace_id: String = "updatedByWorkspaceId",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    ttl_days: i64 = "ttlDays",
+    expires_at: String = "expiresAt",
+    color: String = "color",
+    checklist_done: i64 = "checklistDone",
+    checklist_total: i64 = "checklistTotal",
+    version: i64 = "version",
+    files: Vec<PanoFile> = "files",
+    attachments: Vec<PanoFile> = "attachments",
+    comments: Vec<PanoComment> = "comments",
+    tasks: Vec<PanoDocTask> = "tasks",
+    owner_id: String = "ownerId",
+    owner_name: String = "ownerName",
+    owner_picture: String = "ownerPicture",
+});
+record!(WorkspaceShare {
+    team_id: String = "teamId",
+    team_name: String = "teamName",
+    workspace_id: String = "workspaceId",
+    tasks: bool = "tasks",
+    memory: bool = "memory",
+    auto_opt_in_skills: bool = "autoOptInSkills",
+    team_mission: bool = "teamMission",
+    team_self_learning_note: bool = "teamSelfLearningNote",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+    version: i64 = "version",
+});
+record!(GetAuthConfigReplyOauth2ProvidersItem {
+    id: String = "id",
+    name: String = "name",
+    icon_url: String = "iconUrl",
+});
+record!(GetAuthConfigReplyRegionsItem {
+    id: String = "id",
+    name: String = "name",
+    app_url: String = "appUrl",
+});
+record!(GetAuthConfigReply {
+    root_login_enabled: bool = "rootLoginEnabled",
+    root_login_closed: bool = "rootLoginClosed",
+    github_login_enabled: bool = "githubLoginEnabled",
+    google_login_enabled: bool = "googleLoginEnabled",
+    oauth2_providers: Vec<GetAuthConfigReplyOauth2ProvidersItem> = "oauth2Providers",
+    add_on_sign_in: bool = "addOnSignIn",
+    add_on_sign_in_off: bool = "addOnSignInOff",
+    provider_sign_in_unavailable: bool = "providerSignInUnavailable",
+    base_path: String = "basePath",
+    regions: Vec<GetAuthConfigReplyRegionsItem> = "regions",
+    region: String = "region",
+    terms_url: String = "termsUrl",
+    privacy_url: String = "privacyUrl",
+    sign_ups_off: bool = "signUpsOff",
+    sign_up_url: String = "signUpUrl",
+});
+record!(PostAuthRootLoginBody {
+    root_token: String = "rootToken",
+});
+record!(PostAuthRootLoginReply {
+    status: String = "status",
+});
+record!(PostAuthRefreshReply {
+    status: String = "status",
+    account_id: String = "accountId",
+});
+record!(PostAuthRefreshAccountBody {
+    account_id: String = "accountId",
+});
+record!(PostAuthRefreshAccountReply {
+    status: String = "status",
+    account_id: String = "accountId",
+});
+record!(GetWorkspacesReply {
+    workspaces: Vec<Workspace> = "workspaces",
+});
+record!(PostWorkspacesBody {
+    workspace: Workspace = "workspace",
+});
+record!(PostWorkspacesReply {
+    workspace: Workspace = "workspace",
+});
+record!(PostWorkspacesSupervisorReply {
+    workspace: Workspace = "workspace",
+});
+record!(GetWorkspacesIdReply {
+    workspace: Workspace = "workspace",
+    updates_keep_omitted: bool = "updatesKeepOmitted",
+});
+record!(PatchWorkspacesIdBody {
+    workspace: Workspace = "workspace",
+});
+record!(PatchWorkspacesIdReply {
+    workspace: Workspace = "workspace",
+});
+record!(GetWorkspacesIdTokenReply {
+    token: String = "token",
+});
+record!(PostWorkspacesIdArchiveReply {
+    status: String = "status",
+});
+record!(PostWorkspacesIdForksBody {
+    name: String = "name",
+});
+record!(PostWorkspacesIdForksReply {
+    workspace: Workspace = "workspace",
+});
+record!(PostWorkspacesIdMergeBody {
+    delete_folder: bool = "deleteFolder",
+});
+record!(PostWorkspacesIdMergeReply {
+    parent_id: String = "parentId",
+    moved_tasks: i64 = "movedTasks",
+});
+record!(PostWorkspacesIdUnarchiveReply {
+    status: String = "status",
+});
+record!(PostWorkspacesIdResetIdBody {
+    skip_uncopied_files: bool = "skipUncopiedFiles",
+});
+record!(PostWorkspacesIdResetIdReply { id: String = "id" });
+record!(GetWorkspacesIdMemoriesReply {
+    memories: Vec<Memory> = "memories",
+});
+record!(GetWorkspacesIdMemoriesNameReply {
+    memory: Memory = "memory",
+});
+record!(GetAccountSettingsReply {
+    settings: AccountSettings = "settings",
+});
+record!(PutAccountSettingsBodyDisplay {
+    time_format: String = "timeFormat",
+});
+record!(PutAccountSettingsBody {
+    display: PutAccountSettingsBodyDisplay = "display",
+});
+record!(PutAccountSettingsReply {
+    settings: AccountSettings = "settings",
+});
+record!(DeleteAccountBody {
+    confirmation: String = "confirmation",
+});
+record!(GetAccountPausedTasksReply {
+    tasks: Vec<PausedTask> = "tasks",
+    total: i64 = "total",
+});
+record!(PostAccountPausedTasksStartBody {
+    task_ids: Vec<String> = "taskIds",
+    all: bool = "all",
+});
+record!(PostAccountPausedTasksStartReply {
+    started: Vec<String> = "started",
+});
+record!(GetAccountPausedWorkReplyHooksItem {
+    id: String = "id",
+    name: String = "name",
+    enabled: bool = "enabled",
+});
+record!(GetAccountPausedWorkReplySlackChannelsItem {
+    workspace_id: String = "workspaceId",
+    name: String = "name",
+});
+record!(GetAccountPausedWorkReply {
+    paused: Vec<Automation> = "paused",
+    total: i64 = "total",
+    agent_made: Vec<Automation> = "agentMade",
+    hooks: Vec<GetAccountPausedWorkReplyHooksItem> = "hooks",
+    slack_channels: Vec<GetAccountPausedWorkReplySlackChannelsItem> = "slackChannels",
+    left_user_ids: Vec<String> = "leftUserIds",
+});
+record!(PostAccountPausedWorkStartBody {
+    trigger_ids: Vec<String> = "triggerIds",
+    step_ids: Vec<String> = "stepIds",
+    all: bool = "all",
+});
+record!(PostAccountPausedWorkStartReply {
+    started: Vec<String> = "started",
+});
+record!(GetAccountPresetsReply {
+    presets: Vec<Preset> = "presets",
+});
+record!(PostAccountPresetsBody {
+    name: String = "name",
+    body: String = "body",
+});
+record!(PostAccountPresetsReply {
+    preset: Preset = "preset",
+});
+record!(PutAccountPresetsNameBody {
+    name: String = "name",
+    body: String = "body",
+});
+record!(PutAccountPresetsNameReply {
+    preset: Preset = "preset",
+});
+record!(PutWorkspacesIdGitSyncBody {
+    provider: String = "provider",
+    repo: String = "repo",
+    branch: String = "branch",
+});
+record!(GetWorkspacesIdPresetsReply {
+    presets: Vec<Preset> = "presets",
+});
+record!(PostWorkspacesIdPresetsBody {
+    name: String = "name",
+    body: String = "body",
+});
+record!(PostWorkspacesIdPresetsReply {
+    preset: Preset = "preset",
+});
+record!(PutWorkspacesIdPresetsNameBody {
+    name: String = "name",
+    body: String = "body",
+});
+record!(PutWorkspacesIdPresetsNameReply {
+    preset: Preset = "preset",
+});
+record!(GetWorkspacesIdSkillsReply {
+    skills: Vec<Skill> = "skills",
+    total: i64 = "total",
+});
+record!(GetWorkspacesIdSkillsNameReply {
+    skill: Skill = "skill",
+});
+record!(PatchWorkspacesIdSkillsNameBody {
+    enabled: bool = "enabled",
+});
+record!(PatchWorkspacesIdSkillsNameReply {
+    skill: Skill = "skill",
+});
+record!(GetWorkspacesIdSkillsNameFilesPathReply {
+    skill: Skill = "skill",
+    file: SkillFile = "file",
+});
+record!(GetPanoReply {
+    docs: Vec<PanoDoc> = "docs",
+});
+record!(PostPanoIdCommentsBody {
+    body: String = "body",
+});
+record!(PostPanoIdCommentsReply {
+    comment: PanoComment = "comment",
+});
+record!(PostPanoIdAttachmentsBody {
+    files: Vec<PanoUpload> = "files",
+});
+record!(PostPanoIdAttachmentsReply {
+    attachments: Vec<PanoFile> = "attachments",
+});
+record!(GetSkillsReply {
+    skills: Vec<Skill> = "skills",
+    total: i64 = "total",
+});
+record!(PostSkillsImportBody {
+    url: String = "url",
+    overwrite: bool = "overwrite",
+    skills: Vec<String> = "skills",
+    workspace_ids: Vec<String> = "workspaceIds",
+});
+record!(PostGitlabConnectionBody {
+    code: String = "code",
+    state: String = "state",
+});
+record!(PostGithubInstallationsBody {
+    code: String = "code",
+    state: String = "state",
+});
+record!(GetSkillsNameReply {
+    skill: Skill = "skill",
+});
+record!(PatchSkillsNameBody {
+    enabled: bool = "enabled",
+});
+record!(PatchSkillsNameReply {
+    skill: Skill = "skill",
+});
+record!(GetSkillsNameFilesPathReply {
+    skill: Skill = "skill",
+    file: SkillFile = "file",
+});
+record!(PutWorkspacesIdSlackBody {
+    channel_id: String = "channelId",
+    channel_name: String = "channelName",
+});
+record!(PutWorkspacesIdSlackReply {
+    status: String = "status",
+});
+record!(PostWorkspacesIdSlackBody {
+    code: String = "code",
+    state: String = "state",
+});
+record!(PostWorkspacesIdSlackReply {
+    status: String = "status",
+});
+record!(PostWorkspacesIdAgentModelBody {
+    model_id: String = "modelId",
+    agent: String = "agent",
+});
+record!(PostWorkspacesIdAgentModelReply {
+    requested: String = "requested",
+});
+record!(PostWorkspacesIdAgentModeBody {
+    mode: String = "mode",
+    agent: String = "agent",
+});
+record!(PostWorkspacesIdAgentModeReply {
+    requested: String = "requested",
+});
+record!(PostWorkspacesIdAgentEffortBody {
+    effort: String = "effort",
+    agent: String = "agent",
+});
+record!(PostWorkspacesIdAgentEffortReply {
+    requested: String = "requested",
+});
+record!(GetTasksStatsReply {
+    pending_tasks: i64 = "pendingTasks",
+    scheduled_tasks: i64 = "scheduledTasks",
+});
+record!(GetTasksOverviewReplyWorkspacesItemTasksItem {
+    id: String = "id",
+    workspace_id: String = "workspaceId",
+    title: String = "title",
+    status: String = "status",
+    assignee: String = "assignee",
+    cron_schedule: String = "cronSchedule",
+    missed_at: String = "missedAt",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(GetTasksOverviewReplyWorkspacesItem {
+    workspace_id: String = "workspaceId",
+    counts: Value = "counts",
+    tasks: Vec<GetTasksOverviewReplyWorkspacesItemTasksItem> = "tasks",
+});
+record!(GetTasksOverviewReply {
+    workspaces: Vec<GetTasksOverviewReplyWorkspacesItem> = "workspaces",
+});
+record!(PostWorkspacesIdTasksBody {
+    task: Task = "task",
+    pano_doc_id: String = "panoDocId",
+    blocker_task_ids: Vec<String> = "blockerTaskIds",
+});
+record!(GetWorkspacesIdTasksCountsReply {
+    notstarted: i64 = "notstarted",
+    ongoing: i64 = "ongoing",
+    scheduled: i64 = "scheduled",
+    completed: i64 = "completed",
+    pending: i64 = "pending",
+    blocked: i64 = "blocked",
+    queued: i64 = "queued",
+});
+record!(GetWorkspacesIdTasksTaskIdToolCallsReply {
+    tool_calls: Vec<ToolCall> = "toolCalls",
+});
+record!(GetWorkspacesIdTasksTaskIdPlanReplyPlan {
+    id: String = "id",
+    content: String = "content",
+    version: i64 = "version",
+    created_at: String = "createdAt",
+    updated_at: String = "updatedAt",
+});
+record!(GetWorkspacesIdTasksTaskIdPlanReply {
+    plan: GetWorkspacesIdTasksTaskIdPlanReplyPlan = "plan",
+});
+record!(GetWorkspacesIdTasksTaskIdPeopleReplyPeopleItem {
+    id: String = "id",
+    name: String = "name",
+    picture: String = "picture",
+    former: bool = "former",
+});
+record!(GetWorkspacesIdTasksTaskIdPeopleReply {
+    people: Vec<GetWorkspacesIdTasksTaskIdPeopleReplyPeopleItem> = "people",
+});
+record!(PostWorkspacesIdTasksTaskIdRespondBodyResponse {
+    action: String = "action",
+    text: String = "text",
+    attachments: Vec<Attachment> = "attachments",
+    metadata: Value = "metadata",
+});
+record!(PostWorkspacesIdTasksTaskIdRespondBody {
+    response: PostWorkspacesIdTasksTaskIdRespondBodyResponse = "response",
+});
+record!(PostWorkspacesIdTasksTaskIdForkBody {
+    message_id: String = "messageId",
+});
+record!(PostWorkspacesIdTasksTaskIdReplyBodyReply {
+    text: String = "text",
+    attachments: Vec<Attachment> = "attachments",
+    metadata: Value = "metadata",
+});
+record!(PostWorkspacesIdTasksTaskIdReplyBody {
+    reply: PostWorkspacesIdTasksTaskIdReplyBodyReply = "reply",
+});
+record!(PatchWorkspacesIdTasksTaskIdStatusBodyStatus {
+    value: TaskStatus = "value",
+});
+record!(PatchWorkspacesIdTasksTaskIdStatusBody {
+    status: PatchWorkspacesIdTasksTaskIdStatusBodyStatus = "status",
+});
+record!(PatchWorkspacesIdTasksTaskIdOrderBodyOrder {
+    value: f64 = "value",
+});
+record!(PatchWorkspacesIdTasksTaskIdOrderBody {
+    order: PatchWorkspacesIdTasksTaskIdOrderBodyOrder = "order",
+});
+record!(PatchWorkspacesIdTasksTaskIdAssigneeBodyAssignee {
+    value: String = "value",
+});
+record!(PatchWorkspacesIdTasksTaskIdAssigneeBody {
+    assignee: PatchWorkspacesIdTasksTaskIdAssigneeBodyAssignee = "assignee",
+});
+record!(PatchWorkspacesIdTasksTaskIdTitleBodyTitle {
+    value: String = "value",
+});
+record!(PatchWorkspacesIdTasksTaskIdTitleBody {
+    title: PatchWorkspacesIdTasksTaskIdTitleBodyTitle = "title",
+});
+record!(PatchWorkspacesIdTasksTaskIdBlockersBody {
+    add_task_ids: Vec<String> = "addTaskIds",
+    remove_task_ids: Vec<String> = "removeTaskIds",
+});
+record!(PatchWorkspacesIdTasksTaskIdBlockersReply {
+    task: Task = "task",
+    blocked_by: Vec<TaskBlocker> = "blockedBy",
+    blocks: Vec<TaskBlocker> = "blocks",
+});
+record!(PatchWorkspacesIdTasksTaskIdWorkspaceBodyWorkspace {
+    value: String = "value",
+});
+record!(PatchWorkspacesIdTasksTaskIdWorkspaceBody {
+    workspace: PatchWorkspacesIdTasksTaskIdWorkspaceBodyWorkspace = "workspace",
+});
+record!(PatchWorkspacesIdTasksTaskIdWorkspaceReply {
+    task: Task = "task",
+    turn_goes_on: bool = "turnGoesOn",
+});
+record!(PostWorkspacesIdTasksTaskIdHandoffBody {
+    agent: String = "agent",
+    model: String = "model",
+    effort: String = "effort",
+    text: String = "text",
+});
+record!(PatchWorkspacesIdTasksTaskIdAllowAllBodyAllowAll {
+    value: bool = "value",
+});
+record!(PatchWorkspacesIdTasksTaskIdAllowAllBody {
+    allow_all: PatchWorkspacesIdTasksTaskIdAllowAllBodyAllowAll = "allowAll",
+});
+record!(PutWorkspacesIdTasksTaskIdScheduledBody {
+    task: Task = "task",
+    keep_omitted: bool = "keepOmitted",
+});
+record!(PostWorkspacesIdTasksTaskIdPermissionBody {
+    message_id: String = "messageId",
+    request_id: String = "requestId",
+    behavior: String = "behavior",
+});
+record!(PostWorkspacesIdTasksTaskIdElicitationBody {
+    request_id: String = "requestId",
+    action: String = "action",
+    content: Value = "content",
+});
+record!(PostWorkspacesIdTasksTaskIdA2uiActionsBody {
+    message_id: String = "messageId",
+    surface_id: String = "surfaceId",
+    name: String = "name",
+    source_component_id: String = "sourceComponentId",
+    context: Value = "context",
+    user_message: String = "userMessage",
+    data_model: Value = "dataModel",
+});
+record!(PostWorkspacesIdTasksTaskIdStopReply {
+    stopped: bool = "stopped",
+    approvals_denied: i64 = "approvalsDenied",
+});
+record!(PostWorkspacesIdTasksTaskIdEndTurnReply {
+    stopped: bool = "stopped",
+    approvals_denied: i64 = "approvalsDenied",
+});
+record!(PostWorkspacesIdTasksTaskIdMessagesMessageIdSendReply {
+    task: Task = "task",
+});
+record!(GetEventsReply {
+    events: Vec<Event> = "events",
+});
+record!(PostEventsBody {
+    name: String = "name",
+    payload_guidelines: String = "payloadGuidelines",
+});
+record!(PostEventsReply {
+    event: Event = "event",
+});
+record!(GetEventsIdReply {
+    event: Event = "event",
+});
+record!(PatchEventsIdBody {
+    payload_guidelines: String = "payloadGuidelines",
+});
+record!(PatchEventsIdReply {
+    event: Event = "event",
+});
+record!(GetEventsIdTriggersReply {
+    event_triggers: Vec<EventTrigger> = "eventTriggers",
+    updates_keep_omitted: bool = "updatesKeepOmitted",
+});
+record!(PostEventsIdTriggersReply {
+    event_trigger: EventTrigger = "eventTrigger",
+});
+record!(PatchEventsIdTriggersTriggerIdBody {
+    workspace_id: String = "workspaceId",
+    target_kind: String = "targetKind",
+    target_id: String = "targetId",
+    title: String = "title",
+    body: String = "body",
+    assignee: String = "assignee",
+    cron_schedule: String = "cronSchedule",
+    allow_all_commands: bool = "allowAllCommands",
+    emit_event_id: String = "emitEventId",
+    keep_omitted: bool = "keepOmitted",
+});
+record!(PatchEventsIdTriggersTriggerIdReply {
+    event_trigger: EventTrigger = "eventTrigger",
+});
+record!(GetEventsIdTasksReply {
+    tasks: Vec<Task> = "tasks",
+    made: Value = "made",
+});
+record!(GetHooksReply {
+    hooks: Vec<Hook> = "hooks",
+    allow_user_hooks: bool = "allowUserHooks",
+});
+record!(GetHooksRegistrationsReply {
+    registrations: Vec<HookRegistration> = "registrations",
+});
+record!(GetHooksRegistrationsIdDeliveriesReply {
+    deliveries: Vec<HookDelivery> = "deliveries",
+});
+record!(GetWorkflowsReply {
+    workflows: Vec<Workflow> = "workflows",
+});
+record!(PostWorkflowsBody {
+    name: String = "name",
+    description: String = "description",
+    start_event_id: String = "startEventId",
+});
+record!(PostWorkflowsReply {
+    workflow: Workflow = "workflow",
+});
+record!(GetWorkflowsIdReply {
+    workflow: Workflow = "workflow",
+});
+record!(PatchWorkflowsIdBody {
+    name: String = "name",
+    description: String = "description",
+    start_event_id: String = "startEventId",
+    layout: Value = "layout",
+});
+record!(PatchWorkflowsIdReply {
+    workflow: Workflow = "workflow",
+});
+record!(GetWorkflowsIdStepsReply {
+    workflow_steps: Vec<WorkflowStep> = "workflowSteps",
+    updates_keep_omitted: bool = "updatesKeepOmitted",
+});
+record!(PostWorkflowsIdStepsBody {
+    event_id: String = "eventId",
+    workspace_id: String = "workspaceId",
+    emit_event_id: String = "emitEventId",
+    title: String = "title",
+    body: String = "body",
+    assignee: String = "assignee",
+    allow_all_commands: bool = "allowAllCommands",
+});
+record!(PostWorkflowsIdStepsReply {
+    workflow_step: WorkflowStep = "workflowStep",
+});
+record!(PatchWorkflowsIdStepsStepIdBody {
+    workspace_id: String = "workspaceId",
+    emit_event_id: String = "emitEventId",
+    title: String = "title",
+    body: String = "body",
+    assignee: String = "assignee",
+    allow_all_commands: bool = "allowAllCommands",
+});
+record!(PatchWorkflowsIdStepsStepIdReply {
+    workflow_step: WorkflowStep = "workflowStep",
+});
+record!(GetWorkflowsIdTextReply {
+    text: String = "text",
+    version: String = "version",
+});
+record!(PutWorkflowsIdTextBody {
+    text: String = "text",
+    version: String = "version",
+});
+record!(PutWorkflowsIdTextReply {
+    workflow: Workflow = "workflow",
+    step_count: i64 = "stepCount",
+});
+record!(GetPushVapidPublicKeyReply {
+    public_key: String = "publicKey",
+});
+record!(GetPushSubscriptionReply {
+    subscribed: bool = "subscribed",
+});
+record!(DeletePushSubscriptionBody {
+    workspace_id: String = "workspaceId",
+});
+record!(PostPushSubscribeBodyKeys {
+    p256dh: String = "p256dh",
+    auth: String = "auth",
+});
+record!(PostPushSubscribeBody {
+    endpoint: String = "endpoint",
+    keys: PostPushSubscribeBodyKeys = "keys",
+    workspace_id: String = "workspaceId",
+    types: Vec<String> = "types",
+});
+record!(PostPushSubscribeReply {
+    status: String = "status",
+});
+record!(DeletePushSubscribeBody {
+    endpoint: String = "endpoint",
+});
+record!(PostTelemetryBody {
+    action: String = "action",
+    workspace_id: String = "workspaceId",
+});
+record!(PostBrowserTicketReply {
+    ticket: String = "ticket",
+    expires_in: i64 = "expiresIn",
+});
+record!(GetTeamsReply {
+    teams: Vec<Team> = "teams",
+});
+record!(GetTeamsTeamIdMembersReply {
+    members: Vec<TeamMember> = "members",
+    version: i64 = "version",
+});
+record!(DeleteTeamsTeamIdMembersUserIdReply {
+    version: i64 = "version",
+});
+record!(GetTeamsTeamIdInvitationsReply {
+    invitations: Vec<TeamInvitation> = "invitations",
+    imported: Vec<TeamImportedMember> = "imported",
+    version: i64 = "version",
+});
+record!(DeleteTeamsTeamIdInvitationsInvitationIdReply {
+    version: i64 = "version",
+});
+record!(GetTeamsTeamIdActivitiesReply {
+    activities: Vec<TeamActivity> = "activities",
+    version: i64 = "version",
+});
+record!(GetInvitationsReply {
+    invitations: Vec<TeamInvitation> = "invitations",
+});
+record!(GetWorkspacesIdSharesReply {
+    shares: Vec<WorkspaceShare> = "shares",
+});
+record!(DeleteWorkspacesIdSharesTeamIdReply {
+    version: i64 = "version",
+});
+record!(GetPanoIdSharesReply {
+    shares: Vec<PanoDocShare> = "shares",
+});
+record!(DeletePanoIdSharesTeamIdReply {
+    version: i64 = "version",
+});
+record!(GetWorkspacesIdTeammateMemoriesReply {
+    teammates: Vec<TeammateMemory> = "teammates",
+});
+record!(PutWorkspacesIdTeammateMemoriesUserIdBody {
+    included: bool = "included",
+});
+record!(PutWorkspacesIdTeammateMemoriesUserIdReply {
+    teammate: TeammateMemory = "teammate",
+});
+record!(GetWorkspacesIdTeammateMemoriesTeammateWorkspaceIdMemoriesReply {
+    memories: Vec<Memory> = "memories",
+});
+record!(
+    GetWorkspacesIdTeammateMemoriesTeammateWorkspaceIdMemoriesNameReply {
+        memory: Memory = "memory",
+    }
+);
+record!(GetTeamsTeamIdWorkspacesReply {
+    workspaces: Vec<TeamWorkspace> = "workspaces",
+});
+record!(GetTeamsTeamIdTasksReply {
+    tasks: Vec<TeamTask> = "tasks",
+});
+record!(PostTeamsTeamIdTasksTaskIdCloneBody {
+    workspace_id: String = "workspaceId",
+    assignee: String = "assignee",
+});
+record!(PostTeamsTeamIdTasksTaskIdCloneReply {
+    task: Task = "task",
+});
+record!(GetTeamsTeamIdPanoReply {
+    docs: Vec<TeamPanoDoc> = "docs",
+});
+record!(GetTeamsTeamIdPanoDocIdReply {
+    doc: TeamPanoDoc = "doc",
+});
+record!(GetWorkspacesIdTeamSkillsReply {
+    skills: Vec<TeamWorkspaceSkill> = "skills",
+    team_workspaces: Vec<TeamWorkspaceRef> = "teamWorkspaces",
+});
+record!(PutWorkspacesIdTeamSkillsSkillIdBody { on: bool = "on" });
+record!(PostWorkspacesIdSkillsNameGiveBody {
+    team_workspace_id: String = "teamWorkspaceId",
+});
+record!(PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncBody {
+    version: i64 = "version",
+    provider: String = "provider",
+    repo: String = "repo",
+    branch: String = "branch",
+});
+record!(
+    PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReplyRepositoriesItem {
+        provider: String = "provider",
+        repo: String = "repo",
+    }
+);
+record!(PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReply {
+    enabled: bool = "enabled",
+    provider: String = "provider",
+    repo: String = "repo",
+    branch: String = "branch",
+    last_synced_at: String = "lastSyncedAt",
+    last_commit: String = "lastCommit",
+    last_url: String = "lastUrl",
+    last_error: String = "lastError",
+    repositories: Vec<PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReplyRepositoriesItem> = "repositories",
+    version: i64 = "version",
+});
+record!(DeleteTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReply {
+    version: i64 = "version",
+});
+record!(GetTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsReply {
+    skills: Vec<TeamWorkspaceSkill> = "skills",
+});
+record!(PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsBody {
+    content: String = "content",
+});
+record!(PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportBody {
+    url: String = "url",
+    overwrite: bool = "overwrite",
+    skills: Vec<String> = "skills",
+});
+record!(
+    PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplySkippedItem {
+        name: String = "name",
+        path: String = "path",
+        reason: String = "reason",
+    }
+);
+record!(
+    PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplyCandidatesItem {
+        name: String = "name",
+        path: String = "path",
+        size_bytes: i64 = "sizeBytes",
+        reason: String = "reason",
+    }
+);
+record!(PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReply {
+    imported: Vec<TeamWorkspaceSkill> = "imported",
+    skipped: Vec<PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplySkippedItem> = "skipped",
+    candidates: Vec<PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReplyCandidatesItem> = "candidates",
+    source_repo: String = "sourceRepo",
+    source_ref: String = "sourceRef",
+    source_commit: String = "sourceCommit",
+});
+record!(
+    PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsSkillIdFilesPathBody {
+        content: String = "content",
+        version: i64 = "version",
+    }
+);
+/// GET /api/v1/auth/config
+pub fn get_auth_config() -> Request<GetAuthConfigReply> {
+    Request::new(Method::GET, "/api/v1/auth/config", &[])
+}
+/// POST /api/v1/auth/root/login
+pub fn post_auth_root_login(body: &PostAuthRootLoginBody) -> Request<PostAuthRootLoginReply> {
+    Request::new(Method::POST, "/api/v1/auth/root/login", &[]).json(body)
+}
+/// POST /api/v1/auth/refresh
+pub fn post_auth_refresh() -> Request<PostAuthRefreshReply> {
+    Request::new(Method::POST, "/api/v1/auth/refresh", &[])
+}
+/// POST /api/v1/auth/refresh/account
+pub fn post_auth_refresh_account(
+    body: &PostAuthRefreshAccountBody,
+) -> Request<PostAuthRefreshAccountReply> {
+    Request::new(Method::POST, "/api/v1/auth/refresh/account", &[]).json(body)
+}
+/// GET /api/v1/auth/user
+pub fn get_auth_user() -> Request<AuthenticatedUser> {
+    Request::new(Method::GET, "/api/v1/auth/user", &[])
+}
+/// POST /api/v1/auth/logout
+pub fn post_auth_logout() -> Request<()> {
+    Request::new(Method::POST, "/api/v1/auth/logout", &[])
+}
+/// GET /api/v1/workspaces
+pub fn get_workspaces() -> Request<GetWorkspacesReply> {
+    Request::new(Method::GET, "/api/v1/workspaces", &[])
+}
+/// POST /api/v1/workspaces
+pub fn post_workspaces(body: &PostWorkspacesBody) -> Request<PostWorkspacesReply> {
+    Request::new(Method::POST, "/api/v1/workspaces", &[]).json(body)
+}
+/// POST /api/v1/workspaces/supervisor
+pub fn post_workspaces_supervisor() -> Request<PostWorkspacesSupervisorReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/supervisor", &[])
+}
+/// GET /api/v1/workspaces/{id}
+pub fn get_workspaces_id(id: &str) -> Request<GetWorkspacesIdReply> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}", &[id])
+}
+/// PATCH /api/v1/workspaces/{id}
+pub fn patch_workspaces_id(
+    id: &str,
+    body: &PatchWorkspacesIdBody,
+) -> Request<PatchWorkspacesIdReply> {
+    Request::new(Method::PATCH, "/api/v1/workspaces/{id}", &[id]).json(body)
+}
+/// DELETE /api/v1/workspaces/{id}
+pub fn delete_workspaces_id(id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/workspaces/{id}", &[id])
+}
+/// GET /api/v1/workspaces/{id}/token
+pub fn get_workspaces_id_token(id: &str) -> Request<GetWorkspacesIdTokenReply> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/token", &[id])
+}
+/// POST /api/v1/workspaces/{id}/archive
+pub fn post_workspaces_id_archive(id: &str) -> Request<PostWorkspacesIdArchiveReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/archive", &[id])
+}
+/// POST /api/v1/workspaces/{id}/forks
+pub fn post_workspaces_id_forks(
+    id: &str,
+    body: &PostWorkspacesIdForksBody,
+) -> Request<PostWorkspacesIdForksReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/forks", &[id]).json(body)
+}
+/// POST /api/v1/workspaces/{id}/merge
+pub fn post_workspaces_id_merge(
+    id: &str,
+    body: &PostWorkspacesIdMergeBody,
+) -> Request<PostWorkspacesIdMergeReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/merge", &[id]).json(body)
+}
+/// POST /api/v1/workspaces/{id}/unarchive
+pub fn post_workspaces_id_unarchive(id: &str) -> Request<PostWorkspacesIdUnarchiveReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/unarchive", &[id])
+}
+/// POST /api/v1/workspaces/{id}/reset-id
+pub fn post_workspaces_id_reset_id(
+    id: &str,
+    body: &PostWorkspacesIdResetIdBody,
+) -> Request<PostWorkspacesIdResetIdReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/reset-id", &[id]).json(body)
+}
+/// GET /api/v1/stats
+pub fn get_stats() -> Request<UserStats> {
+    Request::new(Method::GET, "/api/v1/stats", &[])
+}
+/// GET /api/v1/stats/latency
+pub fn get_stats_latency() -> Request<TaskLatencyStats> {
+    Request::new(Method::GET, "/api/v1/stats/latency", &[])
+}
+/// GET /api/v1/workspaces/{id}/terminal-text
+pub fn get_workspaces_id_terminal_text(id: &str) -> Request<TerminalText> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/terminal-text", &[id])
+}
+/// GET /api/v1/workspaces/{id}/stats
+pub fn get_workspaces_id_stats(id: &str) -> Request<WorkspaceStats> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/stats", &[id])
+}
+/// GET /api/v1/workspaces/{id}/stats/latency
+pub fn get_workspaces_id_stats_latency(id: &str) -> Request<TaskLatencyStats> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/stats/latency", &[id])
+}
+/// GET /api/v1/workspaces/{id}/memories
+pub fn get_workspaces_id_memories(id: &str) -> Request<GetWorkspacesIdMemoriesReply> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/memories", &[id])
+}
+/// GET /api/v1/workspaces/{id}/memories/{name}
+pub fn get_workspaces_id_memories_name(
+    id: &str,
+    name: &str,
+) -> Request<GetWorkspacesIdMemoriesNameReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/memories/{name}",
+        &[id, name],
+    )
+}
+/// GET /api/v1/account/settings
+pub fn get_account_settings() -> Request<GetAccountSettingsReply> {
+    Request::new(Method::GET, "/api/v1/account/settings", &[])
+}
+/// PUT /api/v1/account/settings
+pub fn put_account_settings(body: &PutAccountSettingsBody) -> Request<PutAccountSettingsReply> {
+    Request::new(Method::PUT, "/api/v1/account/settings", &[]).json(body)
+}
+/// DELETE /api/v1/account
+pub fn delete_account(body: &DeleteAccountBody) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/account", &[]).json(body)
+}
+/// GET /api/v1/account/export
+pub fn get_account_export() -> Request<Vec<u8>> {
+    Request::new(Method::GET, "/api/v1/account/export", &[]).binary()
+}
+/// GET /api/v1/account/import
+pub fn get_account_import() -> Request<AccountImportResponse> {
+    Request::new(Method::GET, "/api/v1/account/import", &[])
+}
+/// POST /api/v1/account/import
+pub fn post_account_import(bytes: Vec<u8>) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/account/import", &[]).upload(bytes, "application/gzip")
+}
+/// POST /api/v1/account/import/files/stop
+pub fn post_account_import_files_stop() -> Request<AccountImportResponse> {
+    Request::new(Method::POST, "/api/v1/account/import/files/stop", &[])
+}
+/// GET /api/v1/data/{kind}/export
+pub fn get_data_kind_export(kind: &str) -> Request<Vec<u8>> {
+    Request::new(Method::GET, "/api/v1/data/{kind}/export", &[kind]).binary()
+}
+/// GET /api/v1/data/{kind}/import
+pub fn get_data_kind_import(kind: &str) -> Request<AccountImportResponse> {
+    Request::new(Method::GET, "/api/v1/data/{kind}/import", &[kind])
+}
+/// POST /api/v1/data/{kind}/import
+pub fn post_data_kind_import(kind: &str, bytes: Vec<u8>) -> Request<AccountImportResponse> {
+    Request::new(Method::POST, "/api/v1/data/{kind}/import", &[kind])
+        .upload(bytes, "application/gzip")
+}
+/// GET /api/v1/account/paused-tasks
+pub fn get_account_paused_tasks() -> Request<GetAccountPausedTasksReply> {
+    Request::new(Method::GET, "/api/v1/account/paused-tasks", &[])
+}
+/// POST /api/v1/account/paused-tasks/start
+pub fn post_account_paused_tasks_start(
+    body: &PostAccountPausedTasksStartBody,
+) -> Request<PostAccountPausedTasksStartReply> {
+    Request::new(Method::POST, "/api/v1/account/paused-tasks/start", &[]).json(body)
+}
+/// GET /api/v1/account/paused-work
+pub fn get_account_paused_work() -> Request<GetAccountPausedWorkReply> {
+    Request::new(Method::GET, "/api/v1/account/paused-work", &[])
+}
+/// POST /api/v1/account/paused-work/start
+pub fn post_account_paused_work_start(
+    body: &PostAccountPausedWorkStartBody,
+) -> Request<PostAccountPausedWorkStartReply> {
+    Request::new(Method::POST, "/api/v1/account/paused-work/start", &[]).json(body)
+}
+/// GET /api/v1/account/presets
+pub fn get_account_presets() -> Request<GetAccountPresetsReply> {
+    Request::new(Method::GET, "/api/v1/account/presets", &[])
+}
+/// POST /api/v1/account/presets
+pub fn post_account_presets(body: &PostAccountPresetsBody) -> Request<PostAccountPresetsReply> {
+    Request::new(Method::POST, "/api/v1/account/presets", &[]).json(body)
+}
+/// PUT /api/v1/account/presets/{name}
+pub fn put_account_presets_name(
+    name: &str,
+    body: &PutAccountPresetsNameBody,
+) -> Request<PutAccountPresetsNameReply> {
+    Request::new(Method::PUT, "/api/v1/account/presets/{name}", &[name]).json(body)
+}
+/// DELETE /api/v1/account/presets/{name}
+pub fn delete_account_presets_name(name: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/account/presets/{name}", &[name])
+}
+/// GET /api/v1/workspaces/{id}/git-sync
+pub fn get_workspaces_id_git_sync(id: &str) -> Request<GitSync> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/git-sync", &[id])
+}
+/// PUT /api/v1/workspaces/{id}/git-sync
+pub fn put_workspaces_id_git_sync(id: &str, body: &PutWorkspacesIdGitSyncBody) -> Request<GitSync> {
+    Request::new(Method::PUT, "/api/v1/workspaces/{id}/git-sync", &[id]).json(body)
+}
+/// DELETE /api/v1/workspaces/{id}/git-sync
+pub fn delete_workspaces_id_git_sync(id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/workspaces/{id}/git-sync", &[id])
+}
+/// GET /api/v1/workspaces/{id}/presets
+pub fn get_workspaces_id_presets(id: &str) -> Request<GetWorkspacesIdPresetsReply> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/presets", &[id])
+}
+/// POST /api/v1/workspaces/{id}/presets
+pub fn post_workspaces_id_presets(
+    id: &str,
+    body: &PostWorkspacesIdPresetsBody,
+) -> Request<PostWorkspacesIdPresetsReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/presets", &[id]).json(body)
+}
+/// PUT /api/v1/workspaces/{id}/presets/{name}
+pub fn put_workspaces_id_presets_name(
+    id: &str,
+    name: &str,
+    body: &PutWorkspacesIdPresetsNameBody,
+) -> Request<PutWorkspacesIdPresetsNameReply> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/workspaces/{id}/presets/{name}",
+        &[id, name],
+    )
+    .json(body)
+}
+/// DELETE /api/v1/workspaces/{id}/presets/{name}
+pub fn delete_workspaces_id_presets_name(id: &str, name: &str) -> Request<()> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/workspaces/{id}/presets/{name}",
+        &[id, name],
+    )
+}
+/// GET /api/v1/workspaces/{id}/skills
+pub fn get_workspaces_id_skills(id: &str) -> Request<GetWorkspacesIdSkillsReply> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/skills", &[id])
+}
+/// GET /api/v1/workspaces/{id}/skills/{name}
+pub fn get_workspaces_id_skills_name(
+    id: &str,
+    name: &str,
+) -> Request<GetWorkspacesIdSkillsNameReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/skills/{name}",
+        &[id, name],
+    )
+}
+/// PATCH /api/v1/workspaces/{id}/skills/{name}
+pub fn patch_workspaces_id_skills_name(
+    id: &str,
+    name: &str,
+    body: &PatchWorkspacesIdSkillsNameBody,
+) -> Request<PatchWorkspacesIdSkillsNameReply> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workspaces/{id}/skills/{name}",
+        &[id, name],
+    )
+    .json(body)
+}
+/// GET /api/v1/workspaces/{id}/skills/{name}/files/{path}
+pub fn get_workspaces_id_skills_name_files_path(
+    id: &str,
+    name: &str,
+    path: &str,
+) -> Request<GetWorkspacesIdSkillsNameFilesPathReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/skills/{name}/files/{path}",
+        &[id, name, path],
+    )
+}
+/// GET /api/v1/pano
+pub fn get_pano() -> Request<GetPanoReply> {
+    Request::new(Method::GET, "/api/v1/pano", &[])
+}
+/// POST /api/v1/pano
+pub fn post_pano(body: &SavePanoDocRequest) -> Request<PanoDocResponse> {
+    Request::new(Method::POST, "/api/v1/pano", &[]).json(body)
+}
+/// GET /api/v1/pano/{id}
+pub fn get_pano_id(id: &str) -> Request<PanoDocResponse> {
+    Request::new(Method::GET, "/api/v1/pano/{id}", &[id])
+}
+/// PUT /api/v1/pano/{id}
+pub fn put_pano_id(id: &str, body: &SavePanoDocRequest) -> Request<PanoDocResponse> {
+    Request::new(Method::PUT, "/api/v1/pano/{id}", &[id]).json(body)
+}
+/// DELETE /api/v1/pano/{id}
+pub fn delete_pano_id(id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/pano/{id}", &[id])
+}
+/// POST /api/v1/pano/{id}/comments
+pub fn post_pano_id_comments(
+    id: &str,
+    body: &PostPanoIdCommentsBody,
+) -> Request<PostPanoIdCommentsReply> {
+    Request::new(Method::POST, "/api/v1/pano/{id}/comments", &[id]).json(body)
+}
+/// POST /api/v1/pano/{id}/attachments
+pub fn post_pano_id_attachments(
+    id: &str,
+    body: &PostPanoIdAttachmentsBody,
+) -> Request<PostPanoIdAttachmentsReply> {
+    Request::new(Method::POST, "/api/v1/pano/{id}/attachments", &[id]).json(body)
+}
+/// GET /api/v1/skills
+pub fn get_skills() -> Request<GetSkillsReply> {
+    Request::new(Method::GET, "/api/v1/skills", &[])
+}
+/// POST /api/v1/skills/import
+pub fn post_skills_import(body: &PostSkillsImportBody) -> Request<SkillImportReport> {
+    Request::new(Method::POST, "/api/v1/skills/import", &[]).json(body)
+}
+/// GET /api/v1/gitlab
+pub fn get_gitlab() -> Request<GitLabConnection> {
+    Request::new(Method::GET, "/api/v1/gitlab", &[])
+}
+/// POST /api/v1/gitlab/connection
+pub fn post_gitlab_connection(body: &PostGitlabConnectionBody) -> Request<GitLabConnection> {
+    Request::new(Method::POST, "/api/v1/gitlab/connection", &[]).json(body)
+}
+/// DELETE /api/v1/gitlab/connection
+pub fn delete_gitlab_connection() -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/gitlab/connection", &[])
+}
+/// GET /api/v1/github
+pub fn get_github() -> Request<GitHubConnection> {
+    Request::new(Method::GET, "/api/v1/github", &[])
+}
+/// POST /api/v1/github/installations
+pub fn post_github_installations(body: &PostGithubInstallationsBody) -> Request<GitHubConnection> {
+    Request::new(Method::POST, "/api/v1/github/installations", &[]).json(body)
+}
+/// DELETE /api/v1/github/installations/{id}
+pub fn delete_github_installations_id(id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/github/installations/{id}", &[id])
+}
+/// GET /api/v1/skills/{name}
+pub fn get_skills_name(name: &str) -> Request<GetSkillsNameReply> {
+    Request::new(Method::GET, "/api/v1/skills/{name}", &[name])
+}
+/// PATCH /api/v1/skills/{name}
+pub fn patch_skills_name(name: &str, body: &PatchSkillsNameBody) -> Request<PatchSkillsNameReply> {
+    Request::new(Method::PATCH, "/api/v1/skills/{name}", &[name]).json(body)
+}
+/// DELETE /api/v1/skills/{name}
+pub fn delete_skills_name(name: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/skills/{name}", &[name])
+}
+/// GET /api/v1/skills/{name}/files/{path}
+pub fn get_skills_name_files_path(name: &str, path: &str) -> Request<GetSkillsNameFilesPathReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/skills/{name}/files/{path}",
+        &[name, path],
+    )
+}
+/// PUT /api/v1/workspaces/{id}/slack
+pub fn put_workspaces_id_slack(
+    id: &str,
+    body: &PutWorkspacesIdSlackBody,
+) -> Request<PutWorkspacesIdSlackReply> {
+    Request::new(Method::PUT, "/api/v1/workspaces/{id}/slack", &[id]).json(body)
+}
+/// POST /api/v1/workspaces/{id}/slack
+pub fn post_workspaces_id_slack(
+    id: &str,
+    body: &PostWorkspacesIdSlackBody,
+) -> Request<PostWorkspacesIdSlackReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/slack", &[id]).json(body)
+}
+/// DELETE /api/v1/workspaces/{id}/slack
+pub fn delete_workspaces_id_slack(id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/workspaces/{id}/slack", &[id])
+}
+/// POST /api/v1/workspaces/{id}/agent/model
+pub fn post_workspaces_id_agent_model(
+    id: &str,
+    body: &PostWorkspacesIdAgentModelBody,
+) -> Request<PostWorkspacesIdAgentModelReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/model", &[id]).json(body)
+}
+/// POST /api/v1/workspaces/{id}/agent/mode
+pub fn post_workspaces_id_agent_mode(
+    id: &str,
+    body: &PostWorkspacesIdAgentModeBody,
+) -> Request<PostWorkspacesIdAgentModeReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/mode", &[id]).json(body)
+}
+/// POST /api/v1/workspaces/{id}/agent/effort
+pub fn post_workspaces_id_agent_effort(
+    id: &str,
+    body: &PostWorkspacesIdAgentEffortBody,
+) -> Request<PostWorkspacesIdAgentEffortReply> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/effort", &[id]).json(body)
+}
+/// GET /api/v1/tasks
+pub fn get_tasks() -> Request<TaskList> {
+    Request::new(Method::GET, "/api/v1/tasks", &[])
+}
+/// GET /api/v1/tasks/stats
+pub fn get_tasks_stats() -> Request<GetTasksStatsReply> {
+    Request::new(Method::GET, "/api/v1/tasks/stats", &[])
+}
+/// GET /api/v1/tasks/overview
+pub fn get_tasks_overview() -> Request<GetTasksOverviewReply> {
+    Request::new(Method::GET, "/api/v1/tasks/overview", &[])
+}
+/// GET /api/v1/workspaces/{id}/tasks
+pub fn get_workspaces_id_tasks(id: &str) -> Request<TaskList> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/tasks", &[id])
+}
+/// POST /api/v1/workspaces/{id}/tasks
+pub fn post_workspaces_id_tasks(
+    id: &str,
+    body: &PostWorkspacesIdTasksBody,
+) -> Request<TaskEnvelope> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/tasks", &[id]).json(body)
+}
+/// GET /api/v1/workspaces/{id}/tasks/counts
+pub fn get_workspaces_id_tasks_counts(id: &str) -> Request<GetWorkspacesIdTasksCountsReply> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/tasks/counts", &[id])
+}
+/// GET /api/v1/workspaces/{id}/tasks/{taskID}
+pub fn get_workspaces_id_tasks_task_id(id: &str, task_id: &str) -> Request<TaskDetailEnvelope> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/tasks/{taskID}",
+        &[id, task_id],
+    )
+}
+/// DELETE /api/v1/workspaces/{id}/tasks/{taskID}
+pub fn delete_workspaces_id_tasks_task_id(id: &str, task_id: &str) -> Request<()> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/workspaces/{id}/tasks/{taskID}",
+        &[id, task_id],
+    )
+}
+/// GET /api/v1/workspaces/{id}/tasks/{taskID}/tool-calls
+pub fn get_workspaces_id_tasks_task_id_tool_calls(
+    id: &str,
+    task_id: &str,
+) -> Request<GetWorkspacesIdTasksTaskIdToolCallsReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/tool-calls",
+        &[id, task_id],
+    )
+}
+/// GET /api/v1/workspaces/{id}/tasks/{taskID}/plan
+pub fn get_workspaces_id_tasks_task_id_plan(
+    id: &str,
+    task_id: &str,
+) -> Request<GetWorkspacesIdTasksTaskIdPlanReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/plan",
+        &[id, task_id],
+    )
+}
+/// GET /api/v1/workspaces/{id}/tasks/{taskID}/people
+pub fn get_workspaces_id_tasks_task_id_people(
+    id: &str,
+    task_id: &str,
+) -> Request<GetWorkspacesIdTasksTaskIdPeopleReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/people",
+        &[id, task_id],
+    )
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/respond
+pub fn post_workspaces_id_tasks_task_id_respond(
+    id: &str,
+    task_id: &str,
+    body: &PostWorkspacesIdTasksTaskIdRespondBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/respond",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/fork
+pub fn post_workspaces_id_tasks_task_id_fork(
+    id: &str,
+    task_id: &str,
+    body: &PostWorkspacesIdTasksTaskIdForkBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/fork",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/reply
+pub fn post_workspaces_id_tasks_task_id_reply(
+    id: &str,
+    task_id: &str,
+    body: &PostWorkspacesIdTasksTaskIdReplyBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/reply",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/status
+pub fn patch_workspaces_id_tasks_task_id_status(
+    id: &str,
+    task_id: &str,
+    body: &PatchWorkspacesIdTasksTaskIdStatusBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/status",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/order
+pub fn patch_workspaces_id_tasks_task_id_order(
+    id: &str,
+    task_id: &str,
+    body: &PatchWorkspacesIdTasksTaskIdOrderBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/order",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/assignee
+pub fn patch_workspaces_id_tasks_task_id_assignee(
+    id: &str,
+    task_id: &str,
+    body: &PatchWorkspacesIdTasksTaskIdAssigneeBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/assignee",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/title
+pub fn patch_workspaces_id_tasks_task_id_title(
+    id: &str,
+    task_id: &str,
+    body: &PatchWorkspacesIdTasksTaskIdTitleBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/title",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/blockers
+pub fn patch_workspaces_id_tasks_task_id_blockers(
+    id: &str,
+    task_id: &str,
+    body: &PatchWorkspacesIdTasksTaskIdBlockersBody,
+) -> Request<PatchWorkspacesIdTasksTaskIdBlockersReply> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/blockers",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/workspace
+pub fn patch_workspaces_id_tasks_task_id_workspace(
+    id: &str,
+    task_id: &str,
+    body: &PatchWorkspacesIdTasksTaskIdWorkspaceBody,
+) -> Request<PatchWorkspacesIdTasksTaskIdWorkspaceReply> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/workspace",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/handoff
+pub fn post_workspaces_id_tasks_task_id_handoff(
+    id: &str,
+    task_id: &str,
+    body: &PostWorkspacesIdTasksTaskIdHandoffBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/handoff",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// PATCH /api/v1/workspaces/{id}/tasks/{taskID}/allow_all
+pub fn patch_workspaces_id_tasks_task_id_allow_all(
+    id: &str,
+    task_id: &str,
+    body: &PatchWorkspacesIdTasksTaskIdAllowAllBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/allow_all",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// PUT /api/v1/workspaces/{id}/tasks/{taskID}/scheduled
+pub fn put_workspaces_id_tasks_task_id_scheduled(
+    id: &str,
+    task_id: &str,
+    body: &PutWorkspacesIdTasksTaskIdScheduledBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/scheduled",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/permission
+pub fn post_workspaces_id_tasks_task_id_permission(
+    id: &str,
+    task_id: &str,
+    body: &PostWorkspacesIdTasksTaskIdPermissionBody,
+) -> Request<()> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/permission",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/elicitation
+pub fn post_workspaces_id_tasks_task_id_elicitation(
+    id: &str,
+    task_id: &str,
+    body: &PostWorkspacesIdTasksTaskIdElicitationBody,
+) -> Request<()> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/elicitation",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/a2ui/actions
+pub fn post_workspaces_id_tasks_task_id_a2ui_actions(
+    id: &str,
+    task_id: &str,
+    body: &PostWorkspacesIdTasksTaskIdA2uiActionsBody,
+) -> Request<TaskEnvelope> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/a2ui/actions",
+        &[id, task_id],
+    )
+    .json(body)
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/stop
+pub fn post_workspaces_id_tasks_task_id_stop(
+    id: &str,
+    task_id: &str,
+) -> Request<PostWorkspacesIdTasksTaskIdStopReply> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/stop",
+        &[id, task_id],
+    )
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/end-turn
+pub fn post_workspaces_id_tasks_task_id_end_turn(
+    id: &str,
+    task_id: &str,
+) -> Request<PostWorkspacesIdTasksTaskIdEndTurnReply> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/end-turn",
+        &[id, task_id],
+    )
+}
+/// POST /api/v1/workspaces/{id}/tasks/{taskID}/messages/{messageID}/send
+pub fn post_workspaces_id_tasks_task_id_messages_message_id_send(
+    id: &str,
+    task_id: &str,
+    message_id: &str,
+) -> Request<PostWorkspacesIdTasksTaskIdMessagesMessageIdSendReply> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/messages/{messageID}/send",
+        &[id, task_id, message_id],
+    )
+}
+/// GET /api/v1/workspaces/{id}/tasks/{taskID}/attachments/{attachmentID}
+pub fn get_workspaces_id_tasks_task_id_attachments_attachment_id(
+    id: &str,
+    task_id: &str,
+    attachment_id: &str,
+) -> Request<Vec<u8>> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/tasks/{taskID}/attachments/{attachmentID}",
+        &[id, task_id, attachment_id],
+    )
+    .binary()
+}
+/// GET /api/v1/events
+pub fn get_events() -> Request<GetEventsReply> {
+    Request::new(Method::GET, "/api/v1/events", &[])
+}
+/// POST /api/v1/events
+pub fn post_events(body: &PostEventsBody) -> Request<PostEventsReply> {
+    Request::new(Method::POST, "/api/v1/events", &[]).json(body)
+}
+/// GET /api/v1/events/{id}
+pub fn get_events_id(id: &str) -> Request<GetEventsIdReply> {
+    Request::new(Method::GET, "/api/v1/events/{id}", &[id])
+}
+/// PATCH /api/v1/events/{id}
+pub fn patch_events_id(id: &str, body: &PatchEventsIdBody) -> Request<PatchEventsIdReply> {
+    Request::new(Method::PATCH, "/api/v1/events/{id}", &[id]).json(body)
+}
+/// DELETE /api/v1/events/{id}
+pub fn delete_events_id(id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/events/{id}", &[id])
+}
+/// GET /api/v1/events/{id}/triggers
+pub fn get_events_id_triggers(id: &str) -> Request<GetEventsIdTriggersReply> {
+    Request::new(Method::GET, "/api/v1/events/{id}/triggers", &[id])
+}
+/// POST /api/v1/events/{id}/triggers
+pub fn post_events_id_triggers(
+    id: &str,
+    body: &EventTriggerInput,
+) -> Request<PostEventsIdTriggersReply> {
+    Request::new(Method::POST, "/api/v1/events/{id}/triggers", &[id]).json(body)
+}
+/// PATCH /api/v1/events/{id}/triggers/{triggerID}
+pub fn patch_events_id_triggers_trigger_id(
+    id: &str,
+    trigger_id: &str,
+    body: &PatchEventsIdTriggersTriggerIdBody,
+) -> Request<PatchEventsIdTriggersTriggerIdReply> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/events/{id}/triggers/{triggerID}",
+        &[id, trigger_id],
+    )
+    .json(body)
+}
+/// DELETE /api/v1/events/{id}/triggers/{triggerID}
+pub fn delete_events_id_triggers_trigger_id(id: &str, trigger_id: &str) -> Request<()> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/events/{id}/triggers/{triggerID}",
+        &[id, trigger_id],
+    )
+}
+/// GET /api/v1/events/{id}/tasks
+pub fn get_events_id_tasks(id: &str) -> Request<GetEventsIdTasksReply> {
+    Request::new(Method::GET, "/api/v1/events/{id}/tasks", &[id])
+}
+/// GET /api/v1/hooks
+pub fn get_hooks() -> Request<GetHooksReply> {
+    Request::new(Method::GET, "/api/v1/hooks", &[])
+}
+/// POST /api/v1/hooks
+pub fn post_hooks(bytes: Vec<u8>) -> Request<Hook> {
+    Request::new(Method::POST, "/api/v1/hooks", &[]).upload(bytes, "application/wasm")
+}
+/// PUT /api/v1/hooks/{id}
+pub fn put_hooks_id(id: &str, bytes: Vec<u8>) -> Request<Hook> {
+    Request::new(Method::PUT, "/api/v1/hooks/{id}", &[id]).upload(bytes, "application/wasm")
+}
+/// DELETE /api/v1/hooks/{id}
+pub fn delete_hooks_id(id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/hooks/{id}", &[id])
+}
+/// GET /api/v1/hooks/registrations
+pub fn get_hooks_registrations() -> Request<GetHooksRegistrationsReply> {
+    Request::new(Method::GET, "/api/v1/hooks/registrations", &[])
+}
+/// POST /api/v1/hooks/registrations
+pub fn post_hooks_registrations(body: &HookRegistrationRequest) -> Request<HookRegistration> {
+    Request::new(Method::POST, "/api/v1/hooks/registrations", &[]).json(body)
+}
+/// GET /api/v1/hooks/registrations/{id}
+pub fn get_hooks_registrations_id(id: &str) -> Request<HookRegistration> {
+    Request::new(Method::GET, "/api/v1/hooks/registrations/{id}", &[id])
+}
+/// PATCH /api/v1/hooks/registrations/{id}
+pub fn patch_hooks_registrations_id(
+    id: &str,
+    body: &HookRegistrationRequest,
+) -> Request<HookRegistration> {
+    Request::new(Method::PATCH, "/api/v1/hooks/registrations/{id}", &[id]).json(body)
+}
+/// DELETE /api/v1/hooks/registrations/{id}
+pub fn delete_hooks_registrations_id(id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/hooks/registrations/{id}", &[id])
+}
+/// POST /api/v1/hooks/registrations/{id}/rotateToken
+pub fn post_hooks_registrations_id_rotate_token(id: &str) -> Request<HookRegistration> {
+    Request::new(
+        Method::POST,
+        "/api/v1/hooks/registrations/{id}/rotateToken",
+        &[id],
+    )
+}
+/// GET /api/v1/hooks/registrations/{id}/deliveries
+pub fn get_hooks_registrations_id_deliveries(
+    id: &str,
+) -> Request<GetHooksRegistrationsIdDeliveriesReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/hooks/registrations/{id}/deliveries",
+        &[id],
+    )
+}
+/// POST /api/v1/hooks/registrations/{id}/deliveries/{deliveryId}/replay
+pub fn post_hooks_registrations_id_deliveries_delivery_id_replay(
+    id: &str,
+    delivery_id: &str,
+) -> Request<()> {
+    Request::new(
+        Method::POST,
+        "/api/v1/hooks/registrations/{id}/deliveries/{deliveryId}/replay",
+        &[id, delivery_id],
+    )
+}
+/// GET /api/v1/workflows
+pub fn get_workflows() -> Request<GetWorkflowsReply> {
+    Request::new(Method::GET, "/api/v1/workflows", &[])
+}
+/// POST /api/v1/workflows
+pub fn post_workflows(body: &PostWorkflowsBody) -> Request<PostWorkflowsReply> {
+    Request::new(Method::POST, "/api/v1/workflows", &[]).json(body)
+}
+/// GET /api/v1/workflows/{id}
+pub fn get_workflows_id(id: &str) -> Request<GetWorkflowsIdReply> {
+    Request::new(Method::GET, "/api/v1/workflows/{id}", &[id])
+}
+/// PATCH /api/v1/workflows/{id}
+pub fn patch_workflows_id(id: &str, body: &PatchWorkflowsIdBody) -> Request<PatchWorkflowsIdReply> {
+    Request::new(Method::PATCH, "/api/v1/workflows/{id}", &[id]).json(body)
+}
+/// DELETE /api/v1/workflows/{id}
+pub fn delete_workflows_id(id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/workflows/{id}", &[id])
+}
+/// GET /api/v1/workflows/{id}/steps
+pub fn get_workflows_id_steps(id: &str) -> Request<GetWorkflowsIdStepsReply> {
+    Request::new(Method::GET, "/api/v1/workflows/{id}/steps", &[id])
+}
+/// POST /api/v1/workflows/{id}/steps
+pub fn post_workflows_id_steps(
+    id: &str,
+    body: &PostWorkflowsIdStepsBody,
+) -> Request<PostWorkflowsIdStepsReply> {
+    Request::new(Method::POST, "/api/v1/workflows/{id}/steps", &[id]).json(body)
+}
+/// PATCH /api/v1/workflows/{id}/steps/{stepID}
+pub fn patch_workflows_id_steps_step_id(
+    id: &str,
+    step_id: &str,
+    body: &PatchWorkflowsIdStepsStepIdBody,
+) -> Request<PatchWorkflowsIdStepsStepIdReply> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workflows/{id}/steps/{stepID}",
+        &[id, step_id],
+    )
+    .json(body)
+}
+/// DELETE /api/v1/workflows/{id}/steps/{stepID}
+pub fn delete_workflows_id_steps_step_id(id: &str, step_id: &str) -> Request<()> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/workflows/{id}/steps/{stepID}",
+        &[id, step_id],
+    )
+}
+/// GET /api/v1/workflows/{id}/tasks
+pub fn get_workflows_id_tasks(id: &str) -> Request<TaskList> {
+    Request::new(Method::GET, "/api/v1/workflows/{id}/tasks", &[id])
+}
+/// GET /api/v1/workflows/{id}/text
+pub fn get_workflows_id_text(id: &str) -> Request<GetWorkflowsIdTextReply> {
+    Request::new(Method::GET, "/api/v1/workflows/{id}/text", &[id])
+}
+/// PUT /api/v1/workflows/{id}/text
+pub fn put_workflows_id_text(
+    id: &str,
+    body: &PutWorkflowsIdTextBody,
+) -> Request<PutWorkflowsIdTextReply> {
+    Request::new(Method::PUT, "/api/v1/workflows/{id}/text", &[id]).json(body)
+}
+/// GET /api/v1/push/vapid-public-key
+pub fn get_push_vapid_public_key() -> Request<GetPushVapidPublicKeyReply> {
+    Request::new(Method::GET, "/api/v1/push/vapid-public-key", &[])
+}
+/// GET /api/v1/push/subscription
+pub fn get_push_subscription() -> Request<GetPushSubscriptionReply> {
+    Request::new(Method::GET, "/api/v1/push/subscription", &[])
+}
+/// DELETE /api/v1/push/subscription
+pub fn delete_push_subscription(body: &DeletePushSubscriptionBody) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/push/subscription", &[]).json(body)
+}
+/// POST /api/v1/push/subscribe
+pub fn post_push_subscribe(body: &PostPushSubscribeBody) -> Request<PostPushSubscribeReply> {
+    Request::new(Method::POST, "/api/v1/push/subscribe", &[]).json(body)
+}
+/// DELETE /api/v1/push/subscribe
+pub fn delete_push_subscribe(body: &DeletePushSubscribeBody) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/push/subscribe", &[]).json(body)
+}
+/// POST /api/v1/telemetry
+pub fn post_telemetry(body: &PostTelemetryBody) -> Request<()> {
+    Request::new(Method::POST, "/api/v1/telemetry", &[]).json(body)
+}
+/// POST /api/v1/browser/ticket
+pub fn post_browser_ticket() -> Request<PostBrowserTicketReply> {
+    Request::new(Method::POST, "/api/v1/browser/ticket", &[])
+}
+/// GET /api/v1/pano/{id}/files/{fileId}
+pub fn get_pano_id_files_file_id(id: &str, file_id: &str) -> Request<Vec<u8>> {
+    Request::new(
+        Method::GET,
+        "/api/v1/pano/{id}/files/{fileId}",
+        &[id, file_id],
+    )
+    .binary()
+}
+/// GET /api/v1/teams
+pub fn get_teams() -> Request<GetTeamsReply> {
+    Request::new(Method::GET, "/api/v1/teams", &[])
+}
+/// POST /api/v1/teams
+pub fn post_teams(body: &TeamNameRequest) -> Request<Team> {
+    Request::new(Method::POST, "/api/v1/teams", &[]).json(body)
+}
+/// GET /api/v1/teams/{teamId}
+pub fn get_teams_team_id(team_id: &str) -> Request<Team> {
+    Request::new(Method::GET, "/api/v1/teams/{teamId}", &[team_id])
+}
+/// PATCH /api/v1/teams/{teamId}
+pub fn patch_teams_team_id(team_id: &str, body: &TeamNameRequest) -> Request<Team> {
+    Request::new(Method::PATCH, "/api/v1/teams/{teamId}", &[team_id]).json(body)
+}
+/// DELETE /api/v1/teams/{teamId}
+pub fn delete_teams_team_id(team_id: &str) -> Request<()> {
+    Request::new(Method::DELETE, "/api/v1/teams/{teamId}", &[team_id])
+}
+/// GET /api/v1/teams/{teamId}/members
+pub fn get_teams_team_id_members(team_id: &str) -> Request<GetTeamsTeamIdMembersReply> {
+    Request::new(Method::GET, "/api/v1/teams/{teamId}/members", &[team_id])
+}
+/// DELETE /api/v1/teams/{teamId}/members/{userId}
+pub fn delete_teams_team_id_members_user_id(
+    team_id: &str,
+    user_id: &str,
+) -> Request<DeleteTeamsTeamIdMembersUserIdReply> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{teamId}/members/{userId}",
+        &[team_id, user_id],
+    )
+}
+/// POST /api/v1/teams/{teamId}/leave
+pub fn post_teams_team_id_leave(team_id: &str, body: &TeamVersionRequest) -> Request<()> {
+    Request::new(Method::POST, "/api/v1/teams/{teamId}/leave", &[team_id]).json(body)
+}
+/// GET /api/v1/teams/{teamId}/invitations
+pub fn get_teams_team_id_invitations(team_id: &str) -> Request<GetTeamsTeamIdInvitationsReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/invitations",
+        &[team_id],
+    )
+}
+/// POST /api/v1/teams/{teamId}/invitations
+pub fn post_teams_team_id_invitations(
+    team_id: &str,
+    body: &CreateTeamInvitationRequest,
+) -> Request<CreateTeamInvitationResponse> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{teamId}/invitations",
+        &[team_id],
+    )
+    .json(body)
+}
+/// DELETE /api/v1/teams/{teamId}/invitations/{invitationId}
+pub fn delete_teams_team_id_invitations_invitation_id(
+    team_id: &str,
+    invitation_id: &str,
+) -> Request<DeleteTeamsTeamIdInvitationsInvitationIdReply> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{teamId}/invitations/{invitationId}",
+        &[team_id, invitation_id],
+    )
+}
+/// GET /api/v1/teams/{teamId}/activities
+pub fn get_teams_team_id_activities(team_id: &str) -> Request<GetTeamsTeamIdActivitiesReply> {
+    Request::new(Method::GET, "/api/v1/teams/{teamId}/activities", &[team_id])
+}
+/// GET /api/v1/invitations
+pub fn get_invitations() -> Request<GetInvitationsReply> {
+    Request::new(Method::GET, "/api/v1/invitations", &[])
+}
+/// POST /api/v1/invitations/preview
+pub fn post_invitations_preview(
+    body: &TeamInvitationTokenRequest,
+) -> Request<TeamInvitationPreview> {
+    Request::new(Method::POST, "/api/v1/invitations/preview", &[]).json(body)
+}
+/// POST /api/v1/invitations/accept
+pub fn post_invitations_accept(body: &TeamInvitationTokenRequest) -> Request<Team> {
+    Request::new(Method::POST, "/api/v1/invitations/accept", &[]).json(body)
+}
+/// POST /api/v1/invitations/{invitationId}/accept
+pub fn post_invitations_invitation_id_accept(invitation_id: &str) -> Request<Team> {
+    Request::new(
+        Method::POST,
+        "/api/v1/invitations/{invitationId}/accept",
+        &[invitation_id],
+    )
+}
+/// POST /api/v1/invitations/{invitationId}/decline
+pub fn post_invitations_invitation_id_decline(invitation_id: &str) -> Request<()> {
+    Request::new(
+        Method::POST,
+        "/api/v1/invitations/{invitationId}/decline",
+        &[invitation_id],
+    )
+}
+/// GET /api/v1/workspaces/{id}/shares
+pub fn get_workspaces_id_shares(id: &str) -> Request<GetWorkspacesIdSharesReply> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/shares", &[id])
+}
+/// PUT /api/v1/workspaces/{id}/shares/{teamId}
+pub fn put_workspaces_id_shares_team_id(
+    id: &str,
+    team_id: &str,
+    body: &ShareWorkspaceRequest,
+) -> Request<WorkspaceShare> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/workspaces/{id}/shares/{teamId}",
+        &[id, team_id],
+    )
+    .json(body)
+}
+/// DELETE /api/v1/workspaces/{id}/shares/{teamId}
+pub fn delete_workspaces_id_shares_team_id(
+    id: &str,
+    team_id: &str,
+) -> Request<DeleteWorkspacesIdSharesTeamIdReply> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/workspaces/{id}/shares/{teamId}",
+        &[id, team_id],
+    )
+}
+/// GET /api/v1/pano/{id}/shares
+pub fn get_pano_id_shares(id: &str) -> Request<GetPanoIdSharesReply> {
+    Request::new(Method::GET, "/api/v1/pano/{id}/shares", &[id])
+}
+/// PUT /api/v1/pano/{id}/shares/{teamId}
+pub fn put_pano_id_shares_team_id(
+    id: &str,
+    team_id: &str,
+    body: &TeamVersionRequest,
+) -> Request<PanoDocShare> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/pano/{id}/shares/{teamId}",
+        &[id, team_id],
+    )
+    .json(body)
+}
+/// DELETE /api/v1/pano/{id}/shares/{teamId}
+pub fn delete_pano_id_shares_team_id(
+    id: &str,
+    team_id: &str,
+) -> Request<DeletePanoIdSharesTeamIdReply> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/pano/{id}/shares/{teamId}",
+        &[id, team_id],
+    )
+}
+/// GET /api/v1/workspaces/{id}/teammate-memories
+pub fn get_workspaces_id_teammate_memories(
+    id: &str,
+) -> Request<GetWorkspacesIdTeammateMemoriesReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/teammate-memories",
+        &[id],
+    )
+}
+/// PUT /api/v1/workspaces/{id}/teammate-memories/{userId}
+pub fn put_workspaces_id_teammate_memories_user_id(
+    id: &str,
+    user_id: &str,
+    body: &PutWorkspacesIdTeammateMemoriesUserIdBody,
+) -> Request<PutWorkspacesIdTeammateMemoriesUserIdReply> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/workspaces/{id}/teammate-memories/{userId}",
+        &[id, user_id],
+    )
+    .json(body)
+}
+/// GET /api/v1/workspaces/{id}/teammate-memories/{teammateWorkspaceId}/memories
+pub fn get_workspaces_id_teammate_memories_teammate_workspace_id_memories(
+    id: &str,
+    teammate_workspace_id: &str,
+) -> Request<GetWorkspacesIdTeammateMemoriesTeammateWorkspaceIdMemoriesReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/teammate-memories/{teammateWorkspaceId}/memories",
+        &[id, teammate_workspace_id],
+    )
+}
+/// GET /api/v1/workspaces/{id}/teammate-memories/{teammateWorkspaceId}/memories/{name}
+pub fn get_workspaces_id_teammate_memories_teammate_workspace_id_memories_name(
+    id: &str,
+    teammate_workspace_id: &str,
+    name: &str,
+) -> Request<GetWorkspacesIdTeammateMemoriesTeammateWorkspaceIdMemoriesNameReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/teammate-memories/{teammateWorkspaceId}/memories/{name}",
+        &[id, teammate_workspace_id, name],
+    )
+}
+/// GET /api/v1/teams/{teamId}/workspaces
+pub fn get_teams_team_id_workspaces(team_id: &str) -> Request<GetTeamsTeamIdWorkspacesReply> {
+    Request::new(Method::GET, "/api/v1/teams/{teamId}/workspaces", &[team_id])
+}
+/// GET /api/v1/teams/{teamId}/tasks
+pub fn get_teams_team_id_tasks(team_id: &str) -> Request<GetTeamsTeamIdTasksReply> {
+    Request::new(Method::GET, "/api/v1/teams/{teamId}/tasks", &[team_id])
+}
+/// GET /api/v1/teams/{teamId}/analytics
+pub fn get_teams_team_id_analytics(team_id: &str) -> Request<WorkspaceStats> {
+    Request::new(Method::GET, "/api/v1/teams/{teamId}/analytics", &[team_id])
+}
+/// GET /api/v1/teams/{teamId}/tasks/{taskId}
+pub fn get_teams_team_id_tasks_task_id(team_id: &str, task_id: &str) -> Request<TeamTaskDetail> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/tasks/{taskId}",
+        &[team_id, task_id],
+    )
+}
+/// GET /api/v1/teams/{teamId}/tasks/{taskId}/attachments/{attachmentId}
+pub fn get_teams_team_id_tasks_task_id_attachments_attachment_id(
+    team_id: &str,
+    task_id: &str,
+    attachment_id: &str,
+) -> Request<Vec<u8>> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/tasks/{taskId}/attachments/{attachmentId}",
+        &[team_id, task_id, attachment_id],
+    )
+    .binary()
+}
+/// POST /api/v1/teams/{teamId}/tasks/{taskId}/clone
+pub fn post_teams_team_id_tasks_task_id_clone(
+    team_id: &str,
+    task_id: &str,
+    body: &PostTeamsTeamIdTasksTaskIdCloneBody,
+) -> Request<PostTeamsTeamIdTasksTaskIdCloneReply> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{teamId}/tasks/{taskId}/clone",
+        &[team_id, task_id],
+    )
+    .json(body)
+}
+/// GET /api/v1/teams/{teamId}/pano
+pub fn get_teams_team_id_pano(team_id: &str) -> Request<GetTeamsTeamIdPanoReply> {
+    Request::new(Method::GET, "/api/v1/teams/{teamId}/pano", &[team_id])
+}
+/// GET /api/v1/teams/{teamId}/pano/{docId}
+pub fn get_teams_team_id_pano_doc_id(
+    team_id: &str,
+    doc_id: &str,
+) -> Request<GetTeamsTeamIdPanoDocIdReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/pano/{docId}",
+        &[team_id, doc_id],
+    )
+}
+/// GET /api/v1/teams/{teamId}/pano/{docId}/files/{fileId}
+pub fn get_teams_team_id_pano_doc_id_files_file_id(
+    team_id: &str,
+    doc_id: &str,
+    file_id: &str,
+) -> Request<Vec<u8>> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/pano/{docId}/files/{fileId}",
+        &[team_id, doc_id, file_id],
+    )
+    .binary()
+}
+/// GET /api/v1/workspaces/{id}/team-skills
+pub fn get_workspaces_id_team_skills(id: &str) -> Request<GetWorkspacesIdTeamSkillsReply> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/team-skills", &[id])
+}
+/// PUT /api/v1/workspaces/{id}/team-skills/{skillId}
+pub fn put_workspaces_id_team_skills_skill_id(
+    id: &str,
+    skill_id: &str,
+    body: &PutWorkspacesIdTeamSkillsSkillIdBody,
+) -> Request<TeamWorkspaceSkillResponse> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/workspaces/{id}/team-skills/{skillId}",
+        &[id, skill_id],
+    )
+    .json(body)
+}
+/// POST /api/v1/workspaces/{id}/skills/{name}/give
+pub fn post_workspaces_id_skills_name_give(
+    id: &str,
+    name: &str,
+    body: &PostWorkspacesIdSkillsNameGiveBody,
+) -> Request<TeamWorkspaceSkillResponse> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/skills/{name}/give",
+        &[id, name],
+    )
+    .json(body)
+}
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}
+pub fn get_teams_team_id_team_workspaces_team_workspace_id(
+    team_id: &str,
+    team_workspace_id: &str,
+) -> Request<TeamWorkspaceDetail> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}",
+        &[team_id, team_workspace_id],
+    )
+}
+/// PUT /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}
+pub fn put_teams_team_id_team_workspaces_team_workspace_id(
+    team_id: &str,
+    team_workspace_id: &str,
+    body: &SetTeamWorkspaceRequest,
+) -> Request<TeamWorkspaceDetail> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}",
+        &[team_id, team_workspace_id],
+    )
+    .json(body)
+}
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync
+pub fn get_teams_team_id_team_workspaces_team_workspace_id_git_sync(
+    team_id: &str,
+    team_workspace_id: &str,
+) -> Request<GitSync> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync",
+        &[team_id, team_workspace_id],
+    )
+}
+/// PUT /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync
+pub fn put_teams_team_id_team_workspaces_team_workspace_id_git_sync(
+    team_id: &str,
+    team_workspace_id: &str,
+    body: &PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncBody,
+) -> Request<PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReply> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync",
+        &[team_id, team_workspace_id],
+    )
+    .json(body)
+}
+/// DELETE /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync
+pub fn delete_teams_team_id_team_workspaces_team_workspace_id_git_sync(
+    team_id: &str,
+    team_workspace_id: &str,
+) -> Request<DeleteTeamsTeamIdTeamWorkspacesTeamWorkspaceIdGitSyncReply> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync",
+        &[team_id, team_workspace_id],
+    )
+}
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills
+pub fn get_teams_team_id_team_workspaces_team_workspace_id_skills(
+    team_id: &str,
+    team_workspace_id: &str,
+) -> Request<GetTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsReply> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills",
+        &[team_id, team_workspace_id],
+    )
+}
+/// POST /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills
+pub fn post_teams_team_id_team_workspaces_team_workspace_id_skills(
+    team_id: &str,
+    team_workspace_id: &str,
+    body: &PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsBody,
+) -> Request<TeamWorkspaceSkillFileResponse> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills",
+        &[team_id, team_workspace_id],
+    )
+    .json(body)
+}
+/// POST /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/import
+pub fn post_teams_team_id_team_workspaces_team_workspace_id_skills_import(
+    team_id: &str,
+    team_workspace_id: &str,
+    body: &PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportBody,
+) -> Request<PostTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsImportReply> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/import",
+        &[team_id, team_workspace_id],
+    )
+    .json(body)
+}
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}
+pub fn get_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
+    team_id: &str,
+    team_workspace_id: &str,
+    skill_id: &str,
+) -> Request<TeamWorkspaceSkillResponse> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}",
+        &[team_id, team_workspace_id, skill_id],
+    )
+}
+/// DELETE /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}
+pub fn delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
+    team_id: &str,
+    team_workspace_id: &str,
+    skill_id: &str,
+) -> Request<()> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}",
+        &[team_id, team_workspace_id, skill_id],
+    )
+}
+/// GET /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path}
+pub fn get_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(
+    team_id: &str,
+    team_workspace_id: &str,
+    skill_id: &str,
+    path: &str,
+) -> Request<TeamWorkspaceSkillFileResponse> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path}",
+        &[team_id, team_workspace_id, skill_id, path],
+    )
+}
+/// PUT /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path}
+pub fn put_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(
+    team_id: &str,
+    team_workspace_id: &str,
+    skill_id: &str,
+    path: &str,
+    body: &PutTeamsTeamIdTeamWorkspacesTeamWorkspaceIdSkillsSkillIdFilesPathBody,
+) -> Request<TeamWorkspaceSkillFileResponse> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path}",
+        &[team_id, team_workspace_id, skill_id, path],
+    )
+    .json(body)
+}
+/// DELETE /api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path}
+pub fn delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(
+    team_id: &str,
+    team_workspace_id: &str,
+    skill_id: &str,
+    path: &str,
+) -> Request<TeamWorkspaceSkillResponse> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}/files/{path}",
+        &[team_id, team_workspace_id, skill_id, path],
+    )
+}
+/// GET /api/v1/maintenance
+pub fn get_maintenance() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/maintenance", &[])
+}
+/// GET /api/v1/machines
+pub fn get_machines() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/machines", &[])
+}
+/// GET /api/v1/machines/{id}
+pub fn get_machines_id(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/machines/{id}", &[id])
+}
+/// PATCH /api/v1/machines/{id}
+pub fn patch_machines_id(id: &str) -> Request<Value> {
+    Request::new(Method::PATCH, "/api/v1/machines/{id}", &[id])
+}
+/// DELETE /api/v1/machines/{id}
+pub fn delete_machines_id(id: &str) -> Request<Value> {
+    Request::new(Method::DELETE, "/api/v1/machines/{id}", &[id])
+}
+/// POST /api/v1/machines/codes
+pub fn post_machines_codes() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/machines/codes", &[])
+}
+/// POST /api/v1/machines/{id}/restart
+pub fn post_machines_id_restart(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/machines/{id}/restart", &[id])
+}
+/// POST /api/v1/machines/{id}/confirm
+pub fn post_machines_id_confirm(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/machines/{id}/confirm", &[id])
+}
+/// GET /api/v1/machines/{id}/sessions
+pub fn get_machines_id_sessions(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/machines/{id}/sessions", &[id])
+}
+/// GET /api/v1/machines/{id}/acp-agents
+pub fn get_machines_id_acp_agents(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/machines/{id}/acp-agents", &[id])
+}
+/// GET /api/v1/machines/{id}/custom-agents
+pub fn get_machines_id_custom_agents(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/machines/{id}/custom-agents", &[id])
+}
+/// PUT /api/v1/machines/{id}/custom-agents/{agent}
+pub fn put_machines_id_custom_agents_agent(id: &str, agent: &str) -> Request<Value> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/machines/{id}/custom-agents/{agent}",
+        &[id, agent],
+    )
+}
+/// DELETE /api/v1/machines/{id}/custom-agents/{agent}
+pub fn delete_machines_id_custom_agents_agent(id: &str, agent: &str) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/machines/{id}/custom-agents/{agent}",
+        &[id, agent],
+    )
+}
+/// GET /api/v1/machines/{id}/acp-gateway
+pub fn get_machines_id_acp_gateway(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/machines/{id}/acp-gateway", &[id])
+}
+/// PUT /api/v1/machines/{id}/acp-gateway
+pub fn put_machines_id_acp_gateway(id: &str) -> Request<Value> {
+    Request::new(Method::PUT, "/api/v1/machines/{id}/acp-gateway", &[id])
+}
+/// GET /api/v1/machines/{id}/agent-sign-in
+pub fn get_machines_id_agent_sign_in(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/machines/{id}/agent-sign-in", &[id])
+}
+/// PUT /api/v1/machines/{id}/agent-sign-in/key
+pub fn put_machines_id_agent_sign_in_key(id: &str) -> Request<Value> {
+    Request::new(
+        Method::PUT,
+        "/api/v1/machines/{id}/agent-sign-in/key",
+        &[id],
+    )
+}
+/// GET /api/v1/acp-registry/agents
+pub fn get_acp_registry_agents() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/acp-registry/agents", &[])
+}
+/// GET /api/v1/workspaces/{id}/session
+pub fn get_workspaces_id_session(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/session", &[id])
+}
+/// POST /api/v1/workspaces/{id}/agent
+pub fn post_workspaces_id_agent(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/agent", &[id])
+}
+/// GET /api/v1/workspaces/{id}/acp-models
+pub fn get_workspaces_id_acp_models(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/acp-models", &[id])
+}
+/// POST /api/v1/workspaces/{id}/agent/sign-in
+pub fn post_workspaces_id_agent_sign_in(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/agent/sign-in", &[id])
+}
+/// GET /api/v1/sessions/{id}
+pub fn get_sessions_id(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/sessions/{id}", &[id])
+}
+/// DELETE /api/v1/sessions/{id}
+pub fn delete_sessions_id(id: &str) -> Request<Value> {
+    Request::new(Method::DELETE, "/api/v1/sessions/{id}", &[id])
+}
+/// POST /api/v1/sessions/{id}/interrupt
+pub fn post_sessions_id_interrupt(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/sessions/{id}/interrupt", &[id])
+}
+/// POST /api/v1/sessions/{id}/restart
+pub fn post_sessions_id_restart(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/sessions/{id}/restart", &[id])
+}
+/// POST /api/v1/sessions/{id}/terminal/ticket
+pub fn post_sessions_id_terminal_ticket(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/sessions/{id}/terminal/ticket", &[id])
+}
+/// GET /auth/admin/config
+pub fn get_auth_admin_config() -> Request<Value> {
+    Request::new(Method::GET, "/auth/admin/config", &[])
+}
+/// POST /auth/admin/login
+pub fn post_auth_admin_login() -> Request<Value> {
+    Request::new(Method::POST, "/auth/admin/login", &[])
+}
+/// POST /auth/admin/logout
+pub fn post_auth_admin_logout() -> Request<Value> {
+    Request::new(Method::POST, "/auth/admin/logout", &[])
+}
+/// GET /admin/v1/session
+pub fn get_admin_v1_session() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/session", &[])
+}
+/// GET /admin/v1/admins
+pub fn get_admin_v1_admins() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/admins", &[])
+}
+/// POST /admin/v1/admins
+pub fn post_admin_v1_admins() -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/admins", &[])
+}
+/// DELETE /admin/v1/admins/{id}
+pub fn delete_admin_v1_admins_id(id: &str) -> Request<Value> {
+    Request::new(Method::DELETE, "/admin/v1/admins/{id}", &[id])
+}
+/// GET /admin/v1/oidc
+pub fn get_admin_v1_oidc() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/oidc", &[])
+}
+/// PUT /admin/v1/oidc
+pub fn put_admin_v1_oidc() -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/oidc", &[])
+}
+/// GET /admin/v1/maintenance
+pub fn get_admin_v1_maintenance() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/maintenance", &[])
+}
+/// PUT /admin/v1/maintenance
+pub fn put_admin_v1_maintenance() -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/maintenance", &[])
+}
+/// POST /admin/v1/maintenance/start
+pub fn post_admin_v1_maintenance_start() -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/maintenance/start", &[])
+}
+/// POST /admin/v1/maintenance/end
+pub fn post_admin_v1_maintenance_end() -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/maintenance/end", &[])
+}
+/// GET /admin/v1/hooks
+pub fn get_admin_v1_hooks() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/hooks", &[])
+}
+/// POST /admin/v1/hooks
+pub fn post_admin_v1_hooks(bytes: Vec<u8>) -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/hooks", &[]).upload(bytes, "application/wasm")
+}
+/// PUT /admin/v1/hooks/{id}
+pub fn put_admin_v1_hooks_id(id: &str, bytes: Vec<u8>) -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/hooks/{id}", &[id]).upload(bytes, "application/wasm")
+}
+/// PATCH /admin/v1/hooks/{id}
+pub fn patch_admin_v1_hooks_id(id: &str) -> Request<Value> {
+    Request::new(Method::PATCH, "/admin/v1/hooks/{id}", &[id])
+}
+/// DELETE /admin/v1/hooks/{id}
+pub fn delete_admin_v1_hooks_id(id: &str) -> Request<Value> {
+    Request::new(Method::DELETE, "/admin/v1/hooks/{id}", &[id])
+}
+/// GET /admin/v1/configurations
+pub fn get_admin_v1_configurations() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/configurations", &[])
+}
+/// PUT /admin/v1/configurations/{key}
+pub fn put_admin_v1_configurations_key(key: &str) -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/configurations/{key}", &[key])
+}
+/// GET /admin/v1/configuration-histories
+pub fn get_admin_v1_configuration_histories() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/configuration-histories", &[])
+}
+/// POST /admin/v1/configuration-histories/{version}/rollback
+pub fn post_admin_v1_configuration_histories_version_rollback(version: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/admin/v1/configuration-histories/{version}/rollback",
+        &[version],
+    )
+}
+/// GET /admin/v1/email
+pub fn get_admin_v1_email() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/email", &[])
+}
+/// POST /admin/v1/email/test
+pub fn post_admin_v1_email_test() -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/email/test", &[])
+}
+/// GET /admin/v1/email/mailings
+pub fn get_admin_v1_email_mailings() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/email/mailings", &[])
+}
+/// POST /admin/v1/email/mailings/preview
+pub fn post_admin_v1_email_mailings_preview() -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/email/mailings/preview", &[])
+}
+/// POST /admin/v1/email/mailings/test
+pub fn post_admin_v1_email_mailings_test() -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/email/mailings/test", &[])
+}
+/// POST /admin/v1/email/mailings/{id}/send
+pub fn post_admin_v1_email_mailings_id_send(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/email/mailings/{id}/send", &[id])
+}
+/// POST /admin/v1/email/mailings/{id}/stop
+pub fn post_admin_v1_email_mailings_id_stop(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/email/mailings/{id}/stop", &[id])
+}
+/// PUT /admin/v1/email/mailings/rate
+pub fn put_admin_v1_email_mailings_rate() -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/email/mailings/rate", &[])
+}
+/// GET /admin/v1/cluster
+pub fn get_admin_v1_cluster() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/cluster", &[])
+}
+/// GET /admin/v1/license
+pub fn get_admin_v1_license() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/license", &[])
+}
+/// POST /admin/v1/login-icons
+pub fn post_admin_v1_login_icons(bytes: Vec<u8>) -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/login-icons", &[])
+        .upload(bytes, "application/octet-stream")
+}
+/// GET /api/v1/organization
+pub fn get_organization() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/organization", &[])
+}
+/// POST /api/v1/organization
+pub fn post_organization() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/organization", &[])
+}
+/// PUT /api/v1/organization
+pub fn put_organization() -> Request<Value> {
+    Request::new(Method::PUT, "/api/v1/organization", &[])
+}
+/// DELETE /api/v1/organization
+pub fn delete_organization() -> Request<Value> {
+    Request::new(Method::DELETE, "/api/v1/organization", &[])
+}
+/// GET /api/v1/organizations
+pub fn get_organizations() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/organizations", &[])
+}
+/// PUT /api/v1/organization/members/{id}
+pub fn put_organization_members_id(id: &str) -> Request<Value> {
+    Request::new(Method::PUT, "/api/v1/organization/members/{id}", &[id])
+}
+/// DELETE /api/v1/organization/members/{id}
+pub fn delete_organization_members_id(id: &str) -> Request<Value> {
+    Request::new(Method::DELETE, "/api/v1/organization/members/{id}", &[id])
+}
+/// DELETE /api/v1/organization/membership
+pub fn delete_organization_membership() -> Request<Value> {
+    Request::new(Method::DELETE, "/api/v1/organization/membership", &[])
+}
+/// GET /api/v1/organization/invitations
+pub fn get_organization_invitations() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/organization/invitations", &[])
+}
+/// POST /api/v1/organization/invitations
+pub fn post_organization_invitations() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/organization/invitations", &[])
+}
+/// DELETE /api/v1/organization/invitations/{id}
+pub fn delete_organization_invitations_id(id: &str) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/organization/invitations/{id}",
+        &[id],
+    )
+}
+/// POST /api/v1/organization/invitations/{id}/send
+pub fn post_organization_invitations_id_send(id: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/organization/invitations/{id}/send",
+        &[id],
+    )
+}
+/// GET /api/v1/organization-invitations
+pub fn get_incoming_organization_invitations() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/organization-invitations", &[])
+}
+/// POST /api/v1/organization-invitations/open
+pub fn post_organization_invitations_open() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/organization-invitations/open", &[])
+}
+/// POST /api/v1/organization-invitations/later
+pub fn post_organization_invitations_later() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/organization-invitations/later", &[])
+}
+/// POST /api/v1/organization-invitations/{id}/accept
+pub fn post_organization_invitations_id_accept(id: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/organization-invitations/{id}/accept",
+        &[id],
+    )
+}
+/// POST /api/v1/organization-invitations/{id}/decline
+pub fn post_organization_invitations_id_decline(id: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/organization-invitations/{id}/decline",
+        &[id],
+    )
+}
+/// POST /api/v1/auth/invitation
+pub fn post_auth_invitation() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/auth/invitation", &[])
+}
+/// POST /api/v1/auth/invitation/yes
+pub fn post_auth_invitation_yes() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/auth/invitation/yes", &[])
+}
+/// GET /api/v1/teams/{team}/issue-key
+pub fn get_teams_team_issue_key(team: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/teams/{team}/issue-key", &[team])
+}
+/// PUT /api/v1/teams/{team}/issue-key
+pub fn put_teams_team_issue_key(team: &str) -> Request<Value> {
+    Request::new(Method::PUT, "/api/v1/teams/{team}/issue-key", &[team])
+}
+/// GET /api/v1/teams/{team}/projects
+pub fn get_teams_team_projects(team: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/teams/{team}/projects", &[team])
+}
+/// POST /api/v1/teams/{team}/projects
+pub fn post_teams_team_projects(team: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/teams/{team}/projects", &[team])
+}
+/// GET /api/v1/teams/{team}/projects/{id}
+pub fn get_teams_team_projects_id(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{team}/projects/{id}",
+        &[team, id],
+    )
+}
+/// PATCH /api/v1/teams/{team}/projects/{id}
+pub fn patch_teams_team_projects_id(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/teams/{team}/projects/{id}",
+        &[team, id],
+    )
+}
+/// DELETE /api/v1/teams/{team}/projects/{id}
+pub fn delete_teams_team_projects_id(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{team}/projects/{id}",
+        &[team, id],
+    )
+}
+/// POST /api/v1/teams/{team}/projects/{id}/milestones
+pub fn post_teams_team_projects_id_milestones(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{team}/projects/{id}/milestones",
+        &[team, id],
+    )
+}
+/// PATCH /api/v1/teams/{team}/projects/{id}/milestones/{milestone}
+pub fn patch_teams_team_projects_id_milestones_milestone(
+    team: &str,
+    id: &str,
+    milestone: &str,
+) -> Request<Value> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/teams/{team}/projects/{id}/milestones/{milestone}",
+        &[team, id, milestone],
+    )
+}
+/// DELETE /api/v1/teams/{team}/projects/{id}/milestones/{milestone}
+pub fn delete_teams_team_projects_id_milestones_milestone(
+    team: &str,
+    id: &str,
+    milestone: &str,
+) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{team}/projects/{id}/milestones/{milestone}",
+        &[team, id, milestone],
+    )
+}
+/// POST /api/v1/teams/{team}/projects/{id}/links
+pub fn post_teams_team_projects_id_links(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{team}/projects/{id}/links",
+        &[team, id],
+    )
+}
+/// DELETE /api/v1/teams/{team}/projects/{id}/links/{link}
+pub fn delete_teams_team_projects_id_links_link(
+    team: &str,
+    id: &str,
+    link: &str,
+) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{team}/projects/{id}/links/{link}",
+        &[team, id, link],
+    )
+}
+/// POST /api/v1/teams/{team}/projects/{id}/workspaces
+pub fn post_teams_team_projects_id_workspaces(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{team}/projects/{id}/workspaces",
+        &[team, id],
+    )
+}
+/// DELETE /api/v1/teams/{team}/projects/{id}/workspaces/{workspace}
+pub fn delete_teams_team_projects_id_workspaces_workspace(
+    team: &str,
+    id: &str,
+    workspace: &str,
+) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{team}/projects/{id}/workspaces/{workspace}",
+        &[team, id, workspace],
+    )
+}
+/// GET /api/v1/teams/{team}/issues
+pub fn get_teams_team_issues(team: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/teams/{team}/issues", &[team])
+}
+/// POST /api/v1/teams/{team}/issues
+pub fn post_teams_team_issues(team: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/teams/{team}/issues", &[team])
+}
+/// GET /api/v1/teams/{team}/issues/{id}
+pub fn get_teams_team_issues_id(team: &str, id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/teams/{team}/issues/{id}", &[team, id])
+}
+/// PATCH /api/v1/teams/{team}/issues/{id}
+pub fn patch_teams_team_issues_id(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/teams/{team}/issues/{id}",
+        &[team, id],
+    )
+}
+/// DELETE /api/v1/teams/{team}/issues/{id}
+pub fn delete_teams_team_issues_id(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{team}/issues/{id}",
+        &[team, id],
+    )
+}
+/// POST /api/v1/teams/{team}/issues/{id}/work
+pub fn post_teams_team_issues_id_work(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{team}/issues/{id}/work",
+        &[team, id],
+    )
+}
+/// DELETE /api/v1/teams/{team}/issues/{id}/tasks/{task}
+pub fn delete_teams_team_issues_id_tasks_task(team: &str, id: &str, task: &str) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{team}/issues/{id}/tasks/{task}",
+        &[team, id, task],
+    )
+}
+/// POST /api/v1/teams/{team}/issues/{id}/links
+pub fn post_teams_team_issues_id_links(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{team}/issues/{id}/links",
+        &[team, id],
+    )
+}
+/// DELETE /api/v1/teams/{team}/issues/{id}/links/{link}
+pub fn delete_teams_team_issues_id_links_link(team: &str, id: &str, link: &str) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{team}/issues/{id}/links/{link}",
+        &[team, id, link],
+    )
+}
+/// POST /api/v1/teams/{team}/issues/{id}/blockers
+pub fn post_teams_team_issues_id_blockers(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/teams/{team}/issues/{id}/blockers",
+        &[team, id],
+    )
+}
+/// DELETE /api/v1/teams/{team}/issues/{id}/blockers/{blocker}
+pub fn delete_teams_team_issues_id_blockers_blocker(
+    team: &str,
+    id: &str,
+    blocker: &str,
+) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/teams/{team}/issues/{id}/blockers/{blocker}",
+        &[team, id, blocker],
+    )
+}
+/// GET /api/v1/teams/{team}/issues/{id}/history
+pub fn get_teams_team_issues_id_history(team: &str, id: &str) -> Request<Value> {
+    Request::new(
+        Method::GET,
+        "/api/v1/teams/{team}/issues/{id}/history",
+        &[team, id],
+    )
+}
+/// GET /api/v1/webhooks/eventTypes
+pub fn get_webhooks_event_types() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/webhooks/eventTypes", &[])
+}
+/// GET /api/v1/workspaces/{id}/webhooks
+pub fn get_workspaces_id_webhooks(id: &str) -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/workspaces/{id}/webhooks", &[id])
+}
+/// POST /api/v1/workspaces/{id}/webhooks
+pub fn post_workspaces_id_webhooks(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/workspaces/{id}/webhooks", &[id])
+}
+/// PATCH /api/v1/workspaces/{id}/webhooks/{hook}
+pub fn patch_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<Value> {
+    Request::new(
+        Method::PATCH,
+        "/api/v1/workspaces/{id}/webhooks/{hook}",
+        &[id, hook],
+    )
+}
+/// DELETE /api/v1/workspaces/{id}/webhooks/{hook}
+pub fn delete_workspaces_id_webhooks_hook(id: &str, hook: &str) -> Request<Value> {
+    Request::new(
+        Method::DELETE,
+        "/api/v1/workspaces/{id}/webhooks/{hook}",
+        &[id, hook],
+    )
+}
+/// POST /api/v1/workspaces/{id}/webhooks/{hook}/secret/reveal
+pub fn post_workspaces_id_webhooks_hook_secret_reveal(id: &str, hook: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/webhooks/{hook}/secret/reveal",
+        &[id, hook],
+    )
+}
+/// POST /api/v1/workspaces/{id}/webhooks/{hook}/secret/rotate
+pub fn post_workspaces_id_webhooks_hook_secret_rotate(id: &str, hook: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/webhooks/{hook}/secret/rotate",
+        &[id, hook],
+    )
+}
+/// POST /api/v1/workspaces/{id}/webhooks/{hook}/test
+pub fn post_workspaces_id_webhooks_hook_test(id: &str, hook: &str) -> Request<Value> {
+    Request::new(
+        Method::POST,
+        "/api/v1/workspaces/{id}/webhooks/{hook}/test",
+        &[id, hook],
+    )
+}
+/// GET /api/v1/workspaces/{id}/webhooks/{hook}/deliveries
+pub fn get_workspaces_id_webhooks_hook_deliveries(id: &str, hook: &str) -> Request<Value> {
+    Request::new(
+        Method::GET,
+        "/api/v1/workspaces/{id}/webhooks/{hook}/deliveries",
+        &[id, hook],
+    )
+}
+/// GET /admin/v1/addons/limits/defaults
+pub fn get_admin_v1_addons_limits_defaults() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/addons/limits/defaults", &[])
+}
+/// PUT /admin/v1/addons/limits/defaults
+pub fn put_admin_v1_addons_limits_defaults() -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/addons/limits/defaults", &[])
+}
+/// GET /admin/v1/addons/limits/defaults/{kind}/preview
+pub fn get_admin_v1_addons_limits_defaults_kind_preview(kind: &str) -> Request<Value> {
+    Request::new(
+        Method::GET,
+        "/admin/v1/addons/limits/defaults/{kind}/preview",
+        &[kind],
+    )
+}
+/// PUT /admin/v1/addons/limits/plans/{plan}
+pub fn put_admin_v1_addons_limits_plans_plan(plan: &str) -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/addons/limits/plans/{plan}", &[plan])
+}
+/// GET /admin/v1/addons/limits/plans/{plan}/{kind}/preview
+pub fn get_admin_v1_addons_limits_plans_plan_kind_preview(
+    plan: &str,
+    kind: &str,
+) -> Request<Value> {
+    Request::new(
+        Method::GET,
+        "/admin/v1/addons/limits/plans/{plan}/{kind}/preview",
+        &[plan, kind],
+    )
+}
+/// GET /admin/v1/addons/limits/plans/{plan}/impact
+pub fn get_admin_v1_addons_limits_plans_plan_impact(plan: &str) -> Request<Value> {
+    Request::new(
+        Method::GET,
+        "/admin/v1/addons/limits/plans/{plan}/impact",
+        &[plan],
+    )
+}
+/// GET /admin/v1/addons/stripe/plans
+pub fn get_admin_v1_addons_stripe_plans() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/addons/stripe/plans", &[])
+}
+/// POST /admin/v1/addons/stripe/plans
+pub fn post_admin_v1_addons_stripe_plans() -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/addons/stripe/plans", &[])
+}
+/// PUT /admin/v1/addons/stripe/plans/{id}
+pub fn put_admin_v1_addons_stripe_plans_id(id: &str) -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/addons/stripe/plans/{id}", &[id])
+}
+/// DELETE /admin/v1/addons/stripe/plans/{id}
+pub fn delete_admin_v1_addons_stripe_plans_id(id: &str) -> Request<Value> {
+    Request::new(Method::DELETE, "/admin/v1/addons/stripe/plans/{id}", &[id])
+}
+/// POST /admin/v1/addons/stripe/undecided
+pub fn post_admin_v1_addons_stripe_undecided() -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/addons/stripe/undecided", &[])
+}
+/// GET /admin/v1/addons/stripe/canceled
+pub fn get_admin_v1_addons_stripe_canceled() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/addons/stripe/canceled", &[])
+}
+/// GET /admin/v1/addons/stripe/canceled/{id}/contents
+pub fn get_admin_v1_addons_stripe_canceled_id_contents(id: &str) -> Request<Value> {
+    Request::new(
+        Method::GET,
+        "/admin/v1/addons/stripe/canceled/{id}/contents",
+        &[id],
+    )
+}
+/// GET /admin/v1/addons/stripe/free
+pub fn get_admin_v1_addons_stripe_free() -> Request<Value> {
+    Request::new(Method::GET, "/admin/v1/addons/stripe/free", &[])
+}
+/// PUT /admin/v1/addons/stripe/free
+pub fn put_admin_v1_addons_stripe_free() -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/addons/stripe/free", &[])
+}
+/// PUT /admin/v1/addons/stripe/free/deletion
+pub fn put_admin_v1_addons_stripe_free_deletion() -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/addons/stripe/free/deletion", &[])
+}
+/// PUT /admin/v1/addons/stripe/free/keep
+pub fn put_admin_v1_addons_stripe_free_keep() -> Request<Value> {
+    Request::new(Method::PUT, "/admin/v1/addons/stripe/free/keep", &[])
+}
+/// GET /admin/v1/addons/stripe/free/organizations
+pub fn get_admin_v1_addons_stripe_free_organizations() -> Request<Value> {
+    Request::new(
+        Method::GET,
+        "/admin/v1/addons/stripe/free/organizations",
+        &[],
+    )
+}
+/// POST /admin/v1/addons/stripe/free/find
+pub fn post_admin_v1_addons_stripe_free_find() -> Request<Value> {
+    Request::new(Method::POST, "/admin/v1/addons/stripe/free/find", &[])
+}
+/// POST /api/v1/billing/refresh
+pub fn post_billing_refresh() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/billing/refresh", &[])
+}
+/// POST /api/v1/billing/checkout
+pub fn post_billing_checkout() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/billing/checkout", &[])
+}
+/// POST /api/v1/billing/portal
+pub fn post_billing_portal() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/billing/portal", &[])
+}
+/// GET /api/v1/billing/payment
+pub fn get_billing_payment() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/billing/payment", &[])
+}
+/// POST /api/v1/billing/quote
+pub fn post_billing_quote() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/billing/quote", &[])
+}
+/// POST /api/v1/billing/change
+pub fn post_billing_change() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/billing/change", &[])
+}
+/// POST /api/v1/billing/change/undo
+pub fn post_billing_change_undo() -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/billing/change/undo", &[])
+}
+/// GET /api/v1/billing/founded
+pub fn get_billing_founded() -> Request<Value> {
+    Request::new(Method::GET, "/api/v1/billing/founded", &[])
+}
+/// POST /api/v1/billing/founded/{id}/cancel
+pub fn post_billing_founded_id_cancel(id: &str) -> Request<Value> {
+    Request::new(Method::POST, "/api/v1/billing/founded/{id}/cancel", &[id])
+}
