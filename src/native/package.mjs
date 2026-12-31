@@ -85,6 +85,12 @@ export function packagePlan(os, cpu, manifest, signed = false, certificate = fal
   return { platform, bundle, formats: { linux: 'deb,appimage', darwin: 'app,dmg', win32: 'nsis' }[os] }
 }
 
+/** A release compiles without its secrets and bundles with them: every
+ * dependency's build script can read what the compiler's step can. */
+export function phases(args) {
+  return { compile: !args.includes('--bundle'), bundle: !args.includes('--compile') }
+}
+
 export function windowsResource({ productName, mainBinaryName } = config) {
   const number = version.replaceAll('.', ',') + ',0'
   // No manifest here: GPUI links its own as resource 1, and a second one
@@ -117,11 +123,13 @@ function build() {
   const run = (command, args, options = {}) =>
     execFileSync(command, args, { cwd: native, stdio: 'inherit', ...options })
   const os = process.platform
-  const preview = process.argv.includes('--preview')
+  const flag = name => process.argv.includes(name)
+  const preview = flag('--preview')
   const signed = !preview && Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY)
   const app = preview ? previewConfig() : config
   const { productName, mainBinaryName } = app
-  const arch = process.argv.slice(2).find(arg => arg !== '--preview') ?? process.arch
+  const arch = process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? process.arch
+  const { compile, bundle: makeBundle } = phases(process.argv)
   const { platform, bundle, formats } = packagePlan(os, arch, readFileSync(join(native, 'Cargo.toml'), 'utf8'), signed, !preview && Boolean(process.env.APPLE_CERTIFICATE))
   if (arch !== process.arch && os !== 'darwin') throw Error('Use a matching Linux or Windows runner')
   const target = os === 'darwin' ? (arch === 'x64' ? 'x86_64' : 'aarch64') + '-apple-darwin' : ''
@@ -147,7 +155,11 @@ function build() {
     run('rc.exe', ['/fo', res, rc], { cwd: project })
     args.push('--', '-C', 'link-arg=' + res)
   }
-  run('cargo', args)
+  if (compile) run('cargo', args)
+  if (!makeBundle) {
+    rmSync(stage, { recursive: true })
+    return
+  }
   if (os === 'linux') {
     const debug = join(symbols, mainBinaryName + '.debug')
     run('objcopy', ['--only-keep-debug', source, debug])

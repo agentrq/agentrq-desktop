@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import test from 'node:test'
-import { packagePlan, previewConfig, stageBundle, windowsResource } from './package.mjs'
+import { packagePlan, phases, previewConfig, stageBundle, windowsResource } from './package.mjs'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const manifest = read('Cargo.toml')
@@ -47,6 +47,12 @@ test('Windows installs WebView2 and carries the installed icon and version', () 
   assert.ok(rc.includes('"ProductName", "' + app.productName + '"'))
   // GPUI's build script links the manifest.
   assert.doesNotMatch(rc, /^1 24 /m)
+})
+
+test('a release can compile and bundle in separate steps', () => {
+  assert.deepEqual(phases(['x64']), { compile: true, bundle: true })
+  assert.deepEqual(phases(['x64', '--compile']), { compile: true, bundle: false })
+  assert.deepEqual(phases(['x64', '--bundle']), { compile: false, bundle: true })
 })
 
 test('Preview has no shell associations, migration hooks or updater', () => {

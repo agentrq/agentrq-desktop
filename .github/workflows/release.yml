@@ -28,6 +28,7 @@ jobs:
         with:
           # The tag-is-on-main check below walks history.
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -68,6 +69,21 @@ jobs:
           fi
           echo "tagged commit is on main"
 
+      # The feed is read from the latest release, so publishing a lower version
+      # would offer nobody an update and hand the installers an old app.
+      - name: Check this version is newer than every release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          released=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')
+          newest=$(printf '%s\n' "$TAG" $released | sort -V | tail -n 1)
+          if [ "$newest" != "$TAG" ] || printf '%s\n' "$released" | grep -qxF "$TAG"; then
+            echo "::error::$TAG is not newer than the released $newest. Use a higher version."
+            exit 1
+          fi
+
       # Create the draft up front: the legs run in parallel, and GitHub accepts
       # several drafts for one tag, so legs creating their own would scatter
       # the uploads across them.
@@ -104,13 +120,15 @@ jobs:
           # Cross-compiled; Intel Macs get their own key and never the arm64 app.
           - { os: macos-latest, platform: macos, arch: x64, bundles: 'app,dmg', target: x86_64-apple-darwin }
           - { os: windows-latest, platform: windows, arch: x64, bundles: nsis }
+    # No write access here: every dependency's build script runs in this job.
     permissions:
-      contents: write
+      contents: read
 
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: true
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -132,16 +150,27 @@ jobs:
       - name: Install the pinned bundler
         working-directory: src/native
         run: npm ci --ignore-scripts
+      # A release is compiled from nothing: a cache is whatever an earlier run
+      # left in it.
       - uses: Swatinem/rust-cache@v2.9.3
+        if: github.event_name != 'push'
         with:
           key: release-${{ matrix.platform }}-${{ matrix.arch }}
           workspaces: src/native
+
+      # No secret is in this step's environment.
+      - name: Compile
+        working-directory: src/native
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: node package.mjs "$ARCH" --compile
 
       # Secrets reach a tag build only: any branch's build script or dependency
       # could read them. They go in under names Tauri does not read, and are
       # exported only when non-empty, because Actions defines a missing secret
       # as "" and Tauri tries to import an empty APPLE_CERTIFICATE and fails.
-      - name: Build native bundles
+      - name: Sign and bundle
         id: build
         working-directory: src/native
         shell: bash
@@ -174,7 +203,7 @@ jobs:
             export APPLE_PASSWORD="${NOTARY_PASSWORD:?Missing notary password}"
             export APPLE_TEAM_ID="${NOTARY_TEAM_ID:?Missing team}"
           fi
-          node package.mjs "$ARCH"
+          node package.mjs "$ARCH" --bundle
           if [[ "$RUNNER_OS" == macOS && "$IS_TAG" == true ]]; then
             tar -xzf target/packages/*.app.tar.gz -C "$RUNNER_TEMP"
             codesign --verify --deep --strict "$RUNNER_TEMP/AgentRQ.app"
@@ -191,20 +220,13 @@ jobs:
           node src/native/scripts/collect-artifacts.mjs --manifest --dir "$RUNNER_TEMP/feed" --tag "v$(node -p "require('./src/native/package.json').version")"
           cat "$RUNNER_TEMP/feed/latest-tauri.json"
 
-      # `versions` created the draft before this job started.
-      - name: Upload to the release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${GITHUB_REF#refs/tags/}" src/native/target/packages/* --clobber --repo "$GITHUB_REPOSITORY"
-
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: agentrq-tauri-${{ matrix.platform }}-${{ matrix.arch }}
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
           path: src/native/target/packages/*
 
   # The feed is made once, from what every leg uploaded, so no partial
@@ -219,10 +241,24 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: '26'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: agentrq-tauri-*
+          merge-multiple: true
+          path: packages
+
+      # `versions` created the draft before the builds started.
+      - name: Upload the packages to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${GITHUB_REF#refs/tags/}" packages/* --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Generate and upload latest-tauri.json
         env:
