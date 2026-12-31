@@ -18,7 +18,7 @@ pub(super) fn live_name(s: &str) -> String {
         })
         .collect()
 }
-fn slug(s: &str) -> String {
+pub(super) fn slug(s: &str) -> String {
     live_name(s)
         .split('-')
         .filter(|s| !s.is_empty())

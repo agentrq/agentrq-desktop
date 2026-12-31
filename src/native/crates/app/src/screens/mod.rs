@@ -43,7 +43,6 @@ mod team_settings;
 mod team_workspace_settings;
 mod workflow_detail;
 mod workspace_analytics;
-mod workspace_detail;
 mod workspace_settings;
 
 pub struct Screen<'a> {
@@ -126,7 +125,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V029" => workflow_detail::render,
         "V030" => return Outlet::Operations("V030"),
         "V031" => workspace_analytics::render,
-        "V032" => workspace_detail::render,
+        "V032" => return Outlet::Workspace,
         "V033" => return Outlet::Workspace,
         "V034" => workspace_settings::render,
         "V036" => analytics::render,

@@ -25,6 +25,8 @@ macro_rules! call {
 mod paused_work;
 #[path = "scheduled_task_instances.rs"]
 mod scheduled_task_instances;
+#[path = "workspace_detail.rs"]
+mod workspace_detail;
 #[path = "workspace_form.rs"]
 mod workspace_form;
 
@@ -195,6 +197,7 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
+            "V032" => workspace_detail::render(self, p, small, cx),
             "V023" => scheduled_task_instances::render(self, p, small, cx),
             "V022" => paused_work::render(self, p, small, cx),
             _ => unreachable!(),
@@ -370,4 +373,95 @@ fn document(body: &str, raw: bool, p: Palette, cx: &mut Cx) -> Div {
         cx,
     );
     content::Document::parse(body).view(&view)
+}
+
+fn query<'a>(path: &'a str, name: &str) -> &'a str {
+    path.split('#')
+        .next()
+        .and_then(|p| p.split_once('?'))
+        .and_then(|(_, q)| {
+            q.split('&')
+                .filter_map(|s| s.split_once('='))
+                .find(|(k, _)| *k == name)
+        })
+        .map_or("", |(_, v)| v)
+}
+fn segment(path: &str, after: &str) -> String {
+    base(path)
+        .split_once(&format!("/{after}/"))
+        .and_then(|(_, s)| s.split('/').next())
+        .unwrap_or("")
+        .into()
+}
+fn new_task(space: &str, parent: &str) -> String {
+    if parent.is_empty() {
+        format!("/workspaces/{space}/tasks/new")
+    } else {
+        format!("/workspaces/{parent}/tasks/new?fork={space}")
+    }
+}
+fn fork_name(parent: &str, board: &Board) -> String {
+    let short = workspace_form::slug(parent);
+    let head = if short.is_empty() {
+        "fork".into()
+    } else {
+        format!("{}-fork", short.chars().take(119).collect::<String>())
+    };
+    let next = board
+        .spaces
+        .iter()
+        .filter_map(|w| w.name.strip_prefix(&head)?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    format!("{head}{next:03}")
+}
+fn choice(
+    t: &Desktop,
+    k: &'static str,
+    caption: impl Into<String>,
+    value: impl Into<String>,
+    default: &str,
+    p: Palette,
+    cx: &Cx,
+) -> Stateful<Div> {
+    let v = value.into();
+    let current = t.work.get(k);
+    let selected = if current.is_empty() { default } else { current } == v;
+    chip(caption, selected, p, cx, move |t, _, _| t.work.set(k, &v))
+}
+fn field_row(
+    t: &mut Desktop,
+    label: &str,
+    initial: &str,
+    lines: u16,
+    p: Palette,
+    cx: &mut Cx,
+) -> Div {
+    column()
+        .flex_shrink_0()
+        .gap(px(6.))
+        .child(caption(label.to_string(), p))
+        .child(t.field(label, initial, lines, p, cx))
+}
+fn toggle(t: &Desktop, k: &'static str, initial: bool, p: Palette, cx: &Cx) -> Stateful<Div> {
+    let on = t.work.enabled(k, initial);
+    chip(
+        format!("{} {k}", if on { "✓" } else { "○" }),
+        on,
+        p,
+        cx,
+        move |t, _, _| t.work.set(k, (!on).to_string()),
+    )
+}
+impl Pages {
+    fn enabled(&self, k: &str, initial: bool) -> bool {
+        self.get(k).parse().unwrap_or(initial)
+    }
+    fn or<'a>(&'a self, k: &str, fallback: &'a str) -> &'a str {
+        match self.get(k) {
+            "" => fallback,
+            v => v,
+        }
+    }
 }
