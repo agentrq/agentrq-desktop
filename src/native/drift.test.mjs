@@ -44,3 +44,13 @@ test('conditional paths and verbs stay paired, with query strings ignored', () =
     'GET /api/v1/tasks list', 'DELETE /api/v1/tasks/{} erase',
   ])
 })
+
+test('unrecognized dynamic calls require review and relative paths are checked', () => {
+  assert.deepEqual([...calls(`
+    export function submit() { return apiFetch('/next', {method: 'PATCH'}) }
+    export const unknown = () => apiCall(buildURL())
+    export const dynamic = path => apiFetch(path)
+  `, 'api.js')], [
+    'PATCH /api/v1/next submit', 'unresolved URL in unknown', 'unresolved URL in dynamic',
+  ])
+})

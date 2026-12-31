@@ -40,7 +40,7 @@ export function calls(source, file) {
     }
     if (node.type === 'TemplateLiteral') {
       return node.expressions.reduce((prefixes, expr, i) =>
-        prefixes.flatMap(prefix => read(expr).map(v => prefix + v + node.quasis[i+1].value.cooked)),
+        prefixes.flatMap(prefix => read(expr).map(v => prefix + v + node.quasis[i + 1].value.cooked)),
       [node.quasis[0].value.cooked])
     }
     if (node.type === 'BinaryExpression' && node.operator === '+')
@@ -55,12 +55,16 @@ export function calls(source, file) {
     }
     return [parameter]
   }
-  for (const node of walk(ast)) {
-    if (node.type !== 'VariableDeclarator' || !node.init) continue
-    if (node.init.type === 'ArrowFunctionExpression') helpers.set(node.id.name, node.init)
-    if (ast.program.body.some(top => (top.declaration ?? top).declarations?.includes(node)) && node.id.name !== 'API_BASE_URL' && ['TemplateLiteral', 'StringLiteral'].includes(node.init.type))
-      constants.set(node.id.name, values(node.init))
+  const declarations = ast.program.body.flatMap(top => {
+    const declaration = top.declaration ?? top
+    return declaration.declarations ?? [declaration]
+  })
+  for (const item of declarations) {
+    if (item.init?.type === 'ArrowFunctionExpression') helpers.set(item.id.name, item.init)
+    if (item.id?.name !== 'API_BASE_URL' && ['TemplateLiteral', 'StringLiteral'].includes(item.init?.type))
+      constants.set(item.id.name, values(item.init))
   }
+
   function record(name, call) {
     const [pathNode, second, third] = call.arguments
     const kind = call.callee.name
@@ -68,12 +72,24 @@ export function calls(source, file) {
     let options = second
     let method
     switch (kind) {
-      case 'watchedFetch': case 'fetch':
+      case 'watchedFetch':
+      case 'fetch':
       case 'apiFetch':
-        if (['hookJSON','ask'].includes(name)) return
-        paths = paths.filter(p => p.startsWith('/api/v1/'))
+        // These generic transports are expanded at their call sites below.
+        if (['hookJSON', 'ask'].includes(name)) return
+        if (kind === 'apiFetch' && paths.every(p => !p.startsWith('/api/v1/'))) {
+          if (['listPresets', 'createPreset', 'updatePreset', 'deletePreset', 'exportFile',
+               'sendImport', 'lastImport', 'postImport', 'apiCall', 'post', 'webhookJSON'].includes(name)) return
+          // Attachment URLs come from the server.
+          if (file.endsWith('/TextFile.vue') || file.endsWith('/AttachmentPreview.vue')) return
+          if (paths.includes(parameter)) results.add('unresolved URL in ' + name)
+        }
+        paths = paths.filter(p => p.startsWith('/api/') || (kind === 'apiFetch' && p.startsWith('/')))
         break
-      case 'apiCall': options = third; break
+      case 'apiCall':
+        if (paths.includes(parameter)) results.add('unresolved URL in ' + name)
+        options = third
+        break
       case 'hookJSON': paths = paths.map(p => '/hooks' + p); break
       case 'webhookJSON': break
       case 'postImport': case 'sendApproval': case 'sendImport': method = 'POST'; break
@@ -85,7 +101,7 @@ export function calls(source, file) {
       case 'ask': case 'settle':
         if (name === 'settle' || !file.endsWith('stripe/frontend/api.js')) return
         paths = paths.map(p => '/billing' + p)
-        method = kind === 'ask' ? second.value : 'POST'
+        method = kind === 'ask' ? second?.value : 'POST'
         break
       case 'post': case 'answer':
         if (name === 'answer' || !file.endsWith('authn/frontend/api.js')) return
@@ -102,25 +118,23 @@ export function calls(source, file) {
       path = path.split('?')[0]
       const methods = method ? [method] : verb ? values(verb) : ['GET']
       // A conditional URL and verb use the same discriminator on hook uploads.
-      const paired = pathNode?.type === 'ConditionalExpression' && verb?.type === 'ConditionalExpression' && pathNode.test.name === verb.test.name
+      const paired = pathNode?.type === 'ConditionalExpression' && verb?.type === 'ConditionalExpression'
+        && pathNode.test.name && pathNode.test.name === verb.test.name
       for (const m of paired ? [methods[index]] : methods)
         results.add(m + ' ' + path + ' ' + name)
     }
   }
-  for (const top of ast.program.body) {
-    const declaration = top.declaration ?? top
-    for (const item of declaration.declarations ?? [declaration]) {
-      const outer = constants
-      constants = new Map(outer)
-      for (const node of walk(item)) {
-        if (node.type === 'VariableDeclarator' && node.init && node.id.name !== 'API_BASE_URL') {
-          const paths = values(node.init)
-          if (paths.some(p => p.startsWith('/'))) constants.set(node.id.name, paths)
-        }
-        if (node.type === 'CallExpression') record(item.id?.name ?? file.split('/').at(-1), node)
+  for (const item of declarations) {
+    const outer = constants
+    constants = new Map(outer)
+    for (const node of walk(item)) {
+      if (node.type === 'VariableDeclarator' && node.init && node.id.name !== 'API_BASE_URL') {
+        const paths = values(node.init)
+        if (paths.some(p => p.startsWith('/'))) constants.set(node.id.name, paths)
       }
-      constants = outer
+      if (node.type === 'CallExpression') record(item.id?.name ?? file.split('/').at(-1), node)
     }
+    constants = outer
   }
   return results
 }
