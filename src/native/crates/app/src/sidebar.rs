@@ -9,14 +9,50 @@ const DOWN: &str = r#"<path d="M6 9l6 6 6-6"/>"#;
 const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
 const FLOW: &str = r#"<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 11l10-5M7 13l10 5"/>"#;
 const MACHINE: &str = r#"<path d="M3 14l3-9h12l3 9v5H3zM3 14h18"/>"#;
+fn section(path: &str, target: &str) -> bool {
+    let path = path
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    let within =
+        |base: &str| path == base || path.strip_prefix(base).is_some_and(|v| v.starts_with('/'));
+    if let Some(prefix) = target.strip_suffix("/tasks/active") {
+        return path == target || within(&format!("{prefix}/kanban"));
+    }
+    within(target)
+}
+
+#[std::prelude::v1::test]
+fn selected_section_tracks_descendants_without_matching_similar_ids() {
+    for (path, root) in [
+        ("/workflows/wf", "/workflows"),
+        ("/kanban/chat/w/t", "/tasks/active"),
+        ("/teams/a/kanban", "/teams/a/tasks/active"),
+        ("/tasks/active?filter=x", "/tasks/active"),
+        ("/events/hooks/new", "/events"),
+        ("/machines/m", "/machines"),
+        ("/pano/d/chat/w/t", "/pano"),
+        ("/workspaces/a/settings/skills/a#edit", "/workspaces/a"),
+        ("/workspaces/a/board/chat/t", "/workspaces/a"),
+    ] {
+        assert!(section(path, root), "{path}");
+    }
+    assert!(!section("/workspaces/ab/settings", "/workspaces/a"));
+    assert!(!section("/workflowsettings", "/workflows"));
+    assert!(!section("/teams/b/kanban", "/teams/a/tasks/active"));
+    assert!(!section("/tasks/active/w/t", "/tasks/active"));
+}
+
 impl Desktop {
     pub(super) fn sidebar(&self, p: Palette, cx: &Context<Self>) -> Div {
         let link = |name: &'static str, path: &str, svg: &'static str| {
-            let active = self.path == path;
+            let active = section(&self.path, path);
             let path = path.to_owned();
             button(format!("nav{path}"), name, p, cx, move |t, _, _| {
                 t.visit(path.clone())
             })
+            .aria_selected(active)
             .gap(px(10.))
             .px(px(8.))
             .h(px(28.))
@@ -134,12 +170,19 @@ impl Desktop {
                     )
                 },
             );
+            let nested_task = children.iter().any(|(space, task, _)| {
+                space.id == parent.id
+                    && task.is_some_and(|task| {
+                        matches!(task.status.as_str(), "ongoing" | "blocked")
+                            && section(&self.path, &format!("{path}/tasks/{}", task.key.id))
+                    })
+            });
             let header = WorkspaceRow {
                 name: &parent.name.to_lowercase(),
                 working: children.iter().filter(|r| r.2 == Tone::Ongoing).count(),
                 total: children.len(),
                 queued: parent.queued,
-                open: self.path == path,
+                open: section(&self.path, &path) && !nested_task,
             }
             .render(
                 path.clone(),
@@ -192,7 +235,11 @@ impl Desktop {
                         queued: if fork { w.queued } else { 0 },
                         first: i == 0,
                         last: i + 1 == children.len(),
-                        open: self.path == path,
+                        open: if fork {
+                            section(&self.path, &format!("/workspaces/{}", w.id))
+                        } else {
+                            nested_task
+                        },
                     }
                     .render(
                         format!("member-{}", w.id),

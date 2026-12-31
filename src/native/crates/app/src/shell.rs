@@ -102,11 +102,7 @@ fn fill() -> Div {
     div().flex_1().min_w_0()
 }
 fn text(s: impl Into<SharedString>, size: f32, line: f32, color: u32) -> Div {
-    div()
-        .text_size(px(size))
-        .line_height(px(line))
-        .text_color(rgb(color))
-        .child(s.into())
+    ui::rows::text(s, size, line, color)
 }
 fn button(
     id: impl Into<ElementId>,

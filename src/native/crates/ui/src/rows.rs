@@ -31,11 +31,62 @@ pub fn button(
         .on_click(click)
 }
 pub fn text(label: impl Into<SharedString>, size: f32, line: f32, color: u32) -> Div {
-    div()
+    let label = label.into();
+    let body = div()
         .text_size(px(size))
         .line_height(px(line))
-        .text_color(rgb(color))
-        .child(label.into())
+        .text_color(rgb(color));
+    if control_label(&label, size) {
+        body.child(letterspaced(&label, size * 0.07))
+    } else {
+        body.child(label)
+    }
+}
+
+// Only short, uppercase control labels. Leave mixed case, prose, time
+// values, identifiers and scripts that require shaping in one text run.
+fn control_label(label: &str, size: f32) -> bool {
+    (9.0..=12.0).contains(&size)
+        && (3..=36).contains(&label.len())
+        && label.bytes().any(|v| v.is_ascii_uppercase())
+        && label
+            .bytes()
+            .all(|v| v.is_ascii_uppercase() || matches!(v, b' ' | b'-' | b'&' | b'+'))
+}
+
+#[std::prelude::v1::test]
+fn short_control_labels_keep_tracking_out_of_body_text() {
+    for s in ["NEW TASK", "ALL EVENTS", "WORKSPACE SETTINGS", "SIGN-IN"] {
+        assert!(control_label(s, 10.));
+    }
+    for s in [
+        "A",
+        "MD",
+        "1H AGO",
+        "123",
+        "Read me",
+        "OWNER_2",
+        "X.Y",
+        "ÜBERSICHT",
+        "two lines\nHERE",
+    ] {
+        assert!(!control_label(s, 10.));
+    }
+    assert!(!control_label("TITLE", 18.));
+}
+
+pub fn letterspaced(label: &str, spacing: f32) -> Div {
+    let body = div().flex().items_center().overflow_hidden();
+    if !label.is_ascii() {
+        return body.child(label.to_owned());
+    }
+    body.children(label.chars().enumerate().map(move |(i, c)| {
+        // GPUI rounds each gap at 1×. Distribute fractional tracking
+        // across the label so rounding does not accumulate.
+        let total = |n: usize| (n as f32 * spacing).round();
+        let shift = total(i) - total(i.saturating_sub(1));
+        div().flex_none().ml(px(shift)).child(c.to_string())
+    }))
 }
 fn title(label: &str, color: u32) -> Div {
     text(label.to_owned(), 12., 16., color)
@@ -45,17 +96,11 @@ fn title(label: &str, color: u32) -> Div {
 }
 /// Short labels with tracking expressed in pixels between glyphs.
 pub fn tracked(label: &str, size: f32, spacing: f32, color: u32, weight: FontWeight) -> Div {
-    div()
-        .flex()
-        .items_center()
+    letterspaced(label, spacing)
         .font_weight(weight)
-        .children(label.chars().enumerate().map(move |(i, c)| {
-            // GPUI rounds each gap at 1×. Distribute fractional tracking
-            // across the label so rounding does not accumulate.
-            let total = |n: usize| (n as f32 * spacing).round();
-            let shift = total(i) - total(i.saturating_sub(1));
-            text(c.to_string(), size, size * 1.5, color).ml(px(shift))
-        }))
+        .text_color(rgb(color))
+        .text_size(px(size))
+        .line_height(px(size * 1.5))
 }
 
 pub fn task_dot(tone: Tone, p: Palette) -> Div {
@@ -73,7 +118,7 @@ pub fn task_dot(tone: Tone, p: Palette) -> Div {
 }
 
 /// The renderer's generic dashed border is almost continuous at a width of 1px.
-pub fn empty_outline(color: u32) -> impl IntoElement {
+pub fn dashed_outline(color: u32, radius: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, w, _| {
@@ -81,7 +126,7 @@ pub fn empty_outline(color: u32) -> impl IntoElement {
             let right = bounds.right() - px(0.5);
             let top = bounds.top() + px(0.5);
             let bottom = bounds.bottom() - px(0.5);
-            let r = px(11.5)
+            let r = px((radius - 0.5).max(0.))
                 .min(bounds.size.width / 2.)
                 .min(bounds.size.height / 2.);
             let mut path = PathBuilder::stroke(px(1.)).dash_array(&[px(3.), px(3.)]);
@@ -549,6 +594,9 @@ impl Feedback {
             .items_center()
             .gap(px(6.))
             .py(px(12.))
+            .when(matches!(self, Self::Empty), |d| {
+                d.relative().child(dashed_outline(p.line, 12.))
+            })
             .when(matches!(self, Self::Loading), |d| {
                 d.child(status(Tone::Ongoing, p, 0, true))
             })

@@ -153,7 +153,7 @@ impl Desktop {
                     .px(px(17.))
                     .pt(px(16.))
                     .pb(px(18.))
-                    .child(ui::rows::empty_outline(p.line)),
+                    .child(ui::rows::dashed_outline(p.line, 12.)),
                 );
             }
             for task in rows {
