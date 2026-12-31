@@ -59,10 +59,25 @@ jobs:
       - name: Install the pinned bundler
         working-directory: src/tauri
         run: npm ci --ignore-scripts
+      - name: Measure Preview without voice on the same runner
+        if: env.PREVIEW == 'true' && contains(github.event.head_commit.message, '[voice-cost]')
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          AGENTRQ_VOICE: '0'
+        run: |
+          cargo fetch --locked --manifest-path src/native/Cargo.toml
+          time node src/native/package.mjs ${{ matrix.arch }} --preview
+          wc -c src/native/target/packages/AgentRQ-*
+          cargo clean --manifest-path src/native/Cargo.toml
       - name: Build and bundle the GPUI binary
         run: node src/native/package.mjs ${{ matrix.arch }} ${{ env.PREVIEW == 'true' && '--preview' || '' }}
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
+      - name: Report package sizes with voice
+        if: env.PREVIEW == 'true' && contains(github.event.head_commit.message, '[voice-cost]')
+        shell: bash
+        run: wc -c src/native/target/packages/AgentRQ-*
       - if: runner.os == 'Linux'
         run: |
           set -euo pipefail

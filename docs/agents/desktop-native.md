@@ -87,3 +87,15 @@ links or file types and never checks for updates. Uninstall keeps local data.
 `[package]` or omitting `--preview` builds the replacement with the installed
 identity. Neither workflow publishes releases. Production signing and
 notarization require release-owner authorization.
+
+## Voice input
+
+Build in `src/native` with CMake and libclang available. Windows ARM64
+needs clang-cl and Ninja in the ARM64 developer shell. Use
+`cargo build -p app --no-default-features` or set `AGENTRQ_VOICE=0` for
+package.mjs to omit the voice worker. A workspace build still tests its crate.
+
+The first microphone click asks before downloading multilingual Whisper Base
+(148 MB). Only the model is cached. Workspace settings → Input selects the
+language and can remove the shared model. Leaving the screen or closing the
+window drops the session, including when macOS hides the window.
