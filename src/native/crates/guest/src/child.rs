@@ -24,11 +24,22 @@ pub struct Question {
     pub origin: String,
     pub keys: Vec<String>,
     pub expires: std::time::Instant,
-    pub reply: Box<dyn Fn(bool)>,
+    pub reply: Option<Box<dyn FnOnce(bool)>>,
 }
 impl Question {
-    pub fn answer(self, allow: bool) {
-        (self.reply)(allow)
+    pub fn answer(mut self, allow: bool) {
+        if let Some(reply) = self.reply.take() {
+            reply(allow)
+        }
+    }
+}
+/// Refused when nobody answered: a view can go with its question open, and
+/// WebKit on macOS ends the app when a completion handler is dropped unused.
+impl Drop for Question {
+    fn drop(&mut self) {
+        if let Some(reply) = self.reply.take() {
+            reply(false)
+        }
     }
 }
 pub type Queue = std::rc::Rc<std::cell::RefCell<VecDeque<Question>>>;
@@ -51,7 +62,7 @@ pub fn ask(queue: Option<Queue>, url: &str, ask: NativeAsk, reply: impl Fn(bool)
                 origin: origin_of(url),
                 keys: permission_keys(&req.permission, Some(&req.details)),
                 expires: Instant::now() + Duration::from_millis(ANSWER_DEADLINE_MS),
-                reply: Box::new(reply),
+                reply: Some(Box::new(reply)),
             });
         }
         _ => reply(false),
@@ -109,7 +120,9 @@ impl Child {
             .with_focused(false)
             .with_navigation_handler(move |url| {
                 if panel {
-                    policy::web(&url)
+                    // The engine asks about frames too, and editors and embeds
+                    // use these two. No page of the app's can be either.
+                    policy::web(&url) || matches!(url.as_str(), "about:blank" | "about:srcdoc")
                 } else {
                     super::preview::allowed(&url)
                 }
@@ -237,6 +250,11 @@ fn platform_requests_are_bound_to_live_origins() {
         events.try_iter().collect::<Vec<_>>(),
         [false, false, false, true]
     );
+    // A question nobody answers is refused: WebKit on macOS ends the app when
+    // a completion handler is dropped unused.
+    ask(Some(queue.clone()), url, wk_media_ask(0, url), answer());
+    queue.borrow_mut().clear();
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [false]);
     for native in [webview2_ask(2, url), wk_media_ask(0, url)] {
         ask(Some(queue.clone()), url, native, answer());
         let q = queue.borrow_mut().pop_front().unwrap();

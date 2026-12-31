@@ -169,6 +169,13 @@ fn isolated_engines() {
     (async()=>{{
       let leak = !!(window.ipc || window.agentrq || window.__TAURI_INTERNALS__ || document.cookie || localStorage.token);
       try {{ await (await fetch('file://{}')).text(); leak=true }} catch {{}}
+      // Editors and embeds draw in an `<iframe srcdoc>`, which must load.
+      await new Promise(loaded => {{
+        addEventListener('message', loaded)
+        const frame = document.createElement('iframe')
+        frame.srcdoc = '<script>parent.postMessage(1, "*")</' + 'script>'
+        document.documentElement.append(frame)
+      }})
       document.title = leak ? 'leak' : 'isolated';
     }})()</script>"#,
         secret.display()
