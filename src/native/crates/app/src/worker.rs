@@ -331,11 +331,15 @@ impl Stream {
         let mut next = vec![Arc::new(r::Message {
             text: thread.task.body.clone(),
             attachments: thread.task.attachments.clone(),
+            metadata: Some(
+                serde_json::json!({"transitions":thread.transitions, "timing":thread.task.timing}),
+            ),
             ..Default::default()
         })];
         if let Some(first) = self.previous.first()
             && first.text == next[0].text
             && first.attachments == next[0].attachments
+            && first.metadata == next[0].metadata
         {
             next[0] = first.clone();
         }
@@ -345,6 +349,17 @@ impl Stream {
                 .iter()
                 .filter_map(|((_, id), _)| thread.messages.get(id).cloned()),
         );
+        if let Some(draft) = &thread.draft
+            && let Some(text) = draft.text.as_ref().filter(|s| !s.is_empty())
+        {
+            next.push(Arc::new(r::Message {
+                id: Some(format!("draft-{}", draft.turn.unwrap_or_default())),
+                sender: Some("agent".into()),
+                metadata: Some(serde_json::json!({"type":"draft"})),
+                text: Some(text.clone()),
+                ..Default::default()
+            }));
+        }
         let start = next
             .iter()
             .zip(&self.previous)
@@ -1203,4 +1218,91 @@ mod tests {
             std::fs::read(path).unwrap()
         );
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable pinned server with password login"]
+async fn pinned_reauthentication() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("login-{}", getrandom::u64().unwrap()));
+    let mut profiles = Profiles::open(root.clone())?;
+    let url = std::env::var("CLIENT_TEST_SERVER").unwrap();
+    let password = std::env::var("CLIENT_TEST_TOKEN").unwrap();
+    let mut first = None;
+    for index in 0..2 {
+        if index > 0 {
+            profiles.add("Other")?;
+        }
+        profiles.choose(&url).await?;
+        let session = profiles.active()?;
+        assert_ne!(first.as_ref(), Some(&session.id));
+        first = Some(session.id.clone());
+        let user = session.password(&password).await?;
+        r::post_auth_logout().send(&session.api).await?;
+        assert!(matches!(profiles.identify().await, Err(Error::Expired)));
+        assert_eq!(session.password(&password).await?.id, user.id);
+        session.sign_out().await?;
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable pinned server and an echo agent that holds a tool call until Stop"]
+async fn pinned_turn() -> Result<()> {
+    use crate::shell::actions::{Change, submit};
+    let api = Api::new(&std::env::var("CLIENT_TEST_SERVER").unwrap())?;
+    r::post_auth_root_login(&Default::default())
+        .json(&serde_json::json!({"rootToken":std::env::var("CLIENT_TEST_TOKEN").unwrap()}))
+        .send(&api)
+        .await?;
+    let k = Key {
+        space: std::env::var("CLIENT_TEST_SPACE").unwrap(),
+        id: std::env::var("CLIENT_TEST_TASK").unwrap(),
+    };
+    let live = Live::start(api.clone())?;
+    let mut events = live.subscribe();
+    live.open_task(&k.space, &k.id);
+    let mut stream = Stream {
+        current: Some(k.clone()),
+        ..Default::default()
+    };
+    post(
+        &api,
+        Command::Reply(k.clone(), "Read samples".into(), vec![]),
+    )
+    .await?;
+    let mut draft = false;
+    let mut tool = false;
+    tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        while let Some(frame) = events.recv().await {
+            if let Some(Update::Feed(_, _, messages, Activity::Trajectory(calls))) =
+                stream.feed(&frame)
+            {
+                draft |= messages
+                    .iter()
+                    .any(|m| m.metadata["type"] == "draft" && !m.text.is_empty());
+                tool |= calls.iter().any(|c| matches!(c.state, ToolState::Running));
+                if draft && tool {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .ok();
+    submit(&api, &k, Change::Stop).await?;
+    assert!(draft && tool, "draft {draft}, tool {tool}");
+    post(
+        &api,
+        Command::Configure(
+            k.clone(),
+            Pick {
+                agent: "observatory".into(),
+                model: "small".into(),
+                effort: "low".into(),
+            },
+        ),
+    )
+    .await?;
+    Ok(())
 }

@@ -35,6 +35,9 @@ pub struct Thread {
     /// Scalars only. Relations live in separate indexes, so updating one tool
     /// call never copies the message history.
     pub task: Task,
+    pub draft: Option<routes::TaskDetailEnvelopeAgentDraft>,
+    pub transitions: Vec<routes::TaskStateTransition>,
+    draft_revision: u64,
     pub messages: HashMap<String, Arc<Message>>,
     pub calls: HashMap<String, Arc<ToolCall>>,
     /// Chronological indexes by (createdAt, id).
@@ -55,6 +58,28 @@ fn stamp(time: &Option<String>) -> String {
         .into()
 }
 impl Thread {
+    fn draft_frame(&mut self, frame: &Value, revision: u64) {
+        self.draft_revision = revision;
+        if frame["done"] == true {
+            self.draft = None;
+            return;
+        }
+        let Some(turn) = frame["turn"].as_i64() else {
+            return;
+        };
+        if frame["full"] == true {
+            self.draft = serde_json::from_value(frame.clone()).ok();
+        } else if let Some(d) = &mut self.draft
+            && d.turn == Some(turn)
+        {
+            let text = d.text.get_or_insert_default();
+            if frame["offset"].as_u64().unwrap_or(0) == text.len() as u64 {
+                text.push_str(frame["text"].as_str().unwrap_or_default());
+            }
+            d.thought = frame["thought"].as_str().map(str::to_owned);
+        }
+    }
+
     fn message(&mut self, mut m: Message, notify: bool) {
         let Some(id) = m.id.clone() else { return };
         if self.given.contains(&id) {
@@ -172,7 +197,7 @@ enum Command {
     Queue(String, usize),
     Resync,
     Sync(u64, Result<(Vec<Workspace>, Vec<Task>)>),
-    Detail(String, u64, Result<Box<Task>>),
+    Detail(String, u64, Result<Box<routes::TaskDetailEnvelope>>),
     Connected,
     Down(Error),
     Data(Event),
@@ -337,6 +362,14 @@ impl Store {
                     self.thread(id).merge(task, notify);
                 }
             }
+            "agent.draft" => {
+                if let Some(id) = p["taskId"].as_str()
+                    && self.opened.contains_key(id)
+                {
+                    let rev = self.revision;
+                    self.thread(id).draft_frame(p, rev);
+                }
+            }
             "toolCall.updated" => {
                 let c = ToolCall::deserialize(&p["toolCall"])?;
                 if let Some(id) = c.task_id.clone() {
@@ -445,8 +478,9 @@ fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
         let mut result = routes::get_workspaces_id_tasks_task_id(&w, &id)
             .send(&api)
             .await
-            .and_then(|r| r.task.map(Box::new).ok_or(Error::Invalid("missing task")));
-        if let Ok(task) = &mut result
+            .map(Box::new);
+        if let Ok(detail) = &mut result
+            && let Some(task) = &mut detail.task
             && task.tool_call_count.unwrap_or_default()
                 > task.tool_calls.as_ref().map_or(0, Vec::len) as i64
             && let Ok(calls) = routes::get_workspaces_id_tasks_task_id_tool_calls(&w, &id)
@@ -555,12 +589,26 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
                 thread.local_queue = n;
             }
             Some(Command::Detail(id, rev, result)) => match result {
-                Ok(t) => store.answer(&id, rev, *t),
+                Ok(mut detail) if store.reads.get(&id) == Some(&rev) => {
+                    if let Some(task) = detail.task.take() {
+                        store.answer(&id, rev, task);
+                        if let Some(t) = store.state.tasks.get_mut(&id) {
+                            let t = Arc::make_mut(t);
+                            if t.draft_revision <= rev {
+                                t.draft = detail.agent_draft;
+                            }
+                            t.transitions = detail.state_transitions.unwrap_or_default();
+                        }
+                    } else {
+                        store.reads.remove(&id);
+                        errors.push(Error::Invalid("missing task"));
+                    }
+                }
                 Err(e) if store.reads.get(&id) == Some(&rev) => {
                     store.reads.remove(&id);
                     errors.push(e);
                 }
-                Err(_) => {}
+                _ => {}
             },
             Some(Command::Sync(rev, result)) => {
                 syncing = false;
@@ -665,6 +713,19 @@ fn decode_event(line: &str) -> serde_json::Result<Option<Event>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn draft_offsets_count_utf8_bytes_and_turns_are_isolated() {
+        let mut t = Thread::default();
+        t.draft_frame(&json!({"turn":4,"full":true,"text":"🟢"}), 1);
+        for (turn, offset) in [(4, 1), (3, 4), (4, 4), (4, 4)] {
+            t.draft_frame(&json!({"turn":turn,"offset":offset,"text":"!"}), 2);
+        }
+        t.draft_frame(&json!({"turn":3,"offset":5,"text":"late"}), 3);
+        assert_eq!(t.draft.as_ref().unwrap().text.as_deref(), Some("🟢!"));
+        t.draft_frame(&json!({"turn":5,"full":true,"text":"ok"}), 4);
+        t.draft_frame(&json!({"done":true}), 5);
+        assert!(t.draft.is_none());
+    }
     #[test]
     fn ignore_stream_ping_only() {
         assert!(super::decode_event(" {} ").unwrap().is_none());

@@ -12,7 +12,7 @@ use content::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-fn relative(seconds: i64) -> String {
+pub(crate) fn relative(seconds: i64) -> String {
     match seconds {
         ..=59 => format!("{}s", seconds.max(0)),
         60..=3599 => format!("{}m", seconds / 60),

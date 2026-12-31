@@ -23,7 +23,8 @@ fn reaction(m: &Message) -> bool {
     !m.waiting
         && m.files.is_empty()
         && m.metadata["type"].is_null()
-        && text.graphemes(true).count() == 1
+        && !text.is_empty()
+        && text.graphemes(true).nth(1).is_none()
         && text.chars().any(|c| {
             matches!(c, '\u{1f1e6}'..='\u{1f1ff}' | '\u{20e3}')
                 || CodePointSetData::new::<ExtendedPictographic>().contains(c)

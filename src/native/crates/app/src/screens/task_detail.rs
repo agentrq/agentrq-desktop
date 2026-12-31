@@ -361,9 +361,12 @@ impl Desktop {
                         .is_some_and(|m| m.card.is_some())
             });
         }
-        let mut body = column().px(px(if narrow { 14. } else { 16. })).w_full();
+        let mut body = column()
+            .group("reply")
+            .px(px(if narrow { 12. } else { 16. }))
+            .w_full();
         let Some(m) = thread.messages.get(i) else {
-            if self.board.task(key).is_some_and(|t| t.status == "ongoing") {
+            if thread.chat.queue.working {
                 body = body.child(
                     text(
                         if self.demo {
@@ -381,18 +384,35 @@ impl Desktop {
             }
             return body;
         };
-        let mut block = column()
-            .p(px(12.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-            .bg(rgb(match (self.dark, narrow) {
-                (true, true) => 0x121214,
-                (true, false) => 0x1e1e21,
-                (false, _) => 0xfbfbfc,
-            }))
-            .text_size(px(13.))
-            .line_height(px(20.));
+        let mut tools = None;
+        let mut block = column().relative().text_size(px(13.)).line_height(px(20.));
+        if i > 0 {
+            if m.mine {
+                body = body.items_end();
+                block = block
+                    .max_w(gpui::relative(if narrow { 0.90 } else { 0.80 }))
+                    .px(px(14.))
+                    .py(px(9.))
+                    .rounded(px(16.))
+                    .rounded_br(px(6.))
+                    .bg(rgb(if self.dark { 0x1e1e21 } else { 0xf3f4f6 }));
+            }
+            let who = if m.mine { "You" } else { "Agent" };
+            let label = if let Some(created) = m.created {
+                let elapsed = chrono::Utc::now().timestamp() - created.timestamp();
+                let age = if elapsed < 60 {
+                    "JUST NOW".into()
+                } else {
+                    format!("{} AGO", crate::records::relative(elapsed).to_uppercase())
+                };
+                format!("{who} · {age}")
+            } else {
+                who.to_owned()
+            };
+            block=block.child(row().gap(px(6.)).mb(px(5.))
+                .when(!m.mine,|d|d.child(icon(r#"<path d="M12 3v4M5 10H2v6h3m14-6h3v6h-3M9 12v3m6-3v3"/><rect x="5" y="7" width="14" height="12" rx="3"/>"#,12.,p.quiet)))
+                .child(text(label,9.,14.,p.quiet).font_weight(FontWeight::SEMIBOLD)));
+        }
         let raw = thread.raw.contains(&m.id);
         let target = key.clone();
         let message_id = m.id.clone();
@@ -413,7 +433,11 @@ impl Desktop {
         .child(
             text(if raw { "TXT" } else { "MD" }, 9., 14., p.button).font_weight(FontWeight::BOLD),
         );
-        if i == 0 {
+        if i == 0 && m.files.is_empty() && m.text.len() < 120 && !m.text.contains('\n') {
+            return body
+                .child(text(m.text.clone(), 11., 16., p.quiet).mt(px(4.)))
+                .child(timeline(m, p, narrow));
+        } else if i == 0 {
             let target = key.clone();
             let copy = button("copy", "Copy task", p, cx, move |this, _, cx| {
                 if let Some(m) = this.threads.get(&target).and_then(|t| t.messages.first()) {
@@ -482,15 +506,7 @@ impl Desktop {
             let editor = thread.editor.clone();
             let k = key.clone();
             let mid = m.id.clone();
-            block = block.mt(px(10.)).child(
-                row()
-                    .gap(px(8.))
-                    .flex_wrap()
-                    .child(
-                        text(if m.mine { "You" } else { "Agent" }, 11., 18., p.quiet)
-                            .font_weight(FontWeight::SEMIBOLD),
-                    )
-                    .child(fill())
+            tools=Some(row().h(px(32.)).gap(px(8.)).when(!narrow,|d|d.invisible().group_hover("reply",|s|s.visible()))
                     .when(m.metadata["type"] == "a2ui", |d| {
                         d.child(card_button(
                             key,
@@ -526,7 +542,7 @@ impl Desktop {
                                 button(format!("react-{i}"), "React", p, cx, |t, _, _| {
                                     t.popup = Some(Popup::React)
                                 })
-                                .child(text("React", 11., 16., p.quiet)),
+                                .child(icon(r#"<circle cx="12" cy="12" r="9"/><path d="M8 14q4 5 8 0M9 9h.1M15 9h.1"/>"#,12.,p.quiet)),
                             )
                         },
                     )
@@ -535,7 +551,7 @@ impl Desktop {
                         button(format!("copy-{i}"), "Copy", p, cx, move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                         })
-                        .child(text("Copy", 11., 16., p.quiet)),
+                        .child(icon(r#"<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 15V4h11"/>"#,12.,p.quiet)),
                     )
                     .when(self.connection.team_id.is_empty(), |d| {
                         d.child(
@@ -554,7 +570,7 @@ impl Desktop {
                                     }
                                 },
                             )
-                            .child(text("Quote", 11., 16., p.quiet)),
+                            .child(icon(r#"<path d="M4 6h6v7l-4 5m8-12h6v7l-4 5"/>"#,12.,p.quiet)),
                         )
                         .child(
                             button(
@@ -569,7 +585,7 @@ impl Desktop {
                                     ))
                                 },
                             )
-                            .child(text("Fork", 11., 16., p.quiet)),
+                            .child(icon(r#"<path d="M6 5v4q0 3 6 3t6-3V5m-6 7v7"/><circle cx="6" cy="4" r="2"/><circle cx="18" cy="4" r="2"/><circle cx="12" cy="20" r="2"/>"#,12.,p.quiet)),
                         )
                     }),
             );
@@ -721,7 +737,7 @@ impl Desktop {
                     )
                     .rounded_full()
                     .px(px(6.))
-                    .bg(rgb(p.stage))
+                    .bg(rgb(if self.dark { 0x3f3f46 } else { 0xe5e7eb }))
                     .border_1()
                     .border_color(rgb(p.line))
                 }),
@@ -780,7 +796,11 @@ impl Desktop {
             }
             body = body.child(chips)
         }
-        body
+        if m.metadata["type"] == "draft" {
+            tools = None;
+        }
+        body.when(i == 0, |d| d.child(timeline(m, p, narrow)))
+            .children(tools)
     }
     fn composer(&self, field: Entity<Editor>, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
         let key = Key::from_path(&self.path).unwrap();
@@ -818,6 +838,7 @@ impl Desktop {
             .join(" · ");
         let yolo = task.is_some_and(|t| t.yolo);
         let human = task.is_some_and(|t| t.human);
+        let offline = !human && self.board.space(&key.space).is_some_and(|s| !s.connected);
         let empty = field.read(cx).value().is_empty();
         let chip = if self.dark { 0x323236 } else { 0xf3f4f6 };
         let ink = if yolo { 0xffffff } else { p.muted };
@@ -903,7 +924,9 @@ impl Desktop {
             .when(empty, |d| {
                 d.child(
                     text(
-                        if staged.is_some() {
+                        if offline {
+                            "Waiting for agent…".to_owned()
+                        } else if staged.is_some() {
                             format!("Hand this task to {name}…")
                         } else {
                             "Type instructions… (Cmd ⌘ + Enter to send)".to_owned()
@@ -948,6 +971,27 @@ impl Desktop {
                 }
             }))
             .child(inner)
+            .when(offline, |d| {
+                d.child(
+                    row()
+                        .mt(px(8.))
+                        .h(px(33.))
+                        .rounded(px(4.))
+                        .px(px(12.))
+                        .gap(px(10.))
+                        .bg(rgb(if self.dark { 0x271115 } else { 0xfef2f2 }))
+                        .child(div().size(px(9.)).rounded_full().bg(rgb(0xff8085)))
+                        .child(
+                            text(
+                                "Agent Offline. Messages cannot be delivered.",
+                                10.,
+                                15.,
+                                if self.dark { 0xff6467 } else { 0xe7000b },
+                            )
+                            .font_weight(FontWeight::BOLD),
+                        ),
+                )
+            })
             .when(staged.is_some(), |d| {
                 d.child(text(
                     format!(
@@ -1423,4 +1467,99 @@ fn card_button(
         }
     })
     .child(text(label, 11., 16., p.quiet))
+}
+
+fn timeline(m: &Message, p: Palette, narrow: bool) -> Div {
+    let Some(states) = m.metadata["transitions"]
+        .as_array()
+        .filter(|a| !a.is_empty())
+    else {
+        return div().h(px(14.));
+    };
+    let now = chrono::Utc::now().fixed_offset();
+    let times = states
+        .iter()
+        .filter_map(|item| {
+            let time = chrono::DateTime::parse_from_rfc3339(item["createdAt"].as_str()?).ok()?;
+            Some((item["toState"].as_str()?, time))
+        })
+        .collect::<Vec<_>>();
+    let mut worked = 0;
+    let mut line = row().gap(px(10.)).overflow_hidden();
+    for (i, (state, start)) in times.iter().enumerate() {
+        let end = times.get(i + 1).map_or(now, |(_, time)| *time);
+        let secs = (end - *start).num_seconds().max(0);
+        if *state == "ongoing" {
+            worked += secs;
+        }
+        let color = match *state {
+            "ongoing" => 0x4ade80,
+            "blocked" => 0xf59e0b,
+            "completed" => p.accent,
+            _ => 0xd1d5dc,
+        };
+        line = line.child(
+            column()
+                .flex_none()
+                .child(
+                    row()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .size(px(13.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .bg(rgb(color)),
+                        )
+                        .child(text(crate::records::relative(secs), 9., 14., p.quiet)),
+                )
+                .when(!narrow, |d| {
+                    d.child(ui::rows::tracked(
+                        &label(state).to_uppercase(),
+                        9.,
+                        0.25,
+                        p.button,
+                        FontWeight::BOLD,
+                    ))
+                    .child(text(
+                        start
+                            .with_timezone(&chrono::Local)
+                            .format("%-I:%M %p")
+                            .to_string(),
+                        9.,
+                        11.,
+                        p.quiet,
+                    ))
+                }),
+        );
+    }
+    let total = crate::records::relative(worked).to_uppercase();
+    if narrow {
+        row()
+            .mt(px(8.))
+            .mb(px(11.))
+            .justify_between()
+            .child(line)
+            .child(ui::rows::tracked(
+                &format!("TOTAL {total}"),
+                9.,
+                0.35,
+                p.quiet,
+                FontWeight::BOLD,
+            ))
+    } else {
+        column()
+            .mt(px(8.))
+            .mb(px(11.))
+            .gap(px(4.))
+            .child(ui::rows::tracked(
+                &format!("WORKED {total}"),
+                9.,
+                0.25,
+                p.quiet,
+                FontWeight::SEMIBOLD,
+            ))
+            .child(line)
+    }
 }

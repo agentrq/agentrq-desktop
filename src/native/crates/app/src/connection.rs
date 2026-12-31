@@ -404,3 +404,72 @@ impl Desktop {
         )
     }
 }
+
+#[gpui::test]
+fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
+    use crate::drafts::Drafts;
+    use client::{api::Api, local::Local};
+    let root = std::env::temp_dir().join(format!("resume-{}", getrandom::u64().unwrap()));
+    let (events, _) = async_channel::unbounded();
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    let sign = |id: &str| {
+        let server = "https://test.invalid";
+        let local = Local::open(&root, id, server, "user", "").unwrap();
+        Update::Signed(
+            "User".into(),
+            Api::new(server).unwrap(),
+            id.into(),
+            Drafts::start(local, events.clone()),
+            None,
+            vec![],
+        )
+    };
+    for (id, value) in [("first", "unfinished"), ("second", "independent")] {
+        cx.update(|w, cx| {
+            app.update(cx, |d, cx| {
+                d.receive(sign(id), cx);
+                d.visit(route.into());
+                d.board = Board::demo();
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+            let field = app.read(cx).threads[&key].editor.clone().unwrap();
+            assert!(field.read(cx).value().is_empty());
+            w.focus(&field.focus_handle(cx), cx);
+            w.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes(
+            &value
+                .chars()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+        cx.update(|w, cx| {
+            assert_eq!(
+                app.read(cx).threads[&key]
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .value(),
+                value
+            );
+            app.update(cx, |d, cx| {
+                d.receive(Update::SignedOut(true), cx);
+                assert!(d.threads.is_empty());
+                assert_eq!(d.path, "/tasks/active");
+                d.receive(sign(id), cx);
+                assert_eq!(d.path, route);
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+            let restored = app.read(cx).threads[&key].editor.clone().unwrap();
+            assert_eq!(restored.read(cx).value(), value);
+            app.update(cx, |d, cx| d.receive(Update::SignedOut(false), cx));
+        });
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -212,7 +212,7 @@ impl Board {
             name: name.into(),
             parent: if i == 0 { "" } else { "w0" }.into(),
             queued: if i == 4 { 0 } else { 2 },
-            connected: i != 2,
+            connected: i != 2 && i != 0,
             asking: i == 3,
             commands: vec!["/review".into(), "/help".into()],
             ..Default::default()
@@ -326,20 +326,27 @@ pub fn demo_thread(key: &Key) -> Thread {
         };
     }
     if key.id == "t0" {
-        t.messages[0] = Message {
-            text: "Compare readings.".into(),
-            files: [("markdown", "md"), ("csv", "csv"), ("text", "txt")]
-                .into_iter()
-                .map(|(id, suffix)| Attachment {
-                    selected: None,
-                    mime: String::new(),
-                    id: id.into(),
-                    filename: format!("readings.{suffix}"),
-                })
-                .collect(),
-            mine: false,
-            ..Default::default()
-        };
+        t.messages[0].text = "Compare readings.".into();
+        t.messages[0].metadata = serde_json::json!({"transitions":[{"toState":"notstarted","createdAt":(chrono::Utc::now()-chrono::Duration::minutes(1)).to_rfc3339()}]});
+        for (id, sender, text) in [
+            ("1", "human", "Check the northern field."),
+            (
+                "2",
+                "agent",
+                "**Northern field**\n\n| Sample | Signal |\n| --- | --- |\n| A | 42 |\n| B | 43 |\n\n```rust\nlet delta = 43 - 42;\n```",
+            ),
+            ("3", "human", "👍"),
+            ("4", "agent", "The signal rose by **one unit**."),
+        ] {
+            t.append(crate::records::message(client::routes::Message {
+                id: Some(id.into()),
+                sender: Some(sender.into()),
+                text: Some(text.into()),
+                created_at: Some((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339()),
+                ..Default::default()
+            }));
+        }
+        t.chat.fold(&t.messages);
     }
     t
 }
@@ -429,12 +436,12 @@ mod tests {
     #[test]
     fn append_respects_reader() {
         let mut t = demo_thread(&Board::demo().tasks[0].key);
-        assert_eq!(t.messages[0].files.len(), 3);
+        assert_eq!(t.chat.badges[&2][0].0, "👍");
         t.append(Message::default());
         assert!(t.list.is_following_tail());
         t.list.pause_following_tail();
         t.append(Message::default());
         assert!(!t.list.is_following_tail());
-        assert_eq!(t.list.item_count(), 4);
+        assert_eq!(t.list.item_count(), 8);
     }
 }

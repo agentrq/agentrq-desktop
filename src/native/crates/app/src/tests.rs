@@ -71,11 +71,11 @@ fn typing_during_burst() {
     let key = Key::from_path(ROUTE).unwrap();
     let mut desktop = Desktop::new(ROUTE.into(), true, false);
     let mut thread = Thread::default();
-    for n in 0..5000 {
+    for n in 0..2000 {
         thread.append(crate::records::message(client::routes::Message {
             id: Some(n.to_string()),
             sender: Some("agent".into()),
-            text: Some(format!("Observation **{n}** from the northern field.")),
+            text: Some(format!("Observation **{n}**\n\n| Field | Count |\n| --- | --- |\n| North | {n} |\n\n```rust\nlet count = {n};\n```\n\n![Image](attachment:field.png)")),
             ..Default::default()
         }))
     }
@@ -111,7 +111,20 @@ fn typing_during_burst() {
         });
         cx.update_window(window.into(), |_, w, cx| {
             app.update(cx, |d, cx| {
-                d.threads.get_mut(&key).unwrap().append(message);
+                let thread = d.threads.get_mut(&key).unwrap();
+                if n % 5 == 0 {
+                    thread.list.pause_following_tail();
+                    thread.list.scroll_to(gpui::ListOffset {
+                        item_ix: 1000 + n as usize,
+                        offset_in_item: px(5.),
+                    });
+                }
+                let before = thread.list.logical_scroll_top();
+                thread.append(message);
+                let after = thread.list.logical_scroll_top();
+                assert_eq!(before.item_ix, after.item_ix);
+                assert_eq!(before.offset_in_item, after.offset_in_item);
+                assert!(thread.views.len() < 100);
                 cx.notify()
             });
             let stroke = gpui::Keystroke::parse("n").unwrap();
@@ -134,7 +147,7 @@ fn typing_during_burst() {
     }
     times.sort();
     println!(
-        "Headless key dispatch through GPUI draw, 5000 messages + 100 updates over {:?}, median {:?}, p95 {:?}, max {:?}",
+        "Headless key dispatch through GPUI draw, 2000 messages + 100 updates over {:?}, median {:?}, p95 {:?}, max {:?}",
         clock.elapsed(),
         times[49],
         times[94],

@@ -48,7 +48,7 @@ impl Drafts {
         )?;
         Ok(Self::start(local, events))
     }
-    fn start(mut local: Local, events: async_channel::Sender<Update>) -> Self {
+    pub(crate) fn start(mut local: Local, events: async_channel::Sender<Update>) -> Self {
         let initial = local.settings.drafts.clone();
         let (writer, rx) = mpsc::channel::<(String, String)>();
         let join = thread::spawn(move || {
