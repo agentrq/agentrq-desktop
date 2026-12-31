@@ -1,0 +1,197 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! One cancellable worker per dictation. The UI owns the session, never audio.
+mod mic;
+mod model;
+pub use model::{Model, SIZE_MB};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+type Events = async_channel::Sender<Event>;
+
+#[derive(Debug)]
+pub enum Event {
+    Downloading(u8),
+    Opening,
+    Recording(u8),
+    Transcribing,
+    Text(String),
+    Error(String),
+}
+
+pub struct Session {
+    events: async_channel::Receiver<Event>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Closing even when the UI still has a pending receive aborts the
+        // HTTP request, stops capture and interrupts the decoder.
+        self.events.close();
+    }
+}
+
+impl Session {
+    pub fn start(model: Model, consent: bool, language: String) -> Result<Self> {
+        let (tx, events) = async_channel::unbounded();
+        let stop = Arc::new(AtomicBool::new(false));
+        let session = Self {
+            events,
+            stop: stop.clone(),
+        };
+        std::thread::Builder::new()
+            .name("voice".into())
+            .spawn(move || {
+                let result = dictate(model, consent, language, &tx, stop);
+                let _ = tx.try_send(match result {
+                    Ok(text) => Event::Text(text),
+                    Err(e) => Event::Error(e.to_string()),
+                });
+            })?;
+        Ok(session)
+    }
+
+    pub fn events(&self) -> async_channel::Receiver<Event> {
+        self.events.clone()
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+fn dictate(
+    model: Model,
+    consent: bool,
+    saved: String,
+    tx: &Events,
+    stop: Arc<AtomicBool>,
+) -> Result<String> {
+    let data = if model.installed() {
+        model.read()?
+    } else if consent {
+        tx.try_send(Event::Downloading(0))?;
+        model.download(tx)?
+    } else {
+        return Err("The voice model is missing. Click the microphone to download it.".into());
+    };
+    tx.try_send(Event::Opening)?;
+    let samples = mic::record(tx, stop)?;
+    tx.try_send(Event::Transcribing)?;
+    let lang = language(&saved, &sys_locale::get_locale().unwrap_or_default());
+    transcribe(data, &samples, lang, tx)
+}
+
+fn language(saved: &str, system: &str) -> &'static str {
+    whisper_rs::install_logging_hooks();
+    let code = |s: &str| {
+        let s = s.trim().split(['-', '_']).next()?.to_ascii_lowercase();
+        if s.contains('\0') || s.is_empty() || s == "auto" {
+            return None;
+        }
+        whisper_rs::get_lang_id(&s).and_then(whisper_rs::get_lang_str)
+    };
+    code(saved).or_else(|| code(system)).unwrap_or("en")
+}
+
+unsafe extern "C" fn abort(data: *mut std::ffi::c_void) -> bool {
+    // SAFETY: state.full is synchronous and the shared sender outlives it.
+    unsafe { &*data.cast::<Events>() }.is_closed()
+}
+
+fn transcribe(data: Vec<u8>, samples: &[f32], lang: &str, tx: &Events) -> Result<String> {
+    whisper_rs::install_logging_hooks();
+    let ctx = WhisperContext::new_from_buffer_with_params(&data, Default::default())?;
+    drop(data);
+    let mut state = ctx.create_state()?;
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_language(Some(lang));
+    params.set_translate(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    params.set_print_special(false);
+    params.set_suppress_nst(true);
+    // SAFETY: the callback borrows this thread-safe sender only until full
+    // returns. No heap allocation or worker handle survives the decode.
+    unsafe {
+        params.set_abort_callback(Some(abort));
+        params.set_abort_callback_user_data(std::ptr::from_ref(tx).cast_mut().cast());
+    }
+    state.full(params, samples)?;
+    let mut text = String::new();
+    for segment in state.as_iter() {
+        text.push_str(&segment.to_str_lossy()?);
+    }
+    if text.trim().is_empty() {
+        return Err("No speech detected.".into());
+    }
+    Ok(text.trim().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn workspace_then_system_then_english() {
+        assert_eq!(language("de", "en-US"), "de");
+        assert_eq!(language("auto", "pt_BR"), "pt");
+        assert_eq!(language("", "es-419"), "es");
+        assert_eq!(language("a\0b", "xx"), "en");
+    }
+    #[test]
+    fn no_implicit_download_or_capture() {
+        let model = Model::cached("agentrq-voice-test-missing").unwrap();
+        let session = Session::start(model, false, "en".into()).unwrap();
+        let events = session.events();
+        assert!(
+            matches!(events.recv_blocking().unwrap(), Event::Error(e) if e.contains("missing"))
+        );
+        drop(session);
+        assert!(events.is_closed());
+    }
+    #[test]
+    fn closing_screen_cancels_even_with_pending_listener() {
+        let (tx, events) = async_channel::unbounded();
+        let session = Session {
+            events,
+            stop: Default::default(),
+        };
+        let rx = session.events();
+        session.stop();
+        assert!(session.stop.load(Ordering::Acquire));
+        drop(session);
+        assert!(rx.is_closed() && tx.is_closed());
+    }
+
+    #[test]
+    #[ignore = "CI supplies the public speech recording and model"]
+    fn recorded_speech() {
+        let wav = std::fs::read(std::env::var_os("VOICE_WAV").unwrap()).unwrap();
+        assert_eq!(
+            model::digest(&wav),
+            "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e"
+        );
+        // This pinned recording is 16 kHz mono signed PCM.
+        let start = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let audio: Vec<_> = wav[start..]
+            .chunks_exact(2)
+            .map(|p| i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.)
+            .collect();
+        let model = std::fs::read(std::env::var_os("VOICE_MODEL").unwrap()).unwrap();
+        model::verify(&model).unwrap();
+        let (tx, _rx) = async_channel::unbounded();
+        let text = transcribe(model, &audio, "en", &tx).unwrap().to_lowercase();
+        assert!(
+            text.contains("your country") && text.contains("do for you"),
+            "{text}"
+        );
+    }
+}

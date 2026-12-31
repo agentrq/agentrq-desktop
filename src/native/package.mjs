@@ -134,6 +134,7 @@ function build() {
   const source = join(root, target, 'release', name)
   const dest = join(release, mainBinaryName)
   const args = ['rustc', '--locked', '--release', '-p', 'app', '--bin', name, ...flags]
+  if (process.env.AGENTRQ_VOICE === '0') args.push('--no-default-features')
   if (preview) args.push('--features', 'preview')
   if (os === 'win32') {
     const rc = join(stage, 'app.rc')

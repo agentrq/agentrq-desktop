@@ -47,12 +47,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV'
       - run: rustup update stable
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: src/native
       - run: cargo +stable build --workspace --locked
         working-directory: src/native
+      - name: Transcribe a recorded speech locally
+        working-directory: src/native
+        shell: bash
+        run: |
+          export VOICE_MODEL="$RUNNER_TEMP/ggml-base.bin" VOICE_WAV="$RUNNER_TEMP/jfk.wav"
+          curl --proto '=https' -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/c331e9ca30b539cb5104150cabd654b6d6cd011c/samples/jfk.wav -o "$VOICE_WAV"
+          cargo +stable test --locked -p voice download_model -- --ignored
+          cargo +stable test --locked -p voice -- --ignored --skip download_model
       - run: cargo +stable test --workspace --locked
         working-directory: src/native
       - if: runner.os == 'Linux'

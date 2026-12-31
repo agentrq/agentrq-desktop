@@ -77,3 +77,11 @@ test('a staging directory under the native workspace owns its Cargo metadata', (
     rmSync(stage, { recursive: true })
   }
 })
+
+test('both macOS variants describe microphone use and allow audio input', () => {
+  const info = read('../tauri/src-tauri/Info.plist')
+  const entitlements = read('../tauri/src-tauri/entitlements.mac.plist')
+  assert.match(info, /NSMicrophoneUsageDescription<\/key>\s*<string>[^<]*microphone/)
+  assert.match(entitlements, /com.apple.security.device.audio-input<\/key>\s*<true\/>/)
+  assert.equal(previewConfig().bundle.macOS.entitlements, app.bundle.macOS.entitlements)
+})

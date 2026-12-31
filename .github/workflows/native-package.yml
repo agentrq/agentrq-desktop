@@ -53,6 +53,7 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
           $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
           (Get-ChildItem "$kits\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
       - name: Install the pinned bundler
@@ -90,6 +91,7 @@ jobs:
           app="$RUNNER_TEMP/AgentRQ Preview.app"
           codesign --verify --deep --strict "$app"
           plist="$app/Contents/Info.plist"
+          test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$plist")"
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.agentrq.desktop.preview
           for key in CFBundleURLTypes CFBundleDocumentTypes; do
             if plutil -extract "$key" xml1 -o - "$plist"; then exit 1; fi
