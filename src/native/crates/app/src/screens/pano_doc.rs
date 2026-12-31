@@ -25,6 +25,7 @@ pub(super) struct Article {
     teams: Vec<r::Team>,
     share_error: Option<String>,
     initialized: bool,
+    draft_version: Option<i64>,
 }
 pub(super) fn doc_action(
     id: &'static str,
@@ -78,6 +79,36 @@ fn link_name(name: &str) -> String {
         }
     }
     if out.is_empty() { "file".into() } else { out }
+}
+fn add_link(md: &mut String, files: &mut Vec<r::PanoUpload>, mut file: r::PanoUpload) {
+    file.filename = Some(link_name(file.filename.as_deref().unwrap_or_default()));
+    files.retain(|old| old.filename != file.filename);
+    if !md.is_empty() && !md.ends_with('\n') {
+        md.push_str("\n\n");
+    }
+    md.push_str(&link(&file));
+    files.push(file);
+}
+#[test]
+fn links_keep_indentation_and_replace_uploads() {
+    let mut files = vec![];
+    let mut md = "    code".to_string();
+    for data in ["one", "two"] {
+        add_link(
+            &mut md,
+            &mut files,
+            r::PanoUpload {
+                filename: Some("a b.png".into()),
+                mime_type: Some("image/png".into()),
+                data: Some(data.into()),
+                ..Default::default()
+            },
+        );
+        md.push('\n');
+    }
+    assert_eq!(md, "    code\n\n![a-b.png](a-b.png)\n![a-b.png](a-b.png)\n");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].data.as_deref(), Some("two"));
 }
 fn link(f: &r::PanoUpload) -> String {
     let name = f.filename.as_deref().unwrap_or_default();
@@ -267,6 +298,7 @@ impl Desktop {
     fn start_draft(&mut self, d: &Doc, p: Palette, cx: &mut Cx) {
         let id = d.id.as_deref().unwrap_or("new");
         let a = self.article();
+        a.draft_version = d.version;
         a.editing = true;
         a.preview = false;
         a.conflict = false;
@@ -375,11 +407,19 @@ impl Desktop {
                     return;
                 };
                 a.loading = false;
+                // A reader refresh may finish after the user opened the editor.
+                if a.editing || a.busy {
+                    a.revision = None;
+                    return;
+                }
                 match res {
                     Ok((d, sharing)) => {
                         a.doc = Some(d.clone());
                         a.error = None;
                         a.initialized = true;
+                        a.teams.clear();
+                        a.shares.clear();
+                        a.share_error = None;
                         if let Some(sharing) = sharing {
                             match sharing {
                                 Ok((teams, shares)) => {
@@ -394,7 +434,13 @@ impl Desktop {
                             t.start_draft(&d, p, cx)
                         }
                     }
-                    Err(e) => a.error = Some(classify(&e).1),
+                    Err(e) => {
+                        if matches!(e, Error::Http(403 | 404, _)) {
+                            a.doc = None;
+                            a.initialized = false;
+                        }
+                        a.error = Some(classify(&e).1)
+                    }
                 }
             },
         )
@@ -421,6 +467,7 @@ impl Desktop {
             return;
         }
         let Some(mut doc) = a.doc.clone() else { return };
+        doc.version = a.draft_version;
         doc.title = Some(title.trim().into());
         doc.markdown = Some(md.clone());
         doc.excerpt = Some(md);
@@ -494,19 +541,10 @@ impl Desktop {
             }
             if draft {
                 let mut md = t.pages.notes.value(&id, "Write in markdown", cx);
-                for mut f in files {
-                    let name = link_name(f.filename.as_deref().unwrap_or_default());
-                    f.filename = Some(name.clone());
-                    if a.files.iter().any(|g| g.filename == f.filename) {
-                        a.error = Some(format!("{name} is already linked"));
-                        continue;
-                    }
-                    md.push_str(&format!("\n\n{}", link(&f)));
-                    a.files.push(f)
+                for f in files {
+                    add_link(&mut md, &mut a.files, f);
                 }
-                t.pages
-                    .notes
-                    .set(&id, "Write in markdown", md.trim_start(), cx)
+                t.pages.notes.set(&id, "Write in markdown", &md, cx)
             } else {
                 a.pending = files;
                 t.attach_note(key, cx)
@@ -1099,6 +1137,9 @@ impl Desktop {
                 }))
             }
         }
+        if w.viewport_size().width < px(1024.) || self.collapsed {
+            page = page.pb(px(56.));
+        }
         if let Some(doc) = doc {
             page = page.child(if editing {
                 self.note_editor(doc, p, cx)
@@ -1486,39 +1527,7 @@ impl Desktop {
                 )
             })
             .when(d.checklist_total.unwrap_or_default() > 0, |dive| {
-                let done = d.checklist_done.unwrap_or_default();
-                let total = d.checklist_total.unwrap_or(1);
-                dive.child(
-                    column()
-                        .max_w(px(384.))
-                        .mt(px(if wide && !team { 13. } else { 12. }))
-                        .gap(px(8.))
-                        .items_start()
-                        .child(
-                            div()
-                                .rounded_full()
-                                .w_full()
-                                .h(px(6.))
-                                .bg(rgb(color.track))
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .rounded_full()
-                                        .w(gpui::relative(
-                                            (done as f32 / total as f32).clamp(0., 1.),
-                                        ))
-                                        .bg(rgb(color.accent)),
-                                ),
-                        )
-                        .child(
-                            caps(&format!("● {done} of {total} done"), color.ink)
-                                .font_weight(FontWeight::BLACK)
-                                .bg(rgb(color.swatch))
-                                .px(px(8.))
-                                .py(px(2.))
-                                .rounded_full(),
-                        ),
-                )
+                dive.child(progress(&d, color).max_w(px(384.)).mt(px(12.)))
             })
             .child(
                 div()
@@ -1543,7 +1552,7 @@ impl Desktop {
                     row()
                         .items_start()
                         .gap(px(8.))
-                        .child(check_mark(item.done, color))
+                        .child(check_mark(item.done, color, 14.))
                         .child(fill().child(markdown(&item.title, color, p, Some(&d), cx))),
                 );
                 continue;
@@ -1564,15 +1573,7 @@ impl Desktop {
                         cx,
                         move |t, _, cx| t.edit_item(doc.clone(), i.clone(), None, false, cx),
                     )
-                    .mt(px(4.))
-                    .size(px(15.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(color.ink))
-                    .justify_center()
-                    .when(item.done, |d| {
-                        d.bg(rgb(color.accent)).child(text("✓", 11., 13., 0xffffff))
-                    }),
+                    .child(check_mark(item.done, color, 14.)),
                 )
                 .child(fill().child(markdown(&item.title, color, p, Some(&d), cx)));
             if item.assigned
@@ -2127,8 +2128,8 @@ pub(super) fn excerpt(
             out = out.child(render(&lines[start..item.line].join("\n")));
         }
         start = item.line + 1;
-        let mut line = row().gap(px(10.)).items_start();
-        let mark = check_mark(item.done, color);
+        let mut line = row().gap(px(7.15)).items_start();
+        let mark = check_mark(item.done, color, 13.);
         if team {
             line = line.child(mark);
         } else {
@@ -2155,15 +2156,21 @@ pub(super) fn excerpt(
     out
 }
 
-fn check_mark(done: bool, color: Paper) -> Div {
+fn check_mark(done: bool, color: Paper, em: f32) -> Div {
     row()
-        .size(px(15.))
+        .flex_none()
+        .size(px(1.05 * em))
         .mt(px(4.))
         .rounded_full()
         .border_1()
-        .border_color(rgb(color.ink))
+        .border_color(rgb(if done { color.accent } else { color.body }))
         .justify_center()
+        .when(!done, |s| s.opacity(0.55))
         .when(done, |s| {
-            s.bg(rgb(color.accent)).child(text("✓", 11., 13., 0xffffff))
+            s.bg(rgb(color.accent)).child(icon(
+                r#"<path stroke-width="3.5" d="m5 12.5 4.5 4.5L19 7.5"/>"#,
+                em * 0.735,
+                0xffffff,
+            ))
         })
 }

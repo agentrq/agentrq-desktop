@@ -173,6 +173,25 @@ impl State {
         }
         cards
     }
+    fn step(&self, k: &Key, key: &str) -> Option<Change> {
+        let lane = self.cards.iter().find(|c| &c.task.key == k)?.lane();
+        match key {
+            "left" if lane > 1 => self.target(k, lane - 1, None),
+            "right" if lane < 4 => self.target(k, lane + 1, None),
+            "up" | "down" => {
+                let cards = self.sorted(lane);
+                let i = cards.iter().position(|c| &c.task.key == k)?;
+                let before = if key == "up" {
+                    Some(&cards[i.checked_sub(1)?].task.key)
+                } else {
+                    cards.get(i + 1)?;
+                    cards.get(i + 2).map(|c| &c.task.key)
+                };
+                self.target(k, lane, before)
+            }
+            _ => None,
+        }
+    }
     fn target(&self, k: &Key, lane: usize, before: Option<&Key>) -> Option<Change> {
         let card = self.cards.iter().find(|c| &c.task.key == k)?;
         if !card.movable()
@@ -184,20 +203,26 @@ impl State {
             return None;
         }
         let status = (card.lane() != lane).then(|| LANES[lane].0.to_owned());
-        let order = (lane != 4).then(|| {
+        let order = if lane == 4 {
+            None
+        } else {
             let mut rest = self.sorted(lane);
+            let original = rest.iter().position(|c| &c.task.key == k);
             rest.retain(|c| &c.task.key != k);
-            let i = rest
-                .iter()
-                .position(|c| Some(&c.task.key) == before)
-                .unwrap_or(rest.len());
-            match (rest[..i].last(), rest.get(i)) {
+            let i = match before {
+                Some(key) => rest.iter().position(|c| &c.task.key == key)?,
+                None => rest.len(),
+            };
+            if original == Some(i) {
+                return None;
+            }
+            Some(match (rest[..i].last(), rest.get(i)) {
                 (Some(a), Some(b)) => (a.order + b.order) / 2.,
                 (Some(a), None) => a.order + 1.,
                 (None, Some(b)) => b.order - 1.,
                 _ => chrono::Utc::now().timestamp_millis() as f64 / 1000.,
-            }
-        });
+            })
+        };
         Some(Change::Drop(status, order))
     }
 }
@@ -320,7 +345,7 @@ async fn change(api: &Api, k: &Key, action: Change) -> Result<()> {
     }
     Ok(())
 }
-struct Drag(Key, String, Palette);
+struct Drag(Key, String, Palette, usize);
 impl Render for Drag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         text(self.1.clone(), 13., 18., self.2.ink)
@@ -438,7 +463,14 @@ impl Desktop {
     }
     fn drop_card(&mut self, d: &Drag, i: usize, before: Option<&Key>, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if let Some(action) = self.pages.board.target(&d.0, i, before) {
+        if self
+            .pages
+            .board
+            .cards
+            .iter()
+            .any(|c| c.task.key == d.0 && c.lane() == d.3)
+            && let Some(action) = self.pages.board.target(&d.0, i, before)
+        {
             self.change_card(d.0.clone(), action, cx)
         }
     }
@@ -471,6 +503,7 @@ impl Desktop {
             .gap(px(12.))
             .px(px(8.))
             .py(px(16.));
+        let floating_menu = compact || self.collapsed;
         for (i, (_, title, color)) in LANES.into_iter().enumerate() {
             if i == 0 && chat {
                 continue;
@@ -489,7 +522,7 @@ impl Desktop {
                 .flex_1()
                 .gap(px(8.))
                 .px(px(8.))
-                .pb(px(12.));
+                .pb(px(if floating_menu { 48. } else { 12. }));
             let head = row()
                 .gap(px(6.))
                 .px(px(12.))
@@ -500,9 +533,14 @@ impl Desktop {
                     color
                 })))
                 .child(
-                    caps(title, p.quiet)
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD),
+                    ui::rows::tracked(
+                        title.to_uppercase().as_str(),
+                        10.,
+                        1.,
+                        p.quiet,
+                        FontWeight::SEMIBOLD,
+                    )
+                    .truncate(),
                 )
                 .child(fill())
                 .child(badge(cards.len(), p));
@@ -518,8 +556,8 @@ impl Desktop {
                         .py(px(24.)),
                 )
             }
-            for c in cards {
-                list = list.child(self.card(c, p, &scope, cx))
+            for (index, c) in cards.iter().enumerate() {
+                list = list.child(self.card(c, p, &scope, (handle.clone(), index), cx))
             }
             if state.more[i] {
                 list = list.child(
@@ -675,7 +713,14 @@ impl Desktop {
             },
         )
     }
-    fn card(&self, c: &Card, p: Palette, scope: &Scope, cx: &Context<Self>) -> Stateful<Div> {
+    fn card(
+        &self,
+        c: &Card,
+        p: Palette,
+        scope: &Scope,
+        slot: (gpui::ScrollHandle, usize),
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let t = &c.task;
         let k = &t.key;
         let space = self.board.space(&k.space);
@@ -892,20 +937,53 @@ impl Desktop {
                 }),
             );
             if c.movable() {
+                let key = k.clone();
                 item = item
+                    .on_key_down(cx.listener(move |t, e: &gpui::KeyDownEvent, _, cx| {
+                        if e.keystroke.modifiers.alt
+                            && let Some(action) = t.pages.board.step(&key, &e.keystroke.key)
+                        {
+                            cx.stop_propagation();
+                            t.change_card(key.clone(), action, cx);
+                        }
+                    }))
                     .cursor_grab()
-                    .on_drag(Drag(k.clone(), t.title.clone(), p), |d, _, _, cx| {
-                        cx.new(|_| Drag(d.0.clone(), d.1.clone(), d.2))
-                    })
+                    .on_drag(
+                        Drag(k.clone(), t.title.clone(), p, c.lane()),
+                        |d, _, _, cx| cx.new(|_| Drag(d.0.clone(), d.1.clone(), d.2, d.3)),
+                    )
             }
             let lane = c.lane();
             if lane != 0 && lane != 4 {
                 let key = k.clone();
+                let below = move |w: &Window| {
+                    slot.0
+                        .bounds_for_item(slot.1)
+                        .is_some_and(|b| w.mouse_position().y > b.center().y + slot.0.offset().y)
+                };
+                let indicator = below.clone();
                 item = item
-                    .drag_over::<Drag>(move |s, _, _, _| s.border_t_2().border_color(rgb(p.ink)))
-                    .on_drop(
-                        cx.listener(move |t, d: &Drag, _, cx| t.drop_card(d, lane, Some(&key), cx)),
-                    )
+                    .drag_over::<Drag>(move |s, _, w, _| {
+                        if indicator(w) {
+                            s.border_b_2()
+                        } else {
+                            s.border_t_2()
+                        }
+                        .border_color(rgb(p.ink))
+                    })
+                    .on_drop(cx.listener(move |t, d: &Drag, w, cx| {
+                        let next = if below(w) {
+                            let cards = t.pages.board.sorted(lane);
+                            let Some(index) = cards.iter().position(|c| c.task.key == key) else {
+                                cx.stop_propagation();
+                                return;
+                            };
+                            cards.get(index + 1).map(|c| c.task.key.clone())
+                        } else {
+                            Some(key.clone())
+                        };
+                        t.drop_card(d, lane, next.as_ref(), cx)
+                    }))
             }
         }
         item
@@ -969,6 +1047,21 @@ mod tests {
             state.target(key(0), 4, None),
             Some(Change::Drop(Some("completed".into()), None))
         );
+        assert_eq!(state.step(key(1), "up"), Some(Change::Drop(None, Some(0.))));
+        assert_eq!(
+            state.step(key(0), "down"),
+            Some(Change::Drop(None, Some(3.)))
+        );
+        assert_eq!(state.step(key(0), "up"), None);
+        assert_eq!(state.step(key(1), "down"), None);
+        assert_eq!(
+            state.step(key(1), "right"),
+            Some(Change::Drop(Some("blocked".into()), Some(7.)))
+        );
+        assert_eq!(state.step(key(5), "left"), state.target(key(5), 2, None));
+        assert_eq!(state.step(key(2), "right"), None);
+        assert_eq!(state.target(key(0), 2, Some(key(1))), None);
+        assert_eq!(state.target(key(0), 2, Some(key(5))), None);
         assert_eq!(age(60), "1 minute ago");
         assert_eq!(age(7200), "2 hours ago");
         assert_eq!(age(0), "Just now")

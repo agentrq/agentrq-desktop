@@ -71,7 +71,13 @@ impl Desktop {
                 )
             }
         }
-        let mut body = column().flex_none().px(px(16.)).pb(px(40.));
+        let mut body = column().flex_none().px(px(16.)).pb(px(
+            if w.viewport_size().width < px(1024.) || self.collapsed {
+                56.
+            } else {
+                40.
+            },
+        ));
         if let Some(err) = &state.error {
             body = body.child(chip("retry", format!("{err}   Retry"), p, cx, |t, _, _| {
                 t.pages.refresh()
@@ -121,7 +127,8 @@ impl Desktop {
                                 )),
                         )
                         .child(
-                            text(format!("{name} · {}", stamp(d)), 11., 16., color.ink).truncate(),
+                            text(format!("{name} · {}", stamp(d)), 11., 16.5, color.muted())
+                                .truncate(),
                         ),
                 );
                 cards.push(sheet(color).h(px(288.)).child(link))

@@ -249,38 +249,72 @@ pub(super) fn paper_body(doc: &Doc, team: bool, p: Palette, cx: &mut Cx) -> Div 
                 .overflow_hidden()
                 .child(pano_doc::excerpt(doc, team, paper, p, &view, cx)),
         );
-    let total = doc.checklist_total.unwrap_or_default();
-    if total > 0 {
-        let done = doc.checklist_done.unwrap_or_default();
-        d = d.child(
-            column()
-                .items_start()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .w_full()
-                        .rounded_full()
-                        .h(px(6.))
-                        .bg(rgb(paper.track))
-                        .child(
-                            div()
-                                .rounded_full()
-                                .h_full()
-                                .w(gpui::relative((done as f32 / total as f32).clamp(0., 1.)))
-                                .bg(rgb(paper.accent)),
-                        ),
-                )
-                .child(
-                    caps(&format!("● {done} of {total} done"), paper.ink)
-                        .font_weight(FontWeight::BLACK)
-                        .bg(rgb(paper.swatch))
-                        .px(px(8.))
-                        .py(px(2.))
-                        .rounded_full(),
-                ),
-        )
+    if doc.checklist_total.unwrap_or_default() > 0 {
+        d = d.child(progress(doc, paper).mt(px(4.)))
     }
     d
+}
+impl Paper {
+    pub fn muted(self) -> u32 {
+        match self.name {
+            "yellow" => 0x854d0e,
+            "pink" => 0xbe185d,
+            "green" => 0x15803d,
+            "orange" => 0x9f1239,
+            "purple" => 0x7e22ce,
+            _ => self.ink,
+        }
+    }
+    fn tag_ink(self) -> u32 {
+        match self.name {
+            "yellow" => self.ink,
+            "orange" => 0xbe123c,
+            _ => self.muted(),
+        }
+    }
+}
+pub(super) fn progress(doc: &Doc, paper: Paper) -> Div {
+    let total = doc.checklist_total.unwrap_or_default().max(1);
+    let done = doc.checklist_done.unwrap_or_default();
+    let percent = (100. * done as f32 / total as f32).round().clamp(0., 100.);
+    column()
+        .items_start()
+        .flex_none()
+        .gap(px(8.))
+        .child(
+            div()
+                .w_full()
+                .rounded_full()
+                .h(px(6.))
+                .bg(rgb(paper.track))
+                .child(
+                    div()
+                        .rounded_full()
+                        .h_full()
+                        .w(gpui::relative(percent / 100.))
+                        .bg(rgb(paper.accent)),
+                ),
+        )
+        .child(
+            row()
+                .gap(px(6.))
+                .px(px(8.))
+                .py(px(2.))
+                .rounded_full()
+                .bg(rgb(if paper.name == "yellow" {
+                    paper.swatch
+                } else {
+                    paper.track
+                }))
+                .child(swatch(paper.accent, 6.))
+                .child(ui::rows::tracked(
+                    &format!("{done} OF {total} DONE"),
+                    10.,
+                    1.,
+                    paper.tag_ink(),
+                    FontWeight::BLACK,
+                )),
+        )
 }
 pub(super) fn owner(board: &Board, d: &Doc) -> String {
     if let Some(name) = d.additional.get("ownerName").and_then(|v| v.as_str()) {
@@ -627,18 +661,46 @@ impl Desktop {
         let path = format!("/pano/{id}");
         let edit = format!("{path}?edit=1");
         let color = paper(doc.color.as_deref().unwrap_or_default());
+        let author = owner(&self.board, doc);
         let mut foot = row()
-            .gap(px(6.))
+            .flex_none()
+            .gap(px(8.))
             .px(px(20.))
             .h(px(49.))
             .border_t_1()
             .border_color(rgba(0x00000019))
             .child(
+                row()
+                    .flex_none()
+                    .size(px(24.))
+                    .rounded_full()
+                    .justify_center()
+                    .bg(rgb(if matches!(color.name, "yellow" | "amber") {
+                        color.accent
+                    } else {
+                        color.tag_ink()
+                    }))
+                    .child(
+                        text(
+                            author
+                                .chars()
+                                .next()
+                                .unwrap_or('?')
+                                .to_uppercase()
+                                .to_string(),
+                            10.,
+                            15.,
+                            0xffffff,
+                        )
+                        .font_weight(FontWeight::BLACK),
+                    ),
+            )
+            .child(
                 text(
-                    format!("{} · {}", owner(&self.board, doc), stamp(doc)),
+                    format!("{author} · {}", stamp(doc)),
                     11.,
-                    16.,
-                    color.ink,
+                    16.5,
+                    color.muted(),
                 )
                 .flex_1()
                 .truncate(),
@@ -679,7 +741,7 @@ impl Desktop {
                     }
                 })
                 .p(px(4.))
-                .child(icon(svg, 16., color.ink)),
+                .child(icon(svg, 16., color.muted())),
             )
         }
         sheet(color)
@@ -977,7 +1039,13 @@ impl Desktop {
             )
             .gap(px(20.))
             .px(px(16.))
-            .pb(px(40.))
+            .pb(px(
+                if w.viewport_size().width < px(1024.) || self.collapsed {
+                    56.
+                } else {
+                    40.
+                },
+            ))
             .flex_none()
             .child(
                 column()
