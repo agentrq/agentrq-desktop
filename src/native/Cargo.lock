@@ -256,6 +256,7 @@ version = "0.0.0"
 dependencies = [
  "async-channel",
  "base64",
+ "chrono",
  "client",
  "content",
  "gpui",

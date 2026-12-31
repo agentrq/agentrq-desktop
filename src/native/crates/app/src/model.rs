@@ -88,6 +88,7 @@ pub struct Thread {
     pub activity: Option<content::activity::Activity>,
     pub skills: Vec<String>,
     pub sending: bool,
+    pub empty: bool,
     pub messages: Vec<Message>,
     pub list: ListState,
     pub editor: Option<gpui::Entity<ui::editor::Editor>>,
@@ -104,6 +105,7 @@ impl Default for Thread {
             activity: None,
             skills: vec![],
             sending: false,
+            empty: true,
             messages: vec![Message::default()],
             editor: None,
             uploads: vec![],
@@ -179,10 +181,10 @@ impl Board {
                         "notstarted" => 1,
                         _ => 2,
                     });
-                let tone = if task.is_some() && !w.connected {
-                    Tone::Stalled
-                } else if w.asking {
+                let tone = if w.asking {
                     Tone::Pending
+                } else if !w.connected && task.is_some_and(|t| t.status == "ongoing") {
+                    Tone::Stalled
                 } else {
                     task.map_or(Tone::Idle, Task::tone)
                 };

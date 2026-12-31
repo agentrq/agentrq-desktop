@@ -105,6 +105,15 @@ fn button(
             cx.notify()
         }))
 }
+// Text tracking for the short, uppercase control labels.
+fn caps(label: &str, color: u32) -> Div {
+    row().gap(px(1.)).children(
+        label
+            .to_uppercase()
+            .chars()
+            .map(move |ch| text(ch.to_string(), 10., 15., color)),
+    )
+}
 fn badge(count: usize, p: Palette) -> Div {
     text(
         count.to_string(),
@@ -180,6 +189,7 @@ impl Desktop {
     }
     fn dismiss(&mut self) {
         self.menu = false;
+        self.preview = None;
         self.popup = None;
         self.query.clear();
         self.toast = None;
@@ -255,7 +265,12 @@ impl Desktop {
                 .detach();
                 self.commands = Some(overlay);
             }
-            "k" if cmd => self.popup = Some(Popup::Find),
+            "k" if cmd => {
+                self.popup = Some(Popup::Find);
+                if let Some(f) = &self.focus {
+                    _w.focus(f, cx)
+                }
+            }
             "left" if k.modifiers.alt => self.back(false),
             "right" if k.modifiers.alt => self.back(true),
             "tab" if k.modifiers.shift => _w.focus_prev(cx),
@@ -795,3 +810,7 @@ impl Desktop {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

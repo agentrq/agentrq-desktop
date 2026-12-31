@@ -1,0 +1,143 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! End-to-end input tests use native dispatch, including its simulated IME.
+use super::*;
+use gpui::{TestAppContext, size};
+
+const ROUTE: &str = "/tasks/active/w0/t0";
+
+#[gpui::test]
+fn editor_owns_shortcuts_and_draft(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(ROUTE.into(), true, false));
+    cx.simulate_resize(size(px(1320.), px(800.)));
+    let key = Key::from_path(ROUTE).unwrap();
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        w.focus(
+            &app.read(cx).threads[&key]
+                .editor
+                .as_ref()
+                .unwrap()
+                .focus_handle(cx),
+            cx,
+        );
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("n p w c");
+    cx.update(|w, cx| {
+        let field = app.read(cx).threads[&key].editor.clone().unwrap();
+        assert_eq!(field.read(cx).value(), "npwc");
+        let switch = |d: &mut Desktop, cx: &mut Context<Desktop>| {
+            d.visit("/tasks/active/w1/t1".into());
+            cx.notify()
+        };
+        app.update(cx, switch);
+        w.draw(cx).clear(cx);
+        let other = Key::from_path(&app.read(cx).path).unwrap();
+        assert_eq!(
+            app.read(cx).threads[&other]
+                .editor
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .value(),
+            ""
+        );
+        app.update(cx, |d, cx| {
+            d.back(false);
+            cx.notify()
+        });
+        w.draw(cx).clear(cx);
+        assert_eq!(app.read(cx).path, ROUTE);
+        assert_eq!(field.read(cx).value(), "npwc");
+        w.focus(&field.focus_handle(cx), cx);
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.update(|_, cx| {
+        let thread = &app.read(cx).threads[&key];
+        assert_eq!(thread.messages.last().unwrap().text, "npwc");
+        assert_eq!(thread.editor.as_ref().unwrap().read(cx).value(), "");
+    });
+}
+
+#[test]
+#[ignore = "manual headless timing run with platform fonts and release optimizations"]
+fn typing_during_burst() {
+    use std::time::{Duration, Instant};
+    let mut cx = ui::headless::context();
+    let key = Key::from_path(ROUTE).unwrap();
+    let mut desktop = Desktop::new(ROUTE.into(), true, false);
+    let mut thread = Thread::default();
+    for n in 0..5000 {
+        thread.append(crate::records::message(client::routes::Message {
+            id: Some(n.to_string()),
+            sender: Some("agent".into()),
+            text: Some(format!("Observation **{n}** from the northern field.")),
+            ..Default::default()
+        }))
+    }
+    desktop.threads.insert(key.clone(), thread);
+    let window = cx
+        .open_window(size(px(1320.), px(800.)), |_, cx| cx.new(|_| desktop))
+        .unwrap();
+    cx.run_until_parked();
+    let app = cx
+        .update_window(window.into(), |view, w, cx| {
+            let app = view.downcast::<Desktop>().ok().unwrap();
+            w.draw(cx).clear(cx);
+            w.focus(
+                &app.read(cx).threads[&key]
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .focus_handle(cx),
+                cx,
+            );
+            w.draw(cx).clear(cx);
+            app
+        })
+        .unwrap();
+    let mut times = vec![];
+    let clock = Instant::now();
+    for n in 0..100 {
+        std::thread::sleep((Duration::from_millis(n * 50)).saturating_sub(clock.elapsed()));
+        let message = crate::records::message(client::routes::Message {
+            id: Some(format!("live{n}")),
+            text: Some(format!("Update **{n}**")),
+            ..Default::default()
+        });
+        cx.update_window(window.into(), |_, w, cx| {
+            app.update(cx, |d, cx| {
+                d.threads.get_mut(&key).unwrap().append(message);
+                cx.notify()
+            });
+            let stroke = gpui::Keystroke::parse("n").unwrap();
+            let start = Instant::now();
+            assert!(w.dispatch_keystroke(stroke, cx));
+            w.draw(cx).clear(cx);
+            times.push(start.elapsed());
+            assert_eq!(
+                app.read(cx).threads[&key]
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .value()
+                    .len(),
+                n as usize + 1
+            );
+        })
+        .unwrap();
+    }
+    times.sort();
+    println!(
+        "Headless key dispatch through GPUI draw, 5000 messages + 100 updates over {:?}, median {:?}, p95 {:?}, max {:?}",
+        clock.elapsed(),
+        times[49],
+        times[94],
+        times[99]
+    );
+}

@@ -84,7 +84,7 @@ impl Desktop {
                 .rounded(px(4.))
                 .child(icon(PLUS, 16., ink))
                 .when(!narrow, |d| {
-                    d.child(text("NEW TASK", 10., 15., ink).font_weight(FontWeight::BOLD))
+                    d.child(caps("NEW TASK", ink).font_weight(FontWeight::BOLD))
                 }),
             );
         let pad = if narrow { 24. } else { 16. };
@@ -131,10 +131,7 @@ impl Desktop {
                     .gap(px(12.))
                     .h(px(15.))
                     .mb(px(if narrow { 6. } else { 12. }))
-                    .child(
-                        text(title.to_uppercase(), 10., 15., p.quiet)
-                            .font_weight(FontWeight::SEMIBOLD),
-                    )
+                    .child(caps(title, p.quiet).font_weight(FontWeight::SEMIBOLD))
                     .child(badge(rows.len(), p)),
             );
             if rows.is_empty() {
@@ -147,6 +144,7 @@ impl Desktop {
                     )
                     .font_weight(FontWeight::MEDIUM)
                     .border_1()
+                    .border_dashed()
                     .border_color(rgb(p.line))
                     .rounded(px(12.))
                     .p(px(16.)),
@@ -217,7 +215,11 @@ impl Desktop {
                             if narrow {
                                 task.age.clone()
                             } else {
-                                format!("{} AGO", task.age.to_uppercase())
+                                if task.age.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("{} AGO", task.age.to_uppercase())
+                                }
                             },
                             if narrow { 11. } else { 10. },
                             16.,

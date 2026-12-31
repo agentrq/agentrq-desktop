@@ -187,6 +187,9 @@ struct Stream {
 }
 impl Stream {
     fn feed(&mut self, frame: &Frame) -> Option<Update> {
+        if !self.team.is_empty() {
+            return None;
+        }
         let key = self.current.as_ref()?;
         let thread = frame.state.tasks.get(&key.id)?;
         if thread.task.workspace_id.as_deref() != Some(&key.space) {
@@ -199,8 +202,7 @@ impl Stream {
         })];
         if let Some(first) = self.previous.first()
             && first.text == next[0].text
-            && first.attachments.is_none()
-            && next[0].attachments.is_none()
+            && first.attachments == next[0].attachments
         {
             next[0] = first.clone();
         }
@@ -213,7 +215,7 @@ impl Stream {
         let start = next
             .iter()
             .zip(&self.previous)
-            .take_while(|(new, old)| Arc::ptr_eq(new, old))
+            .take_while(|(new, old)| Arc::ptr_eq(new, old) || new == old)
             .count();
         let messages = next[start..]
             .iter()

@@ -56,6 +56,15 @@ impl Desktop {
                             cx.notify()
                         }
                     }
+                    EditorEvent::Changed => {
+                        if let Some(thread) = t.threads.get_mut(&key) {
+                            let empty = editor.read(cx).value().is_empty();
+                            if thread.empty != empty {
+                                thread.empty = empty;
+                                cx.notify()
+                            }
+                        }
+                    }
                     _ => {}
                 })
                 .detach();
@@ -105,7 +114,7 @@ impl Desktop {
             .flex_none()
             .px(px(pad))
             .pt(px(if narrow { 20. } else { 12. }))
-            .pb(px(6.))
+            .pb(px(if narrow { 5. } else { 6. }))
             .gap(px(6.))
             .child(
                 button("back", "Back", p, cx, |t, _, _| t.back(false))
@@ -118,7 +127,7 @@ impl Desktop {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::BLACK)
-                    .text_size(px(if narrow { 18. } else { 20. }))
+                    .text_size(px(if narrow { 17.5 } else { 19. }))
                     .line_height(px(25.))
                     .child(title),
             )
@@ -139,10 +148,7 @@ impl Desktop {
                     .px(px(10.))
                     .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
                     .when(!narrow, |d| {
-                        d.child(
-                            text(status.to_uppercase(), 10., 15., p.button)
-                                .font_weight(FontWeight::BOLD),
-                        )
+                        d.child(caps(status, p.button).font_weight(FontWeight::BOLD))
                     })
                     .child(icon(r#"<path d="M5 9l7 7 7-7"/>"#, 10., p.muted)),
             );
@@ -251,11 +257,12 @@ impl Desktop {
             let view = thread.views.entry(i).or_insert_with(|| {
                 let target = key.clone();
                 let id = m.id.clone();
+                let desktop = cx.weak_entity();
                 View::new(
                     p,
-                    std::rc::Rc::new(
-                        cx.processor(move |t, action, _, cx| t.interact(&target, &id, action, cx)),
-                    ),
+                    std::rc::Rc::new(move |action, _, cx| {
+                        let _ = desktop.update(cx, |t, cx| t.interact(&target, &id, action, cx));
+                    }),
                     cx,
                 )
             });
@@ -302,7 +309,7 @@ impl Desktop {
                         },
                     )
                     .h(px(42.))
-                    .px(px(17.))
+                    .px(px(20.))
                     .gap(px(16.))
                     .shadow_sm()
                     .bg(rgb(if self.dark { p.stage } else { p.hover }))
@@ -310,10 +317,7 @@ impl Desktop {
                     .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
                     .rounded(px(12.))
                     .child(icon(FILE, 16., p.quiet))
-                    .child(
-                        text(file.filename.to_uppercase(), 10., 15., p.quiet)
-                            .font_weight(FontWeight::BOLD),
-                    ),
+                    .child(caps(&file.filename, p.quiet).font_weight(FontWeight::BOLD)),
                 )
             }
             body = body.child(chips)
@@ -322,6 +326,7 @@ impl Desktop {
     }
     fn composer(&self, field: Entity<Editor>, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
         let attached = !field.read(cx).attachments.is_empty();
+        let empty = field.read(cx).value().is_empty();
         let controls = row()
             .absolute()
             .bottom(px(9.))
@@ -346,7 +351,7 @@ impl Desktop {
                         .child(text("◎  YOLO", 9., 14., p.muted).font_weight(FontWeight::BOLD)),
                 )
                 .child(bar(p).h(px(24.)).px(px(6.)).child(text(
-                    if narrow { "A" } else { "A   Agent  ﹀" },
+                    if narrow { "A" } else { "A   Agent  ˅" },
                     10.,
                     15.,
                     p.button,
@@ -356,6 +361,22 @@ impl Desktop {
             .relative()
             .shadow_sm()
             .child(field)
+            .when(empty, |d| {
+                d.child(
+                    text(
+                        "Type instructions… (Cmd ⌘ + Enter to send)",
+                        13.,
+                        20.,
+                        if self.dark { 0x89898d } else { 0x8d96a4 },
+                    )
+                    .font_weight(FontWeight::MEDIUM)
+                    .absolute()
+                    .top(px(13.))
+                    .left(px(15.))
+                    .right(px(15.))
+                    .truncate(),
+                )
+            })
             .child(controls)
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
                 let k = &e.keystroke;
@@ -459,6 +480,7 @@ impl Desktop {
                     .into(),
             })
             .collect();
+        thread.empty = true;
         thread.append(Message {
             mine: true,
             text,

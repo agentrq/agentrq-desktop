@@ -12,6 +12,20 @@ use content::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+fn relative(seconds: i64) -> String {
+    match seconds {
+        ..=59 => format!("{}s", seconds.max(0)),
+        60..=3599 => format!("{}m", seconds / 60),
+        3600..=86399 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86400),
+    }
+}
+#[test]
+fn elapsed_units() {
+    for (s, want) in [(-1, "0s"), (90, "1m"), (3600, "1h"), (86400, "1d")] {
+        assert_eq!(relative(s), want);
+    }
+}
 pub fn summary(t: api::Task) -> Option<Task> {
     let status = t.status.unwrap_or_default();
     let pending = !matches!(status.as_str(), "completed" | "rejected")
@@ -39,7 +53,12 @@ pub fn summary(t: api::Task) -> Option<Task> {
             .filter(|s| !s.is_empty())
             .or(t.body)
             .unwrap_or_else(|| "Untitled task".into()),
-        age: t.created_at.unwrap_or_default().chars().take(10).collect(),
+        age: t
+            .created_at
+            .as_deref()
+            .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+            .map(|stamp| relative(chrono::Utc::now().timestamp() - stamp.timestamp()))
+            .unwrap_or_default(),
         owner: t
             .additional
             .get("owner")

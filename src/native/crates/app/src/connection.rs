@@ -75,7 +75,10 @@ impl Desktop {
                 if !url.is_empty()
                     && let Some(addr) = &self.connection.address
                 {
-                    addr.update(cx, |e, cx| e.set_value(&url, cx));
+                    addr.update(cx, |e, cx| {
+                        e.disabled = locked;
+                        e.set_value(&url, cx)
+                    });
                 }
             }
             Update::Browser(url) => cx.open_url(&url),
@@ -137,7 +140,12 @@ impl Desktop {
                 let end = t.messages.len();
                 if start <= end {
                     if end != start || !changes.is_empty() {
+                        let anchor =
+                            (!t.list.is_following_tail()).then(|| t.list.logical_scroll_top());
                         t.list.splice(start..end, changes.len());
+                        if let Some(anchor) = anchor {
+                            t.list.scroll_to(anchor)
+                        }
                         t.messages.truncate(start);
                         t.messages.extend(changes);
                         t.views.retain(|i, _| *i < start);
@@ -162,6 +170,7 @@ impl Desktop {
             Update::Sent(k) => {
                 if let Some(t) = self.threads.get_mut(&k) {
                     t.sending = false;
+                    t.empty = true;
                     t.uploads.clear();
                     if let Some(e) = &t.editor {
                         e.update(cx, |e, cx| {

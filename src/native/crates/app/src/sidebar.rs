@@ -92,7 +92,7 @@ impl Desktop {
             .min_h_0()
             .overflow_y_scroll()
             .mt(px(12.))
-            .child(group("Overview").h(px(20.)).mb(px(8.)))
+            .child(group("Overview").h(px(20.)).mb(px(10.)))
             .child(link("Pano", "/pano", PANO))
             .child(link(
                 "Tasks",
@@ -117,7 +117,22 @@ impl Desktop {
             let path = format!("/workspaces/{}", parent.id);
             let folded = self.folded.contains(&parent.id);
             let id = parent.id.clone();
-            let leader = icon(VIEWS_ICON, 12., p.muted);
+            let leader = div().relative().child(icon(VIEWS_ICON, 12., p.muted)).when(
+                parent.connected,
+                |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom(px(-6.))
+                            .right(px(-6.))
+                            .size(px(8.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(p.stage))
+                            .bg(rgb(Tone::Ongoing.color(p))),
+                    )
+                },
+            );
             let header = WorkspaceRow {
                 name: &parent.name.to_lowercase(),
                 working: children.iter().filter(|r| r.2 == Tone::Ongoing).count(),
@@ -151,10 +166,15 @@ impl Desktop {
                 .child(icon(if folded { PLUS } else { DOWN }, 14., p.muted)),
             );
             nav = nav.child(header);
-            if folded {
-                continue;
-            }
+
             for (i, (w, task, tone)) in children.iter().enumerate() {
+                if (folded && !w.parent.is_empty())
+                    || (w.parent.is_empty()
+                        && !task
+                            .is_some_and(|t| matches!(t.status.as_str(), "blocked" | "ongoing")))
+                {
+                    continue;
+                }
                 let path = task.map_or_else(
                     || format!("/workspaces/{}", w.id),
                     |t| format!("/workspaces/{}/tasks/{}", w.id, t.key.id),
