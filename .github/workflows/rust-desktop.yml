@@ -58,7 +58,9 @@ jobs:
           done
           cd reference
           npm install --no-save playwright@1.66.1
-          npx playwright install --with-deps ${{ runner.os == 'Windows' && 'chromium' || 'webkit' }}
+      - name: Install the capture browser
+        working-directory: reference
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ runner.os == 'Windows' && 'chromium' || 'webkit' }}
       - name: Record interactions
         run: node src/native/capture/motion.mjs reference
       - name: Capture isolated examples and screens
