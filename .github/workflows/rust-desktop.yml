@@ -54,7 +54,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: src/native
-      - run: cargo +stable test --locked -p app application_palette -- --no-capture --test-threads=1
+      - shell: bash
+        run: |
+          set -e
+          for i in {1..20}; do
+            cargo +stable test --locked -p app -- --no-capture
+          done
         env:
           RUST_BACKTRACE: full
         working-directory: src/native
