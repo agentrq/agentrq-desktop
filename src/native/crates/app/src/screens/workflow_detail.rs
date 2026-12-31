@@ -130,19 +130,24 @@ fn step_form(o: &mut Ops, cx: &mut Cx) -> Div {
 fn step_buttons(o: &Ops, step: &Value, cx: &Cx) -> Div {
     let mut row = line().gap_0();
     for (title, glyph, panel) in [
-        ("Stop firing", "×", "Clear"),
-        ("Edit step", "✎", "Step"),
-        ("Remove step", "−", "Remove"),
+        (
+            "Stop firing",
+            r#"<path d="M5 5l14 14M9 9 4 5a3 3 0 0 0-1 5l5 5m8-7 2-2m-2 10-3 3M19 4a3 3 0 1 1 0 6m-14 4a3 3 0 1 0 0 6"/>"#,
+            "Clear",
+        ),
+        ("Edit step", PENCIL, "Step"),
+        ("Remove step", BIN, "Remove"),
     ] {
         if panel == "Clear" && s(&step["emitEventId"]).is_empty() {
             continue;
         }
         let v = step.clone();
         row = row.child(
-            o.action(format!("{panel}-{}", id(step)), glyph, cx, move |o, _| {
+            o.action(format!("{panel}-{}", id(step)), "", cx, move |o, _| {
                 o.open(panel, v.clone())
             })
             .aria_label(title)
+            .child(icon(glyph, 14., o.p.muted))
             .size(px(24.))
             .px_0(),
         )
@@ -200,7 +205,15 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             .size_full(),
         );
     }
+    let mut indents = vec![0; g.nodes.len()];
     for (index, node) in g.nodes.iter().enumerate() {
+        let children: Vec<_> = g.edges.iter().filter(|(a, _)| *a == index).collect();
+        for &&(_, child) in &children {
+            if child > index {
+                indents[child] = indents[index] + usize::from(children.len() > 1)
+            }
+        }
+
         let is_event = node.task.is_none();
         let mut top = line().h(px(20.));
         let title = if let Some(task) = &node.task {
@@ -215,10 +228,15 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             }
             s(&task["title"]).to_owned()
         } else {
-            let label = if index == 0 { "START" } else { "EVENT" };
+            let label = if index == 0 { "START EVENT" } else { "EVENT" };
             top = top.child(
                 grow().child(
                     text(label, 9., 14., if dark { 0xc4b4ff } else { 0x7008e7 })
+                        .px(px(6.))
+                        .py(px(1.))
+                        .rounded(px(4.))
+                        .bg(rgb(if dark { 0x30165e } else { 0xede9fe }))
+                        .w(px(if index == 0 { 80. } else { 45. }))
                         .font_weight(FontWeight::BLACK),
                 ),
             );
@@ -245,25 +263,49 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             .rounded(px(12.))
             .border_1()
             .border_color(rgb(if is_event {
-                if dark { 0x432084 } else { 0xddd6ff }
+                if dark { 0x381c6b } else { 0xddd6ff }
             } else {
                 p.line
             }))
             .bg(rgb(if is_event {
-                if dark { 0x261c3d } else { 0xf5f3ff }
+                if dark { 0x150d26 } else { 0xf5f3ff }
             } else {
                 p.stage
             }))
             .when(node.external, |d| d.border_dashed())
             .child(top)
             .child(
-                text(title, 13., 18., p.ink)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .truncate()
-                    .when(is_event, |d| d.font_family("monospace")),
+                text(
+                    title,
+                    13.,
+                    18.,
+                    if !is_event {
+                        p.ink
+                    } else if dark {
+                        0xc4b4ff
+                    } else {
+                        0x7008e7
+                    },
+                )
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .when(is_event, |d| d.font_family("monospace")),
             );
         if narrow {
-            card = card.mt(px(16.)).ml(px(24. * node.depth.min(5) as f32))
+            card = card
+                .relative()
+                .when(index > 0, |d| {
+                    d.mt(px(16.)).child(
+                        div()
+                            .absolute()
+                            .top(px(-17.))
+                            .left(px(9.))
+                            .w(px(2.))
+                            .h(px(16.))
+                            .bg(rgb(if dark { p.rail } else { 0xd1d5dc })),
+                    )
+                })
+                .ml(px(24. * indents[index].min(5) as f32))
         } else {
             let origin = point(px(node.x), px(node.y));
             card = card
@@ -284,6 +326,12 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
     div().child(
         div()
             .id("graph")
+            .when(!narrow, |d| {
+                d.border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(if dark { 0x111113 } else { 0xfbfbfc }))
+                    .rounded(px(12.))
+            })
             .overflow_x_scroll()
             .child(chart)
             .on_mouse_move(cx.listener(|o, e: &MouseMoveEvent, _, cx| {
@@ -379,9 +427,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if w.is_null() {
         return col().child(o.link("Workflow not found · Workflows", "/workflows", cx));
     }
-    let mut header = wrap()
-        .child(o.link("Workflows /", "/workflows", cx))
-        .child(o.title(name(&w), s(&w["description"]).to_owned()));
+    let mut header = line().items_start().child(o.detail_heading(
+        "Workflows",
+        "/workflows",
+        name(&w),
+        s(&w["description"]),
+        cx,
+    ));
     if !o.narrow
         && o.data["positions"]
             .as_object()
@@ -397,14 +449,19 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         header = header.child(tabs)
     }
     header = header
-        .child(o.action("edit", "Edit", cx, |o, _| {
-            o.open("Edit workflow", o.data["workflow"].clone())
-        }))
+        .child(
+            o.action("edit", "", cx, |o, _| {
+                o.open("Edit workflow", o.data["workflow"].clone())
+            })
+            .aria_label("Edit workflow")
+            .child(icon(PENCIL, 16., o.p.muted)),
+        )
         .child(o.delete(&w, cx));
-    let mut page = col().flex_none().gap(px(24.)).child(header);
-    if o.narrow {
-        page = page.child(o.tabs(&["Graph", "Text", "Runs"], cx))
-    }
+    let mut page = col().flex_none().gap(px(32.)).child(
+        col().gap(px(12.)).child(header).when(o.narrow, |d| {
+            d.child(o.tabs(&["Graph", "Text", "Runs"], cx))
+        }),
+    );
     match o.panel.as_str() {
         "Edit workflow" => return page.child(workflows::editor(o, cx)),
         "Delete" => return page.child(workflows::remove(o, cx)),

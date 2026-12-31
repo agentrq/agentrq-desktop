@@ -176,20 +176,25 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if event.is_null() {
         return col().child(o.link("Event not found · All events", "/events", cx));
     }
-    let mut page = col()
-        .flex_none()
-        .gap(px(16.))
+    let tabs = || o.tabs(&["Configure", "Triggers", "Runs"], cx);
+    let header = line()
+        .child(o.detail_heading("Events", "/events", name(&event), "", cx))
+        .when(!o.narrow, |d| d.child(tabs()))
         .child(
-            wrap()
-                .child(o.link("← Events", "/events", cx))
-                .child(o.title(name(&event), "Event"))
-                .child(o.action("edit", "Edit guidelines", cx, |o, _| {
-                    o.tab = "Configure".into();
-                    o.open("Guidelines", Value::Null)
-                }))
-                .child(o.delete(&event, cx)),
+            o.action("edit", "", cx, |o, _| {
+                o.tab = "Configure".into();
+                o.open("Guidelines", Value::Null)
+            })
+            .aria_label("Edit payload guidelines")
+            .child(icon(PENCIL, 16., o.p.muted)),
         )
-        .child(o.tabs(&["Configure", "Triggers", "Runs"], cx));
+        .child(o.delete(&event, cx));
+    let mut page = col().flex_none().gap(px(32.)).child(
+        col()
+            .gap(px(12.))
+            .child(header)
+            .when(o.narrow, |d| d.child(tabs())),
+    );
     if o.panel == "Delete" {
         let trigger = o.item["workspaceId"].is_string() || o.item["targetKind"].is_string();
         return page.child(o.form(

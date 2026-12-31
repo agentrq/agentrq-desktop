@@ -24,6 +24,10 @@ use ui::{
 
 type Cx<'a> = Context<'a, Ops>;
 type Row = Stateful<Div>;
+const PENCIL: &str = r#"<path d="M15 5l4 4M4 16 17 3a2.8 2.8 0 0 1 4 4L8 20l-5 1z"/>"#;
+const BIN: &str = r#"<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/>"#;
+const PLUS: &str = r#"<path d="M12 4v16m8-8H4" stroke-width="3"/>"#;
+
 fn col() -> Div {
     div().flex().flex_col().min_w_0()
 }
@@ -166,6 +170,19 @@ pub(crate) fn page(
             scroll: ScrollHandle::new(),
         };
         page.reload(cx);
+        if !demo && matches!(key, "V018" | "V017" | "V024" | "V011" | "V006" | "V029") {
+            cx.spawn(async move |weak, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(6))
+                        .await;
+                    if weak.update(cx, |o, cx| o.refresh(cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         page
     });
     view.update(cx, |o, cx| {
@@ -274,6 +291,71 @@ impl Ops {
         })
         .detach()
     }
+    // Refresh volatile rows only. Never overwrite an editor or request a
+    // second enrolment code just because the first machine is still offline.
+    fn refresh(&mut self, cx: &mut Cx) {
+        if self.busy || !self.error.is_empty() || !self.panel.is_empty() || self.data.is_null() {
+            return;
+        }
+        let key = self.id.clone();
+        match self.key {
+            "V018" => save!(self, cx, get_machines(), |o, d, cx| {
+                if o.data["enrol"]["code"].is_string()
+                    && let Some(new) = list(&d["machines"]).iter().find(|m| {
+                        !list(&o.data["machines"])
+                            .iter()
+                            .any(|old| old["id"] == m["id"])
+                    })
+                {
+                    o.go(format!("/machines/{}#info", id(new)), cx);
+                    return;
+                }
+                o.data["machines"] = d["machines"].clone()
+            }),
+            "V017"
+                if self.tab.is_empty()
+                    || matches!(self.tab.as_str(), "Sessions" | "Machine Info") =>
+            {
+                self.request(
+                    cx,
+                    move |api| async move {
+                        let (m, s) = tokio::try_join!(
+                            get_machines_id(&key).send(&api),
+                            get_machines_id_sessions(&key).send(&api)
+                        )?;
+                        Ok(json!({"machine":m.machine,"sessions":s.sessions}))
+                    },
+                    |o, d, _| {
+                        o.data["machine"] = d["machine"].clone();
+                        o.data["sessions"] = d["sessions"].clone()
+                    },
+                )
+            }
+            "V024" if machine_detail::live(&self.data["session"]) => self.reload(cx),
+            "V011" if self.tab == "Runs" && list(&self.data["deliveries"]).len() <= 50 => save!(
+                self,
+                cx,
+                get_hooks_registrations_id_deliveries(&key).query("limit", 50),
+                |o, d, _| {
+                    o.data["deliveries"] = d["deliveries"].clone();
+                    o.data["failed"] = json!(false)
+                }
+            ),
+            "V006" if self.tab == "Runs" => save!(
+                self,
+                cx,
+                get_events_id_tasks(&key),
+                |o, d, _| o.data["tasks"] = d["tasks"].clone()
+            ),
+            "V029" if self.tab == "Runs" => save!(
+                self,
+                cx,
+                get_workflows_id_tasks(&key),
+                |o, d, _| o.data["tasks"] = d["tasks"].clone()
+            ),
+            _ => {}
+        }
+    }
     fn reload(&mut self, cx: &mut Cx) {
         let key = self.key;
         let id = self.id.clone();
@@ -333,7 +415,16 @@ impl Ops {
     ) -> Row {
         let label = label.into();
         let weak = cx.weak_entity();
-        button(key.into(), label.clone(), self.p, move |_, _, cx| {
+        let key = key.into();
+        let mut palette = self.p;
+        if key.starts_with("primary-") {
+            palette.hover = if palette.stage == ui::theme::DARK.stage {
+                0xe4e4e7
+            } else {
+                0x1e2939
+            }
+        }
+        button(key, label.clone(), palette, move |_, _, cx| {
             cx.stop_propagation();
             let _ = weak.update(cx, |o, cx| {
                 if !o.busy {
@@ -348,15 +439,22 @@ impl Ops {
         .gap(px(6.))
         .justify_center()
         .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
+        .when(!label.is_empty(), |d| d.child(label))
     }
     fn primary(&self, label: &str, cx: &Cx, f: impl Fn(&mut Self, &mut Cx) + 'static) -> Row {
-        self.action(format!("primary-{label}"), label.to_uppercase(), cx, f)
+        let add = label.starts_with('+');
+        let title = label.trim_start_matches('+').trim().to_uppercase();
+        self.action(format!("primary-{label}"), "", cx, f)
+            .aria_label(title.clone())
+            .when(add, |d| d.child(icon(PLUS, 14., self.p.stage)))
+            .when(!title.is_empty(), |d| d.child(title))
+            .when(label == "+", |d| d.w(px(32.)))
+            .gap(px(8.))
             .bg(rgb(self.p.ink))
             .text_color(rgb(self.p.stage))
             .text_size(px(10.))
             .font_weight(FontWeight::BOLD)
-            .px(px(12.))
+            .px(px(if label == "+" { 0. } else { 12. }))
             .rounded(px(4.))
     }
     fn link(&self, label: impl Into<String>, path: impl Into<String>, cx: &Cx) -> Row {
@@ -439,29 +537,124 @@ impl Ops {
             .gap(px(12.))
             .flex_none()
     }
-    fn tabs(&self, tabs: &[&'static str], cx: &Cx) -> Div {
+    fn detail_heading(
+        &self,
+        root: &str,
+        path: &str,
+        title: String,
+        description: &str,
+        cx: &Cx,
+    ) -> Div {
+        let size = if self.narrow { 18. } else { 24. };
+        let h = if self.narrow { 22.5 } else { 30. };
+        col()
+            .flex_1()
+            .gap(px(4.))
+            .child(
+                line()
+                    .gap(px(6.))
+                    .h(px(h))
+                    .font_weight(FontWeight::BLACK)
+                    .text_size(px(size))
+                    .line_height(px(h))
+                    .child(
+                        self.link(root.to_owned(), path.to_owned(), cx)
+                            .font_weight(FontWeight::BLACK)
+                            .px_0()
+                            .h(px(h))
+                            .opacity(0.5),
+                    )
+                    .child(text("/", size, h, self.p.rail))
+                    .child(grow().font_family("monospace").truncate().child(title)),
+            )
+            .when(!description.is_empty(), |d| {
+                d.child(text(description.to_owned(), 12., 16., self.p.quiet).truncate())
+            })
+    }
+    fn switches(&self, tabs: &[&'static str], events: bool, cx: &Cx) -> Div {
+        let dark = self.p.stage == ui::theme::DARK.stage;
         let mut bar = line()
             .gap_0()
-            .p(px(3.))
-            .bg(rgb(self.p.hover))
-            .rounded(px(6.));
+            .p(px(if events { 3. } else { 4. }))
+            .border_1()
+            .border_color(rgb(self.p.line))
+            .bg(rgb(if dark { 0x09090b } else { 0xf3f4f6 }))
+            .rounded(px(8.))
+            .flex_none();
         for (i, &t) in tabs.iter().enumerate() {
-            let active = self.tab == t || (i == 0 && self.tab.is_empty());
+            let active = if events {
+                (self.key == "V007") == (i == 0)
+            } else {
+                self.tab == t || (i == 0 && self.tab.is_empty())
+            };
+            let label = if events {
+                t.to_owned()
+            } else {
+                t.to_uppercase()
+            };
             bar = bar.child(
-                self.action(t, t, cx, move |o, _| {
-                    o.close();
-                    o.tab = t.into()
+                self.action(t, label, cx, move |o, cx| {
+                    if events {
+                        o.go(if i == 0 { "/events" } else { "/events/hooks" }.into(), cx)
+                    } else if !active {
+                        o.close();
+                        o.tab = t.into()
+                    }
                 })
-                .h(px(26.))
-                .when(active, |d| d.bg(rgb(self.p.stage)).shadow_sm()),
+                .h(px(if events { 24. } else { 29. }))
+                .min_w(px(if events { 75. } else { 71.7 }))
+                .text_size(px(if events { 11. } else { 10. }))
+                .text_color(rgb(if active { self.p.ink } else { self.p.quiet }))
+                .when(active, |d| {
+                    d.bg(rgb(if dark { self.p.line } else { self.p.stage }))
+                        .shadow_sm()
+                }),
             )
         }
         bar
     }
+    fn tabs(&self, tabs: &[&'static str], cx: &Cx) -> Div {
+        line().child(self.switches(tabs, false, cx))
+    }
     fn search(&mut self, what: &str, cx: &mut Cx) -> Div {
-        div()
+        let editor = self.field("search", &format!("Search {what}"), "", 1, cx);
+        let empty = editor.read(cx).value().is_empty();
+        let focus = editor.focus_handle(cx);
+        let p = self.p;
+        line()
+            .relative()
+            .gap_0()
+            .h(px(32.))
             .w(px(if self.narrow { 144. } else { 224. }))
-            .child(self.field("search", &format!("Search {what}"), "", 1, cx))
+            .rounded(px(8.))
+            .overflow_hidden()
+            .bg(rgb(p.stage))
+            .border_1()
+            .border_color(rgb(p.line))
+            .pl(px(10.))
+            .child(icon(
+                r#"<circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/>"#,
+                14.,
+                p.muted,
+            ))
+            .child(grow().mr(px(-2.)).ml(px(-4.)).child(editor))
+            .when(empty, |d| {
+                d.child(
+                    text("Search", 12., 16., p.muted)
+                        .absolute()
+                        .left(px(32.))
+                        .cursor_text()
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&focus, cx)),
+                )
+            })
+            .when(!empty, |d| {
+                d.child(
+                    self.action("clear", "×", cx, |o, cx| {
+                        o.fields["search"].update(cx, |e, cx| e.set_value("", cx))
+                    })
+                    .aria_label("Clear search"),
+                )
+            })
     }
     fn group(&self, label: &str, n: usize, hint: &str, cx: &Cx) -> Div {
         let key = label.to_owned();
@@ -508,11 +701,7 @@ impl Ops {
         })
         .aria_label("Delete")
         .w(px(32.))
-        .child(icon(
-            r#"<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/>"#,
-            14.,
-            self.p.muted,
-        ))
+        .child(icon(BIN, 14., self.p.muted))
     }
     fn form(
         &self,

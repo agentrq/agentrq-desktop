@@ -136,7 +136,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             text(
                 "Machines",
                 if o.narrow { 18. } else { 24. },
-                if o.narrow { 22.5 } else { 30. },
+                if o.narrow { 23. } else { 30. },
                 p.button,
             )
             .font_weight(FontWeight::BLACK),
@@ -275,7 +275,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             row = row.child(card)
         }
         if chunk.len() < n {
-            row = row.child(grow())
+            row = row.child(grow().px(px(17.)))
         }
         page = page.child(row)
     }

@@ -67,20 +67,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         .child(
             line()
                 .justify_between()
-                .child(
-                    line()
-                        .gap_0()
-                        .p(px(3.))
-                        .rounded(px(6.))
-                        .bg(rgb(p.hover))
-                        .child(o.link("Events", "/events", cx).h(px(26.)))
-                        .child(
-                            o.link("Hooks", "/events/hooks", cx)
-                                .h(px(26.))
-                                .bg(rgb(p.stage))
-                                .shadow_sm(),
-                        ),
-                )
+                .child(o.switches(&["Events", "Hooks"], true, cx))
                 .child(o.search("hooks", cx)),
         );
     let query = o.val("search", cx).to_lowercase();
