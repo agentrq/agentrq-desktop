@@ -331,7 +331,11 @@ fn breakdown(data: &Value, color: u32, compact: bool, p: Palette, cx: &Cx) -> Di
                 )
             })
             .child(row().w(px(16.)).justify_end().when(!deleted, |d| {
-                d.child(icon(r#"<path d="M9 5l7 7-7 7"/>"#, 14., p.rail))
+                d.child(icon(
+                    r#"<path stroke-width="2.5" d="M9 5l7 7-7 7"/>"#,
+                    14.,
+                    p.rail,
+                ))
             }));
         rows = if deleted {
             rows.child(line)

@@ -5,7 +5,7 @@
 //! Workspace groups use separate destinations for the parent and each task.
 use super::*;
 use ui::rows::{MemberRow, WorkspaceRow};
-const DOWN: &str = r#"<path d="M6 9l6 6 6-6"/>"#;
+const DOWN: &str = r#"<path stroke-width="2" d="M6 9l6 6 6-6"/>"#;
 const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
 const FLOW: &str = ui::icons::WORKFLOW;
 use ui::icons::MACHINE_ICON as MACHINE;
@@ -473,7 +473,7 @@ impl Desktop {
     }
 }
 use ui::icons::WORKSPACE_ICON as VIEWS_ICON;
-const LOGO: &str = r#"<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
+const LOGO: &str = r#"<path stroke-width="2" d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
 const PANO: &str = r#"<path stroke-width="1.5" transform="rotate(-5 12 12)" d="M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4"/>"#;
 const TASKS: &str = r#"<path stroke-width="1.5" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z"/>"#;
 const STATS: &str = r#"<path stroke-width="1.5" d="M4 20V10m5.33 10V4m5.34 16v-7M20 20V8"/>"#;

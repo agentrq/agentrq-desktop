@@ -291,7 +291,11 @@ pub(super) fn header(parent: &str, title: &str, back: String, p: Palette, cx: &C
                 t.visit(cancel.clone())
             })
             .p(px(6.))
-            .child(icon(r#"<path d="M6 18L18 6M6 6l12 12"/>"#, 20., p.quiet)),
+            .child(icon(
+                r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#,
+                20.,
+                p.quiet,
+            )),
         )
 }
 pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {

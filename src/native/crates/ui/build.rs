@@ -47,12 +47,7 @@ fn main() {
                         .map(|v| v.0)
                 })
                 .unwrap_or_else(|| panic!("missing SVG path {name} in {file}"));
-            assert!(
-                path.starts_with('M')
-                    && path
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b" ,.-".contains(&c))
-            );
+            check_path(path);
             fs::write(
                 out.join(name),
                 format!(r#"<path stroke-width="{width}" d="{path}"/>"#),
@@ -60,4 +55,30 @@ fn main() {
             .unwrap();
         }
     }
+    // The integration tab uses the provider's 127-unit logo.
+    let view = "../../../agentrq/frontend/src/views/WorkspaceSettingsView.vue";
+    println!("cargo:rerun-if-changed={view}");
+    let tabs = fs::read_to_string(view).expect("read pinned settings tabs");
+    let path = tabs
+        .lines()
+        .find(|line| line.contains("id: 'slack', label:"))
+        .and_then(|line| line.split_once(r#"<path d=""#))
+        .and_then(|(_, path)| path.split_once('"'))
+        .map(|(path, _)| path)
+        .expect("settings logo path");
+    check_path(path);
+    fs::write(
+        out.join("slack"),
+        format!(r#"<path transform="scale(.18897638)" fill="black" stroke="none" d="{path}"/>"#),
+    )
+    .unwrap();
+}
+
+fn check_path(path: &str) {
+    assert!(
+        path.starts_with('M')
+            && path
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b" ,.-".contains(&c))
+    );
 }

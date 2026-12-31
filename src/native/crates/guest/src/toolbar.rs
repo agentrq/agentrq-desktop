@@ -594,13 +594,12 @@ impl Render for Panel {
 }
 const BACK: &str = r#"<path d="M15 19l-7-7 7-7"/>"#;
 const FORWARD: &str = r#"<path d="M9 5l7 7-7 7"/>"#;
-const RELOAD: &str = r#"<path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>"#;
+const RELOAD: &str = r#"<path stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>"#;
 const PERMISSIONS_TOGGLE: &str =
-    r#"<path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/>"#;
-const EXTERNAL: &str =
-    r#"<path d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>"#;
-const FULL: &str = r#"<path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>"#;
-const COLLAPSE: &str = r#"<path d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5"/>"#;
+    r#"<path stroke-width="2" d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/>"#;
+const EXTERNAL: &str = r#"<path stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>"#;
+const FULL: &str = r#"<path stroke-width="2" d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>"#;
+const COLLAPSE: &str = r#"<path stroke-width="2" d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5"/>"#;
 const CLOSE: &str = r#"<path d="M6 18L18 6M6 6l12 12"/>"#;
-const FIND_NEXT: &str = r#"<path d="M19 9l-7 7-7-7"/>"#;
-const FIND_PREVIOUS: &str = r#"<path d="M5 15l7-7 7 7"/>"#;
+const FIND_NEXT: &str = r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#;
+const FIND_PREVIOUS: &str = r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#;

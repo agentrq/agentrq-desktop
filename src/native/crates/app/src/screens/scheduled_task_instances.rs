@@ -267,7 +267,11 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         t.visit(back.clone())
     })
     .h(px(28.))
-    .child(icon(r#"<path d="M15 19l-7-7 7-7"/>"#, 18., p.quiet));
+    .child(icon(
+        r#"<path stroke-width="2.5" d="M15 19l-7-7 7-7"/>"#,
+        18.,
+        p.quiet,
+    ));
     let Some(task) = list(&data, "tasks")
         .iter()
         .find(|v| string(v, "id") == key.id)

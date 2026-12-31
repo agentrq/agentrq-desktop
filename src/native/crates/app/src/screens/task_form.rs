@@ -945,7 +945,7 @@ pub(super) fn render(
         ),
         (
             "Wait for",
-            r#"<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>"#,
+            r#"<g stroke-width="2.5"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></g>"#,
         ),
         (
             "On completion",

@@ -19,7 +19,7 @@ use std::time::Instant;
 pub mod input;
 use input::Field;
 
-const CHECK: &str = r#"<path d="M5 13l4 4L19 7"/>"#;
+const CHECK: &str = r#"<path stroke-width="2.5" d="M5 13l4 4L19 7"/>"#;
 const WAIT: &str = WAITING_ICON;
 const BUTTONS: [&str; 11] = [
     "Save", "Edit", "Cancel", "Actions", "Delete", "Deny", "Send", "Later", "Deny", "Open", "Close",

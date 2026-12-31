@@ -14,9 +14,8 @@ const LANES: [(&str, &str, u32); 5] = [
     ("blocked", "Blocked", 0xfb2c36),
     ("completed", "Done", 0x00c950),
 ];
-const BOT: &str = r#"<path d="M12 8V4H8M2 14h2M20 14h2M15 13v2M9 13v2"/><rect width="16" height="12" x="4" y="8" rx="2"/>"#;
-const PERSON: &str =
-    r#"<path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>"#;
+const BOT: &str = ui::icons::AGENT;
+const PERSON: &str = ui::icons::PERSON;
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Scope {
     workspace: String,

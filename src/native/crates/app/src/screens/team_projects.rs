@@ -265,6 +265,13 @@ fn status_mark(p: &Page, status: &str) -> gpui::Svg {
         }
     };
     let frame = r#"<path stroke-width="1.75" d="m12 2 9.5 4v12L12 22l-9.5-4V6z"/>"#;
+    if matches!(status, "blocked" | "completed") {
+        let solid = r#"<path stroke-linejoin="round" stroke-width="1.75" fill="black" d="m12 2 9.5 4v12L12 22l-9.5-4V6z"/>"#;
+        let mask = format!(
+            r##"<mask id="project"><rect width="24" height="24" fill="white" stroke="none"/>{shape}</mask><g mask="url(#project)">{solid}</g>"##
+        );
+        return icon(&mask, 14., ink);
+    }
     icon(&format!("{frame}{shape}"), 14., ink)
 }
 

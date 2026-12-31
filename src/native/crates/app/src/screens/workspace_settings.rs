@@ -47,11 +47,7 @@ pub(super) const TABS: &[(&str, &str, &str)] = &[
         "Git Sync",
         r#"<path stroke-width="2" d="M6 3v12M18 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM18 9a9 9 0 01-9 9"/>"#,
     ),
-    (
-        "slack",
-        "Slack",
-        r#"<path stroke-width="2" d="M8 3v8M16 13v8M3 16h8M13 8h8M3 8h2M19 16h2M16 3v2M8 19v2"/>"#,
-    ),
+    ("slack", "Slack", ui::icons::SLACK),
     (
         "input",
         "Input",

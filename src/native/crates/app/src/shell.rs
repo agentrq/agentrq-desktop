@@ -47,7 +47,7 @@ mod task_list;
 mod work;
 
 const BACK: &str = r#"<path stroke-width="2" d="M15 19l-7-7 7-7"/>"#;
-const PLUS: &str = r#"<path d="M5 12h14m-7-7v14"/>"#;
+const PLUS: &str = r#"<path stroke-width="2" d="M5 12h14m-7-7v14"/>"#;
 use ui::icons::SEARCH;
 #[derive(Clone, Copy, PartialEq)]
 enum Popup {
