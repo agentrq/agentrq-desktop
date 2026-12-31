@@ -361,24 +361,71 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
     #[cfg(feature = "voice")]
     if tab == "input" {
         let key = format!("stt_lang_{id}");
-        body = body
-            .child(field_row(
-                t,
-                "Voice Input Language",
-                string(dev, &key),
-                1,
-                p,
-                cx,
-            ))
-            .child(chip("Save language", false, p, cx, move |t, _, cx| {
-                t.dispatch(Command::Device(
-                    json!({(key.clone()):t.work.value("Voice Input Language",cx)}),
-                ))
-            }));
-        body = body.child(hint(
-            "Enter a language code such as en or de, or auto for the system language.",
-            p,
-        ));
+        let saved = t
+            .voice_languages
+            .get(id)
+            .map_or(string(dev, &key), String::as_str);
+        let choices = voice::languages();
+        let &(selected, ref name) = choices
+            .iter()
+            .find(|(code, _)| *code == saved)
+            .unwrap_or(&choices[0]);
+        let open = t.work.enabled("voice-menu", false);
+        let mut selector = column()
+            .gap(px(8.))
+            .child(caps("Voice Input Language", p.quiet))
+            .child(
+                button(
+                    "voice-language",
+                    "Voice Input Language",
+                    p,
+                    cx,
+                    move |t, _, _| {
+                        t.work.set("voice-menu", (!open).to_string());
+                    },
+                )
+                .max_w(px(320.))
+                .h(px(40.))
+                .px(px(12.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .child(text(name.clone(), 13., 20., p.ink).flex_1())
+                .child(icon(r#"<path d="M6 9l6 6 6-6"/>"#, 14., p.quiet)),
+            );
+        if open {
+            let mut menu = column()
+                .id("voice-languages")
+                .max_w(px(320.))
+                .max_h(px(210.))
+                .overflow_y_scroll();
+            for &(code, ref name) in choices {
+                let key = key.clone();
+                let id = id.to_owned();
+                menu = menu.child(
+                    button(
+                        format!("voice-lang-{code}"),
+                        name.clone(),
+                        p,
+                        cx,
+                        move |t, _, _| {
+                            t.work.set("voice-menu", "false");
+                            if t.demo {
+                                t.voice_languages.insert(id.clone(), code.into());
+                            } else {
+                                t.dispatch(Command::Device(json!({(key.clone()):code})));
+                            }
+                        },
+                    )
+                    .flex_none()
+                    .h(px(28.))
+                    .px(px(12.))
+                    .when(selected == code, |d| d.bg(rgb(p.line)))
+                    .child(text(name.clone(), 13., 18., p.ink)),
+                );
+            }
+            selector = selector.child(menu);
+        }
+        body = body.child(selector.child(hint("The language you speak when using the mic.", p)));
         match dictation::model() {
             Ok(model) if model.installed() => {
                 body = body.child(chip(

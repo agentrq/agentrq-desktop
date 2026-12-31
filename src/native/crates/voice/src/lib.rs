@@ -89,6 +89,27 @@ fn dictate(
     transcribe(data, &samples, lang, tx)
 }
 
+/// Use the decoder's language table for the settings menu so a choice always
+/// maps back to an installed language code.
+pub fn languages() -> &'static [(&'static str, String)] {
+    static CHOICES: std::sync::OnceLock<Vec<(&str, String)>> = std::sync::OnceLock::new();
+    CHOICES.get_or_init(|| {
+        let mut options = (0..=whisper_rs::get_lang_max_id())
+            .filter_map(|id| {
+                let code = whisper_rs::get_lang_str(id)?;
+                let mut name = whisper_rs::get_lang_str_full(id)?.to_owned();
+                if let Some(first) = name.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                Some((code, format!("{name} ({code})")))
+            })
+            .collect::<Vec<_>>();
+        options.sort_by(|a, b| a.1.cmp(&b.1));
+        options.insert(0, ("auto", "Use system language".into()));
+        options
+    })
+}
+
 fn language(saved: &str, system: &str) -> &'static str {
     whisper_rs::install_logging_hooks();
     let code = |s: &str| {
@@ -141,6 +162,16 @@ mod tests {
     use super::*;
     #[test]
     fn workspace_then_system_then_english() {
+        let choices = languages();
+        assert_eq!(choices[0].0, "auto");
+        assert!(
+            choices
+                .iter()
+                .any(|(code, label)| *code == "de" && label == "German (de)")
+        );
+        for (code, _) in &choices[1..] {
+            assert_eq!(language(code, "en"), *code);
+        }
         assert_eq!(language("de", "en-US"), "de");
         assert_eq!(language("auto", "pt_BR"), "pt");
         assert_eq!(language("", "es-419"), "es");
