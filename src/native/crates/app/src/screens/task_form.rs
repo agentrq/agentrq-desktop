@@ -608,7 +608,7 @@ fn grip(side: Edge, size: f32, p: Palette, cx: &Cx) -> Stateful<Div> {
                     t.work.form_size.drag = None;
                 } else {
                     let start = if vertical { e.position.y } else { e.position.x };
-                    t.work.form_size.drag = Some((side, start.as_f32(), size));
+                    t.work.form_size.drag = Some((side, ui::scale::units(start), size));
                 }
                 t.work.set("expanded", "false");
 
@@ -1104,8 +1104,8 @@ pub(super) fn render(
                     if phase.capture() {
                         let _ = drag.update(cx, |t, cx| {
                             t.work.form_size.resize(
-                                e.position.x.as_f32(),
-                                e.position.y.as_f32(),
+                                ui::scale::units(e.position.x),
+                                ui::scale::units(e.position.y),
                                 room,
                                 limit,
                             );

@@ -9,6 +9,7 @@ pub mod gallery;
 pub mod headless;
 pub mod icons;
 pub mod picker;
+pub mod scale;
 pub mod theme;
 pub mod typography;
 

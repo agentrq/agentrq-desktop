@@ -4,6 +4,7 @@
 
 //! Standalone fields and controlled toggles. Schedule values are local wall times.
 //! The owner supplies today's date and handles timezone conversion on submit.
+use crate::scale::px;
 use crate::{
     editor::{Editor, EditorEvent, Mode},
     icons::{AGENT, icon},
@@ -505,7 +506,7 @@ impl Render for Select {
                 &self.scroll,
                 rows.len(),
                 38.,
-                area.size.height.as_f32(),
+                crate::scale::units(area.size.height),
                 None,
             );
             list = list.when(above > px(0.), |d| d.child(div().h(above).flex_none()));

@@ -6,6 +6,7 @@
 //! Subscribe to EditorEvent for intent. Owners decide when to clear a submitted draft.
 mod buffer;
 mod layout;
+use crate::scale::px;
 use crate::{
     icons::icon,
     rows::{button, text},
@@ -200,7 +201,7 @@ impl Editor {
     }
     fn hit(&self, pos: Point<Pixels>) -> usize {
         let rel = pos - self.bounds.origin + self.scroll;
-        let i = (f32::from(rel.y) / self.line_height()).floor() as usize;
+        let i = (crate::scale::units(rel.y) / self.line_height()).floor() as usize;
         self.rows
             .get(i)
             .map_or(self.value().len(), |r| r.hit(rel.x))

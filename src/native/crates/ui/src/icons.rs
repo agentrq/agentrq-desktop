@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Shared artwork from the pinned frontend and its toolbar and navigation paths.
+use crate::scale::px;
 use crate::theme::{MARK, Palette, Tone};
-use gpui::{Svg, prelude::*, px, rgb, svg};
+use gpui::{Svg, prelude::*, rgb, svg};
 
 pub const SEARCH: &str = include_str!(concat!(env!("OUT_DIR"), "/search"));
 pub const FILTERS: &str = include_str!(concat!(env!("OUT_DIR"), "/filters"));

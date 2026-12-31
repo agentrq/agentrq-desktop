@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! ItemPicker navigation and useAnchoredMenu in window-local logical pixels.
-use gpui::{Bounds, Pixels, point, px, size};
+use crate::scale::px;
+use gpui::{Bounds, Pixels, point, size};
 use std::time::{Duration, Instant};
 
 pub type Rect = Bounds<Pixels>;

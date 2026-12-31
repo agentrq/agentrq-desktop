@@ -368,7 +368,7 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                     *moved = true;
                     let pos = *origin + delta;
                     o.data["positions"][&*key] =
-                        json!({"x":pos.x.as_f32().max(0.),"y":pos.y.as_f32().max(0.)});
+                        json!({"x":ui::scale::units(pos.x).max(0.),"y":ui::scale::units(pos.y).max(0.)});
                     cx.notify()
                 }
             }))

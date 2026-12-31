@@ -5,9 +5,10 @@
 use super::{Card, Status, V, View, edit, json, string, valid_date};
 use chrono::{Datelike, Duration, Months, NaiveDate, NaiveTime};
 use gpui::{
-    App, Context, Entity, Subscription, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+    App, Context, Entity, Subscription, Window, anchored, deferred, div, point, prelude::*, rgb,
 };
 use std::{cell::RefCell, rc::Rc};
+use ui::scale::px;
 use ui::{
     overlay::{Kind, Options, Outcome, Overlay},
     rows::button,

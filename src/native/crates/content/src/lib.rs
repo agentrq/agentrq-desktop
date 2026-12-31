@@ -13,6 +13,7 @@ pub mod preview;
 use gpui::{prelude::*, *};
 pub use markdown::*;
 use std::{cell::RefCell, ops::Range, rc::Rc};
+use ui::scale::px;
 use ui::theme::{Palette, face};
 
 #[derive(Debug, Clone, PartialEq)]

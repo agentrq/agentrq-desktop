@@ -134,8 +134,8 @@ impl Desktop {
                 self.workspace_page(
                     main,
                     p,
-                    w.viewport_size().width.as_f32(),
-                    w.viewport_size().height.as_f32(),
+                    ui::scale::units(w.viewport_size().width),
+                    ui::scale::units(w.viewport_size().height),
                     cx,
                 )
             }
@@ -222,7 +222,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, canvas};
-        let room = w.viewport_size().width.as_f32();
+        let room = ui::scale::units(w.viewport_size().width);
         let width = self.chat_width(room);
         let handle = row()
             .id("chat-splitter")
@@ -262,7 +262,7 @@ impl Desktop {
                 MouseButton::Left,
                 cx.listener(move |t, e: &MouseDownEvent, _, cx| {
                     if e.click_count == 1 {
-                        t.pages.sizing_chat = Some(width - f32::from(e.position.x));
+                        t.pages.sizing_chat = Some(width - ui::scale::units(e.position.x));
                     } else {
                         t.pages.sizing_chat = None;
                         t.pages.chat_width = Some(480.);
@@ -299,7 +299,8 @@ impl Desktop {
                         w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                             if phase.capture() {
                                 let _ = drag.update(cx, |t, cx| {
-                                    t.pages.chat_width = Some(offset + f32::from(e.position.x));
+                                    t.pages.chat_width =
+                                        Some(offset + ui::scale::units(e.position.x));
                                     t.pages.chat_width = Some(t.chat_width(room));
                                     cx.notify()
                                 });

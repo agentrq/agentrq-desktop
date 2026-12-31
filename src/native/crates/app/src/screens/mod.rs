@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Dispatch the fixture IDs used by routes.tsv to independent screen modules.
-use gpui::{Div, FontWeight, div, prelude::*, px};
+use gpui::{Div, FontWeight, div, prelude::*};
+use ui::scale::px;
 
 pub(crate) mod account;
 mod account_delete;
@@ -12,7 +13,6 @@ mod account_icons;
 pub(crate) mod account_notifications;
 mod account_organization;
 mod account_settings;
-pub(crate) mod operations;
 mod billing;
 mod git_hub_callback;
 mod git_lab_callback;
@@ -24,6 +24,7 @@ mod new_organization;
 mod no_organization;
 mod no_plan;
 mod not_found;
+pub(crate) mod operations;
 mod slack_callback;
 mod team_issue;
 mod team_new;

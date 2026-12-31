@@ -5,6 +5,7 @@
 //! Timeline entries are snapshots. Only the owning screen changes their status.
 use crate::{Action, Document, View};
 use gpui::{prelude::*, *};
+use ui::scale::px;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Decision {

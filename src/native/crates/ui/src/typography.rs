@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Shared Inter styles from the pinned views, ModalShell and formStyles.
+use crate::scale::px;
 use crate::{
     rows::tracked,
     theme::{DARK, Palette},
 };
-use gpui::{Div, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui::{Div, FontWeight, SharedString, div, prelude::*, rgb};
 
 #[derive(Clone, Copy)]
 pub enum Style {

@@ -179,7 +179,7 @@ pub(super) fn columns(w: f32) -> usize {
         + 1
 }
 pub(super) fn width(t: &Desktop, w: &Window) -> f32 {
-    let full = w.viewport_size().width.as_f32();
+    let full = ui::scale::units(w.viewport_size().width);
     if full < 1024. {
         return full - 16.;
     }

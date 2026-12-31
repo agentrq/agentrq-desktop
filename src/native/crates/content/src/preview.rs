@@ -5,6 +5,7 @@
 //! Text files below the byte limit and host-resolved images.
 use crate::{Action, Block, Document, Kind, Line, View, code, markdown::Style};
 use gpui::{prelude::*, *};
+use ui::scale::px;
 
 pub const LIMIT: usize = 64 * 1024;
 #[derive(Debug, Clone, PartialEq)]

@@ -78,7 +78,7 @@ pub(crate) fn mount(
             .detach();
         }
         page.dark = dark;
-        page.p = if dark { theme::DARK } else { theme::LIGHT };
+        page.p = theme::palette(dark);
         page.compact = window.viewport_size().width < px(1024.);
         page.tight = window.viewport_size().width < px(640.);
         page.small = window.viewport_size().width < px(768.);
@@ -690,7 +690,7 @@ impl Page {
     }
 }
 
-pub(super) use gpui::px;
+pub(super) use ui::scale::px;
 pub(super) fn row() -> Div {
     div().flex().flex_wrap().items_center().gap(px(8.))
 }

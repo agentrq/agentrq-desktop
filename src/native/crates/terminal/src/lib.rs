@@ -273,7 +273,10 @@ impl Terminal {
                     .await;
                 if weak
                     .update(cx, |this, cx| {
-                        if this.status() == Status::Live && this.frame.cursor.is_some() {
+                        if !cx.reduce_motion()
+                            && this.status() == Status::Live
+                            && this.frame.cursor.is_some()
+                        {
                             this.blink = !this.blink;
                             cx.notify();
                         }
@@ -353,12 +356,16 @@ impl Render for Terminal {
         } else {
             (0xfafafa, 0x27272a, 0xe4e4e7, 0xf4f4f5, 0xd4d4d8, 0x71717a)
         };
-        let compact = window.viewport_size().width < px(768.);
+        let compact = window.viewport_size().width < ui::scale::px(768.);
         let ts = cx.text_system();
-        let w = f32::from(ts.layout_width(ts.resolve_font(&font(ui::fonts::MONO)), px(13.), 'M'))
-            .round()
-            .max(1.);
-        let h = 16.;
+        let w = f32::from(ts.layout_width(
+            ts.resolve_font(&font(ui::fonts::MONO)),
+            ui::scale::px(13.),
+            'M',
+        ))
+        .round()
+        .max(1.);
+        let h = f32::from(ui::scale::px(16.));
         let bounds = self.bounds.clone();
         let tx = self.tx.clone();
         let pos = {
@@ -373,7 +380,7 @@ impl Render for Terminal {
             .flex_1()
             .overflow_hidden()
             .font_family(ui::fonts::MONO)
-            .text_size(px(13.))
+            .text_size(ui::scale::px(13.))
             .line_height(px(h))
             .child(
                 canvas(
@@ -457,7 +464,7 @@ impl Render for Terminal {
         let snapshot = self.frame.clone();
         let selection = self.selection;
         let focused = self.focus.is_focused(window);
-        let blink = self.blink;
+        let blink = self.blink || cx.reduce_motion();
         grid = grid.child(
             canvas(
                 |_, _, _| (),
@@ -536,7 +543,7 @@ impl Render for Terminal {
                                 };
                                 window.text_system().shape_line(
                                     text.to_owned().into(),
-                                    px(13.),
+                                    ui::scale::px(13.),
                                     &[run],
                                     None,
                                 )

@@ -166,8 +166,8 @@ impl Desktop {
             );
         let team_mode = !self.team().is_empty();
         let scroll = self.scrolls.entry("navigation".into()).or_default();
-        let top = -scroll.offset().y.as_f32();
-        let bottom = top + window.viewport_size().height.as_f32();
+        let top = -ui::scale::units(scroll.offset().y);
+        let bottom = top + ui::scale::units(window.viewport_size().height);
         // Overview, three links and the workspace heading precede the groups.
         let mut y = 40. + if team_mode { 2. } else { 3. } * 30. + 36.;
         let mut skipped = 0.;

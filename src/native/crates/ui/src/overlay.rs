@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Mount an Overlay as the last child of a window-sized root. Drop it on Outcome.
+use crate::scale::px;
 use crate::{
     Next, Previous,
     editor::{Editor, EditorEvent, Mode},

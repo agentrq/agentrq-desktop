@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use super::*;
+use ui::scale::px;
 use ui::{
     icons::icon,
-    theme::{DARK, LIGHT, Palette},
+    theme::{Palette, palette},
 };
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 
@@ -373,7 +374,7 @@ impl Panel {
 }
 impl Render for Panel {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = if self.dark { DARK } else { LIGHT };
+        let p = palette(self.dark);
         if self.last.is_none() && self.url.is_empty() && !self.closed {
             self.address.update(cx, |field, cx| field.select_all(w, cx));
             self.last = Some(Rect::default());
@@ -492,7 +493,7 @@ impl Render for Panel {
                 .flex_1(),
             )
         }
-        let right = f32::from(w.viewport_size().width);
+        let right = ui::scale::units(w.viewport_size().width);
         let room = (right - self.inset).max(0.);
         let width = if self.full {
             room
@@ -566,7 +567,7 @@ impl Render for Panel {
                             w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                                 if phase.capture() {
                                     let _ = drag.update(cx, |this, cx| {
-                                        this.width = Some(right - f32::from(e.position.x));
+                                        this.width = Some(right - ui::scale::units(e.position.x));
                                         cx.notify()
                                     });
                                 }

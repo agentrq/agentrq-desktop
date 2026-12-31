@@ -291,7 +291,7 @@ impl Desktop {
             .flex_none()
             .child(header)
             .child(self.message(&key, 0, p, narrow, w, cx));
-        let width = w.viewport_size().width.as_f32();
+        let width = ui::scale::units(w.viewport_size().width);
         let compact_composer =
             width < 640. || (width >= 1024. && router::resolve(&self.path).chat.is_some());
         let composer = if self.trajectory {

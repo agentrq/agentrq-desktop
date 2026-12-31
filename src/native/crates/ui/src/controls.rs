@@ -4,6 +4,7 @@
 
 //! Interactive specimens. The grid positions belong to the comparison sheet.
 //! Keep control styling, activation and popup geometry independent of it.
+use crate::scale::px;
 use crate::{
     icons::*,
     picker::{Picker, Rect, place, rect},
@@ -11,7 +12,7 @@ use crate::{
 };
 use gpui::{
     BoxShadow, Context, Div, FocusHandle, MouseButton, Role, ScrollHandle, Stateful, Toggled,
-    Window, div, prelude::*, px, rgb, rgba, size,
+    Window, div, prelude::*, rgb, rgba, size,
 };
 use std::time::Instant;
 

@@ -433,3 +433,48 @@ fn finder_returns_to_the_editor_and_leaves_modified_keys_alone(cx: &mut TestAppC
         assert!(previous.is_focused(w));
     });
 }
+
+#[gpui::test]
+fn zoom_preserves_sign_in_controls_and_device_scale(cx: &mut TestAppContext) {
+    use system::ActionId::{ResetZoom, ZoomIn, ZoomOut};
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/login".into(), true, false));
+    cx.simulate_resize(size(gpui::px(820.), gpui::px(720.)));
+    cx.simulate_accessibility_activation();
+    let names = |snapshot: &serde_json::Value| {
+        snapshot["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|node| {
+                node["aria"]["on_action"].as_array()?;
+                node["aria"]["label"].as_str().map(str::to_owned)
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let original = names(&tree(cx));
+    assert!(original.len() >= 5);
+    let device = cx.update(|w, _| w.scale_factor());
+    app.update_in(cx, |app, _, cx| {
+        for _ in 0..20 {
+            app.system_action(ZoomIn);
+        }
+        assert_eq!(app.zoom.factor(), 2.);
+        cx.notify();
+    });
+    let zoomed = tree(cx);
+    assert_eq!(names(&zoomed), original);
+    assert_eq!(px(16.), gpui::px(32.));
+    assert_eq!(cx.update(|w, _| w.scale_factor()), device);
+    for _ in 0..zoomed["frame"]["tab_stop_count"].as_u64().unwrap() {
+        cx.simulate_keystrokes("tab");
+        assert!(!focused_label(cx).is_empty());
+    }
+    app.update_in(cx, |app, _, cx| {
+        app.system_action(ZoomOut);
+        assert!(app.zoom.factor() < 2.);
+        app.system_action(ResetZoom);
+        cx.notify();
+    });
+    tree(cx);
+    assert_eq!(px(16.), gpui::px(16.));
+}

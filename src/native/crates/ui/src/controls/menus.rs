@@ -101,7 +101,7 @@ impl Controls {
         let text_width = measure(window, &label, 12., 400);
         let trigger_width = (text_width + 36.).min(192.);
         let anchor = if tool {
-            rect(16., f32::from(view.height) - 56., 28., 28.)
+            rect(16., crate::scale::units(view.height) - 56., 28., 28.)
         } else {
             rect(16., 528., trigger_width, 32.)
         };
@@ -195,7 +195,14 @@ impl Controls {
         } else {
             Rect::new(Default::default(), view)
         };
-        let composer = tool.then(|| rect(16., 0., f32::from(view.width) - 32., view.height.into()));
+        let composer = tool.then(|| {
+            rect(
+                16.,
+                0.,
+                crate::scale::units(view.width) - 32.,
+                crate::scale::units(view.height),
+            )
+        });
         let pos = place(
             anchor,
             area,
@@ -248,9 +255,10 @@ impl Controls {
             );
         }
         let mut list = div()
-            .when(content > f32::from(pos.size.height) - chrome, |el| {
-                el.pr(px(6.))
-            })
+            .when(
+                content > crate::scale::units(pos.size.height) - chrome,
+                |el| el.pr(px(6.)),
+            )
             .id("options")
             .role(Role::ListBox)
             .aria_label("Workspace")
@@ -271,7 +279,7 @@ impl Controls {
             &self.list,
             rows.len(),
             28.,
-            pos.size.height.as_f32(),
+            crate::scale::units(pos.size.height),
             sep,
         );
         list = list.when(a > px(0.), |d| d.child(div().h(a).flex_none()));
@@ -280,9 +288,9 @@ impl Controls {
             let checked = self.picker.checked(index);
             let active = self.picker.active == Some(i);
             let detail = self.preview && index == 1;
-            let room = f32::from(pos.size.width)
+            let room = crate::scale::units(pos.size.width)
                 - 26.
-                - if content > f32::from(pos.size.height) - chrome {
+                - if content > crate::scale::units(pos.size.height) - chrome {
                     6.
                 } else {
                     0.
@@ -355,7 +363,7 @@ impl Controls {
             }
             list = list.child(row.child(option));
         }
-        let height = (f32::from(pos.size.height) - chrome).max(0.);
+        let height = (crate::scale::units(pos.size.height) - chrome).max(0.);
         list = list.when(b > px(0.), |d| d.child(div().h(b).flex_none()));
         popup = popup.child(list);
         if height < content {
@@ -366,7 +374,7 @@ impl Controls {
     }
 
     fn scrollbar(&self, height: f32, content: f32, top: f32, cx: &Context<Self>) -> Stateful<Div> {
-        let offset = f32::from(-self.list.offset().y);
+        let offset = crate::scale::units(-self.list.offset().y);
         let ratio = height / content;
         let dark = self.dark;
         div()
@@ -460,7 +468,10 @@ impl Controls {
         let p = self.palette();
         let shift = px(baseline_shift(window.scale_factor()));
         let size = window.viewport_size();
-        let (w, h) = (f32::from(size.width), f32::from(size.height));
+        let (w, h) = (
+            crate::scale::units(size.width),
+            crate::scale::units(size.height),
+        );
         let wide = w >= 672.;
         let count = self.blockers.len();
         let width = if count == 0 {

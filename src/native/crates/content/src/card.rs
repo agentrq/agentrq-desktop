@@ -9,6 +9,7 @@ use gpui::{prelude::*, *};
 use serde_json::{Value as V, json};
 use std::collections::HashMap;
 use ui::editor::{Editor, EditorEvent, Mode};
+use ui::scale::px;
 pub(crate) type Editors = HashMap<(String, String), (Entity<Editor>, Subscription)>;
 
 #[derive(Clone, Debug, PartialEq)]

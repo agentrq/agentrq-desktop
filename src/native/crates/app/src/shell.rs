@@ -11,9 +11,10 @@ use crate::{
 use gpui::{
     ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
     KeyDownEvent, PathPromptOptions, Role, ScrollHandle, SharedString, Stateful, Window, div, list,
-    prelude::*, px, rgb, rgba,
+    prelude::*, rgb, rgba,
 };
 use std::collections::{HashMap, HashSet};
+use ui::scale::px;
 use ui::{
     icons::{self, icon},
     theme::{self, Palette, Tone},
@@ -28,6 +29,8 @@ mod composer;
 mod dictation;
 #[path = "keyboard.rs"]
 mod keyboard;
+#[path = "preferences.rs"]
+mod preferences;
 use actions::Change;
 #[path = "connection.rs"]
 mod connection;
@@ -82,6 +85,9 @@ pub struct Desktop {
     lists: HashMap<String, gpui::ListState>,
     sections: ui::virtual_list::Sections,
     dark: bool,
+    contrast: bool,
+    text_scale: f32,
+    zoom: system::Zoom,
     menu: bool,
     collapsed: bool,
     folded: HashSet<String>,
@@ -288,6 +294,9 @@ impl Desktop {
             lists: HashMap::new(),
             sections: Default::default(),
             dark,
+            contrast: false,
+            text_scale: 1.,
+            zoom: Default::default(),
             menu: false,
             collapsed: false,
             folded: HashSet::new(),
@@ -517,7 +526,7 @@ impl Desktop {
                     content: None,
                     actions: entries.iter().map(|(label, _)| label.clone()).collect(),
                 };
-                let p = if self.dark { theme::DARK } else { theme::LIGHT };
+                let p = theme::palette(self.dark);
                 let overlay = cx.new(|cx| Overlay::open(options, p, _w, cx));
                 cx.subscribe_in(&overlay, _w, move |this, _, event, _, cx| {
                     this.commands = None;
@@ -1017,8 +1026,14 @@ impl Desktop {
 
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = if self.dark { theme::DARK } else { theme::LIGHT };
-        let width = w.viewport_size().width.as_f32();
+        ui::scale::configure(
+            self.zoom.factor(),
+            self.text_scale.max(cx.text_scale_factor()),
+        );
+        w.set_rem_size(px(16.));
+        theme::set_high_contrast(self.contrast);
+        let p = theme::palette(self.dark);
+        let width = ui::scale::units(w.viewport_size().width);
         let compact = width < 1024.;
         if self.demo || self.connection.signed {
             self.sync_guest(w, cx);
@@ -1148,9 +1163,13 @@ impl Render for Desktop {
                         w,
                         cx,
                     ),
-                    Outlet::Workspace => {
-                        self.workspace_page(id, p, width, w.viewport_size().height.as_f32(), cx)
-                    }
+                    Outlet::Workspace => self.workspace_page(
+                        id,
+                        p,
+                        width,
+                        ui::scale::units(w.viewport_size().height),
+                        cx,
+                    ),
                     Outlet::Boards => self.board_page(id, p, compact, w, cx),
                     Outlet::Connect | Outlet::Login => self.tasks(p, narrow, cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
@@ -1326,6 +1345,7 @@ impl Desktop {
     pub(crate) fn system_action(&mut self, action: system::ActionId) {
         use system::ActionId::*;
         match action {
+            ResetZoom | ZoomIn | ZoomOut => self.zoom.apply(action),
             LogOut => self.dispatch(Command::Logout),
             NewTask => self.popup = Some(Popup::New),
             ToggleSidePanel => self.panel = !self.panel,

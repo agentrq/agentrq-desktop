@@ -5,7 +5,7 @@
 use agentrq_desktop_core::window_state::{
     self as state, WindowState, WindowStateFile, WindowStateStore,
 };
-use gpui::{App, Bounds, PathPromptOptions, Pixels, Window, WindowBounds, point, px, size};
+use gpui::{App, Bounds, PathPromptOptions, Pixels, WindowBounds, point, px, size};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -145,11 +145,13 @@ impl Default for Zoom {
     }
 }
 impl Zoom {
-    pub fn apply(&mut self, action: super::ActionId, window: &mut Window) {
+    pub fn factor(&self) -> f32 {
+        self.0 as f32 / 100.
+    }
+    pub fn apply(&mut self, action: super::ActionId) {
         if let Some(direction) = action.zoom_direction() {
             let next = agentrq_desktop_core::window_view::next_zoom(self.0, direction);
-            window.set_scale_factor(window.scale_factor() * next as f32 / self.0 as f32);
-            self.0 = next;
+            self.0 = next.min(200);
         }
     }
 }

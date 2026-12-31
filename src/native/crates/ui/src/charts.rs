@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Native ChartSVG and HeatmapChart. Bucket dates and hours use the caller's clock.
+use crate::scale::px;
 use crate::{
     rows::text,
     theme::{DARK, Palette},
@@ -573,7 +574,9 @@ impl Render for Chart {
                 )
             })
             .on_key_down(cx.listener(move |v, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.modifiers != Modifiers::default() { return; }
+                if e.keystroke.modifiers != Modifiers::default() {
+                    return;
+                }
                 let delta = match e.keystroke.key.as_str() {
                     "left" => -stride,
                     "right" => stride,

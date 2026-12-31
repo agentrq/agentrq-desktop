@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Presentation only. Supply stable IDs, localized labels and callbacks from the view.
+use crate::scale::px;
 use crate::{icons::*, theme::*};
 use gpui::{prelude::*, *};
 
@@ -729,7 +730,9 @@ pub fn tabs(
                     key(j, w, cx);
                     cx.stop_propagation()
                 })
-                .when(i == selected, |d| d.bg(rgb(p.stage)).shadow(crate::theme::shadow_sm()))
+                .when(i == selected, |d| {
+                    d.bg(rgb(p.stage)).shadow(crate::theme::shadow_sm())
+                })
                 .px(px(10.))
                 .h(px(24.))
                 .child(text(

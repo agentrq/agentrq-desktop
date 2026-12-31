@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Measured GPUI list. Use unique, stable keys even when titles change.
+use crate::scale::px;
 use gpui::{prelude::*, *};
 
 pub struct VirtualList<K> {
@@ -205,7 +206,7 @@ impl Section {
                     canvas(
                         move |bounds, _, _| {
                             heights.borrow_mut().heights[i] =
-                                bounds.size.height.as_f32().max(1.) + gap;
+                                crate::scale::units(bounds.size.height).max(1.) + gap;
                         },
                         |_, _, _, _| {},
                     )
@@ -220,8 +221,8 @@ impl Section {
                     let clip = window.content_mask().bounds;
                     let mut data = state.borrow_mut();
                     let next = data.range(
-                        (clip.top() - bounds.top()).as_f32(),
-                        (clip.bottom() - bounds.top()).as_f32(),
+                        crate::scale::units(clip.top() - bounds.top()),
+                        crate::scale::units(clip.bottom() - bounds.top()),
                     );
                     if next != range {
                         data.visible = next;
@@ -263,7 +264,7 @@ pub(crate) fn menu_rows(
     viewport: f32,
     separator: Option<usize>,
 ) -> (std::ops::Range<usize>, Pixels, Pixels) {
-    let top = (-handle.offset().y.as_f32()).max(0.);
+    let top = (-crate::scale::units(handle.offset().y)).max(0.);
     let hidden = ((top / height) as usize).saturating_sub(2);
     let count = (viewport / height).ceil() as usize + 5;
     let start = hidden.min(len.saturating_sub(count));
@@ -281,8 +282,10 @@ pub(crate) fn menu_rows(
 
 pub(crate) fn reveal(handle: &ScrollHandle, top: f32, height: f32) {
     let mut offset = handle.offset();
-    let room = handle.bounds().size.height.as_f32().max(height);
-    offset.y = px(offset.y.as_f32().clamp(-top, room - top - height).min(0.));
+    let room = crate::scale::units(handle.bounds().size.height).max(height);
+    offset.y = px(crate::scale::units(offset.y)
+        .clamp(-top, room - top - height)
+        .min(0.));
     handle.set_offset(offset);
 }
 

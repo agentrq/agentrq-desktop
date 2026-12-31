@@ -51,6 +51,42 @@ pub struct Palette {
     pub ring: u32,
     pub menu_hover: u32,
 }
+thread_local! { static CONTRAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+pub fn set_high_contrast(enabled: bool) {
+    CONTRAST.set(enabled);
+}
+
+pub fn palette(dark: bool) -> Palette {
+    let base = if dark { DARK } else { LIGHT };
+    if !CONTRAST.get() {
+        return base;
+    }
+    let ink = if dark { 0xffffff } else { 0 };
+    let secondary = if dark { 0xe4e4e7 } else { 0x27272a };
+    Palette {
+        ink,
+        button: ink,
+        quiet: secondary,
+        muted: secondary,
+        idle: secondary,
+        rail: secondary,
+        line: secondary,
+        ring: (ink << 8) | 255,
+        ..base
+    }
+}
+
+#[test]
+fn stronger_text_and_outlines_in_both_themes() {
+    set_high_contrast(true);
+    assert_eq!(palette(false).muted, 0x27272a);
+    assert_eq!(palette(true).line, 0xe4e4e7);
+    set_high_contrast(false);
+    assert_eq!(palette(false).muted, LIGHT.muted);
+    assert_eq!(palette(true).line, DARK.line);
+}
+
 impl Palette {
     pub fn wash_on(self, background: gpui::Rgba) -> gpui::Rgba {
         self.composite_wash(background, cfg!(target_os = "macos"))

@@ -255,7 +255,6 @@ pub fn listen<T: 'static>(
     let mut tray = Tray::new(events.clone());
     let mut count = 0;
     let mut delivered = NotificationGate::new(SystemClock);
-    let mut zoom = Zoom::default();
     if let Some(tray) = &mut tray {
         tray.update(&recent, count)
     }
@@ -305,7 +304,6 @@ pub fn listen<T: 'static>(
                         Event::Menu(Print) => printing::prompt(w),
                         Event::Menu(Action(ActionId::CheckForUpdates)) => updates::prompt(w, cx),
                         Event::Menu(Action(ActionId::ToggleFullScreen)) => w.toggle_fullscreen(),
-                        Event::Menu(Action(a)) if a.zoom_direction().is_some() => zoom.apply(a, w),
                         Event::Menu(Standard(Role::Hide)) => {
                             let _ = weak.update(cx, |view, cx| {
                                 on_close(view);

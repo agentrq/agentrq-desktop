@@ -462,7 +462,7 @@ impl Desktop {
             .child(row().gap(px(10.)).child(row().size(px(28.)).rounded(px(6.)).justify_center().bg(rgb(0xffffff)).child(icon(server::MARK,20.,0))).child(text("AgentRQ",14.,20.,0xfafafa).font_weight(FontWeight::BOLD)))
             .child(column().child(Style::Eyebrow.text("CLAUDE CODE · ACP · MCP", p))
             .child(column().mt(px(14.)).mb(px(16.)).children(["Task manager and","orchestrator for","AI agents."].map(|s|Style::Headline.text(s,p))))
-            .child(text("Self-learning, with distributed memory, shared skills\nand built-in project management.",15.,24.375,0x9f9fa9).max_w(px(432.))))
+            .child(text("Self-learning, with distributed memory, shared skills and\nbuilt-in project management.",15.,24.375,0x9f9fa9).max_w(px(432.))))
             .child(text("you → task → agent → you",12.,16.,0x71717b).font_family(ui::fonts::system_mono()))))
         .child(column().id("sign-in-page").overflow_y_scroll().flex_1().min_w_0().when(wide,|d|d.p(px(16.))).items_center().child(form))
     }

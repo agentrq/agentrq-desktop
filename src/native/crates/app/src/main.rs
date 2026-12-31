@@ -113,6 +113,7 @@ fn main() -> std::io::Result<()> {
                     shell::smoke::run(w, cx);
                 }
                 let mut desktop = desktop;
+                desktop.follow_system(w, cx);
                 desktop.connect(cx);
                 system::listen(
                     w,
