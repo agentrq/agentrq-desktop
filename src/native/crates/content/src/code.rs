@@ -1,0 +1,171 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+use super::{Line, Page, View};
+use crate::markdown::Style;
+use gpui::{prelude::*, *};
+use std::sync::LazyLock;
+use syntect::{
+    easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
+};
+
+static SYNTAX: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
+static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
+
+pub(crate) fn highlight(lang: &str, text: &str) -> Line {
+    let mono = Style {
+        mono: true,
+        ..Default::default()
+    };
+    let mut result = Line::default();
+    let Some(syntax) = SYNTAX
+        .find_syntax_by_token(lang)
+        .filter(|_| text.len() <= 256 * 1024)
+    else {
+        result.push(text, &mono);
+        return result;
+    };
+    let mut light = HighlightLines::new(syntax, &THEMES.themes["base16-ocean.light"]);
+    let mut dark = HighlightLines::new(syntax, &THEMES.themes["base16-ocean.dark"]);
+    for line in LinesWithEndings::from(text) {
+        if line.len() <= 4096
+            && let (Ok(a), Ok(b)) = (
+                light.highlight_line(line, &SYNTAX),
+                dark.highlight_line(line, &SYNTAX),
+            )
+            && a.len() == b.len()
+        {
+            for ((l, s), (d, _)) in a.into_iter().zip(b) {
+                let rgb = |c: syntect::highlighting::Color| u32::from_be_bytes([0, c.r, c.g, c.b]);
+                result.push(
+                    s,
+                    &Style {
+                        colors: Some([rgb(l.foreground), rgb(d.foreground)]),
+                        ..mono.clone()
+                    },
+                )
+            }
+        } else {
+            result.push(line, &mono)
+        }
+    }
+    result
+}
+pub(crate) fn pretty(lang: &str, text: &str) -> Option<Line> {
+    if lang != "json" || text.len() > 256 * 1024 {
+        return None;
+    }
+    let data: serde_json::Value = serde_json::from_str(text).ok()?;
+    Some(highlight(lang, &serde_json::to_string_pretty(&data).ok()?))
+}
+impl View {
+    pub(crate) fn button(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        div()
+            .id(id)
+            .cursor_pointer()
+            .px(px(7.))
+            .py(px(5.))
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(rgb(p.quiet))
+            .hover(move |s| s.bg(rgb(p.hover)).text_color(rgb(p.ink)))
+            .child(label.into())
+            .on_click(move |_, w, cx| {
+                cx.stop_propagation();
+                click(w, cx)
+            })
+    }
+}
+impl Page<'_> {
+    pub(crate) fn code(
+        &mut self,
+        i: usize,
+        lang: &str,
+        raw: &Line,
+        formatted: Option<&Line>,
+    ) -> Div {
+        let v = self.view;
+        let p = v.palette;
+        let dark = p.stage == ui::theme::DARK.stage;
+        let modes = v.raw.clone();
+        let show_raw = modes.borrow().contains(&i);
+        let line = formatted.filter(|_| !show_raw).unwrap_or(raw);
+        let copy = line.text.clone();
+        let numbers = (1..=line.text.lines().count())
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut actions = div().flex();
+        if formatted.is_some() {
+            let selection = v.selection.clone();
+            actions = actions.child(v.button(
+                ("json", i),
+                if show_raw { "Formatted" } else { "Raw" },
+                move |w, _| {
+                    if !modes.borrow_mut().insert(i) {
+                        modes.borrow_mut().remove(&i);
+                    }
+                    *selection.borrow_mut() = Default::default();
+                    w.refresh()
+                },
+            ))
+        }
+        actions = actions.child(v.button(("copy", i), "Copy", move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+        }));
+        div()
+            .w_full()
+            .rounded(px(12.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(if dark { 0x303033 } else { 0xe2e2e2 }))
+            .bg(rgb(if dark { 0x1f1f22 } else { 0xf8f8f8 }))
+            .text_size(px(12.))
+            .line_height(px(19.8))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .min_h(px(36.))
+                    .px(px(8.))
+                    .bg(rgb(if dark { 0x27272a } else { 0xf0f0f1 }))
+                    .text_color(rgb(p.quiet))
+                    .child(lang.to_owned())
+                    .child(actions),
+            )
+            .child(
+                div()
+                    .id(("code", i))
+                    .flex()
+                    .overflow_x_scroll()
+                    .p(px(12.))
+                    .gap(px(14.))
+                    .whitespace_nowrap()
+                    .child(
+                        div()
+                            .font_family("GalleryMonolatin400")
+                            .text_color(rgb(p.muted))
+                            .text_right()
+                            .child(numbers),
+                    )
+                    .child(self.text(line, 400, p.ink, "\n")),
+            )
+    }
+}
+#[::core::prelude::v1::test]
+fn json_modes() {
+    assert!(pretty("json", "{").is_none());
+    let l = pretty("json", r#"{"n":12}"#).unwrap();
+    assert_eq!(l.text, "{\n  \"n\": 12\n}");
+    assert!(l.runs.iter().any(|(_, s)| s.colors.is_some()));
+    assert_eq!(highlight("unknown", "1\n2").text, "1\n2");
+}

@@ -7,6 +7,7 @@ use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Style {
+    pub colors: Option<[u32; 2]>,
     pub bold: bool,
     pub italic: bool,
     pub strike: bool,
@@ -19,7 +20,7 @@ pub struct Line {
     pub runs: Vec<(Range<usize>, Style)>,
 }
 impl Line {
-    fn push(&mut self, s: &str, style: &Style) {
+    pub(crate) fn push(&mut self, s: &str, style: &Style) {
         if s.is_empty() {
             return;
         }
@@ -45,6 +46,7 @@ pub enum Kind {
 }
 #[derive(Debug, Default, PartialEq)]
 pub struct Block {
+    pub formatted: Option<Line>,
     pub kind: Kind,
     pub line: Line,
     pub indent: usize,
@@ -170,6 +172,15 @@ impl Document {
                 }
                 Event::End(TagEnd::CodeBlock) => {
                     style.mono = false;
+                    if let Kind::Code(lang) = &block.kind {
+                        let text = block
+                            .line
+                            .text
+                            .strip_suffix('\n')
+                            .unwrap_or(&block.line.text);
+                        block.formatted = crate::code::pretty(lang, text);
+                        block.line = crate::code::highlight(lang, text);
+                    }
                     flush(&mut block, origin, &mut blocks)
                 }
                 Event::Text(s) | Event::Html(s) | Event::InlineHtml(s) => {

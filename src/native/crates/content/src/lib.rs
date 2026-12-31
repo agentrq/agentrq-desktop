@@ -4,6 +4,7 @@
 
 //! Immutable parsed documents and local interaction state. Hosts resolve media
 //! and handle navigation, never pass untrusted paths directly to the OS.
+mod code;
 mod markdown;
 use gpui::{prelude::*, *};
 pub use markdown::*;
@@ -18,6 +19,7 @@ pub type SendAction = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 #[derive(Clone)]
 pub struct View {
+    raw: Rc<RefCell<std::collections::HashSet<usize>>>,
     pub palette: Palette,
     pub send: SendAction,
     pub image: ResolveImage,
@@ -40,6 +42,7 @@ impl View {
         Self {
             palette,
             send,
+            raw: Default::default(),
             image: Rc::new(|_| None),
             focus: cx.focus_handle(),
             selection: Default::default(),
@@ -80,10 +83,13 @@ impl Page<'_> {
                 runs.push(TextRun {
                     len: y - x,
                     font: font.clone(),
-                    color: rgb(color).into(),
+                    color: rgb(s.colors.map_or(color, |pair| {
+                        pair[usize::from(self.view.palette.stage == ui::theme::DARK.stage)]
+                    }))
+                    .into(),
                     background_color: if sel.contains(&x) {
                         Some(rgba(0x569aff66).into())
-                    } else if s.mono {
+                    } else if s.mono && s.colors.is_none() {
                         Some(rgb(self.view.palette.hover).into())
                     } else {
                         None
@@ -194,7 +200,11 @@ impl Document {
                         row = row.child(img(src).max_w_full().rounded(px(4.)))
                     }
                 }
-                Kind::Code(_) => row = row.bg(rgb(p.hover)).p(px(12.)).text_size(px(12.)),
+                Kind::Code(lang) => {
+                    top = 10.5;
+                    after = top;
+                    row = page.code(i, lang, &b.line, b.formatted.as_ref())
+                }
                 _ => {}
             }
             if b.indent > 0 {
@@ -215,7 +225,7 @@ impl Document {
                     .pl(px(11.9 * b.quote as f32))
                     .py(px(4.2))
             }
-            if !b.line.text.is_empty() {
+            if !b.line.text.is_empty() && !matches!(b.kind, Kind::Code(_)) {
                 row = row.child(page.text(
                     &b.line,
                     weight,
