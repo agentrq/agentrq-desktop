@@ -193,6 +193,7 @@ impl Thread {
 
 #[derive(Default)]
 pub struct Board {
+    pub has_archived: bool,
     pub spaces: Vec<Space>,
     pub tasks: Vec<Task>,
 }
@@ -227,7 +228,11 @@ impl Board {
             .into_iter().enumerate().map(|(i,title)|Task{key:Key{space:format!("w{i}"),id:format!("t{i}")},title:title.into(),
             status:if i==1{"blocked"}else{"ongoing"}.into(),owner:if i%2==0{"Kai Patel"}else{"Ola Chen"}.into(),age:"1h".into(),pending:i==1,..Default::default()
         }).collect();
-        Self { spaces, tasks }
+        Self {
+            spaces,
+            tasks,
+            has_archived: false,
+        }
     }
     pub fn candidates(&self, key: &Key, skills: &[String]) -> Vec<String> {
         let mut names = self

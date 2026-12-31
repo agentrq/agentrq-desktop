@@ -255,15 +255,17 @@ impl Desktop {
                 )
             }
         }
-        nav = nav
-            .child(
+        if self.board.has_archived {
+            nav = nav.child(
                 link(
                     "Archived",
                     "/workspaces/archived",
                     r#"<path d="M9 6l6 6-6 6"/>"#,
                 )
                 .mt(px(6.)),
-            )
+            );
+        }
+        nav = nav
             .child(group("Advanced").mt(px(10.)).mb(px(4.)))
             .child(link("Events", "/events", EVENTS))
             .child(link("Workflows", "/workflows", FLOW))
@@ -338,7 +340,13 @@ impl Desktop {
             .p(px(16.))
             .text_color(rgb(p.quiet))
             .child(brand)
-            .child(account)
+            .when(
+                self.client
+                    .team
+                    .as_ref()
+                    .is_some_and(|name| !name.trim().is_empty()),
+                |d| d.child(account),
+            )
             .child(nav)
             .child(footer)
     }

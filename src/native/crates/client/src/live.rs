@@ -177,6 +177,7 @@ pub enum Status {
 }
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    pub has_archived: bool,
     pub workspaces: HashMap<String, Arc<Workspace>>,
     pub tasks: HashMap<String, Arc<Thread>>,
     pub status: Status,
@@ -196,7 +197,7 @@ enum Command {
     Closed(String),
     Queue(String, usize),
     Resync,
-    Sync(u64, Result<(Vec<Workspace>, Vec<Task>)>),
+    Sync(u64, Result<(bool, Vec<Workspace>, Vec<Task>)>),
     Detail(String, u64, Result<Box<routes::TaskDetailEnvelope>>),
     Connected,
     Down(Error),
@@ -450,12 +451,14 @@ impl Store {
     }
 }
 
-async fn sync(api: &Api) -> Result<(Vec<Workspace>, Vec<Task>)> {
-    let ws = routes::get_workspaces()
-        .send(api)
-        .await?
-        .workspaces
-        .ok_or(Error::Invalid("no workspaces"))?;
+async fn sync(api: &Api) -> Result<(bool, Vec<Workspace>, Vec<Task>)> {
+    let reply = routes::get_workspaces().send(api).await?;
+    let has_archived = reply
+        .additional
+        .get("hasArchived")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let ws = reply.workspaces.ok_or(Error::Invalid("no workspaces"))?;
     let mut tasks = Vec::new();
     loop {
         let page = routes::get_tasks()
@@ -471,7 +474,7 @@ async fn sync(api: &Api) -> Result<(Vec<Workspace>, Vec<Task>)> {
             break;
         }
     }
-    Ok((ws, tasks))
+    Ok((has_archived, ws, tasks))
 }
 fn detail(api: Api, tx: Sender, w: String, id: String, rev: u64) {
     tokio::spawn(async move {
@@ -613,9 +616,10 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>) 
             Some(Command::Sync(rev, result)) => {
                 syncing = false;
                 match result {
-                    Ok((ws, tasks)) => {
+                    Ok((has_archived, ws, tasks)) => {
                         retry = None;
                         retry_delay = sse::INITIAL_RECONNECT_DELAY;
+                        store.state.has_archived = has_archived;
                         store.reconcile(rev, ws, tasks);
                         for (id, w) in store.opened.clone() {
                             store.fetch(&api, &tx, w, id);
@@ -933,21 +937,24 @@ mod tests {
             "/api/v1/workspaces" if !failed.swap(true, std::sync::atomic::Ordering::SeqCst) => {
                 reply("500 Internal Server Error", &[], "")
             }
-            "/api/v1/workspaces" => reply("200 OK", &[], r#"{"workspaces":[{"id":"w"}]}"#),
+            "/api/v1/workspaces" => reply(
+                "200 OK",
+                &[],
+                r#"{"hasArchived":true,"workspaces":[{"id":"w"}]}"#,
+            ),
             _ => reply("200 OK", &[], r#"{"tasks":[]}"#),
         })
         .await;
         let live = Live::start(Api::new(&server.url).unwrap()).unwrap();
         let mut frames = live.subscribe();
         timeout(Duration::from_secs(8), async {
-            while !frames
-                .recv()
-                .await
-                .unwrap()
-                .state
-                .workspaces
-                .contains_key("w")
-            {}
+            loop {
+                let frame = frames.recv().await.unwrap();
+                if frame.state.workspaces.contains_key("w") {
+                    assert!(frame.state.has_archived);
+                    break;
+                }
+            }
         })
         .await
         .unwrap();

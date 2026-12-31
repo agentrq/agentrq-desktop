@@ -439,7 +439,11 @@ impl Stream {
             })
             .collect();
         tasks.sort_by(|a, b| b.key.id.cmp(&a.key.id));
-        Board { spaces, tasks }
+        Board {
+            spaces,
+            tasks,
+            has_archived: f.state.has_archived,
+        }
     }
 }
 async fn online(
