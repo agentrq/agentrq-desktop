@@ -67,6 +67,25 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
 fn meter(percent: f64) -> usize {
     (percent.clamp(0., 100.) / 10.).round() as usize
 }
+fn bytes(value: &Value) -> String {
+    const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
+    let Some(mut amount) = value.as_f64().filter(|v| *v >= 0.) else {
+        return "—".into();
+    };
+    if amount == 0. {
+        return "0 B".into();
+    }
+    let mut unit = 0;
+    while amount >= 1000. && unit + 1 < UNITS.len() {
+        amount /= 1000.;
+        unit += 1;
+    }
+    if amount < 100. {
+        format!("{amount:.1} {}", UNITS[unit])
+    } else {
+        format!("{} {}", amount.round(), UNITS[unit])
+    }
+}
 pub(super) fn metrics(m: &Value, p: Palette) -> Div {
     let cpu = m["cpuPercent"].as_f64().unwrap_or_default();
     let free = m["memAvailable"].as_f64().unwrap_or_default() / 1e9;
@@ -74,10 +93,16 @@ pub(super) fn metrics(m: &Value, p: Palette) -> Div {
     let dark = p.stage == ui::theme::DARK.stage;
     let mut tiles = line().items_stretch();
     for (title, value, percent) in [
-        ("CPU", format!("{cpu:.1}%"), cpu),
+        (
+            "CPU",
+            m["cpuPercent"]
+                .as_f64()
+                .map_or_else(|| "—".into(), |v| format!("{v:.1}%")),
+            cpu,
+        ),
         (
             "MEMORY",
-            format!("{free:.1} GB"),
+            bytes(&m["memAvailable"]),
             if total > 0. {
                 100. - free / total * 100.
             } else {
@@ -90,7 +115,7 @@ pub(super) fn metrics(m: &Value, p: Palette) -> Div {
             grow().rounded_full().h(px(6.)).bg(rgb(if i < cells {
                 if dark {
                     0xaec477
-                } else if percent > 90. {
+                } else if percent > if title == "CPU" { 50. } else { 90. } {
                     0
                 } else {
                     p.quiet
@@ -109,19 +134,37 @@ pub(super) fn metrics(m: &Value, p: Palette) -> Div {
                 .border_1()
                 .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
                 .bg(rgb(if dark { 0x1d1d20 } else { 0xfbfcfd }))
-                .child(text(title, 10., 15., p.muted).font_weight(FontWeight::BLACK))
+                .child(ui::rows::tracked(
+                    title,
+                    10.,
+                    1.,
+                    p.muted,
+                    FontWeight::BLACK,
+                ))
                 .child(
                     text(
                         value,
                         16.,
                         24.,
-                        if percent >= 95. { 0xb91c1c } else { p.ink },
+                        if title == "CPU" && percent > 90. {
+                            if dark { 0xc10007 } else { 0x9f0712 }
+                        } else {
+                            p.ink
+                        },
                     )
                     .font_weight(FontWeight::BOLD),
                 )
                 .child(bar)
                 .when(title == "MEMORY", |d| {
-                    d.child(text(format!("free of {total:.1} GB"), 11., 16.5, p.muted).mt(px(4.)))
+                    d.child(
+                        text(
+                            format!("free of {}", bytes(&m["memTotal"])),
+                            11.,
+                            16.5,
+                            p.muted,
+                        )
+                        .mt(px(4.)),
+                    )
                 }),
         )
     }
@@ -283,6 +326,21 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn memory_units() {
+        use serde_json::json;
+        for (value, label) in [
+            (json!(null), "—"),
+            (json!(-1), "—"),
+            (json!(0), "0 B"),
+            (json!(4200), "4.2 KB"),
+            (json!(100500000000u64), "101 GB"),
+            (json!(130700000000u64), "131 GB"),
+            (json!(1e18), "1000 PB"),
+        ] {
+            assert_eq!(super::bytes(&value), label)
+        }
+    }
     #[test]
     fn usage() {
         assert_eq!(super::meter(-1.), 0);

@@ -173,16 +173,38 @@ impl Ops {
                     })
                     .aria_label(name(h))
                     .justify_start()
-                    .h(px(64.))
+                    .h(px(80.))
                     .border_1()
                     .border_color(rgb(if selected { self.p.ink } else { self.p.line }))
                     .rounded(px(8.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(13.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(self.p.muted))
+                            .when(selected, |d| d.bg(rgb(self.p.ink))),
+                    )
                     .child(hooks::tile(h, s(&h["name"]), false, self.p))
                     .child(
                         col()
                             .flex_1()
-                            .child(text(name(h), 13., 18., self.p.ink).truncate())
-                            .child(self.note(s(&h["description"]).to_owned()).truncate()),
+                            .child(
+                                text(name(h), 14., 20., self.p.ink)
+                                    .font_family(FIXED_FACE)
+                                    .font_weight(FontWeight::BOLD)
+                                    .truncate(),
+                            )
+                            .child(
+                                self.note(format!(
+                                    "{} · {}",
+                                    s(&h["version"]),
+                                    s(&h["description"])
+                                ))
+                                .max_h(px(36.))
+                                .overflow_hidden(),
+                            ),
                     )
                     .when(selected, |d| d.bg(rgb(self.p.hover))),
                 )
@@ -195,7 +217,9 @@ impl Ops {
             .cloned()
             .unwrap_or_default();
         if !hook.is_null() {
-            form = form.child(self.note(s(&hook["description"]).to_owned()));
+            if editing {
+                form = form.child(self.note(s(&hook["description"]).to_owned()));
+            }
             for input in list(&hook["inputs"]) {
                 let key = name(input);
                 let field = format!("input-{key}");
@@ -246,8 +270,9 @@ impl Ops {
         }
         form.child(
             wrap()
+                .when(self.narrow, |d| d.flex_col_reverse().items_stretch())
                 .justify_end()
-                .child(self.action("cancel", "Cancel", cx, move |o, cx| {
+                .child(self.action("cancel", "CANCEL", cx, move |o, cx| {
                     if editing {
                         o.close()
                     } else {
@@ -258,7 +283,7 @@ impl Ops {
                     if editing {
                         "Save changes"
                     } else {
-                        "Register hook"
+                        "Create registration"
                     },
                     cx,
                     move |o, cx| {

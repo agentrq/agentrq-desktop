@@ -225,14 +225,20 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             let label = if index == 0 { "START EVENT" } else { "EVENT" };
             top = top.child(
                 grow().child(
-                    text(label, 9., 14., if dark { 0xc4b4ff } else { 0x7008e7 })
-                        .whitespace_nowrap()
-                        .px(px(6.))
-                        .py(px(1.))
-                        .rounded(px(4.))
-                        .bg(rgb(if dark { 0x30165e } else { 0xede9fe }))
-                        .w(px(if index == 0 { 82. } else { 46. }))
-                        .font_weight(FontWeight::BLACK),
+                    ui::rows::tracked(
+                        label,
+                        9.,
+                        0.1,
+                        if dark { 0xc4b4ff } else { 0x7008e7 },
+                        FontWeight::BLACK,
+                    )
+                    .whitespace_nowrap()
+                    .justify_center()
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .bg(rgb(if dark { 0x30165e } else { 0xede9fe }))
+                    .w(px(if index == 0 { 81. } else { 46. }))
+                    .font_weight(FontWeight::BLACK),
                 ),
             );
             if !node.external {
