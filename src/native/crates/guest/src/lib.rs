@@ -84,6 +84,7 @@ pub struct Panel {
     pub full: bool,
     covered: bool,
     focus: FocusHandle,
+    close_focus: FocusHandle,
     inset: f32,
     dragging: bool,
     invalid: bool,
@@ -198,6 +199,7 @@ impl Panel {
             full: signing_in,
             covered: false,
             focus: cx.focus_handle(),
+            close_focus: cx.focus_handle().tab_stop(true),
             inset: 0.,
             dragging: false,
             invalid: false,
@@ -359,6 +361,12 @@ impl Panel {
                 self.child = None;
                 self.loading = false;
                 self.error = Some("The page stopped responding.".into())
+            }
+            Event::Toolbar => {
+                if let Some(child) = &self.child {
+                    child.return_focus();
+                }
+                w.focus(&self.close_focus, cx);
             }
             Event::Find if self.login.is_none() => self.open_find(w, cx),
             Event::Count(id, count) if id == self.generation => {

@@ -17,6 +17,48 @@ use objc2_foundation::NSString;
 use std::{cell::RefCell, collections::HashMap};
 use wry::WebViewExtMacOS;
 
+// Restrict the local key monitor to this web view and its responder chain.
+// The page gets no script bridge, including for private sign-in.
+pub struct PageKeys(Retained<AnyObject>);
+impl PageKeys {
+    pub fn install(web: &wry::WebView, tx: std::sync::mpsc::Sender<super::Event>) -> Self {
+        let view = web.webview();
+        // SAFETY: AppKit dispatches keyDown on the main thread and copies the
+        // block. The token is retained until the child removes its monitor.
+        unsafe {
+            let handler = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
+                let code: u16 = msg_send![event, keyCode];
+                let flags: usize = msg_send![event, modifierFlags];
+                if code == 97 && flags & (0x7 << 18) == 0 {
+                    let window: *mut AnyObject = msg_send![&*view, window];
+                    if let Some(window) = window.as_ref() {
+                        let mut responder: *mut AnyObject = msg_send![window, firstResponder];
+                        while let Some(current) = responder.as_ref() {
+                            if std::ptr::eq(current, (&*view as *const _ as *const AnyObject)) {
+                                let _ = tx.send(super::Event::Toolbar);
+                                return std::ptr::null_mut();
+                            }
+                            responder = msg_send![current, nextResponder];
+                        }
+                    }
+                }
+                event
+            });
+            Self(
+                msg_send![objc2::class!(NSEvent), addLocalMonitorForEventsMatchingMask: 1usize << 10, handler: &*handler],
+            )
+        }
+    }
+}
+impl Drop for PageKeys {
+    fn drop(&mut self) {
+        // SAFETY: token returned by addLocalMonitor above, removed exactly once.
+        unsafe {
+            let _: () = msg_send![objc2::class!(NSEvent), removeMonitor: &*self.0];
+        }
+    }
+}
+
 thread_local! {
     static VIEWS:RefCell<HashMap<usize,Queue>>=RefCell::new(HashMap::new());
 }

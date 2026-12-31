@@ -6,8 +6,8 @@
 use super::child::{Event, Queue, ask};
 use agentrq_desktop_core::side_panel::platform_permissions::webview2_ask;
 use webview2_com::{
-    Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    AcceleratorKeyPressedEventHandler, Microsoft::Web::WebView2::Win32::*,
+    NavigationCompletedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
 };
 use wry::WebViewExtWindows;
 
@@ -22,6 +22,25 @@ pub fn watch(
     // SAFETY: COM callbacks and deferrals are created, settled and released on the UI thread.
     unsafe {
         let mut token = 0;
+        let keys = send.clone();
+        web.controller()
+            .add_AcceleratorKeyPressed(
+                &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let mut key = 0;
+                        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+                        args.VirtualKey(&mut key)?;
+                        args.KeyEventKind(&mut kind)?;
+                        if key == 0x75 && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                            args.SetHandled(true)?;
+                            let _ = keys.send(Event::Toolbar);
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(|e| e.to_string())?;
         let exit = send.clone();
         core.add_ProcessFailed(
             &ProcessFailedEventHandler::create(Box::new(move |_, _| {

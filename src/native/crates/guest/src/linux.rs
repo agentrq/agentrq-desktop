@@ -58,6 +58,16 @@ pub fn watch(
     });
     let key = tx.clone();
     view.connect_key_press_event(move |_, e| {
+        if e.keyval() == gdk::keys::constants::F6
+            && !e.state().intersects(
+                gdk::ModifierType::CONTROL_MASK
+                    | gdk::ModifierType::MOD1_MASK
+                    | gdk::ModifierType::SUPER_MASK,
+            )
+        {
+            let _ = key.send(Event::Toolbar);
+            return gtk::glib::Propagation::Stop;
+        }
         if browser
             && e.state().contains(gdk::ModifierType::CONTROL_MASK)
             && e.keyval() == gdk::keys::constants::f

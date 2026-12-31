@@ -31,7 +31,10 @@ fn button(
         .child(icon(svg, 16., p.quiet))
         .when(!enabled, |el| el.opacity(0.4))
         .when(enabled, |el| {
-            el.cursor_pointer()
+            el.focusable()
+                .tab_stop(true)
+                .focus_visible(move |s| s.bg(rgb(p.line)).border_2().border_color(rgb(p.ink)))
+                .cursor_pointer()
                 .hover(move |el| el.bg(rgb(p.line)))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     action(this, w, cx);
@@ -44,6 +47,9 @@ fn text_action(label: &'static str, p: Palette) -> Stateful<Div> {
         .id(label)
         .role(Role::Button)
         .aria_label(label)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |s| s.border_color(rgb(p.ink)))
         .cursor_pointer()
         .px(px(12.))
         .py(px(6.))
@@ -90,10 +96,13 @@ impl Panel {
                         .child(address),
                 )
                 .child(
-                    text_action("Cancel", p).on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    text_action("Cancel", p)
+                        .track_focus(&self.close_focus)
+                        .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 );
         }
-        let close = button("Close", CLOSE, true, p, cx, |this, _, cx| this.close(cx));
+        let close = button("Close", CLOSE, true, p, cx, |this, _, cx| this.close(cx))
+            .track_focus(&self.close_focus);
         if let Guest::Attachment(file) = &self.guest {
             return bar
                 .child(div().flex_1().truncate().child(file.name.clone()))
@@ -202,6 +211,7 @@ impl Panel {
                 |this, e: &KeyDownEvent, _, cx| match e.keystroke.key.as_str() {
                     "enter" => this.find(!e.keystroke.modifiers.shift, false, cx),
                     "escape" => {
+                        cx.stop_propagation();
                         this.finding = false;
                         this.find(true, true, cx)
                     }
@@ -364,6 +374,14 @@ impl Render for Panel {
             self.last = Some(Rect::default());
         }
         let mut panel = div()
+            .id("guest-panel")
+            .role(Role::Group)
+            .aria_label(if matches!(self.guest, Guest::Attachment(_)) {
+                "Attachment preview"
+            } else {
+                "Side panel"
+            })
+            .aria_description("Press F6 to switch between toolbar and page.")
             .track_focus(&self.focus)
             .relative()
             .flex()
@@ -377,7 +395,25 @@ impl Render for Panel {
             .overflow_hidden()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 let k = &e.keystroke;
-                if this.login.is_none()
+                if k.modifiers == Modifiers::default() && k.key == "f6" && this.visible {
+                    if let Some(child) = &this.child {
+                        let _ = child.web.focus();
+                    }
+                    cx.stop_propagation();
+                } else if k.key == "escape" && k.modifiers == Modifiers::default() {
+                    if this.permissions {
+                        this.permissions = false;
+                    } else if let Some(q) = this.prompt.take() {
+                        q.answer(false);
+                    } else if this.finding {
+                        this.finding = false;
+                        this.find(true, true, cx);
+                    } else {
+                        this.close(cx);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if this.login.is_none()
                     && (k.modifiers.control || k.modifiers.platform)
                     && k.key == "f"
                 {
@@ -476,6 +512,26 @@ impl Render for Panel {
                 el.child(
                     row()
                         .id("resize")
+                        .role(Role::Slider)
+                        .aria_label("Panel width")
+                        .aria_numeric_value(width as f64)
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(move |s| s.bg(rgb(p.line)))
+                        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                            if e.keystroke.modifiers != Modifiers::default() {
+                                return;
+                            }
+                            this.width = match e.keystroke.key.as_str() {
+                                "left" => Some(width + 32.),
+                                "right" => Some(width - 32.),
+                                "home" => Some(320.),
+                                "end" | "enter" => None,
+                                _ => return,
+                            };
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
                         .absolute()
                         .left(px(-16.))
                         .top_0()

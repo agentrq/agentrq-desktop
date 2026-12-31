@@ -317,7 +317,7 @@ impl Desktop {
         screens::account::team_path(&self.path)
     }
     fn key(&mut self, event: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
-        if self
+        if event.keystroke.key != "tab" && self
             .guest
             .as_ref()
             .is_some_and(|g| g.read(cx).contains_focus(_w, cx))
@@ -697,6 +697,7 @@ impl Desktop {
                     "C / T    Chat / Trajectory",
                     shortcut_hint!("", " + Enter    Send"),
                     "Alt + ← / →    Back / Forward",
+                    "F6    Leave terminal or switch page focus",
                     "Esc    Close",
                 ] {
                     panel = panel.child(text(line, 13., 26., p.button))

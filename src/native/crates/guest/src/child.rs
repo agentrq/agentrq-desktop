@@ -18,6 +18,7 @@ pub enum Event {
     Failed(String),
     Crashed,
     Find,
+    Toolbar,
     Count(u64, u32),
     Open(String),
 }
@@ -70,6 +71,8 @@ pub fn ask(queue: Option<Queue>, url: &str, ask: NativeAsk, reply: impl Fn(bool)
     }
 }
 pub struct Child {
+    #[cfg(target_os = "macos")]
+    _keys: super::macos::PageKeys,
     pub web: WebView,
     pub events: Receiver<Event>,
     pub send: Sender<Event>,
@@ -189,6 +192,8 @@ impl Child {
         }
         web.load_url(url).map_err(|e| e.to_string())?;
         Ok(Self {
+            #[cfg(target_os = "macos")]
+            _keys: super::macos::PageKeys::install(&web, send.clone()),
             web,
             events,
             send,

@@ -217,7 +217,7 @@ impl Terminal {
         };
         let frame = Snapshot::capture(&p, status);
         let (tx, frames) = session::start(p, status, url);
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_stop(true);
         let weak = cx.weak_entity();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
             if let Some(view) = weak
@@ -226,7 +226,23 @@ impl Terminal {
             {
                 cx.stop_propagation();
                 window.prevent_default();
-                view.update(cx, |this, cx| this.input(&event.keystroke, cx));
+                let key = &event.keystroke;
+                if key.key == "f6"
+                    && !key.modifiers.control
+                    && !key.modifiers.platform
+                    && !key.modifiers.alt
+                {
+                    if key.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    if view.read(cx).focus.is_focused(window) {
+                        window.blur(cx);
+                    }
+                    return;
+                }
+                view.update(cx, |this, cx| this.input(key, cx));
             }
         });
         cx.spawn(async move |weak, cx| {
@@ -575,7 +591,19 @@ impl Render for Terminal {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .id("terminal")
+            .role(Role::Group)
+            .aria_label(format!("Terminal, {status}"))
+            .aria_description("F6 moves to the next control. Shift+F6 moves back.")
+            .when(window.is_a11y_active(), |d| {
+                d.aria_value(
+                    selected(&self.frame, ((0, 0), (self.frame.cells.len(), 0)))
+                        .trim_end()
+                        .to_owned(),
+                )
+            })
             .track_focus(&self.focus)
+            .focus_visible(|d| d.border_color(rgb(0x3584e4)))
             .bg(rgb(bg))
             .rounded(px(12.))
             .border_1()
@@ -815,7 +843,8 @@ fn focus_preempts_shortcuts(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("ctrl-w escape tab ctrl-w");
     assert!(!fired.get());
-    cx.update(|w, app| w.blur(app));
+    cx.simulate_keystrokes("f6");
+    cx.update(|w, app| assert!(!view.read(app).focus.is_focused(w)));
     cx.simulate_keystrokes("ctrl-w");
     assert!(fired.get());
 }
