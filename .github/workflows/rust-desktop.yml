@@ -75,3 +75,42 @@ jobs:
           name: reference-${{ runner.os }}
           path: reference/evidence
           if-no-files-found: error
+
+  # Hosted VMs check the replay, never the physical display thresholds.
+  benchmark:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[benchmark]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Replay the pinned renderer and the short thread control
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir replay
+          node src/native/benchmark/prepare.mjs replay --pins-only
+          (cd replay/pins/src/agentrq/frontend && npm ci && npx vite build --config vite.capture.mjs)
+          cd replay
+          npm install --no-save playwright@1.66.1
+          npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+          cd ..
+          for mode in smoke control; do
+            node src/native/benchmark/run.mjs replay pins "$mode"
+            node src/native/benchmark/report.mjs "replay/results/pins-chromium-$mode"
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: benchmark-${{ runner.os }}
+          path: replay/results
+          if-no-files-found: error
