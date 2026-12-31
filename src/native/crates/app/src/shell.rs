@@ -688,14 +688,14 @@ impl Desktop {
             }
             Popup::Help => {
                 for line in [
-                    shortcut_hint!("", " + K    Find a task"),
+                    shortcut_hint!("", "K", "    Find a task"),
                     "/    Search",
                     "W    Workspaces",
                     "M    Machines",
                     "N    New task",
                     "P    Pano",
                     "C / T    Chat / Trajectory",
-                    shortcut_hint!("", " + Enter    Send"),
+                    shortcut_hint!("", enter, "    Send"),
                     "Alt + ← / →    Back / Forward",
                     "F6    Leave terminal or switch page focus",
                     "Esc    Close",

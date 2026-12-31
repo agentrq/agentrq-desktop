@@ -1463,7 +1463,7 @@ impl Desktop {
                     .when(!narrow, |s| {
                         s.gap(px(6.))
                             .child(
-                                text("CTRL+K", 10., 16., p.quiet)
+                                text(shortcut_hint!("", "K", ""), 10., 16., p.quiet)
                                     .border_1()
                                     .border_color(rgb(p.rail))
                                     .rounded(px(4.))

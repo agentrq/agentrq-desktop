@@ -746,11 +746,7 @@ pub(super) fn search_hint(p: Palette) -> Div {
         .mr(px(4.))
         .child(
             ui::rows::tracked(
-                if cfg!(target_os = "macos") {
-                    "⌘K"
-                } else {
-                    "CTRL+K"
-                },
+                shortcut_hint!("", "K", ""),
                 9.,
                 0.9,
                 p.muted,

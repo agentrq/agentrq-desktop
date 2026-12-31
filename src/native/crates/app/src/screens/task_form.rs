@@ -985,9 +985,9 @@ pub(super) fn render(
             d.child(
                 text(
                     if editing {
-                        shortcut_hint!("", " + Enter to save")
+                        shortcut_hint!("", enter, " to save")
                     } else {
-                        shortcut_hint!("", " + Enter to create")
+                        shortcut_hint!("", enter, " to create")
                     },
                     10.,
                     15.,

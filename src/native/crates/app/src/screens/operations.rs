@@ -1069,8 +1069,13 @@ impl Ops {
                             .py(px(12.))
                             .when(event && !self.narrow, |d| {
                                 d.child(
-                                    text("Ctrl Enter to create · Esc to cancel", 10., 15., p.muted)
-                                        .flex_1(),
+                                    text(
+                                        shortcut_hint!("", enter, " to create · Esc to cancel"),
+                                        10.,
+                                        15.,
+                                        p.muted,
+                                    )
+                                    .flex_1(),
                                 )
                             })
                             .border_t_1()
