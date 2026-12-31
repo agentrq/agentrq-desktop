@@ -460,6 +460,33 @@ async fn pinned_account() -> client::api::Result<()> {
     assert!(r::get_account_import().send(api).await?.max_bytes.is_some());
     let file = r::get_account_export().send(api).await?;
     assert!(file.starts_with(&[31, 139]));
+    let preview = r::post_account_import(file.clone())
+        .send(api)
+        .await?
+        .import
+        .unwrap();
+    assert_eq!(preview.status.as_deref(), Some("checked"));
+    let confirmed = r::post_account_import(file)
+        .query("confirm", true)
+        .query("approval", preview.approval.unwrap_or_default())
+        .send(api)
+        .await?;
+    assert_eq!(confirmed.import.unwrap().status.as_deref(), Some("queued"));
+    for attempt in 0..50 {
+        let status = r::get_account_import()
+            .send(api)
+            .await?
+            .import
+            .unwrap()
+            .status
+            .unwrap();
+        if !matches!(status.as_str(), "queued" | "running") {
+            assert_eq!(status, "done");
+            break;
+        }
+        assert!(attempt < 49, "import still pending");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     session.sign_out().await?;
     drop(profiles);
     std::fs::remove_dir_all(dir)?;
