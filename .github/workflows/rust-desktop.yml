@@ -156,8 +156,13 @@ jobs:
             chrome=$(cd gallery && node -p "require('node:path').dirname(require('playwright').chromium.executablePath())")
             export VK_DRIVER_FILES="$chrome\vk_swiftshader_icd.json"
             export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
-            export PATH="$(cygpath -u "$chrome"):$PATH"
-            cat "$(cygpath -u "$VK_DRIVER_FILES")"
+            cp "$(cygpath -u "$chrome")/vulkan-1.dll" src/native/gallery/target/debug/
+            # The Vulkan loader ignores driver overrides for elevated processes.
+            # Register only this browser ICD on the disposable hosted VM.
+            regkey='HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
+            MSYS2_ARG_CONV_EXCL='*' reg.exe add "$regkey" /v "$VK_DRIVER_FILES" /t REG_DWORD /d 0 /f
+            trap 'MSYS2_ARG_CONV_EXCL="*" reg.exe delete "$regkey" /v "$VK_DRIVER_FILES" /f' EXIT
+            export VK_LOADER_DEBUG=error,warn
           fi
           node src/native/gallery/run.mjs gallery src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
       - uses: actions/upload-artifact@v7.0.2

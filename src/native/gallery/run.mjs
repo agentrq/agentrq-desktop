@@ -22,10 +22,6 @@ const pins = JSON.parse(readFileSync(join(base, 'pins.json')))
 const cases = []
 const viewport = { width: 192, height: 96 }
 
-async function buttonState(page) {
-  return (await page.getByRole("switch").getAttribute("aria-checked")) === "true"
-}
-
 async function render(theme, state, scale) {
   const sample = { theme, dark: theme === 'dark', checked: state === 'on', label: 'Notifications',
     viewport, scale, clock: now, focus: null, pointer: [0, 0] }
@@ -46,9 +42,14 @@ async function render(theme, state, scale) {
   const paths = ['reference', 'native', 'diff'].map(type => key + '-' + type + '.png')
   await page.screenshot({ path: join(output, paths[0]), animations: 'disabled' })
   await page.keyboard.press('Tab')
+  // macOS keyboard navigation preferences can skip buttons on Tab.
+  // Record traversal independently from activation on the focused switch.
+  const tabFocused = await button.evaluate(el => el === document.activeElement)
+  if (!tabFocused) await button.focus()
   for (const key of ['Space', 'Enter']) {
     await page.keyboard.press(key)
-    assert.equal(await buttonState(page), key === 'Space' ? !sample.checked : sample.checked)
+    const checked = key === 'Space' ? !sample.checked : sample.checked
+    await page.getByRole('switch', { name: sample.label, checked }).waitFor()
   }
   assert.deepEqual(log.errors, [])
   execFileSync(binary, [join(output, paths[1]), theme, state, String(scale)], { timeout: 60000 })
@@ -57,7 +58,7 @@ async function render(theme, state, scale) {
   const { image, ...diff } = await page.evaluate(compare, { pair, width, height })
   writeFileSync(join(output, paths[2]), Buffer.from(image, 'base64'))
   const hashes = paths.map(path => createHash('sha256').update(readFileSync(join(output, path))).digest('hex'))
-  cases.push({ ids: ['F020', 'F021', 'C125'], key, sample, geometry, width, height, paths, hashes, ...diff })
+  cases.push({ ids: ['F020', 'F021', 'C125'], key, sample, tabFocused, geometry, width, height, paths, hashes, ...diff })
   console.log(key, diff)
   await page.close()
 }
@@ -67,7 +68,9 @@ try {
     for (const scale of [1, 1.5, 2]) await render(theme, state, scale)
   }
   writeFileSync(join(output, 'results.json'), JSON.stringify({
-    pins, softwareICD: process.env.VK_DRIVER_FILES?.split(/[\\/]/).pop(), os: process.platform, arch: process.arch, engine, version: browser.version(), cases,
+    pins,
+    softwareICD: process.env.VK_DRIVER_FILES?.split(/[\\/]/).pop(),
+    os: process.platform, arch: process.arch, engine, version: browser.version(), cases,
   }, null, 2))
 } finally {
   await browser.close()

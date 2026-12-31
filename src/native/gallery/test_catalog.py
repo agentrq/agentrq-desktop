@@ -1,0 +1,90 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+"""Run with REGISTERS pointing at the extracted checklist archive."""
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from catalog import RETIRED, build, by_id, catalog, read_table, verify
+
+
+class Catalog(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.registers = Path(os.environ["REGISTERS"])
+        cls.directory = Path(os.environ["EVIDENCE"])
+        cls.results = verify(cls.directory)
+        cls.data = catalog(cls.registers, cls.results["pins"])
+        cls.rows = cls.data["checks"]
+
+    def test_active(self):
+        self.assertEqual(len(self.rows), 662)
+        self.assertEqual(set(self.data["retired"]), RETIRED)
+        self.assertTrue(RETIRED.isdisjoint(self.rows))
+        self.assertEqual(sum("pin" in r for r in self.rows.values()), 597)
+        self.assertEqual(len({r["input"]["id"] for r in self.rows.values()}), 662)
+        self.assertIn(self.results["pins"]["pro"], self.rows["TM013"]["pin"]["url"])
+        self.assertIn(self.results["pins"]["desktop"], self.rows["OS001"]["pin"]["url"])
+        self.assertNotIn("pin", self.rows["B005"])
+
+    def test_owners(self):
+        self.assertEqual(sum(len(r["props"]) for r in self.rows.values()), 836)
+        self.assertEqual(sum(len(r["elements"]) for r in self.rows.values()), 7799)
+        self.assertIn("X001", self.rows["C040"]["children"])
+        self.assertIn("SL019", self.rows["C069"]["children"])
+        self.assertIn("F032", self.rows["C157"]["children"])
+        self.assertEqual(self.rows["SL019"]["site"]["tag"], "slot")
+        self.assertEqual(sum("site" in r for r in self.rows.values()), 94)
+        self.assertIn("C125", self.rows["V005"]["usedBy"])
+        self.assertTrue(any(r["path"] == "/" for r in self.rows["V028"]["routes"]))
+        self.assertFalse(any(r["path"] == "/" for r in self.rows["V028"]["pinnedRoutes"]))
+        self.assertTrue(self.rows["V019"]["routes"])
+
+    def test_dispatch(self):
+        self.assertEqual(len(self.rows["DY018"]["providers"]), 20)
+        self.assertIn("DY018", self.rows["A022"]["supplies"])
+        self.assertEqual(self.rows["DY030"]["providers"], ["TM012", "WH006"])
+        self.assertEqual(self.rows["DY019"]["providers"], ["ORG002", "B002"])
+        self.assertEqual(self.rows["DY036"]["providers"], ["C030", "B005"])
+        self.assertEqual(self.rows["DY023"]["providers"], [])
+
+    def test_invalid_registers(self):
+        with self.assertRaises(ValueError):
+            by_id([{"id": "V001"}] * 2)
+        with patch("catalog.read_table", return_value=[{"id": "C004"}]):
+            with self.assertRaisesRegex(ValueError, "Retired"):
+                catalog(self.registers, self.results["pins"])
+
+        def corrupt(path):
+            rows = read_table(path)
+            if path.name == "elements.csv":
+                rows[0]["fixture"] = "wrong"
+            return rows
+
+        with patch("catalog.read_table", corrupt), self.assertRaisesRegex(ValueError, "owner"):
+            catalog(self.registers, self.results["pins"])
+
+    def test_no_preview_credit(self):
+        with patch.dict(self.results["cases"][0], {"ids": ["B005"]}), patch(
+                "catalog.verify", return_value=self.results), self.assertRaisesRegex(
+                    ValueError, "No pinned fixture"):
+            build(self.registers, self.directory)
+
+    def test_evidence(self):
+        self.assertEqual(len(self.results["cases"]), 12)
+        for case in self.results["cases"]:
+            self.assertEqual(case["width"], case["sample"]["scale"] * 192)
+            self.assertEqual(case["height"], case["sample"]["scale"] * 96)
+            self.assertEqual(case["sample"]["pointer"], [0, 0])
+            self.assertIsNone(case["sample"]["focus"])
+        for key, bad in (("desktop", "main"), ("core", "preview")):
+            with patch.dict(self.results["pins"], {key: bad}), patch(
+                    "catalog.json.loads", return_value=self.results), self.assertRaises(ValueError):
+                verify(self.directory)
+        for field, bad in (("paths", []), ("paths", ["../x.png"] * 3), ("hashes", ["0"] * 3)):
+            with patch.dict(self.results["cases"][0], {field: bad}), patch(
+                    "catalog.json.loads", return_value=self.results), self.assertRaises(ValueError):
+                verify(self.directory)

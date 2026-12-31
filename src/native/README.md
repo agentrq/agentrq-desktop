@@ -1,5 +1,7 @@
 # Native desktop gallery
 
+[Open the Step 04 gallery instructions](gallery/README.md) for pinned versus GPUI comparisons.
+
 The gallery starts with a reference inventory. The Tauri app remains the
 visual reference and the shipped application. No native screen is approved
 by these checks.
