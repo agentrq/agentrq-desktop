@@ -158,7 +158,7 @@ impl Desktop {
             account: if demo { "Kai Patel" } else { "Sign in" }.into(),
         }
     }
-    fn visit(&mut self, path: String) {
+    pub(crate) fn visit(&mut self, path: String) {
         self.history.visit(&mut self.path, path);
         self.dismiss();
     }
@@ -510,4 +510,20 @@ fn navigation_survives_resize(cx: &mut gpui::TestAppContext) {
         assert_eq!(app.read(cx).path, "/tasks/active");
         assert!(!app.read(cx).menu);
     });
+}
+
+impl Desktop {
+ pub(crate) fn system_action(&mut self,action:system::ActionId){
+ use system::ActionId::*;
+ match action{
+ NewTask=>self.popup=Some(Popup::New),
+ ToggleSidePanel=>self.panel=!self.panel,
+ SwitchServer=>self.popup=Some(Popup::Profile),
+ Reload|ForceReload=>self.dismiss(),
+ _=>{}
+ }
+ }
+ pub(crate) fn recent(&self)->Vec<system::RecentWorkspace>{
+ self.client.workspaces.iter().take(5).map(|w|system::RecentWorkspace{id:w.id.clone(),name:w.name.clone()}).collect()
+ }
 }

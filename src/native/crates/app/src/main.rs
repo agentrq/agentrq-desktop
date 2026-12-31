@@ -11,9 +11,22 @@ mod shell;
 
 use gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use shell::Desktop;
+struct Background(#[allow(dead_code)] client::live::Live);
+impl gpui::Global for Background {}
+struct Account(client::session::Session);
+impl gpui::Global for Account {}
 
 fn main() -> std::io::Result<()> {
-    let opts = options::parse(std::env::args().skip(1)).unwrap_or_else(|message| {
+    let mut link = None;
+    let args = std::env::args().skip(1).filter(|s| {
+        if system::route(s).is_some() {
+            link = Some(s.clone());
+            false
+        } else {
+            true
+        }
+    });
+    let opts = options::parse(args).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(2);
     });
@@ -27,18 +40,104 @@ fn main() -> std::io::Result<()> {
         cx.simulate_window_scale_factor_change(window.into(), 1.);
         return ui::headless::save(&mut cx, window.into(), &file);
     }
-    guest::application(gpui_platform::application()).run(move |cx| {
+    let root = system::directory()?;
+    let (events, inbox) = system::channel();
+    if !system::primary(&root, link.as_deref(), events.clone())? {
+        return Ok(());
+    }
+    let app = guest::application(gpui_platform::application());
+    events.attach(&app);
+    app.run(move |cx| {
+        if !opts.demo
+            && let Ok(mut profiles) = client::session::Profiles::open(root.clone())
+            && let Ok(profile) = profiles.active()
+        {
+            if let Ok(live) = client::live::Live::start(profile.api.clone()) {
+                let mut frames = live.subscribe();
+                let sender = events.clone();
+                std::thread::spawn(move || {
+                    while let Some(frame) = frames.blocking_recv() {
+                        for event in &frame.events {
+                            sender.task_event(
+                                &event.kind,
+                                &event.payload,
+                                &|id| {
+                                    frame
+                                        .state
+                                        .workspaces
+                                        .get(id)
+                                        .and_then(|w| w.name.clone())
+                                        .unwrap_or_default()
+                                },
+                                &[],
+                            );
+                        }
+                    }
+                });
+                cx.set_global(Background(live));
+            }
+            cx.set_global(terminal::SessionClient(profile.api.clone()));
+            cx.set_global(Account(profile));
+        }
+        system::install(cx, events.clone(), false);
+        cx.set_global(events.clone());
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some("AgentRQ".into()),
                 ..Default::default()
             }),
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, viewport, cx))),
+            app_id: Some(
+                system::app_icon::launcher_entry_name("agentrq-desktop-native")
+                    .trim_end_matches(".desktop")
+                    .to_owned(),
+            ),
+            window_bounds: Some(if opts.demo {
+                WindowBounds::Windowed(Bounds::centered(None, viewport, cx))
+            } else {
+                system::restore(&root, cx)
+            }),
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| cx.new(|_| desktop))
-            .detach_and_log_err(cx);
+        cx.open_window(options, |w, cx| {
+            cx.new(|cx| {
+                system::listen(
+                    w,
+                    cx,
+                    events,
+                    inbox,
+                    root,
+                    desktop.recent(),
+                    |desktop: &mut Desktop, event, cx| match event {
+                        system::Event::Navigate(path) => desktop.visit(path),
+                        system::Event::Menu(system::Command::Action(system::ActionId::LogOut)) => {
+                            if cx.has_global::<Background>() {
+                                cx.remove_global::<Background>();
+                            }
+                            if cx.has_global::<Account>() {
+                                let session = cx.remove_global::<Account>().0;
+                                cx.remove_global::<terminal::SessionClient>();
+                                std::thread::spawn(move || {
+                                    if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                                        .enable_all()
+                                        .build()
+                                    {
+                                        let _ = rt.block_on(session.sign_out());
+                                    }
+                                });
+                            }
+                            desktop.visit("/login".into())
+                        }
+                        system::Event::Menu(system::Command::Action(action)) => {
+                            desktop.system_action(action)
+                        }
+                        _ => {}
+                    },
+                );
+                desktop
+            })
+        })
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
     Ok(())

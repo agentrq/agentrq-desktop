@@ -18,6 +18,7 @@ system = { path = "../system" }
 content = { path = "../content" }
 guest = { path = "../guest" }
 terminal = { path = "../terminal" }
+tokio = { version = "1.55.1", features = ["rt"] }
 
 [[bin]]
 name = "agentrq-desktop-native"

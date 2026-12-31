@@ -2,22 +2,282 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! OS integration boundary. The shell can dispatch requests before platform adapters exist.
-pub enum Request {
-    Tray,
-    Notify(String),
-    DeepLink(String),
-    SingleInstance,
-    SaveWindow,
-    CheckUpdates,
-}
+//! Desktop services. All UI work, including tray creation, stays on the main thread.
+mod instance;
+#[cfg(target_os = "macos")]
+mod macos;
+mod menus;
+mod tray;
+mod window;
+pub use agentrq_desktop_core::{
+    app_icon,
+    menu::{ActionId, Role},
+    notifications,
+    tray::RecentWorkspace,
+};
+use agentrq_desktop_core::{
+    deep_link,
+    notifications::{Notification, NotificationGate, SystemClock},
+};
+pub use instance::primary;
+pub use menus::{Command, install};
+use std::{path::PathBuf, sync::mpsc};
+pub use tray::Tray;
+pub use window::*;
 
-/// Return whether a platform adapter accepted the request.
-pub fn dispatch(_request: Request) -> bool {
-    false
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Notification(Notification),
+    Reopen,
+    Navigate(String),
+    Menu(Command),
+    Clicked(String, String),
 }
-
+#[derive(Clone)]
+pub struct Events(mpsc::Sender<Event>);
+pub struct Inbox {
+    receiver: mpsc::Receiver<Event>,
+    clicked: NotificationGate<SystemClock>,
+}
+pub fn channel() -> (Events, Inbox) {
+    let (tx, receiver) = mpsc::channel();
+    (
+        Events(tx),
+        Inbox {
+            receiver,
+            clicked: NotificationGate::new(SystemClock),
+        },
+    )
+}
+impl Inbox {
+    /// Drain only after the window and its navigation handler are ready.
+    pub fn drain(&mut self) -> impl Iterator<Item = Event> + '_ {
+        self.receiver.try_iter().filter_map(|item| match item {
+            Event::Clicked(id, route) => self.clicked.allow(&id).then_some(Event::Navigate(route)),
+            e => Some(e),
+        })
+    }
+}
+pub fn directory() -> std::io::Result<PathBuf> {
+    dirs::data_local_dir()
+        .map(|dir| dir.join("agentrq-native"))
+        .ok_or_else(|| std::io::Error::other("no local data directory"))
+}
+pub fn route(url: &str) -> Option<String> {
+    deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME)
+        .or_else(|| deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME_TAURI))
+}
+impl Events {
+    pub fn send(&self, event: Event) {
+        let _ = self.0.send(event);
+    }
+    pub fn reopen(&self) {
+        self.send(Event::Reopen)
+    }
+    pub fn open(&self, url: &str) {
+        if let Some(path) = route(url) {
+            self.send(Event::Navigate(path))
+        }
+    }
+    pub fn attach(&self, app: &gpui::Application) {
+        let urls = self.clone();
+        let reopen = self.clone();
+        app.on_open_urls(move |links| {
+            for link in links {
+                urls.open(&link)
+            }
+        })
+        .on_reopen(move |_| reopen.reopen());
+        #[cfg(target_os = "macos")]
+        if let Some(main) = objc2::MainThreadMarker::new() {
+            let events = self.clone();
+            macos::watch(main, move |payload| {
+                if let Ok((tag, path)) = serde_json::from_str::<(String, String)>(&payload) {
+                    events.send(Event::Clicked(tag, path))
+                }
+            });
+        }
+    }
+    pub fn notify(&self, n: Notification) {
+        #[cfg(target_os = "macos")]
+        macos::show(
+            &n.title,
+            &n.body,
+            &serde_json::json!([n.tag, n.route]).to_string(),
+        );
+        #[cfg(not(target_os = "macos"))]
+        {
+            let events = self.clone();
+            std::thread::spawn(move || {
+                let mut builder = notify_rust::Notification::new();
+                builder.appname("AgentRQ").summary(&n.title).body(&n.body);
+                #[cfg(target_os = "linux")]
+                builder.action("default", "Open");
+                if let Ok(handle) = builder.show() {
+                    #[cfg(target_os = "linux")]
+                    handle.wait_for_action(move |action| {
+                        if action == "default" {
+                            events.send(Event::Clicked(n.tag, n.route))
+                        }
+                    });
+                    #[cfg(windows)]
+                    let _ = handle.wait_for_response(
+                        move |response: &notify_rust::NotificationResponse| {
+                            if response.is_default_action() {
+                                events.send(Event::Clicked(n.tag, n.route))
+                            }
+                        },
+                    );
+                }
+            });
+        }
+    }
+}
 #[test]
-fn no_adapter() {
-    assert!(!dispatch(Request::CheckUpdates));
+fn cold_and_warm() {
+    let (tx, mut rx) = channel();
+    tx.open("agentrq://tasks/abc");
+    tx.open("agentrq://unknown/abc");
+    for _ in 0..2 {
+        tx.send(Event::Clicked("id".into(), "/tasks/abc2".into()))
+    }
+    assert_eq!(
+        rx.drain().collect::<Vec<_>>(),
+        [
+            Event::Navigate("/tasks/abc".into()),
+            Event::Navigate("/tasks/abc2".into())
+        ]
+    );
+    tx.open("agentrq-tauri://workspaces/w1");
+    tx.reopen();
+    assert_eq!(
+        rx.drain().collect::<Vec<_>>(),
+        [Event::Navigate("/workspaces/w1".into()), Event::Reopen]
+    );
+}
+
+impl gpui::Global for Events {}
+impl Events {
+    pub fn incoming(&self, event: &serde_json::Value, options: &notifications::MapOptions) {
+        if let Some(notification) = notifications::map_event_to_notification(event, options) {
+            self.send(Event::Notification(notification))
+        }
+    }
+}
+
+pub fn listen<T: 'static>(
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<T>,
+    events: Events,
+    mut inbox: Inbox,
+    root: PathBuf,
+    recent: Vec<RecentWorkspace>,
+    mut handler: impl FnMut(&mut T, Event, &mut gpui::Context<T>) + 'static,
+) {
+    use Command::*;
+    let mut tray = Tray::new();
+    let mut count = 0;
+    let mut delivered = NotificationGate::new(SystemClock);
+    let mut zoom = Zoom::default();
+    if let Some(tray) = &mut tray {
+        tray.update(&recent, count)
+    }
+    let state = root.clone();
+    cx.observe_window_bounds(window, move |_, w, _| {
+        let _ = save(&state, w.window_bounds());
+    })
+    .detach();
+    window.on_window_should_close(cx, move |w, cx| {
+        let _ = save(&root, w.window_bounds());
+        if cfg!(target_os = "macos") {
+            cx.hide();
+            false
+        } else {
+            true
+        }
+    });
+    cx.spawn_in(window, async move |weak, cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(40))
+                .await;
+            if let Some(tray) = &tray {
+                tray.poll(&events)
+            }
+            for event in inbox.drain() {
+                if cx
+                    .update(|w, cx| match event {
+                        Event::Menu(Action(ActionId::Quit) | Standard(Role::Quit)) => cx.quit(),
+                        Event::Menu(Action(ActionId::Close) | Standard(Role::Close)) => {
+                            if cfg!(target_os = "macos") {
+                                cx.hide()
+                            } else {
+                                w.remove_window()
+                            }
+                        }
+                        Event::Menu(Action(ActionId::Minimize) | Standard(Role::Minimize)) => {
+                            w.minimize_window()
+                        }
+                        Event::Menu(Action(ActionId::Zoom) | Standard(Role::Zoom)) => {
+                            w.zoom_window()
+                        }
+                        Event::Menu(Action(ActionId::ToggleFullScreen)) => w.toggle_fullscreen(),
+                        Event::Menu(Action(a)) if a.zoom_direction().is_some() => zoom.apply(a, w),
+                        Event::Menu(Standard(Role::Hide)) => cx.hide(),
+                        Event::Menu(Standard(Role::HideOthers)) => cx.hide_other_apps(),
+                        Event::Menu(Standard(Role::Unhide)) => cx.unhide_other_apps(),
+                        Event::Notification(n) => {
+                            if delivered.allow(&n.tag) {
+                                count += 1;
+                                if let Some(tray) = &mut tray {
+                                    tray.update(&recent, count)
+                                }
+                                events.notify(n);
+                            }
+                        }
+                        other => {
+                            if matches!(other, Event::Navigate(_) | Event::Reopen) {
+                                cx.activate(true);
+                                w.activate_window();
+                                count = 0;
+                                if let Some(tray) = &mut tray {
+                                    tray.update(&recent, count)
+                                }
+                            }
+                            let _ = weak.update(cx, |view, cx| {
+                                handler(view, other, cx);
+                                cx.notify()
+                            });
+                        }
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            if weak.upgrade().is_none() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+impl Events {
+    pub fn task_event(
+        &self,
+        kind: &str,
+        payload: &serde_json::Value,
+        name: &dyn Fn(&str) -> String,
+        muted: &[String],
+    ) {
+        if notifications::NOTIFIABLE_TYPES.contains(&kind) {
+            self.incoming(
+                &serde_json::json!({"type":kind,"payload":payload}),
+                &notifications::MapOptions {
+                    workspace_name: Some(name),
+                    muted_workspaces: muted,
+                },
+            );
+        }
+    }
 }

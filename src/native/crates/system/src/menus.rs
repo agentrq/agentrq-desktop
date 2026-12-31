@@ -1,0 +1,98 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+use super::{ActionId, Event, Events, Role};
+use agentrq_desktop_core::{
+    menu::{self, MenuOptions, Platform},
+    menu_keys,
+};
+use gpui::{App, KeyBinding, Menu, MenuItem, OsAction};
+
+#[derive(Debug, Clone, Copy, PartialEq, gpui::Action)]
+#[action(no_json)]
+pub enum Command {
+    Action(ActionId),
+    Standard(Role),
+}
+
+pub fn options(updates: bool) -> MenuOptions<'static> {
+    let platform = if cfg!(target_os = "macos") {
+        Platform::MacOs
+    } else if cfg!(windows) {
+        Platform::Windows
+    } else {
+        Platform::Linux
+    };
+    MenuOptions {
+        can_check_for_updates: updates,
+        can_toggle_side_panel: true,
+        ..MenuOptions::new(platform)
+    }
+}
+fn menu(model: menu::Submenu) -> Menu {
+    Menu::new(model.label).items(model.items.into_iter().map(|item| match item {
+        menu::MenuItem::Separator => MenuItem::separator(),
+        menu::MenuItem::Submenu(m) => MenuItem::submenu(menu(m)),
+        menu::MenuItem::Action(a) => {
+            MenuItem::action(a.label, Command::Action(a.id)).disabled(!a.enabled)
+        }
+        menu::MenuItem::Role { role, label } => {
+            let command = Command::Standard(role);
+            match role {
+                Role::Services => MenuItem::os_submenu(label, gpui::SystemMenuType::Services),
+                Role::Cut => MenuItem::os_action(label, command, OsAction::Cut),
+                Role::Copy => MenuItem::os_action(label, command, OsAction::Copy),
+                Role::Paste => MenuItem::os_action(label, command, OsAction::Paste),
+                Role::SelectAll => MenuItem::os_action(label, command, OsAction::SelectAll),
+                _ => MenuItem::action(label, command),
+            }
+        }
+    }))
+}
+fn shortcut(b: menu_keys::KeyBinding, mac: bool) -> String {
+    let mut keys = String::new();
+    if b.ctrl {
+        keys.push_str(if mac { "cmd-" } else { "ctrl-" })
+    }
+    if b.alt {
+        keys.push_str("alt-")
+    }
+    if b.shift {
+        keys.push_str("shift-")
+    }
+    keys.push_str(&b.key);
+    keys
+}
+pub fn install(cx: &mut App, events: Events, updates: bool) {
+    let opts = options(updates);
+    let mac = opts.platform == Platform::MacOs;
+    let mut bindings = Vec::new();
+    for b in menu_keys::key_bindings(MenuOptions {
+        platform: Platform::Linux,
+        ..opts
+    }) {
+        let id = b.action;
+        let keys = if mac && id == ActionId::ToggleFullScreen {
+            "ctrl-cmd-f".into()
+        } else {
+            shortcut(b, mac)
+        };
+        if let Ok(binding) =
+            KeyBinding::load(&keys, Box::new(Command::Action(id)), None, false, None, cx)
+        {
+            bindings.push(binding)
+        }
+    }
+    cx.bind_keys(bindings);
+    cx.on_action(move |command: &Command, _| events.send(Event::Menu(*command)));
+    cx.set_menus(menu::build_menu(opts).into_iter().map(menu));
+}
+#[test]
+fn shortcuts() {
+    let bindings = menu_keys::key_bindings(MenuOptions::new(Platform::Linux));
+    for (mac, prefix) in [(false, "ctrl-"), (true, "cmd-")] {
+        assert!(bindings.iter().any(|b| b.action == ActionId::NewTask
+            && shortcut(b.clone(), mac) == format!("{prefix}shift-n")));
+    }
+}
