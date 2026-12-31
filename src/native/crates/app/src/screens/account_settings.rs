@@ -355,3 +355,66 @@ fn closed_member_and_core_tabs() {
     u["closed"] = Value::Null;
     assert!(keys(&u, true, false).contains(&BILLING))
 }
+
+/// A disposable local server only. Exercises the authenticated client, including
+/// the optional fields not present in the core schema.
+#[tokio::test]
+#[ignore = "requires a fresh loopback test server and AGENTRQ_ACCOUNT_TEST_TOKEN"]
+async fn pinned_account() -> client::api::Result<()> {
+    let token = std::env::var("AGENTRQ_ACCOUNT_TEST_TOKEN").unwrap();
+    let dir = std::env::temp_dir().join(format!("account-test-{}", std::process::id()));
+    let mut profiles = client::session::Profiles::open(dir.clone())?;
+    let config = profiles.choose("http://localhost:3000").await?;
+    assert_eq!(config.root_login_enabled, Some(true));
+    let session = profiles.active()?;
+    let user = serde_json::to_value(session.password(&token).await?)?;
+    let api = &session.api;
+    let before = serde_json::to_value(r::get_account_settings().send(api).await?)?;
+    let patch = json!({"display":{"timeFormat":"24h"},"email":{"news":"on"}});
+    let saved = serde_json::to_value(
+        r::put_account_settings(&Default::default())
+            .json(&patch)
+            .send(api)
+            .await?,
+    )?;
+    assert_eq!(saved["settings"]["display"]["timeFormat"], "24h");
+    assert_eq!(saved["settings"]["email"]["news"], "on");
+    r::put_account_settings(&Default::default())
+        .json(&before["settings"])
+        .send(api)
+        .await?;
+    let name = format!("test{}", std::process::id());
+    r::post_account_presets(&Default::default())
+        .json(&json!({"name":name,"body":"Test account"}))
+        .send(api)
+        .await?;
+    let presets = r::get_account_presets().send(api).await?;
+    assert!(
+        presets
+            .presets
+            .unwrap_or_default()
+            .iter()
+            .any(|p| p.name.as_ref() == Some(&name))
+    );
+    r::put_account_presets_name(&name, &Default::default())
+        .json(&json!({"name":name,"body":"Updated"}))
+        .send(api)
+        .await?;
+    r::delete_account_presets_name(&name).send(api).await?;
+    let github = r::get_github().send(api).await?;
+    let gitlab = r::get_gitlab().send(api).await?;
+    assert_eq!(github.enabled, Some(false));
+    assert_eq!(gitlab.enabled, Some(false));
+    assert!(!has(&user, "teams"));
+    assert!(matches!(
+        r::get_teams().send(api).await,
+        Err(Error::Http(404, _))
+    ));
+    assert!(r::get_account_import().send(api).await?.max_bytes.is_some());
+    let file = r::get_account_export().send(api).await?;
+    assert!(file.starts_with(&[31, 139]));
+    session.sign_out().await?;
+    drop(profiles);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
