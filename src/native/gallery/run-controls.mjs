@@ -13,12 +13,12 @@ import { compare } from './compare.mjs'
 
 const base = resolve(process.argv[2])
 const binary = resolve(process.argv[3])
-const output = join(base, 'controls-evidence')
+const output = join(base, process.argv.includes('--interactions') ? 'input-evidence' : 'controls-evidence')
 mkdirSync(output, { recursive: true })
 const engine = process.platform === 'win32' || process.argv.includes('--chromium') ? 'chromium' : 'webkit'
 const browser = await createRequire(join(base, 'package.json'))('playwright')[engine].launch()
 const tracks = JSON.parse(readFileSync(join(base, 'tracks.json')))
-const results = [], interactions = []
+const results = [], interactions = [], states = []
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const test = (page, name) => page.locator('[data-test="' + name + '"]')
 const press = (page, key) => page.keyboard.press(key)
@@ -101,6 +101,49 @@ async function capture(track, theme, width, scale, panel, state) {
   results.push({ key, track, theme, viewport, scale, panel, state, changed, max, regions,
     reference: hash(ref), native: hash(native) })
   console.log(key, changed)
+  await page.close()
+}
+
+// Exercise each individual hit area separately. Hover and pressed captures
+// on the main sheet show one button, because the page has only one pointer.
+async function inspectStates(track, theme, width) {
+  const { page, log } = await mount(track, 'form', 'default', width, theme)
+  await page.addStyleTag({ content: '*{transition:none!important;animation:none!important}' })
+  const ids = [...Array.from({ length: 11 }, (_, i) => '#b' + i),
+    '#form', '#chat', '#compact', '#readonly', '#check', '[role=switch]', 'a',
+    '[role=radiogroup] label:first-child', '[role=radiogroup] label:last-child', '[data-test=picker]']
+  if (track === 'preview') ids.push('#actions')
+  for (const id of ids) {
+    const el = page.locator(id)
+    const measure = () => el.evaluate(e => {
+      const s = getComputedStyle(e)
+      const { x, y, width, height } = e.getBoundingClientRect()
+      return { x, y, width, height, opacity: s.opacity, fill: s.backgroundColor,
+        color: s.color, border: s.borderColor, shadow: s.boxShadow, active: e.matches(':active'),
+        hover: e.matches(':hover'), focused: e.matches(':focus-within'),
+        checked: e.checked ?? e.querySelector('input')?.checked }
+    })
+    const item = { track, theme, width, id, initial: await measure() }
+    await el.hover()
+    item.hover = await measure()
+    assert(item.hover.hover, id)
+    await page.mouse.down()
+    item.pressed = await measure()
+    assert(item.pressed.active, id)
+    await page.mouse.up()
+    if (id === '[data-test=picker]') await press(page, 'Escape')
+    await page.mouse.move(2, 2)
+    await press(page, 'Tab')
+    await (id.includes('radiogroup') ? el.locator('input') : el).focus()
+    item.focus = await measure()
+    assert(item.focus.focused, id)
+    if (id === '#actions') assert.equal(item.focus.opacity, '1')
+    states.push(item)
+  }
+  await page.locator('#form').focus()
+  await press(page, 'Shift+Tab')
+  assert(await page.locator('#b10').evaluate(e => e.matches(':focus')))
+  assert.deepEqual(log.errors, [])
   await page.close()
 }
 
@@ -253,6 +296,9 @@ try {
   for (const track of Object.keys(tracks)) {
     for (const touch of [false, true]) await exercise(track, touch)
     for (const width of [320, 800]) await waitMenu(track, width)
+    for (const theme of ['light', 'dark']) {
+      for (const width of [320, 800]) await inspectStates(track, theme, width)
+    }
     if (process.argv.includes('--interactions')) continue
     for (const theme of ['light', 'dark']) {
       for (const scale of [1, 1.5, 2]) {
@@ -268,7 +314,7 @@ try {
   }
 } finally {
   writeFileSync(join(output, 'report.json'), JSON.stringify({
-    engine, browser: browser.version(), os: process.platform, arch: process.arch, tracks, results, interactions,
+    engine, browser: browser.version(), os: process.platform, arch: process.arch, tracks, results, interactions, states,
   }, null, 2))
   await browser.close()
 }

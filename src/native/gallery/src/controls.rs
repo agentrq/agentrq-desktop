@@ -216,9 +216,13 @@ impl Controls {
         }
         let el = match action {
             Action::Picker | Action::Wait => el.track_focus(&self.trigger).tab_stop(true),
-            Action::Tab(value) => el
-                .track_focus(&self.tabs[value as usize])
-                .tab_stop(self.files == value),
+            // With an explicit handle GPUI ignores the element's tab_stop.
+            // A radio group contributes only its currently selected member.
+            Action::Tab(value) => el.track_focus(
+                &self.tabs[value as usize]
+                    .clone()
+                    .tab_stop(self.files == value),
+            ),
             _ => el.focusable().tab_stop(true),
         };
         el.cursor_pointer()

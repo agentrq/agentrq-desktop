@@ -144,7 +144,7 @@ jobs:
         run: |
           rustup update stable
           cargo +stable build --locked
-          cargo +stable test --locked
+          CONTROLS_A11Y=target/controls-a11y cargo +stable test --locked
           cargo +stable package --locked --no-verify
       - name: Build pinned CSS and capture device pixels
         run: |
@@ -212,7 +212,9 @@ jobs:
         if: always() && contains(github.event.head_commit.message, '[controls]')
         with:
           name: controls-${{ runner.os }}
-          path: gallery/theme/controls-evidence
+          path: |
+            gallery/theme/controls-evidence
+            src/native/gallery/target/controls-a11y
           if-no-files-found: error
       - name: Verify an isolated WebKit child and popup on GPUI
         if: runner.os == 'Linux'

@@ -185,8 +185,12 @@ runs. The runner saves WebKit (Chromium on Windows), GPUI and zero-tolerance
 diff PNGs in `controls-evidence`, plus the browser accessibility snapshots,
 interaction records, gitlinks and hashes. Test-only action labels, widths,
 loading content and local tasks are fixtures. The state sheets sample the
-first button for pointer and keyboard styling. Separate input runs exercise
-each of F009–F019. The two tabs use the chat radio group in F022–F023.
+first button for pointer and keyboard styling. Browser input runs record
+hover, press and focus on each interactive control.
+Native tests check pointer release, Enter and Space across 462 button cases.
+Set `CONTROLS_A11Y` to a directory for native trees and tab traversal.
+The input runs exercise each of F009–F019.
+The two tabs use the chat radio group in F022–F023.
 The wait capture isolates the trigger and menu at 20 blockers. The browser
 interaction run mounts the row with the other tools and changes the count,
 viewport, file selection and slot. The keyboard is simulated.
