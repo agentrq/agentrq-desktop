@@ -94,3 +94,10 @@ On Windows install Chromium in the command above. The driver selects it
 there and WebKit on Linux and macOS. Set WORKERS to tune concurrency or
 SMOKE=1024 for one light 1× pass. A smoke run cannot pass the full check.
 See the [reference map](../../docs/agents/desktop-native-parity.md) for scope.
+
+## Step 03 performance diagnostics
+
+See [the replay protocol](benchmark/README.md) for the runner, controls,
+timing boundaries and remaining physical-device checks. The workflow runs
+a pinned smoke test on each OS for a rust-desktop push with `[benchmark]`
+in the head commit message. The measurements cannot approve a screen.
