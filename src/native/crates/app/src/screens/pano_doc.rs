@@ -901,9 +901,7 @@ impl Desktop {
         run(
             self.profile.clone(),
             cx,
-            move |api| async move {
-                apply_item(&api, &id, doc, item, op, assign, from_list).await
-            },
+            move |api| async move { apply_item(&api, &id, doc, item, op, assign, from_list).await },
             move |t, res, _| {
                 if let Some(a) = t.pages.articles.get_mut(&key) {
                     a.busy = false;
@@ -1083,7 +1081,13 @@ impl Desktop {
                 button("back-pano", "Pano", p, cx, |t, _, _| {
                     t.visit("/pano".into())
                 })
-                .child(caps("← Pano", p.quiet).font_weight(FontWeight::BLACK)),
+                .child(ui::rows::tracked(
+                    "← PANO",
+                    10.,
+                    1.,
+                    p.quiet,
+                    FontWeight::BLACK,
+                )),
             )
             .child(fill());
         let mut page = column()
@@ -1358,8 +1362,27 @@ impl Desktop {
                     }
                 })
             }
-            surface=surface.child(div().relative().pt(px(3.)).child(title.clone()).when(title.read(cx).value().is_empty(),|v|v.child(text("Title",24.,30.,color.ink).opacity(0.4).font_weight(FontWeight::BLACK).absolute().top(px(13.)))))
- .child(div().relative().border_t_1().border_color(rgba(0x00000019)).child(md.clone()).when(md.read(cx).value().is_empty(),|v|v.child(text("Write in markdown. - [ ] starts a checklist item.\n\nFiles you add are linked here, like ![chart](chart.png).",14.,23.,color.ink).opacity(0.4).absolute().inset_0().pt(px(12.)))))
+            use ui::editor::Inline;
+            title.update(cx, |e, _| {
+                e.inline = Some(Inline {
+                    size: 24.,
+                    weight: FontWeight::BLACK,
+                    line: 33.,
+                    height: 33.,
+                })
+            });
+            md.update(cx, |e, _| {
+                e.inline = Some(Inline {
+                    size: 14.,
+                    weight: FontWeight::NORMAL,
+                    line: 22.75,
+                    height: 288.,
+                })
+            });
+            surface=surface.pt(px(32.)).px(px(if width>=640.{32.}else{20.}))
+                .child(div().relative().child(title.clone()).when(title.read(cx).value().is_empty(),|v|v.child(text("Title",24.,33.,0).opacity(0.3).font_weight(FontWeight::BLACK).absolute().top_0())))
+                .child(div().border_t_1().border_color(rgba(0x00000019)))
+                .child(div().relative().child(md.clone()).when(md.read(cx).value().is_empty(),|v|v.child(text("Write in markdown. - [ ] starts a checklist item.\n\nFiles you add are linked here, like ![chart](chart.png).",14.,22.75,0).opacity(0.35).absolute().inset_0())));
         }
         let mut tools = row()
             .flex_wrap()
@@ -1370,19 +1393,34 @@ impl Desktop {
         for (label, path) in [
             (
                 "Bold",
-                "M6 4h7a4 4 0 0 1 0 8H6V4Zm0 8h8a4 4 0 0 1 0 8H6v-8Z",
+                "M6.75 3.744h-.753v8.25h7.125a4.125 4.125 0 0 0 0-8.25H6.75Zm0 0v.38m0 16.122h6.747a4.5 4.5 0 0 0 0-9.001h-7.5v9h.753Zm0 0v-.37m0-15.751h6a3.75 3.75 0 1 1 0 7.5h-6m0-7.5v7.5m0 0v8.25m0-8.25h6.375a4.125 4.125 0 0 1 0 8.25H6.75m.747-15.38h4.875a3.375 3.375 0 0 1 0 6.75H7.497v-6.75Zm0 7.5h5.25a3.75 3.75 0 0 1 0 7.5h-5.25v-7.5Z",
             ),
-            ("Italic", "M11 4h8M5 20h8M15 4 9 20"),
-            ("List", "M8 7h12M8 12h12M8 17h12M3 7h1M3 12h1M3 17h1"),
-            ("Checklist item", "M9 13l2 2 4-5M5 5h14v14H5z"),
-            ("Code", "M17 7l5 5-5 5M7 7l-5 5 5 5M14 4l-4 16"),
+            (
+                "Italic",
+                "M5.248 20.246H9.05m0 0h3.696m-3.696 0 5.893-16.502m0 0h-3.697m3.697 0h3.803",
+            ),
+            (
+                "List",
+                "M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z",
+            ),
+            (
+                "Checklist item",
+                "M9 12.75 11.25 15 15 9.75M4.5 4.5h15v15h-15z",
+            ),
+            (
+                "Code",
+                "M17.25 6.75 22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3-4.5 16.5",
+            ),
             (
                 "Add a file",
-                "M18 10 10 18a4 4 0 0 1-6-6l9-9a5 5 0 0 1 7 7L9 21a3 3 0 0 1-4-4L15 7",
+                "m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13",
             ),
         ] {
+            if label == "Add a file" {
+                tools = tools.child(div().w(px(1.)).mx(px(4.)).h(px(20.)).bg(rgb(p.rail)));
+            }
             let f = md.clone();
-            let path = format!(r#"<path d="{path}"/>"#);
+            let path = format!(r#"<path stroke-width="1.75" d="{path}"/>"#);
             tools = tools.child(
                 button(label, label, p, cx, move |t, w, cx| {
                     if t.article().busy {
@@ -1449,11 +1487,12 @@ impl Desktop {
             .gap(px(8.))
             .flex_wrap()
             .when(id != "new", |v| {
-                v.child(doc_action("delete", "Delete", p, cx, move |t, w, cx| {
-                    if !t.article().busy {
-                        t.delete_note(d.clone(), p, w, cx)
-                    }
-                }))
+                let dark = p.stage == ui::theme::DARK.stage;
+                v.child(button("delete","Delete",p,cx,move |t,w,cx| {
+                    if !t.article().busy {t.delete_note(d.clone(),p,w,cx)}
+                }).size(px(38.)).rounded(px(4.)).justify_center().border_1()
+                .border_color(rgb(if dark {0x5a2024} else {0xffc9c9}))
+                .child(icon(r#"<path stroke-width="1.75" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/>"#,20.,if dark {0xff6467} else {0xe7000b})))
             })
             .child(fill())
             .child(
@@ -1478,6 +1517,13 @@ impl Desktop {
             );
         let label = |s: &'static str| text(s, 13., 19.5, p.button).font_weight(FontWeight::BLACK);
         let wide = width >= 1024.;
+        let keycap = |key: &'static str| {
+            text(key, 10., 15., p.muted)
+                .px(px(4.))
+                .rounded(px(4.))
+                .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                .font_family(ui::fonts::system_mono())
+        };
         let aside=column().min_w_0().gap(px(24.)).p(px(if width>=640.{24.}else{20.}))
             .when(wide,|s|s.w(px(340.)).flex_none().border_l_1())
             .when(!wide,|s|s.border_t_1()).border_color(rgb(p.line))
@@ -1486,7 +1532,7 @@ impl Desktop {
                 .child(text("A file is linked from the note as you add it, and dropped on save once nothing links it.",11.,16.5,p.muted))
                 .when(!files.is_empty(),|d|d.child(uploads)))
             .child(column().gap(px(8.)).child(label("Lives for")).child(row().gap(px(8.)).child(div().w(px(96.)).child(ttl)).child(text("days after each save",12.,16.,p.quiet))))
-            .child(column().gap(px(8.)).pt(px(8.)).child(actions).child(text("⌘ S to save · Esc to cancel",10.,15.,p.muted).text_right()));
+            .child(column().gap(px(8.)).pt(px(8.)).child(actions).child(row().justify_end().gap(px(3.)).child(keycap("⌘ S")).child(text("to save ·",10.,15.,p.muted)).child(keycap("Esc")).child(text("to cancel",10.,15.,p.muted))));
         let surface_area = column()
             .min_w_0()
             .when(wide, |s| s.flex_1())

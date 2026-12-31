@@ -46,6 +46,7 @@ mod workspace_settings;
 
 #[derive(Default)]
 pub(super) struct Pages {
+    form_size: task_form::FormSize,
     stack: bool,
     compact: bool,
     narrow: bool,
@@ -262,12 +263,20 @@ fn list<'a>(data: &'a Value, k: &str) -> &'a [Value] {
 }
 
 impl Desktop {
-    pub(super) fn workspace_page(&mut self, id: &str, p: Palette, width: f32, cx: &mut Cx) -> Div {
+    pub(super) fn workspace_page(
+        &mut self,
+        id: &str,
+        p: Palette,
+        width: f32,
+        height: f32,
+        cx: &mut Cx,
+    ) -> Div {
         self.work.stack = width < 1024.;
         self.work.compact = width < 640.;
         let small = width < 768.;
         self.work.narrow = small;
         if self.work.route != self.path {
+            self.work.form_size = Default::default();
             self.work.refresh();
             self.work.route = self.path.clone();
         }
@@ -291,7 +300,7 @@ impl Desktop {
             "AV012" => team_analytics::render(self, p, small, cx),
             "V031" => workspace_analytics::render(self, p, small, cx),
             "V036" => analytics::render(self, p, small, cx),
-            "V027" => task_form::render(self, p, small, cx),
+            "V027" => task_form::render(self, p, width, height, cx),
             "V032" => workspace_detail::render(self, p, small, cx),
             "V023" => scheduled_task_instances::render(self, p, small, cx),
             "V022" => paused_work::render(self, p, small, cx),

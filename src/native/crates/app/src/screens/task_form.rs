@@ -126,14 +126,7 @@ fn selected(t: &Desktop, root: &str) -> String {
         root.into()
     }
 }
-fn save(
-    t: &mut Desktop,
-    root: String,
-    target: String,
-    edit: String,
-    mut body: Value,
-    cx: &mut Cx,
-) {
+fn save(t: &mut Desktop, root: String, target: String, edit: String, mut body: Value, cx: &mut Cx) {
     // The fork is made by the same request as its task, so leaving the form
     // while it runs cannot create the one and forget the other.
     let fork = (target == "new")
@@ -596,7 +589,150 @@ fn options(
     }
     panel.child(row)
 }
-pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
+#[derive(Default)]
+pub(super) struct FormSize {
+    width: Option<f32>,
+    height: Option<f32>,
+    drag: Option<(Edge, f32, f32)>,
+}
+#[derive(Clone, Copy)]
+enum Edge {
+    Left,
+    Right,
+    Bottom,
+}
+impl FormSize {
+    fn resize(&mut self, x: f32, y: f32, room: f32, limit: f32) {
+        match self.drag {
+            Some((Edge::Bottom, start, height)) => {
+                self.height = Some((height + y - start).clamp(160., limit.max(160.)))
+            }
+            Some((side, start, width)) => {
+                let moved = if matches!(side, Edge::Left) {
+                    start - x
+                } else {
+                    x - start
+                };
+                self.width = Some((width + 2. * moved).clamp(384., room.max(384.)));
+            }
+            None => {}
+        }
+    }
+}
+
+fn grip(side: Edge, size: f32, p: Palette, cx: &Cx) -> Stateful<Div> {
+    let label = match side {
+        Edge::Left => "Resize left",
+        Edge::Right => "Resize right",
+        Edge::Bottom => "Resize instructions",
+    };
+    let grip = row()
+        .id(label)
+        .aria_label(label)
+        .absolute()
+        .justify_center()
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |t, e: &gpui::MouseDownEvent, _, cx| {
+                let vertical = matches!(side, Edge::Bottom);
+                if e.click_count > 1 {
+                    if vertical {
+                        t.work.form_size.height = None
+                    } else {
+                        t.work.form_size.width = None
+                    }
+                    t.work.form_size.drag = None;
+                } else {
+                    let start = if vertical { e.position.y } else { e.position.x };
+                    t.work.form_size.drag = Some((side, start.as_f32(), size));
+                }
+                t.work.set("expanded", "false");
+
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        );
+    if matches!(side, Edge::Bottom) {
+        grip.size(px(14.))
+            .bottom_0()
+            .right_0()
+            .cursor_row_resize()
+            .child(icon(r#"<path d="M7 21 21 7M13 21 21 13"/>"#, 12., p.quiet))
+    } else {
+        grip.top(px(16.))
+            .bottom(px(16.))
+            .w(px(16.))
+            .cursor_col_resize()
+            .when(matches!(side, Edge::Left), |g| g.left(px(-16.)))
+            .when(matches!(side, Edge::Right), |g| g.right(px(-16.)))
+            .child(div().w(px(4.)).h(px(40.)).rounded_full().bg(rgb(p.rail)))
+    }
+}
+
+fn has_triggers(data: &Value) -> bool {
+    ["events", "workflows"]
+        .iter()
+        .any(|key| !list(data, key).is_empty())
+}
+
+#[test]
+fn drag_both_edges_keeps_the_form_centered_and_bounds_the_input() {
+    let mut size = FormSize::default();
+    size.resize(300., 100., 800., 500.);
+    assert_eq!(size.width, None);
+    for (edge, x) in [(Edge::Left, 90.), (Edge::Right, 110.)] {
+        size.drag = Some((edge, 100., 600.));
+        size.resize(x, 100., 800., 500.);
+        assert_eq!(size.width, Some(620.));
+    }
+    size.resize(-100., 100., 800., 500.);
+    assert_eq!(size.width, Some(384.));
+    size.resize(700., 100., 800., 500.);
+    assert_eq!(size.width, Some(800.));
+    size.drag = Some((Edge::Bottom, 100., 200.));
+    size.resize(0., 40., 800., 500.);
+    assert_eq!(size.height, Some(160.));
+    size.resize(0., 800., 800., 500.);
+    assert_eq!(size.height, Some(500.));
+    assert!(!has_triggers(&json!({"events":[],"workflows":null})));
+    assert!(has_triggers(&json!({"events":[{}]})));
+    assert!(has_triggers(&json!({"workflows":[{}]})));
+}
+
+pub(super) fn render(
+    t: &mut Desktop,
+    p: Palette,
+    viewport: f32,
+    viewport_height: f32,
+    cx: &mut Cx,
+) -> Div {
+    use ui::editor::Inline;
+    let page_width = viewport
+        - if viewport < 1024. {
+            0.
+        } else if t.collapsed {
+            34.
+        } else {
+            274.
+        };
+    let small = page_width < 768.;
+    let compact = page_width < 640.;
+    let room = page_width - if small { 24. } else { 32. };
+    let expanded = t.work.enabled("expanded", false);
+    let width = t
+        .work
+        .form_size
+        .width
+        .unwrap_or(if expanded { room } else { 1024. })
+        .min(room);
+    let limit = (viewport_height - 395.).max(160.);
+    let height = t
+        .work
+        .form_size
+        .height
+        .unwrap_or(if expanded { limit } else { 160. })
+        .clamp(160., limit);
+
     let ws = segment(&t.path, "workspaces");
     let edit = segment(&t.path, "tasks");
     let editing = edit != "new";
@@ -638,6 +774,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         ..p
     };
     let title = t.field("Task Title", string(&original, "title"), 1, plain, cx);
+    title.update(cx, |e, _| {
+        e.inline = Some(Inline {
+            size: 13.,
+            weight: FontWeight::BOLD,
+            line: 19.5,
+            height: 19.5,
+        })
+    });
     let body = t.field(
         "Instructions",
         string(&original, "body"),
@@ -649,13 +793,23 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         plain,
         cx,
     );
+    body.update(cx, |e, _| {
+        e.inline = Some(Inline {
+            size: 13.,
+            weight: FontWeight::MEDIUM,
+            line: 19.5,
+            height: height - 20.,
+        })
+    });
     let assigned = original["assignee"].as_str().unwrap_or("agent");
     let agent = t.work.or("assignee", assigned) == "agent";
     let mut toolbar = row()
         .flex_wrap()
-        .gap(px(if small { 3. } else { 8. }))
-        .px(px(10.))
-        .min_h(px(if small { 44. } else { 52. }))
+        .gap(px(if compact { 2. } else { 8. }))
+        .px(px(12.))
+        .py(px(8.))
+        .bg(rgb(if t.dark { p.stage } else { 0xfcfcfd }))
+        .min_h(px(if compact { 45. } else { 53. }))
         .border_t_1()
         .border_color(rgb(p.line));
     if !editing {
@@ -670,7 +824,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 )),
         )
     }
-    if small {
+    if compact {
         toolbar = toolbar.child(
             button("assignee", "Switch assignee", p, cx, move |t, _, _| {
                 t.work
@@ -686,7 +840,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             )),
         )
     } else {
-        let mut group = bar(p);
+        let mut group = bar(p).h(px(30.));
         for (label, v) in [("AGENT", "agent"), ("HUMAN", "human")] {
             let active = t.work.or("assignee", assigned) == v;
             group = group.child(
@@ -716,14 +870,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             r#"<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>"#,
         ),
         ("On completion", r#"<path d="M3 12h18m-6-6l6 6-6 6"/>"#),
-        (
-            "Presets",
-            r#"<path d="M9 3L5 21M19 3l-4 18M3 9h18M3 15h18"/>"#,
-        ),
         ("Default", r#"<path d="M5 20l7-16 7 16M8 14h8"/>"#),
     ] {
         if editing && matches!(opt, "Fork" | "Wait for" | "On completion")
             || !agent && matches!(opt, "YOLO" | "Default")
+            || opt == "On completion" && !has_triggers(&data)
+            || opt == "Wait for"
+                && !t.work.get("schedule-mode").is_empty()
+                && t.work.get("schedule-mode") == "custom"
         {
             continue;
         }
@@ -749,32 +903,81 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             }
         })
         .h(px(28.))
-        .min_w(px(27.))
+        .min_w(px(28.))
         .gap(px(5.))
         .justify_center()
         .border_1()
         .border_color(rgb(p.line))
-        .bg(rgb(if active { p.ink } else { p.line }))
-        .child(icon(svg, 14., color));
-        if !small && matches!(opt, "YOLO" | "Default") {
-            item = item
-                .px(px(9.))
-                .child(text(opt, 10., 14., color).font_weight(FontWeight::SEMIBOLD))
+        .bg(rgb(if active {
+            p.ink
+        } else if t.dark {
+            p.line
+        } else {
+            0xf3f4f6
+        }));
+        if opt == "Default" {
+            let name = t.work.value("Agent", cx);
+            let label = if name.is_empty() { "Default" } else { &name };
+            item = item.child(
+                text(
+                    if name.is_empty() {
+                        "A".into()
+                    } else {
+                        label.chars().take(1).collect::<String>().to_uppercase()
+                    },
+                    9.,
+                    14.,
+                    color,
+                )
+                .font_weight(FontWeight::BOLD)
+                .font_family(ui::fonts::system_mono())
+                .rounded(px(4.))
+                .bg(rgb(p.line))
+                .size(px(14.))
+                .text_center(),
+            );
+            if !compact {
+                item = item
+                    .px(px(7.))
+                    .child(
+                        text(label.to_owned(), 10., 14., color)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .max_w(px(140.))
+                            .truncate(),
+                    )
+                    .child(icon(
+                        r#"<path stroke-width="2.5" d="m19 9-7 7-7-7"/>"#,
+                        12.,
+                        p.muted,
+                    ));
+            }
+        } else {
+            item = item.child(icon(svg, 14., color));
+            if !compact && opt == "YOLO" {
+                item = item
+                    .px(px(9.))
+                    .child(text(opt, 10., 14., color).font_weight(FontWeight::SEMIBOLD));
+            }
         }
         toolbar = toolbar.child(item)
     }
     let ready = !body.read(cx).value().trim().is_empty();
     toolbar = toolbar
         .child(fill())
-        .when(!t.work.stack, |d| {
-            d.child(hint(
-                if editing {
-                    "Ctrl + Enter to save"
-                } else {
-                    "Ctrl + Enter to create"
-                },
-                p,
-            ))
+        .when(!compact, |d| {
+            d.child(
+                text(
+                    if editing {
+                        "Ctrl + Enter to save"
+                    } else {
+                        "Ctrl + Enter to create"
+                    },
+                    10.,
+                    15.,
+                    p.muted,
+                )
+                .font_weight(FontWeight::MEDIUM),
+            )
             .child(fill())
         })
         .child(
@@ -785,7 +988,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 cx,
                 |t, _, cx| submit(t, cx),
             )
-            .size(px(if small { 28. } else { 36. }))
+            .size(px(if compact { 28. } else { 36. }))
             .rounded_full()
             .justify_center()
             .bg(rgb(p.ink))
@@ -812,11 +1015,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         ))
     }
     let mut box_ = card(p)
-        .border_color(rgb(p.ink))
-        .overflow_hidden()
+        .border_color(rgb(p.ink)).shadow_lg().relative()
         .child(
             row()
-                .h(px(39.))
+                .h(px(39.)).pt(px(8.)).gap(px(8.))
                 .px(px(16.))
                 .border_b_1()
                 .border_color(rgb(p.line))
@@ -825,52 +1027,67 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     14.,
                     p.muted,
                 ))
-                .child(workspace_form::placeholder(
-                    title,
-                    if editing {
-                        "Task Title"
-                    } else {
-                        "Task Title (optional)"
-                    },
-                    p,
-                    cx,
-                ))
+                .child(fill().relative().ml(px(4.)).child(title.clone()).when(title.read(cx).value().is_empty(),|v|v.child(
+                    text(if editing {"Task Title"}else{"Task Title (optional)"},13.,19.5,if t.dark {0x52525c}else{p.muted}).font_weight(FontWeight::BOLD).absolute().inset_0().truncate())))
                 .child(
                     button("expand", "Expand", p, cx, move |t, _, cx| {
-                        let key = t.work.key("Instructions");
-                        let before = t.work.value("Instructions", cx);
                         let expanded = !t.work.enabled("expanded", false);
                         t.work.set("expanded", expanded.to_string());
-                        t.work.fields.remove(&key);
-                        t.field(
-                            "Instructions",
-                            &before,
-                            if expanded { 18 } else { 6 },
-                            p,
-                            cx,
-                        );
-                    })
+                        t.work.form_size.width=None;
+                        t.work.form_size.height=None;
+                        cx.notify();
+                    }).size(px(22.)).justify_center()
                     .child(icon(
-                        r#"<path d="M3 9V3h6M15 3h6v6M3 15v6h6M21 15v6h-6"/>"#,
+                        r#"<path stroke-width="2" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/>"#,
                         14.,
                         p.muted,
                     )),
                 ),
         )
         .child(
-            row()
-                .px(px(3.))
-                .min_h(px(160.))
-                .child(workspace_form::placeholder(
-                    body,
-                    "Provide detailed context or instructions...",
-                    p,
-                    cx,
-                )),
-        )
+            div().relative().h(px(height)).px(px(16.)).pt(px(12.)).pb(px(8.))
+                .child(body.clone()).when(body.read(cx).value().is_empty(),|d|d.child(text("Provide detailed context or instructions...",13.,19.5,p.muted).font_weight(FontWeight::MEDIUM).absolute().top(px(12.)).left(px(16.)).right(px(16.))))
+                .child(grip(Edge::Bottom,height,p,cx)))
         .child(files)
         .child(toolbar)
-        .child(options(t, &home, &target, &data, &original, p, cx));
+        .child(options(t, &home, &target, &data, &original, p, cx))
+        .when(!small,|d|d.child(grip(Edge::Left,width,p,cx)).child(grip(Edge::Right,width,p,cx)));
+    let host = cx.weak_entity();
+    let dragging = t.work.form_size.drag.is_some();
+    box_ = box_.child(
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, w, _| {
+                if !dragging {
+                    return;
+                }
+                let drag = host.clone();
+                w.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase.capture() {
+                        let _ = drag.update(cx, |t, cx| {
+                            t.work.form_size.resize(
+                                e.position.x.as_f32(),
+                                e.position.y.as_f32(),
+                                room,
+                                limit,
+                            );
+                            cx.notify();
+                        });
+                    }
+                });
+                w.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                    if phase.capture() {
+                        let _ = host.update(cx, |t, cx| {
+                            t.work.form_size.drag = None;
+                            cx.notify();
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0(),
+    );
     if !t.work.get("conflict").is_empty() {
         let current: Value = serde_json::from_str(t.work.get("latest")).unwrap_or_default();
         let key = t.work.get("conflict");
@@ -916,13 +1133,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .child(
             scroll("task-form")
                 .items_center()
-                .pt(px(if small { 24. } else { 64. }))
+                .pt(px(if small { 32. } else { 64. }))
                 .px(px(if small { 4. } else { 16. }))
                 .child(
                     column()
                         .flex_shrink_0()
                         .w_full()
-                        .max_w(px(1024.))
+                        .max_w(px(width))
                         .child(
                             text(
                                 if editing {
@@ -931,7 +1148,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                     "What do you want to achieve?"
                                 },
                                 if small { 20. } else { 30. },
-                                36.,
+                                if small { 28. } else { 36. },
                                 p.button,
                             )
                             .font_weight(FontWeight::BLACK)
@@ -940,10 +1157,20 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                         )
                         .child(box_)
                         .child(
-                            row()
-                                .justify_end()
-                                .mt(px(16.))
-                                .child(link("CANCEL", back, p, cx).border_0()),
+                            row().justify_end().mt(px(16.)).child(
+                                button("cancel", "Cancel", p, cx, move |t, _, _| {
+                                    t.visit(back.clone())
+                                })
+                                .h(px(38.))
+                                .px(px(17.))
+                                .child(ui::rows::tracked(
+                                    "CANCEL",
+                                    11.,
+                                    1.1,
+                                    p.quiet,
+                                    FontWeight::BLACK,
+                                )),
+                            ),
                         ),
                 ),
         )

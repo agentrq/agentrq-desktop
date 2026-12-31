@@ -859,7 +859,7 @@ impl Render for Desktop {
                         w,
                         cx,
                     ),
-                    Outlet::Workspace => self.workspace_page(id, p, width, cx),
+                    Outlet::Workspace => self.workspace_page(id, p, width, w.viewport_size().height.as_f32(), cx),
                     Outlet::Boards => self.board_page(id, p, compact, w, cx),
                     Outlet::Connect | Outlet::Login => self.tasks(p, narrow, cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),

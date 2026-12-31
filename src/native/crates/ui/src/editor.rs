@@ -33,7 +33,18 @@ pub enum Mode {
     /// Fixed-height multiline form input, with no composer controls.
     TextArea(u16),
 }
+/// Fields embedded in a larger control use the host's borders and padding.
+/// The same metrics drive line shaping, caret placement and hit testing.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Inline {
+    pub size: f32,
+    pub weight: FontWeight,
+    pub line: f32,
+    pub height: f32,
+}
+
 pub struct Editor {
+    pub inline: Option<Inline>,
     handle: FocusHandle,
     mode: Mode,
     label: String,
@@ -70,6 +81,7 @@ impl Editor {
             attachments: vec![],
             candidates: vec![],
             code_face: None,
+            inline: None,
             disabled: false,
             allow_empty: false,
             buffer: Buffer::default(),
@@ -159,7 +171,9 @@ impl Editor {
             .saturating_sub(1)
     }
     fn line_height(&self) -> f32 {
-        if self.code_face.is_some() {
+        if let Some(style) = self.inline {
+            style.line
+        } else if self.code_face.is_some() {
             19.5
         } else if matches!(self.mode, Mode::TextArea(_)) {
             22.75
@@ -486,13 +500,16 @@ impl Render for Editor {
             width,
             self.mode,
             self.code_face,
+            self.inline,
             p.button,
             w,
             cx,
         );
         let line_height = self.line_height();
         let total = px(line_height * self.rows.len() as f32);
-        let height = if let Mode::TextArea(lines) = self.mode {
+        let height = if let Some(style) = self.inline {
+            px(style.height.max(style.line))
+        } else if let Mode::TextArea(lines) = self.mode {
             px(line_height * f32::from(lines.max(1)))
         } else if multi {
             total.clamp(px(28.), px(132.))
@@ -614,12 +631,14 @@ impl Render for Editor {
             } else {
                 p.stage
             }))
+            .when(self.inline.is_some(), |d| d.border_0().bg(rgb(p.stage)))
             .when(self.disabled, |d| d.opacity(0.5))
             .child(
                 div()
                     .px(px(if composer { 14. } else { 12. }))
                     .pt(px(if composer { 12. } else { 10. }))
                     .pb(px(if composer { 6. } else { 10. }))
+                    .when(self.inline.is_some(), |d| d.p_0())
                     .child(field),
             );
         if !options.is_empty() {
@@ -772,6 +791,7 @@ fn input_connection(cx: &mut TestAppContext) {
                     px(240.),
                     v.mode,
                     v.code_face,
+                    v.inline,
                     v.palette.button,
                     w,
                     cx
@@ -780,6 +800,25 @@ fn input_connection(cx: &mut TestAppContext) {
                 2
             );
             v.code_face = None;
+            v.inline = Some(Inline {
+                size: 24.,
+                weight: FontWeight::BLACK,
+                line: 33.,
+                height: 33.,
+            });
+            assert_eq!(v.line_height(), 33.);
+            let shaped = rows(
+                "Title",
+                px(300.),
+                Mode::Field,
+                None,
+                v.inline,
+                v.palette.button,
+                w,
+                cx,
+            );
+            assert_eq!(shaped[0].line.font_size, px(24.));
+            v.inline = None;
             v.set_value("a\r\nb", cx);
             assert_eq!(v.value(), "a\nb");
             v.mode = Mode::Field;

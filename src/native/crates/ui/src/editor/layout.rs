@@ -43,12 +43,15 @@ pub(super) fn rows(
     width: Pixels,
     mode: super::Mode,
     code_face: Option<&'static str>,
+    inline: Option<super::Inline>,
     color: u32,
     w: &Window,
     cx: &App,
 ) -> Vec<Row> {
     let multiline = mode != super::Mode::Field;
-    let size = px(if code_face.is_some() {
+    let size = px(if let Some(style) = inline {
+        style.size
+    } else if code_face.is_some() {
         12.
     } else if mode == super::Mode::Composer {
         13.
@@ -56,7 +59,9 @@ pub(super) fn rows(
         14.
     });
     let mut font = font(code_face.unwrap_or(crate::fonts::SANS));
-    if mode == super::Mode::Composer {
+    if let Some(style) = inline {
+        font.weight = style.weight;
+    } else if mode == super::Mode::Composer {
         font.weight = FontWeight::MEDIUM
     }
     let mut wrapper = cx.text_system().line_wrapper(font.clone(), size);

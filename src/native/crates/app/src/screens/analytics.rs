@@ -719,11 +719,7 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
                                     .rounded_full()
                                     .bg(rgb(colors[j])),
                             )
-                            .child(
-                                text(label.to_uppercase(), 10., 12.5, p.muted)
-                                    .font_weight(FontWeight::BLACK)
-                                    .min_w_0(),
-                            ),
+                            .child(tag(label, 10., p.muted).line_height(px(12.5)).min_w_0()),
                     )
                     .child(
                         row()

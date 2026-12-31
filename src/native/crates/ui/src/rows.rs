@@ -90,7 +90,10 @@ fn short_control_labels_keep_tracking_out_of_body_text() {
 
 pub fn letterspaced(label: &str, spacing: f32) -> Div {
     let body = div().flex().items_center().overflow_hidden();
-    if !label.is_ascii() {
+    if !label
+        .chars()
+        .all(|c| c.is_ascii() || matches!(c, '←' | '→' | '·' | '⌘'))
+    {
         return body.child(label.to_owned());
     }
     body.children(label.chars().enumerate().map(move |(i, c)| {

@@ -126,7 +126,7 @@ impl Desktop {
                 if main == "V026" {
                     return div();
                 }
-                self.workspace_page(main, p, w.viewport_size().width.as_f32(), cx)
+                self.workspace_page(main, p, w.viewport_size().width.as_f32(), w.viewport_size().height.as_f32(), cx)
             }
             "V013" => self.kanban_page(p, compact, cx),
             "V014" => self.global_board(p, compact, cx),

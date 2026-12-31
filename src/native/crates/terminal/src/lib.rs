@@ -623,10 +623,19 @@ impl Render for Terminal {
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::BLACK)
                                 .text_color(rgb(if dark { 0xffb900 } else { 0xbb4d00 }))
-                                .child(format!(
-                                    "SHARED WITH {}",
-                                    self.frame.viewers.to_uppercase()
-                                )),
+                                .flex()
+                                .justify_end()
+                                .child(
+                                    ui::rows::letterspaced("SHARED WITH", 1.1)
+                                        .flex_none()
+                                        .mr(px(5.)),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(self.frame.viewers.to_uppercase()),
+                                ),
                         )
                     }),
             )

@@ -165,7 +165,8 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(group("Overview").h(px(40.)))
+            .mt(px(5.))
+            .child(group("Overview").pt(px(3.)).h(px(40.)))
             .child(link("Pano", &format!("{}/pano", self.team()), PANO))
             .child(link(
                 "Tasks",
@@ -222,8 +223,8 @@ impl Desktop {
                 .child(
                     div()
                         .absolute()
-                        .bottom(px(-8.))
-                        .right(px(-8.))
+                        .bottom(px(-7.))
+                        .right(px(-7.))
                         .size(px(10.))
                         .rounded_full()
                         .border_2()
@@ -337,7 +338,7 @@ impl Desktop {
             );
         }
         nav = nav
-            .child(group("Advanced").h(px(40.)))
+            .child(group("Advanced").h(px(40.)).pt(px(3.)))
             .child(link("Events", "/events", EVENTS))
             .child(link("Workflows", "/workflows", FLOW))
             .child(link("Machines", "/machines", MACHINE));

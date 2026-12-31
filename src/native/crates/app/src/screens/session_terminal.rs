@@ -49,25 +49,40 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         .filter(|v| !v.is_empty())
         .unwrap_or("Machine");
     let mut crumb = line().child(
-        o.link(
-            format!("← {}", machine_label.to_uppercase()),
-            machine.clone(),
-            cx,
-        )
-        .px_0()
-        .h(px(16.5))
-        .text_size(px(11.))
-        .text_color(rgb(p.muted))
-        .font_weight(FontWeight::BLACK),
+        o.link("", machine.clone(), cx)
+            .aria_label(machine_label.to_owned())
+            .px_0()
+            .min_w_0()
+            .flex_shrink(1.)
+            .h(px(16.5))
+            .child(ui::rows::tracked(
+                &format!("← {}", machine_label.to_uppercase()),
+                11.,
+                1.1,
+                p.muted,
+                FontWeight::BLACK,
+            )),
     );
     if !workspace.is_empty() && label.is_empty() {
         crumb = crumb.child(o.link("WORKSPACE", ws.clone(), cx).h(px(16.5)))
     }
-    let mut heading = col().flex_1().child(crumb);
+    let mut heading = col().flex_1().min_w_0().child(crumb);
     if !workspace.is_empty() && !label.is_empty() {
         heading = heading
             .child(
-                o.link(title.to_owned(), ws.clone(), cx)
+                o.link("", ws.clone(), cx)
+                    .aria_label(title.to_owned())
+                    .min_w_0()
+                    .child(
+                        text(
+                            title.to_owned(),
+                            if o.narrow { 18. } else { 20. },
+                            28.,
+                            p.ink,
+                        )
+                        .min_w_0()
+                        .truncate(),
+                    )
                     .h(px(28.))
                     .px_0()
                     .justify_start()
@@ -89,15 +104,28 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .as_ref()
             .is_some_and(|t| t.read(cx).status() == Status::Ended);
     if !ended {
-        for (label, glyph) in [("Restart", "↻"), ("Stop", "■")] {
+        for label in ["Restart", "Stop"] {
             if label == "Restart" && !machine_detail::can_restart(&v) {
                 continue;
             }
             header = header.child(
-                o.action(label, glyph, cx, move |o, _| {
+                o.action(label, "", cx, move |o, _| {
                     o.open(label, o.data["session"].clone())
                 })
                 .aria_label(format!("{label} this session"))
+                .px_0()
+                .child(machine_detail::session_icon(
+                    label,
+                    if label == "Stop" {
+                        if p.stage == ui::theme::DARK.stage {
+                            0xff6467
+                        } else {
+                            0xe7000b
+                        }
+                    } else {
+                        p.ink
+                    },
+                ))
                 .size(px(38.))
                 .rounded(px(4.))
                 .border_1()

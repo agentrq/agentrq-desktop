@@ -52,14 +52,35 @@ fn opened(o: &mut Ops, d: Value, cx: &mut Cx) {
         o.go(format!("/sessions/{key}"), cx)
     }
 }
+pub(super) fn session_icon(action: &str, color: u32) -> Svg {
+    if action == "Restart" {
+        icon(
+            r#"<g stroke-width="2.5"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></g>"#,
+            20.,
+            color,
+        )
+    } else {
+        icon(
+            r#"<rect x="5" y="5" width="14" height="14" rx="2" fill="black" stroke="none"/>"#,
+            16.,
+            color,
+        )
+    }
+}
+
 pub(super) fn confirm_session(o: &Ops, cx: &Cx) -> Div {
     let restart = o.panel == "Restart";
     let action = if restart { "Restart" } else { "Stop" };
     o.form(
-        format!("{action} this session?"),
+        format!("{action} this session"),
         o.note(format!(
-            "The current process in {} will end.",
-            s(&o.item["workspaceName"])
+            "{} stops now{}. Whatever it is doing is cut off, and its terminal is not kept.",
+            s(&o.item["workspaceName"]),
+            if restart {
+                " and starts again as a new session"
+            } else {
+                ""
+            }
         )),
         action,
         cx,
@@ -224,9 +245,13 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                 .child(
                     col()
                         .flex_1()
+                        .min_w_0()
                         .gap(px(2.))
                         .child(
-                            o.link(title.to_owned(), format!("/workspaces/{space}"), cx)
+                            o.link("", format!("/workspaces/{space}"), cx)
+                                .aria_label(title.to_owned())
+                                .min_w_0()
+                                .child(text(title.to_owned(), 12., 16., p.ink).min_w_0().truncate())
                                 .px_0()
                                 .h(px(16.))
                                 .text_size(px(12.))
@@ -274,16 +299,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                         p.stage,
                     )),
                 );
-                for (action, path) in [
-                    (
-                        "Restart",
-                        r#"<path d="M21 12a9 9 0 1 1-2.64-6.36M18 2v5h-5"/>"#,
-                    ),
-                    (
-                        "Stop",
-                        r#"<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>"#,
-                    ),
-                ] {
+                for action in ["Restart", "Stop"] {
                     if action == "Restart" && !can_restart(session) {
                         continue;
                     }
@@ -303,7 +319,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                         .border_1()
                         .border_color(rgb(p.line))
                         .when(disabled, |d| d.opacity(0.5))
-                        .child(icon(path, 14., p.quiet)),
+                        .child(session_icon(action, p.quiet)),
                     )
                 }
                 row = row.child(actions)
@@ -910,7 +926,15 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let mut page = col().flex_none().gap(px(32.)).child(
         col()
             .child(
-                o.link("← MACHINES", "/machines", cx)
+                o.link("", "/machines", cx)
+                    .aria_label("Machines")
+                    .child(ui::rows::tracked(
+                        "← MACHINES",
+                        11.,
+                        1.1,
+                        o.p.muted,
+                        FontWeight::BLACK,
+                    ))
                     .px_0()
                     .h(px(16.5))
                     .text_size(px(11.))
