@@ -7032,6 +7032,7 @@ name = "system"
 version = "0.39.2"
 dependencies = [
  "agentrq-desktop-core",
+ "async-channel",
  "base64",
  "dirs 7.0.0",
  "gpui",

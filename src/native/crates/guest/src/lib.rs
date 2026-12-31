@@ -87,6 +87,7 @@ pub struct Panel {
     inset: f32,
     dragging: bool,
     invalid: bool,
+    next_history: Instant,
     back: bool,
     forward: bool,
 }
@@ -146,20 +147,27 @@ impl Panel {
                 cx.background_executor()
                     .spawn(async move { load.load() })
                     .await;
-            }
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
-                if this
-                    .update_in(cx, |this, w, cx| {
-                        this.tick(w, cx);
-                        this.closed
-                    })
-                    .unwrap_or(true)
+                // X11 already delivers frame callbacks. Pump GTK on that
+                // clock without invalidating the window or waking a timer
+                // thread. Sign-in deadlines must also run while hidden.
+                #[cfg(target_os = "linux")]
                 {
-                    break;
+                    let _ = this.update_in(cx, |panel, w, cx| panel.frame(w, cx));
+                    return;
                 }
+            }
+            // Other platforms drive the child from their own event loops.
+            // Keep transient work responsive, back off for a settled page.
+            let mut delay = Duration::from_millis(16);
+            loop {
+                cx.background_executor().timer(delay).await;
+                let Ok(Some(next)) = this.update_in(cx, |panel, w, cx| {
+                    panel.tick(w, cx);
+                    panel.poll_delay()
+                }) else {
+                    break;
+                };
+                delay = next;
             }
         })
         .detach();
@@ -193,6 +201,7 @@ impl Panel {
             inset: 0.,
             dragging: false,
             invalid: false,
+            next_history: Instant::now(),
             back: false,
             forward: false,
         }
@@ -308,6 +317,7 @@ impl Panel {
                 }
             }
             Event::Ready(url) => {
+                self.next_history = Instant::now();
                 self.loading = false;
                 if policy::web(&url) {
                     self.set_url(url, cx)
@@ -336,6 +346,20 @@ impl Panel {
         self.close(cx);
         if let Some(login) = login {
             login.finish(result)
+        }
+    }
+    fn poll_delay(&self) -> Option<Duration> {
+        let active = self.loading || self.dragging || self.login.is_some() || self.finding;
+        (!self.closed).then_some(Duration::from_millis(if active { 16 } else { 80 }))
+    }
+    #[cfg(target_os = "linux")]
+    fn frame(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.tick(w, cx);
+        if !self.closed {
+            let panel = cx.weak_entity();
+            w.on_next_frame(move |w, cx| {
+                let _ = panel.update(cx, |panel, cx| panel.frame(w, cx));
+            });
         }
     }
     fn tick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -407,13 +431,18 @@ impl Panel {
             let _ = c.web.set_bounds(b);
             self.last = Some(b);
         }
-        let nav = (
-            c.web.can_go_back().unwrap_or(false),
-            c.web.can_go_forward().unwrap_or(false),
-        );
-        if nav != (self.back, self.forward) {
-            (self.back, self.forward) = nav;
-            cx.notify()
+        // Same-document history changes can arrive without a page load.
+        let now = Instant::now();
+        if now >= self.next_history {
+            self.next_history = now + Duration::from_millis(250);
+            let nav = (
+                c.web.can_go_back().unwrap_or(false),
+                c.web.can_go_forward().unwrap_or(false),
+            );
+            if nav != (self.back, self.forward) {
+                (self.back, self.forward) = nav;
+                cx.notify()
+            }
         }
         if self
             .prompt
@@ -545,8 +574,17 @@ mod state_tests {
                     panel.event(Event::Open(url.into()), w, cx);
                     panel.event(Event::Loading(url.into()), w, cx);
                     assert!(panel.loading);
+                    assert_eq!(
+                        panel.poll_delay(),
+                        Some(std::time::Duration::from_millis(16))
+                    );
                     panel.event(Event::Ready(url.into()), w, cx);
                     assert!(!panel.loading);
+                    assert_eq!(
+                        panel.poll_delay(),
+                        Some(std::time::Duration::from_millis(80))
+                    );
+                    assert!(panel.next_history <= std::time::Instant::now());
                     assert_eq!(panel.address.read(cx).text(), url);
                     panel.event(Event::Count(panel.generation - 1, 42), w, cx);
                     assert_eq!(panel.found.total, 0);
@@ -557,6 +595,9 @@ mod state_tests {
                     assert_eq!(panel.url, url);
                     panel.session_changed(next, cx);
                     assert!(panel.closed);
+                    assert_eq!(panel.poll_delay(), None);
+                    #[cfg(target_os = "linux")]
+                    panel.frame(w, cx);
                 })
             });
         }

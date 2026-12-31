@@ -22,7 +22,7 @@ use agentrq_desktop_core::{
 };
 pub use instance::primary;
 pub use menus::{Command, commands, install};
-use std::{path::PathBuf, sync::mpsc};
+use std::path::PathBuf;
 pub use tray::Tray;
 pub use window::*;
 
@@ -35,13 +35,13 @@ pub enum Event {
     Clicked(String, String),
 }
 #[derive(Clone)]
-pub struct Events(mpsc::Sender<Event>);
+pub struct Events(async_channel::Sender<Event>);
 pub struct Inbox {
-    receiver: mpsc::Receiver<Event>,
+    receiver: async_channel::Receiver<Event>,
     clicked: NotificationGate<SystemClock>,
 }
 pub fn channel() -> (Events, Inbox) {
-    let (tx, receiver) = mpsc::channel();
+    let (tx, receiver) = async_channel::unbounded();
     (
         Events(tx),
         Inbox {
@@ -51,12 +51,16 @@ pub fn channel() -> (Events, Inbox) {
     )
 }
 impl Inbox {
-    /// Drain only after the window and its navigation handler are ready.
-    pub fn drain(&mut self) -> impl Iterator<Item = Event> + '_ {
-        self.receiver.try_iter().filter_map(|item| match item {
+    #[cfg(test)]
+    fn drain(&mut self) -> impl Iterator<Item = Event> + '_ {
+        let receiver = self.receiver.clone();
+        std::iter::from_fn(move || receiver.try_recv().ok()).filter_map(|item| self.accept(item))
+    }
+    fn accept(&mut self, item: Event) -> Option<Event> {
+        match item {
             Event::Clicked(id, route) => self.clicked.allow(&id).then_some(Event::Navigate(route)),
             e => Some(e),
-        })
+        }
     }
 }
 // Session keys, guest stores, window state and the instance socket all derive
@@ -121,7 +125,7 @@ pub fn route(url: &str) -> Option<String> {
 }
 impl Events {
     pub fn send(&self, event: Event) {
-        let _ = self.0.send(event);
+        let _ = self.0.try_send(event);
     }
     pub fn reopen(&self) {
         self.send(Event::Reopen)
@@ -227,7 +231,7 @@ pub fn listen<T: 'static>(
     mut handler: impl FnMut(&mut T, Event, &mut gpui::Context<T>) + 'static,
 ) {
     use Command::*;
-    let mut tray = Tray::new();
+    let mut tray = Tray::new(events.clone());
     let mut count = 0;
     let mut delivered = NotificationGate::new(SystemClock);
     let mut zoom = Zoom::default();
@@ -249,14 +253,8 @@ pub fn listen<T: 'static>(
         }
     });
     cx.spawn_in(window, async move |weak, cx| {
-        loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(40))
-                .await;
-            if let Some(tray) = &tray {
-                tray.poll(&events)
-            }
-            for event in inbox.drain() {
+        while let Ok(item) = inbox.receiver.recv().await {
+            if let Some(event) = inbox.accept(item) {
                 if cx
                     .update(|w, cx| match event {
                         Event::Menu(Action(ActionId::Quit) | Standard(Role::Quit)) => cx.quit(),

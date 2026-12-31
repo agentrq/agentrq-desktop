@@ -52,11 +52,10 @@ fn menu(items: &[TrayMenuItem]) -> Menu {
 }
 pub struct Tray {
     icon: TrayIcon,
-    items: Vec<TrayMenuItem>,
-    new_task: String,
+    events: Events,
 }
 impl Tray {
-    pub fn new() -> Option<Self> {
+    pub fn new(events: Events) -> Option<Self> {
         let items = tray::build_tray_menu_template(&[], 0);
         let icon = TrayIconBuilder::new()
             .with_icon(icon(false)?)
@@ -64,16 +63,31 @@ impl Tray {
             .with_tooltip(tray::tray_tooltip(0))
             .build()
             .ok()?;
-        Some(Self {
-            icon,
-            items,
-            new_task: "/".into(),
-        })
+        let clicks = events.clone();
+        TrayIconEvent::set_event_handler(Some(move |event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: tray_icon::MouseButton::Left,
+                    button_state: tray_icon::MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                clicks.reopen()
+            }
+        }));
+        Some(Self { icon, events })
     }
     pub fn update(&mut self, workspaces: &[RecentWorkspace], count: i64) {
-        self.new_task = tray::new_task_route(workspaces);
-        self.items = tray::build_tray_menu_template(workspaces, count);
-        self.icon.set_menu(Some(Box::new(menu(&self.items))));
+        let new_task = tray::new_task_route(workspaces);
+        let items = tray::build_tray_menu_template(workspaces, count);
+        self.icon.set_menu(Some(Box::new(menu(&items))));
+        let events = self.events.clone();
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
+            if let Some(action) = tray::action_for_id(&items, event.id.as_ref()) {
+                events.send(tray_event(action, &new_task));
+            }
+        })));
         let _ = self.icon.set_tooltip(Some(tray::tray_tooltip(count)));
         let badge = badge_for(count, if cfg!(windows) { "win32" } else { "darwin" });
         let _ = self
@@ -85,30 +99,32 @@ impl Tray {
             tile.setBadgeLabel(Some(&objc2_foundation::NSString::from_str(&badge.badge)));
         }
     }
-    pub fn poll(&self, events: &Events) {
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
-            if let Some(action) = tray::action_for_id(&self.items, event.id.as_ref()) {
-                events.send(match action {
-                    TrayAction::Open => Event::Reopen,
-                    TrayAction::NewTask => Event::Navigate(self.new_task.clone()),
-                    TrayAction::OpenWorkspace(id) => Event::Navigate(format!("/workspaces/{id}")),
-                    TrayAction::Quit => Event::Menu(Command::Action(ActionId::Quit)),
-                })
-            }
-        }
-        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: tray_icon::MouseButton::Left,
-                    button_state: tray_icon::MouseButtonState::Up,
-                    ..
-                }
-            ) {
-                events.reopen()
-            }
-        }
+}
+
+fn tray_event(action: TrayAction, new_task: &str) -> Event {
+    match action {
+        TrayAction::Open => Event::Reopen,
+        TrayAction::NewTask => Event::Navigate(new_task.into()),
+        TrayAction::OpenWorkspace(id) => Event::Navigate(format!("/workspaces/{id}")),
+        TrayAction::Quit => Event::Menu(Command::Action(ActionId::Quit)),
     }
+}
+
+#[test]
+fn tray_routes() {
+    assert_eq!(tray_event(TrayAction::Open, "/"), Event::Reopen);
+    assert_eq!(
+        tray_event(TrayAction::NewTask, "/new"),
+        Event::Navigate("/new".into())
+    );
+    assert_eq!(
+        tray_event(TrayAction::OpenWorkspace("work".into()), "/"),
+        Event::Navigate("/workspaces/work".into())
+    );
+    assert_eq!(
+        tray_event(TrayAction::Quit, "/"),
+        Event::Menu(Command::Action(ActionId::Quit))
+    );
 }
 #[test]
 fn icons() {
