@@ -234,6 +234,7 @@ pub fn listen<T: 'static>(
     mut handler: impl FnMut(&mut T, Event, &mut gpui::Context<T>) + 'static,
 ) {
     use Command::*;
+    updates::schedule(window, cx);
     let mut tray = Tray::new(events.clone());
     let mut count = 0;
     let mut delivered = NotificationGate::new(SystemClock);

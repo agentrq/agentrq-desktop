@@ -73,7 +73,7 @@ fn main() -> std::io::Result<()> {
     events.attach(&app);
     app.run(move |cx| {
         ui::fonts::install(cx.text_system());
-        let updates = system::updates::Settings::default();
+        let updates = system::updates::Settings::installed(opts.demo);
         cx.set_global(updates);
         system::install(cx, events.clone(), updates.enabled);
         cx.set_global(events.clone());

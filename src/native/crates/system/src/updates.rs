@@ -83,6 +83,15 @@ fn select(feed: &Value, current: &Version, os: &str, arch: &str) -> Result<Optio
     }))
 }
 impl Settings {
+    pub fn installed(demo: bool) -> Self {
+        Self {
+            enabled: cfg!(feature = "distribution")
+                && !cfg!(feature = "preview")
+                && !demo
+                && (!cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()),
+        }
+    }
+
     pub fn check(self, current: &Version) -> Result<Option<Available>> {
         if !self.enabled {
             return Err("Updates disabled".into());
@@ -247,12 +256,42 @@ fn replace(file: NamedTempFile, target: &std::path::Path) -> Result<()> {
 }
 
 pub(crate) fn prompt(window: &mut gpui::Window, cx: &mut gpui::App) {
-    let settings = cx.try_global::<Settings>().copied().unwrap_or_default();
-    if !settings.enabled {
+    check(window, cx, false);
+}
+
+pub(crate) fn schedule(window: &mut gpui::Window, cx: &mut gpui::App) {
+    if !cx.try_global::<Settings>().is_some_and(|s| s.enabled) {
         return;
     }
     window
         .spawn(cx, async move |cx| {
+            while cx.update(|w, cx| check(w, cx, true)).is_ok() {
+                cx.background_executor()
+                    .timer(Duration::from_secs(15 * 60))
+                    .await;
+            }
+        })
+        .detach();
+}
+
+static IN_PROGRESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct Check;
+impl Drop for Check {
+    fn drop(&mut self) {
+        IN_PROGRESS.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+fn check(window: &mut gpui::Window, cx: &mut gpui::App, automatic: bool) {
+    let settings = cx.try_global::<Settings>().copied().unwrap_or_default();
+    if !settings.enabled || IN_PROGRESS.swap(true, std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    let guard = Check;
+    window
+        .spawn(cx, async move |cx| {
+            let _guard = guard;
+            let mut quiet = automatic;
             let result = async {
                 let package = cx
                     .background_executor()
@@ -263,6 +302,7 @@ pub(crate) fn prompt(window: &mut gpui::Window, cx: &mut gpui::App) {
                 let Some(package) = package else {
                     return Ok::<_, String>("AgentRQ is up to date");
                 };
+                quiet = false;
                 let question = format!("Download and install AgentRQ {}?", package.version);
                 let answer = cx
                     .update(|w, cx| {
@@ -288,7 +328,7 @@ pub(crate) fn prompt(window: &mut gpui::Window, cx: &mut gpui::App) {
             let message = result
                 .map(str::to_owned)
                 .unwrap_or_else(|e| format!("Update failed. {e}"));
-            if !message.is_empty() {
+            if !quiet && !message.is_empty() {
                 let _ = cx
                     .update(|w, cx| w.prompt(gpui::PromptLevel::Info, &message, None, &["OK"], cx));
             }
@@ -299,6 +339,10 @@ pub(crate) fn prompt(window: &mut gpui::Window, cx: &mut gpui::App) {
 #[test]
 fn disabled_and_targets() {
     let v = Version::new(1, 0, 0);
+    assert!(!Settings::installed(true).enabled);
+    if cfg!(feature = "preview") || !cfg!(feature = "distribution") {
+        assert!(!Settings::installed(false).enabled);
+    }
     assert!(Settings::default().check(&v).is_err());
     assert!(
         PublicKey::decode(
