@@ -35,7 +35,9 @@ use agentrq_desktop_core::side_panel::platform_permissions::NotificationSeeds;
 use agentrq_desktop_core::side_panel::wire::{
     KeyAction, KeyInput, NavigationAction, SidePanel, SidePanelHost,
 };
-use serde_json::{json, Map, Value};
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::{json, Map};
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, Url, Webview, WebviewUrl,
@@ -438,7 +440,11 @@ pub async fn side_panel_guest_open<R: Runtime>(
         number,
     };
     let builder = WebviewBuilder::new(&label, start)
-        .initialization_script_for_all_frames(guest_init_script(PANEL_JS, WEBVIEW2, NO_NOTIFICATIONS))
+        .initialization_script_for_all_frames(guest_init_script(
+            PANEL_JS,
+            WEBVIEW2,
+            NO_NOTIFICATIONS,
+        ))
         // White, as a browser's canvas is.
         .background_color(tauri::window::Color(255, 255, 255, 255))
         // A site gets the files dropped on it, as in a browser.

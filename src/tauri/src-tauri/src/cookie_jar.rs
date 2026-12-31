@@ -84,6 +84,7 @@ impl ProfileJar {
     }
 
     /// The cookies that would be sent to `url`, as the server set them.
+    #[cfg(test)]
     pub fn sent_to(&self, url: &Url) -> Vec<RawCookie<'static>> {
         self.lock()
             .matches(url)
@@ -269,6 +270,7 @@ mod tests {
         let jar = jar_in(&dir);
         let at = RawCookie::parse("at=webview; Path=/; Max-Age=60").unwrap();
         assert!(jar.adopt(&at, &server()));
+        assert_eq!(jar.sent_to(&server())[0].value(), "webview");
         assert!(jar.has("at", &server()));
         assert!(jar_in(&dir).has("at", &server()), "saved");
 
