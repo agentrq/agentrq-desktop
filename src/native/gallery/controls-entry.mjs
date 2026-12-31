@@ -23,7 +23,11 @@ const root = document.querySelector('#app')
 root.style.cssText = 'height:100vh;color:var(--ink);font-size:12px;line-height:16px;background:' +
   (dark ? '#18181b' : '#fff')
 const disabled = state === 'disabled'
-const selected = ref(state === 'selected')
+// An unrelated control rerender must preserve edits and independent choices.
+const fields = Array(4).fill('Example')
+const chosen = state === 'selected'
+const files = ref(chosen)
+const notifications = ref(chosen)
 const buttons = ['PRIMARY', 'SECONDARY', 'CANCEL', 'ICON', 'DANGER', 'QUIET_DANGER',
   'CHAT_PRIMARY', 'CHAT_SECONDARY', 'CHAT_DANGER', 'COMPACT_PRIMARY', 'COMPACT_SECONDARY']
 const labels = ['Save', 'Edit', 'Cancel', 'Actions', 'Delete', 'Deny', 'Send', 'Later', 'Deny', 'Open', 'Close']
@@ -56,7 +60,7 @@ function dots(size) {
 function picker(tool = false) {
   return h(Picker, {
     modelValue: value.value, 'onUpdate:modelValue': v => { value.value = v },
-    ariaLabel: 'Workspace', items, disabled, tool, chosen: selected.value,
+    ariaLabel: 'Workspace', items, disabled, tool, chosen,
     extra: [{ label: 'Blocked', value: 'blocked' }], extraValue: extra.value,
     'onUpdate:extraValue': v => { extra.value = v },
   }, tool ? { default: () => dots(14) } : {})
@@ -78,7 +82,7 @@ function specimens() {
     at(16, 302, [h('label', { for: 'form', class: styles.LABEL }, 'Workspace')]),
     ...['form', 'compact', 'chat', 'readonly'].map((size, i) =>
       at(16 + i % 2 * 144, i < 2 ? 324 : 376, [h('input', {
-        id: size, value: 'Example', 'aria-label': i ? size : undefined,
+        id: size, value: fields[i], onInput: e => { fields[i] = e.target.value }, 'aria-label': i ? size : undefined,
         disabled: disabled || state === 'answered', readonly: i === 3,
         'aria-invalid': state === 'error',
         class: styles.fieldClass(state === 'error', { size: i === 3 ? 'form' : size,
@@ -86,18 +90,18 @@ function specimens() {
       })], 'width:132px')),
     at(16, 422, [h('span', { class: state === 'error' ? styles.ERROR : styles.HELP },
       state === 'error' ? 'Required' : 'Choose a name')]),
-    at(16, 452, [h('input', { id: 'check', type: 'checkbox', disabled, checked: selected.value,
+    at(16, 452, [h('input', { id: 'check', type: 'checkbox', disabled, defaultChecked: chosen,
       style: 'width:16px;height:16px', 'aria-label': 'Remember' })]),
-    at(52, 448, [h(Switch, { modelValue: selected.value, disabled, 'aria-label': 'Notifications',
-      'onUpdate:modelValue': v => { selected.value = v } })]),
+    at(52, 448, [h(Switch, { modelValue: notifications.value, disabled, 'aria-label': 'Notifications',
+      'onUpdate:modelValue': v => { notifications.value = v } })]),
     at(116, 452, [h('a', { href: '#help', style: 'text-decoration:underline' }, 'Help')]),
     ...['COUNT_BADGE', 'ALERT_BADGE'].map((kind, i) => at(170 + i * 30, 452,
       [h('span', { class: styles[kind] }, '3')])),
     ...['xs', 'sm', 'md'].map((size, i) => at(230 + i * 24, 448, [h(Avatar, {
       size, owner: [null, { email: 'sam@example.org' }, { name: 'Ada' }][i],
     })], 'height:24px')),
-    at(16, 484, [h(Segments, { chat: true, modelValue: selected.value, 'aria-label': 'View',
-      'onUpdate:modelValue': v => { selected.value = v },
+    at(16, 484, [h(Segments, { chat: true, modelValue: files.value, 'aria-label': 'View',
+      'onUpdate:modelValue': v => { files.value = v },
       options: [{ label: 'Chat', value: false, disabled }, { label: 'Files', value: true, disabled }] })]),
     at(16, 528, [picker()], 'width:192px'),
     Assignee && at(16, 576, [
