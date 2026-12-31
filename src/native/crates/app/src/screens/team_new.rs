@@ -2,10 +2,63 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! AV013 · Team New
-use super::Screen;
-use gpui::Div;
-
-pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Team New")
+//! AV013 · Start an empty team or import an exported team.
+use super::account::*;
+fn valid(name: &str) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 100
+}
+pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
+    let Some(teams) = p.read("teams", json!({"teams":[]}), request!(r::get_teams()), cx) else {
+        return p.wait(cx);
+    };
+    let Some(invites) = p.read(
+        "invitations",
+        json!({"invitations":[]}),
+        request!(r::get_invitations()),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let first = list(&teams["teams"]).is_empty();
+    let name = p.field("name", "Team name", "", cx);
+    let import = p.import(true, cx);
+    let form = p
+        .card()
+        .when(first, |d| d.child(p.heading("Create your first team")))
+        .child(name)
+        .child(
+            row()
+                .justify_end()
+                .child(p.button("Create", cx, |p, _, cx| {
+                    let name = p.value("name", cx);
+                    if !valid(&name) {
+                        p.error = "Enter a team name of up to 100 characters.".into();
+                        return;
+                    }
+                    p.run(
+                        request!(r::post_teams(&r::TeamNameRequest {
+                            name: Some(name),
+                            ..Default::default()
+                        })),
+                        |p, v, cx| {
+                            p.go(
+                                &format!("/teams/{}/settings?tab=invitations", s(&v["id"])),
+                                cx,
+                            )
+                        },
+                        cx,
+                    )
+                })),
+        );
+    let count = list(&invites["invitations"]).len();
+    let body=col().max_w(px(544.)).gap(px(16.)).child(form).child(p.card().child(p.heading("Import a team"))
+ .child(p.help("Bring in a file that Export the team downloaded on another server. The best order to import is: the team, then your account, then the same team file once more. Your account is imported in Your Data, and that last import adds only what is missing. Nobody else comes in with a file, so invite your teammates afterwards. Imports take up to 16 MB.")).child(import))
+ .child(if count==0{p.help("You have no invitations.")}else{p.link(&format!("Invitations ({count})"),"/invitations",cx)});
+    p.layout(if first{"Teams"}else{"Create a team"},"Teams let you see each other's workspaces and tasks, read-only. You choose which of yours to share.",body)
+}
+#[test]
+fn team_name() {
+    assert!(!valid(" "));
+    assert!(valid(&"é".repeat(100)));
+    assert!(!valid(&"a".repeat(101)))
 }
