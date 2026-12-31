@@ -6,7 +6,7 @@
 use super::*;
 use chrono::{Local, TimeZone, Timelike};
 use ui::forms::{Schedule, ScheduleInput};
-const CHOICE: [(&str, &str); 4] = [
+pub(super) const CHOICE: [(&str, &str); 4] = [
     ("Agent", "chosenAgent"),
     ("Model", "chosenModel"),
     ("Effort", "chosenEffort"),
@@ -253,6 +253,9 @@ fn save(
     )
 }
 fn submit(t: &mut Desktop, cx: &mut Cx) {
+    if !t.work.get("conflict").is_empty() {
+        return;
+    }
     let id = segment(&t.path, "workspaces");
     let edit = segment(&t.path, "tasks");
     let editing = edit != "new";
@@ -851,24 +854,19 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     if !t.work.get("conflict").is_empty() {
         let current: Value = serde_json::from_str(t.work.get("latest")).unwrap_or_default();
         let key = t.work.get("conflict");
-        box_ = box_
-            .child(caption(
+        box_ =
+            box_.child(caption(
                 format!("{key} changed elsewhere. Saved value: {}", current[key]),
                 p,
             ))
-            .child(
-                actions()
-                    .child(chip("Use saved", false, p, cx, |t, _, _| {
-                        t.work.clear();
-                        t.work.refresh()
-                    }))
-                    .child(chip("Keep mine", false, p, cx, move |t, _, _| {
-                        t.work
-                            .originals
-                            .insert(base(&t.path).to_string(), current.clone());
-                        t.work.set("conflict", "")
-                    })),
-            );
+            .child(actions().children(
+                [("Use saved", true), ("Keep mine", false)].map(|(label, replace)| {
+                    let saved = current[key].clone();
+                    chip(label, false, p, cx, move |t, _, _| {
+                        t.work.resolve(saved.clone(), replace)
+                    })
+                }),
+            ));
     }
     let cancel = back.clone();
     column()

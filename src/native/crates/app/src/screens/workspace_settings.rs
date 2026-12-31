@@ -73,7 +73,7 @@ const TABS: &[(&str, &str, &str)] = &[
         r#"<path d="M12 3L2 20h20zM12 9v4m0 3v1"/>"#,
     ),
 ];
-const EVENTS: [(&str, &str); 4] = [
+pub(super) const EVENTS: [(&str, &str); 4] = [
     ("taskCreated", "Task Created"),
     ("taskStatusUpdated", "Status Update"),
     ("taskReceivedMessage", "New Message"),
@@ -148,7 +148,6 @@ fn commit(t: &mut Desktop, id: String, base: Value, draft: Value, cx: &mut Cx) {
 fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &Cx) -> Div {
     let mut line = actions().justify_end();
     let key = t.work.get("conflict").to_owned();
-    let scope = t.work.scope();
     if !key.is_empty() {
         let msg = format!(
             "{} changed elsewhere. Saved value {} · Your value {}",
@@ -156,19 +155,20 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
             t.work.get("changed"),
             draft[&key]
         );
-        return column().gap(px(10.)).child(hint(msg, p)).child(
-            line.child(chip("Use saved", false, p, cx, |t, _, _| {
-                t.work.clear();
-                t.work.refresh()
-            }))
-            .child(chip("Keep mine", true, p, cx, move |t, _, _| {
-                let value = serde_json::from_str(t.work.get("changed")).unwrap_or(Value::Null);
-                if let Some(v) = t.work.originals.get_mut(&scope) {
-                    v[&key] = value
-                }
-                t.work.set("conflict", "")
-            })),
-        );
+        return column()
+            .gap(px(10.))
+            .child(hint(msg, p))
+            .child(
+                line.children([("Use saved", true), ("Keep mine", false)].map(
+                    |(label, replace)| {
+                        chip(label, !replace, p, cx, move |t, _, _| {
+                            let saved =
+                                serde_json::from_str(t.work.get("changed")).unwrap_or_default();
+                            t.work.resolve(saved, replace);
+                        })
+                    },
+                )),
+            );
     }
     let id = id.to_owned();
     line = line.child(
@@ -210,7 +210,11 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
         workspace_form::directory(t, directory, p, cx)
     });
     let mut content = column().gap(px(36.)).child(head);
-    let mut draft = json!({"name":t.work.value("Workspace Name",cx)});
+    let name = t.work.value("Workspace Name", cx);
+    let mut draft = json!({});
+    if name != string(base, "name") {
+        draft["name"] = json!(workspace_form::slug(&name));
+    }
     for (key, label, field, lines, placeholder) in [
         (
             "description",

@@ -47,6 +47,7 @@ mod workspace_settings;
 #[derive(Default)]
 pub(super) struct Pages {
     stack: bool,
+    compact: bool,
     features: Option<Value>,
     charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
     files: HashMap<String, Vec<std::path::PathBuf>>,
@@ -81,7 +82,9 @@ impl Pages {
     }
     fn scope(&self) -> String {
         let path = base(&self.route);
-        if path.ends_with("/settings") || path.contains("/skills") {
+        if path.ends_with("/settings") && query(&self.route, "tab") == "general" {
+            path.to_owned()
+        } else if path.ends_with("/settings") || path.contains("/skills") {
             self.route.clone()
         } else {
             path.to_string()
@@ -95,6 +98,55 @@ impl Pages {
     }
     fn set(&mut self, k: &str, v: impl Into<String>) {
         self.values.insert(self.key(k), v.into());
+    }
+    // Resolve just the disputed field. A second conflict must still compare
+    // against its own original value, even after choosing Keep mine.
+    fn resolve(&mut self, saved: Value, use_saved: bool) {
+        let key = self.get("conflict").to_owned();
+        let scope = self.scope();
+        if let Some(base) = self.originals.get_mut(&scope) {
+            base[&key] = saved;
+        }
+        if use_saved {
+            let field = match key.as_str() {
+                "name" => "Workspace Name",
+                "workingDirectory" => "Working directory",
+                "description" => "Mission",
+                "selfLearningLoopNote" => "Self-learning loop",
+                "title" => "Task Title",
+                "body" => "Instructions",
+                "cronSchedule" => {
+                    self.schedules.remove(&scope);
+                    self.set("schedule-mode", "");
+                    "Cron (UTC)"
+                }
+                "allowAllCommands" if base(&self.route).ends_with("/settings") => {
+                    "Allow all commands"
+                }
+                "allowAllCommands" => "YOLO",
+                "clearContext" => "Clear context",
+                "clearContextDefault" => "Clear context by default",
+                "inputSendDelaySeconds" => "delay",
+                "autoAllowedTools" => {
+                    self.values
+                        .retain(|(s, k), _| *s != scope || !k.starts_with("remove:"));
+                    ""
+                }
+                "notificationSettings" => {
+                    for (_, label) in workspace_settings::EVENTS {
+                        self.values.remove(&self.key(label));
+                    }
+                    "Email Delivery"
+                }
+                _ => task_form::CHOICE
+                    .iter()
+                    .find(|(_, k)| *k == key)
+                    .map_or(key.as_str(), |(label, _)| *label),
+            };
+            self.fields.remove(&self.key(field));
+            self.values.remove(&self.key(field));
+        }
+        self.set("conflict", "");
     }
     fn clear(&mut self) {
         let scope = self.scope();
@@ -210,6 +262,7 @@ fn list<'a>(data: &'a Value, k: &str) -> &'a [Value] {
 impl Desktop {
     pub(super) fn workspace_page(&mut self, id: &str, p: Palette, width: f32, cx: &mut Cx) -> Div {
         self.work.stack = width < 1024.;
+        self.work.compact = width < 640.;
         let small = width < 768.;
         if self.work.route != self.path {
             self.work.refresh();
@@ -264,7 +317,7 @@ impl Desktop {
             });
             cx.subscribe(&e, move |_, e, event, cx| {
                 if let EditorEvent::Changed = event {
-                    if key.1 == "Name" {
+                    if matches!(key.1.as_str(), "Name" | "Workspace Name") {
                         let v = e.read(cx).value();
                         let clean = workspace_form::live_name(v);
                         if clean != v {
@@ -575,4 +628,40 @@ fn deep_links() {
     assert_eq!(decode(&encode(name)), name);
     assert_eq!(decode("%zz"), "%zz");
     assert_eq!(query("/x?a=1&b=abc#top", "b"), "abc");
+}
+
+#[test]
+fn resolve_one_field_at_a_time() {
+    let mut pages = Pages {
+        route: "/workspaces/a/settings".into(),
+        ..Default::default()
+    };
+    pages
+        .originals
+        .insert(pages.scope(), json!({"name":"old","description":"draft"}));
+    pages.route.push_str("?tab=general");
+    pages.set("conflict", "name");
+    pages.resolve(json!("new"), false);
+    assert_eq!(
+        pages.originals[&pages.scope()],
+        json!({"name":"new","description":"draft"})
+    );
+    for (key, field) in [
+        ("inputSendDelaySeconds", "delay"),
+        ("notificationSettings", "Email Delivery"),
+        ("autoAllowedTools", "remove:test"),
+        ("allowAllCommands", "Allow all commands"),
+        ("clearContextDefault", "Clear context by default"),
+        ("cronSchedule", "schedule-mode"),
+        ("assignee", "assignee"),
+        ("clearContext", "Clear context"),
+        ("chosenModel", "Model"),
+    ] {
+        pages.set("unrelated", "draft");
+        pages.set("conflict", key);
+        pages.set(field, "mine");
+        pages.resolve(Value::Null, true);
+        assert_eq!(pages.get(field), "");
+        assert_eq!(pages.get("unrelated"), "draft");
+    }
 }
