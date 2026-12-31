@@ -27,6 +27,7 @@ The AgentRQ desktop app on Tauri (preview; Electron, in
 > **Open the note before you change the code.** Each one records decisions
 > that are invisible in the source. Keep them short.
 
+- **[Native desktop app](docs/agents/desktop-native.md)** — GPUI workspace, screen ownership and headless Linux commands on `rust-desktop`.
 - **[Tauri desktop app](docs/agents/desktop-tauri.md)** — where pure logic
   goes, how a bridge command is named, and the WebKit, WebView2 and WKWebView
   traps. Its [parity checklist](docs/agents/desktop-tauri-parity.md) says what

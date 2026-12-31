@@ -58,12 +58,13 @@ mod workspace_form;
 mod workspace_settings;
 
 pub struct Screen<'a> {
+    pub client: &'a client::Client,
     pub path: &'a str,
     pub compact: bool,
 }
 
 impl Screen<'_> {
-    fn heading(&self, name: &'static str) -> Div {
+    fn heading(&self, name: impl IntoElement) -> Div {
         let (pad, size, line) = if self.compact {
             (24., 18., 24.)
         } else {

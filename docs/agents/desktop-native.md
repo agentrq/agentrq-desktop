@@ -1,0 +1,47 @@
+# Native desktop on rust-desktop
+
+Work in `src/native` with its single Cargo.lock. In `crates/`, `app` owns the
+window and routes. Both the gallery and app use `ui` for controls, input,
+icons, fonts and theme. `client` owns profiles, auth, typed records and events
+via `src/tauri/core`, without GPUI. `content` owns document parsers and views,
+`terminal` the emulator and view, `system` OS integration. Only `guest` may
+use webviews for attachment previews and the side panel.
+
+## Linux ARM64 dev box
+
+Use a clean clone for the container's Git inventory tests. Docker runs outside
+this box, so copy the checkout including .git. Cargo writes to `/target` in
+the container. Run in one shell from an empty directory.
+
+```sh
+git clone --depth 1 -b rust-desktop https://github.com/agentrq/agentrq-desktop.git native
+cd native
+git submodule update --init --depth 1
+box=native-$(date +%s)
+docker run -d --name "$box" -e CARGO_TARGET_DIR=/target -w /repo/src/native rust:1.100.1-trixie sleep infinity
+docker exec "$box" sh -c 'apt-get update && apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev fonts-inter xvfb xdotool'
+tar --owner=0 --group=0 -cf - . | docker cp - "$box":/repo
+docker exec "$box" cargo build --workspace --locked
+docker exec "$box" cargo test --workspace --locked
+docker exec -d "$box" Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp
+app=/target/debug/agentrq-desktop-native
+docker exec -d -e DISPLAY=:99 "$box" "$app" --demo
+docker exec -e DISPLAY=:99 "$box" xdotool search --sync --name AgentRQ getwindowgeometry
+for spec in light:1050x720 dark:420x680; do
+  theme=${spec%:*}
+  docker exec "$box" "$app" --screenshot /tasks/active "/tmp/$theme.png" --size "${spec#*:}" --theme "$theme"
+  docker cp "$box:/tmp/$theme.png" "/tmp/$theme.png"
+done
+```
+
+Screenshots automatically use offline demo records and render at 1× without
+DISPLAY. For edits, copy from your worktree root with
+`docker cp src/native/. "$box":/repo/src/native` and rebuild. Remove the
+disposable container with `docker rm -f "$box"` when done.
+
+## Add a screen
+
+Find the outlet ID in `routes.tsv`, then its module in
+`crates/app/src/screens/mod.rs`. Replace just that screen's `render` stub.
+For a new pinned screen register its module and renderer there. The router
+reads the TSV directly. Run the workspace tests and capture a concrete path.

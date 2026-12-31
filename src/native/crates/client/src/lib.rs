@@ -15,6 +15,7 @@ pub struct Workspace {
 /// Offline snapshot with no network connection or credentials.
 #[derive(Default)]
 pub struct Client {
+    pub team: Option<String>,
     pub workspaces: Vec<Workspace>,
 }
 
@@ -22,6 +23,7 @@ impl Client {
     /// Fixed records shared with the desktop capture fixture.
     pub fn demo() -> Self {
         Self {
+            team: Some("Sky survey".into()),
             workspaces: vec![Workspace {
                 id: "w0".into(),
                 name: "Observatory".into(),

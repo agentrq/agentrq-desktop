@@ -96,19 +96,67 @@ impl Desktop {
                 icons::AGENT,
             ));
         }
-        div().flex().flex_col().flex_shrink_0().w(px(256.)).h_full().py(px(16.)).overflow_hidden()
-            .text_size(px(12.)).line_height(px(16.)).text_color(rgb(p.quiet))
-            .child(row().px(px(16.)).h(px(40.)).gap(px(14.)).text_color(rgb(p.button))
-                .child(icon(LOGO,24.,p.button)).child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).child("AgentRQ")))
-            .child(row().mx(px(16.)).mt(px(17.)).h(px(32.)).p(px(3.)).rounded(px(8.)).bg(rgb(p.line))
-                .text_size(px(11.)).font_weight(FontWeight::SEMIBOLD)
-                .child(row().h_full().px(px(12.)).rounded(px(6.)).bg(rgb(p.stage)).text_color(rgb(p.accent)).child("Me"))
-                .when(!self.client.workspaces.is_empty(),|el| el.child(div().ml(px(8.)).child("Team: Sky survey"))))
-            .child(nav.child(label("Advanced")).child(link("Events".into(),"/events".into(),r#"<circle cx="12" cy="12" r="3"/><path d="M6 6a9 9 0 000 12M18 6a9 9 0 010 12"/>"#))
-                .child(link("Machines".into(),"/machines".into(),icons::AGENT)))
+        let brand = row()
+            .px(px(16.))
+            .h(px(40.))
+            .gap(px(14.))
+            .text_color(rgb(p.button))
+            .child(icon(LOGO, 24., p.button))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("AgentRQ"),
+            );
+        let account = row()
+            .mx(px(16.))
+            .mt(px(17.))
+            .h(px(32.))
+            .p(px(3.))
+            .rounded(px(8.))
+            .bg(rgb(p.line))
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(
+                row()
+                    .h_full()
+                    .px(px(12.))
+                    .rounded(px(6.))
+                    .bg(rgb(p.stage))
+                    .text_color(rgb(p.accent))
+                    .child("Me"),
+            )
+            .when_some(self.client.team.as_ref(), |el, team| {
+                el.child(div().ml(px(8.)).child(format!("Team: {team}")))
+            });
+        let events =
+            r#"<circle cx="12" cy="12" r="3"/><path d="M6 6a9 9 0 000 12M18 6a9 9 0 010 12"/>"#;
+        let nav = nav
+            .child(label("Advanced"))
+            .child(link("Events".into(), "/events".into(), events))
+            .child(link("Machines".into(), "/machines".into(), icons::AGENT));
+        let footer = div()
+            .mx(px(16.))
+            .pt(px(7.))
+            .border_t_1()
+            .border_color(rgb(p.line))
+            .child(link("Settings".into(), "/settings".into(), icons::PERSON));
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .w(px(256.))
+            .h_full()
+            .py(px(16.))
+            .overflow_hidden()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(rgb(p.quiet))
+            .child(brand)
+            .child(account)
+            .child(nav)
             .child(div().flex_1())
-            .child(div().mx(px(16.)).pt(px(7.)).border_t_1().border_color(rgb(p.line))
-                   .child(link("Settings".into(),"/settings".into(),icons::PERSON)))
+            .child(footer)
     }
 }
 
@@ -118,6 +166,7 @@ impl Render for Desktop {
         let compact =
             theme::metrics(window.viewport_size().width.into(), false, false, false).compact;
         let screen = Screen {
+            client: &self.client,
             path: &self.path,
             compact,
         };
@@ -190,4 +239,26 @@ impl Render for Desktop {
         }
         frame
     }
+}
+
+#[gpui::test]
+fn navigation_survives_resize(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, size};
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/".into(), true, false));
+    cx.simulate_resize(size(px(1050.), px(720.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.simulate_click(point(px(65.), px(161.)), Default::default());
+    cx.update(|_, cx| assert_eq!(app.read(cx).path, "/pano"));
+    cx.simulate_resize(size(px(420.), px(680.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.simulate_click(point(px(210.), px(653.)), Default::default());
+    cx.update(|window, cx| {
+        assert!(app.read(cx).menu);
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_click(point(px(65.), px(191.)), Default::default());
+    cx.update(|_, cx| {
+        assert_eq!(app.read(cx).path, "/tasks/active");
+        assert!(!app.read(cx).menu);
+    });
 }

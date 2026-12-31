@@ -7,5 +7,13 @@ use super::Screen;
 use gpui::Div;
 
 pub(super) fn render(screen: &Screen) -> Div {
-    screen.heading("Workspace Detail")
+    let name = screen
+        .client
+        .workspaces
+        .iter()
+        .find(|w| screen.path.ends_with(&format!("/{}", w.id)));
+    screen.heading(match name {
+        Some(workspace) => format!("Workspace Detail · {}", workspace.name),
+        None => "Workspace Detail".into(),
+    })
 }
