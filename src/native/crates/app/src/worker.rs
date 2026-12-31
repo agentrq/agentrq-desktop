@@ -331,9 +331,7 @@ impl Stream {
         let mut next = vec![Arc::new(r::Message {
             text: thread.task.body.clone(),
             attachments: thread.task.attachments.clone(),
-            metadata: Some(
-                serde_json::json!({"transitions":thread.transitions, "timing":thread.task.timing}),
-            ),
+            metadata: Some(serde_json::json!({"transitions":thread.transitions})),
             ..Default::default()
         })];
         if let Some(first) = self.previous.first()

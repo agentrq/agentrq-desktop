@@ -189,7 +189,13 @@ impl Page<'_> {
             .overflow_hidden()
             .border_1()
             .border_color(rgb(if dark { 0x303033 } else { 0xe2e2e2 }))
-            .bg(rgb(if dark { 0x1f1f22 } else { 0xf8f8f8 }))
+            .bg(rgb(if !dark {
+                0xf8f8f8
+            } else if v.conversation {
+                0x111113
+            } else {
+                0x1f1f22
+            }))
             .text_size(px(12.))
             .line_height(px(19.8))
             .child(
@@ -199,9 +205,25 @@ impl Page<'_> {
                     .justify_between()
                     .min_h(px(36.))
                     .px(px(8.))
-                    .bg(rgb(if dark { 0x27272a } else { 0xf0f0f1 }))
+                    .bg(rgb(if !dark {
+                        0xf0f0f1
+                    } else if v.conversation {
+                        0x1a1a1d
+                    } else {
+                        0x27272a
+                    }))
                     .text_color(rgb(p.quiet))
-                    .child(lang.to_owned())
+                    .child(
+                        div()
+                            .when(v.conversation, |d| {
+                                d.rounded_full()
+                                    .px(px(8.))
+                                    .bg(rgb(if dark { 0x27272a } else { 0xe3e3e3 }))
+                                    .text_size(px(10.))
+                                    .font_family(ui::fonts::system_mono())
+                            })
+                            .child(lang.to_owned()),
+                    )
                     .child(actions),
             )
             .child(
@@ -209,16 +231,18 @@ impl Page<'_> {
                     .id(("code", i))
                     .flex()
                     .overflow_x_scroll()
-                    .p(px(12.))
+                    .p(px(if v.conversation { 13. } else { 12. }))
                     .gap(px(14.))
                     .whitespace_nowrap()
-                    .child(
-                        div()
-                            .font_family(ui::fonts::system_mono())
-                            .text_color(rgb(p.muted))
-                            .text_right()
-                            .child(numbers),
-                    )
+                    .when(!v.conversation, |d| {
+                        d.child(
+                            div()
+                                .font_family(ui::fonts::system_mono())
+                                .text_color(rgb(p.muted))
+                                .text_right()
+                                .child(numbers),
+                        )
+                    })
                     .child(self.text(line, 400, p.ink, "\n")),
             )
     }

@@ -63,6 +63,9 @@ impl Chat {
                 self.hidden.insert(i);
                 continue;
             }
+            if matches!(m.metadata["type"].as_str(), Some("agent_plan" | "draft")) {
+                continue;
+            }
             if let Some(target) = last[(!m.mine) as usize]
                 && reaction(m)
             {

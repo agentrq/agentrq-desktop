@@ -320,6 +320,15 @@ pub fn demo_thread(key: &Key) -> Thread {
         let text = "**Catalogue review** · 3 observations\n\nKeep the rows with a valid exposure.\n\n```python\nfor row in catalogue:\n    if row.exposure > 0:\n        print(row.name, row.exposure)\n```";
         t.messages[0] = Message {
             id: "catalogue".into(),
+            files: [("markdown", "md"), ("csv", "csv"), ("text", "txt")]
+                .into_iter()
+                .map(|(id, suffix)| Attachment {
+                    selected: None,
+                    mime: String::new(),
+                    id: id.into(),
+                    filename: format!("readings.{suffix}"),
+                })
+                .collect(),
             document: Some(content::Document::parse(text)),
             text: text.into(),
             ..Default::default()

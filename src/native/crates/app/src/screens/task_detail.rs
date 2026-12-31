@@ -433,11 +433,7 @@ impl Desktop {
         .child(
             text(if raw { "TXT" } else { "MD" }, 9., 14., p.button).font_weight(FontWeight::BOLD),
         );
-        if i == 0 && m.files.is_empty() && m.text.len() < 120 && !m.text.contains('\n') {
-            return body
-                .child(text(m.text.clone(), 11., 16., p.quiet).mt(px(4.)))
-                .child(timeline(m, p, narrow));
-        } else if i == 0 {
+        if i == 0 {
             let target = key.clone();
             let copy = button("copy", "Copy task", p, cx, move |this, _, cx| {
                 if let Some(m) = this.threads.get(&target).and_then(|t| t.messages.first()) {
@@ -449,6 +445,25 @@ impl Desktop {
                 12.,
                 p.muted,
             ));
+            if m.files.is_empty()
+                && m.text.len() < 120
+                && !m.text.contains(['\n', '*', '`', '[', '#', '_'])
+            {
+                return body
+                    .child(
+                        row()
+                            .mt(px(4.))
+                            .gap(px(6.))
+                            .child(text(m.text.clone(), 11., 16., p.quiet).flex_1().min_w_0())
+                            .child(
+                                row()
+                                    .invisible()
+                                    .group_hover("reply", |d| d.visible())
+                                    .child(copy),
+                            ),
+                    )
+                    .child(timeline(m, p, narrow));
+            }
             let folded = thread.body_folded;
             let target = key.clone();
             let toggle = button(
@@ -506,7 +521,7 @@ impl Desktop {
             let editor = thread.editor.clone();
             let k = key.clone();
             let mid = m.id.clone();
-            tools=Some(row().h(px(32.)).gap(px(8.)).when(!narrow,|d|d.invisible().group_hover("reply",|s|s.visible()))
+            tools=Some(row().h(px(36.)).gap(px(8.)).when(!narrow,|d|d.invisible().group_hover("reply",|s|s.visible()))
                     .when(m.metadata["type"] == "a2ui", |d| {
                         d.child(card_button(
                             key,
@@ -619,6 +634,7 @@ impl Desktop {
                 )
             });
             view.palette = p;
+            view.conversation = true;
             block = if let Some(activity) = &m.activity {
                 block.child(activity.view(view))
             } else if let Some(card) = &m.card {
@@ -976,6 +992,8 @@ impl Desktop {
                     row()
                         .mt(px(8.))
                         .h(px(33.))
+                        .border_1()
+                        .border_color(rgb(if self.dark { 0x5a1a21 } else { 0xffc9c9 }))
                         .rounded(px(4.))
                         .px(px(12.))
                         .gap(px(10.))

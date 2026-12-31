@@ -42,6 +42,7 @@ pub struct View {
     pub palette: Palette,
     pub send: SendAction,
     pub image: ResolveImage,
+    pub conversation: bool,
     focus: FocusHandle,
     selection: Rc<RefCell<Selection>>,
 }
@@ -82,6 +83,7 @@ impl View {
             tabs: Default::default(),
             editors: Default::default(),
             raw: Default::default(),
+            conversation: false,
             image: Rc::new(|_| None),
             focus: cx.focus_handle(),
             selection: Default::default(),
@@ -238,20 +240,44 @@ impl Page<'_> {
     fn table(&mut self, rows: &[Vec<Line>], i: usize) -> AnyElement {
         let p = self.view.palette;
         let n = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+        let chat = self.view.conversation;
+        let dark = p.stage == ui::theme::DARK.stage;
+        let edge = if !chat {
+            p.line
+        } else if dark {
+            0x27272a
+        } else {
+            0xe0e0e0
+        };
         let mut table = div()
+            .when(chat, |d| {
+                d.rounded(px(12.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(rgb(edge))
+                    .bg(rgb(if dark { 0x111113 } else { 0xf8f8f8 }))
+            })
             .w_full()
             .min_w(px(n as f32 * 100.))
             .text_size(px(12.88))
             .line_height(px(21.25));
         for (r, row) in rows.iter().enumerate() {
-            let mut tr = div().flex().w_full().when(r == 0, |d| d.bg(rgb(p.hover)));
+            let mut tr = div().flex().w_full().when(r == 0, |d| {
+                d.bg(rgb(if !chat {
+                    p.hover
+                } else if dark {
+                    0x1a1a1d
+                } else {
+                    0xefeff0
+                }))
+            });
             for j in 0..row.len() {
                 let mut td = div()
                     .w(relative(1. / n as f32))
                     .min_w_0()
                     .px(px(11.59))
-                    .py(px(7.73))
-                    .border_color(rgb(p.line))
+                    .py(px(if chat { 6.4 } else { 7.73 }))
+                    .border_color(rgb(edge))
                     .when(j > 0, |d| d.border_l_1())
                     .when(r + 1 < rows.len(), |d| d.border_b_1());
                 if let Some(line) = row.get(j) {
@@ -292,8 +318,8 @@ impl Document {
             .w_full()
             .track_focus(&v.focus)
             .text_color(rgb(p.ink))
-            .text_size(px(14.))
-            .line_height(px(23.1))
+            .text_size(px(if v.conversation { 13. } else { 14. }))
+            .line_height(px(if v.conversation { 21.45 } else { 23.1 }))
             .cursor_text();
         let mut bottom: f32 = 0.;
         for (i, (_, b)) in self.blocks.iter().enumerate() {

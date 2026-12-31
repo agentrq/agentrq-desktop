@@ -100,6 +100,9 @@ fn typing_during_burst() {
             app
         })
         .unwrap();
+    // Give visible Markdown rows the same decoded attachment across frames.
+    let bytes = include_bytes!("../../../../tauri/src-tauri/icons/64x64.png").to_vec();
+    let photo = std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
     let mut times = vec![];
     let clock = Instant::now();
     for n in 0..100 {
@@ -113,6 +116,16 @@ fn typing_during_burst() {
             app.update(cx, |d, cx| {
                 let thread = d.threads.get_mut(&key).unwrap();
                 if n % 5 == 0 {
+                    for i in 998 + n as usize..1006 + n as usize {
+                        let mut view =
+                            content::View::new(theme::LIGHT, std::rc::Rc::new(|_, _, _| {}), cx);
+                        let photo = photo.clone();
+                        view.image = std::rc::Rc::new(move |url| {
+                            (url == "attachment:field.png")
+                                .then(|| gpui::ImageSource::Image(photo.clone()))
+                        });
+                        thread.views.insert(i, view);
+                    }
                     thread.list.pause_following_tail();
                     thread.list.scroll_to(gpui::ListOffset {
                         item_ix: 1000 + n as usize,
@@ -124,7 +137,7 @@ fn typing_during_burst() {
                 let after = thread.list.logical_scroll_top();
                 assert_eq!(before.item_ix, after.item_ix);
                 assert_eq!(before.offset_in_item, after.offset_in_item);
-                assert!(thread.views.len() < 100);
+                assert!(thread.views.len() < 105);
                 cx.notify()
             });
             let stroke = gpui::Keystroke::parse("n").unwrap();

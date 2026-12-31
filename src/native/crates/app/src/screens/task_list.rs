@@ -246,17 +246,15 @@ impl Desktop {
                             .min_w_0()
                             .flex_1()
                             .when(self.team().is_empty(), |d| {
-                                d.on_scroll(cx.listener(
-                                    move |t, e: &gpui::ScrollWheelEvent, _, cx| {
-                                        let delta = e.delta.pixel_delta(px(16.));
-                                        if delta.x < px(-8.) && delta.x.abs() > delta.y.abs() {
-                                            t.selected = swipe.clone();
-                                            t.popup = Some(Popup::Task);
-                                            cx.stop_propagation();
-                                            cx.notify();
-                                        }
-                                    },
-                                ))
+                                d.on_scroll(cx.listener(move |t, e: &gpui::ScrollEvent, _, cx| {
+                                    let delta = e.delta.pixel_delta(px(16.));
+                                    if delta.x < px(-8.) && delta.x.abs() > delta.y.abs() {
+                                        t.selected = swipe.clone();
+                                        t.popup = Some(Popup::Task);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                }))
                                 .on_mouse_down(
                                     gpui::MouseButton::Right,
                                     cx.listener(move |t, _, _, cx| {
