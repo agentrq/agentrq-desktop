@@ -1,0 +1,21 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Shared native controls, input, font and color tokens, and icon geometry.
+pub mod controls;
+pub mod gallery;
+pub mod headless;
+pub mod icons;
+pub mod picker;
+pub mod theme;
+
+gpui::actions!(gallery, [Next, Previous]);
+
+/// Install keyboard traversal for the root view.
+pub fn bind_navigation(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", Next, None),
+        gpui::KeyBinding::new("shift-tab", Previous, None),
+    ]);
+}

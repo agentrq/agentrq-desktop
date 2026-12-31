@@ -7,7 +7,7 @@ use super::*;
 use gpui::{App, ElementInputHandler, EntityInputHandler, Pixels, Point, UTF16Selection, canvas};
 use std::ops::Range;
 
-pub(super) struct Field {
+pub struct Field {
     index: usize,
     handle: FocusHandle,
     text: String,

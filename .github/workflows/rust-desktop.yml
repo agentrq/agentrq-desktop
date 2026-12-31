@@ -28,7 +28,26 @@ jobs:
       # Run before the pin assertion so the diff names the new routes.
       - run: src/agentrq/frontend/node_modules/.bin/vitest run --config src/native/routes.config.mjs
       - run: node --test src/native/*.test.mjs
-      - run: cargo test --locked --manifest-path src/native/Cargo.toml
+
+  workspace:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev
+      - run: rustup update stable
+      - run: cargo +stable build --workspace --locked
+        working-directory: src/native
+      - run: cargo +stable test --workspace --locked
+        working-directory: src/native
 
   captures:
     if: github.event_name == 'push' && contains(github.event.head_commit.message, '[reference]')
@@ -144,8 +163,7 @@ jobs:
         run: |
           rustup update stable
           cargo +stable build --locked
-          CONTROLS_A11Y=target/controls-a11y cargo +stable test --locked
-          cargo +stable package --locked --no-verify
+          CONTROLS_A11Y=../../target/controls-a11y cargo +stable test --locked -p ui
       - name: Build pinned CSS and capture device pixels
         run: |
           mkdir gallery
@@ -167,7 +185,7 @@ jobs:
             chrome=$(cd gallery && node -p "require('node:path').dirname(require('playwright').chromium.executablePath())")
             export VK_DRIVER_FILES="$chrome\vk_swiftshader_icd.json"
             export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
-            cp "$(cygpath -u "$chrome")/vulkan-1.dll" src/native/gallery/target/debug/
+            cp "$(cygpath -u "$chrome")/vulkan-1.dll" src/native/target/debug/
             # The Vulkan loader ignores driver overrides for elevated processes.
             # Register only this browser ICD on the disposable hosted VM.
             regkey='HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
@@ -175,7 +193,7 @@ jobs:
             trap 'MSYS2_ARG_CONV_EXCL="*" reg.exe delete "$regkey" /v "$VK_DRIVER_FILES" /f' EXIT
             export VK_LOADER_DEBUG=error,warn
           fi
-          node src/native/gallery/run.mjs gallery src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+          node src/native/gallery/run.mjs gallery src/native/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
           if [[ "$RUN_THEME" == true || "$RUN_CONTROLS" == true ]]; then
             mkdir gallery/theme
             node src/native/gallery/prepare-theme.mjs gallery/theme src
@@ -185,7 +203,7 @@ jobs:
             modules=gallery/theme/pins/src/agentrq/frontend/node_modules
             python src/native/gallery/fonts.py "$modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2" gallery/theme/faces "$modules/@fontsource/jetbrains-mono/files"
             if [[ "$RUN_THEME" == true ]]; then
-              node src/native/gallery/run-theme.mjs gallery/theme src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+              node src/native/gallery/run-theme.mjs gallery/theme src/native/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
             fi
             if [[ "$RUN_CONTROLS" == true ]]; then
               for pair in pins desktop preview; do
@@ -193,7 +211,7 @@ jobs:
                 cp src/native/gallery/controls-entry.mjs "$root/entry.mjs"
                 (cd "$root" && npx vite build --config vite.capture.mjs)
               done
-              node src/native/gallery/run-controls.mjs gallery/theme src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+              node src/native/gallery/run-controls.mjs gallery/theme src/native/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
             fi
           fi
         env:
@@ -214,7 +232,7 @@ jobs:
           name: controls-${{ runner.os }}
           path: |
             gallery/theme/controls-evidence
-            src/native/gallery/target/controls-a11y
+            src/native/target/controls-a11y
           if-no-files-found: error
       - name: Verify an isolated WebKit child and popup on GPUI
         if: runner.os == 'Linux'
@@ -222,7 +240,7 @@ jobs:
           sudo apt-get install -y python3-gi gir1.2-webkit2-4.1 xdotool xvfb xauth dbus-x11
           export GDK_BACKEND=x11
           timeout 90s xvfb-run -a -s "-screen 0 1600x1200x24" dbus-run-session -- \
-            /usr/bin/python3 src/native/gallery/guest.py src/native/gallery/target/debug/agentrq-gallery gallery/evidence
+            /usr/bin/python3 src/native/gallery/guest.py src/native/target/debug/agentrq-gallery gallery/evidence
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

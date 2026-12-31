@@ -1,0 +1,37 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! UI-independent sign-in, account profiles, typed records and live events.
+pub use agentrq_desktop_core::{auth, profiles, sse};
+
+/// A workspace visible to the signed-in profile.
+#[derive(Debug, PartialEq)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+}
+
+/// Offline snapshot with no network connection or credentials.
+#[derive(Default)]
+pub struct Client {
+    pub workspaces: Vec<Workspace>,
+}
+
+impl Client {
+    /// Fixed records shared with the desktop capture fixture.
+    pub fn demo() -> Self {
+        Self {
+            workspaces: vec![Workspace {
+                id: "w0".into(),
+                name: "Observatory".into(),
+            }],
+        }
+    }
+}
+
+#[test]
+fn demo_is_isolated() {
+    assert!(Client::default().workspaces.is_empty());
+    assert_eq!(Client::demo().workspaces[0].name, "Observatory");
+}

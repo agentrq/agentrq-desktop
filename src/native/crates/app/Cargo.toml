@@ -1,0 +1,24 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+ui.workspace = true
+client = { path = "../client" }
+system = { path = "../system" }
+content = { path = "../content" }
+guest = { path = "../guest" }
+terminal = { path = "../terminal" }
+
+[[bin]]
+name = "agentrq-desktop-native"
+path = "src/main.rs"

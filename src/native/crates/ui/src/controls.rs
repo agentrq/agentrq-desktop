@@ -15,7 +15,7 @@ use gpui::{
 };
 use std::time::Instant;
 
-mod input;
+pub mod input;
 use input::Field;
 
 const CHECK: &str = r#"<path d="M5 13l4 4L19 7"/>"#;

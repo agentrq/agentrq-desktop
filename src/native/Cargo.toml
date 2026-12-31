@@ -9,3 +9,23 @@ edition = "2021"
 license = "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial"
 description = "Reference components for the AgentRQ native desktop gallery"
 publish = false
+
+[workspace]
+members = ["crates/*", "gallery"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial"
+publish = false
+
+[workspace.dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+gpui_platform = { version = "0.3.0", features = ["test-support", "wayland", "x11", "runtime_shaders", "font-kit"] }
+png = "0.18.1"
+
+ui = { path = "crates/ui" }
+
+[profile.dev]
+debug = 0

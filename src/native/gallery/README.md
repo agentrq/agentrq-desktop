@@ -19,7 +19,7 @@ out=$(mktemp -d)
 npx -y @agentrq/agentrq-ws@latest pano read 0oTpIFAwab4 --out "$out/pano"
 python3 -m zipfile -e "$out"/pano/*/desktop-ui-review-cb7b3de.zip "$out/registers"
 cargo build --locked --manifest-path src/native/gallery/Cargo.toml
-cargo test --locked --manifest-path src/native/gallery/Cargo.toml
+cargo test --locked -p ui --manifest-path src/native/Cargo.toml
 node src/native/gallery/prepare.mjs "$out"
 (cd "$out/pins/src/agentrq/frontend" && npm ci && npx vite build --config vite.capture.mjs)
 (cd "$out" && npm install --no-save playwright@1.66.1 && npx playwright install chromium webkit)
@@ -27,7 +27,7 @@ python3 -m venv "$out/font-env"
 source "$out/font-env/bin/activate"
 python -m pip install fonttools==4.69.1 brotli==1.2.1
 export PYTHON="$(python -c 'import sys; print(sys.executable)')"
-node src/native/gallery/run.mjs "$out" src/native/gallery/target/debug/agentrq-gallery
+node src/native/gallery/run.mjs "$out" src/native/target/debug/agentrq-gallery
 python3 src/native/gallery/catalog.py "$out/registers" "$out/evidence"
 node src/native/gallery/check.mjs "$out"
 (cd src/native/gallery && REGISTERS="$out/registers" EVIDENCE="$out/evidence" python3 -B -m unittest test_catalog)
@@ -141,7 +141,7 @@ done
 (cd "$out" && npm install --no-save playwright@1.66.1 && npx playwright install webkit)
 modules="$out/pins/src/agentrq/frontend/node_modules"
 python src/native/gallery/fonts.py "$modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2" "$out/faces" "$modules/@fontsource/jetbrains-mono/files"
-node src/native/gallery/run-theme.mjs "$out" src/native/gallery/target/debug/agentrq-gallery
+node src/native/gallery/run-theme.mjs "$out" src/native/target/debug/agentrq-gallery
 ```
 
 Windows uses Chromium and the .exe suffix. Include both `[gallery]` and
@@ -163,7 +163,7 @@ traversal, continuous animation, physical touch or assistive technology.
 ## Shared controls
 
 [Step 06](https://app.agentrq.com/task/0oTsNzxrO75) adds interactive GPUI
-specimens. Run `cargo test --locked` here. For a live window use
+specimens. Run `cargo test --locked -p ui` here. For a live window use
 `cargo run --locked -- --controls form` or replace `form` with `picker`,
 `tool` or `wait`. The live window uses installed fonts. Headless captures
 load the fixed faces above. These isolated actions have no server effects.
@@ -177,7 +177,7 @@ for track in pins desktop preview; do
   cp src/native/gallery/controls-entry.mjs "$root/entry.mjs"
   (cd "$root" && npx vite build --config vite.capture.mjs)
 done
-node src/native/gallery/run-controls.mjs "$out" src/native/gallery/target/debug/agentrq-gallery
+node src/native/gallery/run-controls.mjs "$out" src/native/target/debug/agentrq-gallery
 ```
 
 Use `[gallery] [controls]` in the rust-desktop merge subject for hosted

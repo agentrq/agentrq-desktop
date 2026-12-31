@@ -1,0 +1,138 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Dispatch the fixture IDs used by routes.tsv to independent screen modules.
+use gpui::{Div, FontWeight, div, prelude::*, px};
+
+mod account_settings;
+mod analytics;
+mod billing;
+mod connection;
+mod event_detail;
+mod events;
+mod extension;
+mod extensions;
+mod git_hub_callback;
+mod git_lab_callback;
+mod hook_new;
+mod hook_registration;
+mod hooks;
+mod invitation;
+mod invitation_accept;
+mod invitations;
+mod kanban;
+mod kanban_board;
+mod license_locked;
+mod login;
+mod machine_detail;
+mod machines;
+mod new_organization;
+mod no_organization;
+mod no_plan;
+mod not_found;
+mod pano;
+mod pano_doc;
+mod paused_work;
+mod scheduled_task_instances;
+mod session_terminal;
+mod skills;
+mod slack_callback;
+mod task_detail;
+mod task_form;
+mod task_list;
+mod team_analytics;
+mod team_issue;
+mod team_new;
+mod team_pano;
+mod team_pano_doc;
+mod team_project;
+mod team_projects;
+mod team_settings;
+mod team_workspace_settings;
+mod workflow_detail;
+mod workflows;
+mod workspace_analytics;
+mod workspace_detail;
+mod workspace_form;
+mod workspace_settings;
+
+pub struct Screen<'a> {
+    pub path: &'a str,
+    pub compact: bool,
+}
+
+impl Screen<'_> {
+    fn heading(&self, name: &'static str) -> Div {
+        let (pad, size, line) = if self.compact {
+            (24., 18., 24.)
+        } else {
+            (16., 24., 32.)
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .p(px(pad))
+            .text_size(px(size))
+            .line_height(px(line))
+            .font_weight(FontWeight::BLACK)
+            .child(name)
+    }
+}
+
+pub fn renderer(id: &str) -> fn(&Screen) -> Div {
+    match id {
+        "AV001" => invitation::render,
+        "AV002" => new_organization::render,
+        "AV003" => no_organization::render,
+        "AV004" => team_issue::render,
+        "AV005" => team_project::render,
+        "AV006" => team_projects::render,
+        "AV007" => billing::render,
+        "AV008" => no_plan::render,
+        "AV009" => invitation_accept::render,
+        "AV010" => invitations::render,
+        "AV011" => skills::render,
+        "AV012" => team_analytics::render,
+        "AV013" => team_new::render,
+        "AV014" => team_pano_doc::render,
+        "AV015" => team_pano::render,
+        "AV016" => team_settings::render,
+        "AV017" => team_workspace_settings::render,
+        "V002" => connection::render,
+        "V003" => extension::render,
+        "V004" => extensions::render,
+        "V005" => account_settings::render,
+        "V006" => event_detail::render,
+        "V007" => events::render,
+        "V008" => git_hub_callback::render,
+        "V009" => git_lab_callback::render,
+        "V010" => hook_new::render,
+        "V011" => hook_registration::render,
+        "V012" => hooks::render,
+        "V013" => kanban_board::render,
+        "V014" => kanban::render,
+        "V015" => license_locked::render,
+        "V016" => login::render,
+        "V017" => machine_detail::render,
+        "V018" => machines::render,
+        "V019" => not_found::render,
+        "V020" => pano_doc::render,
+        "V021" => pano::render,
+        "V022" => paused_work::render,
+        "V023" => scheduled_task_instances::render,
+        "V024" => session_terminal::render,
+        "V025" => slack_callback::render,
+        "V026" => task_detail::render,
+        "V027" => task_form::render,
+        "V028" => task_list::render,
+        "V029" => workflow_detail::render,
+        "V030" => workflows::render,
+        "V031" => workspace_analytics::render,
+        "V032" => workspace_detail::render,
+        "V033" => workspace_form::render,
+        "V034" => workspace_settings::render,
+        "V036" => analytics::render,
+        _ => panic!("unregistered screen {id}"),
+    }
+}
