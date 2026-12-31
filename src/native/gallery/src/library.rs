@@ -4,9 +4,10 @@
 
 use gpui::{prelude::*, *};
 use ui::editor::{Editor, EditorEvent, Mode};
+use ui::overlay::{Kind, Options, Overlay, Tooltip, toast};
 use ui::{Next, Previous, icons::*, rows::*, theme::*, virtual_list::VirtualList};
 
-/// --library [light|dark] [rows|sidebar|composer] [output.png width height]
+/// --library [light|dark] [rows|sidebar|composer|overlays] [output.png width height]
 pub fn run(args: &[String]) -> bool {
     if args.first().map(String::as_str) != Some("--library") {
         return false;
@@ -45,6 +46,7 @@ struct Library {
     list: VirtualList<usize>,
     editor: Entity<Editor>,
     output: String,
+    overlay: Option<Entity<Overlay>>,
 }
 impl Library {
     fn new(panel: String, dark: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -83,6 +85,7 @@ impl Library {
         Self {
             editor,
             output: String::new(),
+            overlay: None,
             root,
             panel,
             p: if dark { DARK } else { LIGHT },
@@ -143,6 +146,83 @@ impl Library {
                     }),
                 )
             }))
+    }
+    fn overlays(&self, w: &Window, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let mut page = div().relative().size_full().p(px(16.));
+        let mut buttons = div().flex().flex_wrap().gap(px(8.));
+        for (label, kind) in [
+            ("Menu", Kind::Menu(ui::picker::rect(16., 16., 90., 32.))),
+            ("Find task", Kind::Palette),
+            ("Dialog", Kind::Dialog),
+            ("Drawer", Kind::Drawer),
+            ("Archive", Kind::Confirm),
+            ("Permission", Kind::Permission),
+        ] {
+            buttons = buttons.child(
+                button(
+                    label,
+                    label,
+                    p,
+                    cx.listener(move |this, _, w, cx| {
+                        let actions = match kind {
+                            Kind::Palette | Kind::Menu(_) => {
+                                vec!["Review invitations", "Update notes", "Schedule reports"]
+                            }
+                            Kind::Permission => vec!["Deny", "Allow once"],
+                            Kind::Confirm => vec!["Cancel", "Archive"],
+                            _ => vec!["Close"],
+                        };
+                        let overlay = cx.new(|cx| {
+                            Overlay::open(
+                                Options {
+                                    title: label.into(),
+                                    kind,
+                                    actions: actions.into_iter().map(str::to_owned).collect(),
+                                    description: match kind {
+                                        Kind::Permission => "Allow the agent to read notes.txt?",
+                                        Kind::Confirm => "Archive this workspace?",
+                                        _ => "Workspace details",
+                                    }
+                                    .into(),
+                                    content: None,
+                                },
+                                p,
+                                w,
+                                cx,
+                            )
+                        });
+                        cx.subscribe(&overlay, |v, _, outcome, cx| {
+                            v.output = format!("{outcome:?}");
+                            v.overlay = None;
+                            cx.notify()
+                        })
+                        .detach();
+                        this.overlay = Some(overlay);
+                        cx.notify()
+                    }),
+                )
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(format!("Open {label}"))).into())
+                .px(px(12.))
+                .h(px(32.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .child(text(label, 13., 18., p.ink)),
+            )
+        }
+        page = page.child(buttons);
+        if !self.output.is_empty() {
+            page = page.child(toast(
+                &self.output,
+                w,
+                p,
+                cx.listener(|v, _, _, cx| {
+                    v.output.clear();
+                    cx.notify()
+                }),
+            ))
+        }
+        page.children(self.overlay.clone())
     }
     fn rows(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let p = self.p;
@@ -250,6 +330,7 @@ impl Render for Library {
             .on_action(cx.listener(|_, _: &Next, w, cx| w.focus_next(cx)))
             .on_action(cx.listener(|_, _: &Previous, w, cx| w.focus_prev(cx)))
             .child(match self.panel.as_str() {
+                "overlays" => self.overlays(w, cx),
                 "composer" => div()
                     .p(px(16.))
                     .child(text(self.output.clone(), 13., 20., self.p.ink))
