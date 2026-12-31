@@ -20,7 +20,7 @@ cd native
 git submodule update --init --depth 1
 box=native-$(date +%s)
 docker run -d --name "$box" -e CARGO_TARGET_DIR=/target -w /repo/src/native rust:1.100.1-trixie sleep infinity
-docker exec "$box" sh -c 'apt-get update && apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev fonts-inter xvfb xdotool'
+docker exec "$box" sh -c 'apt-get update && apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev fonts-inter xvfb xdotool cmake'
 tar --owner=0 --group=0 -cf - . | docker cp - "$box":/repo
 docker exec "$box" cargo build --workspace --locked
 docker exec "$box" cargo test --workspace --locked
