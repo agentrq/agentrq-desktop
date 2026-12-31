@@ -1,0 +1,9 @@
+sample	matched	additional-owners	controls	sha256
+billing	/billing	AV007,B002,ORG004	16	acd38cbe1f007b741067a826d0eb135b576d4fc1eced99bc287fe43a38712b61
+admin-redirect	/billing	AV007,B002,ORG004	16	acd38cbe1f007b741067a826d0eb135b576d4fc1eced99bc287fe43a38712b61
+organization	/settings	ORG002,ORG003	28	eeb6d2648cbba97ee0348f41bc3663100b5ce9cb8aca118735ed71b295860bd7
+billing-tab	/settings	B002,ORG004	25	0ab2bdab0d12aae247792153bf7d620a1db73007e5433006c20157ce4c69de9e
+fixture-billing-error	/settings	B002,ORG004	27	de7eee5b8ad37712619e223f4c121bc6595b4d863ccb2ae683596ffb1fbb4f5d
+billing-recovered	/settings	B002,ORG004	25	0ab2bdab0d12aae247792153bf7d620a1db73007e5433006c20157ce4c69de9e
+fixture-offer	/billing	AV007,B002,B004,C076,ORG004	22	585692d9d4765449841d1b361a4e260e58ac578f6d06fc72b9d7cd4c1101ea7a
+fixture-member-no-plan	/no-plan	AV008	4	84085f2380dd70ce490e4679b81954a527c8baf29855c6f7c84f29d294aee2ec

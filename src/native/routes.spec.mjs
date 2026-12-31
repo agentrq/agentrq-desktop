@@ -4,7 +4,9 @@
 
 import { test, expect, vi } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { relative, resolve as resolvePath } from 'node:path'
 import { SHORTCUTS } from '../agentrq/frontend/src/composables/useKeyboardShortcuts.js'
+import { createToolCatalogue } from '../agentrq/frontend/src/webmcp/tools.js'
 import { routes } from '../agentrq/frontend/src/app.js'
 import { addOnsOn } from '../agentrq/frontend/src/addOnRegistry.js'
 import { accountSettingsTabs, registeredAddOns, workspaceSettingsTabs } from '../agentrq/frontend/src/addons.js'
@@ -22,7 +24,9 @@ const fixtures = new Map(readFileSync(import.meta.dirname + '/components.tsv', '
 
 async function resolve(component) {
   const loaded = typeof component === 'function' ? await component() : component
-  const path = loaded.default ?? loaded
+  const target = loaded.default ?? loaded
+  // The recovery page is also compiled for the role tests.
+  const path = target.__file ? relative(resolvePath(import.meta.dirname, '..'), target.__file).replaceAll('\\', '/') : target
   expect(fixtures.has(path), String(path)).toBe(true)
   return fixtures.get(path)
 }
@@ -91,4 +95,21 @@ test('the desktop help sheet includes scoped add-on bindings', () => {
     'projects c new-project', 'projects / focus-search', 'issues / search-issues',
     'issues c new-issue', 'issue s work-on-issue',
   ])
+})
+
+// Pro links Teams first. The desktop loads its bundled add-ons in
+// alphabetical order. Compare the contract for every server selection.
+test('desktop and Teams-first registration expose the same WebMCP tool schemas', () => {
+  const desktop = registeredAddOns()
+  const teams = desktop.find(a => a.name === 'teams')
+  const pro = [teams, ...desktop.filter(a => a !== teams)]
+  const schemas = addOns => createToolCatalogue({ api: {}, addOns })
+    .map(({ name, inputSchema, annotations }) => ({ name, inputSchema, annotations }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  for (let mask = 0; mask < 2 ** desktop.length; mask++) {
+    const user = { addons: desktop.filter((_, bit) => mask & (1 << bit)).map(a => a.name) }
+    const tools = schemas(addOnsOn(user, desktop))
+    expect(new Set(tools.map(t => t.name)).size).toBe(tools.length)
+    expect(tools, user.addons.join(',')).toEqual(schemas(addOnsOn(user, pro)))
+  }
 })

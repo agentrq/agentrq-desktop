@@ -71,7 +71,7 @@ test('the WebDriver probe identifies mounted owners and omits input content', ()
   host.id = 'app'
   document.body.append(host)
   const app = createApp({ name: 'Sample', render: () => h('div', [
-    h('input', { disabled: true, value: 'private' }), h('span', 'private'),
+    h('input', { disabled: true, value: 'private' }), h(() => h('span', 'private')),
   ]) })
   app.mount(host)
   host.querySelector('input').getClientRects = () => [{}]

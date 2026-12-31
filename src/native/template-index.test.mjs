@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 test('the compiler finds all reference templates and the expected runtime sites', () => {
@@ -70,6 +70,25 @@ test('the boolean matrix covers each pinned desktop component and excludes web a
   assert.equal(owners.size, 298)
   assert.equal(inputs.size, 796)
   assert.equal(variants.length, inputs.size)
+  const evidence = readFileSync(new URL('boolean.tsv', import.meta.url), 'utf8')
+    .trimEnd().split(/\r?\n/).slice(1).map(line => line.split('\t'))
+  assert.equal(evidence.length, variants.length)
+  const replays = new Set()
+  for (const [index, { owner, inputs }] of variants.entries()) {
+    const [id, flags, source, observation] = evidence[index]
+    assert.equal(id, owner)
+    const expected = Object.keys(inputs).sort().map(k => k + '=' + Number(inputs[k])).join(',')
+    assert.equal(flags, expected || '-', id)
+    if (source === 'flags.json') {
+      assert.match(observation, new RegExp('^' + id + '-[0-9]+$'))
+      assert.ok(!replays.has(observation))
+      replays.add(observation)
+    } else {
+      assert.ok(existsSync(new URL('../' + source, import.meta.url)), source)
+      assert.ok(observation, id)
+    }
+  }
+  assert.equal(replays.size, 324)
   const modal = variants.filter(row => row.owner === 'C069')
   assert.equal(modal.length, 256)
   assert.ok(modal.some(({ inputs }) => inputs.teleport && inputs.show && !inputs.panel))
