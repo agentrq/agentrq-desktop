@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import test from 'node:test'
-import { packagePlan, previewConfig, windowsResource } from './package.mjs'
+import { packagePlan, previewConfig, stagePreview, windowsResource } from './package.mjs'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const manifest = read('Cargo.toml')
@@ -59,4 +61,19 @@ test('Preview has no shell associations, migration hooks or updater', () => {
   const rc = windowsResource(preview)
   assert.ok(rc.includes('"ProductName", "AgentRQ Preview"'))
   assert.ok(rc.includes('"agentrq-preview.exe"'))
+})
+
+test('a staging directory under the native workspace owns its Cargo metadata', () => {
+  const stage = mkdtempSync(join(import.meta.dirname, 'bundle-'))
+  try {
+    const cwd = stagePreview(stage, () => {})
+    const metadata = execFileSync('cargo', ['metadata', '--no-deps', '--format-version=1'], { cwd })
+    const { workspace_root, packages } = JSON.parse(metadata)
+    assert.equal(realpathSync(workspace_root), realpathSync(cwd))
+    assert.equal(packages[0].targets[0].name, previewConfig().mainBinaryName)
+    assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'tauri.conf.json'))), previewConfig())
+    assert.match(readFileSync(join(stage, 'preview.svg'), 'utf8'), /<circle.*#fbbf24/)
+  } finally {
+    rmSync(stage, { recursive: true })
+  }
 })

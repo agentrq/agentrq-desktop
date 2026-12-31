@@ -39,7 +39,9 @@ export function stagePreview(stage, run) {
   mkdirSync(project)
   writeFileSync(join(project, 'tauri.conf.json'), JSON.stringify(app))
   // Cargo metadata is only used to locate the already built executable.
-  writeFileSync(join(project, 'Cargo.toml'), `[package]
+  writeFileSync(join(project, 'Cargo.toml'), `[workspace]
+
+[package]
 name = "${app.mainBinaryName}"
 version = "${version}"
 edition = "2024"
