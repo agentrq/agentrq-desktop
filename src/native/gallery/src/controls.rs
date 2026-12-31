@@ -54,8 +54,10 @@ pub struct Controls {
     wait_open: bool,
     wait_search: FocusHandle,
     wait_choices: Picker,
+    wait_results: ScrollHandle,
     thumb_drag: Option<(gpui::Pixels, gpui::Pixels)>,
     hover_row: bool,
+    hover_tool: bool,
     started: Option<Instant>,
 }
 fn at(x: f32, y: f32) -> Div {
@@ -75,6 +77,7 @@ fn track_text(
     weight: u16,
     font_size: f32,
     line: f32,
+    tracking: f32,
     color: u32,
     window: &Window,
 ) -> Div {
@@ -91,7 +94,7 @@ fn track_text(
         window
             .text_system()
             .shape_line(label.to_owned().into(), px(font_size), &[run], None);
-    let spacing = font_size * 0.1;
+    let spacing = font_size * tracking;
     div()
         .relative()
         .font(font)
@@ -128,7 +131,7 @@ impl Controls {
             })
             .collect();
         picker.extra.push("Blocked".into());
-        if panel == "picker" || panel == "tool" {
+        if matches!(panel, "picker" | "tool") && !matches!(state, "disabled" | "selected") {
             picker.show()
         }
         Self {
@@ -149,8 +152,11 @@ impl Controls {
             wait_open: panel == "wait",
             wait_search: cx.focus_handle().tab_stop(true),
             wait_choices: Picker::default(),
+            wait_results: ScrollHandle::new(),
             thumb_drag: None,
             hover_row: false,
+            // The default open comparison leaves the pointer over the trigger.
+            hover_tool: panel == "tool" && state == "default",
             started: (state == "live").then(Instant::now),
         }
     }
@@ -201,7 +207,9 @@ impl Controls {
         if self.state == "disabled" && !matches!(action, Action::Help | Action::Sidebar)
             || self.state == "loading" && matches!(action, Action::Button(_))
         {
-            let opacity = if matches!(action, Action::Button(_)) {
+            let opacity = if matches!(action, Action::Button(_))
+                || (action == Action::Picker && self.panel == "tool")
+            {
                 1.
             } else {
                 0.5
@@ -353,6 +361,7 @@ impl Controls {
                 if chat { 700 } else { 900 },
                 if chat { 10. } else { 11. },
                 if chat { 15. } else { 20. },
+                0.1,
                 ink,
                 window,
             ))
@@ -421,6 +430,7 @@ impl Controls {
                         700,
                         10.,
                         15.,
+                        0.1,
                         if selected { p.accent } else { p.quiet },
                         window,
                     ))

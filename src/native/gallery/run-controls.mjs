@@ -59,7 +59,21 @@ async function capture(track, theme, width, scale, panel, state) {
   }
   if (state === 'hover' || state === 'pressed') await save.hover()
   if (state === 'pressed') await page.mouse.down()
-  if (panel === 'picker' || panel === 'tool') await test(page, 'picker').click()
+  if (panel === 'picker' || panel === 'tool') {
+    const trigger = test(page, 'picker')
+    if (state === 'default') await trigger.click()
+    if (panel === 'tool') {
+      const box = await trigger.boundingBox()
+      assert.equal(box.width, 28)
+      assert.equal(box.height, 28)
+      assert.equal(await trigger.isDisabled(), state === 'disabled')
+      if (state === 'disabled') {
+        await page.mouse.click(box.x + 14, box.y + 14)
+        await page.mouse.move(1, 1)
+      }
+      assert.equal(await trigger.getAttribute('aria-expanded'), String(state === 'default'))
+    }
+  }
   if (panel === 'wait') {
     // Isolate the wait control without altering its popup or its composer.
     await page.addStyleTag({ content: '[data-input-box] > :not(:has(> [data-test=task-wait-for])) { display:none!important }' })
@@ -370,7 +384,12 @@ try {
         await capture(track, theme, 320, 1, 'form', state)
       }
       for (const panel of track === 'preview' ? ['picker', 'wait', 'tool'] : ['picker', 'wait']) {
-        for (const width of [320, 800]) await capture(track, theme, width, 1, panel, 'default')
+        for (const width of [320, 800]) {
+          await capture(track, theme, width, 1, panel, 'default')
+          if (panel === 'tool') {
+            for (const state of ['selected', 'disabled']) await capture(track, theme, width, 1, panel, state)
+          }
+        }
       }
     }
   }

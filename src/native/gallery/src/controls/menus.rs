@@ -4,6 +4,25 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+enum Menu {
+    Picker,
+    Wait,
+}
+
+impl Menu {
+    fn shadow(self, dark: bool) -> BoxShadow {
+        // CSS defines blur as twice the standard deviation GPUI renders.
+        let (offset, blur, spread, alpha) = match self {
+            Self::Picker => (12., 32., -8., if dark { 0.60 } else { 0.18 }),
+            Self::Wait => (25., 50., -12., 0.25),
+        };
+        BoxShadow::new(px(0.), px(offset), rgb(0).alpha(alpha).into())
+            .blur_radius(px(blur / 2.))
+            .spread_radius(px(spread))
+    }
+}
+
 struct Tip(String, Palette);
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -67,6 +86,7 @@ impl Controls {
         let p = self.palette();
         let view = window.viewport_size();
         let label = self.picker.label();
+        let shift = px(baseline_shift(window.scale_factor()));
         let text_width = measure(window, &label, 12., 400);
         let trigger_width = (text_width + 36.).min(192.);
         let anchor = if tool {
@@ -102,10 +122,24 @@ impl Controls {
                 cx.notify()
             }));
         let trigger = if tool {
+            let chosen = self.state == "selected";
+            let (fill, ink) = match (chosen, self.hover_tool, self.dark) {
+                (true, _, false) => (p.ink, 0xffffff),
+                (true, _, true) => (0xf3f4f6, 0),
+                (false, true, false) => (p.line, p.ink),
+                (false, true, true) => (p.rail, p.ink),
+                (false, false, false) => (0xf3f4f6, p.quiet),
+                (false, false, true) => (p.line, p.quiet),
+            };
             trigger
                 .rounded(px(6.))
-                .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-                .child(icon(MENU, 14., p.quiet))
+                .bg(rgb(fill))
+                .when(chosen, |el| el.shadow_sm())
+                .on_hover(cx.listener(|this, hover, _, cx| {
+                    this.hover_tool = *hover;
+                    cx.notify()
+                }))
+                .child(icon(MENU, 14., ink))
         } else {
             let path = if self.picker.open {
                 r#"<path d="M5 15l7-7 7 7"/>"#
@@ -119,8 +153,19 @@ impl Controls {
                 .gap(px(6.))
                 .px(px(8.))
                 .text_color(rgb(if self.dark { 0xe4e4e7 } else { 0x364153 }))
+                .when(self.panel == "picker" && self.state == "default", |s| {
+                    s.border_color(rgb(p.rail))
+                })
                 .hover(|s| s.border_color(rgb(p.rail)))
-                .child(div().flex_1().min_w_0().truncate().child(label))
+                .child(
+                    div()
+                        .relative()
+                        .top(shift)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(label),
+                )
                 .child(icon(path, 12., p.muted))
         };
         let mut out = at(0., 0.)
@@ -148,7 +193,7 @@ impl Controls {
             false,
         );
         let mut popup = self
-            .popup(pos)
+            .popup(pos, Menu::Picker)
             .id("item-popup")
             .debug_selector(|| "item-popup".into())
             .p(px(4.))
@@ -177,11 +222,18 @@ impl Controls {
                     .bg(rgb(if self.dark { 0x212124 } else { p.hover }))
                     .px(px(8.))
                     .text_color(rgb(if empty { p.muted } else { p.ink }))
-                    .child(if empty {
-                        "Search".to_string()
-                    } else {
-                        self.picker.query.clone()
-                    }),
+                    .child(
+                        div()
+                            .relative()
+                            .top(shift)
+                            .min_w_0()
+                            .truncate()
+                            .child(if empty {
+                                "Search".to_string()
+                            } else {
+                                self.picker.query.clone()
+                            }),
+                    ),
             );
         }
         let mut list = div()
@@ -225,6 +277,8 @@ impl Controls {
                 if checked { 600 } else { 500 },
                 p,
             )
+            .relative()
+            .top(shift)
             .when(detail, |e| e.w(px(label_width)).flex_none());
             let mut option = div()
                 .id(("option", index))
@@ -341,7 +395,7 @@ impl Controls {
             }))
     }
 
-    fn popup(&self, pos: Rect) -> Div {
+    fn popup(&self, pos: Rect, menu: Menu) -> Div {
         let p = self.palette();
         at(pos.left().into(), pos.top().into())
             .flex()
@@ -350,17 +404,13 @@ impl Controls {
             .h(pos.size.height)
             .bg(rgb(p.stage))
             .border_1()
-            .border_color(rgb(if self.dark { p.rail } else { p.line }))
+            .border_color(match menu {
+                Menu::Wait => rgb(p.line),
+                Menu::Picker if self.dark => rgb(p.rail).alpha(0.7),
+                Menu::Picker => rgb(p.line).alpha(0.8),
+            })
             .rounded(px(12.))
-            .shadow(vec![
-                BoxShadow::new(
-                    px(0.),
-                    px(12.),
-                    rgba(if self.dark { 0x00000099 } else { 0x0000002e }).into(),
-                )
-                .blur_radius(px(32.))
-                .spread_radius(px(-8.)),
-            ])
+            .shadow(vec![menu.shadow(self.dark)])
     }
 
     // The isolated gallery uses local task titles. The host will supply
@@ -371,6 +421,7 @@ impl Controls {
             .filter(|s| !self.blockers.contains(s))
             .collect();
         self.wait_choices.show();
+        self.wait_results.scroll_to_item(0);
         w.focus(&self.wait_search, cx);
         cx.notify()
     }
@@ -386,6 +437,7 @@ impl Controls {
     }
     pub(super) fn wait(&self, window: &Window, cx: &Context<Self>) -> Div {
         let p = self.palette();
+        let shift = px(baseline_shift(window.scale_factor()));
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         let wide = w >= 672.;
@@ -436,8 +488,12 @@ impl Controls {
         let list_height = (count as f32 * 24.).min(128.);
         let matches = self.wait_choices.rows();
         let shown = matches.len().clamp(1, 8);
-        let height = 96.75
-            + list_height
+        // Two 17px insets, 33px heading and 21.75px helper. Vue omits
+        // both the chosen list and its bottom margin when it is empty.
+        let height = 34.
+            + 33.
+            + 21.75
+            + if count == 0 { 0. } else { list_height + 8. }
             + if count < 20 {
                 34. + 28. * shown as f32
             } else {
@@ -459,6 +515,7 @@ impl Controls {
         let mut chosen = div()
             .pr(px(if list_height >= 128. { 6. } else { 0. }))
             .id("chosen")
+            .debug_selector(|| "chosen".into())
             .overflow_y_scroll()
             .flex_none()
             .h(px(list_height))
@@ -478,6 +535,8 @@ impl Controls {
                             .min_w_0()
                             .flex_1()
                             .truncate()
+                            .relative()
+                            .top(shift)
                             .font(face(false, 500))
                             .text_color(rgb(p.button))
                             .child(title.clone()),
@@ -490,7 +549,7 @@ impl Controls {
                             .aria_label(format!("Do not wait for {title}"))
                             .focusable()
                             .tab_stop(true)
-                            .child(icon(r#"<path d="M6 18L18 6M6 6l12 12"/>"#, 12., p.muted))
+                            .child(icon(r#"<path d="M6 18L18 6M6 6l12 12"/>"#, 12., 0x99a1af))
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 this.blockers.remove(i);
                                 this.search_tasks(w, cx)
@@ -499,8 +558,7 @@ impl Controls {
             );
         }
         let mut popup = self
-            .popup(pos)
-            .border_color(rgb(p.line))
+            .popup(pos, Menu::Wait)
             .id("wait-menu")
             .debug_selector(|| "wait-popup".into())
             .p(px(16.))
@@ -514,15 +572,11 @@ impl Controls {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(10.))
-                    .line_height(px(15.))
-                    .font(face(false, 700))
-                    .text_color(rgb(p.quiet))
                     .pb(px(8.))
                     .mb(px(8.))
                     .border_b_1()
-                    .border_color(rgb(p.line))
-                    .child("WAIT FOR"),
+                    .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                    .child(track_text("WAIT FOR", 700, 10., 16., 0.05, p.quiet, window)),
             )
             .child(
                 div()
@@ -533,60 +587,71 @@ impl Controls {
                     .mb(px(8.))
                     .child("No agent is given this task until these are completed."),
             )
-            .child(chosen)
+            .when(count > 0, |el| el.child(chosen))
             .when(count > 5, |el| {
                 el.child(
-                    self.scrollbar(list_height, 24. * count as f32, 71., cx)
+                    self.scrollbar(list_height, 24. * count as f32, 70.75, cx)
                         .right(px(16.)),
                 )
             });
         if count < 20 {
             let search = &self.wait_choices;
-            let input = div()
-                .id("blocker-search")
-                .role(Role::TextInput)
-                .aria_label("Search tasks")
-                .aria_value(search.query.clone())
-                .track_focus(&self.wait_search)
-                .tab_stop(true)
-                .flex_none()
-                .border_1()
-                .border_color(rgb(p.line))
-                .rounded(px(6.))
-                .px(px(8.))
-                .py(px(6.))
-                .text_color(rgb(if search.query.is_empty() {
-                    p.muted
-                } else {
-                    p.ink
-                }))
-                .child(if search.query.is_empty() {
-                    "Search tasks by title or ID".into()
-                } else {
-                    search.query.clone()
-                })
-                .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, w, cx| {
-                    let k = &e.keystroke;
-                    if k.key == "enter" {
-                        let search = &this.wait_choices;
-                        if let Some(index) = search
-                            .active
-                            .and_then(|i| search.rows().get(i).map(|r| r.0))
-                        {
-                            this.add_task(index, w, cx)
+            let input =
+                div()
+                    .id("blocker-search")
+                    .role(Role::TextInput)
+                    .aria_label("Search tasks")
+                    .aria_value(search.query.clone())
+                    .track_focus(&self.wait_search)
+                    .tab_stop(true)
+                    .flex_none()
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(px(6.))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .text_color(rgb(if search.query.is_empty() {
+                        p.muted
+                    } else {
+                        p.ink
+                    }))
+                    .child(div().relative().top(shift).truncate().child(
+                        if search.query.is_empty() {
+                            "Search tasks by title or ID".into()
+                        } else {
+                            search.query.clone()
+                        },
+                    ))
+                    .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, w, cx| {
+                        let k = &e.keystroke;
+                        if k.key == "enter" {
+                            let search = &this.wait_choices;
+                            if let Some(index) = search
+                                .active
+                                .and_then(|i| search.rows().get(i).map(|r| r.0))
+                            {
+                                this.add_task(index, w, cx)
+                            }
+                        } else if !k.modifiers.modified() {
+                            this.wait_choices
+                                .key(k.key_char.as_deref().unwrap_or(&k.key), Instant::now());
+                            if let Some(i) = this.wait_choices.active {
+                                this.wait_results.scroll_to_item(i);
+                            }
                         }
-                    } else if !k.modifiers.modified() {
-                        this.wait_choices
-                            .key(k.key_char.as_deref().unwrap_or(&k.key), Instant::now());
-                    }
-                    cx.notify()
-                }));
+                        cx.notify()
+                    }));
             let mut list = div()
                 .id("tasks")
+                .debug_selector(|| "tasks".into())
+                .track_scroll(&self.wait_results)
                 .role(Role::ListBox)
                 .aria_label("Tasks")
                 .mt(px(4.))
-                .flex_none()
+                // When the keyboard reduces the popup height, scroll the
+                // results inside the remaining space, keeping search visible.
+                .flex_1()
+                .min_h(px(28.))
                 .max_h(px(224.))
                 .overflow_y_scroll();
             for (i, (index, title)) in matches.into_iter().enumerate() {
@@ -598,6 +663,9 @@ impl Controls {
                         .role(Role::ListBoxOption)
                         .aria_label(title.to_string())
                         .aria_selected(active)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
                         .h(px(28.))
                         .px(px(8.))
                         .py(px(6.))
@@ -605,7 +673,24 @@ impl Controls {
                         .when(active, |el| {
                             el.bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
                         })
-                        .child(title.to_string())
+                        .child(
+                            div()
+                                .rounded_full()
+                                .size(px(6.))
+                                .flex_none()
+                                .bg(rgb(p.muted)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .relative()
+                                .top(shift)
+                                .font(face(false, 500))
+                                .text_color(rgb(p.button))
+                                .child(title.to_string()),
+                        )
                         .on_mouse_move(cx.listener(move |this, _, _, cx| {
                             this.wait_choices.active = Some(i);
                             cx.notify()

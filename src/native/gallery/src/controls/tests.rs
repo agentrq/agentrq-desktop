@@ -402,3 +402,62 @@ fn button_state_matrix(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn wait_rows_and_keyboard_scroll(cx: &mut TestAppContext) {
+    let (view, cx) = sheet(cx, "default", "wait");
+    // The test font can wrap the helper. Check the row positions relative
+    // to the scrollport independently of the number of helper lines.
+    let chosen = cx.debug_bounds("chosen").unwrap();
+    assert_eq!(chosen.size.height, px(128.));
+    for (i, id) in ["delete-0", "delete-1", "delete-2", "delete-3", "delete-4"]
+        .into_iter()
+        .enumerate()
+    {
+        let bounds = cx.debug_bounds(id).unwrap();
+        assert_eq!(bounds.top(), chosen.top() + px(6. + 24. * i as f32));
+        assert_eq!(bounds.size, size(px(12.), px(12.)));
+    }
+    let handle = cx.update(|w, _| w.window_handle());
+    cx.simulate_window_visual_viewport_change(handle, rect(0., 12., 320., 340.));
+    draw(cx);
+    let first = cx.debug_bounds("delete-0").unwrap().center();
+    click(cx, first.x.into(), first.y.into());
+    let results = cx.debug_bounds("tasks").unwrap();
+    assert!(results.bottom() <= px(344.));
+    press(cx, "up");
+    draw(cx);
+    let last = cx.debug_bounds("task-12").unwrap();
+    assert!(
+        last.top() >= results.top() && last.bottom() <= results.bottom(),
+        "{last:?} {results:?}"
+    );
+    press(cx, "down");
+    draw(cx);
+    assert_eq!(cx.debug_bounds("task-0").unwrap().top(), results.top());
+    press(cx, "up");
+    press(cx, "enter");
+    cx.update(|w, app| {
+        let v = view.read(app);
+        assert_eq!(v.blockers.last().unwrap(), "Task 32");
+        assert!(v.trigger.is_focused(w));
+    });
+}
+
+#[gpui::test]
+fn tool_selection_and_disabled_activation(cx: &mut TestAppContext) {
+    for state in ["selected", "disabled"] {
+        let (view, cx) = sheet(cx, state, "tool");
+        assert!(cx.debug_bounds("item-popup").is_none());
+        let target = point(px(30.), px(606.));
+        cx.simulate_mouse_move(target, None, Default::default());
+        draw(cx);
+        cx.update(|_, app| assert!(view.read(app).hover_tool));
+        click(cx, 30., 606.);
+        let enabled = state == "selected";
+        cx.update(|_, app| assert_eq!(view.read(app).picker.open, enabled));
+        press(cx, "escape");
+        press(cx, "down");
+        cx.update(|_, app| assert_eq!(view.read(app).picker.open, enabled));
+    }
+}

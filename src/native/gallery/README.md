@@ -196,7 +196,12 @@ before comparing with the GPUI tab sequence. For the short picker,
 `clickFocus` and `afterClickKey` describe typing after a click. The separate
 keyboard check opens with ArrowDown after the typeahead timeout.
 The two tabs use the chat radio group in F022–F023.
-The wait capture isolates the trigger and menu at 20 blockers. The browser
+The upstream tool has open, selected and disabled captures at both widths
+and in both themes. The wait capture isolates the trigger and menu at 20
+blockers. Compare the first five chosen titles and the lower clipping edge.
+The wait and picker shadows differ. GPUI takes the standard deviation, half
+the blur value in CSS. The keyboard test wraps from the first result to
+the last and back inside the reduced viewport. The browser
 interaction run mounts the row with the other tools and changes the count,
 viewport, file selection and slot. The keyboard is simulated.
 
