@@ -7,8 +7,8 @@ use super::*;
 use ui::rows::{MemberRow, WorkspaceRow};
 const DOWN: &str = r#"<path d="M6 9l6 6 6-6"/>"#;
 const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
-const FLOW: &str = r#"<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 11l10-5M7 13l10 5"/>"#;
-const MACHINE: &str = r#"<path d="M3 14l3-9h12l3 9v5H3zM3 14h18"/>"#;
+const FLOW: &str = r#"<path stroke-width="1.5" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.769-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z"/>"#;
+use ui::icons::MACHINE_ICON as MACHINE;
 fn sidebar_name(raw: &str) -> String {
     raw.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
@@ -149,10 +149,12 @@ impl Desktop {
                     .when(!self.team().is_empty(), |d| {
                         d.bg(rgb(selected)).text_color(rgb(p.accent))
                     })
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .child(format!("Team: {name}")),
                 )
             })
-            .child(fill())
             .child(
                 button("profiles", "Profiles", p, cx, |t, _, _| {
                     t.popup = Some(Popup::Profile)
@@ -160,11 +162,12 @@ impl Desktop {
                 .pr(px(3.))
                 .child(icon(DOWN, 14., p.quiet)),
             );
+        let team_mode = !self.team().is_empty();
         let scroll = self.scrolls.entry("navigation".into()).or_default();
         let top = -scroll.offset().y.as_f32();
         let bottom = top + window.viewport_size().height.as_f32();
         // Overview, three links and the workspace heading precede the groups.
-        let mut y = 40. + 3. * 30. + 36.;
+        let mut y = 40. + if team_mode { 2. } else { 3. } * 30. + 36.;
         let mut skipped = 0.;
         let mut nav = div()
             .id("navigation")
@@ -172,25 +175,33 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(group("Overview").pt(px(3.)).h(px(40.)))
+            .child(group(if team_mode { "Team" } else { "Overview" }).pt(px(3.)).h(px(40.)))
             .child(link("Pano", &format!("{}/pano", self.team()), PANO))
             .child(link(
                 "Tasks",
                 &format!("{}/tasks/active", self.team()),
                 TASKS,
             ))
-            .child(link("Analytics", "/analytics", STATS))
+            .when(!team_mode, |d| {
+                d.child(link("Analytics", "/analytics", STATS))
+            })
             .child(
                 group("Workspaces")
                     .mt(px(4.))
                     .mb(px(4.))
                     .child(fill())
-                    .child(
-                        button("add", "Add workspace", p, cx, |t, _, _| {
-                            t.visit("/workspaces/new".into())
-                        })
-                        .child(icon(PLUS, 14., p.quiet)),
-                    ),
+                    .when(!team_mode, |d| {
+                        d.child(
+                            button("add", "Add workspace", p, cx, |t, _, _| {
+                                t.visit("/workspaces/new".into())
+                            })
+                            .child(icon(
+                                r#"<path stroke-width="2" d="M12 5v14M5 12h14"/>"#,
+                                14.,
+                                p.muted,
+                            )),
+                        )
+                    }),
             );
         for parent in self.board.roots() {
             let mut children = self.board.children(parent);
@@ -357,7 +368,7 @@ impl Desktop {
         if skipped > 0. {
             nav = nav.child(div().h(px(skipped)).flex_none());
         }
-        if self.board.has_archived {
+        if !team_mode && self.board.has_archived {
             nav = nav.child(
                 link(
                     "Archived",
@@ -367,13 +378,14 @@ impl Desktop {
                 .mt(px(6.)),
             );
         }
-        nav = nav
-            .child(group("Advanced").h(px(40.)).pt(px(3.)))
-            .child(link("Events", "/events", EVENTS))
-            .child(link("Workflows", "/workflows", FLOW))
-            .child(link("Machines", "/machines", MACHINE));
+        nav = nav.when(!team_mode, |d| {
+            d.child(group("Advanced").h(px(40.)).pt(px(3.)))
+                .child(link("Events", "/events", EVENTS))
+                .child(link("Workflows", "/workflows", FLOW))
+                .child(link("Machines", "/machines", MACHINE))
+        });
         let footer = column()
-            .mt(px(8.))
+            .mt(px(16.)).gap(px(2.))
             .text_color(rgb(p.muted))
             .child(
                 button("report", "Report an issue", p, cx, |_, _, cx| {
@@ -383,7 +395,7 @@ impl Desktop {
                 .gap(px(10.))
                 .h(px(28.))
                 .child(icon(
-                    r#"<circle cx="12" cy="12" r="9"/><path d="M12 10v4"/>"#,
+                    r#"<path stroke-width="1.5" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0zM13.5 12a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z"/>"#,
                     16.,
                     p.muted,
                 ))
@@ -391,13 +403,13 @@ impl Desktop {
             )
             .child(
                 button("guide", "Guidelines", p, cx, |_, _, cx| {
-                    cx.open_url("https://agentrq.com")
+                    cx.open_url("https://agentrq.com/guidelines/")
                 })
-                .h(px(32.))
+                .h(px(28.))
                 .px(px(8.))
                 .gap(px(10.))
                 .child(icon(
-                    r#"<path d="M3 5q5-2 9 1 5-3 9-1v14q-5-2-9 1-4-3-9-1zM12 6v14"/>"#,
+                    r#"<path stroke-width="1.5" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"/>"#,
                     16.,
                     p.muted,
                 ))
@@ -453,7 +465,7 @@ impl Desktop {
             .child(footer)
     }
 }
-const VIEWS_ICON: &str = r#"<rect x="4" y="4" width="6" height="6" rx="2"/><rect x="14" y="4" width="6" height="6" rx="2"/><rect x="4" y="14" width="6" height="6" rx="2"/><rect x="14" y="14" width="6" height="6" rx="2"/>"#;
+use ui::icons::WORKSPACE_ICON as VIEWS_ICON;
 const LOGO: &str = r#"<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
 const PANO: &str = r#"<path stroke-width="1.5" transform="rotate(-5 12 12)" d="M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4"/>"#;
 const TASKS: &str = r#"<path stroke-width="1.5" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z"/>"#;

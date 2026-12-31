@@ -19,7 +19,7 @@ pub mod input;
 use input::Field;
 
 const CHECK: &str = r#"<path d="M5 13l4 4L19 7"/>"#;
-const WAIT: &str = r#"<path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0zM5.636 5.636l12.728 12.728"/>"#;
+const WAIT: &str = WAITING_ICON;
 const BUTTONS: [&str; 11] = [
     "Save", "Edit", "Cancel", "Actions", "Delete", "Deny", "Send", "Later", "Deny", "Open", "Close",
 ];

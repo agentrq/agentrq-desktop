@@ -1398,7 +1398,7 @@ impl Desktop {
                 .border_1()
                 .border_color(rgb(p.line))
                 .child(icon(
-                    r#"<path d="M3 6h12M3 11h8M3 16h6m8-7v11m-4-7 4-4 4 4"/>"#,
+                    ui::icons::FILTERS,
                     14.,
                     p.quiet,
                 )),
@@ -1481,7 +1481,7 @@ impl Desktop {
                 (
                     "Skills",
                     "settings?tab=skills",
-                    r#"<path d="M4 7l8 3 8-3v12l-8 2-8-2zM12 10v11M12 2v5m-2-3h4"/>"#,
+                    ui::icons::SKILLS,
                 ),
                 (
                     "Settings",
@@ -1519,7 +1519,7 @@ impl Desktop {
                 .justify_center()
                 .bg(rgb(p.ink))
                 .rounded(px(4.))
-                .child(icon(PLUS, 16., ink))
+                .child(icon(ui::icons::ADD, 14., ink))
                 .child(caps("New task", ink).font_weight(FontWeight::BOLD)),
             )
     }

@@ -5,9 +5,8 @@
 //! V032 · Keep each task's owning workspace when displaying a whole fork family.
 use super::*;
 pub(super) use ui::icons::ANALYTICS as STATS;
-pub(super) const SKILLS: &str = r#"<path d="M12 11v10C9 19 6 19 3 19V9c4 0 7 1 9 2 2-1 5-2 9-2v10c-3 0-6 0-9 2M15 2v5m-2-2h5M8 4v3M6 5h4"/>"#;
-pub(super) const TERMINAL: &str = r#"<path d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z"/>"#;
-const SETTINGS: &str = workspace_settings::TABS[0].2;
+pub(super) use ui::icons::{SKILLS, TERMINAL};
+use ui::icons::SETTINGS;
 pub(super) fn active(path: &str) -> &str {
     if query(path, "scheduled") == "true" {
         "scheduled"
@@ -401,7 +400,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             ("Search tasks", SEARCH),
             (
                 "Filters",
-                r#"<path d="M3 6h12M3 11h8M3 16h6m8-7v11m-4-7 4-4 4 4"/>"#,
+                ui::icons::FILTERS,
             ),
         ] {
             tools = tools.child(
@@ -473,7 +472,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .h(px(32.))
             .px(px(12.))
             .bg(rgb(p.ink))
-            .child(icon(PLUS, 16., p.stage))
+            .child(icon(ui::icons::ADD, 14., p.stage))
             .when(!small, |d| {
                 d.child(caps("New Task", p.stage).font_weight(FontWeight::BOLD))
             }),

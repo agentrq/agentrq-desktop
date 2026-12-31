@@ -138,19 +138,11 @@ impl Desktop {
                 Some(sheet(color).h(px(288.)).child(link))
             }));
         }
-        let banner = self.team_banner(p, cx);
-        let (upper, lower) = if w.viewport_size().width < px(1024.) {
-            (Some(banner), None)
-        } else {
-            (None, Some(banner))
-        };
-
         let handle = self.scrolls.entry(route.clone()).or_default();
         column()
             .flex_1()
             .h_full()
             .min_w_0()
-            .children(upper)
             .child(
                 column()
                     .id(route)
@@ -165,7 +157,6 @@ impl Desktop {
                     ))
                     .child(body),
             )
-            .children(lower)
     }
 }
 #[test]

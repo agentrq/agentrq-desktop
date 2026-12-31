@@ -5,7 +5,7 @@
 //! V028 • Task lists. Keep the scroll handle alive across route changes.
 use super::*;
 
-const FILTERS: &str = r#"<path d="M3 6h12M3 11h8M3 16h6m8-7v11m-4-7 4-4 4 4"/>"#;
+use ui::icons::FILTERS;
 impl Desktop {
     pub(super) fn tasks(&mut self, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
         let filter = filter(&self.path);
@@ -21,7 +21,7 @@ impl Desktop {
             ] {
                 toolbar = toolbar.child(
                     button(id, id, p, cx, move |t, _, _| t.popup = Some(popup))
-                        .size(px(32.))
+                        .size(px(32.)).rounded(px(8.))
                         .justify_center()
                         .bg(rgb(p.stage))
                         .shadow_sm()
@@ -53,7 +53,7 @@ impl Desktop {
                         cx,
                         move |t, _, _| t.visit(path.clone()),
                     )
-                    .w(px(30.))
+                    .w(px(30.)).rounded(px(4.))
                     .h(px(28.))
                     .justify_center()
                     .when(id == filter, |d| {
@@ -83,7 +83,7 @@ impl Desktop {
                 .bg(rgb(p.ink))
                 .shadow_sm()
                 .rounded(px(4.))
-                .child(icon(PLUS, 16., ink))
+                .child(icon(ui::icons::ADD, 14., ink))
                 .when(!narrow, |d| {
                     d.child(caps("NEW TASK", ink).font_weight(FontWeight::BOLD))
                 }),
@@ -445,23 +445,23 @@ impl Desktop {
 pub(super) const VIEWS: [(&str, &str); 6] = [
     (
         "active",
-        r#"<path d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/>"#,
+        r#"<path stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/>"#,
     ),
     (
         "notstarted",
-        r#"<path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>"#,
+        r#"<path stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>"#,
     ),
     (
         "pending",
-        r#"<path d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
+        r#"<path stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
     ),
-    ("ongoing", r#"<path d="M13 10V3L4 14h7v7l9-11h-7z"/>"#),
+    ("ongoing", r#"<path stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>"#),
     (
         "completed",
-        r#"<path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
+        r#"<path stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
     ),
     (
         "kanban",
-        r#"<path d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z"/>"#,
+        r#"<path stroke-width="2" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z"/>"#,
     ),
 ];

@@ -9,42 +9,6 @@ async fn get(api: &Api, team: &str, id: &str) -> Result<Doc> {
     team_pano::shared_note(response.doc.ok_or_else(missing)?)
 }
 impl Desktop {
-    pub(super) fn team_banner(&self, p: Palette, cx: &Cx) -> Div {
-        let team = self.team();
-        let id = team.trim_start_matches("/teams/");
-        let name = self
-            .connection
-            .teams
-            .iter()
-            .find(|s| s.0 == id)
-            .map_or(if self.demo { "Sky survey" } else { id }, |s| &s.1);
-        let settings = format!("{team}/settings");
-        row()
-            .w_full()
-            .h(px(30.))
-            .flex_none()
-            .px(px(16.))
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .child(
-                text(format!("Viewing {name} (read-only)"), 11., 16., p.button)
-                    .flex_1()
-                    .truncate(),
-            )
-            .child(
-                button("manage-team", "Manage", p, cx, move |t, _, _| {
-                    t.visit(settings.clone())
-                })
-                .child(text("Manage", 11., 16., p.quiet).font_weight(FontWeight::SEMIBOLD)),
-            )
-            .child(
-                button("back-me", "Back to Me", p, cx, |t, _, _| {
-                    t.visit("/pano".into())
-                })
-                .child(text("Back to Me", 11., 16., p.quiet).font_weight(FontWeight::SEMIBOLD)),
-            )
-    }
     pub(super) fn team_doc(&mut self, p: Palette, w: &Window, cx: &mut Cx) -> Div {
         let key = base(&self.path).to_string();
         let team = self.team().trim_start_matches("/teams/").to_owned();
@@ -123,18 +87,11 @@ impl Desktop {
         } else {
             page = page.child(text("Loading the note…", 11., 16., p.quiet))
         }
-        let banner = self.team_banner(p, cx);
-        let (upper, lower) = if w.viewport_size().width < px(1024.) {
-            (Some(banner), None)
-        } else {
-            (None, Some(banner))
-        };
         let handle = self.scrolls.entry(key.clone()).or_default();
         column()
             .h_full()
             .flex_1()
             .min_w_0()
-            .children(upper)
             .child(
                 column()
                     .id(key)
@@ -144,7 +101,6 @@ impl Desktop {
                     .overflow_y_scroll()
                     .child(page),
             )
-            .children(lower)
     }
 }
 

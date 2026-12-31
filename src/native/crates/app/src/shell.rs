@@ -43,7 +43,7 @@ mod work;
 
 const BACK: &str = r#"<path d="M15 18l-6-6 6-6"/>"#;
 const PLUS: &str = r#"<path d="M5 12h14m-7-7v14"/>"#;
-const SEARCH: &str = r#"<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/>"#;
+use ui::icons::SEARCH;
 #[derive(Clone, Copy, PartialEq)]
 enum Popup {
     Task,
@@ -138,6 +138,37 @@ fn list_growth_preserves_position_and_shrink_clamps_it() {
     );
     assert_eq!(list_state(&mut lists, "tasks".into(), 2).item_count(), 2);
     assert_eq!(list_state(&mut lists, "tasks".into(), 0).item_count(), 0);
+}
+
+fn personal_page(path: &str, board: &Board) -> String {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    match path.split('/').nth(1) {
+        Some("kanban") => "/kanban".into(),
+        Some("pano") => "/pano".into(),
+        Some("tasks") => path.into(),
+        Some("workspaces")
+            if let Some(id) = path.split('/').nth(2)
+                && board.space(id).is_some() =>
+        {
+            format!("/workspaces/{id}")
+        }
+        _ => "/tasks/active".into(),
+    }
+}
+
+#[test]
+fn leaving_a_team_keeps_only_personal_destinations() {
+    let board = Board::demo();
+    for (from, to) in [
+        ("/kanban/chat/w1/t1", "/kanban"),
+        ("/pano/doc", "/pano"),
+        ("/tasks/completed?member=u1", "/tasks/completed"),
+        ("/workspaces/w0/tasks/t0", "/workspaces/w0"),
+        ("/workspaces/another", "/tasks/active"),
+        ("/projects/p1", "/tasks/active"),
+    ] {
+        assert_eq!(personal_page(from, &board), to);
+    }
 }
 
 fn row() -> Div {
@@ -312,6 +343,73 @@ impl Desktop {
         } else {
             &self.connection.team_tasks
         }
+    }
+    fn team_bar(&self, p: Palette, top: bool, cx: &Context<Self>) -> Div {
+        let team = self.team();
+        let id = team.trim_start_matches("/teams/");
+        let name = self
+            .connection
+            .teams
+            .iter()
+            .find(|(key, _)| key == id)
+            .map(|(_, name)| name.as_str())
+            .or(self.client.team.as_deref())
+            .unwrap_or(id);
+        let settings = format!("{team}/settings");
+        let path = &self.path[team.len()..];
+        let back = personal_page(path, &self.board);
+        let editable = path.starts_with("/projects") || path.starts_with("/issues/");
+        row()
+            .w_full()
+            .flex_none()
+            .h(px(29.5))
+            .px(px(16.))
+            .gap(px(8.))
+            .when(top, |d| d.border_b_1())
+            .when(!top, |d| d.border_t_1())
+            .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+            .text_size(px(11.))
+            .line_height(px(16.5))
+            .text_color(rgb(if self.dark { 0xd4d4d8 } else { 0x4a5565 }))
+            .child(
+                row()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(4.))
+                    .child(div().flex_none().child("Viewing"))
+                    .child(
+                        text(
+                            name.to_owned(),
+                            11.,
+                            16.5,
+                            if self.dark { p.accent } else { p.ink },
+                        )
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .when(!editable, |d| {
+                        d.child(div().flex_none().child("(read-only)"))
+                    }),
+            )
+            .child(
+                button("manage-team", "Manage", p, cx, move |t, _, _| {
+                    t.visit(settings.clone())
+                })
+                .flex_none()
+                .text_color(rgb(p.quiet))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Manage"),
+            )
+            .child(
+                button("back-me", "Back to Me", p, cx, move |t, _, _| {
+                    t.visit(back.clone())
+                })
+                .flex_none()
+                .text_color(rgb(p.quiet))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Back to Me"),
+            )
     }
     fn team(&self) -> &str {
         screens::account::team_path(&self.path)
@@ -1028,6 +1126,20 @@ impl Render for Desktop {
             if !compact && route.chat.is_some() {
                 page = self.with_board_chat(page, p, w, cx);
             }
+            if !self.team().is_empty() {
+                let top = width < 768.;
+                let bar = self.team_bar(p, top, cx);
+                page = column()
+                    .size_full()
+                    .overflow_hidden()
+                    .bg(rgb(surface))
+                    .when(!compact, |d| {
+                        d.rounded(px(4.)).border_1().border_color(rgb(p.line))
+                    })
+                    .when(top, |d| d.flex_col_reverse())
+                    .child(page.border_0().flex_1().min_h_0())
+                    .child(bar);
+            }
             frame = frame.child(
                 fill()
                     .h_full()
@@ -1073,7 +1185,11 @@ impl Render for Desktop {
                         .text_size(px(10.))
                         .line_height(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(icon(r#"<path d="M4 8h16M4 14h16"/>"#, 14., p.stage))
+                        .child(icon(
+                            r#"<path stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"/>"#,
+                            14.,
+                            p.stage,
+                        ))
                         .child(if self.menu { "Close" } else { "Menu" }),
                     ),
             )

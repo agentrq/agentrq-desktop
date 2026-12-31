@@ -852,7 +852,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             .border_1()
             .border_color(rgb(p.line))
             .child(icon(
-                r#"<path d="M3 6h12M3 11h8M3 16h6m8-7v11m-4-7 4-4 4 4"/>"#,
+                ui::icons::FILTERS,
                 14.,
                 p.quiet,
             )),
@@ -912,7 +912,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
         .h(px(32.))
         .px(px(if t.work.compact { 11. } else { 12. }))
         .bg(rgb(p.ink))
-        .child(icon(PLUS, 16., p.stage))
+        .child(icon(ui::icons::ADD, 14., p.stage))
         .when(!t.work.compact, |d| {
             d.child(text("NEW TASK", 10., 14., p.stage).font_weight(FontWeight::BOLD))
         }),

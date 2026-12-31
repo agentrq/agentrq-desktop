@@ -118,7 +118,7 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
                 .border_1()
                 .border_color(rgb(p.line))
                 .child(icon(
-                    r#"<path d="M3 6h12M3 11h8M3 16h6m8-7v11m-4-7 4-4 4 4"/>"#,
+                    ui::icons::FILTERS,
                     14.,
                     p.quiet,
                 )),
