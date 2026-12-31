@@ -892,13 +892,15 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
                     .min_w_0()
                     .h(px(93.))
                     .rounded(px(4.))
-                    .p(px(20.))
+                    .py(px(20.))
+                    .pl(px(20.))
+                    .pr(px(4.))
                     .gap(px(6.))
                     .child(
                         row()
                             .gap(px(6.))
                             .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
-                            .child(tag(label, 10., p.muted)),
+                            .child(tag(label, 10., p.muted).flex_none()),
                     )
                     .child(
                         text(grouped(number(&data["summary"], key)), 30., 30., p.ink)

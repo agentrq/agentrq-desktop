@@ -22,7 +22,12 @@ macro_rules! request {
 }
 pub(super) use request;
 pub(crate) type Draw = fn(&mut Page, &mut Context<Page>) -> Div;
+pub(crate) struct TeamChanged(pub String);
+impl gpui::EventEmitter<TeamChanged> for Desktop {}
+
 pub(crate) struct Page {
+    team_changed: bool,
+    subscribed: bool,
     desktop: WeakEntity<Desktop>,
     draw: Draw,
     pub p: Palette,
@@ -59,7 +64,18 @@ pub(crate) fn mount(
     let view = window.use_keyed_state(format!("account-{profile}-{path}"), cx, |_, _| {
         Page::new(desktop, draw, path, profile, demo, dark)
     });
-    view.update(cx, |page, _| {
+    let owner = cx.entity();
+    view.update(cx, |page, cx| {
+        if !page.subscribed && !team_path(path).is_empty() && !demo {
+            page.subscribed = true;
+            cx.subscribe(&owner, |p, _, change: &TeamChanged, cx| {
+                if change.0 == p.segment(2) {
+                    p.team_changed = true;
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         page.dark = dark;
         page.p = if dark { theme::DARK } else { theme::LIGHT };
         page.compact = window.viewport_size().width < px(1024.);
@@ -78,6 +94,8 @@ impl Page {
         dark: bool,
     ) -> Self {
         Page {
+            team_changed: false,
+            subscribed: false,
             desktop,
             draw,
             p: theme::LIGHT,
@@ -104,6 +122,9 @@ impl Page {
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.serial.set(0);
+        if self.team_changed && !self.busy && self.error.is_empty() && self.mode.is_empty() {
+            self.reload_team();
+        }
         let id = crate::router::resolve(&self.path).main;
         if !matches!(id, "V019" | "V015" | "V002" | "V016") {
             let demo = if self.demo && self.query("demo") == "core" {
@@ -129,6 +150,14 @@ impl Render for Page {
             })
             .when(!self.message.is_empty(), |d| {
                 d.child(line(self.message.clone(), 13., 19., self.p.quiet).p(px(12.)))
+            })
+            .when(self.team_changed && !self.busy, |d| {
+                d.child(
+                    row()
+                        .p(px(12.))
+                        .child(self.help("Team data changed. Reload to review it with your edits."))
+                        .child(self.button("Reload", cx, |p, _, _| p.reload_team())),
+                )
             })
             .child(body)
     }
@@ -341,21 +370,26 @@ impl Page {
         })
         .detach();
     }
+    fn reload_team(&mut self) {
+        self.team_changed = false;
+        self.error.clear();
+        if matches!(self.mode.as_str(), "delete" | "leave")
+            || ["delete-", "revoke-", "remove-", "unshare-"]
+                .iter()
+                .any(|prefix| self.mode.starts_with(prefix))
+        {
+            self.set_mode("");
+        }
+        self.data
+            .as_object_mut()
+            .unwrap()
+            .retain(|k, _| k == "user");
+    }
     fn failed(&mut self, error: Error) {
         if matches!(&error, Error::Http(409, body) if body["conflict"] == true) {
             // Fetch a fresh version and its lists. Never replay a write, or
             // carry a destructive confirmation over to the new version.
-            if matches!(self.mode.as_str(), "delete" | "leave")
-                || ["delete-", "revoke-", "remove-", "unshare-"]
-                    .iter()
-                    .any(|prefix| self.mode.starts_with(prefix))
-            {
-                self.set_mode("");
-            }
-            self.data
-                .as_object_mut()
-                .unwrap()
-                .retain(|k, _| k == "user");
+            self.reload_team();
             self.message =
                 "Someone else made a change. Review the updated values before trying again.".into();
             self.error.clear();
@@ -533,7 +567,9 @@ mod tests {
                 assert_eq!(p.value("name", cx), "My draft");
             }
             let stale = || Error::Http(409, json!({"conflict":true,"version":5}));
+            p.team_changed = true;
             p.failed(stale());
+            assert!(!p.team_changed);
             assert_eq!(p.data, json!({"user":{"id":"me"}}));
             assert!(p.error.is_empty());
             assert!(!p.message.is_empty());
@@ -752,6 +788,7 @@ impl Page {
         self.button(label, cx, move |p, _, _| p.set_mode(&mode))
     }
     pub fn refresh(&mut self) {
+        self.team_changed = false;
         self.set_mode("");
         self.data
             .as_object_mut()
@@ -969,6 +1006,8 @@ pub(crate) fn menu(team: &str, addons: &[String], demo: bool) -> Vec<(&'static s
             if enabled("projects") {
                 links.push(("Projects", format!("{team}/projects")));
             }
+            links.push(("Team analytics", format!("{team}/analytics")));
+            links.push(("Team skills", format!("{team}/skills")));
         }
     }
     links
@@ -984,10 +1023,12 @@ fn team_menu_follows_the_selected_team_and_server() {
     assert_eq!(team_path("/teams/t"), "");
     assert!(menu(team, &[], false).is_empty());
     assert_eq!(menu("", &["teams".into()], false).len(), 2);
-    assert_eq!(menu(team, &["teams".into()], false).len(), 3);
+    assert_eq!(menu(team, &["teams".into()], false).len(), 5);
     assert_eq!(
         menu(team, &["teams".into(), "projects".into()], false)[3].1,
         "/teams/t/projects"
     );
-    assert_eq!(menu(team, &[], true).len(), 4);
+    let links = menu(team, &[], true);
+    assert_eq!(links[4].1, "/teams/t/analytics");
+    assert_eq!(links[5].1, "/teams/t/skills");
 }

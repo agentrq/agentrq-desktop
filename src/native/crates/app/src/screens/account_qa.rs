@@ -41,10 +41,8 @@ fn pinned_pro_screens() -> client::api::Result<()> {
                 serde_json::to_value(runtime.block_on($r.send(&api))?)?
             };
         }
-        let team = get!(r::get_teams())["teams"][0]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let teams = get!(r::get_teams());
+        let team = teams["teams"][0]["id"].as_str().unwrap().to_owned();
         let shared =
             get!(r::get_teams_team_id_workspaces(&team))["workspaces"][0]["teamWorkspaceId"]
                 .as_str()
@@ -61,6 +59,12 @@ fn pinned_pro_screens() -> client::api::Result<()> {
         let issues = get!(r::get_teams_team_issues(&team).query("project", &project));
         let issue = issues["issues"][0]["identifier"].as_str().unwrap();
         let mut routes = vec![
+            ("/settings?tab=general".into(), "settings"),
+            ("/settings?tab=notifications".into(), "settings"),
+            ("/settings?tab=presets".into(), "presets"),
+            ("/settings?tab=profile".into(), "gitlab"),
+            ("/settings?tab=connections".into(), "gitlab"),
+            ("/settings?tab=danger".into(), "gitlab"),
             ("/invitations".to_string(), "invitations"),
             (format!("/teams/{team}/settings?tab=danger"), "team"),
             (format!("/teams/{team}/settings?tab=data"), "team"),
@@ -91,6 +95,11 @@ fn pinned_pro_screens() -> client::api::Result<()> {
                 "hooks",
             ),
         ];
+        for other in list(&teams["teams"]).iter().skip(1) {
+            let id = s(&other["id"]);
+            routes.push((format!("/teams/{id}/settings"), "members"));
+            routes.push((format!("/teams/{id}/projects"), "projects"));
+        }
         if user.addons.iter().flatten().any(|a| a == "stripe") {
             if role == "owner" {
                 routes.push(("/billing".into(), "billing"));

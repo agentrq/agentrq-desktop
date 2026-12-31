@@ -143,6 +143,7 @@ impl Desktop {
             }
             Update::TeamChanged(id) => {
                 if self.connection.team_id == id {
+                    cx.emit(crate::screens::account::TeamChanged(id.clone()));
                     self.dispatch(Command::Team(id));
                     if router::resolve(&self.path).main == "V026" {
                         self.dispatch(Command::Open(Key::from_path(&self.path)));
@@ -154,6 +155,9 @@ impl Desktop {
                     self.toast = None;
                 }
                 if !self.connection.team_id.is_empty() {
+                    cx.emit(crate::screens::account::TeamChanged(
+                        self.connection.team_id.clone(),
+                    ));
                     self.dispatch(Command::Team(self.connection.team_id.clone()));
                     if router::resolve(&self.path).main == "V026" {
                         self.dispatch(Command::Open(Key::from_path(&self.path)));
