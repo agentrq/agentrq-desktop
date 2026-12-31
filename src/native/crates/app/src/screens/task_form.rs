@@ -986,6 +986,44 @@ async fn pinned_workspace_flow() -> ApiResult<()> {
         .unwrap();
     let setup = read(api.clone(), id.clone(), "new".into()).await?;
     assert_eq!(setup["workspace"]["name"], name);
+    let current = r::get_workspaces_id(&id).send(&api).await?;
+    let base = json!(current.workspace);
+    let draft = json!({"description":"Review calibration","inputSendDelaySeconds":5});
+    let changes = workspace_settings::patch(
+        &base,
+        &base,
+        &draft,
+        current.updates_keep_omitted == Some(true),
+    )
+    .unwrap();
+    r::patch_workspaces_id(&id, &Default::default())
+        .json(&json!({"workspace":changes}))
+        .send(&api)
+        .await?;
+    let updated = r::get_workspaces_id(&id)
+        .send(&api)
+        .await?
+        .workspace
+        .unwrap();
+    assert_eq!(updated.name.as_deref(), Some(name.as_str()));
+    assert_eq!(updated.description.as_deref(), Some("Review calibration"));
+    assert_eq!(updated.input_send_delay_seconds, Some(5));
+    let preset = json!({"name":"review","body":"Check results"});
+    r::post_workspaces_id_presets(&id, &Default::default())
+        .json(&preset)
+        .send(&api)
+        .await?;
+    assert_eq!(
+        read(api.clone(), id.clone(), "new".into()).await?["presets"][0]["body"],
+        "Check results"
+    );
+    r::put_workspaces_id_presets_name(&id, "review", &Default::default())
+        .json(&json!({"name":"review","body":"Check again"}))
+        .send(&api)
+        .await?;
+    r::delete_workspaces_id_presets_name(&id, "review")
+        .send(&api)
+        .await?;
     // Workspace creation and fork creation share the server rate limit.
     tokio::time::sleep(std::time::Duration::from_secs(4)).await;
     let fork = r::post_workspaces_id_forks(&id, &Default::default())

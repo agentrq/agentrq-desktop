@@ -5,7 +5,7 @@
 //! V032 · Keep each task's owning workspace when displaying a whole fork family.
 use super::*;
 pub(super) const STATS: &str = r#"<path d="M3 3h18v14H3zM7 12l4-4 3 3 4-5M10 17l-3 4m7-4 3 4"/>"#;
-const SKILLS: &str = r#"<path d="M12 11v10C9 19 6 19 3 19V9c4 0 7 1 9 2 2-1 5-2 9-2v10c-3 0-6 0-9 2M15 2v5m-2-2h5M8 4v3M6 5h4"/>"#;
+pub(super) const SKILLS: &str = r#"<path d="M12 11v10C9 19 6 19 3 19V9c4 0 7 1 9 2 2-1 5-2 9-2v10c-3 0-6 0-9 2M15 2v5m-2-2h5M8 4v3M6 5h4"/>"#;
 const SETTINGS: &str = r#"<circle cx="12" cy="12" r="3"/><path d="m10 3 4 0 1 2 3 1 2 3-1 3 1 3-2 3-3 1-1 2h-4l-1-2-3-1-2-3 1-3-1-3 2-3 3-1z"/>"#;
 fn active(path: &str) -> &str {
     if query(path, "scheduled") == "true" {
@@ -320,15 +320,19 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             }),
         );
     }
-    let mut page = column().size_full().p(px(16.)).gap(px(16.)).child(
-        div()
-            .flex()
-            .when(small, |d| d.flex_col())
-            .gap(px(10.))
-            .mb(px(16.))
-            .child(title)
-            .child(tools),
-    );
+    let mut page = column()
+        .size_full()
+        .p(px(if small { 24. } else { 16. }))
+        .gap(px(16.))
+        .child(
+            div()
+                .flex()
+                .when(small, |d| d.flex_col())
+                .gap(px(12.))
+                .mb(px(16.))
+                .child(title)
+                .child(tools),
+        );
     let search = if t.work.get("search") == "yes" {
         page = page.child(t.field("Search tasks", "", 1, p, cx));
         t.work.value("Search tasks", cx).to_lowercase()

@@ -80,7 +80,12 @@ const EVENTS: [(&str, &str); 4] = [
     ("agentNeedsInput", "Agent Needs You"),
 ];
 
-fn patch(base: &Value, current: &Value, draft: &Value, sparse: bool) -> Result<Value, String> {
+pub(super) fn patch(
+    base: &Value,
+    current: &Value,
+    draft: &Value,
+    sparse: bool,
+) -> Result<Value, String> {
     let mut out = json!({});
     for key in [
         "name",
@@ -344,6 +349,12 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             }
         }
         "notifications" => {
+            body = body.child(link(
+                "Setup Slack",
+                format!("/workspaces/{id}/settings?tab=slack"),
+                p,
+                cx,
+            ));
             let mut events = base["notificationSettings"].clone();
             if !events.is_object() {
                 events = json!({})
@@ -579,17 +590,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         _ => settings(t, id, tab, &data, p, cx),
     }
 }
-pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
-    let id = segment(&t.path, "workspaces");
-    let tab = if base(&t.path).contains("/settings/skills") {
-        "skills"
-    } else {
-        query(&t.path, "tab")
-    };
-    let tab = TABS
-        .iter()
-        .find(|(k, _, _)| *k == tab)
-        .map_or("general", |entry| entry.0);
+pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool, cx: &Cx) -> Div {
     let home = format!("/workspaces/{id}");
     let space = t.board.space(&id).cloned().unwrap_or_default();
     let path = home.clone();
@@ -609,49 +610,79 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             })
             .min_w_0()
             .child(
-                heading(
-                    format!("{} / Settings", space.name.to_lowercase()),
-                    small,
-                    p,
-                )
-                .text_color(rgb(p.muted)),
+                heading(format!("{} / {page}", space.name.to_lowercase()), small, p)
+                    .text_color(rgb(p.muted)),
             ),
         );
     let mut tools = row().gap(px(8.)).child(
         button("search", "Search tasks", p, cx, |t, _, _| {
-            t.work.set("search", "true")
+            t.popup = Some(Popup::Find)
         })
-        .p(px(8.))
-        .child(icon(SEARCH, 14., p.quiet)),
+        .when(small, |d| {
+            d.size(px(32.))
+                .justify_center()
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.stage))
+        })
+        .when(!small, |d| d.child(hint("CTRL+K   Search tasks", p)))
+        .when(small, |d| d.child(icon(SEARCH, 14., p.quiet))),
     );
-    if !small {
-        let mut views = bar(p);
-        for (k, svg) in task_list::VIEWS {
-            let path = if k == "kanban" {
-                format!("{home}/board")
-            } else {
-                format!("{home}?filter={k}")
-            };
-            views = views.child(
-                button(k, k, p, cx, move |t, _, _| t.visit(path.clone()))
-                    .w(px(30.))
-                    .h(px(28.))
-                    .justify_center()
-                    .child(icon(svg, 14., p.quiet)),
-            )
-        }
-        tools = tools.child(views)
-    } else {
-        tools = tools.child(link("Tasks", &home, p, cx))
+    let mut views = bar(p);
+    for (k, svg) in task_list::VIEWS {
+        let path = if k == "kanban" {
+            format!("{home}/board")
+        } else {
+            format!("{home}?filter={k}")
+        };
+        views = views.child(
+            button(k, k, p, cx, move |t, _, _| t.visit(path.clone()))
+                .w(px(30.))
+                .h(px(28.))
+                .justify_center()
+                .child(icon(svg, 14., p.quiet)),
+        )
     }
-    for (label, svg, path) in [
+    let mut views = Some(views);
+    if !small {
+        tools = tools.child(views.take().unwrap())
+    } else {
+        tools = tools.child(
+            button("filters", "Filters", p, cx, |t, _, _| {
+                t.work
+                    .set("filters", (!t.work.enabled("filters", false)).to_string())
+            })
+            .size(px(32.))
+            .bg(rgb(p.stage))
+            .justify_center()
+            .border_1()
+            .border_color(rgb(p.line))
+            .child(icon(
+                r#"<path d="M3 6h12M3 11h8M3 16h6m8-7v11m-4-7 4-4 4 4"/>"#,
+                14.,
+                p.quiet,
+            )),
+        )
+    }
+    let mut buttons = vec![
         (
             "Analytics",
             workspace_detail::STATS,
             format!("{home}/analytics"),
         ),
         ("Settings", TABS[0].2, format!("{home}/settings")),
-    ] {
+    ];
+    if page == "Analytics" {
+        buttons.insert(
+            1,
+            (
+                "Skills",
+                workspace_detail::SKILLS,
+                format!("{home}/settings?tab=skills"),
+            ),
+        )
+    }
+    for (label, svg, path) in buttons {
         tools = tools.child(
             button(label, label, p, cx, move |t, _, _| t.visit(path.clone()))
                 .size(px(32.))
@@ -687,16 +718,24 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .when(!small, |d| d.items_center())
         .child(title)
         .child(tools);
-    if t.work.enabled("search", false) {
-        let input = t.field("Search tasks", "", 1, p, cx);
-        let phrase = t.work.value("Search tasks", cx);
-        header = header.child(column().child(input).child(link(
-            "Search",
-            format!("/tasks?q={}", encode(&phrase)),
-            p,
-            cx,
-        )))
+    if small && t.work.enabled("filters", false) {
+        header = header.children(views)
     }
+    header
+}
+pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
+    let id = segment(&t.path, "workspaces");
+    let tab = if base(&t.path).contains("/settings/skills") {
+        "skills"
+    } else {
+        query(&t.path, "tab")
+    };
+    let tab = TABS
+        .iter()
+        .find(|(k, _, _)| *k == tab)
+        .map_or("general", |entry| entry.0);
+    let home = format!("/workspaces/{id}");
+    let header = header(t, &id, "Settings", p, small, cx);
     let mut nav = column()
         .gap(px(4.))
         .flex_shrink_0()
