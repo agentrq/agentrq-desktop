@@ -58,11 +58,20 @@ pub struct Palette {
     pub menu_hover: u32,
 }
 impl Palette {
-    // CSS composites the accent at fractional opacity. Quantizing 10% to
-    // 26/255 before blending lifts two channels by one on the dark stage.
     pub fn wash_on(self, background: gpui::Rgba) -> gpui::Rgba {
+        self.composite_wash(background, cfg!(target_os = "macos"))
+    }
+
+    // On macOS the WebKit sample matches 8-bit alpha before blending.
+    // At 10% this yields #303032 instead of Linux and Windows #2f2f32.
+    fn composite_wash(self, background: gpui::Rgba, byte_alpha: bool) -> gpui::Rgba {
+        let a = if byte_alpha {
+            (self.wash_opacity * 255.).round() / 255.
+        } else {
+            self.wash_opacity
+        };
         background.blend(gpui::Rgba {
-            a: self.wash_opacity,
+            a,
             ..gpui::rgb(self.accent)
         })
     }
@@ -210,9 +219,14 @@ mod tests {
         }
     }
     #[test]
-    fn swatches_keep_fractional_alpha() {
-        for (palette, expected) in [(LIGHT, [242, 242, 242]), (DARK, [47, 47, 50])] {
-            let color = palette.wash_on(gpui::rgb(palette.stage));
+    fn swatches_match_each_platform() {
+        for (palette, byte_alpha, expected) in [
+            (LIGHT, false, [242, 242, 242]),
+            (LIGHT, true, [242, 242, 242]),
+            (DARK, false, [47, 47, 50]),
+            (DARK, true, [48, 48, 50]),
+        ] {
+            let color = palette.composite_wash(gpui::rgb(palette.stage), byte_alpha);
             assert_eq!(
                 [color.r, color.g, color.b].map(|c| (c * 255.).round() as u8),
                 expected
