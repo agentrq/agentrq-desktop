@@ -29,6 +29,8 @@ impl EventEmitter<EditorEvent> for Editor {}
 pub enum Mode {
     Composer,
     Field,
+    /// Fixed-height multiline form input, with no composer controls.
+    TextArea(u16),
 }
 pub struct Editor {
     handle: FocusHandle,
@@ -211,7 +213,10 @@ impl Editor {
         } else {
             let i = self.row(s.cursor);
             match key {
-                "enter" if shift && self.mode == Mode::Composer => {
+                "enter"
+                    if matches!(self.mode, Mode::TextArea(_))
+                        || shift && self.mode == Mode::Composer =>
+                {
                     self.buffer.edit(None, "\n");
                     self.changed(cx)
                 }
@@ -225,7 +230,7 @@ impl Editor {
                     };
                     self.select(to, shift)
                 }
-                "up" | "down" if self.mode == Mode::Composer => {
+                "up" | "down" if self.mode != Mode::Field => {
                     let target = if key == "up" {
                         i.saturating_sub(1)
                     } else {
@@ -429,12 +434,15 @@ impl Editor {
 impl Render for Editor {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let multi = self.mode == Mode::Composer;
+        let composer = self.mode == Mode::Composer;
+        let multi = self.mode != Mode::Field;
         let focus = self.handle.is_focused(w);
         let width = self.bounds.size.width.max(px(1.));
         self.rows = rows(self.value(), width, multi, p.button, w, cx);
         let total = px(LINE * self.rows.len() as f32);
-        let height = if multi {
+        let height = if let Mode::TextArea(lines) = self.mode {
+            px(LINE * f32::from(lines.max(1)))
+        } else if multi {
             total.clamp(px(28.), px(132.))
         } else {
             px(LINE)
@@ -528,22 +536,22 @@ impl Render for Editor {
             .min_w_0()
             .flex()
             .flex_col()
-            .rounded(px(if multi { 4. } else { 8. }))
+            .rounded(px(if composer { 4. } else { 8. }))
             .border_1()
             .border_color(rgb(if focus {
                 p.accent
-            } else if dark || !multi {
+            } else if dark || !composer {
                 p.rail
             } else {
                 p.line
             }))
-            .bg(rgb(if dark && multi { p.line } else { p.stage }))
+            .bg(rgb(if dark && composer { p.line } else { p.stage }))
             .when(self.disabled, |d| d.opacity(0.5))
             .child(
                 div()
-                    .px(px(if multi { 14. } else { 12. }))
-                    .pt(px(if multi { 12. } else { 10. }))
-                    .pb(px(if multi { 6. } else { 10. }))
+                    .px(px(if composer { 14. } else { 12. }))
+                    .pt(px(if composer { 12. } else { 10. }))
+                    .pb(px(if composer { 6. } else { 10. }))
                     .child(field),
             );
         if !options.is_empty() {
@@ -577,7 +585,7 @@ impl Render for Editor {
                     ),
             )
         }
-        if multi {
+        if composer {
             let send = icon(
                 r#"<path stroke-width="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18"/>"#,
                 14.,
@@ -686,6 +694,9 @@ fn input_connection(cx: &mut TestAppContext) {
             let b = v.bounds_for_range(6..6, v.bounds, w, cx).unwrap();
             assert_eq!(b.top(), v.bounds.top() + px(LINE));
             assert_eq!(v.character_index_for_point(b.origin, w, cx), Some(6));
+            v.mode = Mode::TextArea(8);
+            v.set_value("a\r\nb", cx);
+            assert_eq!(v.value(), "a\nb");
             v.mode = Mode::Field;
             v.set_value("a\nb", cx);
             assert_eq!(v.value(), "a b");
