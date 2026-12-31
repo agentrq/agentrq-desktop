@@ -130,6 +130,8 @@ impl Popup {
             Self::Workspaces => "Workspaces",
             Self::Machines => "Machines",
             Self::Filters => "Task filters",
+            Self::TeamFilter(task_list::Dimension::Member) => "Filter by member",
+            Self::TeamFilter(task_list::Dimension::Workspace) => "Filter by workspace",
             Self::Status => "Task status",
             Self::Help => "Keyboard shortcuts",
             Self::New => "New task",

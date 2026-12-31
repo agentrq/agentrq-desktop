@@ -63,6 +63,7 @@ enum Popup {
     Workspaces,
     Machines,
     Filters,
+    TeamFilter(task_list::Dimension),
     Status,
     Help,
     New,
@@ -94,6 +95,7 @@ pub struct Desktop {
     focus: Option<FocusHandle>,
     navigation: keyboard::Navigation,
     popup: Option<Popup>,
+    team_filter: task_list::Selection,
     selected: Key,
     rename: Option<Entity<ui::editor::Editor>>,
     pick: Pick,
@@ -303,6 +305,7 @@ impl Desktop {
             focus: None,
             navigation: Default::default(),
             popup: None,
+            team_filter: Default::default(),
             selected: Default::default(),
             rename: None,
             pick: Default::default(),
@@ -893,6 +896,9 @@ impl Desktop {
                     }
                 }
             }
+            Popup::TeamFilter(by) => {
+                panel = panel.child(self.team_options(by, p, cx));
+            }
             Popup::Filters => {
                 for id in [
                     "active",
@@ -902,6 +908,9 @@ impl Desktop {
                     "completed",
                     "scheduled",
                 ] {
+                    if id == "pending" && !self.team().is_empty() {
+                        continue;
+                    }
                     panel = panel.child(link(
                         label(id).into(),
                         format!("{}/tasks/{id}", self.team()),

@@ -6,8 +6,123 @@
 use super::*;
 
 use ui::icons::FILTERS;
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Dimension {
+    Member,
+    Workspace,
+}
+use Dimension::*;
+impl Dimension {
+    fn all(self) -> &'static str {
+        match self {
+            Member => "All members",
+            Workspace => "All workspaces",
+        }
+    }
+    fn key(self, task: &Task) -> &str {
+        match self {
+            Member => &task.owner,
+            Workspace => &task.key.space,
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Selection {
+    team: String,
+    member: String,
+    workspace: String,
+}
+impl Selection {
+    fn selected(&self, by: Dimension) -> &str {
+        match by {
+            Member => &self.member,
+            Workspace => &self.workspace,
+        }
+    }
+    fn set(&mut self, by: Dimension, value: String) {
+        match by {
+            Member => self.member = value,
+            Workspace => self.workspace = value,
+        }
+    }
+    fn accepts(&self, task: &Task) -> bool {
+        [Member, Workspace]
+            .into_iter()
+            .all(|by| self.selected(by).is_empty() || self.selected(by) == by.key(task))
+    }
+    fn enter(&mut self, team: &str) {
+        if self.team != team {
+            *self = Self {
+                team: team.to_owned(),
+                ..Default::default()
+            };
+        }
+    }
+}
+#[test]
+fn member_and_workspace_are_scoped_to_one_team() {
+    let mut selection = Selection::default();
+    selection.enter("sky");
+    let task = Task {
+        owner: "Kai".into(),
+        key: Key {
+            space: "w".into(),
+            id: "t".into(),
+        },
+        ..Default::default()
+    };
+    assert!(selection.accepts(&task));
+    selection.set(Member, "Kai".into());
+    selection.set(Workspace, "other".into());
+    selection.enter("sky");
+    assert!(!selection.accepts(&task));
+    selection.set(Workspace, "w".into());
+    assert!(selection.accepts(&task));
+    selection.set(Member, "Ola".into());
+    assert!(!selection.accepts(&task));
+    selection.enter("sea");
+    assert!(selection.accepts(&task));
+}
 impl Desktop {
+    fn team_label<'a>(&'a self, by: Dimension, key: &'a str) -> &'a str {
+        if key.is_empty() {
+            by.all()
+        } else if by == Workspace {
+            self.board.space(key).map_or(key, |s| &s.name)
+        } else {
+            key
+        }
+    }
+    pub(super) fn team_options(&self, by: Dimension, p: Palette, cx: &Context<Self>) -> Div {
+        let keys = self
+            .search_tasks()
+            .iter()
+            .filter(|task| !self.demo || matches!(task.key.id.as_str(), "t0" | "t1"))
+            .map(|t| by.key(t))
+            .chain([""])
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut options = column();
+        for (i, key) in keys.into_iter().enumerate() {
+            let name = self.team_label(by, key).to_owned();
+            let value = key.to_owned();
+            options = options.child(
+                button(("team-filter", i), name.clone(), p, cx, move |t, _, _| {
+                    t.team_filter.set(by, value.clone());
+                    t.dismiss();
+                })
+                .min_h(px(32.))
+                .px(px(8.))
+                .when(key == self.team_filter.selected(by), |d| d.bg(rgb(p.hover)))
+                .child(text(name, 12., 16., p.button).truncate()),
+            );
+        }
+        options
+    }
+
     pub(super) fn tasks(&mut self, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
+        let team = !self.team().is_empty();
+        self.team_filter
+            .enter(screens::account::team_path(&self.path));
         let filter = filter(&self.path);
         let heading = match filter {
             "active" | "completed" | "ongoing" => format!("{} Tasks", label(filter)),
@@ -36,7 +151,6 @@ impl Desktop {
                 .id("views")
                 .role(Role::TabList)
                 .aria_label("Task views");
-            let team = !self.team().is_empty();
             for (index, (id, svg)) in VIEWS
                 .into_iter()
                 .filter(|(id, _)| !team || *id != "pending")
@@ -79,25 +193,99 @@ impl Desktop {
             }
             toolbar = toolbar.child(switch)
         }
-        let ink = if self.dark { 0x09090b } else { 0xffffff };
-        toolbar = toolbar
-            .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)))
-            .child(
-                button("new", "New task", p, cx, |t, _, _| {
-                    t.popup = Some(Popup::New)
-                })
-                .w(px(if narrow { 38. } else { 107. }))
-                .justify_center()
-                .gap(px(8.))
-                .h(px(32.))
-                .bg(rgb(p.ink))
-                .shadow(ui::theme::shadow_sm())
-                .rounded(px(4.))
-                .child(icon(ui::icons::ADD, 14., ink))
-                .when(!narrow, |d| {
-                    d.child(caps("NEW TASK", ink).font_weight(FontWeight::BOLD))
-                }),
-            );
+        if team {
+            let path = format!("{}/analytics", self.team());
+            toolbar = toolbar
+                .child(
+                    button("team-analytics", "Team analytics", p, cx, move |t, _, _| {
+                        t.visit(path.clone())
+                    })
+                    .size(px(32.))
+                    .rounded(px(8.))
+                    .justify_center()
+                    .bg(rgb(p.stage))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .shadow(ui::theme::shadow_sm())
+                    .child(icon(ui::icons::ANALYTICS, 14., p.quiet)),
+                )
+                .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)));
+            for by in [Member, Workspace] {
+                let selected = self.team_filter.selected(by);
+                let label = self.team_label(by, selected);
+                toolbar = toolbar.child(
+                    button(
+                        by.all(),
+                        format!("{}, {label}", by.all()),
+                        p,
+                        cx,
+                        move |t, _, _| t.popup = Some(Popup::TeamFilter(by)),
+                    )
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .justify_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(if selected.is_empty() {
+                        p.line
+                    } else {
+                        p.accent
+                    }))
+                    .when(narrow, |d| {
+                        d.w(px(32.)).child(icon(
+                            if by == Member {
+                                ui::icons::PERSON
+                            } else {
+                                ui::icons::WORKSPACE_ICON
+                            },
+                            14.,
+                            p.quiet,
+                        ))
+                    })
+                    .when(!narrow, |d| {
+                        d.max_w(px(155.))
+                            .child(
+                                text(label.to_owned(), 12., 16., p.button)
+                                    .min_w_0()
+                                    .truncate(),
+                            )
+                            .child(icon(
+                                r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                                12.,
+                                p.muted,
+                            ))
+                    }),
+                );
+            }
+        } else {
+            let ink = if self.dark { 0x09090b } else { 0xffffff };
+            toolbar = toolbar
+                .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)))
+                .child(
+                    button(
+                        "new",
+                        "New task",
+                        Palette {
+                            hover: if self.dark { 0xe4e4e7 } else { 0x1e2939 },
+                            ..p
+                        },
+                        cx,
+                        |t, _, _| t.popup = Some(Popup::New),
+                    )
+                    .w(px(if narrow { 38. } else { 107. }))
+                    .justify_center()
+                    .gap(px(8.))
+                    .h(px(32.))
+                    .bg(rgb(p.ink))
+                    .shadow(ui::theme::shadow_sm())
+                    .rounded(px(4.))
+                    .child(icon(ui::icons::ADD, 14., ink))
+                    .when(!narrow, |d| {
+                        d.child(caps("NEW TASK", ink).font_weight(FontWeight::BOLD))
+                    }),
+                );
+        }
         let pad = if narrow { 24. } else { 16. };
         let mut items = Vec::new();
         let mut position = 0;
@@ -114,7 +302,9 @@ impl Desktop {
                     }
                 })
                 .filter(|(_, t)| {
-                    !self.demo || self.team().is_empty() || matches!(t.key.id.as_str(), "t0" | "t1")
+                    !team
+                        || (self.team_filter.accepts(t)
+                            && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1")))
                 })
                 .map(|(i, _)| i)
                 .collect();
@@ -236,37 +426,54 @@ impl Desktop {
                             )
                     };
                     let path = task.key.path(&format!("{}/tasks/{filter}", this.team()));
-                    let line =
-                        row()
-                            .w_full()
-                            .h(px(20.))
-                            .gap(px(if narrow { 10. } else { 12. }))
-                            .child(ui::rows::task_dot(task.tone(), p))
-                            .when(!narrow, |d| d.child(workspace()))
-                            .child(
-                                ui::typography::Style::Task
-                                    .text(task.title.clone(), p)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate(),
-                            )
-                            .when(!this.team().is_empty(), |d| {
-                                d.child(text(task.owner.clone(), 11., 16., p.quiet))
-                            })
-                            .child(if narrow {
-                                text(task.age.clone(), 11., 16., p.quiet)
+                    let line = row()
+                        .w_full()
+                        .h(px(20.))
+                        .gap(px(if narrow { 10. } else { 12. }))
+                        .child(ui::rows::task_dot(task.tone(), p))
+                        .when(!narrow, |d| d.child(workspace()))
+                        .child(
+                            ui::typography::Style::Task
+                                .text(task.title.clone(), p)
+                                .flex_1()
+                                .min_w_0()
+                                .truncate(),
+                        )
+                        .when(!this.team().is_empty(), |d| {
+                            d.child(
+                                row()
                                     .flex_none()
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .gap(px(4.))
+                                    .child(ui::rows::avatar(&task.owner, p, 16., None))
+                                    .when(!narrow, |d| {
+                                        d.max_w(px(96.)).child(
+                                            text(task.owner.clone(), 10., 15., p.quiet).truncate(),
+                                        )
+                                    }),
+                            )
+                        })
+                        .child(if narrow {
+                            text(task.age.clone(), 11., 16., p.quiet)
+                                .flex_none()
+                                .font_weight(FontWeight::MEDIUM)
+                        } else {
+                            let age = if task.age.is_empty() {
+                                String::new()
                             } else {
-                                let age = if task.age.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!("{} AGO", task.age.to_uppercase())
-                                };
-                                row().flex_none().w(px(114.)).justify_end().child(
-                                    ui::rows::tracked(&age, 10., 0.45, p.quiet, FontWeight::MEDIUM),
-                                )
-                            });
+                                format!("{} AGO", task.age.to_uppercase())
+                            };
+                            row()
+                                .flex_none()
+                                .w(px(if team { 56. } else { 114. }))
+                                .justify_end()
+                                .child(ui::rows::tracked(
+                                    &age,
+                                    10.,
+                                    0.45,
+                                    p.quiet,
+                                    FontWeight::MEDIUM,
+                                ))
+                        });
                     let selected = task.key.clone();
                     let context = selected.clone();
                     let swipe = task.key.clone();
@@ -505,9 +712,10 @@ impl Desktop {
                     .pt(px(if narrow { 24. } else { 16. }))
                     .pb(px(32.))
                     .gap(px(16.))
+                    .when(team && narrow, |d| d.flex_col().gap(px(12.)))
                     .child(
                         ui::typography::page_title(heading, narrow, false, p)
-                            .flex_1()
+                            .when(!team || !narrow, |d| d.flex_1())
                             .min_w_0()
                             .truncate(),
                     )
