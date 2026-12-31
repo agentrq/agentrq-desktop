@@ -59,12 +59,21 @@ pub struct Document {
     pub blocks: Vec<(usize, Arc<Block>)>,
 }
 impl Document {
+    pub(crate) fn single(block: Block) -> Self {
+        Self {
+            source: Arc::default(),
+            blocks: vec![(0, Arc::new(block))],
+        }
+    }
     pub fn parse(source: &str) -> Self {
         Self::default().update(source)
     }
     /// Stream snapshots append to the last open construct. Reference definitions
     /// can affect earlier links, so invalidate those snapshots conservatively.
     pub fn update(&self, source: &str) -> Self {
+        self.parse_with_breaks(source, true)
+    }
+    pub(crate) fn parse_with_breaks(&self, source: &str, breaks: bool) -> Self {
         if source == &*self.source {
             return self.clone();
         }
@@ -193,6 +202,7 @@ impl Document {
                         ..style.clone()
                     },
                 ),
+                Event::SoftBreak if !breaks => block.line.push(" ", &style),
                 Event::SoftBreak | Event::HardBreak => block.line.push("\n", &style),
                 Event::Rule => block.kind = Kind::Rule,
                 Event::End(TagEnd::Item | TagEnd::Paragraph | TagEnd::Heading(_)) => {

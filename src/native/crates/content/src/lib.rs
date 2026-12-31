@@ -9,6 +9,7 @@ pub mod card;
 mod code;
 mod icons;
 mod markdown;
+pub mod preview;
 use gpui::{prelude::*, *};
 pub use markdown::*;
 use std::{cell::RefCell, ops::Range, rc::Rc};
@@ -16,6 +17,7 @@ use ui::theme::{Palette, face};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    Source(bool),
     Inspect(String),
     Decide {
         id: String,
@@ -140,7 +142,7 @@ impl Page<'_> {
             .line_height(px(21.25));
         for (r, row) in rows.iter().enumerate() {
             let mut tr = div().flex().w_full().when(r == 0, |d| d.bg(rgb(p.hover)));
-            for j in 0..n {
+            for j in 0..row.len() {
                 let mut td = div()
                     .w(relative(1. / n as f32))
                     .min_w_0()
