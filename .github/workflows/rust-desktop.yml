@@ -114,3 +114,46 @@ jobs:
           name: benchmark-${{ runner.os }}
           path: replay/results
           if-no-files-found: error
+
+  gallery:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[gallery]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev
+      - name: Build the GPUI specimen
+        working-directory: src/native/gallery
+        run: |
+          rustup update stable
+          cargo +stable build --locked
+          cargo +stable package --locked --no-verify
+      - name: Build pinned CSS and capture device pixels
+        run: |
+          mkdir gallery
+          node src/native/gallery/prepare.mjs gallery
+          (cd gallery/pins/src/agentrq/frontend && npm ci && npx vite build --config vite.capture.mjs)
+          (cd gallery && npm install --no-save playwright@1.66.1 && npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ runner.os == 'Windows' && 'chromium' || 'webkit' }})
+          node src/native/gallery/run.mjs gallery src/native/gallery/target/debug/agentrq-gallery${{ runner.os == 'Windows' && '.exe' || '' }}
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: gallery-${{ runner.os }}
+          path: gallery/evidence
+          if-no-files-found: error
