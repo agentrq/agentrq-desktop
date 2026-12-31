@@ -20,7 +20,6 @@ mod invitation;
 mod invitation_accept;
 mod invitations;
 mod license_locked;
-mod login;
 mod new_organization;
 mod no_organization;
 mod no_plan;
@@ -61,6 +60,7 @@ impl Screen<'_> {
 
 pub enum Outlet {
     Connect,
+    Login,
     Operations(&'static str),
     Account(account::Draw),
     Workspace,
@@ -100,7 +100,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V013" => return Outlet::Boards,
         "V014" => return Outlet::Boards,
         "V015" => return Outlet::Account(license_locked::render),
-        "V016" => login::render,
+        "V016" => return Outlet::Login,
         "V017" => return Outlet::Operations("V017"),
         "V018" => return Outlet::Operations("V018"),
         "V019" => return Outlet::Account(not_found::render),

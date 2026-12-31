@@ -768,7 +768,12 @@ impl Render for Desktop {
             if self.connection.config.is_none() {
                 return frame.child(self.server_form(p, cx));
             }
-            return frame.child(self.sign_in(p, cx));
+            return frame.child(self.sign_in(p,!compact,cx));
+        }
+        if self.demo && route.main=="V002"{return frame.child(self.server_form(p,cx))}
+        if self.demo && route.main=="V016"{return frame.child(self.sign_in(p,!compact,cx))}
+        if matches!(route.main,"V015"|"AV001"|"AV002"|"AV003"|"AV009") && let Outlet::Account(draw)=screens::renderer(route.main){
+            return frame.child(screens::account::mount(draw,&self.path,&self.profile,self.demo,self.dark,w,cx));
         }
         if sidebar {
             frame = frame.child(self.sidebar(p, cx))
@@ -806,7 +811,7 @@ impl Render for Desktop {
                     Outlet::Page(_) if id == "V034" && work::memory_route(&self.path) => self.workspace_page(id,p,width,cx),
                     Outlet::Workspace => self.workspace_page(id, p, width, cx),
                     Outlet::Boards => self.board_page(id, p, compact, w, cx),
-                    Outlet::Connect => self.server_form(p, cx),
+                    Outlet::Connect | Outlet::Login => self.tasks(p,narrow,cx),
                     Outlet::Tasks => self.tasks(p, narrow, cx),
                     Outlet::Conversation if route.chat.is_some() => div()
                         .flex_none()

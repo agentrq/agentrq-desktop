@@ -191,18 +191,30 @@ fn provider_request(
     mut request: client::sign_in::Start,
     token: &str,
 ) -> Result<client::sign_in::Start> {
-    // Built-in buttons go straight to their provider. Other providers are
-    // selected on the server's login page. Never accept an arbitrary URL.
-    if !token.is_empty() {
-        if !client::auth::OAUTH_PROVIDERS.contains(&token) {
-            return Err(Error::Invalid("Unknown sign-in provider"));
-        }
-        request
+    // Only paths on the selected server are valid provider destinations.
+    let (provider, region) = token.split_once('?').unwrap_or((token, ""));
+    if !provider.is_empty() {
+        let mut path = request
             .url
             .path_segments_mut()
-            .map_err(|_| Error::Invalid("Invalid login URL"))?
-            .pop()
-            .extend(["api", "v1", "auth", token, "login"]);
+            .map_err(|_| Error::Invalid("Invalid login URL"))?;
+        path.pop().extend(["api", "v1", "auth"]);
+        if client::auth::OAUTH_PROVIDERS.contains(&provider) {
+            path.push(provider);
+        } else if let Some(id) = provider.strip_prefix("oauth2/").filter(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        }) {
+            path.extend(["oauth2", id]);
+        } else {
+            return Err(Error::Invalid("Unknown sign-in provider"));
+        }
+        path.push("login");
+    }
+    if !region.is_empty() {
+        request.url.query_pairs_mut().append_pair("region", region);
     }
     Ok(request)
 }
@@ -223,6 +235,14 @@ fn provider_routes_are_bound_to_the_server() {
         assert_eq!(route.allowed_host, request.allowed_host);
         assert_eq!(route.deadline, request.deadline);
     }
+    assert!(provider_request(request.clone(), "oauth2/../login").is_err());
+    assert_eq!(
+        provider_request(request.clone(), "oauth2/company?eu")
+            .unwrap()
+            .url
+            .as_str(),
+        "https://server.test/api/v1/auth/oauth2/company/login?region=eu"
+    );
     assert!(provider_request(request, "https://elsewhere.test/").is_err());
 }
 async fn login_user(

@@ -7,6 +7,8 @@ use super::*;
 use crate::worker::{self, Command, Update};
 use ui::editor::{Editor, Mode};
 
+#[path = "screens/login.rs"]
+mod login;
 #[path = "screens/connection.rs"]
 mod server;
 
@@ -16,6 +18,7 @@ pub(super) struct Connection {
     pump: Option<gpui::Task<()>>,
     address: Option<Entity<Editor>>,
     locked: bool,
+    signup: bool,
     pub(super) config: Option<client::routes::GetAuthConfigReply>,
     password: String,
     secret: Option<FocusHandle>,
@@ -38,7 +41,8 @@ impl Desktop {
         if self.demo || self.connection.tx.is_some() {
             return;
         }
-        self.connection.address = Some(cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx)));
+        self.connection.address =
+            Some(cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx)));
         self.connection.secret = Some(cx.focus_handle().tab_stop(true));
         let (tx, updates) = worker::start(cx.try_global::<system::Events>().cloned());
         self.connection.tx = Some(tx);
@@ -78,13 +82,18 @@ impl Desktop {
     fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
         match event {
             Update::Profiles(url, profiles, locked) => {
-                self.connection.config = None;
+                if self
+                    .connection
+                    .address
+                    .as_ref()
+                    .is_none_or(|a| a.read(cx).value() != url)
+                {
+                    self.connection.config = None;
+                }
                 self.connection.password.clear();
                 self.connection.profiles = profiles;
                 self.connection.locked = locked;
-                if !url.is_empty()
-                    && let Some(addr) = &self.connection.address
-                {
+                if let Some(addr) = &self.connection.address {
                     addr.update(cx, |e, cx| {
                         e.disabled = locked;
                         e.set_value(&url, cx)
@@ -266,6 +275,11 @@ impl Desktop {
         }
     }
     fn login(&mut self, provider: Option<&str>, cx: &mut Context<Self>) {
+        if self.demo {
+            self.connection.password.clear();
+            self.visit("/tasks/active".into());
+            return;
+        }
         if self.connection.busy {
             return;
         }
@@ -280,6 +294,10 @@ impl Desktop {
             .to_string();
         if url.is_empty() {
             self.toast = Some("Enter the server URL".into());
+            return;
+        }
+        if provider.is_none() && self.connection.password.is_empty() {
+            self.toast = Some("Paste the root access token.".into());
             return;
         }
         self.connection.busy = true;
@@ -314,130 +332,5 @@ impl Desktop {
             .p(px(8.))
             .child("Add profile"),
         )
-    }
-    pub(super) fn sign_in(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let secret = self.connection.secret.clone().unwrap();
-        let focus = secret.clone();
-        let password = row()
-            .id("token")
-            .role(Role::TextInput)
-            .aria_label("Root access token")
-            .w_full()
-            .track_focus(&secret)
-            .tab_stop(true)
-            .h(px(42.))
-            .px(px(12.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(rgb(p.rail))
-            .focus(move |s| s.border_color(rgb(p.accent)))
-            .on_click(cx.listener(move |_, _, w, cx| w.focus(&focus, cx)))
-            .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
-                let k = &e.keystroke;
-                match k.key.as_str() {
-                    "backspace" => {
-                        t.connection.password.pop();
-                    }
-                    "escape" | "delete" => t.connection.password.clear(),
-                    "enter" => t.login(None, cx),
-                    "v" if k.modifiers.control || k.modifiers.platform => {
-                        if let Some(s) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                            t.connection.password = s.trim().into()
-                        }
-                    }
-                    _ if k.modifiers.control || k.modifiers.platform => return,
-                    _ => {
-                        if let Some(s) = &k.key_char {
-                            t.connection.password.push_str(s)
-                        } else {
-                            return;
-                        }
-                    }
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .child(if self.connection.password.is_empty() {
-                text("Root access token", 13., 18., p.muted)
-            } else {
-                text(
-                    "•".repeat(self.connection.password.len().min(32)),
-                    13.,
-                    18.,
-                    p.ink,
-                )
-            });
-        let mut box_ = column()
-            .w(px(380.))
-            .max_w_full()
-            .p(px(24.))
-            .bg(rgb(p.stage))
-            .rounded(px(12.))
-            .gap(px(12.))
-            .border_1()
-            .border_color(rgb(p.line))
-            .child(text("Sign in to AgentRQ", 22., 32., p.button).font_weight(FontWeight::BOLD))
-            .child(text("Server URL", 12., 16., p.quiet))
-            .child(
-                div()
-                    .child(self.connection.address.clone().unwrap())
-                    .on_key_down(cx.listener(move |_, ev: &KeyDownEvent, w, cx| {
-                        if ev.keystroke.key == "enter" {
-                            w.focus(&secret, cx)
-                        }
-                    })),
-            )
-            .child(password)
-            .child(
-                button("sign-in", "Sign in", p, cx, |t, _, cx| t.login(None, cx))
-                    .h(px(40.))
-                    .justify_center()
-                    .bg(rgb(p.ink))
-                    .text_color(rgb(p.stage))
-                    .child(if self.connection.busy {
-                        "Signing in…"
-                    } else {
-                        "Sign in"
-                    }),
-            );
-        for provider in client::auth::OAUTH_PROVIDERS {
-            let label = match provider {
-                "google" => "Google",
-                "github" => "GitHub",
-                other => other,
-            };
-            box_ = box_.child(
-                button(provider, provider, p, cx, move |t, _, cx| {
-                    t.login(Some(provider), cx)
-                })
-                .h(px(28.))
-                .justify_center()
-                .child(format!("Continue with {label}")),
-            )
-        }
-        box_ = box_.child(
-            button(
-                "other-provider",
-                "Other sign-in options",
-                p,
-                cx,
-                |t, _, cx| t.login(Some(""), cx),
-            )
-            .h(px(28.))
-            .justify_center()
-            .child("Other sign-in options"),
-        );
-        if self.connection.profiles.len() > 1 {
-            box_ = box_.child(self.profile_list(p, cx))
-        }
-        if let Some(s) = &self.toast {
-            box_ = box_.child(text(s.clone(), 12., 18., 0xef4444))
-        }
-        column()
-            .size_full()
-            .justify_center()
-            .items_center()
-            .p(px(16.))
-            .child(box_)
     }
 }
