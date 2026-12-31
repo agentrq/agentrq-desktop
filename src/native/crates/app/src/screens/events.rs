@@ -20,6 +20,22 @@ fn fires(reg: &Value, event: &Value) -> bool {
         .as_object()
         .is_some_and(|r| r.values().any(|v| v == &event["id"]))
 }
+pub(super) fn create(o: &mut Ops, cx: &mut Cx) {
+    let Some(name) = identifier(&o.val("name", cx)) else {
+        o.error = "Start with a letter and use up to 129 characters.".into();
+        return;
+    };
+    let req = post_events(&PostEventsBody {
+        name: Some(name),
+        payload_guidelines: Some(o.val("guidelines", cx)),
+        ..Default::default()
+    });
+    save!(o, cx, req, |o, d, cx| o.go(
+        format!("/events/{}", d["event"]["id"].as_str().unwrap_or("e0")),
+        cx
+    ));
+}
+
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let p = o.p;
     let new = |o: &mut Ops, _: &mut Cx| o.open("New event", Value::Null);
@@ -45,25 +61,18 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(o.search("events", cx)),
         );
     if o.panel == "New event" {
+        let hint = |label| text(label, 11., 16.5, p.quiet);
+        let label = |name| text(name, 12., 16., p.button).font_weight(FontWeight::BOLD);
         let body = col()
-            .gap(px(12.))
-            .child(o.input("name", "Event name", "", 1, cx))
-            .child(o.input("guidelines", "Payload guidelines", "", 4, cx));
-        page = page.child(o.form("New event", body, "Create event", cx, |o, cx| {
-            let Some(name) = identifier(&o.val("name", cx)) else {
-                o.error = "Start with a letter and use up to 129 characters.".into();
-                return;
-            };
-            let req = post_events(&PostEventsBody {
-                name: Some(name),
-                payload_guidelines: Some(o.val("guidelines", cx)),
-                ..Default::default()
-            });
-            save!(o, cx, req, |o, d, cx| o.go(
-                format!("/events/{}", d["event"]["id"].as_str().unwrap_or("e0")),
-                cx
-            ));
-        }))
+            .gap(px(6.))
+            .child(o.note("Agents and hooks fire it by name, and its triggers turn it into tasks.").mb(px(14.)))
+            .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
+            .child(o.field("name", "deploy_done", "", 1, cx))
+            .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores when saved.").mb(px(17.)))
+            .child(line().justify_between().child(label("Payload guidelines")).child(text("Optional",11.,16.,p.muted)))
+            .child(o.field("guidelines", "The commit SHA, the failing job’s name and a link to its log.", "", 4, cx))
+            .child(hint("Agents read this before they fire the event, so the payload carries what its tasks need.").mt(px(6.)));
+        page = page.child(o.form("New event", body, "Create event", cx, create))
     } else if o.panel == "Delete" {
         page = page.child(o.form(
             "Delete event",

@@ -58,7 +58,11 @@ fn guide(o: &Ops, cx: &Cx) -> Div {
     ] {
         panel = panel.child(title).child(
             line()
-                .child(grow().font_family(ui::fonts::system_mono()).child(cmd.clone()))
+                .child(
+                    grow()
+                        .font_family(ui::fonts::system_mono())
+                        .child(cmd.clone()),
+                )
                 .child(o.copy(title, cmd, cx)),
         )
     }
@@ -249,16 +253,19 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             .child(
                                 col()
                                     .flex_1()
+                                    .min_w_0()
                                     .gap(px(4.))
                                     .child(
                                         line()
                                             .child(
-                                                div().size(px(8.)).rounded_full().bg(rgb(
-                                                    if online { 0x00bc7d } else { p.rail },
-                                                )),
+                                                div().size(px(8.)).flex_none().rounded_full().bg(
+                                                    rgb(if online { 0x00bc7d } else { p.rail }),
+                                                ),
                                             )
                                             .child(
                                                 text(title, 14., 20., p.ink)
+                                                    .flex_1()
+                                                    .min_w_0()
                                                     .font_weight(FontWeight::BOLD)
                                                     .truncate(),
                                             ),

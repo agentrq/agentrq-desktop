@@ -735,7 +735,7 @@ impl Desktop {
             .min_w_0()
             .overflow_hidden()
             .child(icon(if c.human { PERSON } else { BOT }, 14., p.quiet).flex_none());
-        let mut identity = row().min_w_0().flex_1().overflow_hidden().gap(px(6.));
+        let mut identity = row().min_w(px(6.)).flex_1().overflow_hidden().gap(px(6.));
         if scope.workspace.is_empty() || k.space != scope.workspace {
             let name = space.map_or(k.space.clone(), |s| {
                 if !scope.workspace.is_empty() {
@@ -771,7 +771,28 @@ impl Desktop {
                 .child(text(name, 10., 15., p.quiet).min_w_0().flex_1().truncate());
         }
         top = top.child(identity);
-        let mut details = row().flex_none().gap(px(4.));
+        let surface = if self.dark { p.hover } else { 0xf3f4f6 };
+        let mut details = row().relative().min_w_0().flex_shrink(1.);
+        let age = match t.status.as_str() {
+            "cron" => c.schedule.clone(),
+            "paused" => "Paused".into(),
+            _ => t.age.clone(),
+        };
+        details = details.child(
+            text(
+                age.to_uppercase(),
+                10.,
+                15.,
+                if t.status == "paused" {
+                    0xf54900
+                } else {
+                    p.quiet
+                },
+            )
+            .font_weight(FontWeight::MEDIUM)
+            .min_w_0()
+            .truncate(),
+        );
         if spin {
             let key = k.clone();
             let title = t.title.clone();
@@ -786,6 +807,11 @@ impl Desktop {
                         t.spin(key.clone(), title.clone(), p, cx)
                     },
                 )
+                // The hover action must not take space from the clock or agent dot.
+                .absolute()
+                .left_0()
+                .top_0()
+                .bg(rgb(surface))
                 .w(px(22.))
                 .justify_center()
                 .flex_none()
@@ -798,22 +824,7 @@ impl Desktop {
                 )),
             )
         }
-        let age = match t.status.as_str() {
-            "cron" => c.schedule.clone(),
-            "paused" => "Paused".into(),
-            _ => t.age.clone(),
-        };
-        top = top.child(details.child(ui::rows::tracked(
-            &age.to_uppercase(),
-            10.,
-            0.5,
-            if t.status == "paused" {
-                0xf54900
-            } else {
-                p.quiet
-            },
-            FontWeight::MEDIUM,
-        )));
+        top = top.child(details);
         let accent = match t.status.as_str() {
             "paused" => 0xff8904,
             "rejected" => 0xfb2c36,
@@ -839,7 +850,7 @@ impl Desktop {
         .rounded(px(12.))
         .p(px(12.))
         .pl(px(16.))
-        .bg(rgb(if self.dark { p.hover } else { 0xf3f4f6 }))
+        .bg(rgb(surface))
         .font_weight(FontWeight::MEDIUM)
         .child(
             div()

@@ -1260,7 +1260,7 @@ impl Desktop {
                     .bg(rgb(p.hover))
                     .rounded(px(8.))
                     .child(icon(
-                        r#"<path d="M4 20l5-1L21 7l-4-4L5 15zM15 5l4 4"/>"#,
+                        r#"<path stroke-width="1.75" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Z"/>"#,
                         20.,
                         p.quiet,
                     )),
@@ -1379,7 +1379,7 @@ impl Desktop {
                     height: 288.,
                 })
             });
-            surface=surface.pt(px(32.)).px(px(if width>=640.{32.}else{20.}))
+            surface=surface.pt(px(36.)).px(px(if width>=640.{32.}else{20.}))
                 .child(div().relative().child(title.clone()).when(title.read(cx).value().is_empty(),|v|v.child(text("Title",24.,33.,0).opacity(0.3).font_weight(FontWeight::BLACK).absolute().top_0())))
                 .child(div().border_t_1().border_color(rgba(0x00000019)))
                 .child(div().relative().child(md.clone()).when(md.read(cx).value().is_empty(),|v|v.child(text("Write in markdown. - [ ] starts a checklist item.\n\nFiles you add are linked here, like ![chart](chart.png).",14.,22.75,0).opacity(0.35).absolute().inset_0())));
@@ -1497,17 +1497,17 @@ impl Desktop {
             .child(fill())
             .child(
                 button("cancel", "Cancel", p, cx, |t, _, _| t.cancel_edit())
-                    .p(px(8.))
-                    .child(caps("Cancel", p.quiet)),
+                    .h(px(38.)).px(px(17.))
+                    .child(ui::rows::tracked("CANCEL", 11., 1.1, p.quiet, FontWeight::BLACK)),
             )
             .child(
                 button("save", save_label, p, cx, move |t, _, cx| {
                     t.save_draft(&id, cx)
                 })
                 .h(px(38.))
-                .px(px(14.))
-                .bg(rgb(p.ink))
-                .child(caps(save_label, p.stage))
+                .px(px(20.))
+                .bg(rgb(p.accent))
+                .child(ui::rows::tracked(&save_label.to_uppercase(), 11., 1.1, p.stage, FontWeight::BLACK))
                 .when(
                     disabled
                         || title.read(cx).value().trim().is_empty()

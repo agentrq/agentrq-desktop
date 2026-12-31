@@ -475,6 +475,26 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
             })),
     ).child(field)
 }
+fn dead_ends(data: &Value) -> Vec<String> {
+    let steps = list(&data["steps"]);
+    let mut seen: HashSet<_> = steps.iter().map(|v| s(&v["eventId"])).collect();
+    steps
+        .iter()
+        .map(|v| s(&v["emitEventId"]))
+        .filter(|id| !id.is_empty() && seen.insert(*id))
+        .map(|id| workflows::lookup(data, "events", id))
+        .collect()
+}
+
+#[std::prelude::v1::test]
+fn dead_ends_are_unique_in_step_order_and_ignore_global_triggers() {
+    let d = json!({"events":[{"id":"a","name":"images_ready"}],"steps":[
+        {"eventId":"q","emitEventId":"a"},{"eventId":"q","emitEventId":"b"},
+        {"eventId":"b","emitEventId":"a"},{"eventId":"b","emitEventId":"c"},{"eventId":"q"}],
+        "triggers":[{"eventId":"a"}]});
+    assert_eq!(dead_ends(&d), ["images_ready", "c"]);
+}
+
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let w = o.data["workflow"].clone();
     if w.is_null() {
@@ -616,6 +636,14 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .child(step_buttons(o, v, cx)),
             )
         }
+    }
+    let ends = dead_ends(&o.data);
+    if !ends.is_empty() {
+        let p = o.p;
+        page = page.child(o.card().py(px(12.)).gap(px(4.))
+            .bg(rgb(if p.stage==ui::theme::DARK.stage {0x18181b} else {0xf9fafb}))
+            .child(ui::rows::tracked("DEAD ENDS",11.,1.1,p.quiet,FontWeight::BOLD))
+            .child(text(format!("Nothing in this workflow consumes {}. That is fine if the run should stop there.", ends.join(", ")),12.,16.,p.quiet)));
     }
     page
 }

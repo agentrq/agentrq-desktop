@@ -28,6 +28,23 @@ fn reason(v: &Value) -> String {
         },
     }
 }
+fn crumb_label(name: &str) -> String {
+    let label = format!("← {}", name.to_uppercase());
+    if !name.is_ascii() {
+        return label;
+    }
+    label
+        .chars()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join("\u{200a}")
+}
+
+#[std::prelude::v1::test]
+fn machine_crumb_keeps_complex_scripts_intact() {
+    assert_eq!(crumb_label("ab"), "←\u{200a} \u{200a}A\u{200a}B");
+    assert_eq!(crumb_label("測試"), "← 測試");
+}
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let v = o.data["session"].clone();
     let p = o.p;
@@ -55,13 +72,15 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .min_w_0()
             .flex_shrink(1.)
             .h(px(16.5))
-            .child(ui::rows::tracked(
-                &format!("← {}", machine_label.to_uppercase()),
-                11.,
-                1.1,
-                p.muted,
-                FontWeight::BLACK,
-            )),
+            .justify_start()
+            .child(
+                // Keep the breadcrumb in one text run so GPUI can ellipsize it.
+                text(crumb_label(machine_label), 11., 16.5, p.muted)
+                    .font_weight(FontWeight::BLACK)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            ),
     );
     if !workspace.is_empty() && label.is_empty() {
         crumb = crumb.child(o.link("WORKSPACE", ws.clone(), cx).h(px(16.5)))
@@ -129,7 +148,19 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .size(px(38.))
                 .rounded(px(4.))
                 .border_1()
-                .border_color(rgb(if label == "Stop" { 0xd69494 } else { p.line }))
+                .bg(rgb(if p.stage == ui::theme::DARK.stage {
+                    0x18181b
+                } else {
+                    p.stage
+                }))
+                .border_color(rgb(
+                    match (label == "Stop", p.stage == ui::theme::DARK.stage) {
+                        (true, true) => 0x5a2024,
+                        (true, false) => 0xffc9c9,
+                        (false, true) => 0x3f3f46,
+                        _ => p.line,
+                    },
+                ))
                 .text_size(px(18.))
                 .text_color(rgb(if label == "Stop" { 0xe7000b } else { p.ink })),
             )

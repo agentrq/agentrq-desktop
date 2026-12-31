@@ -251,7 +251,12 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                             o.link("", format!("/workspaces/{space}"), cx)
                                 .aria_label(title.to_owned())
                                 .min_w_0()
-                                .child(text(title.to_owned(), 12., 16., p.ink).min_w_0().truncate())
+                                .child(
+                                    text(title.to_owned(), 12., 16., p.ink)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate(),
+                                )
                                 .px_0()
                                 .h(px(16.))
                                 .text_size(px(12.))
@@ -294,8 +299,8 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                     .bg(rgb(p.ink))
                     .when(locked, |d| d.opacity(0.5))
                     .child(icon(
-                        r#"<path d="m4 5 7 7-7 7m9 0h7"/>"#,
-                        16.,
+                        r#"<path stroke-width="2.5" d="m4 17 6-6-6-6m8 14h8"/>"#,
+                        14.,
                         p.stage,
                     )),
                 );
@@ -315,11 +320,14 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                         .size(px(28.))
                         .px_0()
                         .rounded(px(6.))
-                        .bg(rgb(p.stage))
+                        .bg(rgb(if dark { 0x27272a } else { p.stage }))
                         .border_1()
-                        .border_color(rgb(p.line))
+                        .border_color(rgb(if dark { 0x3f3f46 } else { p.line }))
                         .when(disabled, |d| d.opacity(0.5))
-                        .child(session_icon(action, p.quiet)),
+                        .child(
+                            session_icon(action, if dark { 0xd4d4d8 } else { 0x4a5565 })
+                                .size(px(if action == "Restart" { 14. } else { 12. })),
+                        ),
                     )
                 }
                 row = row.child(actions)
@@ -327,7 +335,8 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
             group = group.child(row)
         }
         for _ in chunk.len()..o.columns {
-            group = group.child(grow())
+            // Match the padding and border in the occupied grid cells.
+            group = group.child(grow().px(px(13.)))
         }
         grid = grid.child(group);
     }

@@ -1157,18 +1157,28 @@ pub(super) fn render(
                         .w_full()
                         .max_w(px(width))
                         .child(
-                            text(
-                                if editing {
+                            {
+                                let prompt = if editing {
                                     "Edit Task"
                                 } else {
                                     "What do you want to achieve?"
-                                },
-                                if small { 20. } else { 30. },
-                                if small { 28. } else { 36. },
-                                p.button,
-                            )
-                            .font_weight(FontWeight::BLACK)
-                            .text_center()
+                                };
+                                if small {
+                                    text(prompt, 20., 28., p.button)
+                                        .font_weight(FontWeight::BLACK)
+                                        .text_center()
+                                } else {
+                                    ui::rows::tracked(
+                                        prompt,
+                                        30.,
+                                        -0.75,
+                                        p.button,
+                                        FontWeight::BLACK,
+                                    )
+                                    .line_height(px(36.))
+                                    .justify_center()
+                                }
+                            }
                             .mb(px(32.)),
                         )
                         .child(box_)

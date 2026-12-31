@@ -978,6 +978,8 @@ impl Ops {
         let danger = matches!(submit, "Stop" | "Delete" | "Remove" | "Clear");
         let session = matches!(self.panel.as_str(), "Stop" | "Restart");
         let label = submit.to_uppercase();
+        let event = self.panel == "New event";
+        let inset = if event && !self.narrow { 32. } else { 24. };
         let large = matches!(
             self.panel.as_str(),
             "New event" | "New workflow" | "Edit workflow" | "Step" | "Trigger"
@@ -1004,8 +1006,8 @@ impl Ops {
             .child(
                 line()
                     .flex_none()
-                    .px(px(24.))
-                    .pt(px(22.))
+                    .px(px(inset))
+                    .pt(px(if event { 32. } else { 22. }))
                     .when(session, |d| {
                         d.child(
                             line()
@@ -1031,7 +1033,12 @@ impl Ops {
                             .child(icon(r#"<path d="M6 18 18 6M6 6l12 12"/>"#, 20., p.muted)),
                     ),
             )
-            .child(body.flex_none().px(px(24.)).py(px(20.)));
+            .child(
+                body.flex_none()
+                    .px(px(inset))
+                    .pt(px(if event { 6. } else { 20. }))
+                    .pb(px(if event { 30. } else { 20. })),
+            );
         if !self.error.is_empty() {
             dialog = dialog.child(
                 text(self.error.clone(), 13., 20., 0xef4444)
@@ -1045,8 +1052,14 @@ impl Ops {
                     dialog.child(
                         line()
                             .flex_none()
-                            .px(px(24.))
-                            .py(px(16.))
+                            .px(px(20.))
+                            .py(px(12.))
+                            .when(event && !self.narrow, |d| {
+                                d.child(
+                                    text("Ctrl Enter to create · Esc to cancel", 10., 15., p.muted)
+                                        .flex_1(),
+                                )
+                            })
                             .border_t_1()
                             .border_color(rgb(p.line))
                             .justify_end()
@@ -1100,6 +1113,11 @@ impl Ops {
                 self.close();
             }
             w.focus(&self.focus, cx)
+        } else if self.panel == "New event"
+            && key == "enter"
+            && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
+        {
+            events::create(self, cx)
         } else if !self.panel.is_empty() {
             return;
         } else if key == "down" && !self.links.is_empty() {
@@ -1174,6 +1192,7 @@ impl Render for Ops {
                     })),
             )
         }
+        let focus_name = self.panel == "New event" && !self.fields.contains_key("name");
         if !self.data.is_null() {
             page = page.child(match self.key {
                 // Draw page
@@ -1191,6 +1210,9 @@ impl Render for Ops {
             })
         } else if self.busy {
             page = page.child(self.note("Loading…").py(px(64.)).text_center())
+        }
+        if focus_name && let Some(editor) = self.fields.get("name") {
+            window.focus(&editor.focus_handle(cx), cx);
         }
         if let Some(panel) = self.modal.take() {
             let backdrop = div()

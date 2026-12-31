@@ -165,7 +165,7 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .mt(px(5.))
+            .mt(px(6.))
             .child(group("Overview").pt(px(3.)).h(px(40.)))
             .child(link("Pano", &format!("{}/pano", self.team()), PANO))
             .child(link(
