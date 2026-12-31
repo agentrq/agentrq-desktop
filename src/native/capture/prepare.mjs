@@ -25,7 +25,8 @@ for (const [track, source] of Object.entries(versions)) {
     mkdirSync(folder, { recursive: true })
     const tar = join(base, track, name + '.tar')
     git(join(desktop, path), 'archive', '--output=' + tar, source[key])
-    execFileSync('tar', ['-xf', tar], { cwd: folder })
+    // Git Bash tar treats a drive letter followed by a colon as a remote host.
+    execFileSync('tar', ['-xf', '../../' + name + '.tar'], { cwd: folder })
   }
   const root = join(src, 'agentrq/frontend')
   copyFileSync(new URL('../../tauri/scripts/link-addons.mjs', import.meta.url), join(root, 'link-addons.mjs'))
