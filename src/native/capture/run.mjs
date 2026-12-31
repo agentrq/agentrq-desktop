@@ -151,7 +151,14 @@ async function capture(sample) {
     assert.ok(png, 'Unstable capture bounds')
     assert.equal(log.dark, theme === 'dark')
     assert.deepEqual(log.errors, [])
-    if (!isolated && name === 'workspace') assert.equal(log.bounds.width, 224)
+    if (!isolated && name === 'workspace') {
+      // The expanded column can reserve a scrollbar when Archived appears.
+      log.gutter = await el.evaluate(row => {
+        const scroller = row.closest('.overflow-y-auto')
+        return scroller.offsetWidth - scroller.clientWidth
+      })
+      assert.equal(log.bounds.width + log.gutter, 224)
+    }
     assert.equal(png.readUInt32BE(16), Math.round(width * scale))
     writeFileSync(file + '.png', png)
     writeFileSync(file + '.json', JSON.stringify({
