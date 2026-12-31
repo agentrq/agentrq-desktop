@@ -109,7 +109,7 @@ pub fn renderer(id: &str) -> Outlet {
         "V006" => event_detail::render,
         "V007" => return Outlet::Operations("V007"),
         "V008" => return Outlet::Account(git_hub_callback::render),
-        "V009" => git_lab_callback::render,
+        "V009" => return Outlet::Account(git_lab_callback::render),
         "V010" => hook_new::render,
         "V011" => hook_registration::render,
         "V012" => hooks::render,
