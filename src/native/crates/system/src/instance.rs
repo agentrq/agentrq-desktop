@@ -4,29 +4,70 @@
 
 //! One process per profile directory. The lock fences stale socket cleanup.
 use super::Events;
-use interprocess::local_socket::{GenericNamespaced, ListenerOptions, prelude::*};
+use interprocess::local_socket::{ListenerOptions, Name, prelude::*};
 use std::{
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read, Write},
     path::Path,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+const RELAUNCH: &str = "relaunch";
+
+/// Have the process started next wait for this one to end, where it would
+/// otherwise hand over to it and exit, leaving no app after an update.
+pub(crate) fn relaunching(dir: &Path) -> io::Result<()> {
+    fs::write(dir.join(RELAUNCH), [])
+}
+
+fn hashed(dir: &Path) -> String {
+    let mut hash = DefaultHasher::new();
+    dir.hash(&mut hash);
+    format!("agentrq-native-{:x}.sock", hash.finish())
+}
+
+/// A socket file in the app's own folder, which only this user can enter. A
+/// named one is Linux's abstract namespace, open to every account.
+#[cfg(unix)]
+fn address(dir: &Path) -> io::Result<Name<'static>> {
+    use interprocess::local_socket::GenericFilePath;
+    let mut path = dir.join("instance.sock");
+    // A socket's path is short: about 100 bytes.
+    if path.as_os_str().len() > 100 {
+        path = std::env::var_os("XDG_RUNTIME_DIR")
+            .map_or_else(std::env::temp_dir, Into::into)
+            .join(hashed(dir));
+    }
+    path.to_fs_name::<GenericFilePath>()
+}
+/// A named pipe: by default only its owner writes to it.
+#[cfg(not(unix))]
+fn address(dir: &Path) -> io::Result<Name<'static>> {
+    use interprocess::local_socket::GenericNamespaced;
+    hashed(dir).to_ns_name::<GenericNamespaced>()
+}
 
 pub fn primary(dir: &Path, url: Option<&str>, events: Events) -> io::Result<bool> {
     fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     let lock = File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(dir.join("instance.lock"))?;
-    let mut hash = DefaultHasher::new();
-    dir.hash(&mut hash);
-    let address = format!("agentrq-native-{:x}.sock", hash.finish());
-    let name = address.as_str().to_ns_name::<GenericNamespaced>()?;
-    match lock.try_lock() {
+    let name = address(dir)?;
+    let wait = fs::remove_file(dir.join(RELAUNCH)).is_ok();
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut locked = lock.try_lock();
+    while wait && matches!(locked, Err(fs::TryLockError::WouldBlock)) && Instant::now() < until {
+        thread::sleep(Duration::from_millis(20));
+        locked = lock.try_lock();
+    }
+    match locked {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => {
             for _ in 0..50 {
@@ -40,17 +81,26 @@ pub fn primary(dir: &Path, url: Option<&str>, events: Events) -> io::Result<bool
         }
         Err(fs::TryLockError::Error(e)) => return Err(e),
     }
+    // Somebody else holding the address costs the forwarding, not the app.
     let listener = ListenerOptions::new()
         .name(name)
         .try_overwrite(true)
-        .create_sync()?;
+        .create_sync()
+        .inspect_err(|e| eprintln!("[instance] cannot listen for later launches: {e}"));
     if let Some(link) = url {
         events.open(link)
     }
     thread::spawn(move || {
         let _lock = lock;
+        let Ok(listener) = listener else {
+            loop {
+                thread::park()
+            }
+        };
         for stream in listener.incoming().flatten() {
             let events = events.clone();
+            // A peer that sends nothing does not keep its thread.
+            let _ = stream.set_recv_timeout(Some(Duration::from_secs(5)));
             thread::spawn(move || {
                 let mut data = String::new();
                 if stream.take(8193).read_to_string(&mut data).is_ok() && data.len() <= 8192 {
@@ -64,6 +114,42 @@ pub fn primary(dir: &Path, url: Option<&str>, events: Events) -> io::Result<bool
         }
     });
     Ok(true)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn only_this_user_reaches_the_running_app() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    // A socket left by an app that was killed is replaced.
+    drop(std::os::unix::net::UnixListener::bind(root.path().join("instance.sock")).unwrap());
+    let (tx, mut rx) = super::channel();
+    assert!(primary(root.path(), None, tx.clone()).unwrap());
+    assert!(!primary(root.path(), Some("agentrq://tasks/a"), tx).unwrap());
+    let until = Instant::now() + Duration::from_secs(5);
+    while rx.drain().next() != Some(super::Event::Navigate("/tasks/a".into())) {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mode = fs::metadata(root.path()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    assert!(root.path().join("instance.sock").exists());
+}
+
+#[test]
+fn a_relaunch_after_an_update_waits_for_the_old_app() {
+    let root = tempfile::tempdir().unwrap();
+    let old = File::create(root.path().join("instance.lock")).unwrap();
+    old.try_lock().unwrap();
+    relaunching(root.path()).unwrap();
+    let quit = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        drop(old);
+    });
+    let (tx, _rx) = super::channel();
+    assert!(primary(root.path(), None, tx).unwrap());
+    quit.join().unwrap();
+    assert!(!root.path().join(RELAUNCH).exists());
 }
 
 #[test]

@@ -165,11 +165,13 @@ impl Verified {
                 .map(std::path::PathBuf::from)
                 .ok_or("Requires a packaged AppImage")?;
             replace(self.0, &image)?;
+            relaunching()?;
             std::process::Command::new(image).spawn().map_err(err)?;
         }
         #[cfg(windows)]
         {
             let path = self.0.into_temp_path().keep().map_err(err)?;
+            relaunching()?;
             std::process::Command::new(path)
                 .arg("/UPDATE")
                 .spawn()
@@ -210,6 +212,7 @@ impl Verified {
                 fs::rename(&backup, app).map_err(err)?;
                 return Err(err(e));
             }
+            relaunching()?;
             Command::new("/usr/bin/open")
                 .arg("-n")
                 .arg(app)
@@ -218,6 +221,9 @@ impl Verified {
         }
         Ok(())
     }
+}
+fn relaunching() -> Result<()> {
+    crate::instance::relaunching(&crate::directory().map_err(err)?).map_err(err)
 }
 #[cfg(target_os = "linux")]
 fn replace(file: NamedTempFile, target: &std::path::Path) -> Result<()> {
