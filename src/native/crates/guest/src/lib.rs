@@ -18,3 +18,359 @@ pub fn application(app: Application) -> Application {
     }
     app
 }
+
+mod child;
+#[cfg(target_os = "linux")]
+mod linux;
+mod policy;
+mod preview;
+mod toolbar;
+use agentrq_desktop_core::side_panel::{
+    find,
+    permission_store::{PermissionDecision, PermissionStore},
+    permissions::origin_of,
+};
+use child::{Child, Event};
+use gpui::{prelude::*, *};
+pub use preview::Attachment;
+use std::{
+    cell::Cell,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use ui::controls::input::Field;
+use wry::Rect;
+
+pub enum Guest {
+    SidePanel(String),
+    Attachment(Attachment),
+}
+pub struct Closed;
+impl EventEmitter<Closed> for Panel {}
+
+/// One panel per owning window. Closing drops the engine even if someone still holds the entity.
+pub struct Panel {
+    guest: Guest,
+    profile: String,
+    dir: PathBuf,
+    dark: bool,
+    child: Option<Child>,
+    bounds: Rc<Cell<Option<Rect>>>,
+    last: Option<Rect>,
+    address: Entity<Field>,
+    query: Entity<Field>,
+    url: String,
+    loading: bool,
+    error: Option<String>,
+    closed: bool,
+    visible: bool,
+    permissions: bool,
+    store: Arc<PermissionStore>,
+    prompt: Option<child::Question>,
+    search: find::FindSession,
+    finding: bool,
+    found: find::Found,
+    generation: u64,
+    width: Option<f32>,
+    pub full: bool,
+    dragging: bool,
+    invalid: bool,
+    back: bool,
+    forward: bool,
+}
+impl Panel {
+    pub fn new(
+        guest: Guest,
+        root: PathBuf,
+        profile: String,
+        dark: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let url = match &guest {
+            Guest::SidePanel(url) => policy::address(url).unwrap_or_default(),
+            Guest::Attachment(_) => preview::URL.into(),
+        };
+        let dir = policy::storage(&root, &profile);
+        let store = Arc::new(PermissionStore::new(&root, &profile));
+        let address = cx.new(|cx| Field::toolbar("Search or enter an address", dark, cx));
+        address.update(cx, |field, cx| field.set_text(url.clone(), cx));
+        let query = cx.new(|cx| Field::toolbar("Find in page", dark, cx));
+        cx.observe(&query, |this, _, cx| {
+            if this.finding {
+                this.find(true, true, cx)
+            }
+        })
+        .detach();
+        let load = store.clone();
+        cx.spawn_in(w, async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move { load.load() })
+                .await;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                if this
+                    .update_in(cx, |this, w, cx| {
+                        this.tick(w, cx);
+                        this.closed
+                    })
+                    .unwrap_or(true)
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self {
+            guest,
+            profile,
+            closed: dir.is_none(),
+            dir: dir.unwrap_or_default(),
+            store,
+            dark,
+            child: None,
+            bounds: Default::default(),
+            last: None,
+            permissions: false,
+            address,
+            query,
+            url,
+            loading: false,
+            error: None,
+            visible: false,
+            prompt: None,
+            search: Default::default(),
+            finding: false,
+            found: Default::default(),
+            generation: 0,
+            width: None,
+            full: false,
+            dragging: false,
+            invalid: false,
+            back: false,
+            forward: false,
+        }
+    }
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.dismiss();
+        self.child = None;
+        self.closed = true;
+        cx.emit(Closed);
+        cx.notify();
+    }
+    pub fn session_changed(&mut self, profile: Option<&str>, cx: &mut Context<Self>) {
+        if profile != Some(&self.profile) {
+            self.close(cx)
+        }
+    }
+    fn dismiss(&mut self) {
+        if let Some(q) = self.prompt.take() {
+            q.answer(false)
+        }
+        if let Some(c) = &self.child {
+            c.dismiss()
+        }
+    }
+    fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
+        if !policy::web(&url) || !matches!(self.guest, Guest::SidePanel(_)) {
+            return;
+        }
+        self.dismiss();
+        self.permissions = false;
+        self.error = None;
+        self.invalid = false;
+        self.set_url(url, cx);
+        if let Some(c) = &self.child {
+            if let Err(e) = c.web.load_url(&self.url) {
+                self.error = Some(e.to_string())
+            }
+        }
+        cx.notify()
+    }
+    fn set_url(&mut self, url: String, cx: &mut Context<Self>) {
+        self.url = url;
+        self.address
+            .update(cx, |field, cx| field.set_text(self.url.clone(), cx));
+    }
+    fn open_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(c) = &self.child {
+            c.return_focus();
+        }
+        self.finding = true;
+        self.query.update(cx, |q, cx| q.select_all(w, cx));
+        cx.notify();
+    }
+    fn find(&mut self, forward: bool, fresh: bool, cx: &mut Context<Self>) {
+        let Some(c) = &self.child else { return };
+        let query = self.query.read(cx).text();
+        if fresh {
+            self.generation += 1;
+            self.search.stop();
+            self.found = Default::default()
+        }
+        if query.is_empty() || !self.finding {
+            let _ = c.web.evaluate_script(find::CLEAR_SELECTION_SCRIPT);
+        } else {
+            let generation = self.generation;
+            let tx = c.send.clone();
+            let script = find::find_script(query, self.search.begin(query, forward, fresh));
+            let _ = c.web.evaluate_script_with_callback(&script, move |s| {
+                let _ = tx.send(Event::Count(generation, s.parse().unwrap_or_default()));
+            });
+        }
+        cx.notify()
+    }
+    fn event(&mut self, e: Event, w: &mut Window, cx: &mut Context<Self>) {
+        match e {
+            Event::Open(url) => self.navigate(url, cx),
+            Event::Loading(url) => {
+                self.loading = true;
+                self.error = None;
+                self.dismiss();
+                self.search.stop();
+                self.generation += 1;
+                self.found = Default::default();
+                if policy::web(&url) {
+                    self.set_url(url, cx)
+                }
+            }
+            Event::Ready(url) => {
+                self.loading = false;
+                if policy::web(&url) {
+                    self.set_url(url, cx)
+                }
+            }
+            Event::Failed(e) => {
+                self.loading = false;
+                self.error = Some(e)
+            }
+            Event::Crashed => {
+                self.dismiss();
+                self.child = None;
+                self.loading = false;
+                self.error = Some("The page stopped responding.".into())
+            }
+            Event::Find => self.open_find(w, cx),
+            Event::Count(id, count) if id == self.generation => {
+                self.found = self.search.counted(count)
+            }
+            _ => return,
+        }
+        cx.notify()
+    }
+    fn tick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.closed {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if self.child.is_some() {
+            linux::pump()
+        }
+        let Some(b) = self.bounds.get() else { return };
+        if self.child.is_none() && !self.url.is_empty() && self.error.is_none() && !self.permissions
+        {
+            match Child::new(w, b, &self.guest, &self.dir, &self.profile, &self.url) {
+                Ok(c) => {
+                    self.child = Some(c);
+                    self.last = Some(b);
+                    self.visible = true;
+                    self.loading = true;
+                }
+                Err(e) => self.error = Some(e),
+            }
+            cx.notify()
+        }
+        while let Some(e) = self.child.as_ref().and_then(|c| c.events.try_recv().ok()) {
+            self.event(e, w, cx)
+        }
+        let Some(c) = &self.child else { return };
+        let visible = !self.permissions && self.error.is_none() && !self.dragging;
+        if self.visible != visible {
+            if !visible {
+                c.return_focus()
+            }
+            let _ = c.web.set_visible(visible);
+            self.visible = visible;
+        }
+        if self.last != Some(b) {
+            let _ = c.web.set_bounds(b);
+            self.last = Some(b);
+        }
+        let nav = (
+            c.web.can_go_back().unwrap_or(false),
+            c.web.can_go_forward().unwrap_or(false),
+        );
+        if nav != (self.back, self.forward) {
+            (self.back, self.forward) = nav;
+            cx.notify()
+        }
+        if self
+            .prompt
+            .as_ref()
+            .is_some_and(|q| q.expires <= Instant::now())
+        {
+            self.prompt.take().unwrap().answer(false);
+            cx.notify()
+        }
+        if self.prompt.is_none() {
+            let next = c.pending.borrow_mut().pop_front();
+            if let Some(q) = next {
+                if q.origin != origin_of(&self.url) || q.expires <= Instant::now() {
+                    q.answer(false)
+                } else if let Some(allow) = decision(&self.store, &q.origin, &q.keys) {
+                    q.answer(allow)
+                } else {
+                    self.prompt = Some(q);
+                    cx.notify()
+                }
+            }
+        }
+    }
+}
+
+fn decision(store: &PermissionStore, origin: &str, keys: &[String]) -> Option<bool> {
+    if keys.is_empty()
+        || keys
+            .iter()
+            .any(|k| store.get(origin, k) == Some(PermissionDecision::Block))
+    {
+        Some(false)
+    } else if keys
+        .iter()
+        .all(|k| store.get(origin, k) == Some(PermissionDecision::Allow))
+    {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PermissionStore, decision};
+    #[test]
+    fn permissions_are_scoped_and_revocable() {
+        let root = std::env::temp_dir().join(format!("panel-test-{}", std::process::id()));
+        let store = PermissionStore::new(&root, "a");
+        let url = "https://site.test";
+        let keys = ["camera".into(), "microphone".into()];
+        assert_eq!(decision(&store, url, &[]), Some(false));
+        store.set(url, "camera", "allow");
+        assert_eq!(decision(&store, url, &keys), None);
+        store.set(url, "microphone", "allow");
+        assert_eq!(decision(&store, url, &keys), Some(true));
+        assert_eq!(decision(&store, "https://other.test", &keys), None);
+        let other = PermissionStore::new(&root, "b");
+        other.load();
+        assert_eq!(decision(&other, url, &keys), None);
+        store.set(url, "camera", "block");
+        assert_eq!(decision(&store, url, &keys), Some(false));
+        store.remove(url, None);
+        assert!(store.list().is_empty());
+        store.forget();
+    }
+}

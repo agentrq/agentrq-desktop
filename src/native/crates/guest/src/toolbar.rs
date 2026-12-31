@@ -1,0 +1,512 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+use super::*;
+use ui::{
+    icons::icon,
+    theme::{DARK, LIGHT, Palette},
+};
+use wry::dpi::{PhysicalPosition, PhysicalSize};
+
+fn row() -> Div {
+    div().flex().items_center().gap(px(4.))
+}
+fn button(
+    label: &'static str,
+    svg: &'static str,
+    enabled: bool,
+    p: Palette,
+    cx: &mut Context<Panel>,
+    action: impl Fn(&mut Panel, &mut Window, &mut Context<Panel>) + 'static,
+) -> Stateful<Div> {
+    row()
+        .id(label)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex_shrink_0()
+        .size(px(28.))
+        .justify_center()
+        .rounded(px(6.))
+        .child(icon(svg, 16., p.quiet))
+        .when(!enabled, |el| el.opacity(0.4))
+        .when(enabled, |el| {
+            el.cursor_pointer()
+                .hover(move |el| el.bg(rgb(p.line)))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    action(this, w, cx);
+                    cx.notify()
+                }))
+        })
+}
+fn text_action(label: &'static str, p: Palette) -> Stateful<Div> {
+    row()
+        .id(label)
+        .role(Role::Button)
+        .aria_label(label)
+        .cursor_pointer()
+        .px(px(12.))
+        .py(px(6.))
+        .rounded(px(6.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .border_1()
+        .border_color(rgb(p.line))
+        .hover(move |el| el.bg(rgb(p.line)))
+        .child(label)
+}
+impl Panel {
+    fn retry(&mut self) {
+        self.error = None;
+        if let Some(c) = &self.child {
+            let _ = c.web.reload();
+        }
+    }
+    fn bar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let bar = row()
+            .h(px(41.))
+            .flex_shrink_0()
+            .px(px(8.))
+            .border_b_1()
+            .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }));
+        let close = button("Close", CLOSE, true, p, cx, |this, _, cx| this.close(cx));
+        if let Guest::Attachment(file) = &self.guest {
+            return bar
+                .child(div().flex_1().truncate().child(file.name.clone()))
+                .child(close);
+        }
+        bar.child(button("Back", BACK, self.back, p, cx, |this, _, _| {
+            if let Some(c) = &this.child {
+                let _ = c.web.go_back();
+            }
+        }))
+        .child(button(
+            "Forward",
+            FORWARD,
+            self.forward,
+            p,
+            cx,
+            |this, _, _| {
+                if let Some(c) = &this.child {
+                    let _ = c.web.go_forward();
+                }
+            },
+        ))
+        .child(button(
+            if self.loading { "Stop" } else { "Reload" },
+            if self.loading { CLOSE } else { RELOAD },
+            !self.url.is_empty(),
+            p,
+            cx,
+            |this, _, _| {
+                if this.loading {
+                    if let Some(c) = &this.child {
+                        c.stop()
+                    }
+                    this.loading = false
+                } else {
+                    this.retry()
+                }
+            },
+        ))
+        .child(
+            div()
+                .id("address")
+                .flex()
+                .min_w_0()
+                .flex_1()
+                .when(self.invalid, |el| el.border_1().border_color(rgb(0xff6467)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| {
+                        if let Some(c) = &this.child {
+                            c.return_focus()
+                        }
+                    }),
+                )
+                .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                    if e.keystroke.key == "enter" {
+                        if let Some(url) = policy::address(this.address.read(cx).text()) {
+                            this.navigate(url, cx);
+                            w.blur(cx)
+                        } else {
+                            this.invalid = true;
+                            cx.notify()
+                        }
+                    }
+                }))
+                .child(self.address.clone()),
+        )
+        .child(button(
+            "Site permissions",
+            PERMISSIONS_TOGGLE,
+            true,
+            p,
+            cx,
+            |this, _, _| this.permissions = !this.permissions,
+        ))
+        .child(button(
+            "Open in browser",
+            EXTERNAL,
+            policy::web(&self.url),
+            p,
+            cx,
+            |this, _, cx| cx.open_url(&this.url),
+        ))
+        .child(button(
+            if self.full {
+                "Collapse to the side"
+            } else {
+                "Expand to the whole window"
+            },
+            if self.full { COLLAPSE } else { FULL },
+            true,
+            p,
+            cx,
+            |this, _, _| this.full = !this.full,
+        ))
+        .child(close)
+    }
+    fn find_bar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        row()
+            .h(px(41.))
+            .flex_shrink_0()
+            .px(px(8.))
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .on_key_down(cx.listener(
+                |this, e: &KeyDownEvent, _, cx| match e.keystroke.key.as_str() {
+                    "enter" => this.find(!e.keystroke.modifiers.shift, false, cx),
+                    "escape" => {
+                        this.finding = false;
+                        this.find(true, true, cx)
+                    }
+                    _ => {}
+                },
+            ))
+            .child(self.query.clone())
+            .child(format!("{}/{}", self.found.active, self.found.total))
+            .child(button(
+                "Previous match",
+                FIND_PREVIOUS,
+                self.found.total > 0,
+                p,
+                cx,
+                |this, _, cx| this.find(false, false, cx),
+            ))
+            .child(button(
+                "Next match",
+                FIND_NEXT,
+                self.found.total > 0,
+                p,
+                cx,
+                |this, _, cx| this.find(true, false, cx),
+            ))
+            .child(button(
+                "Close find bar",
+                CLOSE,
+                true,
+                p,
+                cx,
+                |this, _, cx| {
+                    this.finding = false;
+                    this.find(true, true, cx)
+                },
+            ))
+    }
+    fn question(&self, q: &child::Question, p: Palette, cx: &mut Context<Self>) -> Div {
+        let mut bar = row()
+            .px(px(12.))
+            .py(px(8.))
+            .bg(rgb(if self.dark { 0x452307 } else { 0xfffbeb }))
+            .child(icon(PERMISSIONS_TOGGLE, 16., 0xd97706))
+            .child(div().flex_1().min_w_0().text_size(px(11.)).child(format!(
+                "Allow {} to use {}?",
+                q.origin,
+                q.keys.join(" and ")
+            )));
+        for (label, allow) in [("Block", false), ("Allow", true)] {
+            bar = bar.child(
+                text_action(label, p).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(q) = this.prompt.take() {
+                        if origin_of(&this.url) == q.origin && q.expires > Instant::now() {
+                            for key in &q.keys {
+                                this.store.set(
+                                    &q.origin,
+                                    key,
+                                    if allow { "allow" } else { "block" },
+                                )
+                            }
+                            q.answer(allow)
+                        } else {
+                            q.answer(false)
+                        }
+                        cx.notify()
+                    }
+                })),
+            )
+        }
+        bar
+    }
+    fn sites(&self, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let sites = self.store.list();
+        let mut list = div()
+            .id("sites")
+            .flex_1()
+            .overflow_y_scroll()
+            .px(px(16.))
+            .text_size(px(11.))
+            .text_color(rgb(p.quiet))
+            .child(
+                row()
+                    .py(px(12.))
+                    .border_b_1()
+                    .border_color(rgb(p.line))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .text_color(rgb(p.ink))
+                                    .font_weight(FontWeight::BLACK)
+                                    .child("Site permissions"),
+                            )
+                            .child("What sites in the panel may use. Kept on this computer only."),
+                    )
+                    .child(
+                        text_action("Done", p).on_click(cx.listener(|this, _, _, cx| {
+                            this.permissions = false;
+                            cx.notify()
+                        })),
+                    ),
+            )
+            .when(sites.is_empty(), |el| {
+                el.child(
+                    div()
+                        .mt(px(52.))
+                        .text_center()
+                        .child("No site has asked for anything yet."),
+                )
+            });
+        for site in sites {
+            let origin = site.origin.clone();
+            list = list.child(
+                row()
+                    .mt(px(12.))
+                    .id(origin.clone())
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(origin.clone()),
+                    )
+                    .child(text_action("Remove all", p).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.store.remove(&origin, None);
+                            cx.notify()
+                        },
+                    ))),
+            );
+            for entry in site.permissions {
+                let origin = site.origin.clone();
+                list = list.child(
+                    row()
+                        .id(format!("{}:{}", origin, entry.permission))
+                        .child(div().flex_1().child(entry.permission.clone()))
+                        .child(if entry.decision == PermissionDecision::Allow {
+                            "Allowed"
+                        } else {
+                            "Blocked"
+                        })
+                        .child(text_action("Remove", p).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.store.remove(&origin, Some(&entry.permission));
+                                cx.notify()
+                            },
+                        ))),
+                );
+            }
+        }
+        list
+    }
+}
+impl Render for Panel {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = if self.dark { DARK } else { LIGHT };
+        if self.last.is_none() && self.url.is_empty() && !self.closed {
+            self.address.update(cx, |field, cx| field.select_all(w, cx));
+            self.last = Some(Rect::default());
+        }
+        let mut panel = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.stage))
+            .overflow_hidden()
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                let k = &e.keystroke;
+                cx.stop_propagation();
+                if (k.modifiers.control || k.modifiers.platform) && k.key == "f" {
+                    this.open_find(w, cx)
+                }
+            }))
+            .child(self.bar(p, cx));
+        if let Some(q) = &self.prompt {
+            panel = panel.child(self.question(q, p, cx))
+        }
+        if self.finding {
+            panel = panel.child(self.find_bar(p, cx))
+        }
+        if self.permissions {
+            panel = panel.child(self.sites(p, cx))
+        } else if self.url.is_empty() || self.error.is_some() {
+            let failed = self.error.is_some();
+            panel = panel.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .px(px(32.))
+                    .gap(px(8.))
+                    .text_center()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(if failed {
+                        "This page could not be loaded"
+                    } else {
+                        "Nothing open"
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .line_height(px(16.5))
+                            .text_color(rgb(p.quiet))
+                            .child(self.error.clone().unwrap_or_else(|| {
+                                "Type an address above, or click a link in a task.".into()
+                            })),
+                    )
+                    .when(failed, |el| {
+                        el.child(
+                            text_action("Retry", p).on_click(cx.listener(|this, _, _, cx| {
+                                this.retry();
+                                cx.notify()
+                            })),
+                        )
+                    }),
+            );
+        } else {
+            let bounds = self.bounds.clone();
+            panel = panel.child(
+                canvas(
+                    move |b, w, _| {
+                        let s = w.scale_factor();
+                        let unit = |v: Pixels| (f32::from(v) * s).round();
+                        bounds.set(Some(Rect {
+                            position: PhysicalPosition::new(unit(b.origin.x), unit(b.origin.y))
+                                .into(),
+                            size: PhysicalSize::new(
+                                unit(b.size.width).max(1.),
+                                unit(b.size.height).max(1.),
+                            )
+                            .into(),
+                        }))
+                    },
+                    |_, _, _, _| {},
+                )
+                .w_full()
+                .flex_1(),
+            )
+        }
+        let room = f32::from(w.viewport_size().width);
+        let width = if self.full {
+            room
+        } else {
+            policy::width(self.width, room)
+        };
+        let view = cx.weak_entity();
+        div()
+            .relative()
+            .flex()
+            .flex_shrink_0()
+            .w(px(width))
+            .h_full()
+            .py(px(16.))
+            .pr(px(16.))
+            .font_family("Inter")
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(rgb(if self.dark { 0xe4e4e7 } else { 0x364153 }))
+            .child(panel)
+            .when(!self.full, |el| {
+                el.child(
+                    row()
+                        .id("resize")
+                        .absolute()
+                        .left(px(-16.))
+                        .top_0()
+                        .h_full()
+                        .w(px(16.))
+                        .justify_center()
+                        .cursor_col_resize()
+                        .child(div().w(px(4.)).h(px(40.)).rounded_full().bg(rgb(p.rail)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                this.dragging = e.click_count == 1;
+                                if !this.dragging {
+                                    this.width = None
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                )
+            })
+            .when(self.dragging, |el| {
+                el.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, w, _| {
+                            let drag = view.clone();
+                            w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                                if phase.capture() {
+                                    let _ = drag.update(cx, |this, cx| {
+                                        this.width = Some(room - f32::from(e.position.x));
+                                        cx.notify()
+                                    });
+                                }
+                            });
+                            w.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                                if phase.capture() {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.dragging = false;
+                                        cx.notify()
+                                    });
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+            })
+    }
+}
+const BACK: &str = r#"<path d="M15 19l-7-7 7-7"/>"#;
+const FORWARD: &str = r#"<path d="M9 5l7 7-7 7"/>"#;
+const RELOAD: &str = r#"<path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>"#;
+const PERMISSIONS_TOGGLE: &str =
+    r#"<path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/>"#;
+const EXTERNAL: &str =
+    r#"<path d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>"#;
+const FULL: &str = r#"<path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>"#;
+const COLLAPSE: &str = r#"<path d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5"/>"#;
+const CLOSE: &str = r#"<path d="M6 18L18 6M6 6l12 12"/>"#;
+const FIND_NEXT: &str = r#"<path d="M19 9l-7 7-7-7"/>"#;
+const FIND_PREVIOUS: &str = r#"<path d="M5 15l7-7 7 7"/>"#;

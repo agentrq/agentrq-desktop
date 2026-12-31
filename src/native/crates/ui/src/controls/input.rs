@@ -258,7 +258,7 @@ impl Render for Field {
         } else {
             scale.floor() / scale
         };
-        let h = if self.coarse && height == 44. {
+        let h = if self.placeholder.is_some() || (self.coarse && height == 44.) {
             height
         } else {
             height - 2. + 2. * edge
