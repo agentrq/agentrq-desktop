@@ -39,7 +39,7 @@ impl Scope {
         url
     }
 }
-fn groups(data: &Value) -> Vec<(String, String)> {
+pub(super) fn groups(data: &Value) -> Vec<(String, String)> {
     let mut groups = Vec::new();
     for w in list(data, "workspaces") {
         let id = string(w, "teamWorkspaceId");
@@ -50,7 +50,7 @@ fn groups(data: &Value) -> Vec<(String, String)> {
             .as_str()
             .filter(|s| !s.is_empty())
             .unwrap_or(string(w, "name"));
-        groups.push((id.to_string(), name.to_string()))
+        groups.push((id.to_string(), name.trim().to_string()))
     }
     groups.sort_by_key(|(_, n)| n.to_lowercase());
     groups
@@ -99,7 +99,7 @@ async fn read(api: Api, s: Scope) -> ApiResult<Value> {
         out["groups"] = json!(choices);
         let Some((ws, group)) = choices
             .iter()
-            .find(|(_, n)| n.eq_ignore_ascii_case(&s.group))
+            .find(|(_, n)| n.to_lowercase() == s.group.trim().to_lowercase())
             .or_else(|| choices.first())
         else {
             return Ok(out);
@@ -441,37 +441,19 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         file: decode(query(&t.path, "file")),
         ..Default::default()
     };
-    let mut tools = actions();
-    for (name, path) in [
-        ("Tasks", "tasks/active"),
-        ("Analytics", "analytics"),
-        ("Settings", "settings"),
-    ] {
-        tools = tools.child(link(
-            name,
-            format!("/teams/{team}/{path}?workspace={group}"),
-            p,
-            cx,
-        ))
-    }
+    let body = panel(t, scope, p, cx);
     column().size_full().child(
         scroll("team-skills")
-            .p(px(16.))
-            .gap(px(24.))
-            .child(
-                column()
-                    .gap(px(6.))
-                    .child(heading("Skills", small, p))
-                    .child(hint("Each team workspace owns its own skills.", p))
-                    .child(tools),
-            )
-            .child(panel(t, scope, p, cx)),
+            .p(px(if small { 24. } else { 16. }))
+            .gap(px(32.))
+            .child(team_analytics::header(t, "Skills", p, small, cx))
+            .child(body),
     )
 }
 #[test]
 fn skill_scope() {
     let groups = groups(
-        &json!({"workspaces":[{"teamWorkspaceId":"b","sharedName":"B"},{"teamWorkspaceId":"b","name":"duplicate"},{"teamWorkspaceId":"a","name":"A"},{"name":"missing"}]}),
+        &json!({"workspaces":[{"teamWorkspaceId":"b","sharedName":" B "},{"teamWorkspaceId":"b","name":"duplicate"},{"teamWorkspaceId":"a","name":"A"},{"name":"missing"}]}),
     );
     assert_eq!(
         groups,

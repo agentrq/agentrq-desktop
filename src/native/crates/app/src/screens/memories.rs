@@ -5,11 +5,45 @@
 //! Workspace memory is read-only. Follow only links inside the selected source.
 use super::*;
 fn target(path: &str) -> Option<String> {
-    let name = decode(path.strip_prefix("memory://")?).to_ascii_lowercase();
+    let (scheme, rest) = path.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("memory") {
+        return None;
+    }
+    let rest = rest
+        .strip_prefix("//")
+        .or_else(|| rest.strip_prefix('/'))
+        .unwrap_or(rest);
+    let name = decode(rest).trim().to_lowercase();
     (!name.is_empty()
         && !name.contains(['/', '\\', '?', '#'])
         && !matches!(name.as_str(), "." | ".."))
     .then_some(name)
+}
+fn unlinked(data: &Value, doc: &content::Document) -> Vec<String> {
+    let mut linked = HashSet::new();
+    let mut visit = |line: &content::Line| {
+        linked.extend(
+            line.runs
+                .iter()
+                .filter_map(|(_, style)| target(style.link.as_deref()?)),
+        );
+    };
+    for (_, block) in &doc.blocks {
+        visit(&block.line);
+        if let content::Kind::Table(rows) = &block.kind {
+            for cell in rows.iter().flatten() {
+                visit(cell);
+            }
+        }
+    }
+    let mut names = list(data, "names")
+        .iter()
+        .map(|v| string(v, "name"))
+        .filter(|s| !s.is_empty() && *s != "memory.md" && !linked.contains(*s))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    names.sort();
+    names
 }
 fn url(ws: &str, source: &str, name: &str) -> String {
     format!(
@@ -82,7 +116,9 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
         body = body.child(sources)
     }
     if list(&data, "names").is_empty() {
-        return body.child(hint("Nothing remembered yet.", p));
+        return body.child(column().gap(px(4.)).when(!t.work.compact,|d|d.p(px(24.)).rounded(px(4.)).border_1().border_color(rgb(p.line)).bg(if t.dark{rgba(0x27272a80)}else{rgb(0xf9fafb)}).text_center())
+            .child(caption("Nothing remembered yet.",p))
+            .child(hint("This is how every workspace starts. Agents write here themselves when they learn something worth keeping — there is nothing to set up.",p)));
     }
     let mut tools = actions();
     if name != "memory.md" {
@@ -110,10 +146,14 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
         ))
         .child(toggle(t, "Raw", false, p, cx));
     let content = string(&data["memory"], "content");
-    let display = if data["memory"].is_null() {
-        hint("This memory was not found.", p)
+    let doc = content::Document::parse(content);
+    let no_index = name == "memory.md" && data["memory"].is_null();
+    let display = if no_index {
+        hint("MEMORY.md is not written yet, so nothing indexes these.", p)
+    } else if data["memory"].is_null() {
+        hint(format!("Nothing saved under {name} yet."), p).text_color(rgb(0xd97706))
     } else if raw {
-        text(content.to_string(), 13., 21., p.ink)
+        text(content.to_string(), 12., 18., p.ink).font_family("monospace")
     } else {
         let desktop = cx.weak_entity();
         let ws = ws.to_string();
@@ -134,19 +174,28 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
             }),
             cx,
         );
-        content::Document::parse(content).view(&view)
+        doc.view(&view)
     };
-    let mut links = actions();
-    for item in list(&data, "names") {
-        let next = string(item, "name");
-        if next != name {
-            links = links.child(link(next, url(ws, &src, next), p, cx))
+    body = body.when(!no_index, |d| d.child(tools)).child(display);
+    if name == "memory.md" {
+        let other = unlinked(&data, &doc);
+        if !other.is_empty() && !no_index {
+            body = body.child(caps("Not linked from MEMORY.md", p.muted));
         }
+        body = body.child(actions().children(other.into_iter().map(|next| {
+            let path = url(ws, &src, &next);
+            link(next, path, p, cx)
+        })));
     }
-    body.child(tools).child(display).child(links)
+    body
 }
 #[test]
 fn memory_links() {
+    assert_eq!(target("MEMORY:/Case.md").as_deref(), Some("case.md"));
+    let data =
+        json!({"names":[{"name":"z.md"},{"name":"case.md"},{"name":"memory.md"},{"name":"a.md"}]});
+    let doc = content::Document::parse("[Case](memory://Case.md) and `[a](memory://a.md)`");
+    assert_eq!(unlinked(&data, &doc), ["a.md", "z.md"]);
     assert_eq!(target("memory://Case.md").unwrap(), "case.md");
     assert!(target("memory://..%2Ffile").is_none());
     assert!(target("file:///tmp").is_none());

@@ -66,9 +66,111 @@ fn next_run(schedule: &str, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
     }
     None
 }
-fn local_date(s: &str) -> String {
+pub(super) fn one_time(s: &str) -> bool {
+    let fields = s.split_whitespace().collect::<Vec<_>>();
+    let [min, hour, day, month, "*" | "?"] = fields.as_slice() else {
+        return false;
+    };
+    [min, hour, day].iter().all(|v| v.parse::<u32>().is_ok())
+        && (month.parse::<u32>().is_ok()
+            || [
+                "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+            ]
+            .contains(&month.to_ascii_lowercase().as_str()))
+}
+pub(super) async fn clock_24(api: &Api) -> bool {
+    r::get_account_settings()
+        .send(api)
+        .await
+        .ok()
+        .is_some_and(|data| json!(data)["settings"]["display"]["timeFormat"] == "24h")
+}
+fn clock_format(full: bool) -> &'static str {
+    if full {
+        "%b %-d, %H:%M"
+    } else {
+        "%b %-d, %I:%M %p"
+    }
+}
+pub(super) fn description(s: &str, full: bool) -> String {
+    if one_time(s) {
+        return "One-time".into();
+    }
+    match s {
+        "0 * * * *" => return "Hourly".into(),
+        "*/15 * * * *" => return "Every 15m".into(),
+        "*/30 * * * *" => return "Every 30m".into(),
+        _ => {}
+    }
+    let Some(next) = next_run(s, Utc::now()) else {
+        return s.into();
+    };
+    let next = next.with_timezone(&Local);
+    let time = next.format(if full { "%H:%M" } else { "%I:%M %p" });
+    let fields = s.split_whitespace().collect::<Vec<_>>();
+    let number = |s: &str| s.parse::<u32>().is_ok();
+    match fields.as_slice() {
+        [m, h, "*", "*", "*"] if number(m) => {
+            if let Some(n) = h.strip_prefix("*/") {
+                return format!("Every {n}h");
+            }
+            if !h.split(',').all(number) {
+                return s.into();
+            }
+            match h.split(',').count() {
+                1 => format!("Daily at {time}"),
+                2 => "Twice daily".into(),
+                n => format!("{n}× daily"),
+            }
+        }
+        [m, h, d, "*", "*"] if number(m) && number(h) && number(d) => {
+            format!("Monthly (Day {}) at {time}", next.day())
+        }
+        [m, h, "*", "*", dow] if number(m) && number(h) && !dow.contains('/') => {
+            if dow.contains([',', '-']) {
+                format!("Weekly at {time}")
+            } else {
+                format!("Weekly ({}) at {time}", next.format("%a"))
+            }
+        }
+        _ => s.into(),
+    }
+}
+#[test]
+fn readable_schedules() {
+    for (s, label) in [
+        ("0 9 1 JAN ?", "One-time"),
+        ("0 * * * *", "Hourly"),
+        ("*/15 * * * *", "Every 15m"),
+        ("*/30 * * * *", "Every 30m"),
+        ("0 */2 * * *", "Every 2h"),
+        ("0 2,14 * * *", "Twice daily"),
+        ("0 1,2,3 * * *", "3× daily"),
+        ("0 1-2 * * *", "0 1-2 * * *"),
+        ("bad", "bad"),
+        ("0 1 * 2 *", "0 1 * 2 *"),
+    ] {
+        assert_eq!(description(s, false), label);
+    }
+    for (s, prefix) in [
+        ("0 9 * * *", "Daily at"),
+        ("0 9 * * 1-5", "Weekly at"),
+        ("0 9 * * 1", "Weekly ("),
+        ("0 9 1 * *", "Monthly (Day"),
+    ] {
+        assert!(description(s, true).starts_with(prefix));
+    }
+    assert!(!one_time("0 9 1 * *"));
+    assert!(one_time("0 9 1 3 *"));
+}
+
+fn local_date(s: &str, full: bool) -> String {
     DateTime::parse_from_rfc3339(s)
-        .map(|d| d.with_timezone(&Local).format("%b %-d, %H:%M").to_string())
+        .map(|d| {
+            d.with_timezone(&Local)
+                .format(clock_format(full))
+                .to_string()
+        })
         .unwrap_or_else(|_| s.to_string())
 }
 
@@ -146,11 +248,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     let Some(data) = t.load(
         demo,
         move |api| async move {
-            if scope.is_empty() {
-                Ok(json!(r::get_workspaces_id_tasks(&space).send(&api).await?))
+            let mut data = if scope.is_empty() {
+                json!(r::get_workspaces_id_tasks(&space).send(&api).await?)
             } else {
-                Ok(json!(r::get_teams_team_id_tasks(&scope).send(&api).await?))
-            }
+                json!(r::get_teams_team_id_tasks(&scope).send(&api).await?)
+            };
+            data["clock24"] = json!(clock_24(&api).await);
+            Ok(data)
         },
         cx,
     ) else {
@@ -171,12 +275,17 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         return column().child(page.child(back_button).child(hint("Schedule not found", p)));
     };
     let schedule = string(task, "cronSchedule");
+    let full = data["clock24"] == true;
     let clock = r#"<circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/>"#;
     let next = if let Some(missed) = task["missedAt"].as_str().filter(|v| !v.is_empty()) {
-        format!("Missed {}", local_date(missed))
+        format!("Missed {}", local_date(missed, full))
     } else {
         let when = next_run(schedule, Utc::now())
-            .map(|d| d.with_timezone(&Local).format("%b %-d, %H:%M").to_string())
+            .map(|d| {
+                d.with_timezone(&Local)
+                    .format(clock_format(full))
+                    .to_string()
+            })
             .unwrap_or_default();
         format!("Next run: {when}")
     };
@@ -227,8 +336,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                         .bg(rgb(p.line))
                         .child(icon(clock, 14., p.button))
                         .child(
-                            text(format!("RUNS {schedule}"), 10., 14., p.button)
-                                .font_weight(FontWeight::BLACK),
+                            text(
+                                format!("RUNS {}", description(schedule, full).to_uppercase()),
+                                10.,
+                                14.,
+                                p.button,
+                            )
+                            .font_weight(FontWeight::BLACK),
                         ),
                 ),
         )
@@ -240,7 +354,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 button("body", "Expand description", p, cx, |t, _, _| {
                     t.work.set("show", "yes")
                 })
-                .child(text(body, 13., 20., p.button).truncate()),
+                .child(text(body, 11., 16., p.quiet).truncate()),
             )
         } else {
             let raw = t.work.get("raw") == "yes";
@@ -296,6 +410,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     if items.is_empty() {
         page = page.child(
             card(p)
+                .shadow_none()
+                .bg(if t.dark {
+                    rgba(0x27272a50)
+                } else {
+                    rgba(0xf9fafb99)
+                })
                 .border_dashed()
                 .rounded(px(24.))
                 .h(px(263.))
@@ -303,7 +423,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .justify_center()
                 .gap(px(10.))
                 .opacity(0.6)
-                .child(icon(clock, 40., p.quiet))
+                .child(icon(clock, 40., p.rail))
                 .child(caption("No instances yet", p))
                 .child(hint("This scheduled task hasn't run yet.", p)),
         )
@@ -328,7 +448,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .border_1()
             .border_color(rgb(p.line))
             .gap(px(12.))
-            .child(caption(local_date(date), p).flex_1())
+            .child(caption(local_date(date, full), p).flex_1())
             .child(hint(string(item, "status").to_owned(), p))
             .child(hint(format!("#{id}"), p)),
         );
@@ -375,7 +495,7 @@ fn schedule_boundaries() {
     ] {
         assert!(next_run(invalid, start).is_none())
     }
-    assert_eq!(local_date("unknown"), "unknown");
+    assert_eq!(local_date("unknown", false), "unknown");
     let data = json!({"tasks":vec![json!({"parentId":"p"});30]});
     assert_eq!(recent(&data, "p").len(), 24)
 }

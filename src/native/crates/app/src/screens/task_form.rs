@@ -326,12 +326,7 @@ fn submit(t: &mut Desktop, cx: &mut Cx) {
         if let Some((kind, id)) = t.work.get("trigger").split_once(':') {
             task[kind] = json!(id)
         }
-        if schedule.is_empty()
-            || schedule
-                .split_whitespace()
-                .nth(3)
-                .is_some_and(|m| m.parse::<u8>().is_ok())
-        {
+        if schedule.is_empty() || scheduled_task_instances::one_time(&schedule) {
             let ids: Vec<_> = t.work.get("blockers").split_whitespace().collect();
             if !ids.is_empty() {
                 payload["blockerTaskIds"] = json!(ids)
@@ -395,6 +390,11 @@ fn options(
         }
         "Schedule" => {
             let key = base(&t.path).to_string();
+            let default_mode = if string(original, "cronSchedule").is_empty() {
+                "none"
+            } else {
+                "custom"
+            };
             let picker = t
                 .work
                 .schedules
@@ -410,7 +410,7 @@ fn options(
                 ("picker", "Date and time"),
                 ("custom", "Cron"),
             ] {
-                row = row.child(choice(t, "schedule-mode", name, v, "", p, cx))
+                row = row.child(choice(t, "schedule-mode", name, v, default_mode, p, cx))
             }
             for (label, s) in [
                 ("15 min", "*/15 * * * *"),
@@ -427,7 +427,7 @@ fn options(
                 }))
             }
             panel = panel.child(row);
-            return match t.work.get("schedule-mode") {
+            return match t.work.or("schedule-mode", default_mode) {
                 "picker" => panel.child(picker),
                 "custom" => panel.child(field_row(
                     t,
@@ -437,7 +437,7 @@ fn options(
                     p,
                     cx,
                 )),
-                _ => panel.child(hint(string(original, "cronSchedule").to_owned(), p)),
+                _ => panel,
             };
         }
         "Wait for" => {

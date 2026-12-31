@@ -70,6 +70,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             let work = r::get_account_paused_work().send(&api).await?;
             let mut data = serde_json::to_value(&work)?;
             data["tasks"] = json!(tasks.tasks);
+            if !list(&data, "tasks").is_empty() {
+                data["clock24"] = json!(scheduled_task_instances::clock_24(&api).await);
+            }
             data["total"] = json!(tasks.total.unwrap_or_default() + work.total.unwrap_or_default());
             Ok(data)
         },
@@ -142,7 +145,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 }
                 "slackChannels" => format!("Connected to {name}"),
                 _ if a["cronSchedule"].is_string() => {
-                    format!("Schedule, {}, in {name}", string(a, "cronSchedule"))
+                    format!(
+                        "Schedule, {}, in {name}",
+                        scheduled_task_instances::description(
+                            string(a, "cronSchedule"),
+                            data["clock24"] == true
+                        )
+                    )
                 }
                 _ => format!("Task not begun in {name}"),
             };
