@@ -27,6 +27,12 @@ use std::ops::Range;
 use std::prelude::v1::test;
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Optional system file list reader for regular paste in a composer.
+#[cfg(target_os = "linux")]
+pub struct ClipboardFiles(pub fn() -> Vec<std::path::PathBuf>);
+#[cfg(target_os = "linux")]
+impl Global for ClipboardFiles {}
+
 pub enum EditorEvent {
     Changed,
     Submit(String),

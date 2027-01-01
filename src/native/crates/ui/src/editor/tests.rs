@@ -293,3 +293,29 @@ fn caret_blink_restarts_after_input(cx: &mut TestAppContext) {
     expect(&v, cx, "x", "x", 1, 1);
     v.read_with(cx, |v, _| assert!(!v.caret_hidden));
 }
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn regular_composer_paste_prefers_files_but_plain_paste_never_attaches(cx: &mut TestAppContext) {
+    let (v, cx) = field(cx, false, "");
+    let attached = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = attached.clone();
+    cx.update(|_, app| {
+        app.set_global(ClipboardFiles(|| vec!["/tmp/demo.txt".into()]));
+        app.write_to_clipboard(ClipboardItem::new_string("plain".into()));
+        app.subscribe(&v, move |_, event: &EditorEvent, _| {
+            if let EditorEvent::Attach(entries) = event
+                && let [ClipboardEntry::ExternalPaths(paths)] = entries.as_slice()
+            {
+                assert_eq!(paths.0[0], std::path::Path::new("/tmp/demo.txt"));
+                seen.set(seen.get() + 1);
+            }
+        })
+        .detach();
+    });
+    expect(&v, cx, "ctrl-v", "plain", 5, 5);
+    cx.update(|_, app| v.update(app, |v, _| v.mode = Mode::Composer));
+    expect(&v, cx, "ctrl-v", "plain", 5, 5);
+    expect(&v, cx, "ctrl-shift-v", "plainplain", 10, 10);
+    assert_eq!(attached.get(), 1);
+}

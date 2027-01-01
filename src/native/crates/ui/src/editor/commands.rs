@@ -245,6 +245,19 @@ impl Editor {
                 }
             }
             Paste | PastePlain => {
+                #[cfg(target_os = "linux")]
+                if cmd == Paste
+                    && self.mode == Mode::Composer
+                    && let Some(files) = cx.try_global::<ClipboardFiles>()
+                {
+                    let paths = (files.0)();
+                    if !paths.is_empty() {
+                        cx.emit(EditorEvent::Attach(vec![ClipboardEntry::ExternalPaths(
+                            ExternalPaths(paths.into_iter().collect()),
+                        )]));
+                        return;
+                    }
+                }
                 if let Some(item) = cx.read_from_clipboard() {
                     if cmd == PastePlain {
                         if let Some(t) = item.text() {

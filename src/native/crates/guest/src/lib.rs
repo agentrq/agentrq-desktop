@@ -25,7 +25,7 @@ mod linux;
 #[cfg(feature = "preview")]
 pub mod smoke;
 #[cfg(target_os = "linux")]
-pub use linux::startup_error;
+pub use linux::{clipboard_files, startup_error};
 #[cfg(target_os = "macos")]
 mod macos;
 

@@ -91,6 +91,8 @@ fn main() -> std::io::Result<()> {
         ui::fonts::install(cx.text_system());
         let updates = system::updates::Settings::installed(opts.demo);
         cx.set_global(updates);
+        #[cfg(target_os = "linux")]
+        cx.set_global(ui::editor::ClipboardFiles(guest::clipboard_files));
         if updates.enabled {
             system::register_links();
         }

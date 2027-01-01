@@ -6,15 +6,57 @@ use gtk::{gdk, prelude::*};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle};
 use wry::WebViewExtUnix;
 
+fn init_x11() -> Result<(), String> {
+    if !gtk::is_initialized() {
+        gdk::set_allowed_backends("x11");
+        gtk::init().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn local_file(uri: &str) -> Option<std::path::PathBuf> {
+    let url = url::Url::parse(uri).ok()?;
+    if url.scheme() != "file" || url.host_str().is_some() {
+        return None;
+    }
+    url.to_file_path().ok()
+}
+
+/// GPUI reads text and images on X11. Ask for the file manager's URI list
+/// explicitly so ordinary text that looks like a path stays text.
+pub fn clipboard_files() -> Vec<std::path::PathBuf> {
+    if std::env::var_os("DISPLAY").is_none() || init_x11().is_err() {
+        return Vec::new();
+    }
+    gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD)
+        .wait_for_uris()
+        .iter()
+        .filter_map(|uri| local_file(uri))
+        .collect()
+}
+
+#[test]
+fn clipboard_paths_must_be_local_file_uris() {
+    assert_eq!(
+        local_file("file:///tmp/a%20b").unwrap(),
+        std::path::Path::new("/tmp/a b")
+    );
+    for uri in [
+        "file://remote/f",
+        "https://example.org/f",
+        "/tmp/f",
+        "relative",
+    ] {
+        assert_eq!(local_file(uri), None);
+    }
+}
+
 pub fn parent(w: &impl HasWindowHandle) -> Result<(gdkx11::X11Window, WindowHandle<'_>), String> {
     let raw = HasWindowHandle::window_handle(w).map_err(|e| e.to_string())?;
     let RawWindowHandle::Xcb(id) = raw.as_raw() else {
         return Err("Side panel requires X11 or XWayland".into());
     };
-    if !gtk::is_initialized() {
-        gdk::set_allowed_backends("x11");
-        gtk::init().map_err(|e| e.to_string())?;
-    }
+    init_x11()?;
     let display = gdk::Display::default()
         .and_then(|d| d.downcast::<gdkx11::X11Display>().ok())
         .ok_or("Missing X11 display")?;
