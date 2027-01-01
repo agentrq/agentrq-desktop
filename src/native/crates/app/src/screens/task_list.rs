@@ -10,9 +10,10 @@ mod grouping;
 mod rows;
 pub(in crate::shell) use grouping::sections;
 use rows::answers_here;
+#[cfg(test)]
+use rows::made_ago;
 pub(super) use rows::{
-    answer_row, blocker_hint, made_ago, permission_preview, review_permission, row_actions,
-    task_line,
+    answer_row, blocker_hint, permission_preview, review_permission, row_actions, task_line,
 };
 use ui::tooltip::{Hint, Side};
 
@@ -110,43 +111,41 @@ pub(in crate::shell) fn section_heading(
     p: Palette,
     cx: &Context<Desktop>,
 ) -> Stateful<Div> {
+    let tone = match id {
+        "needs" => Some(Tone::Pending),
+        "stuck" => Some(Tone::Blocked),
+        "ongoing" => Some(Tone::Ongoing),
+        "notstarted" => Some(Tone::NotStarted),
+        "recent" => Some(Tone::Completed),
+        _ => None,
+    };
+    let toggle = button(format!("section-{id}"), title, p, cx, move |t, _, _| {
+        if !t.task_folds.remove(id) { t.task_folds.insert(id.into()); }
+        if !t.demo && let Ok(dir)=system::directory() && let Ok(data)=serde_json::to_vec(&t.task_folds) {
+            let _=std::fs::write(dir.join("task-sections.json"),data);
+        }
+    })
+    .aria_expanded(!folded)
+    .gap(px(8.)).h(px(32.))
+    .when_some(tone, |d,tone| d.child(row().size(px(20.)).child(icons::mark(tone,p,0,false))))
+    .when(id=="cron",|d|{
+        let clock = r#"<circle cx="12" cy="12" r="9" stroke-width="2"/><path d="M12 7v5l3 2" stroke-width="2"/>"#;
+        d.child(row().size(px(20.)).child(icon(clock,16.,if p.stage==theme::DARK.stage{0x00d3f2}else{0x00b8db})))
+    })
+    .child(ui::rows::tracked(&title.to_uppercase(),10.,1.,p.quiet,FontWeight::SEMIBOLD))
+    .child(badge(count,p))
+    .when(folded,|d|d.child(icon(r#"<path d="M9 6l6 6-6 6" stroke-width="2"/>"#,12.,p.quiet)));
     row()
         .id(format!("heading-{id}"))
         .role(Role::Heading)
         .aria_level(2)
         .aria_label(format!("{title}, {count}"))
-        .child(
-            button(format!("section-{id}"), title, p, cx, move |t, _, _| {
-                if !t.task_folds.remove(id) {
-                    t.task_folds.insert(id.into());
-                }
-                if !t.demo
-                    && let Ok(dir) = system::directory()
-                    && let Ok(data) = serde_json::to_vec(&t.task_folds)
-                {
-                    let _ = std::fs::write(dir.join("task-sections.json"), data);
-                }
-            })
-            .aria_expanded(!folded)
-            .gap(px(8.))
-            .h(px(28.))
-            .w_full()
-            .child(ui::rows::tracked(
-                &title.to_uppercase(),
-                10.,
-                1.,
-                p.quiet,
-                FontWeight::SEMIBOLD,
-            ))
-            .child(badge(count, p))
-            .when(folded, |d| {
-                d.child(icon(
-                    r#"<path d="M9 6l6 6-6 6" stroke-width="2"/>"#,
-                    12.,
-                    p.quiet,
-                ))
-            }),
-        )
+        .gap(px(16.))
+        .when(!folded, |d| d.mb(px(2.)))
+        .child(toggle)
+        .when(id == "stuck", |d| {
+            d.child(text("Blocked, or the agent is offline", 11., 16., p.muted).truncate())
+        })
 }
 
 pub(in crate::shell) fn empty_label(filter: &str) -> &'static str {
@@ -718,7 +717,7 @@ impl Desktop {
             _ => label(filter).into(),
         };
         let toolbar = self.task_toolbar(&shared, &member, &suffix, narrow, p, cx);
-        let pad = 16.;
+        let pad = if narrow { 24. } else { 16. };
         let mut items = Vec::new();
         let mut position = 0;
         let tasks = if team && !self.demo {
@@ -740,6 +739,14 @@ impl Desktop {
         };
         let candidates = (0..tasks.len()).filter(|&i| {
             let t = &tasks[i];
+            // The server's pending page can exclude an assignment without a card.
+            if filter == "pending"
+                && t.status == "notstarted"
+                && t.human
+                && order.is_some_and(|o| !o.contains_key(&t.key.id))
+            {
+                return false;
+            }
             !team
                 || (self.team_matches(t, &member, &shared)
                     && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1")))
@@ -805,7 +812,14 @@ impl Desktop {
             }
         }
         if items.is_empty() {
-            headings.insert(0, empty_label(filter));
+            headings.insert(
+                0,
+                if self.connection.offline {
+                    "Server is offline."
+                } else {
+                    empty_label(filter)
+                },
+            );
             items.push(("empty", 0, None));
         }
         let next = self
@@ -899,7 +913,9 @@ impl Desktop {
                     .when(narrow && index + 1 == count, |d| d.pb(px(80.)));
                 if let Some(i) = task {
                     let filter = crate::model::filter(&this.path);
-                    let task = &this.search_tasks()[i];
+                    let Some(task) = this.search_tasks().get(i) else {
+                        return section.into_any_element();
+                    };
                     let space = if team {
                         this.connection
                             .team_spaces
@@ -924,7 +940,7 @@ impl Desktop {
                     let activity = if waiting {
                         "Waiting for you in its terminal"
                     } else {
-                        label(status)
+                        label(&task.status)
                     };
                     let writable = !team && !this.board.archived.contains(&task.key.space);
                     let actions = (!narrow && writable).then(|| {
@@ -945,9 +961,10 @@ impl Desktop {
                     } else {
                         &this.board.spaces
                     };
-                    let forks = space.is_some_and(|s| {
-                        !s.parent.is_empty() || spaces.iter().any(|w| w.parent == s.id)
-                    });
+                    let forks = !team
+                        && space.is_some_and(|s| {
+                            !s.parent.is_empty() || spaces.iter().any(|w| w.parent == s.id)
+                        });
                     let line = task_line(this, task, space, narrow, false, forks, actions, p);
                     let selected = task.key.clone();
                     let context = selected.clone();
@@ -1080,11 +1097,27 @@ impl Desktop {
                         } else {
                             this.board.space(root)
                         };
-                        let name = space.map_or(root.as_str(), |s| s.name.as_str());
+                        let name = this
+                            .team_shares()
+                            .iter()
+                            .find(|s| team && s.id.as_ref() == Some(root))
+                            .map(sidebar::shared_name)
+                            .unwrap_or_else(|| space.map_or(root.as_str(), |s| s.name.as_str()));
                         let path = format!("/workspaces/{root}/tasks/new");
+                        if bare && index == 0 {
+                            section = section.pt(px(2.));
+                        }
+                        if index > 0 && items[index - 1].2.is_some() {
+                            section = section.pt(px(4.));
+                        }
                         let mut part = row()
                             .id(id.clone())
                             .group("workspace-heading")
+                            .child(row().size(px(20.)).child(icon(
+                                icons::WORKSPACE_ICON,
+                                16.,
+                                p.quiet,
+                            )))
                             .h(px(28.))
                             .gap(px(8.))
                             .child(
@@ -1092,7 +1125,7 @@ impl Desktop {
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate(),
                             )
-                            .child(div().flex_1().h(px(1.)).bg(rgb(p.line)));
+                            .child(div().flex_1());
                         if !team && space.is_some() && !this.board.archived.contains(root) {
                             let label = format!("New task in {name}");
                             part = part.child(

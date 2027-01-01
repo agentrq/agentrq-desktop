@@ -111,7 +111,9 @@ pub(in crate::shell) fn task_line(
             })
     };
     if split && fork.is_some() {
-        meta = meta.child(fork_label())
+        meta = meta
+            .child(fork_label())
+            .when(!said.is_empty(), |d| d.child(text("·", 11., 16., p.quiet)))
     }
     if !said.is_empty() {
         let ink = if task.status == "rejected" {
@@ -252,9 +254,10 @@ pub(in crate::shell) fn row_actions(
     p: Palette,
     cx: &Context<Desktop>,
 ) -> Div {
+    let picked = std::rc::Rc::new(task.clone());
     let mut bar = Vec::new();
     let mut add = |title: &'static str, path: &'static str, action: RowAction| {
-        let picked = task.clone();
+        let picked = picked.clone();
         let weight = if matches!(action, RowAction::Order(_)) {
             3
         } else {
@@ -299,7 +302,7 @@ pub(in crate::shell) fn row_actions(
                     }
                     RowAction::Move | RowAction::Delete => {
                         t.selected = key;
-                        t.picked = Some(picked.clone());
+                        t.picked = Some((*picked).clone());
                         if matches!(action, RowAction::Move) {
                             t.move_dialog(false, p, w, cx);
                         } else {
@@ -387,6 +390,89 @@ pub(in crate::shell) fn row_actions(
             .opacity(0.)
             .group_hover(group, |d| d.opacity(1.))
             .children(bar)
+    }
+}
+
+/// Keep values as written (especially large numbers). Ambiguous duplicate
+/// names or malformed JSON stay verbatim, so no argument silently vanishes.
+fn command_text(input: &str) -> Option<String> {
+    use serde_json::{Deserializer, Value};
+    if !serde_json::from_str::<Value>(input).ok()?.is_object() {
+        return None;
+    }
+    let mut rest = input.trim().strip_prefix('{')?.trim_start();
+    let mut fields = Vec::new();
+    let mut seen = HashSet::new();
+    while rest != "}" {
+        let mut keys = Deserializer::from_str(rest).into_iter::<String>();
+        let key = keys.next()?.ok()?;
+        if !seen.insert(key.clone()) {
+            return None;
+        }
+        rest = rest[keys.byte_offset()..]
+            .trim_start()
+            .strip_prefix(':')?
+            .trim_start();
+        let mut values = Deserializer::from_str(rest).into_iter::<Value>();
+        let value = values.next()?.ok()?;
+        fields.push((key, value, &rest[..values.byte_offset()]));
+        rest = rest[values.byte_offset()..].trim_start();
+        if let Some(tail) = rest.strip_prefix(',') {
+            rest = tail.trim_start()
+        }
+    }
+    let mut lines = Vec::new();
+    let primary = [
+        "command",
+        "file_path",
+        "filePath",
+        "notebook_path",
+        "path",
+        "url",
+    ]
+    .into_iter()
+    .find_map(|key| {
+        fields
+            .iter()
+            .position(|(k, v, _)| k == key && v.as_str().is_some_and(|s| !s.trim().is_empty()))
+    });
+    if let Some(i) = primary {
+        lines.push(crate::records::visible(fields[i].1.as_str()?));
+    }
+    for (i, (key, _, raw)) in fields.into_iter().enumerate() {
+        if Some(i) == primary {
+            continue;
+        }
+        let name = if !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+        {
+            key
+        } else {
+            serde_json::to_string(&key).ok()?
+        };
+        lines.push(crate::records::visible(&format!("{name}: {raw}")));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+#[test]
+fn command_line_preserves_arguments_and_never_drops_duplicate_fields() {
+    assert_eq!(
+        command_text(r#"{"command":"npm test","timeout":5}"#).as_deref(),
+        Some("npm test\ntimeout: 5")
+    );
+    assert_eq!(
+        command_text(r#"{ "depth": 123456789101112131415, "wide":true }"#).as_deref(),
+        Some("depth: 123456789101112131415\nwide: true")
+    );
+    assert_eq!(
+        command_text(r#"{"path":"a","unusual key":"b"}"#).as_deref(),
+        Some("a\n\"unusual key\": \"b\"")
+    );
+    for raw in ["cargo test", "{}", "{", r#"{"command":"a","command":"b"}"#] {
+        assert_eq!(command_text(raw), None);
     }
 }
 
@@ -550,16 +636,18 @@ pub(in crate::shell) fn answer_row(
     let mut line = row().w_full().gap(px(6.)).pb(px(4.));
     let mut allow = task.proposal;
     if let Some(q) = &task.permission {
-        let (input, whole) = compact_input(&q.input);
+        let command = command_text(&q.input);
+        let (input, whole) = compact_input(command.as_deref().unwrap_or(&q.input));
         allow = q.whole && whole && !input.is_empty() && !q.tool.is_empty();
-        let mut preview = column().flex_1().min_w_0().gap(px(2.));
-        // Keep the full name in the command block, including when hover controls
-        // obscure the title line. Never truncate the text above a verdict.
-        preview = preview.child(
-            text(q.tool.clone(), 11., 16., p.ink)
-                .font_weight(FontWeight::SEMIBOLD)
-                .whitespace_normal(),
-        );
+        let mut preview = column().flex_1().min_w_0().gap(px(4.)).py(px(4.));
+        // A long tool name can be truncated beside the task title.
+        if q.tool.encode_utf16().count() > 16 || input.is_empty() {
+            preview = preview.child(
+                text(q.tool.clone(), 11., 16., p.ink)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_normal(),
+            );
+        }
         if !input.is_empty() {
             preview = preview.child(
                 text(input, 11., 16., p.button)
@@ -595,9 +683,18 @@ pub(in crate::shell) fn answer_row(
         }
         line = line
             .items_start()
-            .p(px(6.))
+            .pl(px(8.))
+            .pr(px(4.))
+            .py(px(0.))
+            .mb(px(8.))
+            .border_1()
+            .border_color(rgb(p.line))
             .rounded(px(6.))
-            .bg(rgb(p.hover))
+            .bg(rgb(if p.stage == theme::DARK.stage {
+                0x09090b
+            } else {
+                0xf9fafb
+            }))
             .child(preview);
     } else {
         line = line.justify_end()
@@ -671,8 +768,57 @@ pub(in crate::shell) fn answer_row(
             );
         }
     }
-    line.child(controls.child(button(format!("review-{id}"),"Review",p,cx,move|t,_,cx|{
+    let review=button(format!("review-{id}"),"Review",p,cx,move|t,_,cx|{
         cx.stop_propagation();t.visit(path.clone())
     }).size(px(24.)).justify_center().tooltip(ui::tooltip::title("Review"))
-      .child(icon(r#"<path stroke-width="2" d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.75" stroke-width="2"/>"#,16.,p.quiet))))
+      .child(icon(r#"<path stroke-width="2" d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.75" stroke-width="2"/>"#,16.,p.quiet));
+    line.child(controls.child(review))
+}
+
+#[test]
+fn task_needs_follow_the_newest_word_and_unanswered_card() {
+    use serde_json::json;
+    let make =
+        |messages: serde_json::Value| {
+            crate::records::summary(serde_json::from_value(json!({
+        "id":"t","workspaceId":"w","status":"ongoing","agent":"runner","messages":messages
+    })).unwrap()).unwrap()
+        };
+    let card = |id: &str, status: &str| json!({"id":id,"metadata":{"type":"permission_request","status":status,"toolName":"Shell","inputPreview":"cargo test","requestId":id}});
+    let q = json!({"text":"Which one?  ","sender":"agent","createdAt":"2026-12-30T12:12:00Z"});
+    let usage = json!({"metadata":{"type":"usage"}});
+    let task = make(json!([q, usage]));
+    assert_eq!(task.agent, "runner");
+    assert_eq!(said(&task), "Asks you");
+    assert!(task.last_word.is_some());
+    let mut report = make(json!([usage]));
+    report.keep_last_word(&task);
+    assert_eq!(said(&report), "Asks you");
+    for m in [
+        json!({"sender":"human","text":"Question?"}),
+        json!({"sender":"agent"}),
+        json!({"sender":"agent","text":"Pick?","metadata":{"type":"elicitation_request","status":"pending","expiresAt":"2020-01-01T00:00:00Z"}}),
+    ] {
+        assert_eq!(said(&make(json!([m]))), "");
+    }
+    let mut t = make(json!([card("1", "pending"), card("2", "pending")]));
+    assert_eq!(t.permission.as_ref().unwrap().request, "2");
+    assert_eq!(said(&t), "Asks to use Shell");
+    let next = make(json!([card("1", "pending"), card("2", "approved")]));
+    assert_ne!(answer_id(&t), answer_id(&next));
+    assert_eq!(next.permission.unwrap().request, "1");
+    t.permission = None;
+    t.status = "notstarted".into();
+    assert_eq!(said(&t), "For you");
+    t.pending = false;
+    t.asks = true;
+    t.status = "rejected".into();
+    assert_eq!(said(&t), "Rejected");
+    t.status = "completed".into();
+    assert_eq!(said(&t), "");
+    t.status = "paused".into();
+    t.schedule = "0 * * * *".into();
+    t.asks = false;
+    assert_eq!(said(&t), "Hourly");
+    assert_eq!(made_ago(&t, chrono::Utc::now()), "");
 }

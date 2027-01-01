@@ -454,7 +454,7 @@ fn keyboard_can_reach_the_last_task_and_return_from_its_menu(cx: &mut TestAppCon
     cx.simulate_resize(size(px(460.), px(640.)));
     cx.simulate_accessibility_activation();
     tree(cx);
-    cx.simulate_keystrokes("tab tab tab tab");
+    cx.simulate_keystrokes("tab tab tab tab tab tab");
     assert_eq!(focused_label(cx), "Task 0");
     cx.simulate_keystrokes("end");
     assert_eq!(focused_label(cx), "Task 4999");
@@ -694,7 +694,7 @@ fn keyboard_focus_stays_on_its_task_when_one_arrives_above(cx: &mut TestAppConte
     cx.simulate_resize(size(px(460.), px(640.)));
     cx.simulate_accessibility_activation();
     tree(cx);
-    cx.simulate_keystrokes("tab tab tab tab down down");
+    cx.simulate_keystrokes("tab tab tab tab tab tab down down");
     assert_eq!(focused_label(cx), "Task 2");
     cx.update(|_, cx| {
         app.update(cx, |t, cx| {
@@ -1088,6 +1088,8 @@ fn pending_task_answers_dispatch_once_to_the_correct_request(cx: &mut TestAppCon
     ] {
         let (key, rx) = cx.update(|_, cx| {
             app.update(cx, |d, cx| {
+                // Each case starts a fresh decision, not a second answer for the previous one.
+                d.connection.answering.clear();
                 let mut task = ongoing("Approval", 0.);
                 task.pending = true;
                 task.proposal = !permission;
@@ -1551,11 +1553,19 @@ fn list_verdict_reaches_loopback_once_and_can_retry_a_refusal(cx: &mut TestAppCo
                 }
             }
             assert_eq!(focused_label(cx), label);
-            cx.simulate_keystrokes("enter enter");
+            for _ in 0..2 {
+                let keystroke = gpui::Keystroke::parse("enter").unwrap();
+                cx.simulate_event(gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                });
+                cx.simulate_event(gpui::KeyUpEvent { keystroke });
+            }
         }
         let mut sent = std::iter::from_fn(|| rx.try_recv().ok())
             .filter(|v| matches!(v, Command::Permission(..)));
-        let cmd = sent.next().expect("verdict");
+        let cmd = sent.next().expect(label);
         assert!(sent.next().is_none());
         let refused = label == "Allow";
         rt.block_on(async {
@@ -1597,4 +1607,30 @@ fn list_verdict_reaches_loopback_once_and_can_retry_a_refusal(cx: &mut TestAppCo
     assert!(
         !std::iter::from_fn(|| rx.try_recv().ok()).any(|v| matches!(v, Command::Permission(..)))
     );
+}
+
+#[gpui::test]
+fn fold_is_shared_across_feeds_and_new_task_uses_parent(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    click_task_button(cx, "Working");
+    assert!(cx.debug_bounds("Compare nightly observations").is_none());
+    cx.update(|w, cx| {
+        app.update(cx, |d, cx| {
+            d.visit("/workspaces/w0".into());
+            cx.notify()
+        });
+        w.draw(cx).clear(cx)
+    });
+    assert!(cx.debug_bounds("Compare nightly observations").is_none());
+    click_task_button(cx, "Working");
+    assert!(cx.debug_bounds("Compare nightly observations").is_some());
+    cx.update(|_, cx| {
+        app.update(cx, |d, cx| {
+            d.visit("/tasks/active".into());
+            cx.notify()
+        })
+    });
+    click_task_button(cx, "New task in Observatory");
+    cx.update(|_, cx| assert_eq!(app.read(cx).path, "/workspaces/w0/tasks/new"));
 }

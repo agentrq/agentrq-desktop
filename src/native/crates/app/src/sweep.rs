@@ -692,6 +692,10 @@ impl Data {
                 if state == Changed && req.target.contains("status=notstarted") =>
             {
                 let mut rows: Value = serde_json::from_str(&self.tasks).unwrap();
+                // These two rows exercise queue steps, not human assignments.
+                for row in rows["tasks"].as_array_mut().unwrap() {
+                    row["assignee"] = json!("agent");
+                }
                 rows["tasks"][1]["sortOrder"] = json!(10);
                 rows["tasks"][0]["sortOrder"] =
                     self.detail.lock().unwrap()["task"]["sortOrder"].clone();
@@ -2003,6 +2007,13 @@ fn pointer_sweep(cx: &mut TestAppContext) {
             let path = "/tasks/notstarted";
             let mut board = h.board().unwrap();
             board.tasks[0].proposal = matches!(label, "Allow" | "Deny");
+            // Inline reordering belongs to the workspace's agent queue.
+            if !menu {
+                for task in &mut board.tasks {
+                    task.human = false;
+                    task.pending = false;
+                }
+            }
             let (app, win, rx) = h.open(cx, path, board);
             win.simulate_resize(gpui::size(px(1280.), px(860.)));
             let tree = h.settle(&app, win, &rx);
@@ -2359,6 +2370,9 @@ fn opener_sweep(cx: &mut TestAppContext) {
                     | "cargo test --test clock"
                     | "Backlog"
                     | "Not started"
+                    | "Needs you"
+                    | "Stuck"
+                    | "Working"
                     | "Ongoing"
                     | "Blocked"
                     | "Completed"

@@ -502,6 +502,8 @@ impl Board {
             "Verify timestamps",
         ]
             .into_iter().enumerate().map(|(i,title)|Task{key:Key{space:format!("w{i}"),id:format!("t{i}")},title:title.into(),
+            agent:["codex-acp","claude-code","gemini-cli","Observatory Bot"][i].into(),
+            permission:(i==1).then(||Permission{message:"m1".into(),request:"r1".into(),tool:"Shell".into(),input:"cargo test".into(),whole:true,description:String::new()}),
             status:if i==1{"blocked"}else{"ongoing"}.into(),owner:if i%2==0{"Kai Patel"}else{"Ola Chen"}.into(),age:"1h".into(),pending:i==1,..Default::default()
         }).collect();
         Self {

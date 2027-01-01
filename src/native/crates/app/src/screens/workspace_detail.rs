@@ -754,7 +754,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                                 task,
                                 space,
                                 small,
-                                !wide && !small,
+                                !wide,
                                 forks,
                                 (!small && !readonly).then(actions),
                                 p,

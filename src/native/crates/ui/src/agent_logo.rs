@@ -109,9 +109,12 @@ fn tinted(data: &[u8], invert: bool, gray: bool) -> Option<Vec<u8>> {
     let mut pixels = image::load_from_memory(data).ok()?.to_rgba8();
     for pixel in pixels.pixels_mut() {
         if invert {
-            for c in &mut pixel.0[..3] {
-                *c = 255 - *c
-            }
+            // Screen blending a monochrome glyph: black contributes nothing.
+            // Fold brightness into coverage so its white backing disappears
+            // after inversion, including on the sidebar and hover surfaces.
+            let coverage = 255 - pixel[0];
+            pixel[3] = (u16::from(pixel[3]) * u16::from(coverage) / 255) as u8;
+            pixel.0[..3].fill(255);
         }
         if gray {
             let l = (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32)
@@ -229,6 +232,14 @@ pub fn agent_logo(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dark_monochrome_is_a_mask_without_a_solid_backing() {
+        let data = tinted(find("codex").unwrap().bytes, true, false).unwrap();
+        let pixels = image::load_from_memory(&data).unwrap().to_rgba8();
+        assert!(pixels.pixels().any(|p| p[3] > 200));
+        assert!(pixels.pixels().all(|p| p[3] == 0 || p[0] == 255));
+        assert!(pixels.pixels().filter(|p| p[3] == 0).count() > 1000);
+    }
     #[test]
     fn known_agents_aliases_and_initials() {
         for (key, file) in [
