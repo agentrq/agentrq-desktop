@@ -131,3 +131,41 @@ fn file_counts_and_sizes() {
     assert_eq!(metadata(0, 0), "0 files · 0 bytes");
     assert_eq!(metadata(3, 1536), "3 files · 1.5 KB");
 }
+
+pub const TEMPLATE: &str = "---\nname: \ndescription: Use when \n---\n\n";
+pub const FRONTMATTER: &str =
+    "The frontmatter's name and description name the skill and say when to use it.";
+pub fn import_error(link: &str, host: &str) -> Option<String> {
+    if link.is_empty() {
+        return Some("Enter a link to a GitHub or GitLab repository.".into());
+    }
+    let host = if host.is_empty() { "gitlab.com" } else { host };
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    let link = link.to_ascii_lowercase();
+    let github = link.strip_prefix("https://github.com/");
+    let path =
+        github.or_else(|| link.strip_prefix(&format!("https://{}/", host.to_ascii_lowercase())));
+    let ok = path.is_some_and(|path| {
+        let path = path.strip_suffix('/').unwrap_or(path);
+        let (repo, tree) = path
+            .split_once(if github.is_some() {
+                "/tree/"
+            } else {
+                "/-/tree/"
+            })
+            .map_or((path, None), |(r, t)| (r, Some(t)));
+        let parts = repo.split('/').collect::<Vec<_>>();
+        let count_ok = if github.is_some() {
+            parts.len() == 2
+        } else {
+            parts.len() >= 2 && !parts.contains(&"-")
+        };
+        count_ok && parts.iter().all(|s| valid(s)) && tree.is_none_or(|t| t.split('/').all(valid))
+    });
+    (!ok).then(||format!("Expected https://github.com/owner/repo or https://{host}/group/project, optionally …/tree/<ref>/<path>"))
+}

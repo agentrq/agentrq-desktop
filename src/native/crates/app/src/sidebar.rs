@@ -614,6 +614,143 @@ impl Desktop {
         let id = self.team().trim_start_matches("/teams/").to_owned();
         self.connection.last_pages.insert(id, self.path.clone());
     }
+    pub(super) fn team_name_control(
+        &self,
+        sidebar: bool,
+        name: &str,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = self.team().trim_start_matches("/teams/");
+        if let Some((team, side, editor)) = &self.connection.team_name_field
+            && *side == sidebar
+            && id == team
+        {
+            return div()
+                .min_w_0()
+                .w(px(136.))
+                .child(editor.clone())
+                .capture_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
+                    if e.keystroke.key == "escape" {
+                        t.connection.team_name_field = None;
+                        w.blur(cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }));
+        }
+        let text = text(
+            name.to_owned(),
+            11.,
+            16.5,
+            if self.dark { p.accent } else { p.ink },
+        )
+        .truncate()
+        .font_weight(FontWeight::SEMIBOLD);
+        let Some(&version) = self.connection.team_versions.get(id) else {
+            return text;
+        };
+        let before = name.to_owned();
+        let key = id.to_owned();
+        div().min_w_0().child(
+            button(
+                if sidebar {
+                    "sidebar-team-name"
+                } else {
+                    "bar-team-name"
+                },
+                format!("Rename {name}"),
+                p,
+                cx,
+                move |t, w, cx| {
+                    use gpui::Focusable;
+                    use ui::editor::{Editor, EditorEvent, Inline, Mode};
+                    let field = cx.new(|cx| {
+                        let mut editor = Editor::new(Mode::Field, "Team name", p, cx);
+                        editor.inline = Some(Inline {
+                            size: 11.,
+                            line: 16.,
+                            height: 20.,
+                            weight: FontWeight::SEMIBOLD,
+                        });
+                        editor.set_value(&before, cx);
+                        editor.select_all(cx);
+                        editor
+                    });
+                    let handle = field.focus_handle(cx);
+                    let token = field.entity_id();
+                    cx.on_blur(&handle, w, move |t, _, cx| {
+                        if t.connection
+                            .team_name_field
+                            .as_ref()
+                            .is_some_and(|(_, _, editor)| editor.entity_id() == token)
+                        {
+                            t.connection.team_name_field = None;
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    let original = before.clone();
+                    let team = key.clone();
+                    cx.subscribe(&field, move |t, _, event, cx| {
+                        let EditorEvent::Submit(value) = event else {
+                            return;
+                        };
+                        if !t
+                            .connection
+                            .team_name_field
+                            .as_ref()
+                            .is_some_and(|(_, _, e)| e.entity_id() == token)
+                        {
+                            return;
+                        }
+                        let name = value.trim().to_owned();
+                        if name.chars().count() > 128 {
+                            t.toast = Some("Use up to 128 characters for the team name.".into());
+                            cx.notify();
+                            return;
+                        }
+                        t.connection.team_name_field = None;
+                        cx.notify();
+                        if name.is_empty() || name == original {
+                            return;
+                        }
+                        let id = team.clone();
+                        boards::run(
+                            t.profile.clone(),
+                            cx,
+                            move |api| async move {
+                                client::routes::patch_teams_team_id(
+                                    &id,
+                                    &client::routes::TeamNameRequest {
+                                        name: Some(name),
+                                        version: Some(version),
+                                        ..Default::default()
+                                    },
+                                )
+                                .send(&api)
+                                .await
+                            },
+                            move |t, res, cx| {
+                                t.dispatch(Command::Teams);
+                                t.toast = Some(match res {
+                                    Ok(_) => "Team renamed".into(),
+                                    Err(e) => e.to_string(),
+                                });
+                                cx.notify()
+                            },
+                        );
+                    })
+                    .detach();
+                    t.connection.team_name_field = Some((key.clone(), sidebar, field));
+                    w.focus(&handle, cx);
+                },
+            )
+            .min_w_0()
+            .max_w_full()
+            .child(text),
+        )
+    }
     fn open_team_menu(&mut self, cx: &mut Context<Self>) {
         self.popup = Some(Popup::More);
         if self.demo || !self.connection.signed {
@@ -1618,26 +1755,45 @@ impl Desktop {
                 })
                 .child("Me"),
             )
-            .child(
-                button("team", "Team", p, cx, |t, _, cx| {
-                    if !t.team().is_empty() {
-                        t.open_team_menu(cx);
-                    } else if let Some((id, _)) = t.next_team() {
-                        t.choose_team(id.clone(), cx)
-                    } else {
-                        t.visit("/team/new".into())
-                    }
-                })
-                .px(px(8.))
-                .h_full()
-                .when(!self.team().is_empty(), |d| {
-                    d.bg(rgb(selected)).text_color(rgb(p.accent))
-                })
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(team_name),
-            )
+            .when(team_mode, |d| {
+                let name = self.next_team().map_or("", |t| t.1.as_str());
+                d.child(
+                    row()
+                        .gap(px(4.))
+                        .px(px(8.))
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .rounded(px(6.))
+                        .bg(rgb(selected))
+                        .shadow(ui::theme::shadow_sm())
+                        .text_color(rgb(p.accent))
+                        .child("Team:")
+                        .child(self.team_name_control(true, name, p, cx)),
+                )
+            })
+            .when(!team_mode, |d| {
+                d.child(
+                    button("team", "Team", p, cx, |t, _, cx| {
+                        if !t.team().is_empty() {
+                            t.open_team_menu(cx);
+                        } else if let Some((id, _)) = t.next_team() {
+                            t.choose_team(id.clone(), cx)
+                        } else {
+                            t.visit("/team/new".into())
+                        }
+                    })
+                    .px(px(8.))
+                    .h_full()
+                    .when(!self.team().is_empty(), |d| {
+                        d.bg(rgb(selected)).text_color(rgb(p.accent))
+                    })
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(team_name),
+                )
+            })
             .child(
                 button("teams", "Teams menu", p, cx, |t, _, cx| {
                     t.open_team_menu(cx)

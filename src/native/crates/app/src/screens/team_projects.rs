@@ -859,7 +859,13 @@ pub(super) fn header_action(
         .focus_visible(|d| d.opacity(1.))
         .child(icon(svg, 16., p.p.quiet))
 }
-fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
+fn project_row(
+    p: &Page,
+    project: &Value,
+    wide: bool,
+    focus: &gpui::FocusHandle,
+    cx: &Ctx<Page>,
+) -> View {
     let name = s(&project["name"]);
     let path = format!("/teams/{}/projects/{}", p.segment(2), s(&project["id"]));
     let open = path.clone();
@@ -874,8 +880,7 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
             .role(Role::Button)
             .aria_label(name.to_owned())
             .tooltip(ui::tooltip::title(name.to_owned()))
-            .focusable()
-            .tab_stop(true)
+            .track_focus(focus)
             .flex()
             .items_center()
             .w_full()
@@ -1172,6 +1177,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
         );
     }
     let mut shown = 0;
+    let mut handles = Vec::new();
     for &(key, label) in GROUPS {
         let group: Vec<_> = projects
             .iter()
@@ -1190,7 +1196,13 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .child(p.help(group.len().to_string())),
         );
         for pr in group {
-            body = body.child(project_row(p, pr, wide, cx))
+            let focus = p
+                .issue_handles
+                .entry(format!("project-{}", s(&pr["id"])))
+                .or_insert_with(|| cx.focus_handle().tab_stop(true))
+                .clone();
+            body = body.child(project_row(p, pr, wide, &focus, cx));
+            handles.push(focus);
         }
     }
     if shown == 0 {
@@ -1217,10 +1229,21 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 }
                 "escape" if typing => w.blur(cx),
                 "escape" | "/" if !typing => w.focus(&focus, cx),
-                "down" if shown > 0 && e.keystroke.modifiers == gpui::Modifiers::default() => {
-                    w.focus_next(cx)
+                "down" | "up"
+                    if !handles.is_empty()
+                        && p.mode.is_empty()
+                        && e.keystroke.modifiers == gpui::Modifiers::default() =>
+                {
+                    let at = handles.iter().position(|h| h.is_focused(w));
+                    let next = match (e.keystroke.key.as_str(), at) {
+                        ("down", None) if typing => &handles[0],
+                        ("down", Some(i)) => &handles[(i + 1).min(handles.len() - 1)],
+                        ("up", Some(0)) => &focus,
+                        ("up", Some(i)) => &handles[i - 1],
+                        _ => return,
+                    };
+                    w.focus(next, cx);
                 }
-                "up" if !typing => w.focus_prev(cx),
                 "c" if !typing
                     && !e.keystroke.modifiers.control
                     && !e.keystroke.modifiers.platform =>

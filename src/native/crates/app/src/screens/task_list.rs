@@ -622,6 +622,29 @@ impl Desktop {
         }
         (!seen.is_empty()).then_some(stack)
     }
+    pub(super) fn team_filter_button(
+        &self,
+        by: Dimension,
+        label: String,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let anchor = std::rc::Rc::new(std::cell::Cell::new(gpui::Point::<gpui::Pixels>::default()));
+        let point = anchor.clone();
+        button(by.all(), label, p, cx, move |t, _, _| {
+            t.popup = Some(Popup::TeamFilter(by, point.get()));
+        })
+        .aria_expanded(matches!(self.popup,Some(Popup::TeamFilter(current,_)) if current==by))
+        .relative()
+        .child(
+            gpui::canvas(
+                move |bounds, _, _| anchor.set(bounds.bottom_right()),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
     pub(super) fn team_options(&self, by: Dimension, p: Palette, cx: &Context<Self>) -> Div {
         let selected = screens::account::query(&self.path, by.query());
         let mut options = column();
@@ -633,13 +656,29 @@ impl Desktop {
                     t.visit(path.clone());
                     t.dismiss();
                 })
-                .min_h(px(32.))
+                .role(Role::MenuItem)
+                .aria_selected(key == selected)
+                .min_h(px(28.))
                 .px(px(8.))
+                .gap(px(8.))
                 .when(key == selected, |d| d.bg(rgb(p.hover)))
-                .when_some(self.filter_avatar(by, key, p), |d, photo| {
-                    d.gap(px(6.)).child(photo)
-                })
-                .child(text(name, 12., 16., p.button).truncate()),
+                .child(div().size(px(14.)).when(key == selected, |d| {
+                    d.child(icon(
+                        r#"<path stroke-width="2.5" d="M5 13l4 4L19 7"/>"#,
+                        14.,
+                        p.ink,
+                    ))
+                }))
+                .child(div().size(px(16.)).children(self.filter_avatar(by, key, p)))
+                .child(
+                    text(name, 12., 16., p.ink)
+                        .truncate()
+                        .font_weight(if key == selected {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        }),
+                ),
             );
         }
         options
@@ -737,6 +776,9 @@ impl Desktop {
             _ => label(filter).into(),
         };
         let mut toolbar = row().gap(px(8.));
+        if team && !shared.is_empty() && !narrow {
+            toolbar = toolbar.child(work::search_hint(p));
+        }
         if narrow {
             for (id, svg, popup) in [
                 ("Search Tasks", SEARCH, Popup::Find),
@@ -798,7 +840,42 @@ impl Desktop {
                         })
                         .size(px(32.))
                         .justify_center()
+                        .rounded(px(8.))
+                        .bg(rgb(p.stage))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .shadow(ui::theme::shadow_sm())
                         .child(icon(icons::SKILLS, 14., p.quiet)),
+                    )
+                    .when_some(
+                        self.team_shares()
+                            .iter()
+                            .filter(|w| sidebar::shared_name(w).eq_ignore_ascii_case(&shared))
+                            .find_map(|w| w.team_workspace_id.as_ref()),
+                        |d, id| {
+                            let dest = format!("{}/team-workspaces/{id}/settings", self.team());
+                            d.child(
+                                button(
+                                    "team-settings",
+                                    "Workspace Settings",
+                                    p,
+                                    cx,
+                                    move |t, _, _| t.visit(dest.clone()),
+                                )
+                                .size(px(32.))
+                                .rounded(px(8.))
+                                .justify_center()
+                                .bg(rgb(p.stage))
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .shadow(ui::theme::shadow_sm())
+                                .child(icon(
+                                    ui::icons::SETTINGS,
+                                    14.,
+                                    p.quiet,
+                                )),
+                            )
+                        },
                     )
                 })
                 .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)));
@@ -810,13 +887,7 @@ impl Desktop {
                 };
                 let label = self.team_label(by, selected);
                 toolbar = toolbar.child(
-                    button(
-                        by.all(),
-                        if selected.is_empty() {label.to_owned()} else {format!("{}, {label}",by.all())},
-                        p,
-                        cx,
-                        move |t, _, _| t.popup = Some(Popup::TeamFilter(by)),
-                    )
+                    self.team_filter_button(by,if selected.is_empty(){label.to_owned()}else{format!("{}, {label}",by.all())},p,cx)
                     .h(px(32.))
                     .px(px(8.))
                     .gap(px(6.))

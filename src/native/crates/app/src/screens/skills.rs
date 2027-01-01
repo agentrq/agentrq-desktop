@@ -1063,41 +1063,7 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
     }
     d.child(tools)
 }
-fn import_error(link: &str, host: &str) -> Option<String> {
-    if link.is_empty() {
-        return Some("Enter a link to a GitHub or GitLab repository.".into());
-    }
-    let host = if host.is_empty() { "gitlab.com" } else { host };
-    let valid = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    };
-    let link = link.to_ascii_lowercase();
-    let github = link.strip_prefix("https://github.com/");
-    let path =
-        github.or_else(|| link.strip_prefix(&format!("https://{}/", host.to_ascii_lowercase())));
-    let ok = path.is_some_and(|path| {
-        let path = path.strip_suffix('/').unwrap_or(path);
-        let (repo, tree) = path
-            .split_once(if github.is_some() {
-                "/tree/"
-            } else {
-                "/-/tree/"
-            })
-            .map_or((path, None), |(r, t)| (r, Some(t)));
-        let parts = repo.split('/').collect::<Vec<_>>();
-        let count_ok = if github.is_some() {
-            parts.len() == 2
-        } else {
-            parts.len() >= 2 && !parts.contains(&"-")
-        };
-        count_ok && parts.iter().all(|s| valid(s)) && tree.is_none_or(|t| t.split('/').all(valid))
-    });
-    (!ok).then(||format!("Expected https://github.com/owner/repo or https://{host}/group/project, optionally …/tree/<ref>/<path>"))
-}
-
+use team_ui::import_error;
 #[test]
 fn repository_links_must_match_the_configured_host_and_tree() {
     for url in [
@@ -1812,14 +1778,48 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 FontWeight::BLACK,
             ));
         } else {
-            for group in groups {
-                let name = group[1].as_str().unwrap_or_default();
-                options = options.child(link(
-                    name,
-                    format!("/teams/{}/skills?workspace={}", s.team, encode(name)),
-                    p,
-                    cx,
-                ));
+            let cache = format!("{}:{}:{}:{}", s.team, s.group, t.dark, data["groups"]);
+            if t.work
+                .team_picker
+                .as_ref()
+                .is_none_or(|(id, _)| id != &cache)
+            {
+                let items = groups
+                    .iter()
+                    .map(|group| {
+                        let name = group[1].as_str().unwrap_or_default().to_owned();
+                        ui::forms::Choice {
+                            id: name.clone(),
+                            name,
+                            detail: String::new(),
+                        }
+                    })
+                    .collect();
+                let picker = cx.new(|cx| {
+                    ui::forms::Select::new(
+                        ui::forms::SelectKind::Select,
+                        "Team workspace",
+                        items,
+                        &s.group,
+                        p,
+                        cx,
+                    )
+                });
+                let team = s.team.clone();
+                cx.subscribe(&picker, move |t, _, pick: &ui::forms::Picked, cx| {
+                    t.visit(format!(
+                        "/teams/{team}/skills?workspace={}",
+                        encode(&pick.0)
+                    ));
+                    cx.notify();
+                })
+                .detach();
+                t.work.team_picker = Some((cache, picker));
+            }
+            if let Some((_, picker)) = &t.work.team_picker {
+                options = options
+                    .gap(px(8.))
+                    .child(div().w(px(200.)).child(picker.clone()));
             }
         }
         d = d.gap(px(20.)).child(options);
@@ -1841,20 +1841,19 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
             p,
         )))
     }
-    d = d.child(import_form(t, &s, &data, p, cx));
     if t.work.enabled("New skill", false) && !s.team.is_empty() {
         let scope = s.clone();
-        d = d
-            .child(field_row(
-                t,
-                "SKILL.md",
-                "---\nname: \ndescription: \n---\n",
-                8,
-                p,
-                cx,
-            ))
-            .child(chip("Create skill", true, p, cx, move |t, _, cx| {
+        let input = t.field("SKILL.md", team_ui::TEMPLATE, 12, p, cx);
+        let busy = t.work.saving;
+        let disabled = busy || input.read(cx).value().trim().is_empty();
+        let create = ui::forms::Action::Primary.render(
+            "create-team-skill",
+            if busy { "Creating…" } else { "Create" },
+            p,
+            disabled,
+            cx.listener(move |t, _, _, cx| {
                 let content = t.work.value("SKILL.md", cx);
+                let destination = scope.clone();
                 t.save(
                     call!(
                         r::post_teams_team_id_team_workspaces_team_workspace_id_skills(
@@ -1864,11 +1863,53 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                         )
                         .json(&json!({"content":content}))
                     ),
-                    saved,
+                    move |t, data, cx| {
+                        t.work.set("New skill", "false");
+                        t.work.fields.remove(&t.work.key("SKILL.md"));
+                        let name = string(&data["skill"], "name");
+                        if !name.is_empty() {
+                            t.visit(destination.route(name, "SKILL.md"));
+                        } else {
+                            saved(t, data, cx);
+                        }
+                    },
                     cx,
                 )
-            }))
+            }),
+        );
+        let cancel = ui::forms::Action::Cancel.render(
+            "cancel-team-skill",
+            "Cancel",
+            p,
+            busy,
+            cx.listener(|t, _, _, cx| {
+                t.work.set("New skill", "false");
+                cx.notify()
+            }),
+        );
+        d = d.child(
+            column()
+                .gap(px(8.))
+                .when(!t.work.compact, |d| {
+                    d.p(px(16.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(p.hover))
+                })
+                .child(ui::rows::tracked(
+                    "SKILL.MD",
+                    9.,
+                    0.9,
+                    p.muted,
+                    FontWeight::BLACK,
+                ))
+                .child(team_ui::field(input, 12, p, cx).flex_none())
+                .child(text(team_ui::FRONTMATTER, 10., 15., p.quiet).whitespace_normal())
+                .child(actions().justify_end().child(cancel).child(create)),
+        );
     }
+    d = d.child(import_form(t, &s, &data, p, cx));
     if s.team.is_empty() {
         let id = s.ws.clone();
         watch_list(
@@ -1902,7 +1943,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         let mut entries = column().border_t_1().border_color(rgb(p.line));
         for skill in rows {
             let name = string(skill, "name");
-            let dest = s.route(name, "");
+            let dest = s.route(name, "SKILL.md");
             let open = button(
                 format!("skill-{name}"),
                 name.to_owned(),

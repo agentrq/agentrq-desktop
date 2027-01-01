@@ -600,23 +600,61 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
         .gap(px(20.))
         .child(row().child(team_ui::primary(toggle, "New skill", p.p)));
     b = match p.mode.as_str() {
-        "create" => b
-            .child(p.area("content", "SKILL.md", "", cx))
-            .child(p.button("Create", cx, |p, _, cx| {
-                p.run(
-                    request!(
-                        r::post_teams_team_id_team_workspaces_team_workspace_id_skills(
-                            &p.segment(2),
-                            &p.segment(4),
-                            &Default::default()
-                        )
-                        .json(&json!({"content":p.value("content",cx)}))
+        "create" => {
+            let (editor, _) = p.input_editor(
+                "content",
+                "SKILL.md",
+                team_ui::TEMPLATE,
+                ui::editor::Mode::TextArea(12),
+                cx,
+            );
+            let disabled = editor.read(cx).value().trim().is_empty();
+            let create = p.action(
+                ui::forms::Action::Primary,
+                disabled,
+                if p.busy { "Creating…" } else { "Create" },
+                cx,
+                |p, _, cx| {
+                    p.run(
+                        request!(
+                            r::post_teams_team_id_team_workspaces_team_workspace_id_skills(
+                                &p.segment(2),
+                                &p.segment(4),
+                                &Default::default()
+                            )
+                            .json(&json!({"content":p.fields["content"].read(cx).value()}))
+                        ),
+                        |p, data, cx| {
+                            done(p, Value::Null, cx);
+                            if let Some(id) = data["skill"]["id"].as_str() {
+                                p.choices.insert("skill".into(), id.into());
+                                p.choices.insert("path".into(), "SKILL.md".into());
+                            }
+                        },
+                        cx,
+                    )
+                },
+            );
+            b.child(
+                col()
+                    .gap(px(8.))
+                    .child(ui::rows::tracked(
+                        "SKILL.MD",
+                        9.,
+                        0.9,
+                        p.p.muted,
+                        FontWeight::BLACK,
+                    ))
+                    .child(team_ui::field(editor, 12, p.p, cx).flex_none())
+                    .child(line(team_ui::FRONTMATTER, 10., 15., p.p.quiet))
+                    .child(
+                        row()
+                            .justify_end()
+                            .child(p.choose("Cancel", "", cx))
+                            .child(create),
                     ),
-                    done,
-                    cx,
-                )
-            }))
-            .child(p.choose("Cancel", "", cx)),
+            )
+        }
         _ => b,
     };
     b = b.child(import_skills(p, cx));
@@ -634,6 +672,7 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
             move |p, _| {
                 p.set_mode("");
                 p.choices.insert("skill".into(), id.clone());
+                p.choices.insert("path".into(), "SKILL.md".into());
             },
         );
         entries = entries.child(team_ui::entry(open, item, p.p));
@@ -668,6 +707,18 @@ fn import_skills(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let url = p.value("url", cx);
     let report = &p.data["skillDiscovery"];
     let choosing = report["url"] == url && !list(&report["candidates"]).is_empty();
+    let checkbox = |key: String, label: &str, on: bool| {
+        ui::forms::Toggle::CheckBox.render(
+            key.clone(),
+            label,
+            on,
+            p.p,
+            cx.processor(move |p, next: bool, _, cx| {
+                p.choices.insert(key.clone(), next.to_string());
+                cx.notify();
+            }),
+        )
+    };
     let mut selection = Vec::new();
     if choosing {
         let repo = s(&report["sourceRepo"]);
@@ -681,33 +732,42 @@ fn import_skills(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             p.checked(&format!("candidate:{path}"), default)
         });
         let all = !paths.is_empty() && paths.len() == selection.len();
-        body = body.child(p.action(
-            ui::forms::Action::Primary,
-            paths.is_empty(),
+        body = body.child(ui::forms::Toggle::CheckBox.render(
+            "all-team-skills",
             &format!("All · {} of {} on", selection.len(), paths.len()),
-            cx,
-            move |p, _, _| {
+            all,
+            p.p,
+            cx.processor(move |p, next: bool, _, cx| {
                 for path in &paths {
                     p.choices
-                        .insert(format!("candidate:{path}"), (!all).to_string());
+                        .insert(format!("candidate:{path}"), next.to_string());
                 }
-            },
+                cx.notify();
+            }),
         ));
-        for v in list(&report["candidates"]) {
+        let mut candidates = list(&report["candidates"]).iter().collect::<Vec<_>>();
+        candidates.sort_by_key(|v| s(&v["path"]));
+        for v in candidates {
             let path = s(&v["path"]);
             let key = format!("candidate:{path}");
             let reason = s(&v["reason"]);
             body = if reason.is_empty() {
-                body.child(p.toggle(&key, path, p.checked(&key, report["tooLarge"] != true), cx))
+                let on = p.checked(&key, report["tooLarge"] != true);
+                body.child(
+                    row()
+                        .child(checkbox(key, path, on))
+                        .when_some(v["totalBytes"].as_u64(), |d, n| {
+                            d.child(p.help(format!("{n} bytes")))
+                        }),
+                )
             } else {
                 body.child(p.help(format!("{path} — {reason}")))
             };
         }
-        body = body.child(p.toggle(
-            "overwrite",
+        body = body.child(checkbox(
+            "overwrite".into(),
             "Overwrite team skills of the same name",
             p.checked("overwrite", false),
-            cx,
         ));
     }
     let label = if choosing {
@@ -721,7 +781,9 @@ fn import_skills(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     } else {
         "Discover".into()
     };
-    let disabled = p.busy || (choosing && selection.is_empty());
+    let has_url = !url.is_empty();
+    let invalid = team_ui::import_error(&url, s(&p.data["gitlab"]["host"]));
+    let disabled = invalid.is_some() || p.busy || (choosing && selection.is_empty());
     let submit = control(p, "discover-skill", label.clone(), cx, move |p, cx| {
         if disabled || url.trim().is_empty() {
             return;
@@ -794,6 +856,33 @@ fn import_skills(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             16.5,
             p.p.quiet,
         ));
+    let mut form = form.when(has_url, |d| {
+        d.when_some(invalid, |d, msg| d.child(line(msg, 11., 16., 0xdc2626)))
+    });
+    for (host, field, label) in [
+        ("github", "installUrl", "Connect GitHub"),
+        ("gitlab", "authorizeUrl", "Connect GitLab"),
+    ] {
+        let conn = &p.data[host];
+        let url = s(&conn[field]).to_owned();
+        if conn["enabled"] == true
+            && url.starts_with("https://")
+            && (host != "gitlab" || s(&conn["username"]).is_empty())
+        {
+            let label = if host == "github" && !list(&conn["installations"]).is_empty() {
+                "Manage on GitHub"
+            } else {
+                label
+            };
+            form = form.child(row().child(p.action(
+                ui::forms::Action::Secondary,
+                false,
+                label,
+                cx,
+                move |_, _, cx| cx.open_url(&url),
+            )));
+        }
+    }
     form.when(choosing, |d| d.child(body))
 }
 

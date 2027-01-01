@@ -2265,18 +2265,21 @@ impl Desktop {
                 };
                 let name = self.team_label(by, value).to_owned();
                 head = head.child(
-                    button(by.all(), name.clone(), p, cx, move |t, _, _| {
-                        t.popup = Some(Popup::TeamFilter(by))
-                    })
-                    .h(px(32.))
-                    .max_w(px(144.))
-                    .px(px(8.))
-                    .border_1()
-                    .border_color(rgb(p.line))
-                    .rounded(px(8.))
-                    .gap(px(6.))
-                    .children(self.filter_avatar(by, value, p))
-                    .child(text(name, 12., 16., p.button).truncate()),
+                    self.team_filter_button(by, name.clone(), p, cx)
+                        .h(px(32.))
+                        .max_w(px(144.))
+                        .px(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .rounded(px(8.))
+                        .gap(px(6.))
+                        .children(self.filter_avatar(by, value, p))
+                        .child(text(name, 12., 16., p.button).truncate())
+                        .child(icon(
+                            r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                            12.,
+                            p.muted,
+                        )),
                 );
             }
             return head;

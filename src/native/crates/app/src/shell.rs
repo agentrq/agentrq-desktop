@@ -91,7 +91,7 @@ enum Popup {
     Workspaces,
     Machines,
     Filters,
-    TeamFilter(task_list::Dimension),
+    TeamFilter(task_list::Dimension, gpui::Point<gpui::Pixels>),
     CloneTask,
     GiveSkill,
     Status(gpui::Point<gpui::Pixels>, bool),
@@ -495,6 +495,30 @@ fn badge(count: usize, p: Palette) -> Div {
     .bg(p.wash_on(rgb(p.stage)))
     .font_weight(FontWeight::BOLD)
 }
+fn without_joined(path: &str) -> String {
+    let Some((base, query)) = path.split_once('?') else {
+        return path.into();
+    };
+    let rest = query
+        .split('&')
+        .filter(|s| !s.starts_with("joined="))
+        .collect::<Vec<_>>()
+        .join("&");
+    if rest.is_empty() {
+        base.into()
+    } else {
+        format!("{base}?{rest}")
+    }
+}
+#[test]
+fn closing_the_join_offer_preserves_filters() {
+    assert_eq!(without_joined("/active"), "/active");
+    assert_eq!(without_joined("/active?joined=1"), "/active");
+    assert_eq!(
+        without_joined("/active?member=b&joined=1&workspace=a"),
+        "/active?member=b&workspace=a"
+    );
+}
 fn bar(p: Palette) -> Div {
     row()
         .h(px(32.))
@@ -731,7 +755,7 @@ impl Desktop {
         let path = &self.path[team.len()..];
         let back = self.switch_target("");
         let editable = sidebar::project_section(path) && self.has_addon("projects");
-        row()
+        let bar = row()
             .w_full()
             .flex_none()
             .h(px(29.5))
@@ -749,17 +773,7 @@ impl Desktop {
                     .flex_1()
                     .gap(px(4.))
                     .child(div().flex_none().child("Viewing"))
-                    .child(
-                        text(
-                            name.to_owned(),
-                            11.,
-                            16.5,
-                            if self.dark { p.accent } else { p.ink },
-                        )
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD),
-                    )
+                    .child(self.team_name_control(false, name, p, cx))
                     .when(!editable, |d| {
                         d.child(div().flex_none().child("(read-only)"))
                     }),
@@ -781,7 +795,51 @@ impl Desktop {
                 .text_color(rgb(p.quiet))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Back to Me"),
+            );
+        if screens::account::query(&self.path, "joined") != "1" {
+            return bar;
+        }
+        let target = format!("{team}/settings?tab=workspaces");
+        let clean = without_joined(&self.path);
+        let offer = row()
+            .px(px(16.))
+            .py(px(8.))
+            .gap(px(12.))
+            .bg(rgb(if self.dark { 0x18181b } else { 0xf9fafb }))
+            .child(
+                text(
+                    format!("You joined {name}. Share your workspaces?"),
+                    12.,
+                    16.,
+                    p.button,
+                )
+                .whitespace_normal()
+                .flex_1(),
             )
+            .child(
+                button("joined-share", "Share", p, cx, move |t, _, _| {
+                    t.visit(target.clone())
+                })
+                .underline()
+                .font_weight(FontWeight::BOLD)
+                .child("Share"),
+            )
+            .child(
+                button("joined-dismiss", "Dismiss", p, cx, move |t, _, _| {
+                    t.path = clean.clone();
+                    t.route_changed()
+                })
+                .child(icon(
+                    r#"<path stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/>"#,
+                    14.,
+                    p.quiet,
+                )),
+            );
+        column()
+            .flex_none()
+            .when(!top, |d| d.flex_col_reverse())
+            .child(bar)
+            .child(offer)
     }
     fn team(&self) -> &str {
         screens::account::team_path(&self.path)
@@ -1701,8 +1759,32 @@ impl Desktop {
             }
             Popup::GiveSkill => panel = panel.w(px(480.)).child(self.give_skill_form(p, cx)),
             Popup::CloneTask => panel = panel.child(self.clone_form(p, cx)),
-            Popup::TeamFilter(by) => {
-                panel = panel.child(self.team_options(by, p, cx));
+            Popup::TeamFilter(by, at) => {
+                let width = px(256.);
+                let (left, top) = workspace_menu::context_position(
+                    gpui::point(at.x - width, at.y + px(8.)),
+                    w.viewport_size(),
+                    width,
+                    px(144.),
+                );
+                return div().absolute().left(left).top(top).bottom(px(8.)).child(
+                    ui::overlay::menu(
+                        panel
+                            .role(Role::Menu)
+                            .p(px(4.))
+                            .gap_0()
+                            .rounded(px(12.))
+                            .shadow(theme::shadow_lg())
+                            .on_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
+                                if matches!(e.keystroke.key.as_str(), "up" | "down") {
+                                    t.navigation.step(e.keystroke.key == "up", w, cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .child(self.team_options(by, p, cx)),
+                        width,
+                    ),
+                );
             }
             Popup::Filters => {
                 let board = w.viewport_size().width >= px(1024.);

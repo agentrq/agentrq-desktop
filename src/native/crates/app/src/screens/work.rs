@@ -52,6 +52,7 @@ pub(super) use workspace_detail::listed_as;
 mod workspace_form;
 #[path = "workspace_settings.rs"]
 mod workspace_settings;
+pub(super) use workspace_settings::search_hint;
 pub(crate) use workspace_settings::{
     access as git_access, hosts as git_hosts, matches as git_matches, provider as git_provider,
 };
@@ -64,6 +65,7 @@ pub(super) struct Pages {
     reader: skills::Reader,
     list_poll: Option<u64>,
     skill_columns: usize,
+    team_picker: Option<(String, Entity<ui::forms::Select>)>,
     pub(super) gift: Option<skills::Gift>,
     launch_panel: Option<Entity<crate::agent_picker::Picker>>,
     machine_read: Rc<()>,

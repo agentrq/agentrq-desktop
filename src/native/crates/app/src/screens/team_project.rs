@@ -1407,6 +1407,21 @@ pub(super) fn choice(
     }
     menu
 }
+fn remembered_view(explicit: &str, stored: Option<String>) -> String {
+    let valid = |v: &str| matches!(v, "list" | "board" | "milestones");
+    if valid(explicit) {
+        explicit.into()
+    } else {
+        stored.filter(|v| valid(v)).unwrap_or_else(|| "list".into())
+    }
+}
+#[test]
+fn issue_view_uses_route_then_preference() {
+    assert_eq!(remembered_view("list", Some("board".into())), "list");
+    assert_eq!(remembered_view("", Some("milestones".into())), "milestones");
+    assert_eq!(remembered_view("unknown", Some("invalid".into())), "list");
+    assert_eq!(remembered_view("", None), "list");
+}
 fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let team = p.segment(2);
     let id = p.segment(4);
@@ -1422,11 +1437,22 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
+    let query = p.query("view");
+    let demo = p.demo;
     let view = p
         .choices
-        .get("filter:view")
-        .cloned()
-        .unwrap_or_else(|| p.query("view"));
+        .entry("filter:view".into())
+        .or_insert_with(|| {
+            let stored = if demo || !query.is_empty() {
+                None
+            } else {
+                system::directory()
+                    .ok()
+                    .and_then(|d| std::fs::read_to_string(d.join("issue-view")).ok())
+            };
+            remembered_view(&query, stored)
+        })
+        .clone();
     let phone = p.small || p.project_layout == Layout::Phone;
     let board = view == "board";
     let milestones = view == "milestones";
@@ -1446,6 +1472,12 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         tabs = tabs.child(
             control(p, key, name, cx, move |p, _| {
                 p.choices.insert("filter:view".into(), key.into());
+                if !p.demo
+                    && let Ok(dir) = system::directory()
+                {
+                    let _ = std::fs::create_dir_all(&dir)
+                        .and_then(|_| std::fs::write(dir.join("issue-view"), key));
+                }
             })
             .px(px(if phone { 11.3 } else { 21. }))
             .h(px(24.))
@@ -1913,7 +1945,10 @@ fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
         .child(line("Progress", 12., 16., p.p.ink).font_weight(FontWeight::SEMIBOLD))
         .child(
             row()
-                .child(p.page_title(&format!("{:.0}%", ratio * 100.)))
+                .child(
+                    line(format!("{:.0}%", ratio * 100.), 24., 30., p.p.ink)
+                        .font_weight(FontWeight::BLACK),
+                )
                 .items_end()
                 .child(p.help(summary)),
         )

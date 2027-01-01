@@ -1929,7 +1929,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         _ => settings(t, id, tab, &data, p, cx),
     }
 }
-pub(super) fn search_hint(p: Palette) -> Div {
+pub(in crate::shell) fn search_hint(p: Palette) -> Div {
     row()
         .gap(px(6.))
         .mr(px(4.))
