@@ -1139,7 +1139,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 let mut section = column();
                 let key = task.key.clone();
                 let fork = t.board.space(&key.space).filter(|w| !w.parent.is_empty());
-                let path = task_path(&prefix, &key, &task.status, &t.path);
+                let path = task_path(
+                    &prefix,
+                    &key,
+                    listed_as(&task.status, &task.schedule),
+                    &t.path,
+                );
                 let open = t.work.get("row") == key.id;
                 let review = path.clone();
                 let wait = task_list::blocker_hint(task);
@@ -1267,12 +1272,46 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                     })
                                     .children(fork_label),
                             )
-                            .child(if wide {
-                                let age = if task.age.is_empty() || task.age == "now" {
-                                    "JUST NOW".into()
+                            .when(!readonly && !small, |d| {
+                                let queue = if status == "notstarted" && task.status == "notstarted"
+                                {
+                                    group
+                                        .iter()
+                                        .copied()
+                                        .filter(|v| v.key.space == task.key.space)
+                                        .collect()
                                 } else {
-                                    format!("{} AGO", task.age.to_uppercase())
+                                    Vec::new()
                                 };
+                                let spin = matches!(task.status.as_str(), "notstarted" | "blocked")
+                                    && t.board
+                                        .space(&key.space)
+                                        .is_some_and(|s| s.parent.is_empty());
+                                let actions = task_list::row_actions(
+                                    task,
+                                    &queue,
+                                    spin,
+                                    "workspace-task",
+                                    p,
+                                    cx,
+                                );
+                                if wide {
+                                    d.child(actions)
+                                } else {
+                                    d.relative().child(
+                                        actions
+                                            .id("feed-actions")
+                                            .absolute()
+                                            .right_0()
+                                            .bg(rgb(p.stage))
+                                            .opacity(0.)
+                                            .group_hover("workspace-task", |d| d.opacity(1.))
+                                            .in_focus(|d| d.opacity(1.)),
+                                    )
+                                }
+                            })
+                            .child(if wide {
+                                let age = task_list::made_ago(task, false, chrono::Utc::now());
                                 row()
                                     .min_w(px(56.))
                                     .flex_none()
@@ -1286,16 +1325,18 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                         FontWeight::MEDIUM,
                                     ))
                             } else {
-                                hint(task.age.to_lowercase(), p)
+                                hint(task_list::made_ago(task, true, chrono::Utc::now()), p)
                             }),
                         )
-                        .when(!readonly, |d| {
+                        .when(!readonly && small, |d| {
                             d.child(
-                                button("more", "Task actions", p, cx, move |t, _, _| {
+                                button("more", "Task actions", p, cx, move |t, _, cx| {
+                                    cx.stop_propagation();
                                     t.work.set("delete", "");
                                     t.work.set("row", if open { "" } else { &more })
                                 })
                                 .absolute()
+                                .occlude()
                                 .right_0()
                                 .bg(rgb(p.stage))
                                 .p(px(5.))

@@ -30,7 +30,7 @@ fn sort_rows(rows: &mut [usize], tasks: &[Task], filter: &str, status: &str) {
     }
 }
 
-fn made_ago(task: &Task, narrow: bool, now: chrono::DateTime<chrono::Utc>) -> String {
+pub(super) fn made_ago(task: &Task, narrow: bool, now: chrono::DateTime<chrono::Utc>) -> String {
     let age = if let Some(created) = task.created {
         let elapsed = now.signed_duration_since(created);
         if task.status == "cron" || elapsed.num_days() >= 7 {
@@ -94,6 +94,110 @@ fn row_info(task: &Task, p: Palette) -> Div {
         )),
         _ => info,
     }
+}
+
+#[derive(Clone, Copy)]
+enum RowAction {
+    Order(Option<f64>),
+    Spin,
+    Move,
+    Edit,
+    Delete,
+}
+
+pub(super) fn row_actions(
+    task: &Task,
+    queue: &[&Task],
+    spin: bool,
+    group: &'static str,
+    p: Palette,
+    cx: &Context<Desktop>,
+) -> Div {
+    let mut bar = Vec::new();
+    let mut add = |title: &'static str, path: &'static str, action: RowAction| {
+        let picked = task.clone();
+        let weight = if matches!(action, RowAction::Order(_)) {
+            3
+        } else {
+            2
+        };
+        let svg = format!(r#"<path stroke-width="{weight}" d="{path}"/>"#);
+        let palette = if matches!(action, RowAction::Delete) {
+            p.on(theme::Interaction::Danger)
+        } else {
+            p
+        };
+        bar.push(
+            button(title, title, palette, cx, move |t, w, cx| {
+                cx.stop_propagation();
+                let key = picked.key.clone();
+                match action {
+                    RowAction::Order(Some(order)) => {
+                        t.dispatch(Command::Change(key, Change::Order(order)))
+                    }
+                    RowAction::Order(None) => {}
+                    RowAction::Spin => t.spin(key, picked.title.clone(), p, cx),
+                    RowAction::Edit => {
+                        t.visit(format!("/workspaces/{}/tasks/{}/edit", key.space, key.id))
+                    }
+                    RowAction::Move | RowAction::Delete => {
+                        t.selected = key;
+                        t.picked = Some(picked.clone());
+                        if matches!(action, RowAction::Move) {
+                            t.move_dialog(false, p, w, cx);
+                        } else {
+                            t.popup = Some(Popup::Delete);
+                        }
+                    }
+                }
+            })
+            .size(px(22.))
+            .occlude()
+            .justify_center()
+            .opacity(0.)
+            .group_hover(group, |d| d.opacity(1.))
+            .focus_visible(|d| d.opacity(1.))
+            .tooltip(ui::tooltip::title(title))
+            .child(icon(&svg, 14., p.quiet)),
+        );
+    };
+    if queue.len() > 1 {
+        add(
+            "Move Up",
+            "M5 15l7-7 7 7",
+            RowAction::Order(actions::step(queue, &task.key, -1)),
+        );
+        add(
+            "Move Down",
+            "M19 9l-7 7-7-7",
+            RowAction::Order(actions::step(queue, &task.key, 1)),
+        );
+    }
+    if spin {
+        add(
+            "Spin up in a fork",
+            "M13 10V3L4 14h7v7l9-11h-7z",
+            RowAction::Spin,
+        );
+    }
+    add(
+        "Move Task",
+        "M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5",
+        RowAction::Move,
+    );
+    if matches!(task.status.as_str(), "notstarted" | "cron") {
+        add(
+            "Edit Task",
+            "M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z",
+            RowAction::Edit,
+        );
+    }
+    add(
+        "Delete Task",
+        "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16",
+        RowAction::Delete,
+    );
+    row().flex_none().gap(px(4.)).children(bar)
 }
 
 fn compact_input(input: &str) -> (String, bool) {
@@ -821,6 +925,7 @@ impl Desktop {
                                 _ => ui::rows::task_dot(task.tone(), p),
                             }
                         };
+                    let writable = !team && !this.board.archived.contains(&task.key.space);
                     let line = row()
                         .w_full()
                         .h(px(20.))
@@ -842,6 +947,17 @@ impl Desktop {
                                 .min_w_0()
                                 .truncate(),
                         )
+                        .when(!narrow && writable, |d| {
+                            let queue = if filter == "notstarted" {
+                                items
+                                    .iter()
+                                    .filter_map(|(_, _, i)| i.map(|i| &this.search_tasks()[i]))
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
+                            d.child(row_actions(task, &queue, false, "task-row", p, cx))
+                        })
                         .when(
                             !narrow
                                 && (task.waiting_on > 0
@@ -928,7 +1044,7 @@ impl Desktop {
                                 .flex_col()
                                 .min_w_0()
                                 .flex_1()
-                                .when(this.team().is_empty(), |d| {
+                                .when(writable, |d| {
                                     d.on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
                                         if e.keystroke.key == "f10"
                                             && e.keystroke.modifiers
@@ -991,19 +1107,21 @@ impl Desktop {
                                     .child("Review"),
                                 )
                             })
-                            .when(this.team().is_empty(), |d| {
+                            .when(narrow && writable, |d| {
                                 d.child(
                                     button(
                                         format!("more-{}", task.key.id),
                                         "Task actions",
                                         p,
                                         cx,
-                                        move |t, _, _| {
+                                        move |t, _, cx| {
+                                            cx.stop_propagation();
                                             t.selected = menu_key.clone();
                                             t.popup = Some(Popup::Task)
                                         },
                                     )
                                     .absolute()
+                                    .occlude()
                                     .right(px(if status == "pending" { 62. } else { 0. }))
                                     .size(px(24.))
                                     .bg(rgb(p.stage))

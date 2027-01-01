@@ -224,7 +224,7 @@ fn fork_titles_are_nonempty_slugs_or_disabled() {
     assert!(fork_title("!!!").is_empty());
     assert_eq!(fork_title(&"x".repeat(140)).len(), 128);
 }
-fn step(tasks: &[&Task], key: &Key, direction: isize) -> Option<f64> {
+pub(super) fn step(tasks: &[&Task], key: &Key, direction: isize) -> Option<f64> {
     let i = tasks
         .iter()
         .position(|t| t.key == *key)?

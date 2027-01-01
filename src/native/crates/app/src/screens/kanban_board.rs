@@ -839,7 +839,13 @@ fn forks_require_remote_control() {
     assert!(fork_issue(&m).is_none());
 }
 impl Desktop {
-    fn spin(&mut self, k: Key, title: String, p: Palette, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn spin(
+        &mut self,
+        k: Key,
+        title: String,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) {
         if self.demo {
             self.show_spin(
                 k,
@@ -2242,5 +2248,57 @@ impl Desktop {
                 .child(icon(ui::icons::ADD, 14., ink))
                 .child(caps("New task", ink).font_weight(FontWeight::BOLD)),
             )
+    }
+}
+
+#[tokio::test]
+async fn board_drop_keeps_fork_ownership_and_stops_after_a_refusal() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    let server = TestServer::start(|req| {
+        if req.method=="GET" {
+            reply("200 OK",&[],r#"{"tasks":[{"workspaceId":"fork","id":"t","status":"notstarted","title":"Move"}]}"#)
+        } else if req.body.windows(7).any(|v|v==b"blocked") {
+            reply("403 Forbidden",&[],r#"{"error":{"message":"Denied"}}"#)
+        } else {
+            reply("200 OK",&[],"{}")
+        }
+    }).await;
+    let api = Api::new(&server.url).unwrap();
+    let scope = Scope {
+        workspace: "parent".into(),
+        ..Default::default()
+    };
+    let (cards, more) = load(&api, &scope, [0, 10, 0, 0, 0]).await.unwrap();
+    assert_eq!(more, [false; 5]);
+    let key = &cards[0].task.key;
+    assert_eq!(key.space, "fork");
+    change(&api, key, Change::Drop(Some("ongoing".into()), Some(42.5)))
+        .await
+        .unwrap();
+    assert!(
+        change(&api, key, Change::Drop(Some("blocked".into()), Some(123.)))
+            .await
+            .is_err()
+    );
+    let req = server.requests();
+    assert_eq!(req.len(), 4);
+    assert_eq!(
+        req[0].target,
+        "/api/v1/workspaces/parent/tasks?withForks=true&status=notstarted&limit=10&offset=0"
+    );
+    for (idx, route, body) in [
+        (1, "status", json!({"status":{"value":"ongoing"}})),
+        (2, "order", json!({"order":{"value":42.5}})),
+        (3, "status", json!({"status":{"value":"blocked"}})),
+    ] {
+        assert_eq!(req[idx].method, "PATCH");
+        assert_eq!(
+            req[idx].target,
+            format!("/api/v1/workspaces/fork/tasks/t/{route}")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&req[idx].body).unwrap(),
+            body
+        );
     }
 }
