@@ -1614,11 +1614,7 @@ fn task_tools(
                     .child(text(opt, 10., 14., color).font_weight(FontWeight::SEMIBOLD));
             }
         }
-        if !pano
-            && on
-            && t.commands.is_none()
-            && matches!(opt, "Wait for" | "Schedule" | "On completion")
-        {
+        if on && t.commands.is_none() && matches!(opt, "Wait for" | "Schedule" | "On completion") {
             let width: f32 = match opt {
                 "Wait for" => 340.,
                 "On completion" => 260.,
@@ -1693,7 +1689,7 @@ impl Desktop {
             "events":events.ok().and_then(|r|r.events),"workflows":flows.ok().and_then(|r|r.workflows)}))
     },cx).unwrap_or_default();
         let defaults = pano_defaults(&data, allow, &ws);
-        let toolbar = task_tools(
+        task_tools(
             self,
             ws.clone(),
             ws.clone(),
@@ -1707,37 +1703,7 @@ impl Desktop {
             attach,
             p,
             cx,
-        );
-        let mut tools = column().gap(px(8.));
-        if !self.work.get("option").is_empty() {
-            let menu = options(self, &ws, &ws, &data, &defaults, p, cx);
-            tools = tools.child(
-                column()
-                    .id("pano-options")
-                    .max_h(px(320.))
-                    .overflow_y_scroll()
-                    .w(px(360.))
-                    .max_w_full()
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(rgb(p.line))
-                    .bg(rgb(p.stage))
-                    .shadow_lg()
-                    .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
-                        if e.keystroke.key == "escape" {
-                            t.work.set("option", "");
-                            cx.stop_propagation();
-                            cx.notify()
-                        }
-                    }))
-                    .on_mouse_down_out(cx.listener(|t, _, _, cx| {
-                        t.work.set("option", "");
-                        cx.notify()
-                    }))
-                    .child(menu),
-            );
-        }
-        tools.child(toolbar)
+        )
     }
     pub(in crate::shell) fn pano_payload(
         &mut self,
@@ -1753,6 +1719,13 @@ impl Desktop {
             self.toast = Some(std::mem::take(&mut self.work.error))
         }
         payload
+    }
+    pub(in crate::shell) fn close_pano_options(&mut self) -> bool {
+        if self.work.get("option").is_empty() {
+            return false;
+        }
+        self.work.set("option", "");
+        true
     }
     pub(in crate::shell) fn reset_pano_options(&mut self) {
         if base(&self.work.route) == "/pano" {

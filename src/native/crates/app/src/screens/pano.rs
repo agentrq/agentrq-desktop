@@ -1159,7 +1159,14 @@ impl Desktop {
         {
             area = area.children(self.voice_status(&field, &id, p, cx));
         }
-        area.child(column().relative().rounded(px(4.)).shadow_sm().child(field)
+        area.child(column().relative().rounded(px(4.)).shadow_sm()
+            .capture_key_down(cx.listener(|t, e: &gpui::KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" && t.close_pano_options() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .child(field)
             .when(input.is_empty(),|d|d.child(text("Ask supervisor about the Pano, # to tag a doc... (Cmd ⌘ + Enter to send)",13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
             .child(controls.absolute().bottom(px(8.)).left(px(13.)).right(px(48.))))
     }
