@@ -73,16 +73,24 @@ use std::{
 use ui::controls::input::Field;
 use wry::Rect;
 
+/// Content accepted by the two embedded viewers.
 pub enum Guest {
+    /// An address to open in the profile browser.
     SidePanel(String),
+    /// An in-memory file to display in isolation.
     Attachment(Attachment),
 }
+/// Sent once when the panel releases its child.
 pub struct Closed;
+/// Original file name and bytes requested for saving.
 pub struct Download(pub String, pub std::sync::Arc<[u8]>);
 impl EventEmitter<Download> for Panel {}
 impl EventEmitter<Closed> for Panel {}
+/// Browser state the owning window may persist.
 pub enum BrowserChange {
+    /// Preferred side width and full-window mode.
     Layout(Option<f32>, bool),
+    /// A restorable destination without private sign-in state.
     Loaded(String),
 }
 impl EventEmitter<BrowserChange> for Panel {}
@@ -134,11 +142,14 @@ pub const CARD_GAP: f32 = 16.;
 /// Vertical space shared by the page and the embedded card.
 #[derive(Clone, Copy, PartialEq)]
 pub struct CardInsets {
+    /// Space above the panel.
     pub top: f32,
+    /// Space below the panel.
     pub bottom: f32,
 }
 
 impl CardInsets {
+    /// Align panel edges with the adjacent native card and tab strip.
     pub const fn new(compact: bool, tabs: bool) -> Self {
         // Compact windows reserve the floating menu below the whole row.
         let bottom = if compact { 0. } else { CARD_GAP };
@@ -151,6 +162,7 @@ impl CardInsets {
 
 /// One panel per owning window. Closing drops the engine even if someone still holds the entity.
 pub struct Panel {
+    /// Whether an attachment save is pending.
     pub downloading: bool,
     guest: Guest,
     profile: String,
@@ -175,6 +187,7 @@ pub struct Panel {
     found: find::Found,
     generation: u64,
     width: Option<f32>,
+    /// Whether the panel occupies the full available width.
     pub full: bool,
     covered: bool,
     focus: FocusHandle,
@@ -189,6 +202,7 @@ pub struct Panel {
     forward: bool,
 }
 impl Panel {
+    /// Create a browser or attachment panel scoped to one profile.
     pub fn new(
         guest: Guest,
         root: PathBuf,
@@ -308,19 +322,23 @@ impl Panel {
         }
     }
     #[cfg(feature = "preview")]
+    /// Check loading and visibility in the preview smoke test.
     pub fn smoke_ready(&self, visible: bool) -> bool {
         assert!(self.error.is_none(), "guest failed: {:?}", self.error);
         self.child.is_some() && !self.loading && self.visible == visible
     }
     #[cfg(feature = "preview")]
+    /// Focus a ready child during the preview smoke test.
     pub fn focus_page(&self) {
         self.child.as_ref().unwrap().web.focus().unwrap();
     }
     #[cfg(all(feature = "preview", target_os = "macos"))]
+    /// Check page focus during the macOS preview smoke test.
     pub fn page_holds_keyboard(&self) -> bool {
         use wry::WebViewExtMacOS;
         macos::holds_keyboard(&self.child.as_ref().unwrap().web.webview())
     }
+    /// Whether a native panel control has focus.
     pub fn contains_focus(&self, w: &Window, cx: &App) -> bool {
         self.focus.contains_focused(w, cx)
     }
@@ -328,9 +346,11 @@ impl Panel {
     pub fn page(&self) -> &str {
         &self.url
     }
+    /// Whether this panel displays a file.
     pub fn attachment(&self) -> bool {
         matches!(self.guest, Guest::Attachment(_))
     }
+    /// Restore the saved width preference and expansion mode.
     pub fn restore_layout(&mut self, width: Option<f32>, full: bool) {
         self.width = width;
         self.full = full;
@@ -338,6 +358,7 @@ impl Panel {
     fn layout_changed(&self, cx: &mut Context<Self>) {
         cx.emit(BrowserChange::Layout(self.width, self.full));
     }
+    /// Compute the width that fits beside the native content.
     pub fn layout_width(&self, room: f32) -> f32 {
         if self.full {
             room
@@ -345,6 +366,7 @@ impl Panel {
             policy::width(self.width, room)
         }
     }
+    /// Update the available space and whether a native overlay covers the page.
     pub fn layout(&mut self, inset: f32, card: CardInsets, covered: bool, cx: &mut Context<Self>) {
         if self.inset != inset || self.card != card || self.covered != covered {
             self.card = card;
@@ -353,6 +375,7 @@ impl Panel {
             cx.notify()
         }
     }
+    /// Deny open prompts, release the engine and cancel any pending sign-in.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.closed {
             return;
@@ -381,6 +404,7 @@ impl Panel {
         cx.emit(Closed);
         cx.notify();
     }
+    /// Close the panel before it can be reused by another profile.
     pub fn session_changed(&mut self, profile: Option<&str>, cx: &mut Context<Self>) {
         if profile != Some(&self.profile) {
             self.close(cx)
@@ -432,6 +456,8 @@ impl Panel {
             self.search.stop();
             self.found = Default::default()
         }
+        // Selection scripts are best effort during navigation. The next load
+        // resets the generation and the result count, even without a callback.
         if query.is_empty() || !self.finding {
             let _ = c.web.evaluate_script(find::CLEAR_SELECTION_SCRIPT);
         } else {
@@ -472,7 +498,8 @@ impl Panel {
                 .detach();
             }
             Event::Download(None) => {
-                let _ = w.prompt(PromptLevel::Info, "Download failed", None, &["OK"], cx);
+                // Informational prompt with just one button.
+                drop(w.prompt(PromptLevel::Info, "Download failed", None, &["OK"], cx));
             }
             Event::Open(url) => self.navigate(url, cx),
             Event::Loading(url) => {
@@ -614,6 +641,8 @@ impl Panel {
             if !visible {
                 c.return_focus()
             }
+            // Visibility requests can race a terminating engine. Record the
+            // requested state once instead of retrying on every frame.
             let _ = c.web.set_visible(visible);
             self.visible = visible;
         }
@@ -643,12 +672,8 @@ impl Panel {
 
     fn poll_permissions(&mut self, cx: &mut Context<Self>) {
         let Some(c) = &self.child else { return };
-        if self
-            .prompt
-            .as_ref()
-            .is_some_and(|q| q.expires <= Instant::now())
-        {
-            self.prompt.take().unwrap().answer(false);
+        if let Some(q) = self.prompt.take_if(|q| q.expires <= Instant::now()) {
+            q.answer(false);
             cx.notify()
         }
         if self.prompt.is_none() {

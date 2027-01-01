@@ -10,13 +10,19 @@ const DOWNLOAD: &str = r#"<path stroke-width="2" d="M4 16v1a2 2 0 002 2h12a2 2 0
 const OPEN: &str = r#"<path stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>"#;
 const CLOSE: &str = r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#;
 
+/// Borrowed metadata for the native and embedded file viewers.
 pub struct FileBar<'a> {
+    /// Original file name.
     pub name: &'a str,
+    /// Display type of the original file.
     pub mime: &'a str,
+    /// Optional public URL.
     pub link: Option<&'a str>,
+    /// Whether the download is in progress.
     pub downloading: bool,
 }
 impl FileBar<'_> {
+    /// Build the responsive footer with the owning viewer’s actions.
     pub fn render(
         &self,
         width: f32,

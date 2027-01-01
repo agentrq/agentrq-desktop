@@ -32,9 +32,12 @@ const CSP: &str = "sandbox; default-src 'none'; base-uri 'none'; form-action 'no
 // generated document may use them. Page scripts and network loads stay denied.
 const MEDIA_CSP: &str = "sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; media-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'";
 
+/// An isolated preview and, optionally, distinct original download bytes.
 #[derive(Clone)]
 pub struct Attachment {
+    /// Optional public link for the footer actions.
     pub public_link: Option<String>,
+    /// File name shown in the footer and offered for saving.
     pub name: String,
     /// Type shown in the footer, independent of the inert response type.
     pub display_type: String,
@@ -49,6 +52,7 @@ impl Attachment {
         self.original = Some(bytes.into());
         self
     }
+    /// Share the original bytes, falling back to the unmodified preview.
     pub fn download(&self) -> Arc<[u8]> {
         self.original.as_ref().unwrap_or(&self.body).clone()
     }
@@ -74,6 +78,7 @@ impl Attachment {
             media: false,
         }
     }
+    /// Build a local player from a media type and base64 payload.
     pub fn media(name: String, mime: &str, encoded: String) -> Self {
         let tag = if mime.starts_with("audio/") {
             "audio"
@@ -124,8 +129,9 @@ impl Attachment {
             .header("Cache-Control", "no-store")
             .header("Referrer-Policy", "no-referrer")
             .body(Cow::Owned(if ok { self.body.to_vec() } else { Vec::new() }))
-            .unwrap()
+            .expect("fixed response status and allowlisted MIME and policy headers")
     }
+    /// Register this file as the only document in a private viewer.
     pub fn configure<'a>(&self, builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
         let file = self.clone();
         // The built-in Linux PDF viewer needs its own scripts to paint pages.

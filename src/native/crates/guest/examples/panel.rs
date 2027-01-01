@@ -15,7 +15,7 @@ impl Render for Example {
             .child(self.0.clone())
     }
 }
-fn main() {
+fn main() -> std::io::Result<()> {
     let dark = std::env::args().any(|s| s == "--dark");
     let arg = std::env::args()
         .skip(1)
@@ -32,7 +32,7 @@ fn main() {
         Guest::Attachment(Attachment::new(
             "preview.pdf".into(),
             "application/pdf",
-            std::fs::read(path).expect("PDF file"),
+            std::fs::read(path)?,
         ))
     } else {
         Guest::SidePanel(arg)
@@ -56,4 +56,5 @@ fn main() {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+    Ok(())
 }

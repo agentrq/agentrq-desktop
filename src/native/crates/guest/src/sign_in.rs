@@ -9,12 +9,16 @@ use client::sign_in::{Cookie, Start, session_cookies};
 use std::time::{Duration, Instant};
 use url::Url;
 
+/// Selected server cookies for verification or a sign-in failure.
 pub type Outcome = Result<Vec<Cookie>, &'static str>;
+/// The panel closed before the attempt finished.
 pub const CANCELLED: &str = "Sign-in cancelled";
 const TIMEOUT: &str = "Sign-in timed out";
 const UNAVAILABLE: &str = "Cannot open the sign-in page";
 
+/// The selected region has no account for this identity.
 pub const NO_ACCOUNT: &str = "No account in this region";
+/// The server has disabled registration.
 pub const SIGNUPS_OFF: &str = "Sign-ups are closed";
 fn login_error(url: &Url) -> Option<&'static str> {
     if !url.path().ends_with("/login") {
@@ -44,6 +48,7 @@ fn only_known_sign_in_errors() {
         )
     }
 }
+/// A private attempt whose reply is cancelled on drop.
 pub struct SignIn {
     start: Start,
     reply: Option<Box<dyn FnOnce(Outcome) + Send>>,
@@ -52,6 +57,7 @@ pub struct SignIn {
     pending: Option<std::sync::mpsc::Receiver<Vec<Cookie>>>,
 }
 impl SignIn {
+    /// Pair a time-limited client request with its one-shot reply.
     pub fn new(start: Start, reply: impl FnOnce(Outcome) + Send + 'static) -> Self {
         Self {
             start,
