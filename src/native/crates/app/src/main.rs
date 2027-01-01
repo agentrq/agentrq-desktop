@@ -96,6 +96,14 @@ fn main() -> std::io::Result<()> {
         system::install(cx, events.clone(), updates.enabled);
         cx.set_global(events.clone());
         cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let (bounds, display_id) = if opts.demo && system::smoke_directory().is_none() {
+            (
+                WindowBounds::Windowed(Bounds::centered(None, viewport, cx)),
+                None,
+            )
+        } else {
+            system::restore(&root, cx)
+        };
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some(system::PRODUCT.into()),
@@ -106,11 +114,8 @@ fn main() -> std::io::Result<()> {
                     .trim_end_matches(".desktop")
                     .to_owned(),
             ),
-            window_bounds: Some(if opts.demo && system::smoke_directory().is_none() {
-                WindowBounds::Windowed(Bounds::centered(None, viewport, cx))
-            } else {
-                system::restore(&root, cx)
-            }),
+            window_bounds: Some(bounds),
+            display_id,
             ..Default::default()
         };
         cx.open_window(options, |w, cx| {

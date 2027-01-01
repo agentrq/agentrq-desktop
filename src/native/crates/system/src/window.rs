@@ -69,7 +69,7 @@ fn existing_bounds_take_precedence_over_import() {
     assert_eq!(store(old.path()).load(), previous);
 }
 
-pub fn restore(root: &Path, cx: &App) -> WindowBounds {
+pub fn restore(root: &Path, cx: &App) -> (WindowBounds, Option<gpui::DisplayId>) {
     let installed = super::installed_profiles();
     let s = initial_state(root, installed.as_deref().and_then(Path::parent));
     let displays = cx
@@ -94,12 +94,22 @@ pub fn restore(root: &Path, cx: &App) -> WindowBounds {
             |d| centered(d.visible_bounds(), dimensions),
         ),
     };
+    // GPUI otherwise interprets explicit coordinates using the primary DPI.
+    let display = cx
+        .primary_display()
+        .filter(|d| d.visible_bounds().contains(&b.center()))
+        .or_else(|| {
+            cx.displays()
+                .into_iter()
+                .find(|d| d.visible_bounds().contains(&b.center()))
+        });
+    let id = display.as_ref().map(|d| d.id());
     #[cfg(windows)]
-    let b = win_frame::client(b);
+    let b = display.map_or(b, |d| win_frame::client(b, d.as_ref()));
     if s.maximized {
-        WindowBounds::Maximized(b)
+        (WindowBounds::Maximized(b), id)
     } else {
-        WindowBounds::Windowed(b)
+        (WindowBounds::Windowed(b), id)
     }
 }
 
@@ -127,6 +137,28 @@ fn first_launch_and_missing_display_fit_the_work_area() {
 
 // GPUI uses half the non-client extent on each side when converting
 // WINDOWPLACEMENT to client bounds. Persist the native outer frame instead.
+#[cfg(any(windows, test))]
+fn client_bounds(mut frame: Bounds<Pixels>, r: [i32; 4], dpi: u32) -> Bounds<Pixels> {
+    let logical = |x: i32| px(x as f32 * 96. / dpi as f32);
+    let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
+    frame.origin = frame.origin + point(logical(dx / 2), logical(dy / 2));
+    frame.size.width -= logical(dx);
+    frame.size.height -= logical(dy);
+
+    frame
+}
+
+#[test]
+fn windows_border_offsets_use_monitor_dpi_and_round_down_at_the_top() {
+    let frame = Bounds::new(point(px(0.), px(0.)), size(px(996.), px(659.)));
+    let normal = client_bounds(frame, [-8, -31, 8, 8], 96);
+    assert_eq!(normal.origin, point(px(8.), px(19.)));
+    assert_eq!(normal.size, size(px(980.), px(620.)));
+    let scaled = client_bounds(frame, [-16, -62, 16, 16], 192);
+    assert_eq!(scaled.origin, point(px(8.), px(19.5)));
+    assert_eq!(scaled.size, normal.size);
+}
+
 #[cfg(windows)]
 mod win_frame {
     use super::*;
@@ -134,7 +166,7 @@ mod win_frame {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
-        fn GetDpiForSystem() -> u32;
+
         fn AdjustWindowRectExForDpi(
             rect: *mut [i32; 4],
             style: u32,
@@ -143,16 +175,27 @@ mod win_frame {
             dpi: u32,
         ) -> i32;
     }
-    pub(super) fn client(mut frame: Bounds<Pixels>) -> Bounds<Pixels> {
+    #[link(name = "shcore")]
+    unsafe extern "system" {
+        fn GetDpiForMonitor(monitor: isize, kind: i32, x: *mut u32, y: *mut u32) -> i32;
+    }
+    pub(super) fn client(
+        mut frame: Bounds<Pixels>,
+        display: &dyn gpui::PlatformDisplay,
+    ) -> Bounds<Pixels> {
+        // GetWindowRect uses screen coordinates, WINDOWPLACEMENT uses workspace coordinates.
+        frame.origin = frame.origin - (display.visible_bounds().origin - display.bounds().origin);
+        let (mut dpi, mut vertical) = (96, 96);
+        // SAFETY: GPUI's Windows display ID is its HMONITOR. Both outputs are writable.
+        if unsafe { GetDpiForMonitor(u64::from(display.id()) as isize, 0, &mut dpi, &mut vertical) }
+            != 0
+        {
+            dpi = 96;
+        }
         let mut r = [0; 4];
         // SAFETY: writable RECT, WS_OVERLAPPEDWINDOW, no native menu.
-        let dpi = unsafe { GetDpiForSystem() }.max(1);
         if unsafe { AdjustWindowRectExForDpi(&mut r, 0x00cf0000, 0, 0, dpi) } != 0 {
-            let logical = |x: i32| px(x as f32 * 96. / dpi as f32);
-            let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
-            frame.origin = frame.origin + point(logical(dx / 2), logical(dy / 2));
-            frame.size.width -= logical(dx);
-            frame.size.height -= logical(dy);
+            return client_bounds(frame, r, dpi);
         }
         frame
     }

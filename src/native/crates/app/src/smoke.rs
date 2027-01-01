@@ -153,11 +153,17 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                     });
                     frame(cx).await;
                 }
-                for (dark, width) in [(true, 420.), (false, 1050.)] {
+                // The Windows runner has a 1024 × 720 work area including the frame.
+                let (wide, height) = if cfg!(windows) {
+                    (1000., 670.)
+                } else {
+                    (1050., 720.)
+                };
+                for (dark, width) in [(true, 420.), (false, wide)] {
                     view!(|d, w, cx| {
                         d.visit(THREAD.into());
                         d.dark = dark;
-                        w.resize(size(px(width), px(720.)));
+                        w.resize(size(px(width), px(height)));
                         w.focus(d.focus.as_ref().unwrap(), cx);
                         cx.notify();
                     });
