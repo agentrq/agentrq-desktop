@@ -332,9 +332,7 @@ impl Panel {
     /// Focus a ready child during the preview smoke test.
     pub fn focus_page(&self) {
         assert!(
-            self.child
-                .as_ref()
-                .is_some_and(|child| child.web.focus().is_ok()),
+            self.child.as_ref().is_some_and(Child::focus_page),
             "preview smoke test could not focus the page"
         );
     }
@@ -631,6 +629,8 @@ impl Panel {
             return;
         }
         let Some(c) = &self.child else { return };
+        #[cfg(target_os = "macos")]
+        c.check_focus();
         if let Some(login) = self.login.as_mut() {
             if let Ok(address) = c.web.url()
                 && policy::web(&address)

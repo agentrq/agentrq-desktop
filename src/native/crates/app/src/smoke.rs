@@ -214,7 +214,10 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                 }
                 for name in ["browser", "timer", "socket", "audio", "html", "pdf", "png"] {
                     view!(|d, _, cx| {
-                        if matches!(name, "browser" | "timer" | "socket" | "audio") {
+                        if name == "browser" {
+                            d.connection.drafts.browser.page = format!("{url}/browser");
+                            d.panel = true;
+                        } else if matches!(name, "timer" | "socket" | "audio") {
                             d.panel_url = Some(format!("{url}/{name}"));
                             d.panel = true;
                         } else {
@@ -228,6 +231,11 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                     let panel = view!(|d, _, _| d.guest.clone().unwrap());
                     while !view!(|_, _, cx| panel.read(cx).smoke_ready(true)) {
                         frame(cx).await;
+                    }
+                    #[cfg(target_os = "macos")]
+                    if name == "browser" {
+                        // The browser fixture loads with an autofocus input.
+                        assert!(!view!(|_, _, cx| panel.read(cx).page_holds_keyboard()));
                     }
                     view!(|_, _, cx| panel.read(cx).focus_page());
                     if name == "pdf" {

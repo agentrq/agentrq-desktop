@@ -13,7 +13,8 @@ use objc2::{
     runtime::{AnyObject, Imp, Sel},
     sel,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSPoint, NSString};
+use std::{cell::Cell, rc::Rc};
 use std::{cell::RefCell, collections::HashMap, sync::mpsc::Sender};
 use wry::WebViewExtMacOS;
 
@@ -40,30 +41,96 @@ pub fn holds_keyboard(view: &AnyObject) -> bool {
 
 // Restrict the local key monitor to this web view and its responder chain.
 // The page gets no script bridge, including for private sign-in.
-pub struct PageKeys(Retained<AnyObject>);
+pub struct PageKeys {
+    token: Retained<AnyObject>,
+    awaiting_click: Rc<Cell<bool>>,
+}
+
+// A restored document can autofocus an input after attachment, including
+// after its load callback. Check again before AppKit routes the first key.
+fn keep_app_focus(view: &AnyObject) {
+    if holds_keyboard(view) {
+        // SAFETY: Wry attaches a child directly to the native host view.
+        // The borrowed objects belong to this window on the main thread.
+        unsafe {
+            let parent: *mut AnyObject = msg_send![view, superview];
+            let window: *mut AnyObject = msg_send![view, window];
+            if !parent.is_null() && !window.is_null() {
+                let _: bool = msg_send![window, makeFirstResponder: parent];
+            }
+        }
+    }
+}
+
+fn clicked_page(view: &AnyObject, event: *mut AnyObject) -> bool {
+    // SAFETY: leftMouseDown supplies window coordinates. NSView hitTest:
+    // expects coordinates in the superview and includes nested page views.
+    unsafe {
+        let window: *mut AnyObject = msg_send![view, window];
+        let source: *mut AnyObject = msg_send![event, window];
+        let parent: *mut AnyObject = msg_send![view, superview];
+        if window.is_null() || window != source || parent.is_null() {
+            return false;
+        }
+        let location: NSPoint = msg_send![event, locationInWindow];
+        let point: NSPoint =
+            msg_send![parent, convertPoint: location, fromView: std::ptr::null_mut::<AnyObject>()];
+        let hit: *mut AnyObject = msg_send![view, hitTest: point];
+        !hit.is_null()
+    }
+}
+
 impl PageKeys {
-    pub fn install(web: &wry::WebView, tx: std::sync::mpsc::Sender<super::Event>) -> Self {
+    pub fn allow_focus(&self) {
+        self.awaiting_click.set(false);
+    }
+
+    pub fn check_focus(&self, web: &wry::WebView) {
+        if self.awaiting_click.get() {
+            keep_app_focus(&web.webview());
+        }
+    }
+
+    pub fn install(
+        web: &wry::WebView,
+        tx: std::sync::mpsc::Sender<super::Event>,
+        restored: bool,
+    ) -> Self {
+        let awaiting_click = Rc::new(Cell::new(restored));
+        let guard = awaiting_click.clone();
         let view = objc2::rc::Weak::from_retained(&web.webview());
-        // SAFETY: AppKit dispatches keyDown on the main thread and copies the
+        // SAFETY: AppKit dispatches mouse and key events on the main thread and copies the
         // block. The token is retained until the child removes its monitor.
         unsafe {
             let handler = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
+                let Some(view) = view.load() else {
+                    return event;
+                };
+                let kind: usize = msg_send![event, type];
+                if kind == 1 {
+                    if guard.get() && clicked_page(&view, event) {
+                        guard.set(false);
+                    }
+                    return event;
+                }
+                if guard.get() {
+                    keep_app_focus(&view);
+                    return event;
+                }
                 let code: u16 = msg_send![event, keyCode];
                 let flags: usize = msg_send![event, modifierFlags];
-                if code == 97
-                    && flags & (0x7 << 18) == 0
-                    && let Some(view) = view.load()
-                    && holds_keyboard(&view)
-                {
+                if code == 97 && flags & (0x7 << 18) == 0 && holds_keyboard(&view) {
                     // The receiver can disappear during window teardown.
                     let _ = tx.send(super::Event::Toolbar);
                     return std::ptr::null_mut();
                 }
                 event
             });
-            Self(
-                msg_send![objc2::class!(NSEvent), addLocalMonitorForEventsMatchingMask: 1usize << 10, handler: &*handler],
-            )
+            let mask = (1usize << 1) | (1usize << 10); // leftMouseDown, keyDown
+            Self {
+                token: msg_send![objc2::class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*handler],
+                awaiting_click,
+            }
         }
     }
 }
@@ -71,7 +138,7 @@ impl Drop for PageKeys {
     fn drop(&mut self) {
         // SAFETY: token returned by addLocalMonitor above, removed exactly once.
         unsafe {
-            let _: () = msg_send![objc2::class!(NSEvent), removeMonitor: &*self.0];
+            let _: () = msg_send![objc2::class!(NSEvent), removeMonitor: &*self.token];
         }
     }
 }

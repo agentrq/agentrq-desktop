@@ -72,7 +72,7 @@ pub fn ask(queue: Option<Queue>, url: &str, ask: NativeAsk, reply: impl FnOnce(b
 }
 pub struct Child {
     #[cfg(target_os = "macos")]
-    _keys: super::macos::PageKeys,
+    keys: super::macos::PageKeys,
     pub web: WebView,
     pub events: Receiver<Event>,
     pub send: Sender<Event>,
@@ -199,10 +199,18 @@ impl Child {
         if std::env::var_os("AGENTRQ_PREVIEW_SMOKE_DIR").is_some() {
             super::smoke::track(&web, temporary.as_ref());
         }
+        #[cfg(target_os = "macos")]
+        let keys = {
+            let restored =
+                browser && matches!(guest, Guest::SidePanel(initial) if !initial.is_empty());
+            let keys = super::macos::PageKeys::install(&web, send.clone(), restored);
+            keys.check_focus(&web);
+            keys
+        };
         web.load_url(url).map_err(|e| e.to_string())?;
         Ok(Self {
             #[cfg(target_os = "macos")]
-            _keys: super::macos::PageKeys::install(&web, send.clone()),
+            keys,
             web,
             events,
             send,
@@ -219,6 +227,15 @@ impl Child {
     }
     pub fn is_sign_in(&self) -> bool {
         self.temporary.is_some()
+    }
+    pub fn focus_page(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        self.keys.allow_focus();
+        self.web.focus().is_ok()
+    }
+    #[cfg(target_os = "macos")]
+    pub fn check_focus(&self) {
+        self.keys.check_focus(&self.web);
     }
     pub fn return_focus(&self) {
         #[cfg(target_os = "linux")]

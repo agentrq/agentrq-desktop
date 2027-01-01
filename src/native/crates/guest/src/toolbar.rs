@@ -514,7 +514,7 @@ impl Render for Panel {
                 let k = &e.keystroke;
                 if k.modifiers == Modifiers::default() && k.key == "f6" && this.visible {
                     if let Some(child) = &this.child {
-                        let _ = child.web.focus();
+                        child.focus_page();
                     }
                     cx.stop_propagation();
                 } else if k.key == "escape" && k.modifiers == Modifiers::default() {
