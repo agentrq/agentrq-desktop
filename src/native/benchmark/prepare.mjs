@@ -37,7 +37,6 @@ for (const [track, source] of Object.entries(versions)) {
   mark('views/TaskListView.vue', /tasks\.value = params.offset === 0 .*;/g, "'list'")
   mark('views/KanbanBoardView.vue', /fetched.forEach\(upsert\);/g, "'board'")
   mark('App.vue', /@click="isCollapsed = !isCollapsed/g, "'sidebar'")
-  mark(track === 'preview' ? 'composables/useFoldedRows.js' : 'components/SidebarWorkspaces.vue',
-    /(?:collapsedGroups|folded)\.value = next$/gm, "'forks'")
+  mark('composables/useFoldedRows.js', /folded\.value = next$/gm, "'forks'")
 }
 writeFileSync(join(base, 'sources.json'), JSON.stringify(versions, null, 2))
