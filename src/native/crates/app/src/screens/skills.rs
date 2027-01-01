@@ -4,6 +4,7 @@
 
 //! AV011 and workspace Settings → Skills.
 use super::*;
+use crate::screens::team_skill_controls as team_ui;
 #[derive(Clone, Default)]
 struct Scope {
     team: String,
@@ -146,7 +147,7 @@ async fn read(api: Api, s: Scope) -> ApiResult<Value> {
                 .await?
                 .skill
             );
-            if file != "+" {
+            if !s.file.is_empty() && file != "+" {
                 out["file"]=json!(r::get_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&s.team,ws,&id,file).send(&api).await?.file)
             }
         }
@@ -869,81 +870,11 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
             .child(access(t, s, skill, p, cx))
             .child(viewer(t, s, skill, data, p, cx).mt(px(-3.)));
     }
-    let mut files = actions();
-    for f in list(skill, "files") {
-        let name = string(f, "path");
-        files = files.child(link(name, s.route(&s.name, name), p, cx))
-    }
-    if !s.team.is_empty() {
-        files = files.child(link("New file", s.route(&s.name, "+"), p, cx))
-    }
-    let content = string(&data["file"], "content");
-    d = d.child(files).child(toggle(t, "Raw", false, p, cx));
-    if file != "+" {
-        d = d.child(document(content, t.work.enabled("Raw", false), p, cx))
-    }
-    let key = format!("{} / {} / {file}", s.ws, s.name);
-    if file == "+" {
-        d = d.child(field_row(t, "File path", "", 1, p, cx))
-    }
-    d = d.child(field_row(t, &key, content, 12, p, cx));
-    let version = data["file"]["version"].clone();
-    let previous = t
-        .work
-        .originals
-        .entry(key.clone())
-        .or_insert(version)
-        .clone();
-    let scope = s.clone();
-    let skill_id = id.clone();
-    let mut tools = actions().child(chip("Save file", true, p, cx, move |t, _, cx| {
-        let path = match scope.file.as_str() {
-            "+" => t.work.value("File path", cx),
-            "" => "SKILL.md".into(),
-            v => v.into(),
-        };
-        if path.is_empty() || path.split('/').any(|part| part == ".." || part.is_empty()) {
-            t.work.error = "Enter a relative file path.".into();
-            return;
-        }
-        let mut payload = json!({"content":t.work.value(&key,cx)});
-        if !previous.is_null() {
-            payload["version"] = previous.clone()
-        }
-        let dest = scope.route(&scope.name, &path);
-        let name = key.clone();
-        t.save(
-            call!(
-                r::put_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(
-                    &scope.team,
-                    &scope.ws,
-                    &skill_id,
-                    &path,
-                    &Default::default()
-                )
-                .json(&payload)
-            ),
-            move |t, _, _| {
-                t.work.originals.remove(&name);
-                t.work.fields.remove(&t.work.key(&name));
-                t.visit(dest)
-            },
-            cx,
-        )
-    }));
-    if !matches!(file, "+" | "SKILL.md") {
-        let scope = s.clone();
-        let sid = id.clone();
-        let (_, message) =
-            crate::screens::account::team_skill_delete_prompt(string(skill, "name"), file);
-        tools=tools.child(warning(t,"confirm-remove-file","Delete file",message,p,cx,move|t,cx|{
-            let dest=scope.route(&scope.name,"");
-            t.save(call!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&scope.team,&scope.ws,&sid,&scope.file)),move|t,_,_|t.visit(dest),cx)
-        }))
-    }
+    let back = s.route("", "");
     let scope = s.clone();
     let (_, message) = crate::screens::account::team_skill_delete_prompt(string(skill, "name"), "");
-    d.child(tools.child(warning(
+    let skill_id = id.clone();
+    let delete = warning(
         t,
         "confirm-remove-skill",
         "Delete skill",
@@ -957,14 +888,180 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
                     r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id(
                         &scope.team,
                         &scope.ws,
-                        &id
+                        &skill_id
                     )
                 ),
                 move |t, _, _| t.visit(dest),
                 cx,
             )
         },
-    )))
+    );
+    let mut files = column().border_t_1().border_color(rgb(p.line));
+    for f in list(skill, "files") {
+        let name = string(f, "path");
+        let dest = s.route(&s.name, name);
+        files = files.child(
+            row()
+                .gap(px(12.))
+                .py(px(8.))
+                .border_b_1()
+                .border_color(rgb(p.line))
+                .child(
+                    button(
+                        format!("file-{name}"),
+                        name.to_owned(),
+                        p,
+                        cx,
+                        move |t, _, _| t.visit(dest.clone()),
+                    )
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        text(name.to_owned(), 12., 16., p.ink)
+                            .font_family(ui::fonts::system_mono())
+                            .when(name == s.file, |d| d.font_weight(FontWeight::BOLD)),
+                    ),
+                )
+                .child(text(size_label(&f["sizeBytes"]), 10., 15., p.muted)),
+        );
+    }
+    d = column()
+        .gap(px(16.))
+        .child(
+            row().h(px(24.)).items_end().child(
+                button("team-skills-back", "Team skills", p, cx, move |t, _, _| {
+                    t.visit(back.clone())
+                })
+                .child(ui::rows::tracked(
+                    "← TEAM SKILLS",
+                    9.,
+                    0.9,
+                    p.quiet,
+                    FontWeight::BLACK,
+                )),
+            ),
+        )
+        .child(
+            actions()
+                .items_start()
+                .justify_between()
+                .child(
+                    column()
+                        .min_w_0()
+                        .child(
+                            text(string(skill, "name").to_owned(), 14., 20., p.ink)
+                                .font_family(ui::fonts::system_mono())
+                                .font_weight(FontWeight::BOLD),
+                        )
+                        .child(
+                            text(string(skill, "description").to_owned(), 12., 18., p.quiet)
+                                .whitespace_normal(),
+                        ),
+                )
+                .child(
+                    actions()
+                        .when(s.file.is_empty(), |d| {
+                            d.child(link("Add a file", s.route(&s.name, "+"), p, cx))
+                        })
+                        .child(delete),
+                ),
+        )
+        .child(files);
+    if s.file.is_empty() {
+        return d;
+    }
+    let content = string(&data["file"], "content");
+    let key = format!("{} / {} / {file}", s.ws, s.name);
+    let editor = t.field(&key, content, 16, p, cx);
+    let mut area = column().gap(px(8.));
+    if file == "+" {
+        area = area.child(field_row(t, "File path", "", 1, p, cx));
+    } else {
+        area = area.child(ui::rows::tracked(
+            &file.to_uppercase(),
+            9.,
+            0.9,
+            p.muted,
+            FontWeight::BLACK,
+        ));
+    }
+    d = d.child(area.child(team_ui::field(editor, 16, p, cx).flex_none()));
+    let version = data["file"]["version"].clone();
+    let previous = t
+        .work
+        .originals
+        .entry(key.clone())
+        .or_insert(version)
+        .clone();
+    let scope = s.clone();
+    let skill_id = id.clone();
+    let dest = s.route(&s.name, "");
+    let disabled = if file == "+" {
+        t.work.value("File path", cx).trim().is_empty()
+    } else {
+        t.work.value(&key, cx) == content
+    };
+    let mut tools = actions()
+        .justify_end()
+        .child(ui::forms::Action::Cancel.render(
+            "close-team-file",
+            "Close",
+            p,
+            false,
+            cx.listener(move |t, _, _, _| t.visit(dest.clone())),
+        ))
+        .child(ui::forms::Action::Primary.render(
+            "save-team-file",
+            if file == "+" { "Add file" } else { "Save" },
+            p,
+            disabled || t.work.saving,
+            cx.listener(move |t, _, _, cx| {
+                let path = match scope.file.as_str() {
+                    "+" => t.work.value("File path", cx),
+                    "" => "SKILL.md".into(),
+                    v => v.into(),
+                };
+                if path.is_empty() || path.split('/').any(|part| part == ".." || part.is_empty()) {
+                    t.work.error = "Enter a relative file path.".into();
+                    return;
+                }
+                let mut payload = json!({"content":t.work.value(&key,cx)});
+                if !previous.is_null() {
+                    payload["version"] = previous.clone()
+                }
+                let dest = scope.route(&scope.name, &path);
+                let name = key.clone();
+                t.save(
+                    call!(
+                r::put_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(
+                    &scope.team,
+                    &scope.ws,
+                    &skill_id,
+                    &path,
+                    &Default::default()
+                )
+                .json(&payload)
+            ),
+                    move |t, _, _| {
+                        t.work.originals.remove(&name);
+                        t.work.fields.remove(&t.work.key(&name));
+                        t.visit(dest)
+                    },
+                    cx,
+                )
+            }),
+        ));
+    if !matches!(file, "+" | "SKILL.md") {
+        let scope = s.clone();
+        let sid = id.clone();
+        let (_, message) =
+            crate::screens::account::team_skill_delete_prompt(string(skill, "name"), file);
+        tools=tools.child(warning(t,"confirm-remove-file","Delete file",message,p,cx,move|t,cx|{
+            let dest=scope.route(&scope.name,"");
+            t.save(call!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&scope.team,&scope.ws,&sid,&scope.file)),move|t,_,_|t.visit(dest),cx)
+        }))
+    }
+    d.child(tools)
 }
 fn import_error(link: &str, host: &str) -> Option<String> {
     if link.is_empty() {
@@ -1228,9 +1325,16 @@ fn connections(mut panel: Div, t: &Desktop, data: &Value, p: Palette, cx: &Cx) -
 fn import_form(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let field = t.field("Repository URL", "", 1, p, cx);
     let scope = s.clone();
+    let team = !s.team.is_empty();
+    let url = if team {
+        team_ui::field(field, 1, p, cx)
+    } else {
+        workspace_form::placeholder(field, "https://github.com/obra/superpowers", p, cx)
+            .id("personal-import-url")
+    };
     let mut panel = column()
         .gap(px(6.))
-        .when(!t.work.compact, |d| {
+        .when(!team && !t.work.compact, |d| {
             d.p(px(16.))
                 .border_1()
                 .border_color(rgb(p.line))
@@ -1243,28 +1347,21 @@ fn import_form(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx
         })
         .child(caption("Import from GitHub or GitLab", p))
         .child(
-            row()
-                .gap(px(8.))
-                .child(workspace_form::placeholder(
-                    field,
-                    "https://github.com/obra/superpowers",
+            row().gap(px(8.)).child(url).child(
+                chip(
+                    if t.work.saving && !t.work.enabled("importing", false) {
+                        "Discovering…"
+                    } else {
+                        "Discover"
+                    },
+                    true,
                     p,
                     cx,
-                ))
-                .child(
-                    chip(
-                        if t.work.saving && !t.work.enabled("importing", false) {
-                            "Discovering…"
-                        } else {
-                            "Discover"
-                        },
-                        true,
-                        p,
-                        cx,
-                        move |t, _, cx| request_import(t, &scope, None, cx),
-                    )
-                    .h(px(36.)),
-                ),
+                    move |t, _, cx| request_import(t, &scope, None, cx),
+                )
+                .h(px(36.))
+                .when(team, |d| d.min_w(px(85.))),
+            ),
         )
         .child(hint(
             "A repository, or one folder of it. Its skills are listed for you to choose from.",
@@ -1691,30 +1788,58 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     if !s.team.is_empty() {
         s.ws = string(&data, "workspace").into();
         s.group = data["group"].as_str().unwrap_or(&s.group).to_string();
-        let mut options = actions();
-        for group in list(&data, "groups") {
-            let name = group[1].as_str().unwrap_or_default();
-            options = options.child(link(
-                name,
-                format!("/teams/{}/skills?workspace={}", s.team, encode(name)),
-                p,
-                cx,
-            ))
-        }
-        d = d.child(options);
         if s.ws.is_empty() {
-            return d.child(hint("No team workspaces yet.", p));
+            return team_ui::empty(true, p);
         }
+        let groups = list(&data, "groups");
+        let mut options = actions().gap(px(0.)).child(ui::rows::tracked(
+            if groups.len() == 1 {
+                "TEAM WORKSPACE · "
+            } else {
+                "TEAM WORKSPACE"
+            },
+            9.,
+            0.9,
+            p.muted,
+            FontWeight::BLACK,
+        ));
+        if groups.len() == 1 {
+            options = options.child(ui::rows::tracked(
+                &s.group.to_uppercase(),
+                9.,
+                0.9,
+                p.button,
+                FontWeight::BLACK,
+            ));
+        } else {
+            for group in groups {
+                let name = group[1].as_str().unwrap_or_default();
+                options = options.child(link(
+                    name,
+                    format!("/teams/{}/skills?workspace={}", s.team, encode(name)),
+                    p,
+                    cx,
+                ));
+            }
+        }
+        d = d.gap(px(20.)).child(options);
     }
     if !s.name.is_empty() {
         return d.child(skill(t, &s, &data, p, cx));
     }
-    d = d.gap(px(24.));
     if s.team.is_empty() {
+        d = d.gap(px(24.));
         d=d.child(column().gap(px(4.)).ml(px(4.)).child(caps("Workspace Skills",p.muted))
             .child(hint("Playbooks agents load when a task matches one: a SKILL.md and the files it points to. Agents find them with searchSkills and read them with loadSkill. Skills belong to your account: turn one on here for this workspace's agents to see it.",p)));
     } else {
-        d = d.child(actions().child(toggle(t, "New skill", false, p, cx)))
+        let create = t.work.enabled("New skill", false);
+        d = d.child(actions().child(team_ui::primary(
+            button("team-new-skill", "New skill", p, cx, move |t, _, _| {
+                t.work.set("New skill", (!create).to_string())
+            }),
+            "New skill",
+            p,
+        )))
     }
     d = d.child(import_form(t, &s, &data, p, cx));
     if t.work.enabled("New skill", false) && !s.team.is_empty() {
@@ -1770,6 +1895,25 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     }
     let mut rows = list(&data, "skills").iter().collect::<Vec<_>>();
     rows.sort_by_key(|skill| string(skill, "name"));
+    if !s.team.is_empty() {
+        if rows.is_empty() {
+            return d.child(team_ui::empty(false, p));
+        }
+        let mut entries = column().border_t_1().border_color(rgb(p.line));
+        for skill in rows {
+            let name = string(skill, "name");
+            let dest = s.route(name, "");
+            let open = button(
+                format!("skill-{name}"),
+                name.to_owned(),
+                p,
+                cx,
+                move |t, _, _| t.visit(dest.clone()),
+            );
+            entries = entries.child(team_ui::entry(open, skill, p));
+        }
+        return d.child(entries);
+    }
     let mut any = false;
     let columns = t.work.skill_columns.max(1);
     let mut grid = column().gap(px(if t.work.compact { 0. } else { 8. }));

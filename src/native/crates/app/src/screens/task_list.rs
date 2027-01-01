@@ -1371,6 +1371,7 @@ impl Desktop {
             if self.team_shares().is_empty() && self.search_tasks().is_empty() {
                 return header.child(
                     notice
+                        .py(px(24.))
                         .child(text(
                             "Nothing shared yet. Members choose which workspaces to share.",
                             12.,
@@ -1385,7 +1386,17 @@ impl Desktop {
                                 cx,
                                 |t, _, _| t.visit(format!("{}/settings?tab=workspaces", t.team())),
                             )
-                            .child("Share your workspaces"),
+                            .bg(rgb(p.accent))
+                            .px(px(11.))
+                            .rounded(px(4.))
+                            .h(px(25.))
+                            .child(ui::rows::tracked(
+                                "SHARE YOUR WORKSPACES",
+                                10.,
+                                1.,
+                                p.stage,
+                                FontWeight::BOLD,
+                            )),
                         ),
                 );
             }

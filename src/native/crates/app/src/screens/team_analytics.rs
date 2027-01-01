@@ -85,6 +85,8 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
     let control = |id: &'static str, svg: &'static str, to: String| {
         button(id, id, p, cx, move |t, _, _| t.visit(to.clone()))
             .size(px(32.))
+            .bg(rgb(p.stage))
+            .rounded(px(8.))
             .justify_center()
             .border_1()
             .border_color(rgb(p.line))
@@ -92,9 +94,11 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
             .when(page == id, |d| d.bg(rgb(p.line)))
             .child(icon(svg, 14., if page == id { p.ink } else { p.quiet }))
     };
-    let mut tools = row().gap(px(8.)).when(!t.work.stack, |d| {
-        d.child(workspace_settings::search_hint(p))
-    });
+    let mut tools = row()
+        .gap(px(if small { 4. } else { 8. }))
+        .when(!t.work.stack, |d| {
+            d.child(workspace_settings::search_hint(p))
+        });
     let mut tabs = Some(tabs);
     if small {
         tools = tools
@@ -103,6 +107,8 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
                     t.popup = Some(Popup::Find)
                 })
                 .size(px(32.))
+                .bg(rgb(p.stage))
+                .rounded(px(8.))
                 .justify_center()
                 .border_1()
                 .border_color(rgb(p.line))
@@ -114,6 +120,8 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
                         .set("filters", (!t.work.enabled("filters", false)).to_string())
                 })
                 .size(px(32.))
+                .bg(rgb(p.stage))
+                .rounded(px(8.))
                 .justify_center()
                 .border_1()
                 .border_color(rgb(p.line))

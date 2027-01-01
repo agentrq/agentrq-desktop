@@ -4,7 +4,7 @@
 
 //! AV017 · Shared agent instructions, skills, and repository sync.
 use super::account::*;
-use super::{missions::GROUPS, team_projects::control};
+use super::{missions::GROUPS, team_projects::control, team_skill_controls as team_ui};
 use gpui::{FontWeight, rgb};
 
 fn apply_mission(p: &mut Page, text: &str, cx: &mut Ctx<Page>) {
@@ -524,19 +524,20 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
             let skill = skill.clone();
             // A file keeps its path: another one here would write a second file.
             let new = path.is_empty();
+            p.input(
+                "content",
+                "Contents",
+                s(&file["content"]),
+                ui::editor::Mode::TextArea(16),
+                cx,
+            );
             b = b
                 .child(if new {
                     p.field("path", "File path", "", cx)
                 } else {
                     p.heading(path.clone())
                 })
-                .child(p.input(
-                    "content",
-                    "Contents",
-                    s(&file["content"]),
-                    ui::editor::Mode::TextArea(16),
-                    cx,
-                ));
+                .child(team_ui::field(p.fields["content"].clone(), 16, p.p, cx).flex_none());
             let changed = new || p.edited("content", cx);
             b = b.child(
                 row()
@@ -577,42 +578,13 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
-    b=b.child(p.heading(format!("Team skills · {}",list(&data["skills"]).len()))).child(p.help("Everyone in this team can read and change these skills. Each workspace chooses which ones its agents use."));
-    if list(&data["skills"]).is_empty() {
-        b = b.child(p.help("No skills yet."))
-    }
-    for item in list(&data["skills"]) {
-        let id = s(&item["id"]).to_owned();
-        let files = item["fileCount"].as_u64().unwrap_or_default();
-        let size = item["totalBytes"].as_u64().unwrap_or_default();
-        b = b.child(
-            col()
-                .gap(px(6.))
-                .py(px(12.))
-                .border_t_1()
-                .border_color(gpui::rgb(p.p.line))
-                .child(
-                    row()
-                        .justify_between()
-                        .child(p.button(s(&item["name"]), cx, move |p, _, _| {
-                            p.set_mode("");
-                            p.choices.insert("skill".into(), id.clone());
-                            p.choices.insert("path".into(), "SKILL.md".into());
-                        }))
-                        .child(p.help(format!(
-                            "{files} {} · {size} bytes",
-                            if files == 1 { "file" } else { "files" }
-                        ))),
-                )
-                .child(p.help(s(&item["description"]).to_owned())),
-        )
-    }
-    b = b.child(
-        row()
-            .child(p.choose("New skill", "create", cx))
-            .child(p.choose("Import", "import", cx)),
-    );
-    match p.mode.as_str() {
+    let toggle = control(p, "team-new-skill", "New skill", cx, |p, _| {
+        p.set_mode(if p.mode == "create" { "" } else { "create" });
+    });
+    b = b
+        .gap(px(20.))
+        .child(row().child(team_ui::primary(toggle, "New skill", p.p)));
+    b = match p.mode.as_str() {
         "create" => b
             .child(p.area("content", "SKILL.md", "", cx))
             .child(p.button("Create", cx, |p, _, cx| {
@@ -630,9 +602,28 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
                 )
             }))
             .child(p.choose("Cancel", "", cx)),
-        "import" => b.child(import_skills(p, cx)),
         _ => b,
+    };
+    b = b.child(import_skills(p, cx));
+    if list(&data["skills"]).is_empty() {
+        return b.child(team_ui::empty(false, p.p));
     }
+    let mut entries = col().border_t_1().border_color(rgb(p.p.line));
+    for item in list(&data["skills"]) {
+        let id = s(&item["id"]).to_owned();
+        let open = control(
+            p,
+            format!("open-{id}"),
+            s(&item["name"]),
+            cx,
+            move |p, _| {
+                p.set_mode("");
+                p.choices.insert("skill".into(), id.clone());
+            },
+        );
+        entries = entries.child(team_ui::entry(open, item, p.p));
+    }
+    b.child(entries)
 }
 fn candidate_paths(report: &Value, enabled: impl Fn(&str, bool) -> bool) -> Vec<String> {
     list(&report["candidates"])
@@ -646,9 +637,8 @@ fn candidate_paths(report: &Value, enabled: impl Fn(&str, bool) -> bool) -> Vec<
 
 fn import_skills(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let new = !p.fields.contains_key("url");
-    let mut body = col()
-        .gap(px(8.))
-        .child(p.field("url", "Import from GitHub or GitLab", "", cx));
+    p.field("url", "Import from GitHub or GitLab", "", cx);
+    let mut body = col().gap(px(8.));
     if new {
         cx.subscribe(&p.fields["url"], |p, _, event, cx| {
             if matches!(event, ui::editor::EditorEvent::Changed) {
@@ -659,9 +649,7 @@ fn import_skills(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         })
         .detach();
     }
-    p.fields["url"].update(cx, |e, _| {
-        e.placeholder = Some("https://github.com/obra/superpowers")
-    });
+    let input = team_ui::field(p.fields["url"].clone(), 1, p.p, cx);
     let url = p.value("url", cx);
     let report = &p.data["skillDiscovery"];
     let choosing = report["url"] == url && !list(&report["candidates"]).is_empty();
@@ -718,61 +706,80 @@ fn import_skills(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     } else {
         "Discover".into()
     };
-    body.child(row().child(p.choose("Cancel", "", cx)).child(p.action(
-        ui::forms::Action::Primary,
-        url.is_empty() || (choosing && selection.is_empty()),
-        &label,
-        cx,
-        move |p, _, cx| {
-            if p.value("url", cx) != url {
+    let disabled = p.busy || (choosing && selection.is_empty());
+    let submit = control(p, "discover-skill", label.clone(), cx, move |p, cx| {
+        if disabled || url.trim().is_empty() {
+            return;
+        }
+        if p.value("url", cx) != url {
+            return;
+        }
+        let mut payload = json!({"url":url,"overwrite":choosing && p.checked("overwrite",false)});
+        if choosing {
+            if selection.is_empty() {
                 return;
             }
-            let mut payload =
-                json!({"url":url,"overwrite":choosing && p.checked("overwrite",false)});
-            if choosing {
-                if selection.is_empty() {
-                    return;
-                }
-                payload["skills"] = json!(selection);
-            } else {
-                payload["list"] = json!(true);
-            }
-            let url = url.clone();
-            p.run(
-                request!(
-                    r::post_teams_team_id_team_workspaces_team_workspace_id_skills_import(
-                        &p.segment(2),
-                        &p.segment(4),
-                        &Default::default()
-                    )
-                    .json(&payload)
-                ),
-                move |p, mut v, cx| {
-                    if list(&v["candidates"]).is_empty() {
-                        let mut msg = format!(
-                            "Imported {} from {}",
-                            list(&v["imported"]).len(),
-                            s(&v["sourceRepo"])
-                        );
-                        for skip in list(&v["skipped"]) {
-                            msg.push_str(&format!(
-                                "\n{} — {}",
-                                s(&skip["path"]),
-                                s(&skip["reason"])
-                            ));
-                        }
-                        done(p, v, cx);
-                        p.message = msg;
-                    } else {
-                        p.choices.retain(|k, _| !k.starts_with("candidate:"));
-                        v["url"] = json!(url);
-                        p.data["skillDiscovery"] = v;
+            payload["skills"] = json!(selection);
+        } else {
+            payload["list"] = json!(true);
+        }
+        let url = url.clone();
+        p.run(
+            request!(
+                r::post_teams_team_id_team_workspaces_team_workspace_id_skills_import(
+                    &p.segment(2),
+                    &p.segment(4),
+                    &Default::default()
+                )
+                .json(&payload)
+            ),
+            move |p, mut v, cx| {
+                if list(&v["candidates"]).is_empty() {
+                    let mut msg = format!(
+                        "Imported {} from {}",
+                        list(&v["imported"]).len(),
+                        s(&v["sourceRepo"])
+                    );
+                    for skip in list(&v["skipped"]) {
+                        msg.push_str(&format!("\n{} — {}", s(&skip["path"]), s(&skip["reason"])));
                     }
-                },
-                cx,
-            )
-        },
-    )))
+                    done(p, v, cx);
+                    p.message = msg;
+                } else {
+                    p.choices.retain(|k, _| !k.starts_with("candidate:"));
+                    v["url"] = json!(url);
+                    p.data["skillDiscovery"] = v;
+                }
+            },
+            cx,
+        )
+    })
+    .bg(rgb(p.p.accent))
+    .justify_center()
+    .h(px(36.))
+    .min_w(px(85.))
+    .px(px(12.))
+    .child(line(label, 10., 15., p.p.stage).font_weight(FontWeight::SEMIBOLD));
+    let mut input_row = row().gap(px(8.)).child(input);
+    if choosing {
+        body = body.child(row().child(submit));
+    } else {
+        input_row = input_row.child(submit);
+    }
+    let form = col()
+        .gap(px(6.))
+        .child(
+            line("Import from GitHub or GitLab", 12., 16., p.p.button)
+                .font_weight(FontWeight::BOLD),
+        )
+        .child(input_row)
+        .child(line(
+            "A repository, or one folder of it. Its skills are listed for you to choose from.",
+            11.,
+            16.5,
+            p.p.quiet,
+        ));
+    form.when(choosing, |d| d.child(body))
 }
 
 #[test]

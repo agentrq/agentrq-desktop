@@ -928,16 +928,6 @@ fn field_row(
         .child(caption(label.to_string(), p))
         .child(t.field(label, initial, lines, p, cx))
 }
-fn toggle(t: &Desktop, k: &'static str, initial: bool, p: Palette, cx: &Cx) -> Stateful<Div> {
-    let on = t.work.enabled(k, initial);
-    chip(
-        format!("{} {k}", if on { "✓" } else { "○" }),
-        on,
-        p,
-        cx,
-        move |t, _, _| t.work.set(k, (!on).to_string()),
-    )
-}
 impl Pages {
     fn enabled(&self, k: &str, initial: bool) -> bool {
         self.get(k).parse().unwrap_or(initial)
@@ -994,16 +984,21 @@ fn warning(
     };
     let key = key.into();
     if t.work.get("confirm") != key {
-        return div().child(Action::QuietDanger.render(
-            key.clone(),
-            label,
-            p,
-            t.work.saving,
-            cx.listener(move |t, _, _, cx| {
-                t.work.set("confirm", &key);
-                cx.notify()
-            }),
-        ));
+        let compact = key == "confirm-remove-skill";
+        return div().child(
+            Action::QuietDanger
+                .render(
+                    key.clone(),
+                    label,
+                    p,
+                    t.work.saving,
+                    cx.listener(move |t, _, _, cx| {
+                        t.work.set("confirm", &key);
+                        cx.notify()
+                    }),
+                )
+                .when(compact, |d| d.h(px(25.)).px(px(10.))),
+        );
     }
     let (title, submit) = match key.as_str() {
         "archive" => ("Archive Workspace", label),

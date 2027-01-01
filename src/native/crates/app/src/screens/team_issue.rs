@@ -814,7 +814,8 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         }
         let dependency = matches!(key, "blockedBy" | "blocks");
         let target = key;
-        let value = if display.is_empty() {
+        let empty = display.is_empty();
+        let value = if empty {
             match key {
                 "parentId" => "No parent",
                 "assignee" => "Unassigned",
@@ -855,7 +856,17 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         } else {
             value.clone()
         }))
-        .when(key == "assignee" || key == "created", |d| {
+        .when(key == "assignee" && empty, |d| {
+            d.child(
+                div()
+                    .size(px(16.))
+                    .rounded_full()
+                    .border_dashed()
+                    .border_1()
+                    .border_color(rgb(p.p.muted)),
+            )
+        })
+        .when((key == "assignee" && !empty) || key == "created", |d| {
             d.child(p.avatar(
                 &i[if key == "created" {
                     "createdBy"
@@ -872,9 +883,11 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         .when(key == "priority", |d| {
             d.child(priority_mark(p, s(&i["priority"])))
         })
-        .when(key == "parentId", |d| d.child(div().w(px(14.))))
+        .when(key == "parentId" || key == "milestoneId" && empty, |d| {
+            d.child(div().w(px(14.)))
+        })
         .when(key == "projectId", |d| d.child(project_icon(p, i, 14.)))
-        .when(key == "milestoneId", |d| {
+        .when(key == "milestoneId" && !empty, |d| {
             d.child(ui::icons::icon(
                 r#"<path stroke-width="2" d="M12 2L22 12L12 22L2 12Z"/>"#,
                 14.,

@@ -32,6 +32,7 @@ mod team_new;
 mod team_project;
 mod team_projects;
 mod team_settings;
+pub(crate) mod team_skill_controls;
 mod team_workspace_settings;
 pub(crate) mod webhooks;
 pub(crate) mod workspace_device;
