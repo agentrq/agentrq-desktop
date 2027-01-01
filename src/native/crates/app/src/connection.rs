@@ -272,7 +272,7 @@ impl Desktop {
                 if let Some(t) = self.threads.get_mut(key)
                     && t.trace.update_live(activity, cx)
                 {
-                    let end = t.messages.len();
+                    let end = t.list.item_count() - 1;
                     t.list.remeasure_items(end..end + 1);
                     return;
                 }
@@ -282,7 +282,7 @@ impl Desktop {
                     && t.messages.len() == *start
                     && t.trace.append_live(calls, cx)
                 {
-                    let end = t.messages.len();
+                    let end = t.list.item_count() - 1;
                     t.list.remeasure_items(end..end + 1);
                     return;
                 }
@@ -895,6 +895,11 @@ impl Desktop {
                         }
                         t.views.retain(|i, _| *i < start);
                     }
+                    let received = t.chat.queue.receive(if restored {
+                        &t.messages
+                    } else {
+                        &t.messages[start..]
+                    });
                     t.trace.receive(activity);
                     let was = t.chat.queue.working;
                     t.chat.queue.working = self
@@ -904,15 +909,20 @@ impl Desktop {
                         && self.board.space(&key.space).is_some_and(|s| {
                             s.supports_stop && t.turn_active(s.connected, s.ends_turns)
                         });
-                    if !was && t.chat.queue.working {
+                    let working = t.chat.queue.working;
+                    if received {
+                        self.keep_queue(&key);
+                    }
+                    if !was && working {
                         self.flush_delayed(&key);
-                    } else if !t.chat.queue.working && (was || restored) {
+                    } else if !working && (was || restored) {
                         self.drain_reply(&key);
                     }
                 }
             }
             Update::QueueResult(k, error) => {
                 if let Some(t) = self.threads.get_mut(&k) {
+                    let error = error.filter(|_| !t.chat.queue.echoed);
                     let follow = t.chat.queue.finish(error.is_none());
                     if let Some(error) = error {
                         self.toast = Some(format!(
@@ -1294,11 +1304,11 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
                 Ok(Command::Queued(_, text, _, id)) => Some((text, id)),
                 _ => None,
             };
-            let hold = |d: &mut Desktop, text: &str| {
+            let hold = |d: &mut Desktop, text: &str, cx: &mut Context<Desktop>| {
                 d.threads.get_mut(&key).unwrap().chat.delayed = Some(Delayed {
                     text: text.into(),
                     files: vec![],
-                    seconds: 9,
+                    seconds: cx.new(|_| crate::conversation::Seconds(9)),
                     _timer: gpui::Task::ready(()),
                 });
                 d.keep_queue(&key);
@@ -1365,14 +1375,14 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
 
             // A countdown that ends with the agent gone is still delivered.
             d.receive(Update::Board(board(false)), cx);
-            hold(d, "held");
+            hold(d, "held", cx);
             d.flush_delayed(&key);
             assert_eq!(sent().unwrap().0, "held");
             d.receive(Update::QueueResult(key.clone(), None), cx);
             d.receive(Update::Board(board(true)), cx);
 
             // Leaving the account sends what is counting down first.
-            hold(d, "leaving");
+            hold(d, "leaving", cx);
             d.leave(Command::Logout);
             assert_eq!(sent().unwrap().0, "leaving");
             assert!(matches!(rx.try_recv(), Ok(Command::Logout)));
@@ -1415,7 +1425,7 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
 
             // What never got there is still queued after the session ends.
             d.queue_reply(&key, "behind".into(), vec![], cx);
-            hold(d, "counting");
+            hold(d, "counting", cx);
             d.receive(Update::SignedOut(true), cx);
         });
     });

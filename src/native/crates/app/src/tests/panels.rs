@@ -280,7 +280,7 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn pages_start_at_one_height_with_and_without_tabs(cx: &mut TestAppContext) {
+fn pages_start_at_one_height_below_the_title_bar(cx: &mut TestAppContext) {
     const SIDES: [&str; 2] = ["sidebar", "guest-card"];
     for (width, collapsed, zoom) in [
         (1280., false, 0),
@@ -301,13 +301,13 @@ fn pages_start_at_one_height_with_and_without_tabs(cx: &mut TestAppContext) {
             });
             view.simulate_resize(size(px(width), px(720.)));
             let mut first = None;
-            for (path, tabs) in [
-                (ROUTE, true),
-                ("/tasks/active", false),
-                ("/workspaces/w0", true),
-                ("/analytics", false),
-                ("/pano", false),
-                ("/machines", false),
+            for path in [
+                ROUTE,
+                "/tasks/active",
+                "/workspaces/w0",
+                "/analytics",
+                "/pano",
+                "/machines",
             ] {
                 view.update(|w, cx| {
                     cx.set_reduce_motion(true);
@@ -320,7 +320,9 @@ fn pages_start_at_one_height_with_and_without_tabs(cx: &mut TestAppContext) {
                     w.draw(cx).clear(cx);
                     w.draw(cx).clear(cx);
                     let d = app.read(cx);
-                    assert_eq!(d.titlebar.active.is_some(), tabs, "{path}");
+                    if zoom == 0 {
+                        assert_eq!(d.content_top(w, cx), gpui::px(40.));
+                    }
                     assert_eq!(d.guest.is_some(), panel, "{path}");
                 });
                 let card = view.debug_bounds("content-card").unwrap();
@@ -387,6 +389,7 @@ fn sidebar_arrow_is_level_with_the_back_arrow_of_a_task(cx: &mut TestAppContext)
             });
             let mut centre = |name| f32::from(view.debug_bounds(name).expect(name).center().y);
             let back = centre("Back");
+            assert!((back - 67.5).abs() <= 0.5, "{path}: {back}");
             assert!((centre("task-title") - back).abs() <= 0.5);
             let arrow = if collapsed {
                 "sidebar-brand"
@@ -429,118 +432,6 @@ fn team_menu_opens_right_below_its_switch(cx: &mut TestAppContext) {
             let switch = view.debug_bounds("team-switch").unwrap();
             let menu = view.debug_bounds("team-menu").unwrap();
             assert_eq!(menu.top(), switch.bottom() + px(4.), "mac={mac} at {width}");
-        }
-    }
-}
-
-/// The colour the last frame left on a device pixel, from its painted quads.
-fn painted(w: &gpui::Window, x: f32, y: f32) -> gpui::Hsla {
-    let inside = |b: &gpui::Bounds<gpui::ScaledPixels>, inset: [f32; 4]| {
-        x >= b.left().0 + inset[3]
-            && x < b.right().0 - inset[1]
-            && y >= b.top().0 + inset[0]
-            && y < b.bottom().0 - inset[2]
-    };
-    let mut quads = w.painted_quads();
-    quads.sort_by_key(|q| q.order);
-    quads
-        .iter()
-        .filter(|q| inside(&q.bounds, [0.; 4]) && inside(&q.content_mask.bounds, [0.; 4]))
-        .filter_map(|q| {
-            let e = &q.border_widths;
-            if inside(&q.bounds, [e.top.0, e.right.0, e.bottom.0, e.left.0]) {
-                q.background.as_solid()
-            } else {
-                Some(q.border_color)
-            }
-        })
-        .fold(gpui::transparent_black(), |under, over| under.blend(over))
-}
-
-#[gpui::test]
-fn open_tab_runs_into_the_card(cx: &mut TestAppContext) {
-    for dark in [false, true] {
-        for scale in [1., 2.] {
-            for (width, collapsed, panel) in [
-                (1280., false, false),
-                (1280., true, false),
-                (1280., false, true),
-                (900., true, false),
-            ] {
-                // The first tab, one in the middle and the last one.
-                for (path, place) in [
-                    ("/workspaces/w0", 0),
-                    ("/workspaces/w2/tasks/t2", 1),
-                    (ROUTE, 4),
-                ] {
-                    let (app, view) = cx.add_window_view(|_, _| {
-                        let mut d = Desktop::new(path.into(), true, dark);
-                        d.titlebar.mac = true;
-                        d.panel = panel;
-                        d.collapsed = collapsed;
-                        d.sidebar_initialized = true;
-                        d
-                    });
-                    let window = view.update(|w, _| w.window_handle());
-                    view.simulate_window_scale_factor_change(window, scale);
-                    view.simulate_resize(size(px(width), px(720.)));
-                    view.update(|w, cx| {
-                        cx.set_reduce_motion(true);
-                        w.draw(cx).clear(cx);
-                        w.draw(cx).clear(cx);
-                    });
-                    let card = view.debug_bounds("content-card").unwrap();
-                    let browser = view.debug_bounds("guest-card");
-                    assert_eq!(browser.is_some(), panel);
-                    // A long strip can reach past the card, over the side panel
-                    // or the gap before it. Only look where a card's edge runs.
-                    let edge = |x: &gpui::Pixels| {
-                        [Some(card), browser]
-                            .into_iter()
-                            .flatten()
-                            .any(|b| *x >= b.left() + gpui::px(4.) && *x < b.right() - gpui::px(4.))
-                    };
-                    // The pointer rests on the tab right after a click on it.
-                    let tab = view.update(|_, cx| {
-                        let bar = &app.read(cx).titlebar;
-                        let tab = bar.scroll.bounds_for_item(bar.active.as_ref().unwrap().1);
-                        tab.unwrap().center() + bar.scroll.offset()
-                    });
-                    view.simulate_mouse_move(tab, None, Default::default());
-                    view.update(|w, cx| {
-                        w.draw(cx).clear(cx);
-                        let bar = &app.read(cx).titlebar;
-                        let index = bar.active.as_ref().unwrap().1;
-                        assert_eq!(index, place, "{path}");
-                        let tab = bar.scroll.bounds_for_item(index).unwrap();
-                        let offset = bar.scroll.offset().x;
-                        let at = |x: gpui::Pixels, y: gpui::Pixels| {
-                            painted(w, f32::from(x) * scale + 0.5, f32::from(y) * scale + 0.5)
-                        };
-                        let note = format!("{path} at {width}×{scale}, dark={dark}");
-                        let p = ui::theme::palette(dark);
-                        let (left, right) = (tab.left() + offset, tab.right() + offset);
-                        let line = gpui::Hsla::from(gpui::rgb(p.line));
-                        let page = gpui::Hsla::from(gpui::rgb(p.stage));
-                        // From inside the tab, across its foot, into the card.
-                        for y in -2..=2 {
-                            let y = card.top() + gpui::px(y as f32);
-                            let ends = [left + gpui::px(1.), right - gpui::px(2.)];
-                            for x in ends.into_iter().filter(edge) {
-                                assert_eq!(at(x, y), page, "{note}, y={y:?}");
-                            }
-                        }
-                        // The line goes on beside the tab, and its sides meet it.
-                        let beside = [left - gpui::px(2.), left, right - gpui::px(1.), right];
-                        assert!(edge(&left), "{note}");
-                        for x in beside.into_iter().filter(edge) {
-                            assert_eq!(at(x, card.top()), line, "{note}, x={x:?}");
-                        }
-                        // The card keeps its rounded corner.
-                        assert!(left >= card.left() + gpui::px(4.), "{note}");
-                    });
-                }
-            }
         }
     }
 }

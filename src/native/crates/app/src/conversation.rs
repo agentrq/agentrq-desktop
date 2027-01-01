@@ -146,10 +146,12 @@ pub struct Chat {
     pub latest: Option<usize>,
 }
 
+pub struct Seconds(pub u64);
+
 pub struct Delayed {
     pub text: String,
     pub files: Vec<Upload>,
-    pub seconds: u64,
+    pub seconds: gpui::Entity<Seconds>,
     // Taking the message out of its thread cancels this countdown.
     pub _timer: gpui::Task<()>,
 }
@@ -319,6 +321,11 @@ use crate::model::{Thread, Upload};
 #[derive(Default)]
 pub struct Queue {
     pub items: Vec<Pending>,
+    /// Accepted by POST, still awaiting the feed. Never persisted or retried.
+    pub posted: Vec<Pending>,
+    /// The feed already contains the in-flight head. Keep its slot until
+    /// the POST returns so that its result cannot consume the next reply.
+    pub echoed: bool,
     pub working: bool,
     pub sending: bool,
 }
@@ -365,6 +372,29 @@ fn message_key() -> String {
     format!("{:032x}", u128::from_ne_bytes(bytes))
 }
 impl Queue {
+    pub fn visible(&self) -> &[Pending] {
+        &self.items[usize::from(self.echoed)..]
+    }
+
+    pub fn receive(&mut self, messages: &[Message]) -> bool {
+        if self.items.is_empty() && self.posted.is_empty() {
+            return false;
+        }
+        let keys: HashSet<_> = messages
+            .iter()
+            .map(|m| m.client_key.as_str())
+            .filter(|k| !k.is_empty())
+            .collect();
+        self.posted.retain(|p| !keys.contains(p.key.as_str()));
+        let before = self.visible().len();
+        if self.sending && keys.contains(self.items[0].key.as_str()) {
+            self.echoed = true;
+        }
+        let mut head = self.sending;
+        self.items
+            .retain(|p| std::mem::take(&mut head) || !keys.contains(p.key.as_str()));
+        self.visible().len() != before
+    }
     /// The head's text, files and key, now on its way.
     pub fn next(&mut self) -> Option<(String, Vec<Upload>, String)> {
         if self.working || self.sending {
@@ -422,6 +452,9 @@ impl Queue {
     /// The server will not take the one on its way, so it waits for its own
     /// Send Now and lets the rest pass. True when there is one to send next.
     pub fn refuse(&mut self) -> bool {
+        if self.echoed {
+            return self.finish(true);
+        }
         if self.sending
             && let Some(item) = self.items.first_mut()
         {
@@ -433,9 +466,13 @@ impl Queue {
     /// The send ended. True when the one after it may go now: a turn's end is
     /// what sends one written mid-turn.
     pub fn finish(&mut self, success: bool) -> bool {
-        let sent = self.sending && success;
+        let echoed = std::mem::take(&mut self.echoed);
+        let sent = self.sending && (success || echoed);
         if sent {
-            self.items.remove(0);
+            let item = self.items.remove(0);
+            if !echoed && !item.key.is_empty() {
+                self.posted.push(item);
+            }
         }
         self.sending = false;
         sent && self
