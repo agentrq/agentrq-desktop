@@ -65,12 +65,19 @@ pub struct ExportNote {
     pub link: Option<String>,
     pub link_text: Option<String>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountRefusal {
+    AnotherAccount,
+    NotAllowed,
+}
+
 /// Clones share a cookie jar and a single refresh flight. Create one per profile.
 #[derive(Clone)]
 pub struct Api {
     pub(crate) base: String,
     pub(crate) http: reqwest::Client,
     generation: Arc<Mutex<u64>>,
+    refusal: Arc<std::sync::OnceLock<AccountRefusal>>,
     pub(crate) page_account: Option<String>,
 }
 impl Api {
@@ -91,6 +98,7 @@ impl Api {
             http,
             base,
             generation: Default::default(),
+            refusal: Default::default(),
             page_account: None,
         })
     }
@@ -101,8 +109,20 @@ impl Api {
     /// Bind this session clone to the organization selected at sign-in.
     /// Existing clones keep their page identity across account switches.
     pub fn for_account(mut self, id: Option<&str>) -> Self {
+        self.refusal = Default::default();
         self.page_account = id.filter(|id| !id.is_empty()).map(str::to_owned);
         self
+    }
+    pub fn account_refusal(&self) -> Option<AccountRefusal> {
+        self.refusal.get().copied()
+    }
+    pub(crate) fn note_refusal(&self, status: u16, reason: Option<&str>) {
+        let reason = match (status, reason) {
+            (409, Some("another_account")) => AccountRefusal::AnotherAccount,
+            (403, Some("account_not_allowed")) => AccountRefusal::NotAllowed,
+            _ => return,
+        };
+        let _ = self.refusal.set(reason);
     }
     fn headers(&self, explicit: &[(String, String)]) -> Vec<(String, String)> {
         let mut headers = explicit.to_vec();
@@ -140,6 +160,7 @@ impl Api {
             },
         )
         .await?;
+        self.note_refusal(reply.status, reply.header("x-agentrq-refusal"));
         let content_type = reply.header("content-type").map(str::to_owned);
         let disposition = reply.header("content-disposition").map(str::to_owned);
         let notes = reply
@@ -401,4 +422,18 @@ fn account_scope_does_not_retarget_open_requests() {
     assert_eq!(account.headers(&[])[0].1, "active");
     assert!(base.clone().for_account(Some("")).headers(&[]).is_empty());
     assert!(base.headers(&[]).is_empty());
+}
+
+#[test]
+fn account_refusal_is_bound_to_the_page_and_requires_the_server_marker() {
+    let api = Api::new("http://localhost").unwrap();
+    api.note_refusal(409, None);
+    api.note_refusal(409, Some("account_not_allowed"));
+    assert_eq!(api.account_refusal(), None);
+    api.clone().note_refusal(403, Some("account_not_allowed"));
+    assert_eq!(api.account_refusal(), Some(AccountRefusal::NotAllowed));
+    let next = api.clone().for_account(None);
+    assert_eq!(next.account_refusal(), None);
+    next.note_refusal(409, Some("another_account"));
+    assert_eq!(next.account_refusal(), Some(AccountRefusal::AnotherAccount));
 }

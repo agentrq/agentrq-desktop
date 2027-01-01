@@ -704,7 +704,7 @@ fn reset(t: &mut Desktop, id: String, skip: bool, cx: &mut Cx) {
             reset_result(
                 r::post_workspaces_id_reset_id(&id, &body).send(&api).await,
                 &id,
-                skip,
+                skip || api.account_refusal().is_some(),
             )
         },
         |t, data, _| {

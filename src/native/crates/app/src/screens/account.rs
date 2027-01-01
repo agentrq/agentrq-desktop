@@ -997,7 +997,14 @@ impl Page {
         } else {
             "admin"
         };
-        self.read("accounts",json!({"accounts":[{"role":role,"accountId":"kai","name":"Studio","founder":true}],"canCreate":true}),request!(r::get_organizations()),cx)
+        let accounts = self.read("accounts",json!({"accounts":[{"role":role,"accountId":"kai","name":"Studio","founder":true}],"canCreate":true}),request!(r::get_organizations()),cx);
+        if accounts.is_none()
+            && !self.error.is_empty()
+            && !self.error.starts_with("Could not load your accounts.")
+        {
+            self.error = format!("Could not load your accounts. {}", self.error);
+        }
+        accounts
     }
     pub fn member(&self) -> bool {
         let user = &self.data["user"];

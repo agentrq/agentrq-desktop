@@ -68,8 +68,17 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
     let name = org.map_or(PHRASE, |o| s(&o["name"])).to_owned();
     let org_id = org.map(|o| s(&o["id"]).to_owned());
     let account = org.is_none();
+    let elsewhere = other_accounts(&p.data["user"], &p.data["accounts"]);
     let mut body=col().gap(px(12.)).child(p.heading(if account{"Delete your account?"}else{"Delete this organization?"}))
- .child(p.help(if account{"Your workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere."}else{"This permanently deletes the organization and its data for all members."}));
+ .child(p.help(if account{format!("{} workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.",if elsewhere.is_empty(){"Your"}else{"Your own"})}else{"This permanently deletes the organization and its data for all members.".into()}));
+    if account {
+        if !elsewhere.is_empty() {
+            body = body.child(p.help(format!(
+                "What you wrote or made in {elsewhere} stays there."
+            )));
+        }
+        body=body.child(p.help("Your name, email address and picture are erased too. An anonymous record that an account was deleted stays."));
+    }
     if has(&p.data["user"], "stripe") {
         let Some(reply)=p.read("subscriptions",json!({"subscriptions":[{"organizationId":"studio","name":"Studio","standing":"runs","until":"2027-02-01"}]}),request!(r::get_billing_founded()),cx)else{return p.wait(cx)};
         if !reply["subscriptions"].is_array() {
@@ -143,4 +152,26 @@ fn exact_confirmation() {
     assert!(!matches("", ""));
     assert!(!matches(" Studio", "Studio"));
     assert!(!matches("studio", "Studio"))
+}
+
+fn other_accounts(user: &Value, accounts: &Value) -> String {
+    let mut names = list(&accounts["accounts"])
+        .iter()
+        .filter(|a| a["accountId"] != user["id"] && a["to"].is_null())
+        .filter_map(|a| a["name"].as_str())
+        .filter(|n| !n.is_empty())
+        .collect::<Vec<_>>();
+    match names.pop() {
+        Some(last) if names.is_empty() => last.into(),
+        Some(last) => format!("{} and {last}", names.join(", ")),
+        None => String::new(),
+    }
+}
+#[test]
+fn deletion_lists_other_memberships_only() {
+    let user = json!({"id":"a"});
+    assert_eq!(other_accounts(&user, &Value::Null), "");
+    let data = json!({"accounts":[{"accountId":"a","name":"Own"},{"accountId":"b","name":"Sky"},{"to":"/new","name":"Create"}]});
+    assert_eq!(other_accounts(&user, &data), "Sky");
+    assert_eq!(other_accounts(&json!({"id":"c"}), &data), "Own and Sky");
 }

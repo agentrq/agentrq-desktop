@@ -1316,6 +1316,76 @@ impl Render for Desktop {
                 };
                 page = page.child(body)
             }
+            if let Some(reason) = cx
+                .try_global::<terminal::SessionClient>()
+                .and_then(|s| s.0.account_refusal())
+            {
+                let lost = reason == client::api::AccountRefusal::NotAllowed;
+                let message = if lost {
+                    "You can no longer work in this account."
+                } else {
+                    "This tab still shows another account."
+                };
+                let ink = if self.dark { 0xfee685 } else { 0x973c00 };
+                let banner = row()
+                    .id("account-refusal")
+                    .role(Role::Alert)
+                    .aria_label(message)
+                    .flex_none()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(px(8.))
+                    .px(px(16.))
+                    .py(px(6.))
+                    .bg(rgb(if self.dark { 0x302519 } else { 0xfffbeb }))
+                    .child(text(message, 12., 16., ink))
+                    .child(
+                        button("reload-account", "Reload", p, cx, |t, _, _| {
+                            t.reload_account()
+                        })
+                        .child(
+                            text("Reload", 12., 16., ink)
+                                .underline()
+                                .font_weight(FontWeight::SEMIBOLD),
+                        ),
+                    )
+                    .when(lost, |d| {
+                        d.child(
+                            button(
+                                "own-account",
+                                "Go to your own account",
+                                p,
+                                cx,
+                                |t, _, cx| {
+                                    boards::run(
+                                        t.profile.clone(),
+                                        cx,
+                                        |api| async move {
+                                            client::routes::post_auth_refresh_account(
+                                                &client::routes::PostAuthRefreshAccountBody {
+                                                    account_id: Some(String::new()),
+                                                    ..Default::default()
+                                                },
+                                            )
+                                            .send(&api)
+                                            .await
+                                        },
+                                        |t, _, _| t.reload_account(),
+                                    );
+                                },
+                            )
+                            .child(
+                                text("Go to your own account", 12., 16., ink)
+                                    .underline()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            ),
+                        )
+                    });
+                page = column()
+                    .size_full()
+                    .child(banner)
+                    .child(page.flex_1().min_h_0());
+            }
             if !compact && route.chat.is_some() {
                 page = self.with_board_chat(page, p, w, cx);
             }

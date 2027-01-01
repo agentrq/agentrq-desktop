@@ -209,8 +209,25 @@ fn connections(p: &Page, cx: &Ctx<Page>) -> View {
             continue;
         }
         body = body.child(p.heading(name));
-        for install in list(&data["installations"]) {
+        let installations = list(&data["installations"]);
+        let connected = !s(&data["username"]).is_empty();
+        if key == "github" {
+            body = body.child(p.help(if installations.is_empty() {
+                "Connect GitHub to import from repositories you choose."
+            } else {
+                "Connected GitHub accounts"
+            }));
+        } else if !connected {
+            body = body.child(p.help(format!(
+                "Connect GitLab to import from your projects on {}.",
+                s(&data["host"])
+            )));
+        }
+        for install in installations {
             let id = install["installationId"].to_string();
+            if p.mode == format!("disconnect-{id}") {
+                body=body.child(p.help(format!("Private repositories of {} can no longer be imported. Skills already imported stay. The app stays installed on GitHub until you uninstall it there.",s(&install["account"]))));
+            }
             body = body.child(
                 row()
                     .child(p.heading(s(&install["account"]).to_owned()))
@@ -229,18 +246,34 @@ fn connections(p: &Page, cx: &Ctx<Page>) -> View {
             )
         }
         if let Some(user) = data["username"].as_str().filter(|s| !s.is_empty()) {
-            body = body.child(row().child(p.heading(user.to_owned())).child(p.confirm(
-                "Disconnect",
-                "disconnect-gitlab",
-                cx,
-                |p, cx| p.run(request!(r::delete_gitlab_connection()), Page::saved, cx),
-            )))
+            if p.mode == "disconnect-gitlab" {
+                body=body.child(p.help(format!("Private projects of {user} can no longer be imported. Skills already imported stay. AgentRQ asks GitLab to revoke its access.")));
+            }
+            body = body.child(
+                row()
+                    .child(p.heading(format!("{user} {}", s(&data["host"]))))
+                    .child(p.confirm("Disconnect", "disconnect-gitlab", cx, |p, cx| {
+                        p.run(request!(r::delete_gitlab_connection()), Page::saved, cx)
+                    })),
+            )
         }
         for (field, label) in [
-            ("installUrl", "Connect GitHub"),
+            (
+                "installUrl",
+                if installations.is_empty() {
+                    "Connect GitHub"
+                } else {
+                    "Manage on GitHub"
+                },
+            ),
             ("authorizeUrl", "Connect GitLab"),
             ("writeAuthorizeUrl", "Allow write access"),
         ] {
+            if field == "authorizeUrl" && connected
+                || field == "writeAuthorizeUrl" && (!connected || data["canWrite"] == true)
+            {
+                continue;
+            }
             if let Some(url) = data[field].as_str().filter(|v| v.starts_with("https://")) {
                 let url = url.to_owned();
                 body = body.child(p.button(label, cx, move |p, _, cx| p.panel(&url, cx)))
@@ -265,6 +298,11 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     .rounded(px(8.)),
             )
         }
+    }
+    if user["region"].is_object() {
+        b = b.child(p.help(
+            "Your account and its data stay in this region. They can't be moved to another.",
+        ));
     }
     b=b.child(p.help("As your sign-in provider gives them.")).child(p.heading("Your Data"))
  .child(p.help("A gzipped JSON file of your account's settings, presets, workspaces (archived ones too), memories, Pano docs, skills, events with their triggers and workflows, and every task with its conversation."));
@@ -381,9 +419,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             ))
             .when(
                 !list(&user["exportsOff"]).iter().any(|v| v == "account"),
-                |d| d.child(p.link("Export from Profile", "/settings?tab=profile", cx)),
+                |d| d.child(row().flex_wrap().child(p.help("If you want a copy, export your data from")).child(p.link("Profile", "/settings?tab=profile", cx)).child(p.help("first.")))
+                    .when(!s(&user["accountId"]).is_empty(),|d|d.child(p.help("That export is of the account you are working on, not your own: switch to your own account to export that one too."))),
             )
-            .when(user["accountId"].is_string(), |d| d.child(p.help("This export contains the account you are working in. Switch to your own account to export that one too.")))
             .child(p.choose("Delete my account", "delete", cx)),
         _ => general(p, cx),
     };

@@ -939,6 +939,12 @@ async fn connect(api: &Api, tx: &Sender, delay: &mut u64) -> Result<()> {
             .await
             .map_err(|_| Error::Timeout)?
             .map_err(network)?;
+        api.note_refusal(
+            r.status().as_u16(),
+            r.headers()
+                .get("x-agentrq-refusal")
+                .and_then(|v| v.to_str().ok()),
+        );
         match r.status().as_u16() {
             200 => break r,
             401 if !retried => {
