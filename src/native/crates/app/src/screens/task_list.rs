@@ -6,6 +6,26 @@
 use super::*;
 use ui::tooltip::{Hint, Side};
 
+pub(super) fn status_dot(task: &Task, waiting: bool, dark: bool, p: Palette) -> Div {
+    if waiting || task.pending {
+        return ui::rows::task_dot(Tone::Pending, p);
+    }
+    let color = match task.status.as_str() {
+        "cron" => 0x53eafd,
+        "paused" if dark => 0xff8904,
+        "paused" => 0xffb86a,
+        "rejected" => 0xfb2c36,
+        _ => return ui::rows::task_dot(task.tone(), p),
+    };
+    ui::rows::task_dot(Tone::Idle, p)
+        .bg(rgb(color))
+        .when(task.status == "cron", |d| {
+            d.shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(0.), rgba(0x67e8f966).into()).blur_radius(px(4.)),
+            ])
+        })
+}
+
 fn list_path(task: &Task, base: &str, suffix: &str) -> String {
     let mut path = task.key.path(base);
     if base.starts_with("/tasks/") && work::listed_as(&task.status, &task.schedule) == "cron" {
@@ -152,7 +172,6 @@ pub(super) fn row_actions(
                 }
             })
             .size(px(22.))
-            .occlude()
             .justify_center()
             .opacity(0.)
             .group_hover(group, |d| d.opacity(1.))
@@ -913,18 +932,7 @@ impl Desktop {
                         label(status)
                     };
                     let age = made_ago(task, narrow, chrono::Utc::now());
-                    let dot =
-                        if waiting || task.pending {
-                            ui::rows::task_dot(Tone::Pending, p)
-                        } else {
-                            match task.status.as_str() {
-                                "cron" => ui::rows::task_dot(Tone::Idle, p).bg(rgb(0x53eafd)),
-                                "paused" => ui::rows::task_dot(Tone::Idle, p)
-                                    .bg(rgb(if this.dark { 0xff8904 } else { 0xffb86a })),
-                                "rejected" => ui::rows::task_dot(Tone::Idle, p).bg(rgb(0xfb2c36)),
-                                _ => ui::rows::task_dot(task.tone(), p),
-                            }
-                        };
+                    let dot = status_dot(task, waiting, this.dark, p);
                     let writable = !team && !this.board.archived.contains(&task.key.space);
                     let line = row()
                         .w_full()
@@ -1121,7 +1129,6 @@ impl Desktop {
                                         },
                                     )
                                     .absolute()
-                                    .occlude()
                                     .right(px(if status == "pending" { 62. } else { 0. }))
                                     .size(px(24.))
                                     .bg(rgb(p.stage))

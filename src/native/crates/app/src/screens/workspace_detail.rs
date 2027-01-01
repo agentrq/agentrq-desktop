@@ -1188,13 +1188,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                             .min_w_0()
                             .flex_1()
                             .gap(px(if wide { 12. } else { 10. }))
-                            .child(div().size(px(6.)).rounded_full().bg(rgb(
-                                if task.status == "cron" {
-                                    0x22d3ee
-                                } else {
-                                    task.tone().color(p)
-                                },
-                            )))
+                            .child(task_list::status_dot(
+                                task,
+                                task.status == "ongoing"
+                                    && !task.human
+                                    && t.board.space(&key.space).is_some_and(|s| s.asking),
+                                t.dark,
+                                p,
+                            ))
                             .when(!small && !split, |d| {
                                 d.child(
                                     div()
@@ -1326,6 +1327,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                     ))
                             } else {
                                 hint(task_list::made_ago(task, true, chrono::Utc::now()), p)
+                                    .when(!readonly, |d| {
+                                        d.group_hover("workspace-task", |d| d.opacity(0.))
+                                    })
                             }),
                         )
                         .when(!readonly && small, |d| {
@@ -1336,7 +1340,6 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                     t.work.set("row", if open { "" } else { &more })
                                 })
                                 .absolute()
-                                .occlude()
                                 .right_0()
                                 .bg(rgb(p.stage))
                                 .p(px(5.))
