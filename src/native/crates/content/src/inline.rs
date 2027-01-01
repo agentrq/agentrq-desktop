@@ -628,13 +628,6 @@ mod tests {
                                 < code.line_height() * 0.5,
                             "{context}"
                         );
-                        if !source.starts_with('[') {
-                            let middle = last.y + code.line_height() * 0.5;
-                            assert!(
-                                (middle - button.center().y).abs() <= gpui::px(0.5),
-                                "{context}"
-                            );
-                        }
                         assert!(button.right() <= px(width) + gpui::px(1.), "{context}");
                         let parent = if source.starts_with("##") {
                             em * 1.15
@@ -643,6 +636,15 @@ mod tests {
                         } else {
                             em
                         };
+                        if !source.starts_with('[') {
+                            // The button sits lower by what its glyph sits higher.
+                            let middle =
+                                last.y + code.line_height() * 0.5 + px(parent * 0.95 / 48.);
+                            assert!(
+                                (middle - button.center().y).abs() <= gpui::px(0.5),
+                                "{context} {middle:?}"
+                            );
+                        }
                         let actual = code.line_layout_for_index(0).unwrap().font_size();
                         assert!(
                             (actual - px(parent * 0.84)).abs() < gpui::px(0.001),
