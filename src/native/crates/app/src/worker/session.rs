@@ -444,3 +444,36 @@ async fn login_user(
     }
     p.identify().await
 }
+
+#[tokio::test]
+async fn closing_the_browser_cancels_the_pending_provider_login() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    let server = TestServer::start(|request| {
+        assert_eq!(request.target, "/api/v1/auth/config");
+        reply("200 OK", &[], r#"{"rootLoginEnabled":true}"#)
+    })
+    .await;
+    let root = std::env::temp_dir().join(format!("provider-{}", getrandom::u64().unwrap()));
+    let mut profiles = Profiles::open(root.clone()).unwrap();
+    let (out, events) = async_channel::bounded(1);
+    let attempt = login_user(
+        &mut profiles,
+        &server.url,
+        SignIn::Provider(String::new()),
+        &out,
+    );
+    let close = async {
+        let Ok(Update::Browser(login)) = events.recv().await else {
+            panic!("expected a browser sign-in");
+        };
+        drop(login);
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(attempt, close)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(result, Err(Error::Invalid(guest::CANCELLED))));
+    drop(profiles);
+    std::fs::remove_dir_all(root).unwrap();
+}
