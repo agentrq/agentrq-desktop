@@ -538,6 +538,20 @@ fn sharing_skill_access_and_news_recover_from_refusal(cx: &mut TestAppContext) {
             true,
         ),
         (
+            "/workspaces/w1/settings?tab=skills",
+            "On in this workspace: review",
+            "workspaces/w1/skills/review",
+            json!({"enabled":true}),
+            true,
+        ),
+        (
+            "/workspaces/w1/settings?tab=skills",
+            "On in this workspace: triage",
+            "workspaces/w1/team-skills/ts",
+            json!({"on":true}),
+            true,
+        ),
+        (
             "/workspaces/w1/settings/skills/review",
             "Available to agents",
             "skills/review",
@@ -912,5 +926,216 @@ fn account_switch_recovers_then_loads_the_selected_board(cx: &mut TestAppContext
         let tree = h.settle(&app, win, &rx);
         assert!(nodes(&tree).any(|a| a["label"] == "South" && a["toggled"] == "True"));
         win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn membership_and_shared_workspace_removal(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for (path, action, confirm, target) in [
+            (
+                "/teams/sample/settings?tab=members",
+                "Remove",
+                "Remove",
+                "teams/sample/members/b?version=1",
+            ),
+            (
+                "/teams/sample/settings?tab=workspaces",
+                "Share First space",
+                "Stop sharing",
+                "workspaces/w1/shares/sample?version=1",
+            ),
+        ] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1400.), px(1300.)));
+            let tree = h.settle(&app, win, &rx);
+            assert!(
+                names(&tree, path).contains(action),
+                "{:?}",
+                names(&tree, path)
+            );
+            if action != confirm {
+                pick_button(win, action, keyboard);
+                h.settle(&app, win, &rx);
+            }
+            pick_button(win, action, keyboard);
+            for reject in [true, false] {
+                let tree = h.settle(&app, win, &rx);
+                assert!(
+                    nodes(&tree).any(|a| a["role"] == "Dialog" || a["role"] == "AlertDialog"),
+                    "{:?}",
+                    names(&tree, path)
+                );
+                let from = h.count();
+                if reject {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                if keyboard {
+                    // The opener and the submit button can both say Remove.
+                    assert!(focus(win, &tree, "Cancel"));
+                    win.update(|w, cx| w.focus_next(cx));
+                    let tree = opener_tree(win);
+                    assert_eq!(
+                        tree["nodes"][tree["gpui_focus"].as_str().unwrap()]["aria"]["label"],
+                        confirm
+                    );
+                    activate(win, 1)
+                } else {
+                    let center = win.debug_bounds("confirmation-submit").unwrap().center();
+                    win.simulate_click(center, Default::default());
+                }
+                let tree = h.settle(&app, win, &rx);
+                h.mode(Choices);
+                let calls = writes(&h, from);
+                assert_eq!(calls.len(), 1, "{action} {keyboard} {reject}");
+                assert_eq!(calls[0].method, "DELETE");
+                assert!(calls[0].target.ends_with(target), "{}", calls[0].target);
+                if reject {
+                    assert!(
+                        tree.to_string().contains("Access denied"),
+                        "{action} {:?}",
+                        names(&tree, path)
+                    );
+                    if win.debug_bounds("confirmation-submit").is_none() {
+                        pick_button(win, action, keyboard);
+                    }
+                } else if action == confirm {
+                    assert!(!names(&tree, path).contains("Remove"));
+                } else {
+                    assert!(nodes(&tree).any(|a| a["label"] == action && a["toggled"] == "False"));
+                }
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+#[gpui::test]
+fn sharing_preserves_the_other_permissions(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let path = "/workspaces/w1/settings?tab=sharing";
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1460.), px(1550.)));
+        h.settle(&app, win, &rx);
+        pick_button(win, "Share North 1 with North", keyboard);
+        h.settle(&app, win, &rx);
+        let mut expected = json!({"version":1,"tasks":true,"memory":true,"autoOptInSkills":true,"teamMission":true,"teamSelfLearningNote":true});
+        for (key, label) in [
+            ("tasks", "Share the tasks of North 1 with North"),
+            ("memory", "Share the memory of North 1 with North"),
+            ("autoOptInSkills", "Turn new team skills on in North 1"),
+            ("teamMission", "Use team mission of North in North 1"),
+            (
+                "teamSelfLearningNote",
+                "Use team self-learning strategy of North in North 1",
+            ),
+        ] {
+            expected[key] = json!(false);
+            for reject in [true, false] {
+                let from = h.count();
+                if reject {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                pick_button(win, label, keyboard);
+                let tree = h.settle(&app, win, &rx);
+                h.mode(Choices);
+                let calls = writes(&h, from);
+                assert_eq!(calls.len(), 1, "{key}");
+                assert!(calls[0].target.ends_with("/workspaces/w1/shares/sample"));
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&calls[0].body).unwrap(),
+                    expected
+                );
+                assert!(
+                    nodes(&tree).any(|a| a["label"] == label
+                        && a["toggled"] == if reject { "True" } else { "False" }),
+                    "{key} {reject} {:?}",
+                    names(&tree, path)
+                );
+                if reject {
+                    assert!(tree.to_string().contains("Access denied"))
+                }
+            }
+        }
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn silence_choices_are_scoped_to_the_account_or_workspace(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for (path, key, labels) in [
+            (
+                "/settings?tab=notifications",
+                "accountSilence",
+                [
+                    "Task Created",
+                    "Status Update",
+                    "New Message",
+                    "Agent Needs You",
+                    "Agent Connection",
+                ],
+            ),
+            (
+                "/workspaces/w1/settings?tab=notifications",
+                "silence:w1",
+                [
+                    "Silence Task Created",
+                    "Silence Status Update",
+                    "Silence New Message",
+                    "Silence Agent Needs You",
+                    "Silence Agent Connection",
+                ],
+            ),
+        ] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.update(|_, cx| app.update(cx, |d, _| d.profile = "silence-choices".into()));
+            win.simulate_resize(gpui::size(px(1400.), px(1750.)));
+            h.settle(&app, win, &rx);
+            let from = h.count();
+            for label in labels {
+                pick_button(win, label, keyboard);
+                let tree = opener_tree(win);
+                assert!(
+                    nodes(&tree).any(|a| a["label"] == label && a["toggled"] == "False"),
+                    "{label}"
+                );
+            }
+            pick_button(win, labels[2], keyboard);
+            for duration in ["15m", "30m", "1h", "2h", "4h", "8h"] {
+                pick_button(win, duration, keyboard);
+                assert!(
+                    nodes(&opener_tree(win))
+                        .any(|a| a["label"] == duration && a["toggled"] == "True")
+                );
+            }
+            let now = chrono::Utc::now().timestamp();
+            pick_button(win, "Silence", keyboard);
+            let Command::Device(prefs) = rx.try_recv().unwrap() else {
+                panic!("device preference")
+            };
+            let rule: Value = serde_json::from_str(prefs[key].as_str().unwrap()).unwrap();
+            assert_eq!(rule["kinds"], json!(["reply.received"]));
+            let end = rule["until"].as_i64().unwrap() - 8 * 3600;
+            assert!((now..=chrono::Utc::now().timestamp()).contains(&end));
+            let tree = h.settle(&app, win, &rx);
+            assert!(
+                names(&tree, path).contains("Turn back on"),
+                "{:?}",
+                names(&tree, path)
+            );
+            pick_button(win, "Turn back on", keyboard);
+            let Command::Device(reset) = rx.try_recv().unwrap() else {
+                panic!("clear preference")
+            };
+            assert_eq!(reset[key], "");
+            assert!(writes(&h, from).is_empty());
+            win.update(|w, _| w.remove_window());
+        }
     }
 }

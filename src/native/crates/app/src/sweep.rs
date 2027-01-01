@@ -30,6 +30,7 @@ struct Data {
     tasks: String,
     spaces: String,
     docs: String,
+    removed: Mutex<bool>,
     south: Mutex<bool>,
     share: Mutex<Option<Value>>,
     skill: Mutex<Value>,
@@ -66,6 +67,7 @@ impl Data {
             .map(|i| json!({"id":format!("w{i}"),"title":format!("{title} {i}"),"markdown":"Body"}))
             .collect();
         Self {
+            removed: Mutex::new(false),
             south: Mutex::new(false),
             share: Mutex::new(None),
             skill: Mutex::new(
@@ -255,6 +257,8 @@ impl Data {
                     let body: Value = serde_json::from_slice(&req.body).unwrap();
                     if path == "skills/review" {
                         skill["enabled"] = body["enabled"].clone();
+                    } else if path == "workspaces/w1/skills/review" {
+                        skill["workspaceEnabled"] = body["enabled"].clone();
                     } else if body["enabled"] == true {
                         skill["workspaceIds"] = json!(["w1", "w2"]);
                     }
@@ -374,15 +378,28 @@ impl Data {
             "organization" if state == Choices => {
                 json!({"organization":{"name":"QA","id":"qa","invitePeople":true,"people":2,"seats":4,"members":[{"userId":"u","name":"Tester","role":"admin","founder":true},{"userId":"b","name":"Robin","role":*self.role.lock().unwrap()}]}})
             }
-            "workspaces/w1/skills" if state == Choices => json!({"skills":[{"name":"review"}]}),
-            "workspaces/w1/team-skills" if state == Choices => json!({"teamWorkspaces":[
-                {"id":"a","name":"Alpha","teamName":"QA"},{"id":"b","name":"Beta","teamName":"QA"},{"id":"c","name":"Gamma","teamName":"QA"}]}),
+            "workspaces/w1/skills" if state == Choices => {
+                json!({"skills":[*self.skill.lock().unwrap()]})
+            }
+            "workspaces/w1/team-skills/ts" if state == Choices => {
+                self.skill.lock().unwrap()["teamOn"] =
+                    serde_json::from_slice::<Value>(&req.body).unwrap()["on"].clone();
+                json!({})
+            }
+            "workspaces/w1/team-skills" if state == Choices => {
+                json!({"skills":[{"name":"triage","id":"ts","on":self.skill.lock().unwrap()["teamOn"]==true}],"teamWorkspaces":[
+                {"id":"a","name":"Alpha","teamName":"QA"},{"id":"b","name":"Beta","teamName":"QA"},{"id":"c","name":"Gamma","teamName":"QA"}]})
+            }
             "teams/sample/projects" if state == Choices => json!({"projects":[
                 {"id":"sample","name":"Studio","status":"ongoing"},{"id":"other","name":"Launch","status":"ongoing"}]}),
             "teams/sample/projects/other" if state == Choices => {
                 json!({"project":{"id":"other","name":"Launch"},"milestones":[{"id":"m","name":"Pilot"}]})
             }
-            "teams/sample/members" if state == Choices => {
+            "teams/sample/members/b" if req.method == "DELETE" && state == Choices => {
+                *self.removed.lock().unwrap() = true;
+                return reply("204 No Content", &[], "");
+            }
+            "teams/sample/members" if state == Choices && !*self.removed.lock().unwrap() => {
                 json!({"members":[{"you":true,"userId":"u","name":"Tester"},{"userId":"b","name":"Robin"}]})
             }
             "teams/sample/issue-key" if state == Choices => json!({"issueKey":"STU"}),

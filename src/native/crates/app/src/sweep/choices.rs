@@ -1088,19 +1088,38 @@ fn workspace_copy_sends_the_source(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn account_clock_choices_reach_the_request(cx: &mut TestAppContext) {
-    let h = Harness::new();
-    h.mode(Choices);
     for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
         let (app, win, rx) = h.open(cx, "/settings?tab=general", h.board().unwrap());
         win.simulate_resize(gpui::size(px(1280.), px(960.)));
         h.settle(&app, win, &rx);
-        let from = h.count();
-        pick_button(win, "12h", keyboard);
-        h.settle(&app, win, &rx);
-        let calls = writes(&h, from);
-        assert_eq!(calls.len(), 1);
-        let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
-        assert_eq!(body["display"]["timeFormat"], "12h", "{body}");
+        let mut selected = "24h";
+        for label in ["12h", "Browser", "24h", "12h"] {
+            for reject in [true, false] {
+                let from = h.count();
+                if reject {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                pick_button(win, label, keyboard);
+                let tree = h.settle(&app, win, &rx);
+                h.mode(Choices);
+                let calls = writes(&h, from);
+                assert_eq!(calls.len(), 1);
+                assert!(calls[0].target.ends_with("/account/settings"));
+                let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+                assert_eq!(body["display"]["timeFormat"], label.to_lowercase());
+                if reject {
+                    assert!(tree.to_string().contains("Access denied"));
+                } else {
+                    selected = label;
+                }
+                assert!(
+                    nodes(&tree).any(|a| a["label"] == selected && a["toggled"] == "True"),
+                    "{selected} {reject}"
+                );
+            }
+        }
         win.update(|w, _| w.remove_window());
     }
 }
