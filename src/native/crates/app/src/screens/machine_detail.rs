@@ -991,7 +991,7 @@ fn save_key(o: &mut Ops, remove: bool, cx: &mut Cx) {
     let key = if remove {
         String::new()
     } else {
-        o.secrets[&way].1.trim().to_owned()
+        o.secrets[&way].0.read(cx).value().trim().to_owned()
     };
     if !remove && key.is_empty() {
         return;
@@ -1115,7 +1115,7 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                 }
                 panel=panel.child(o.secret(id(&way),way["keyLabel"].as_str().unwrap_or("API key"),false,cx))
  .child(o.note(format!("Kept on {machine} in a file only you can read. AgentRQ passes it on and never stores it.")))
- .child(o.primary("Save key",cx,|o,cx|save_key(o,false,cx)).when(o.secrets[&id(&way)].1.trim().is_empty(),|d|d.opacity(0.5)))
+ .child(o.primary("Save key",cx,|o,cx|save_key(o,false,cx)).when(o.secrets[&id(&way)].0.read(cx).value().trim().is_empty(),|d|d.opacity(0.5)))
             }
         } else if let Some(login) = &o.agent_login {
             let prompt = login

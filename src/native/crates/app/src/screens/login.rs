@@ -93,9 +93,26 @@ impl Desktop {
         let secret = self
             .connection
             .secret
-            .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    let mut field = Editor::secret("Root access token", p, cx);
+                    field.placeholder = Some("Paste access token...");
+                    field.inline = Some(ui::editor::Inline {
+                        size: 16.,
+                        weight: FontWeight::NORMAL,
+                        line: 24.,
+                        height: 24.,
+                    });
+                    field
+                })
+            })
             .clone();
-        let focus = secret.clone();
+        secret.update(cx, |e, _| {
+            e.disabled = self.connection.busy;
+            e.palette = p;
+            e.error = self.toast.clone();
+        });
+        let focus = secret.focus_handle(cx);
         let dark = self.dark;
         let divider = if dark { 0x27272a } else { 0xf3f4f6 };
         let password = ui::scale::target(row(), "token")
@@ -105,15 +122,7 @@ impl Desktop {
             } else {
                 0xf9fafb
             }))
-            .role(Role::PasswordInput)
-            .aria_label("Root access token")
-            .when_some(self.toast.clone(), |d, message| {
-                d.aria_description(message)
-                    .a11y_synthetic_children(ui::rows::invalid)
-            })
             .w_full()
-            .track_focus(&secret)
-            .tab_stop(true)
             .h(px(58.))
             .px(px(16.))
             .rounded(px(16.))
@@ -123,7 +132,7 @@ impl Desktop {
             } else {
                 0xf3f4f6
             }))
-            .focus(move |s| {
+            .in_focus(move |s| {
                 s.border_color(rgb(p.accent))
                     .shadow(theme::ring(if dark { 0xffffff1a } else { 0x0000000d }, 4.))
             })
@@ -132,41 +141,15 @@ impl Desktop {
                 if t.connection.busy {
                     return;
                 }
-                let k = &e.keystroke;
-                match k.key.as_str() {
-                    "tab" => return,
-                    "backspace" => {
-                        t.connection.password.pop();
-                    }
-                    "escape" | "delete" => t.connection.password.clear(),
+                match e.keystroke.key.as_str() {
+                    "escape" => t.connection.secret = None,
                     "enter" => t.login(None, cx),
-                    "v" if k.modifiers.control || k.modifiers.platform => {
-                        if let Some(s) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                            t.connection.password = s.trim().into()
-                        }
-                    }
-                    _ if k.modifiers.control || k.modifiers.platform => return,
-                    _ => {
-                        if let Some(s) = &k.key_char {
-                            t.connection.password.push_str(s)
-                        } else {
-                            return;
-                        }
-                    }
+                    _ => return,
                 }
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(if self.connection.password.is_empty() {
-                text("Paste access token...", 16., 24., 0x6a7282)
-            } else {
-                text(
-                    "•".repeat(self.connection.password.len().min(32)),
-                    13.,
-                    18.,
-                    p.ink,
-                )
-            });
+            .child(secret);
         let config =
             self.connection
                 .config
@@ -279,7 +262,7 @@ impl Desktop {
                     button("create-here", label.clone(), p, cx, |t, _, _| {
                         if !t.connection.busy {
                             t.toast = None;
-                            t.connection.password.clear();
+                            t.connection.secret = None;
                             t.connection.signup = true;
                         }
                     })
@@ -321,7 +304,7 @@ impl Desktop {
                                 }
                                 t.connection.invited = false;
                                 t.connection.config = None;
-                                t.connection.password.clear();
+                                t.connection.secret = None;
                                 t.probe_server(cx)
                             },
                         )
@@ -361,7 +344,7 @@ impl Desktop {
                     button("invited", "Continue", p, cx, move |t, _, _| {
                         if !t.connection.busy {
                             t.connection.invited = true;
-                            t.connection.password.clear();
+                            t.connection.secret = None;
                             t.toast = None;
                             if t.connection
                                 .config
@@ -549,7 +532,7 @@ impl Desktop {
                         return;
                     }
                     t.toast = None;
-                    t.connection.password.clear();
+                    t.connection.secret = None;
                     t.connection.invited = false;
                     t.connection.signup = !signup;
                     if t.demo {
@@ -607,7 +590,7 @@ impl Desktop {
                     if t.connection.busy {
                         return;
                     }
-                    t.connection.password.clear();
+                    t.connection.secret = None;
                     t.connection.signup = false;
                     t.connection.config = None;
                     t.toast = None;

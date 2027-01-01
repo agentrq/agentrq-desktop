@@ -340,7 +340,7 @@ impl Desktop {
                     if t.connection.busy {
                         return;
                     }
-                    t.connection.password.clear();
+                    t.connection.secret = None;
                     if t.demo {
                         t.profile = id.clone();
                         t.account = name.clone();
@@ -397,7 +397,7 @@ impl Desktop {
         list.child(
             button("add-profile", "Add profile", p, cx, |t, _, _| {
                 if !t.connection.busy {
-                    t.connection.password.clear();
+                    t.connection.secret = None;
                     if t.demo {
                         t.connection.can_cancel = true;
                         t.visit("/connection".into());

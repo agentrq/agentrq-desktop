@@ -457,19 +457,18 @@ impl Card {
         for n in &self.nodes {
             let c = &n.props;
             let filter = c["component"] == "ChoicePicker" && c["filterable"] == true;
-            if !filter && !matches!(c["component"].as_str(), Some("TextField" | "DateTimeInput"))
-                || matches!(
-                    c["variant"].as_str(),
-                    Some("obscured" | "number" | "longText")
-                )
-            {
+            if !filter && !matches!(c["component"].as_str(), Some("TextField" | "DateTimeInput")) {
                 continue;
             }
             let key = (n.id.clone(), n.path.clone());
             let (editor, _) = editors.entry(key.clone()).or_insert_with(|| {
                 let editor = cx.new(|cx| {
                     Editor::new(
-                        Mode::Field,
+                        if c["variant"] == "longText" {
+                            Mode::TextArea(3)
+                        } else {
+                            Mode::Field
+                        },
                         if filter {
                             "Filter".to_owned()
                         } else {
@@ -502,6 +501,8 @@ impl Card {
             });
             editor.update(cx, |e, cx| {
                 e.disabled = self.status != Status::Ready;
+                e.masked = c["variant"] == "obscured";
+                e.numeric = c["variant"] == "number";
                 e.palette = v.palette;
                 if let Some(value) = self.editor_value(c)
                     && e.value() != value
@@ -820,11 +821,7 @@ impl Card {
                 )
             }
             "TextField" | "DateTimeInput" => {
-                if !matches!(
-                    c["variant"].as_str(),
-                    Some("obscured" | "number" | "longText")
-                ) && let Some((e, _)) = v.editors.borrow().get(&(n.id.clone(), n.path.clone()))
-                {
+                if let Some((e, _)) = v.editors.borrow().get(&(n.id.clone(), n.path.clone())) {
                     if name == "DateTimeInput" {
                         let slot = v.dialog.clone();
                         d = d
@@ -876,75 +873,6 @@ impl Card {
                             },
                         ));
                     }
-                } else {
-                    let value = string(val);
-                    let display = if value.is_empty() {
-                        string(&c["placeholder"])
-                    } else if c["variant"] == "obscured" {
-                        "•".repeat(value.chars().count())
-                    } else {
-                        value.clone()
-                    };
-                    let component = n.id.clone();
-                    let path = n.path.clone();
-                    let multiline = c["variant"] == "longText";
-                    let number = c["variant"] == "number";
-                    let field = div()
-                        .id(("input", i))
-                        .border_1()
-                        .border_color(rgb(p.rail))
-                        .rounded(px(6.))
-                        .min_h(px(if multiline { 72. } else { 32. }))
-                        .p(px(6.))
-                        .child(display);
-                    d = d.child(label).child(field.when(active, |f| {
-                        f.focusable()
-                            .tab_stop(true)
-                            .cursor_text()
-                            .focus(move |s| s.border_color(rgb(p.ink)))
-                            .on_key_down(move |e, w, cx| {
-                                let key = &e.keystroke;
-                                let mut value = value.clone();
-                                match key.key.as_str() {
-                                    "backspace" => {
-                                        value.pop();
-                                    }
-                                    "enter" if multiline => value.push('\n'),
-                                    "v" if key.modifiers.control || key.modifiers.platform => {
-                                        if let Some(t) =
-                                            cx.read_from_clipboard().and_then(|x| x.text())
-                                        {
-                                            value.push_str(&t)
-                                        }
-                                    }
-                                    _ if !key.modifiers.control && !key.modifiers.platform => {
-                                        if let Some(s) = &key.key_char {
-                                            value.push_str(s)
-                                        } else {
-                                            return;
-                                        }
-                                    }
-                                    _ => return,
-                                }
-                                if number
-                                    && !value
-                                        .chars()
-                                        .all(|c| c.is_ascii_digit() || ".-".contains(c))
-                                {
-                                    return;
-                                }
-                                send(
-                                    Action::Card(Interaction::Edit {
-                                        component: component.clone(),
-                                        path: path.clone(),
-                                        value: json!(value),
-                                    }),
-                                    w,
-                                    cx,
-                                );
-                                cx.stop_propagation()
-                            })
-                    }))
                 }
             }
             "Icon" => {

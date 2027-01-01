@@ -24,6 +24,7 @@ use layout::*;
 use std::ops::Range;
 #[cfg(test)]
 use std::prelude::v1::test;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub enum EditorEvent {
     Changed,
@@ -65,6 +66,10 @@ pub struct Editor {
     pub code_face: Option<&'static str>,
     pub placeholder: Option<&'static str>,
     pub disabled: bool,
+    pub masked: bool,
+    pub numeric: bool,
+    blink: Option<Task<()>>,
+    caret_hidden: bool,
     pub error: Option<String>,
     /// A staged handoff may be submitted without a message.
     pub allow_empty: bool,
@@ -104,6 +109,10 @@ impl Editor {
             code_face: None,
             inline: None,
             disabled: false,
+            masked: false,
+            numeric: false,
+            blink: None,
+            caret_hidden: false,
             error: None,
             allow_empty: false,
             send_label: "Send",
@@ -124,6 +133,53 @@ impl Editor {
             manual_scroll: false,
         }
     }
+    pub fn secret(label: impl Into<String>, p: Palette, cx: &mut Context<Self>) -> Self {
+        let mut v = Self::new(Mode::Field, label, p, cx);
+        v.masked = true;
+        v.compact = true;
+        v.inline = Some(Inline {
+            size: 14.,
+            weight: FontWeight::NORMAL,
+            line: 18.,
+            height: 18.,
+        });
+        v
+    }
+    fn reset_caret(&mut self) {
+        self.caret_hidden = false;
+        self.blink = None;
+    }
+    fn blink(&mut self, focus: bool, cx: &mut Context<Self>) {
+        if !focus
+            || self.disabled
+            || self.readonly
+            || self.buffer.marked.is_some()
+            || !self.buffer.current.selection().is_empty()
+            || cx.reduce_motion()
+        {
+            self.reset_caret();
+            if !focus {
+                self.buffer.break_typing()
+            }
+        } else if self.blink.is_none() {
+            let delay = cx
+                .background_executor()
+                .timer(std::time::Duration::from_millis(530));
+            self.blink = Some(cx.spawn(async move |view, cx| {
+                delay.await;
+                let _ = view.update(cx, |v, cx| {
+                    v.caret_hidden = !v.caret_hidden;
+                    v.blink = None;
+                    cx.notify();
+                });
+            }));
+        }
+    }
+    fn accepts(&self, s: &str) -> bool {
+        !self.numeric
+            || s.chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-'))
+    }
     pub fn value(&self) -> &str {
         &self.buffer.current.text
     }
@@ -134,9 +190,11 @@ impl Editor {
         cx.notify();
     }
     pub fn set_value(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.reset_caret();
         self.column = None;
         self.drag = None;
         self.menu = None;
+        self.killed.clear();
         self.buffer = Buffer::default();
         self.buffer.current.text = self.normalize(value);
         if !matches!(self.mode, Mode::TextArea(_)) {
@@ -163,6 +221,7 @@ impl Editor {
         }
     }
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.reset_caret();
         self.column = None;
         self.manual_scroll = false;
         self.active = 0;
@@ -254,7 +313,9 @@ impl Editor {
         if !self.value().is_char_boundary(to) {
             return;
         }
+        self.reset_caret();
         self.column = None;
+        self.buffer.break_typing();
         self.buffer.current.upstream = false;
         self.buffer.current.cursor = to;
         if !extend {
@@ -303,7 +364,10 @@ impl Editor {
             self.submit(cx)
         } else if m.control || m.alt || m.platform {
             return;
-        } else if !options.is_empty() && matches!(key, "up" | "down" | "enter" | "tab" | "escape") {
+        } else if !options.is_empty()
+            && !(key == "enter" && m.shift)
+            && matches!(key, "up" | "down" | "enter" | "tab" | "escape")
+        {
             let n = options.len();
             match key {
                 "escape" => self.dismissed = true,
@@ -330,7 +394,7 @@ impl Editor {
         s: &str,
         cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        if self.disabled || self.readonly {
+        if self.disabled || self.readonly || !self.accepts(s) {
             return None;
         }
         let bytes = match r {
@@ -365,7 +429,30 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        if self.masked {
+            return None;
+        }
         Some(self.value()[self.buffer.current.bytes(r)?].to_owned())
+    }
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(self.value().encode_utf16().count())
+    }
+    fn set_selected_text_range(&mut self, r: Range<usize>, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(bytes) = self.buffer.current.bytes(r) {
+            self.select(bytes.start, false);
+            self.select(bytes.end, true);
+            cx.notify()
+        }
+    }
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> TextInputConfiguration {
+        TextInputConfiguration {
+            suggestions: self.mode != Mode::Field && self.code_face.is_none() && !self.masked,
+            ..Default::default()
+        }
     }
     fn selected_text_range(
         &mut self,
@@ -396,7 +483,17 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace(r, s, cx);
+        if r.is_none()
+            && self.buffer.marked.is_none()
+            && !self.disabled
+            && !self.readonly
+            && self.accepts(s)
+        {
+            self.buffer.type_text(&self.normalize(s));
+            self.changed(cx)
+        } else {
+            self.replace(r, s, cx);
+        }
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -489,7 +586,7 @@ impl Editor {
                 .line
                 .paint(pos, px(self.line_height()), TextAlign::Left, None, w, cx);
         }
-        if focus && !self.readonly && selection.is_empty() {
+        if focus && !self.readonly && !self.caret_hidden && selection.is_empty() {
             w.paint_quad(fill(
                 Bounds::new(
                     origin + self.position(selection.start),
@@ -506,9 +603,15 @@ impl Render for Editor {
         let composer = self.mode == Mode::Composer;
         let multi = self.mode != Mode::Field;
         let focus = self.handle.is_focused(w);
+        self.blink(focus, cx);
         let width = self.bounds.size.width.max(px(1.));
+        let display = if self.masked {
+            "•".repeat(self.value().graphemes(true).count())
+        } else {
+            self.value().to_owned()
+        };
         self.rows = rows(
-            self.value(),
+            &display,
             width,
             self.mode,
             self.code_face,
@@ -517,6 +620,16 @@ impl Render for Editor {
             w,
             cx,
         );
+        if self.masked {
+            // The renderer and accessibility tree only receive bullets. Hit testing
+            // still indexes the original graphemes, including multi-byte input.
+            let row = &mut self.rows[0];
+            let value = &self.buffer.current.text;
+            row.range = 0..value.len();
+            for ((range, _, _), (i, g)) in row.cells.iter_mut().zip(value.grapheme_indices(true)) {
+                *range = i..i + g.len();
+            }
+        }
         let line_height = self.line_height();
         let total = px(line_height * self.rows.len() as f32);
         let height = if let Some(style) = self.inline {
@@ -571,7 +684,9 @@ impl Render for Editor {
         .w_full()
         .h(height);
         let field = crate::scale::target(div(), "editor")
-            .role(if multi {
+            .role(if self.masked {
+                Role::PasswordInput
+            } else if multi {
                 Role::MultilineTextInput
             } else {
                 Role::TextInput
@@ -591,7 +706,7 @@ impl Render for Editor {
             .when(self.inline.is_some() && !self.compact, |d| {
                 d.bg(rgb(p.stage)).focus_visible(crate::rows::focus_ring)
             })
-            .aria_value(self.value().to_owned())
+            .aria_value(display)
             .when(!self.disabled, |d| {
                 d.key_context("NativeEditor")
                     .track_focus(&self.handle)

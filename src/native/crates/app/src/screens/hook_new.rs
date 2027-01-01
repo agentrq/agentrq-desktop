@@ -43,60 +43,38 @@ fn display(v: &Value) -> String {
 }
 impl Ops {
     pub(super) fn secret(&mut self, key: String, label: &str, generate: bool, cx: &mut Cx) -> Div {
-        let (focus, value, reveal) = self
-            .secrets
-            .entry(key.clone())
-            .or_insert_with(|| (cx.focus_handle().tab_stop(true), String::new(), false));
         let agent_key = self.panel == "Sign in";
-        let shown = if agent_key && value.is_empty() {
-            "Paste it here".into()
-        } else if *reveal {
-            value.clone()
-        } else {
-            "•".repeat(value.chars().count())
-        };
-        let handle = focus.clone();
-        let k = key.clone();
+        let (editor, reveal) = self.secrets.entry(key.clone()).or_insert_with(|| {
+            let editor = cx.new(|cx| Editor::secret(label, self.p, cx));
+            cx.subscribe(&editor, |_, _, event, cx| {
+                if matches!(event, EditorEvent::Changed) {
+                    cx.notify()
+                }
+            })
+            .detach();
+            (editor, false)
+        });
         let show = *reveal;
+        editor.update(cx, |e, _| {
+            e.palette = self.p;
+            e.masked = !show;
+            e.placeholder = agent_key.then_some("Paste it here");
+        });
+        let handle = editor.focus_handle(cx);
         let field = div()
             .id(format!("secret-{key}"))
-            .track_focus(focus)
-            .role(Role::PasswordInput)
-            .focus_visible(|s| s.border_color(rgb(0x3584e4)))
-            .aria_label(label.to_owned())
+            .in_focus(|s| s.border_color(rgb(0x3584e4)))
             .flex_1()
             .min_w_0()
             .border_1()
             .rounded(px(6.))
             .border_color(rgb(self.p.line))
-            .p(px(10.))
+            .px(px(10.))
             .h(px(38.))
-            .truncate()
-            .child(shown)
-            .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&handle, cx))
-            .on_key_down(cx.listener(move |o, e: &KeyDownEvent, _, cx| {
-                let v = &mut o.secrets.get_mut(&k).unwrap().1;
-                let key = &e.keystroke;
-                match key.key.as_str() {
-                    "tab" | "escape" => return,
-                    "backspace" => {
-                        v.pop();
-                    }
-                    "delete" => v.clear(),
-                    "v" if key.modifiers.control || key.modifiers.platform => {
-                        if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
-                            v.push_str(t.trim())
-                        }
-                    }
-                    _ => {
-                        if let Some(t) = &key.key_char {
-                            v.push_str(t)
-                        }
-                    }
-                }
-                cx.stop_propagation();
-                cx.notify()
-            }));
+            .flex()
+            .items_center()
+            .child(editor.clone())
+            .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&handle, cx));
         let k = key.clone();
         let mut controls = wrap().child(field).child(self.action(
             format!("show-{k}"),
@@ -108,26 +86,29 @@ impl Ops {
                 "Show"
             },
             cx,
-            move |o, _| o.secrets.get_mut(&k).unwrap().2 = !show,
+            move |o, _| o.secrets.get_mut(&k).unwrap().1 = !show,
         ));
         if generate {
             let k = key.clone();
             controls = controls
                 .child(
-                    self.action(format!("generate-{k}"), "Generate", cx, move |o, _| {
+                    self.action(format!("generate-{k}"), "Generate", cx, move |o, cx| {
                         let mut bytes = [0u8; 32];
                         if getrandom::fill(&mut bytes).is_err() {
                             o.error = "Could not generate a secret.".into();
                             return;
                         }
-                        let (_, v, reveal) = o.secrets.get_mut(&k).unwrap();
-                        *v = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                        let (v, reveal) = o.secrets.get_mut(&k).unwrap();
+                        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                        v.update(cx, |v, cx| v.set_value(&token, cx));
                         *reveal = true;
                     }),
                 )
                 .child(
                     self.action(format!("copy-{key}"), "Copy", cx, move |o, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(o.secrets[&key].1.clone()))
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            o.secrets[&key].0.read(cx).value().to_owned(),
+                        ))
                     }),
                 )
         }
@@ -312,7 +293,7 @@ impl Ops {
                                 continue;
                             }
                             let raw = if field["secret"] == true {
-                                o.secrets[&k].1.trim().to_string()
+                                o.secrets[&k].0.read(cx).value().trim().to_string()
                             } else {
                                 o.val(&k, cx)
                             };

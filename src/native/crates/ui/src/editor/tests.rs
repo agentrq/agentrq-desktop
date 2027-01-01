@@ -192,3 +192,71 @@ fn words_paragraphs_shift_and_context_menu(cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| assert_eq!(v.value(), "one two\ntone three"));
     }
 }
+
+#[gpui::test]
+fn typing_paste_and_selection_undo_separately(cx: &mut TestAppContext) {
+    let (v, cx) = field(cx, false, "old");
+    expect(&v, cx, "ctrl-end ctrl-shift-home n e w", "new", 3, 3);
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("!".into())));
+    expect(&v, cx, "ctrl-shift-v", "new!", 4, 4);
+    expect(&v, cx, "ctrl-z", "new", 3, 3);
+    expect(&v, cx, "ctrl-z", "old", 3, 0);
+    expect(&v, cx, "ctrl-y left right x ctrl-z", "new", 3, 3);
+    expect(&v, cx, "y ctrl-y", "newy", 4, 4);
+}
+
+#[gpui::test]
+fn secret_fields_keep_editing_private(cx: &mut TestAppContext) {
+    let (v, cx) = cx.add_window_view(|w, cx| {
+        let mut v = Editor::secret("Token", crate::theme::LIGHT, cx);
+        v.mac = false;
+        v.set_value("abc👩‍💻", cx);
+        w.focus(&v.handle, cx);
+        v
+    });
+    cx.simulate_accessibility_activation();
+    cx.update(|w, app| {
+        w.draw(app).clear(app);
+        let tree = w.debug_a11y_tree_json().unwrap();
+        assert!(!tree.contains("abc") && tree.contains("PasswordInput"));
+        app.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
+        v.update(app, |v, cx| {
+            assert_eq!(v.rows[0].cells.len(), 4);
+            assert!(v.text_for_range(0..3, &mut None, w, cx).is_none());
+            assert_eq!(v.text_length_utf16(w, cx), Some(8));
+            v.set_selected_text_range(3..8, w, cx);
+            assert_eq!(v.buffer.current.selection(), 3..14);
+        })
+    });
+    expect(&v, cx, "ctrl-c ctrl-x backspace", "abc", 3, 3);
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().unwrap(),
+        "unchanged"
+    );
+    cx.update(|_, app| {
+        v.update(app, |v, cx| {
+            v.masked = false;
+            v.numeric = true;
+            v.set_value("", cx);
+        })
+    });
+    expect(&v, cx, "1 a 2 ctrl-v", "12", 2, 2);
+}
+
+#[gpui::test]
+fn wrapped_line_end_stays_on_the_same_visual_row(cx: &mut TestAppContext) {
+    let t = "one two three four five six seven eight nine ten ".repeat(5);
+    let (v, cx) = field(cx, true, &t);
+    cx.update(|w, app| w.draw(app).clear(app));
+    let end = v.read_with(cx, |v, _| {
+        assert!(v.rows.len() > 2);
+        v.rows[0].range.end
+    });
+    expect(&v, cx, "cmd-right", &t, end, end);
+    v.read_with(cx, |v, _| assert_eq!(v.row(end), 0));
+    expect(&v, cx, "cmd-shift-left", &t, end, 0);
+    expect(&v, cx, "cmd-down", &t, t.len(), t.len());
+    v.read_with(cx, |v, _| assert!(v.scroll.y > px(0.)));
+    expect(&v, cx, "cmd-up", &t, 0, 0);
+    v.read_with(cx, |v, _| assert_eq!(v.scroll.y, px(0.)));
+}

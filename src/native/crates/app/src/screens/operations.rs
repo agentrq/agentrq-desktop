@@ -419,7 +419,7 @@ struct Ops {
     agent_login: Option<machine_detail::AgentLogin>,
     auth: bool,
     drag: Option<(String, Point<Pixels>, Point<Pixels>, bool)>,
-    secrets: HashMap<String, (FocusHandle, String, bool)>,
+    secrets: HashMap<String, (Entity<Editor>, bool)>,
     fields: HashMap<String, Entity<Editor>>,
     folded: HashSet<String>,
     stacked_graph: bool,

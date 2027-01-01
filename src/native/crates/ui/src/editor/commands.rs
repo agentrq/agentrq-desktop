@@ -214,6 +214,9 @@ impl Editor {
         use Unit::*;
         let range = self.buffer.current.selection();
         let at = self.buffer.current.cursor;
+        if self.masked && matches!(cmd, Copy | Cut) {
+            return;
+        }
         if self.readonly && !matches!(cmd, Move(..) | SelectAll | Copy) {
             return;
         }
@@ -274,7 +277,7 @@ impl Editor {
                     at.min(other)..at.max(other)
                 };
                 if !r.is_empty() {
-                    if cmd == Kill {
+                    if cmd == Kill && !self.masked {
                         self.killed = self.value()[r.clone()].into()
                     }
                     self.buffer.edit(Some(r), "");
@@ -312,6 +315,9 @@ impl Editor {
         }
     }
     pub(super) fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
+        if !self.accepts(text) {
+            return;
+        }
         self.buffer.edit(None, &self.normalize(text));
         self.changed(cx)
     }

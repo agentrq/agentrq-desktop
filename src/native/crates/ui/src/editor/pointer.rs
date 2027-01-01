@@ -31,10 +31,11 @@ pub(super) struct Drag {
 impl Editor {
     pub(super) fn publish_selection(&self, _cx: &App) {
         #[cfg(target_os = "linux")]
-        if let Some(text) = self
-            .value()
-            .get(self.buffer.current.selection())
-            .filter(|s| !s.is_empty())
+        if !self.masked
+            && let Some(text) = self
+                .value()
+                .get(self.buffer.current.selection())
+                .filter(|s| !s.is_empty())
         {
             _cx.write_to_primary(ClipboardItem::new_string(text.into()));
         }
@@ -168,7 +169,8 @@ impl Editor {
         ] {
             let enabled = match cmd {
                 Command::Cut | Command::Copy => {
-                    !self.buffer.current.selection().is_empty()
+                    !self.masked
+                        && !self.buffer.current.selection().is_empty()
                         && (!self.readonly || cmd == Command::Copy)
                 }
                 Command::Paste => !self.readonly,

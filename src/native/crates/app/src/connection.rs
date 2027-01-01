@@ -23,8 +23,7 @@ pub(super) struct Connection {
     signup: bool,
     invited: bool,
     pub(super) config: Option<client::routes::GetAuthConfigReply>,
-    password: String,
-    secret: Option<FocusHandle>,
+    secret: Option<Entity<Editor>>,
     busy: bool,
     pub(super) login: Option<guest::SignIn>,
     profiles: Vec<client::profiles::Profile>,
@@ -66,7 +65,6 @@ impl Desktop {
         })
         .detach();
         self.connection.address = Some(address);
-        self.connection.secret = Some(cx.focus_handle().tab_stop(true));
         let (tx, updates) = worker::start(cx.try_global::<system::Events>().cloned());
         self.connection.tx = Some(tx);
         self.connection.pump = Some(cx.spawn(async move |view, cx| {
@@ -175,7 +173,7 @@ impl Desktop {
                     .is_none_or(|a| a.read(cx).value() != url)
                 {
                     self.connection.config = None;
-                    self.connection.password.clear();
+                    self.connection.secret = None;
                     self.connection.signup = false;
                     self.connection.invited = false;
                 }
@@ -219,7 +217,7 @@ impl Desktop {
             }
             Update::Signed(name, api, id, drafts, landing, addons, linked) => {
                 self.connection.offline = false;
-                self.connection.password.clear();
+                self.connection.secret = None;
                 self.connection.signup = false;
                 self.connection.invited = false;
                 self.connection.addons = addons;
@@ -345,7 +343,7 @@ impl Desktop {
                 self.connection.config = None;
                 self.connection.signup = false;
                 self.connection.invited = false;
-                self.connection.password.clear();
+                self.connection.secret = None;
                 if let Some(addr) = &self.connection.address {
                     addr.update(cx, |e, cx| e.set_value("", cx))
                 }
@@ -568,7 +566,7 @@ impl Desktop {
     fn login(&mut self, provider: Option<&str>, cx: &mut Context<Self>) {
         if self.demo {
             self.connection.can_cancel = false;
-            self.connection.password.clear();
+            self.connection.secret = None;
             self.visit("/tasks/active".into());
             return;
         }
@@ -588,14 +586,19 @@ impl Desktop {
             self.toast = Some("Enter the server URL".into());
             return;
         }
-        if provider.is_none() && self.connection.password.trim().is_empty() {
+        let secret = self
+            .connection
+            .secret
+            .as_ref()
+            .map_or("", |e| e.read(cx).value().trim());
+        if provider.is_none() && secret.is_empty() {
             self.toast = Some("Paste the root access token.".into());
             return;
         }
         self.connection.busy = true;
         self.toast = None;
         // Keep the draft for a retry on this server only.
-        let secret = self.connection.password.trim().to_owned();
+        let secret = secret.to_owned();
         self.dispatch(if let Some(provider) = provider {
             Command::Browser(url, provider.into())
         } else {
@@ -616,7 +619,7 @@ impl Desktop {
         self.connection.cancelling = true;
         self.toast = None;
         self.connection.config = None;
-        self.connection.password.clear();
+        self.connection.secret = None;
         self.dispatch(Command::CancelAdd);
         true
     }
@@ -830,16 +833,23 @@ fn failed_login_keeps_the_token_only_on_the_same_server(cx: &mut gpui::TestAppCo
         let addr = cx.new(|cx| Editor::new(Mode::Field, "server", theme::LIGHT, cx));
         addr.update(cx, |e, cx| e.set_value("https://a.test", cx));
         d.connection.address = Some(addr);
-        d.connection.password = " retry ".into();
+        d.connection.secret = Some(cx.new(|cx| {
+            let mut v = Editor::secret("Token", theme::LIGHT, cx);
+            v.set_value(" retry ", cx);
+            v
+        }));
         let (tx, rx) = async_channel::unbounded();
         d.connection.tx = Some(tx);
         d.login(None, cx);
         assert!(matches!(rx.try_recv(),Ok(Command::Login(_,s)) if s=="retry"));
         d.receive(Update::LoginEnded(Some("Disconnected".into())), cx);
         d.receive(Update::Profiles("https://a.test".into(), vec![], false), cx);
-        assert_eq!(d.connection.password, " retry ");
+        assert_eq!(
+            d.connection.secret.as_ref().unwrap().read(cx).value(),
+            " retry "
+        );
         d.receive(Update::Profiles("https://b.test".into(), vec![], false), cx);
-        assert!(d.connection.password.is_empty());
+        assert!(d.connection.secret.is_none());
     });
 }
 
@@ -969,12 +979,16 @@ fn cancel_discards_only_an_unfinished_add(cx: &mut gpui::TestAppContext) {
         d.connection.tx = Some(tx);
         assert!(!d.cancel_add());
         d.receive(Update::CanCancel(true), cx);
-        d.connection.password = "retry".into();
+        d.connection.secret = Some(cx.new(|cx| {
+            let mut v = Editor::secret("Token", theme::LIGHT, cx);
+            v.set_value("retry", cx);
+            v
+        }));
         d.connection.busy = true;
         assert!(!d.cancel_add());
         d.connection.busy = false;
         assert!(d.cancel_add());
-        assert!(d.connection.password.is_empty());
+        assert!(d.connection.secret.is_none());
         assert!(!d.cancel_add());
         assert!(matches!(rx.try_recv(), Ok(Command::CancelAdd)));
         assert!(rx.is_empty());

@@ -68,15 +68,34 @@ pub(super) struct Buffer {
     pub marked: Option<Range<usize>>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
+    typing: Option<std::time::Instant>,
 }
 
 impl Buffer {
     pub fn edit(&mut self, range: Option<Range<usize>>, s: &str) -> Option<Range<usize>> {
+        self.apply(range, s, false)
+    }
+    pub fn break_typing(&mut self) {
+        self.typing = None
+    }
+    pub fn type_text(&mut self, s: &str) -> Option<Range<usize>> {
+        let typing = self.marked.is_none() && !s.contains('\n') && s.graphemes(true).count() == 1;
+        self.apply(None, s, typing)
+    }
+    fn apply(
+        &mut self,
+        range: Option<Range<usize>>,
+        s: &str,
+        typing: bool,
+    ) -> Option<Range<usize>> {
         let r = range
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.current.selection());
         self.current.text.get(r.clone())?;
-        if self.marked.is_none() {
+        let continuing =
+            typing && r.is_empty() && self.typing.is_some_and(|t| t.elapsed().as_millis() < 1000);
+        self.typing = typing.then(std::time::Instant::now);
+        if self.marked.is_none() && !continuing {
             if self.undo.len() == 100 {
                 self.undo.remove(0);
             }
@@ -116,6 +135,7 @@ impl Buffer {
         true
     }
     pub fn history(&mut self, redo: bool) -> bool {
+        self.break_typing();
         let (from, to) = if redo {
             (&mut self.redo, &mut self.undo)
         } else {

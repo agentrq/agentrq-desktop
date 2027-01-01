@@ -91,7 +91,9 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                 frame(cx).await;
             }
             if phase == "password" {
-                view!(|d, w, cx| w.focus(d.connection.secret.as_ref().unwrap(), cx));
+                view!(
+                    |d, w, cx| w.focus(&d.connection.secret.as_ref().unwrap().focus_handle(cx), cx)
+                );
                 frame(cx).await;
                 for k in ["s", "m", "o", "k", "e", "enter"] {
                     key!(k);
