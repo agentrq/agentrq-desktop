@@ -10,7 +10,7 @@ use crate::{
     icons::{AGENT, icon},
     picker::{Picker, place},
     rows::{button, text},
-    theme::{DARK, Palette},
+    theme::{DARK, Interaction, Palette},
 };
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use gpui::{prelude::*, *};
@@ -348,8 +348,14 @@ pub fn segmented(
             let arrow = change.clone();
             let all = choices.clone();
             let ink = if on { p.ink } else { p.quiet };
+            // An unpicked pill darkens its words on hover; the picked one stays.
+            let surface = p.on(if on {
+                Interaction::Selected
+            } else {
+                Interaction::Tab
+            });
             let shown = if chat { name.to_uppercase() } else { name.clone() };
-            button(i, name, p, move |_, w, cx| {
+            button(i, name, surface, move |_, w, cx| {
                 if !off && !on {
                     pick(i, w, cx)
                 }
@@ -362,6 +368,7 @@ pub fn segmented(
             .rounded(px(6.))
             .border_1()
             .border_color(rgba(0))
+            .text_color(rgb(ink))
             .when(on, |d| {
                 d.bg(rgb(if dark { p.line } else { p.stage }))
                     .border_color(rgb(if chat { p.stage } else { p.line }))
@@ -393,11 +400,17 @@ pub fn segmented(
                 arrow(j, w, cx);
                 cx.stop_propagation()
             })
-            .child(text(shown, 10., 15., ink).font_weight(if chat {
-                FontWeight::BOLD
-            } else {
-                FontWeight::SEMIBOLD
-            }))
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .line_height(px(15.))
+                    .font_weight(if chat {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::SEMIBOLD
+                    })
+                    .child(shown),
+            )
         }))
 }
 
@@ -995,5 +1008,44 @@ mod navigation {
             assert_eq!(v.selected().unwrap().id, "Default");
             assert!(!v.picker.open)
         })
+    }
+}
+
+#[cfg(test)]
+mod segments {
+    use super::{Segment, SegmentStyle, segmented};
+    use gpui::{Context, IntoElement, Render, Window};
+
+    struct View(usize);
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            segmented(
+                "pills",
+                "Pills",
+                ["One", "Two", "Three"].map(Segment::from).into(),
+                self.0,
+                SegmentStyle::Chat,
+                crate::theme::LIGHT,
+                cx.processor(|v, i, _, cx| {
+                    v.0 = i;
+                    cx.notify()
+                }),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_and_the_arrows_pick(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| View(2));
+        cx.update(|w, app| w.draw(app).clear(app));
+        cx.simulate_click(
+            gpui::point(gpui::px(12.), gpui::px(12.)),
+            Default::default(),
+        );
+        cx.update(|_, app| assert_eq!(view.read(app).0, 0));
+        // The click left focus on the first pill.
+        cx.update(|w, app| w.draw(app).clear(app));
+        cx.simulate_keystrokes("right");
+        cx.update(|_, app| assert_eq!(view.read(app).0, 1));
     }
 }

@@ -110,6 +110,12 @@ fn input(raw: &str) -> Input {
         },
     }
 }
+/// Whether a verdict can be given. Allow Once answers this call, so a partial
+/// or folded input is the person's to judge, as on the web. Always Allow also
+/// covers later calls and waits until all of the input was shown.
+fn offered(label: &str, no_request: bool, complete: bool, unread: bool) -> bool {
+    !no_request && (label != "Always Allow" || complete && !unread)
+}
 pub(super) fn card(
     m: &Message,
     key: &Key,
@@ -290,9 +296,7 @@ pub(super) fn card(
             let k = key.clone();
             let id = m.id.clone();
             let req = m.request.clone();
-            let disabled = req.is_empty()
-                || label != "Deny"
-                    && (!complete || label == "Always Allow" && folded && opened.is_none());
+            let disabled = !offered(label, req.is_empty(), *complete, folded && opened.is_none());
             let (bg, fg) = match label {
                 "Deny" => (0xb42318, 0xffffff),
                 "Allow Once" => (p.ink, p.stage),
@@ -358,4 +362,14 @@ fn original_and_visible_are_distinct() {
         assert_eq!(input(s).main, s)
     }
     assert_eq!(input(r#"{"a":"b,c"}"#).args, "a: b,c");
+}
+#[std::prelude::v1::test]
+fn a_partial_input_can_be_allowed_once_but_not_always() {
+    for label in ["Allow Once", "Deny"] {
+        assert!(offered(label, false, false, true), "{label}");
+        assert!(!offered(label, true, true, false), "{label}");
+    }
+    assert!(offered("Always Allow", false, true, false));
+    assert!(!offered("Always Allow", false, false, false));
+    assert!(!offered("Always Allow", false, true, true));
 }
