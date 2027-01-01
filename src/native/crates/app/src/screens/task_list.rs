@@ -212,6 +212,21 @@ pub(super) fn row_actions(
             2
         };
         let svg = format!(r#"<path stroke-width="{weight}" d="{path}"/>"#);
+        let label = match action {
+            RowAction::Order(_) if title == "Move Up" => "Up",
+            RowAction::Order(_) => "Down",
+            RowAction::Spin => "Spin up",
+            RowAction::Move => "Move",
+            RowAction::Edit => "Edit",
+            RowAction::Delete => "Delete",
+        };
+        let dark = p.stage == theme::DARK.stage;
+        let ink = match (dark, action) {
+            (true, RowAction::Delete) => 0xf87171,
+            (false, RowAction::Delete) => 0xef4444,
+            (true, _) => 0xe4e4e7,
+            (false, _) => 0x374151,
+        };
         let palette = if matches!(action, RowAction::Delete) {
             p.on(theme::Interaction::Danger)
         } else {
@@ -220,6 +235,9 @@ pub(super) fn row_actions(
         bar.push(
             button(title, title, palette, cx, move |t, w, cx| {
                 cx.stop_propagation();
+                if revealed {
+                    t.work.close_row();
+                }
                 let key = picked.key.clone();
                 match action {
                     RowAction::Order(Some(order)) => {
@@ -241,14 +259,26 @@ pub(super) fn row_actions(
                     }
                 }
             })
-            .size(px(22.))
             .justify_center()
-            .when(!revealed, |d| {
-                d.opacity(0.).group_hover(group, |d| d.opacity(1.))
+            .when(revealed, |d| {
+                d.w(px(56.))
+                    .min_w_0()
+                    .h_full()
+                    .flex_col()
+                    .gap(px(4.))
+                    .rounded_none()
+                    .bg(rgb(if dark { 0x27272a } else { 0xf3f4f6 }))
+                    .child(icon(&svg, 16., ink))
+                    .child(text(label, 10., 15., ink).font_weight(FontWeight::MEDIUM))
             })
-            .focus_visible(|d| d.opacity(1.))
-            .tooltip(ui::tooltip::title(title))
-            .child(icon(&svg, 14., p.quiet)),
+            .when(!revealed, |d| {
+                d.size(px(22.))
+                    .opacity(0.)
+                    .group_hover(group, |d| d.opacity(1.))
+                    .child(icon(&svg, 14., p.quiet))
+            })
+            .focus_visible(move |d| d.opacity(1.).bg(rgb(p.stage)))
+            .tooltip(ui::tooltip::title(title)),
         );
     };
     if queue.len() > 1 {
@@ -287,7 +317,17 @@ pub(super) fn row_actions(
         "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16",
         RowAction::Delete,
     );
-    row().flex_none().gap(px(4.)).children(bar)
+    if revealed {
+        row()
+            .h_full()
+            .w(px(56. * bar.len() as f32))
+            .max_w_full()
+            .gap(px(1.))
+            .bg(rgb(p.stage))
+            .children(bar)
+    } else {
+        row().flex_none().gap(px(4.)).children(bar)
+    }
 }
 
 fn compact_input(input: &str) -> (String, bool) {

@@ -58,6 +58,7 @@ pub(crate) use workspace_settings::{
 
 #[derive(Default)]
 pub(super) struct Pages {
+    hovered_task: Option<String>,
     pub(super) confirmation: std::cell::Cell<Option<Div>>,
     terminals: [terminal_text::TerminalText; 2],
     reader: skills::Reader,
@@ -171,6 +172,7 @@ impl Pages {
         (self.loading && self.retry_seconds == 0) || self.saving
     }
     pub(super) fn leave(&mut self) {
+        self.hovered_task = None;
         self.gift = None;
         self.launch_panel = None;
         self.signing_in = None;
@@ -200,6 +202,10 @@ impl Pages {
     fn get(&self, k: &str) -> &str {
         self.values.get(&self.key(k)).map_or("", String::as_str)
     }
+    pub(super) fn close_row(&mut self) {
+        self.set("row", "");
+    }
+
     fn set(&mut self, k: &str, v: impl Into<String>) {
         self.values.insert(self.key(k), v.into());
     }

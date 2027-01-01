@@ -755,6 +755,33 @@ fn task_path(team: &str, key: &Key, status: &str, path: &str) -> String {
     }
     to
 }
+// Mouse exits can arrive after the next row's enter.
+fn update_hover(current: &mut Option<String>, id: &str, inside: bool) -> bool {
+    if inside {
+        if current.as_deref() == Some(id) {
+            return false;
+        }
+        *current = Some(id.to_owned());
+    } else if current.as_deref() == Some(id) {
+        *current = None;
+    } else {
+        return false;
+    }
+    true
+}
+
+#[test]
+fn title_yields_space_only_to_the_hovered_row() {
+    let mut current = None;
+    assert!(update_hover(&mut current, "a", true));
+    assert!(!update_hover(&mut current, "a", true));
+    assert!(update_hover(&mut current, "b", true));
+    assert!(!update_hover(&mut current, "a", false));
+    assert_eq!(current.as_deref(), Some("b"));
+    assert!(update_hover(&mut current, "b", false));
+    assert!(current.is_none());
+}
+
 pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &mut Cx) -> Div {
     let id = segment(&t.path, "workspaces");
     let team = segment(&t.path, "teams");
@@ -1285,6 +1312,24 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                 let two_lines = !wide && (info || fork.is_some());
                 let more = key.id.clone();
                 let swipe_id = more.clone();
+                let keyboard = key.clone();
+                let hovered = t.work.hovered_task.as_ref() == Some(&more);
+                let actions = || {
+                    let queue = if status == "notstarted" && task.status == "notstarted" {
+                        group
+                            .iter()
+                            .copied()
+                            .filter(|v| v.key.space == task.key.space)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let spin = matches!(task.status.as_str(), "notstarted" | "blocked")
+                        && t.board
+                            .space(&key.space)
+                            .is_some_and(|s| s.parent.is_empty());
+                    task_list::row_actions(task, &queue, spin, open, "workspace-task", p, cx)
+                };
                 let picked = (*task).clone();
                 let fork_label = fork.map(|w| {
                     row()
@@ -1300,6 +1345,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                         .id(format!("task-{more}"))
                         .relative()
                         .group("workspace-task")
+                        .when(!small && !readonly, |d| {
+                            let id = more.clone();
+                            d.on_hover(cx.listener(move |t, inside, _, cx| {
+                                if update_hover(&mut t.work.hovered_task, &id, *inside) {
+                                    cx.notify();
+                                }
+                            }))
+                        })
                         .h(px(if two_lines {
                             if small { 48. } else { 50. }
                         } else {
@@ -1312,8 +1365,15 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                                 task.title.clone(),
                                 p.on(theme::Interaction::TaskRow),
                                 cx,
-                                move |t, _, _| t.visit(path.clone()),
+                                move |t, _, _| {
+                                    if open {
+                                        t.work.close_row();
+                                    } else {
+                                        t.visit(path.clone());
+                                    }
+                                },
                             )
+                            .relative()
                             .when(small && !readonly, |d| {
                                 d.on_scroll(cx.listener(move |t, e: &gpui::ScrollEvent, _, cx| {
                                     let delta = e.delta.pixel_delta(px(16.));
@@ -1328,7 +1388,24 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                                 }))
                             })
                             .when(!readonly, |d| {
-                                d.on_mouse_down(
+                                d.on_key_down(cx.listener(
+                                    move |t, e: &gpui::KeyDownEvent, _, cx| {
+                                        if e.keystroke.key == "f10"
+                                            && e.keystroke.modifiers
+                                                == (gpui::Modifiers {
+                                                    shift: true,
+                                                    ..Default::default()
+                                                })
+                                        {
+                                            t.selected = keyboard.clone();
+                                            t.picked = t.board.task(&keyboard).cloned();
+                                            t.popup = Some(Popup::Task);
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                                .on_mouse_down(
                                     gpui::MouseButton::Right,
                                     cx.listener(move |t, e: &gpui::MouseDownEvent, _, cx| {
                                         t.selected = picked.key.clone();
@@ -1341,121 +1418,136 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                             .min_w_0()
                             .flex_1()
                             .h_full()
-                            .when(two_lines, |d| d.relative().pb(px(16.)))
-                            .gap(px(if wide { 12. } else { 10. }))
-                            .child(task_list::status_dot(
-                                task,
-                                task.status == "ongoing"
-                                    && !task.human
-                                    && t.board.space(&key.space).is_some_and(|s| s.asking),
-                                t.dark,
-                                p,
-                            ))
-                            .when(!small && !split, |d| {
-                                d.child(
-                                    div()
-                                        .id("assignee")
-                                        .tooltip(ui::tooltip::title(if task.human {
-                                            "Human"
-                                        } else {
-                                            "Agent"
-                                        }))
-                                        .child(icon(
-                                            if task.human {
-                                                icons::PERSON
-                                            } else {
-                                                icons::AGENT
-                                            },
-                                            14.,
+                            .when(two_lines && !open, |d| d.relative().pb(px(16.)))
+                            .when(open, |d| {
+                                d.justify_end()
+                                    .gap(px(8.))
+                                    .child(
+                                        text(
+                                            task_list::made_ago(task, true, chrono::Utc::now()),
+                                            11.,
+                                            16.,
                                             p.quiet,
-                                        )),
-                                )
-                            })
-                            .child(
-                                ui::typography::Style::Task
-                                    .text(task.title.clone(), p)
-                                    .when(task.status == "completed", |d| {
-                                        d.text_color(rgb(if t.dark { p.muted } else { p.quiet }))
-                                    })
-                                    .when(task.status != "completed", |d| {
-                                        d.group_hover("workspace-task", move |d| {
-                                            d.text_color(rgb(p.accent))
-                                        })
-                                    })
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate(),
-                            )
-                            .when(!readonly && (!small || open), |d| {
-                                let queue = if status == "notstarted" && task.status == "notstarted"
-                                {
-                                    group
-                                        .iter()
-                                        .copied()
-                                        .filter(|v| v.key.space == task.key.space)
-                                        .collect()
-                                } else {
-                                    Vec::new()
-                                };
-                                let spin = matches!(task.status.as_str(), "notstarted" | "blocked")
-                                    && t.board
-                                        .space(&key.space)
-                                        .is_some_and(|s| s.parent.is_empty());
-                                let actions = task_list::row_actions(
-                                    task,
-                                    &queue,
-                                    spin,
-                                    open,
-                                    "workspace-task",
-                                    p,
-                                    cx,
-                                );
-                                d.child(actions)
-                            })
-                            .when(wide && info, |d| d.child(task_list::row_info(task, p)))
-                            .when(wide || two_lines, |d| {
-                                if wide {
-                                    d.children(fork_label)
-                                } else {
-                                    d.child(
-                                        row()
-                                            .absolute()
-                                            .left(px(16.))
-                                            .bottom(px(6.))
-                                            .right_0()
-                                            .h(px(16.))
-                                            .gap(px(8.))
-                                            .children(fork_label)
-                                            .when(info, |d| d.child(task_list::row_info(task, p))),
+                                        )
+                                        .min_w_0()
+                                        .truncate()
+                                        .font(ui::theme::tabular(500)),
                                     )
-                                }
+                                    .child(actions())
                             })
-                            .child(if wide {
-                                let age = task_list::made_ago(task, false, chrono::Utc::now());
-                                row()
-                                    .min_w(px(56.))
-                                    .flex_none()
-                                    .justify_end()
-                                    .font(ui::theme::tabular(500))
-                                    .child(ui::rows::tracked(
-                                        &age,
-                                        10.,
-                                        0.5,
-                                        p.quiet,
-                                        FontWeight::MEDIUM,
+                            .when(!open, |d| {
+                                d.gap(px(if wide { 12. } else { 10. }))
+                                    .child(task_list::status_dot(
+                                        task,
+                                        task.status == "ongoing"
+                                            && !task.human
+                                            && t.board.space(&key.space).is_some_and(|s| s.asking),
+                                        t.dark,
+                                        p,
                                     ))
-                            } else {
-                                text(
-                                    task_list::made_ago(task, true, chrono::Utc::now()),
-                                    11.,
-                                    16.,
-                                    p.quiet,
-                                )
-                                .flex_none()
-                                .font(ui::theme::tabular(500))
+                                    .when(!small && !split, |d| {
+                                        d.child(
+                                            div()
+                                                .id("assignee")
+                                                .tooltip(ui::tooltip::title(if task.human {
+                                                    "Human"
+                                                } else {
+                                                    "Agent"
+                                                }))
+                                                .child(icon(
+                                                    if task.human {
+                                                        icons::PERSON
+                                                    } else {
+                                                        icons::AGENT
+                                                    },
+                                                    14.,
+                                                    p.quiet,
+                                                )),
+                                        )
+                                    })
+                                    // Keep metadata and answer controls fixed. Only the title
+                                    // gives way to the buttons, which stay in the tab order.
+                                    .child(
+                                        row()
+                                            .relative()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap(px(if wide { 12. } else { 10. }))
+                                            .child(
+                                                ui::typography::Style::Task
+                                                    .text(task.title.clone(), p)
+                                                    .when(task.status == "completed", |d| {
+                                                        d.text_color(rgb(if t.dark {
+                                                            p.muted
+                                                        } else {
+                                                            p.quiet
+                                                        }))
+                                                    })
+                                                    .when(task.status != "completed", |d| {
+                                                        d.group_hover("workspace-task", move |d| {
+                                                            d.text_color(rgb(p.accent))
+                                                        })
+                                                    })
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate(),
+                                            )
+                                            .when(!readonly && !small, |d| {
+                                                d.child(
+                                                    actions().when(!hovered, |bar| {
+                                                        bar.absolute().right_0()
+                                                    }),
+                                                )
+                                            }),
+                                    )
+                                    .when(wide && info, |d| d.child(task_list::row_info(task, p)))
+                                    .when(wide || two_lines, |d| {
+                                        if wide {
+                                            d.children(fork_label)
+                                        } else {
+                                            d.child(
+                                                row()
+                                                    .absolute()
+                                                    .left(px(16.))
+                                                    .bottom(px(6.))
+                                                    .right_0()
+                                                    .h(px(16.))
+                                                    .gap(px(8.))
+                                                    .children(fork_label)
+                                                    .when(info, |d| {
+                                                        d.child(task_list::row_info(task, p))
+                                                    }),
+                                            )
+                                        }
+                                    })
+                                    .child(if wide {
+                                        let age =
+                                            task_list::made_ago(task, false, chrono::Utc::now());
+                                        row()
+                                            .min_w(px(56.))
+                                            .flex_none()
+                                            .justify_end()
+                                            .font(ui::theme::tabular(500))
+                                            .child(ui::rows::tracked(
+                                                &age,
+                                                10.,
+                                                0.5,
+                                                p.quiet,
+                                                FontWeight::MEDIUM,
+                                            ))
+                                    } else {
+                                        text(
+                                            task_list::made_ago(task, true, chrono::Utc::now()),
+                                            11.,
+                                            16.,
+                                            p.quiet,
+                                        )
+                                        .flex_none()
+                                        .font(ui::theme::tabular(500))
+                                    })
                             }),
                         )
-                        .when(!readonly && small, |d| {
+                        .when(!readonly && small && !open, |d| {
                             d.child(
                                 button("more", "Task actions", p, cx, move |t, _, cx| {
                                     cx.stop_propagation();
