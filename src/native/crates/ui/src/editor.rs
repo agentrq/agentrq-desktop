@@ -1253,7 +1253,7 @@ fn input_connection(cx: &mut TestAppContext) {
             assert_eq!(v.line_height(), 22.75);
             v.textarea_line_height = 20.;
             assert_eq!(v.line_height(), 20.);
-            assert_eq!(v.position(6).y, px(20.));
+            assert_eq!(v.position(v.rows[1].range.start).y, px(20.));
             v.code_face = Some(crate::fonts::system_mono());
             assert_eq!(v.line_height(), 19.5);
             assert_eq!(
