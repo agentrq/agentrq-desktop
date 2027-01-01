@@ -4,10 +4,67 @@
 
 use super::*;
 use crate::conversation::links::Link;
+use std::ops::Range;
+
+/// More links than this and only those in view are built, so that a frame's
+/// work does not grow with the thread.
+const MANY: usize = 60;
+/// Chips to a virtual row of the wrapped, unpinned panel.
+const WRAPPED: usize = 12;
+
+#[derive(Debug, PartialEq)]
+enum Row {
+    /// A group's heading, by its first link.
+    Title(usize),
+    Chips(Range<usize>),
+}
+/// Where each group sits in the sorted links, without reading them all.
+fn groups(links: &[Link]) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < links.len() {
+        let group = links[at].group;
+        let end = at + links[at..].partition_point(|l| l.group == group);
+        out.push(at..end);
+        at = end;
+    }
+    out
+}
+fn rows(groups: &[Range<usize>], each: usize) -> usize {
+    groups.iter().map(|g| 1 + g.len().div_ceil(each)).sum()
+}
+fn row_at(groups: &[Range<usize>], each: usize, mut index: usize) -> Option<Row> {
+    for g in groups {
+        if index == 0 {
+            return Some(Row::Title(g.start));
+        }
+        let chips = g.len().div_ceil(each);
+        if index <= chips {
+            let start = g.start + (index - 1) * each;
+            return Some(Row::Chips(start..g.end.min(start + each)));
+        }
+        index -= chips + 1;
+    }
+    None
+}
+/// The bar's line of names: no more of them than could ever show.
+fn summary(links: &[Link]) -> String {
+    let mut out = String::new();
+    for link in links {
+        if out.len() > 400 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str(" · ");
+        }
+        out.push_str(&link.label);
+    }
+    out
+}
 
 impl Desktop {
     pub(super) fn links_panel(
-        &self,
+        &mut self,
         key: &Key,
         p: Palette,
         pinned: bool,
@@ -47,12 +104,9 @@ impl Desktop {
         let summary = if pinned {
             String::new()
         } else {
-            links
-                .iter()
-                .map(|l| l.label.as_str())
-                .collect::<Vec<_>>()
-                .join(" · ")
+            summary(links)
         };
+        let many = links.len() > MANY;
         let mut root = panel(p)
             .when(pinned, |d| {
                 d.absolute()
@@ -62,6 +116,7 @@ impl Desktop {
                     .shadow(theme::shadow_lg())
                     .occlude()
                     .when(open, |d| d.w(px(208.)))
+                    .when(open && many, |d| d.h_full())
             })
             .when(!pinned, |d| d.mx(px(14.)).mb(px(8.)))
             .child(bar_title(
@@ -75,7 +130,56 @@ impl Desktop {
                 0,
                 p,
             ));
-        if open {
+        if open && many {
+            let each = if pinned { 1 } else { WRAPPED };
+            let groups = groups(links);
+            let count = rows(&groups, each);
+            let state = list_state(
+                &mut self.lists,
+                format!("links/{}/{}", key.space, key.id),
+                count,
+            );
+            let k = key.clone();
+            let body = gpui::list(
+                state,
+                cx.processor(move |d, index: usize, _, cx| {
+                    let links = &d.threads[&k].chat.links;
+                    let row = column()
+                        .w_full()
+                        .min_w_0()
+                        .px(px(12.))
+                        .when(index + 1 == count, |d| d.pb(px(12.)));
+                    match row_at(&groups, each, index) {
+                        Some(Row::Title(at)) => row
+                            .pt(px(if index == 0 { 12. } else { 8. }))
+                            .child(group_title(links[at].group.title(), p)),
+                        Some(Row::Chips(range)) => {
+                            let first = groups.iter().any(|g| g.start == range.start);
+                            let mut chips = div()
+                                .flex()
+                                .min_w_0()
+                                .gap(px(6.))
+                                .when(pinned, |d| d.flex_col())
+                                .when(!pinned, |d| d.flex_wrap());
+                            for i in range {
+                                chips = chips.child(chip(i, &links[i], p, cx));
+                            }
+                            row.pt(px(if first { 4. } else { 6. })).child(chips)
+                        }
+                        None => row,
+                    }
+                    .into_any_element()
+                }),
+            )
+            .size_full();
+            root = root.child(
+                div()
+                    .min_h_0()
+                    .when(pinned, |d| d.flex_1())
+                    .when(!pinned, |d| d.h(w.viewport_size().height * 0.45))
+                    .child(body),
+            )
+        } else if open {
             let mut body = column()
                 .id("link-groups")
                 .min_h_0()
@@ -214,5 +318,91 @@ fn mark(key: &str) -> &'static str {
             r#"<path stroke="none" fill="black" d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312zM18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z"/>"#
         }
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::links::Index;
+
+    /// `issues` links of one group and three of another, from a thread.
+    fn thread(issues: usize) -> Vec<Link> {
+        let mut text: String = (1..=issues)
+            .map(|n| format!("https://github.com/a/b/issues/{n} "))
+            .collect();
+        text.push_str("https://one.test/a https://two.test/b https://three.test/c");
+        let mut index = Index::default();
+        index.origins.push("https://app.test".into());
+        let message = crate::model::Message {
+            text,
+            ..Default::default()
+        };
+        index.replace(0, &[message], &[]);
+        index.grouped("t0")
+    }
+
+    #[test]
+    fn rows_are_found_from_the_group_bounds() {
+        let links = thread(5);
+        let found = groups(&links);
+        assert_eq!(found, [0..5, 5..8]);
+        assert_eq!(rows(&found, 2), 1 + 3 + 1 + 2);
+        let all: Vec<_> = (0..rows(&found, 2))
+            .map(|i| row_at(&found, 2, i).unwrap())
+            .collect();
+        use Row::*;
+        assert_eq!(
+            all,
+            [
+                Title(0),
+                Chips(0..2),
+                Chips(2..4),
+                Chips(4..5),
+                Title(5),
+                Chips(5..7),
+                Chips(7..8)
+            ]
+        );
+        assert_eq!(row_at(&found, 2, 7), None);
+        assert!(groups(&[]).is_empty());
+        let line = summary(&thread(3000));
+        assert!(line.len() > 400 && line.len() < 460, "{}", line.len());
+        assert_eq!(summary(&links).matches(" · ").count(), 7);
+    }
+
+    #[gpui::test]
+    fn a_long_list_of_links_builds_only_the_rows_in_view(cx: &mut gpui::TestAppContext) {
+        let path = "/tasks/active/w0/t0";
+        let key = Key::from_path(path).unwrap();
+        let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+        cx.simulate_resize(gpui::size(px(1280.), px(720.)));
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let links = thread(3000);
+        for pane_is_narrow in [false, true] {
+            if pane_is_narrow {
+                cx.simulate_resize(gpui::size(px(420.), px(680.)));
+            }
+            cx.update(|w, cx| {
+                app.update(cx, |d, cx| {
+                    let chat = &mut d.threads.get_mut(&key).unwrap().chat;
+                    chat.links = links.clone();
+                    chat.links_open = true;
+                    cx.notify();
+                });
+                w.draw(cx).clear(cx);
+                w.draw(cx).clear(cx);
+                let list = app.read(cx).lists["links/w0/t0"].clone();
+                // A row to each chip when pinned, twelve when wrapped.
+                let count = if pane_is_narrow {
+                    2 + 250 + 1
+                } else {
+                    2 + 3003
+                };
+                assert_eq!(list.item_count(), count);
+                assert!(list.bounds_for_item(0).is_some());
+                assert!(list.bounds_for_item(count - 1).is_none());
+            });
+        }
     }
 }
