@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Shared native controls, input, font and color tokens, and icon geometry.
+pub mod agent_logo;
+pub use agent_logo::agent_logo;
 pub mod controls;
 pub mod fonts;
 pub mod gallery;

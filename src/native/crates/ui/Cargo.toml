@@ -15,6 +15,7 @@ accesskit = "0.24.1"
 gpui.workspace = true
 gpui_platform.workspace = true
 png.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 unicode-segmentation = "1.14.0"
 icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 unicode-bidi = "0.3.18"

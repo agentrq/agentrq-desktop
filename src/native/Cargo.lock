@@ -7859,6 +7859,7 @@ dependencies = [
  "gpui_platform",
  "gpui_renderer_wgpu",
  "icu_segmenter",
+ "image",
  "png",
  "unicode-bidi",
  "unicode-segmentation",
