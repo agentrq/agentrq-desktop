@@ -1231,8 +1231,9 @@ fn offers(p: &mut Page, b: &Value, changing: bool, cx: &mut Ctx<Page>) -> View {
         "Choose a plan"
     };
     let mut top = row()
+        .gap(px(12.))
         .justify_between()
-        .child(p.heading(title).line_height(px(24.)));
+        .child(p.heading(title).line_height(px(24.)).flex_none());
     if sold.len() > 1 {
         let all = list(&b["offers"]);
         let saved = off(&all[0]);

@@ -489,8 +489,8 @@ impl Ops {
             cx,
         );
         let mut form = col()
-            .gap(px(if step { 10. } else { 24. }))
-            .child(self.note(intro));
+            .gap(px(if step { 10. } else { 17. }))
+            .child(self.note(intro).mb(px(if step { 0. } else { 7. })));
         if !step {
             self.fields["title"]
                 .update(cx, |e, _| e.placeholder = Some("Review the latest deploy"));
@@ -1679,6 +1679,8 @@ impl Render for TargetPicker {
                     },
                 )
                 .absolute()
+                .top(px(0.))
+                .left(px(0.))
                 .size_full(),
             );
         if !open {
