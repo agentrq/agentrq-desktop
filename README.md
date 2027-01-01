@@ -64,6 +64,10 @@ dependencies:
 sudo apt install ./AgentRQ-Tauri-<version>-x64.deb
 ```
 
+On v0.38.0, the Debian package can offer an AppImage update that it cannot
+install. Quit AgentRQ and use the apt command above to upgrade in place.
+Running `install.sh` alongside a Debian installation adds a separate AppImage.
+
 Or run the `.AppImage` directly after `chmod +x`. AppImages need FUSE 2:
 `sudo apt install libfuse2t64` on Ubuntu 24.04 and later, `libfuse2` on 22.04.
 
