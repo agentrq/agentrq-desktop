@@ -88,6 +88,93 @@ fn card_and_window_breakpoints_are_independent() {
 }
 
 #[gpui::test]
+fn activity_stays_in_the_agent_column_across_replies(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let message = |second, mine| Message {
+        id: format!("m{second}"),
+        text: "Check the export".into(),
+        mine,
+        created: Some(
+            chrono::DateTime::from_timestamp(second, 0)
+                .unwrap()
+                .fixed_offset(),
+        ),
+        ..Default::default()
+    };
+    for panel in [false, true] {
+        let (app, view) = cx.add_window_view(|_, _| {
+            let mut desktop = Desktop::new(path.into(), true, false);
+            desktop.panel = panel;
+            let mut thread = Thread::default();
+            for (second, mine) in [(10, false), (20, true), (30, true)] {
+                thread.append(message(second, mine));
+                thread
+                    .trace
+                    .calls
+                    .push(std::sync::Arc::new(client::routes::ToolCall {
+                        id: Some(second.to_string()),
+                        tool_name: Some("Shell".into()),
+                        input_preview: Some(format!(r#"{{"command":"check {second}"}}"#)),
+                        status: Some("completed".into()),
+                        created_at: Some(
+                            chrono::DateTime::from_timestamp(second + second / 10, 0)
+                                .unwrap()
+                                .to_rfc3339(),
+                        ),
+                        ..Default::default()
+                    }));
+            }
+            desktop.threads.insert(key.clone(), thread);
+            desktop
+        });
+        view.simulate_resize(gpui::size(px(if panel { 1056. } else { 1440. }), px(1080.)));
+        view.update(|w, cx| {
+            cx.set_reduce_motion(true);
+            w.draw(cx).clear(cx);
+        });
+        let agent = view.debug_bounds("message-1").unwrap();
+        let human = view.debug_bounds("message-3").unwrap();
+        assert!(human.left() > agent.left());
+        assert_eq!(human.right(), agent.right());
+        let last = "Worked for 3s · Ran 1 command";
+        for title in [
+            "Worked for 1s · Ran 1 command",
+            "Worked for 2s · Ran 1 command",
+            last,
+        ] {
+            let toggle = view.debug_bounds(title).unwrap();
+            // The pinned group insets its toggle by 4px margin, 2px rule and 12px padding.
+            assert_eq!(toggle.left() - px(18.), agent.left());
+            assert_eq!(toggle.right(), agent.right());
+        }
+        let toggle = view.debug_bounds(last).unwrap();
+        assert_eq!(toggle.top() - human.bottom(), px(36.));
+        view.simulate_click(toggle.center(), Default::default());
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let row = view.debug_bounds("check 30").unwrap();
+        assert_eq!(row.left(), toggle.left());
+        assert_eq!(row.right(), agent.right());
+        app.update(view, |desktop, cx| {
+            desktop
+                .threads
+                .get_mut(&key)
+                .unwrap()
+                .append(message(35, false));
+            cx.notify();
+        });
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(view.debug_bounds("message-3").unwrap(), human);
+        assert_eq!(
+            view.debug_bounds("Worked for 5s · Ran 1 command").unwrap(),
+            toggle
+        );
+        assert_eq!(view.debug_bounds("check 30").unwrap(), row);
+        assert_eq!(view.debug_bounds("message-4").unwrap().left(), agent.left());
+    }
+}
+
+#[gpui::test]
 fn reading_history_skips_per_message_reply_checks(cx: &mut gpui::TestAppContext) {
     use crate::conversation::REPLY_CHECKS;
     let path = "/tasks/active/w3/t3";
@@ -1458,7 +1545,6 @@ impl Desktop {
         let mut block = column().relative().text_size(px(13.)).line_height(px(20.));
         if i > 0 {
             if m.mine {
-                body = body.items_end();
                 block = block
                     .max_w(gpui::relative(if narrow { 0.90 } else { 0.80 }))
                     .px(px(14.))
@@ -2124,7 +2210,12 @@ impl Desktop {
                     .overflow_y_scroll(),
             );
         }
-        body = body.child(block.id(("message", i)));
+        #[cfg(test)]
+        let block = block.debug_selector(move || format!("message-{i}"));
+        // Only the human reply aligns right. Activity belongs to the conversation column.
+        let mut reply = column()
+            .when(i > 0 && m.mine, |d| d.items_end())
+            .child(block.id(("message", i)));
         if let Some(badges) = thread.chat.badges.get(&i) {
             let group = row()
                 .h(px(24.))
@@ -2149,7 +2240,7 @@ impl Desktop {
                             )
                         })
                 }));
-            body = body.child(
+            reply = reply.child(
                 row()
                     .justify_end()
                     .mt(px(if m.mine { -8. } else { -4. }))
@@ -2209,7 +2300,7 @@ impl Desktop {
                     }),
                 )
             }
-            body = body.child(chips)
+            reply = reply.child(chips)
         }
         if m.metadata["type"] == "draft" {
             tools = None;
@@ -2249,7 +2340,8 @@ impl Desktop {
             })
             .detach();
         }
-        body.when(i == 0, |d| d.child(timeline(m, p, narrow, pending, clock)))
+        let reply = reply
+            .when(i == 0, |d| d.child(timeline(m, p, narrow, pending, clock)))
             .children(tools.map(|items| {
                 row()
                     .relative()
@@ -2262,8 +2354,8 @@ impl Desktop {
                                 .group_hover("reply", |s| s.opacity(0.)),
                         )
                     })
-            }))
-            .children(activity)
+            }));
+        body.child(reply).children(activity)
     }
     fn waiting_agent(
         &self,

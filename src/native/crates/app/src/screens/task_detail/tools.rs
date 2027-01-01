@@ -663,7 +663,9 @@ pub fn view(
     let d = column()
         .ml(px(4.))
         .pl(px(12.))
-        .my(px(8.))
+        // The message action row already includes the gap before this group.
+        .when(i == 0, |d| d.my(px(8.)))
+        .when(i > 0, |d| d.mb(px(16.)))
         .min_w_0()
         .border_l(px(2.))
         .border_color(rgb(if dark { 0x3f3f46 } else { p.line }))
