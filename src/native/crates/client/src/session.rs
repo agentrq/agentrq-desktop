@@ -25,7 +25,6 @@ impl ConfigFile for Config {
 }
 pub struct Profiles {
     root: PathBuf,
-
     locked: Option<String>,
     sessions: HashMap<PathBuf, Session>,
 }
@@ -135,6 +134,8 @@ impl Profiles {
         if let Some(s) = self.sessions.get(&dir) {
             return Ok(s.clone());
         }
+        // A missing vault leaves the old cookie file untouched. Expose the
+        // fallback to the shell through Session::memory_only.
         let vault = vault::load_key(&dir.join("key"))
             .ok()
             .map(|k| vault::Vault::new(&k));
@@ -219,12 +220,12 @@ impl Session {
 
 pub(crate) fn digest(key: &str) -> String {
     use std::fmt::Write;
-    Sha256::digest(key.as_bytes())
-        .iter()
-        .fold(String::new(), |mut s, b| {
-            write!(s, "{b:02x}").unwrap();
-            s
-        })
+    let digest = Sha256::digest(key.as_bytes());
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        write!(hex, "{byte:02x}").expect("writing to a String is infallible");
+    }
+    hex
 }
 
 #[cfg(test)]
