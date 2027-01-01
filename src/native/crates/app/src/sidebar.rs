@@ -46,11 +46,18 @@ const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="
 const FLOW: &str = ui::icons::WORKFLOW;
 use ui::icons::MACHINE_ICON as MACHINE;
 pub(super) fn sidebar_name(raw: &str) -> String {
-    raw.split(|c: char| !c.is_ascii_alphanumeric())
+    let mut name = String::with_capacity(raw.len());
+    for word in raw
+        .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-        .to_ascii_lowercase()
+    {
+        if !name.is_empty() {
+            name.push('-');
+        }
+        name.push_str(word);
+    }
+    name.make_ascii_lowercase();
+    name
 }
 
 pub(super) fn dot(space: &Space, activity: Tone, p: Palette) -> (u32, &'static str) {
@@ -66,16 +73,49 @@ pub(super) fn dot(space: &Space, activity: Tone, p: Palette) -> (u32, &'static s
     }
 }
 
-pub(super) fn short_name(space: &Space, parent: &Space) -> String {
-    let name = sidebar_name(&space.name);
-    let prefix = sidebar_name(&parent.name);
-    if prefix.is_empty() {
-        return name;
+pub(super) fn same_name(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a.to_lowercase() == b.to_lowercase()
     }
-    name.strip_prefix(&format!("{prefix}-"))
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&name)
-        .to_owned()
+}
+
+#[test]
+fn matching_folds_unicode_workspace_names() {
+    assert!(same_name("Ångström", "ångström"));
+    assert!(!same_name("Ångström", "angstrom"));
+    assert!(same_name("SKY", "Sky"));
+}
+
+pub(super) fn short_name(space: &Space, parent: &Space) -> String {
+    let mut name = sidebar_name(&space.name);
+    let prefix = sidebar_name(&parent.name);
+    if !prefix.is_empty()
+        && name
+            .strip_prefix(&prefix)
+            .is_some_and(|rest| rest.starts_with('-'))
+    {
+        name.drain(..=prefix.len());
+    }
+    name
+}
+
+#[test]
+fn fork_labels_strip_only_a_complete_normalized_parent() {
+    let space = |name: &str| Space {
+        name: name.into(),
+        ..Default::default()
+    };
+    let parent = space("  Sky / Survey ");
+    for (raw, label) in [
+        ("Sky_Survey..EAST", "east"),
+        ("sky Survey", "sky-survey"),
+        ("sky Surveyor-2", "sky-surveyor-2"),
+    ] {
+        assert_eq!(short_name(&space(raw), &parent), label);
+    }
+    assert_eq!(short_name(&space("Stär-3"), &space("...")), "st-r-3");
 }
 
 pub(super) fn family<'a>(spaces: &'a [Space], id: &str) -> Vec<&'a Space> {

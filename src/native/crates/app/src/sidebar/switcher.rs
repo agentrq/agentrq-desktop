@@ -8,10 +8,14 @@ use super::*;
 fn hits(spaces: &[Space], query: &str) -> Vec<(usize, bool, bool)> {
     let q = query.trim().to_lowercase();
     let mut ranked = Vec::new();
-    let mut by_id = HashMap::new();
+    let mut by_id = HashMap::with_capacity(spaces.len());
     for (i, space) in spaces.iter().enumerate() {
         by_id.insert(space.id.as_str(), i);
-        let name = space.name.to_lowercase();
+        let name = if q.is_empty() {
+            String::new()
+        } else {
+            space.name.to_lowercase()
+        };
         let rank = if q.is_empty() || name == q {
             0
         } else if name.starts_with(&q) {
@@ -120,7 +124,9 @@ fn workspace_results(
         .map(|(idx, nested, matched)| {
             let w = &board.spaces[idx];
             let label = if nested {
-                short_name(w, board.space(&w.parent).unwrap())
+                board
+                    .space(&w.parent)
+                    .map_or_else(|| w.name.clone(), |parent| short_name(w, parent))
             } else {
                 w.name.clone()
             };

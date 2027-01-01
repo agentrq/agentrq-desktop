@@ -245,9 +245,8 @@ impl Desktop {
         };
         (member.is_empty() || member == owner)
             && (workspace.is_empty()
-                || share.is_some_and(|s| {
-                    sidebar::shared_name(s).to_lowercase() == workspace.trim().to_lowercase()
-                }))
+                || share
+                    .is_some_and(|s| sidebar::same_name(sidebar::shared_name(s), workspace.trim())))
     }
     fn team_choices(&self, by: Dimension) -> Vec<&str> {
         let mut seen = std::collections::HashSet::new();
@@ -295,7 +294,7 @@ impl Desktop {
             let Some(owner) = &share.owner else { continue };
             if match by {
                 Member => owner.user_id.as_deref() != Some(key),
-                Workspace => sidebar::shared_name(share).to_lowercase() != key.to_lowercase(),
+                Workspace => !sidebar::same_name(sidebar::shared_name(share), key),
             } || !seen.insert(&owner.user_id)
             {
                 continue;
@@ -786,8 +785,8 @@ impl Desktop {
                             button("next-page", "Load More", p, cx, move |t, _, _| {
                                 if team {
                                     t.team_extra += TEAM_PAGE;
-                                } else {
-                                    t.dispatch(Command::Page(name.clone(), next.unwrap()))
+                                } else if let Some(page) = next {
+                                    t.dispatch(Command::Page(name.clone(), page))
                                 }
                             })
                             .when_some(this.navigation.target("next-page"), |d, h| d.track_focus(h))
@@ -921,11 +920,10 @@ impl Desktop {
                             |d| d.child(row_info(task, p)),
                         )
                         .when(!this.team().is_empty(), |d| {
-                            let owner = task.owner.clone();
                             d.child(
                                 row()
                                     .id("owner")
-                                    .tooltip(ui::tooltip::title(owner.clone()))
+                                    .tooltip(ui::tooltip::title(task.owner.clone()))
                                     .flex_none()
                                     .gap(px(4.))
                                     .child(ui::rows::avatar(
@@ -942,7 +940,7 @@ impl Desktop {
                             )
                         })
                         .child(if narrow {
-                            text(age.clone(), 11., 16., p.quiet)
+                            text(age, 11., 16., p.quiet)
                                 .flex_none()
                                 .font(ui::theme::tabular(500))
                         } else {
@@ -965,7 +963,6 @@ impl Desktop {
                     let menu_key = task.key.clone();
                     let can_review =
                         status == "pending" && !team && space.is_some_and(|s| s.connected);
-                    let review = task.key.clone();
                     let row_focus = this.navigation.target(&path).cloned();
 
                     section = section.child(
@@ -1046,6 +1043,7 @@ impl Desktop {
                                 }),
                             )
                             .when(can_review, |d| {
+                                let review = task.key.clone();
                                 d.child(
                                     button(
                                         format!("review-{}", task.key.id),

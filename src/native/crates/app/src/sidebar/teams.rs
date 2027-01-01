@@ -398,13 +398,14 @@ impl Desktop {
         } else {
             screens::account::query(&self.path, "workspace")
         };
+        let normalized = name.trim().to_lowercase();
         if id.is_empty() {
             if let Some(w) = ws.or_else(|| {
                 self.board.spaces.iter().find(|w| {
                     !name.is_empty()
                         && w.parent.is_empty()
                         && !self.board.archived.contains(&w.id)
-                        && w.name.trim().to_lowercase() == name.trim().to_lowercase()
+                        && w.name.trim().to_lowercase() == normalized
                 })
             }) {
                 return format!("/workspaces/{}", w.id);
@@ -416,7 +417,7 @@ impl Desktop {
                 .get(id)
                 .into_iter()
                 .flatten()
-                .find(|w| shared_name(w).to_lowercase() == name.trim().to_lowercase())
+                .find(|w| shared_name(w).to_lowercase() == normalized)
         {
             return format!("{prefix}/tasks/active{}", workspace_query(shared_name(w)));
         }
