@@ -20,7 +20,7 @@ pub(super) fn demo(key: &str) -> Value {
 }
 // Teams can be absent on a personal server. A failure to load project
 // choices must still leave the workspace picker available.
-async fn projects(api: &Api) -> Result<Vec<Value>> {
+pub(super) async fn projects(api: &Api) -> Result<Vec<Value>> {
     let mut result = vec![];
     for team in get_teams().send(api).await?.teams.unwrap_or_default() {
         let Some(key) = team.id else { continue };

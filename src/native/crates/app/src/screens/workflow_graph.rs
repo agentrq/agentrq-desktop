@@ -172,7 +172,16 @@ impl Graph {
                 }
                 let j = self.nodes.len();
                 self.index.insert(key.clone(), j);
-                let label = workflows::lookup(d, "workspaces", s(&step["workspaceId"]));
+                let label = if step["targetKind"] == "project" {
+                    list(&d["projects"])
+                        .iter()
+                        .find(|v| v["id"] == step["targetId"])
+                        .and_then(|v| v["title"].as_str())
+                        .unwrap_or("(project out of reach)")
+                        .to_owned()
+                } else {
+                    workflows::lookup(d, "workspaces", s(&step["workspaceId"]))
+                };
                 let len = (s(&step["title"]).chars().count() as f32 * 7.4).max(
                     (if global { 88. } else { 106. }) + label.encode_utf16().count() as f32 * 7.,
                 );
@@ -287,6 +296,25 @@ mod tests {
         assert_eq!(node.tooltip("e"), "Workspace");
     }
 
+    #[test]
+    fn project_subscribers_size_the_graph_by_project_name() {
+        let mut data = json!({
+            "workflow":{"startEventId":"e"},
+            "triggers":[{"id":"t","eventId":"e","targetKind":"project","targetId":"p","title":"Review"}],
+            "projects":[{"id":"p","name":"Storefront / Checkout redesign","title":"Checkout redesign"}]
+        });
+        let graph = Graph::layout(&data);
+        let subscriber = &graph.nodes[1];
+        assert!(subscriber.external);
+        assert_eq!(subscriber.label, "Checkout redesign");
+        assert_eq!(graph.width, 237.);
+        assert!(subscriber.tooltip("e").contains("Project · creates"));
+        data["projects"] = json!([]);
+        assert_eq!(
+            Graph::layout(&data).nodes[1].label,
+            "(project out of reach)"
+        );
+    }
     #[test]
     fn owned_and_external_paths() {
         let d = json!({"workflow":{"startEventId":"a"},"positions":{"step:1":{"x":81,"y":100}},"steps":[{"id":"1","eventId":"a","emitEventId":"b"},{"id":"orphan","eventId":"c"}],"triggers":[{"id":"2","eventId":"a","emitEventId":"b"},{"id":"3","eventId":"b","emitEventId":"a"}]});

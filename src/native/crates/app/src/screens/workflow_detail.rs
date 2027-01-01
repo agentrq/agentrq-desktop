@@ -69,6 +69,12 @@ pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
         }
     }
     d["triggers"] = json!(triggers);
+    if list(&d["triggers"])
+        .iter()
+        .any(|t| t["targetKind"] == "project")
+    {
+        d["projects"] = json!(event_detail::projects(&api).await.unwrap_or_default());
+    }
     Ok(d)
 }
 fn move_node(x: f32, y: f32, key: &str) -> Option<(f32, f32)> {
@@ -261,7 +267,16 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
         let is_event = node.task.is_none();
         let mut top = line().h(px(20.));
         let title = if let Some(task) = &node.task {
-            if s(&task["targetKind"]).is_empty()
+            if task["targetKind"] == "project" {
+                top = top.child(
+                    ui::rows::tracked("ISSUE", 9., 0.45, p.quiet, FontWeight::BLACK)
+                        .bg(rgb(p.line))
+                        .rounded(px(4.))
+                        .px(px(6.))
+                        .py(px(2.))
+                        .flex_none(),
+                );
+            } else if s(&task["targetKind"]).is_empty()
                 && let Some(agent) = list(&o.data["workspaces"])
                     .iter()
                     .find(|v| v["id"] == task["workspaceId"])
