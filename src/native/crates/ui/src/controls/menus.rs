@@ -94,7 +94,7 @@ impl Controls {
             .control(Action::Picker, Role::Button, "Workspace", cx)
             .w(anchor.size.width)
             .h(anchor.size.height)
-            .opener(
+            .editable_opener(
                 self.picker.open,
                 cx.listener(|v, _, w, cx| v.activate(Action::Picker, w, cx)),
             )
