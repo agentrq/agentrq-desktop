@@ -154,7 +154,12 @@ pub(in crate::shell) fn task_line(
     if let Some(actions) = actions {
         title = title.child(actions.absolute().right_0())
     }
-    let mut line = row().gap(px(8.)).w_full().min_w_0().child(title);
+    let mut line = row()
+        .debug_selector(|| format!("task-content-{}", task.key.id))
+        .gap(px(8.))
+        .w_full()
+        .min_w_0()
+        .child(title);
     if task.status == "paused" {
         line = line.child(text(
             "Paused",
@@ -229,6 +234,7 @@ pub(in crate::shell) fn task_line(
     column()
         .w_full()
         .min_w_0()
+        .px(px(8.))
         .min_h(px(32.))
         .py(px(4.))
         .justify_center()

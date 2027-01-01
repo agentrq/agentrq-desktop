@@ -740,6 +740,9 @@ impl Data {
             "sessions/w1/restart" | "sessions/replacement" => {
                 json!({"session":{"id":"replacement","machineId":"w1","workspaceId":"w1","status":"running","kind":"agent"}})
             }
+            "workspaces/w1/session" if state == Choices => {
+                json!({"session":{"id":"w1","status":"running"}})
+            }
             "sessions/w1" => {
                 json!({"session":{"id":"w1","machineId":"w1","workspaceId":"w1","status":"running","kind":"agent"}})
             }

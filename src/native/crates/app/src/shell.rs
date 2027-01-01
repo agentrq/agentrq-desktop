@@ -103,6 +103,7 @@ enum Popup {
     Workspaces,
     Machines,
     Filters,
+    SessionActions(gpui::Point<gpui::Pixels>, bool),
     TeamFilter(task_list::Dimension, gpui::Point<gpui::Pixels>),
     CloneTask,
     GiveSkill,

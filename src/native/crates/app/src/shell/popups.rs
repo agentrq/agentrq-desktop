@@ -789,8 +789,15 @@ impl Desktop {
             }
             Popup::GiveSkill => panel = panel.w(px(480.)).child(self.give_skill_form(p, cx)),
             Popup::CloneTask => panel = panel.child(self.clone_form(p, cx)),
-            Popup::TeamFilter(by, at) => {
-                let width = px(256.);
+            Popup::TeamFilter(_, at) | Popup::SessionActions(at, _) => {
+                let (width, options) = match popup {
+                    Popup::TeamFilter(by, _) => (px(256.), self.team_options(by, p, cx)),
+                    Popup::SessionActions(_, compact) => (
+                        px(300.).min(w.viewport_size().width - px(16.)),
+                        self.session_options(compact, p, cx),
+                    ),
+                    _ => unreachable!(),
+                };
                 let (left, top) = workspace_menu::context_position(
                     gpui::point(at.x - width, at.y + px(8.)),
                     w.viewport_size(),
@@ -811,7 +818,7 @@ impl Desktop {
                                     cx.stop_propagation();
                                 }
                             }))
-                            .child(self.team_options(by, p, cx)),
+                            .child(options),
                         width,
                     ),
                 );
