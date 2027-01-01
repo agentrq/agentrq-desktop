@@ -284,7 +284,12 @@ impl Desktop {
                 .child(icon(PLUS, 14., p.muted));
                 nav = nav.child(control(plus, label));
             }
-            fill().flex().h_full().items_end().child(nav)
+            fill()
+                .flex()
+                .h_full()
+                .items_end()
+                .child(nav)
+                .into_any_element()
         } else {
             self.titlebar.active = None;
             let title = if !self.demo && !self.connection.signed {
@@ -292,11 +297,19 @@ impl Desktop {
             } else {
                 page_title(&self.path)
             };
-            text(title, 12., 16., if self.dark { 0xd4d4d8 } else { 0x4a5565 })
-                .flex_1()
-                .min_w_0()
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
+            text(
+                title.clone(),
+                12.,
+                16.,
+                if self.dark { 0xd4d4d8 } else { 0x4a5565 },
+            )
+            .id("window-title")
+            .tooltip(ui::tooltip::title(title))
+            .flex_1()
+            .min_w_0()
+            .font_weight(FontWeight::SEMIBOLD)
+            .truncate()
+            .into_any_element()
         };
         let round = |b: Stateful<Div>, label: String| {
             control(b, label)
@@ -442,6 +455,10 @@ impl Desktop {
                             .text_right()
                             .text_color(rgb(p.muted))
                             .truncate()
+                            .id("window-host")
+                            .when(!host.is_empty(), |d| {
+                                d.tooltip(ui::tooltip::title(self.profile_server().to_owned()))
+                            })
                             .child(host.clone()),
                     ),
             );
@@ -471,6 +488,7 @@ impl Desktop {
                                 button("title-reset", "Reset zoom", p, cx, |t, _, _| {
                                     t.zoom.apply(ResetZoom)
                                 })
+                                .tooltip(ui::tooltip::title("Reset zoom"))
                                 .w(px(48.))
                                 .h(px(24.))
                                 .justify_center()
