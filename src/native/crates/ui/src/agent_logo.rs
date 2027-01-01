@@ -144,6 +144,7 @@ impl Asset {
             .clone()
     }
 }
+/// Draw the agent’s bundled icon or an initial when its name is unknown.
 pub fn agent_logo(
     name: &str,
     size: f32,

@@ -66,6 +66,7 @@ pub struct ClockInput {
 pub struct Clocked(pub NaiveTime);
 impl EventEmitter<Clocked> for ClockInput {}
 impl ClockInput {
+    /// Create a local time picker using either a 12-hour or 24-hour clock.
     pub fn new(
         time: Option<NaiveTime>,
         clock24: bool,
@@ -221,6 +222,7 @@ pub struct DateInput {
 pub struct Dated(pub NaiveDate);
 impl EventEmitter<Dated> for DateInput {}
 impl DateInput {
+    /// Create a date field with an optional initial selection.
     pub fn new(date: Option<NaiveDate>, size: f32, p: Palette, cx: &mut Context<Self>) -> Self {
         Self {
             date,
@@ -237,6 +239,7 @@ impl DateInput {
     pub fn is_open(&self) -> bool {
         self.open
     }
+    /// Synchronize the selected day and palette with the enclosing form.
     pub fn follow(&mut self, date: Option<NaiveDate>, p: Palette, cx: &mut Context<Self>) {
         if self.date != date || self.p.stage != p.stage {
             self.date = date;
@@ -464,6 +467,7 @@ fn schedule(
     }
 }
 impl ScheduleInput {
+    /// Populate the schedule editor using the caller’s local date.
     pub fn new(value: Schedule, today: NaiveDate, p: Palette, cx: &mut Context<Self>) -> Self {
         let mut days = [false, true, true, true, true, true, false];
         let (frequency, date, time) = match value {
@@ -509,6 +513,11 @@ impl ScheduleInput {
             p,
         }
     }
+    /// Read the current schedule in local wall time.
+    ///
+    /// # Errors
+    /// Returns [`Invalid::Time`] or [`Invalid::Date`] for malformed fields,
+    /// or [`Invalid::Days`] for a weekly schedule without a selected day.
     pub fn value(&self, cx: &App) -> ScheduleValue {
         schedule(
             self.date.read(cx).value(),

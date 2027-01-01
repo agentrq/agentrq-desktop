@@ -32,6 +32,7 @@ pub const EXPORT: &str =
     r#"<path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4"/>"#;
 pub const MENU: &str = r#"<g stroke="none" fill="black"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></g>"#;
 
+/// Render SVG fragments in a 24-unit view box at the requested size and color.
 pub fn icon(path: &str, size: f32, color: u32) -> Svg {
     let xml = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{path}</svg>"#
@@ -43,6 +44,7 @@ pub fn icon(path: &str, size: f32, color: u32) -> Svg {
         .text_color(rgb(color))
 }
 
+/// Draw the task status at the given elapsed time, respecting reduced motion.
 pub fn mark(tone: Tone, p: Palette, ms: u32, reduced: bool) -> Svg {
     use Tone::*;
     let (rotation, opacity) = tone.frame(ms, reduced);

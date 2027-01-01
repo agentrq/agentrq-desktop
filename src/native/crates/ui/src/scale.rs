@@ -9,14 +9,17 @@ use std::cell::Cell;
 
 thread_local! { static FACTOR: Cell<f32> = const { Cell::new(1.) }; }
 
+/// Set window zoom and text scale before laying out the frame.
 pub fn configure(zoom: f32, text: f32) {
     FACTOR.set((zoom * text.max(1.)).clamp(0.25, 2.));
 }
 
+/// Convert a design measurement to scaled GPUI pixels.
 pub fn px(value: f32) -> Pixels {
     gpui::px(value * FACTOR.get())
 }
 
+/// Convert GPUI pixels back to design units.
 pub fn units(value: Pixels) -> f32 {
     f32::from(value) / FACTOR.get()
 }
@@ -44,6 +47,7 @@ fn device_independent_layout() {
 pub struct Reveal(Cell<Option<gpui::Bounds<Pixels>>>);
 
 use gpui::{Div, ElementId, ScrollHandle, Stateful, prelude::*};
+/// Record child bounds for requests to reveal the focused control.
 pub fn target(view: Div, id: impl Into<ElementId>) -> Stateful<Div> {
     let bounds = std::rc::Rc::new(Cell::new(None));
     let measured = bounds.clone();
@@ -59,6 +63,7 @@ pub fn target(view: Div, id: impl Into<ElementId>) -> Stateful<Div> {
     })
 }
 
+/// Track scrolling and reveal focused targets within the available viewport.
 pub fn scroll(view: Stateful<Div>, handle: &ScrollHandle) -> Stateful<Div> {
     let scroll = handle.clone();
     view.track_scroll(handle)

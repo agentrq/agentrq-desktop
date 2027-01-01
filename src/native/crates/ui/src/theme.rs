@@ -11,6 +11,7 @@ pub const MONO: [u16; 2] = [400, 700];
 
 // Inter at 12/16 has a 12.5px baseline in WebKit. GPUI snaps the
 // half pixel down at 1x on Linux. Keep this out of Markdown's 1.65 leading.
+/// Return the platform baseline adjustment at the given scale.
 pub fn baseline_shift(scale: f32) -> f32 {
     if cfg!(target_os = "linux") && scale == 1. {
         1.
@@ -19,6 +20,7 @@ pub fn baseline_shift(scale: f32) -> f32 {
     }
 }
 
+/// Choose the shared proportional or monospaced face and its font features.
 pub fn face(mono: bool, weight: u16) -> Font {
     let mut face = font(if mono {
         crate::fonts::MONO
@@ -63,10 +65,12 @@ pub struct Palette {
 }
 thread_local! { static CONTRAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
+/// Set the contrast preference for subsequent palette lookups.
 pub fn set_high_contrast(enabled: bool) {
     CONTRAST.set(enabled);
 }
 
+/// Resolve the selected theme and current contrast preference.
 pub fn palette(dark: bool) -> Palette {
     let base = if dark { DARK } else { LIGHT };
     if !CONTRAST.get() {
@@ -119,6 +123,7 @@ pub enum Interaction {
 }
 
 impl Palette {
+    /// Use the given interaction style for subsequent feedback.
     pub fn on(self, interaction: Interaction) -> Self {
         Self {
             interaction,
@@ -126,6 +131,7 @@ impl Palette {
         }
     }
 
+    /// Apply selected feedback or the supplied idle interaction.
     pub fn selectable(self, selected: bool, idle: Interaction) -> Self {
         self.on(if selected {
             Interaction::Selected
@@ -134,6 +140,7 @@ impl Palette {
         })
     }
 
+    /// Return the hover overlay color and opacity.
     pub fn hover_layer(self) -> (u32, f32) {
         use Interaction::*;
         let dark = self.stage == DARK.stage;
@@ -168,6 +175,7 @@ impl Palette {
             TaskRow => (pair(0xf9fafb, 0x27272a), if dark { 0.5 } else { 1. }),
         }
     }
+    /// Choose foreground ink for the hovered control.
     pub fn hover_ink(self) -> u32 {
         use Interaction::*;
         let dark = self.stage == DARK.stage;
@@ -198,6 +206,7 @@ impl Palette {
             _ => self.ink,
         }
     }
+    /// Choose foreground ink for the pressed control.
     pub fn press_ink(self) -> u32 {
         if matches!(
             self.interaction,
@@ -208,6 +217,7 @@ impl Palette {
             self.ink
         }
     }
+    /// Return the shadow used by settings cards.
     pub fn settings_shadow(self) -> Vec<gpui::BoxShadow> {
         let color = if self.interaction == Interaction::Danger {
             0xfb2c3633
@@ -216,6 +226,7 @@ impl Palette {
         };
         shadow(&[(10., 15., -3., color), (4., 6., -4., color)])
     }
+    /// Return the background for a selected item.
     pub fn selected_fill(self) -> u32 {
         if self.stage == DARK.stage {
             0x27272a
@@ -223,6 +234,7 @@ impl Palette {
             0xe5e7eb
         }
     }
+    /// Return the outline color for keyboard focus.
     pub fn focus_edge(self) -> u32 {
         if self.stage == DARK.stage {
             0x71717b
@@ -231,6 +243,7 @@ impl Palette {
         }
     }
 
+    /// Composite the theme wash over a supplied background.
     pub fn wash_on(self, background: gpui::Rgba) -> gpui::Rgba {
         self.composite_wash(background, cfg!(target_os = "macos"))
     }
@@ -250,6 +263,7 @@ impl Palette {
     }
 }
 
+/// Build the shared focus ring.
 pub fn ring(color: u32, width: f32) -> Vec<gpui::BoxShadow> {
     use gpui::{BoxShadow, px, rgba};
     vec![BoxShadow::new(px(0.), px(0.), rgba(color).into()).spread_radius(px(width))]
@@ -267,18 +281,23 @@ fn shadow(layers: &[(f32, f32, f32, u32)]) -> Vec<gpui::BoxShadow> {
         })
         .collect()
 }
+/// Build the small elevation shadow.
 pub fn shadow_sm() -> Vec<gpui::BoxShadow> {
     shadow(&[(1., 3., 0., 26), (1., 2., -1., 26)])
 }
+/// Build the medium elevation shadow.
 pub fn shadow_md() -> Vec<gpui::BoxShadow> {
     shadow(&[(4., 6., -1., 26), (2., 4., -2., 26)])
 }
+/// Build the large elevation shadow.
 pub fn shadow_lg() -> Vec<gpui::BoxShadow> {
     shadow(&[(10., 15., -3., 26), (4., 6., -4., 26)])
 }
+/// Build the extra-large elevation shadow.
 pub fn shadow_xl() -> Vec<gpui::BoxShadow> {
     shadow(&[(20., 25., -5., 26), (8., 10., -6., 26)])
 }
+/// Build the highest elevation shadow.
 pub fn shadow_2xl() -> Vec<gpui::BoxShadow> {
     shadow(&[(25., 50., -12., 64)])
 }
@@ -354,6 +373,7 @@ pub const TONES: [Tone; 7] = [
 ];
 
 impl Tone {
+    /// Return the human-readable status label.
     pub fn label(self) -> &'static str {
         match self {
             Ongoing => "Task ongoing",
@@ -365,6 +385,7 @@ impl Tone {
             Idle => "No current task",
         }
     }
+    /// Resolve the status color for the current theme.
     pub fn color(self, p: Palette) -> u32 {
         match self {
             Ongoing | Completed => 0x00c950,
@@ -376,6 +397,7 @@ impl Tone {
     }
     // Tailwind pulse uses ease-in-out, with a half-opacity keyframe at 50%.
     // The desktop preference also stops the stalled pulse.
+    /// Return rotation and opacity for this status at the given time.
     pub fn frame(self, ms: u32, reduced: bool) -> (f32, f32) {
         match self {
             Ongoing if !reduced => (360. * (ms % SPIN_MS) as f32 / SPIN_MS as f32, 1.),
@@ -402,6 +424,7 @@ pub struct Metrics {
     pub menu_visible: bool,
     pub mark_visible: bool,
 }
+/// Resolve responsive dimensions and control visibility for the current input state.
 pub fn metrics(width: f32, coarse: bool, hovered: bool, focused: bool) -> Metrics {
     let stacked = width < 640.;
     let compact = width < 768.;

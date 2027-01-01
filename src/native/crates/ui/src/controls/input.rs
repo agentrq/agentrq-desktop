@@ -41,9 +41,11 @@ fn metrics(
     }
 }
 impl Field {
+    /// Create a field specimen for the selected state and palette.
     pub fn new(index: usize, state: &str, dark: bool, cx: &mut Context<Self>) -> Self {
         Self::create(index, state, None, dark, cx)
     }
+    /// Create a compact toolbar field with the supplied placeholder.
     pub fn toolbar(label: &'static str, dark: bool, cx: &mut Context<Self>) -> Self {
         Self::create(0, "", Some(label), dark, cx)
     }
@@ -103,9 +105,11 @@ impl Field {
             dark,
         }
     }
+    /// Read the value last synchronized with the editor.
     pub fn text(&self) -> &str {
         &self.text
     }
+    /// Replace the contents and retain the text accepted by the editor.
     pub fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.text = self.editor.update(cx, |v, cx| {
             v.set_value(&text, cx);
@@ -113,10 +117,12 @@ impl Field {
         });
         cx.notify()
     }
+    /// Focus the field and select its entire value.
     pub fn select_all(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.focus(w, cx);
         self.editor.update(cx, |v, cx| v.select_all(cx));
     }
+    /// Move keyboard focus to the embedded editor.
     pub fn focus(&self, w: &mut Window, cx: &mut App) {
         if !self.disabled {
             w.focus(&self.editor.read(cx).focus_handle(cx), cx)

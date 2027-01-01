@@ -12,18 +12,22 @@ pub fn announce(tree: &mut A11ySubtreeBuilder) {
     tree.parent_node().set_live(accesskit::Live::Polite);
 }
 
+/// Announce changes immediately to assistive technology.
 pub fn alert(tree: &mut A11ySubtreeBuilder) {
     tree.parent_node().set_live(accesskit::Live::Assertive);
 }
 
+/// Expose a disabled control to assistive technology.
 pub fn disabled(tree: &mut A11ySubtreeBuilder) {
     tree.parent_node().set_disabled();
 }
 
+/// Mark the field as invalid in the accessibility tree.
 pub fn invalid(tree: &mut A11ySubtreeBuilder) {
     tree.parent_node().set_invalid(accesskit::Invalid::True);
 }
 
+/// Create a live region for a polite or urgent status announcement.
 pub fn status_message(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -70,6 +74,7 @@ pub fn tab_arrows(index: usize, count: usize) -> impl Fn(&KeyDownEvent, &mut Win
     }
 }
 
+/// Attach a single activation handler to a labelled pressable control.
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -120,6 +125,7 @@ pub fn once(
         }
     }
 }
+/// Style one label with the supplied font size, line height and color.
 pub fn text(label: impl Into<SharedString>, size: f32, line: f32, color: u32) -> Div {
     let label = label.into();
     let body = div()
@@ -234,6 +240,7 @@ impl RenderOnce for SpacedLine {
     }
 }
 
+/// Add tracking while preserving shaping and kerning across the label.
 pub fn letterspaced(label: &str, spacing: f32) -> Div {
     let body = div().flex().items_center().overflow_hidden();
     // Leave joining scripts, combining marks and multiline prose in GPUI's
@@ -289,6 +296,7 @@ pub fn tracked(label: &str, size: f32, spacing: f32, color: u32, weight: FontWei
         .line_height(px(size * 1.5))
 }
 
+/// Draw a task state indicator using the current palette.
 pub fn task_dot(tone: Tone, p: Palette) -> Div {
     let color = tone.color(p);
     div()
@@ -342,6 +350,7 @@ pub fn dashed_outline(color: u32, radius: f32) -> impl IntoElement {
     .absolute()
     .inset_0()
 }
+/// Render the compact count badge.
 pub fn badge(count: usize, p: Palette) -> Div {
     let dark = p.stage == DARK.stage;
     text(
@@ -358,6 +367,7 @@ pub fn badge(count: usize, p: Palette) -> Div {
     .text_center()
     .bg(rgb(p.line))
 }
+/// Draw the supplied picture or a fallback based on the display name.
 pub fn avatar(name: &str, p: Palette, size: f32, picture: Option<ImageSource>) -> Stateful<Div> {
     let initial = name
         .trim()
@@ -400,6 +410,7 @@ pub enum Assignee {
     Agent,
 }
 impl Assignee {
+    /// Render the assignee symbol for this row.
     pub fn mark(self, p: Palette) -> Stateful<Div> {
         let (name, path) = match self {
             Self::Person => ("Member", PERSON),
@@ -413,6 +424,7 @@ impl Assignee {
             .child(icon(path, 14., p.quiet))
     }
 }
+/// Create a task status indicator at the supplied animation time.
 pub fn status(tone: Tone, p: Palette, ms: u32, reduced: bool) -> Stateful<Div> {
     div()
         .id("status")
@@ -432,6 +444,7 @@ pub struct TaskRow<'a> {
     pub wide: bool,
 }
 impl TaskRow<'_> {
+    /// Build the task row and attach its interaction handlers.
     pub fn render(
         self,
         id: impl Into<ElementId>,
@@ -539,6 +552,7 @@ pub struct WorkspaceRow<'a> {
     pub open: bool,
 }
 impl WorkspaceRow<'_> {
+    /// Build the workspace row with its activity and selection state.
     pub fn render(
         self,
         id: impl Into<ElementId>,
@@ -608,6 +622,7 @@ pub struct MemberRow<'a> {
     pub open: bool,
 }
 impl MemberRow<'_> {
+    /// Build a member row with its controls.
     pub fn render(
         self,
         id: impl Into<ElementId>,
@@ -696,6 +711,7 @@ impl MemberRow<'_> {
     }
 }
 
+/// Create a labelled sidebar section.
 pub fn sidebar_group(label: &str, p: Palette) -> Stateful<Div> {
     div()
         .id(SharedString::from(label.to_owned()))
@@ -707,6 +723,7 @@ pub fn sidebar_group(label: &str, p: Palette) -> Stateful<Div> {
                 .px(px(6.)),
         )
 }
+/// Render a sidebar destination with its icon and selection state.
 pub fn navigation(
     id: impl Into<ElementId>,
     label: &str,
@@ -730,6 +747,7 @@ pub fn navigation(
     .child(icon(path, 16., p.quiet))
     .child(title(label, p.ink))
 }
+/// Create a compact action for a title bar.
 pub fn title_control(
     id: impl Into<ElementId>,
     label: &str,
@@ -742,6 +760,7 @@ pub fn title_control(
         .justify_center()
         .child(icon(path, 16., p.quiet))
 }
+/// Render a labelled set of page tabs.
 pub fn tabs(
     id: impl Into<ElementId>,
     name: &str,
@@ -800,6 +819,7 @@ pub enum Feedback {
     Error,
 }
 impl Feedback {
+    /// Render an empty, loading or error message with the corresponding accessible role.
     pub fn render(self, label: &str, p: Palette) -> Stateful<Div> {
         let error = matches!(self, Self::Error);
         div()
@@ -829,7 +849,7 @@ impl Feedback {
 #[cfg(test)]
 mod tests {
     use super::once;
-    use gpui::{ClickEvent, MouseClickEvent, MouseDownEvent, MouseUpEvent, TestAppContext};
+    use gpui::{ClickEvent, MouseClickEvent, MouseDownEvent, MouseUpEvent};
     #[gpui::test]
     fn a_double_click_answers_once(cx: &mut gpui::TestAppContext) {
         let count = std::rc::Rc::new(std::cell::Cell::new(0));

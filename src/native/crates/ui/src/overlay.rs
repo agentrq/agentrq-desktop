@@ -15,6 +15,7 @@ pub fn dialog(card: Stateful<Div>) -> impl IntoElement {
     })
 }
 
+/// Animate a menu at its measured width.
 pub fn menu(card: Stateful<Div>, width: Pixels) -> impl IntoElement {
     card.with_animation("menu-show", motion::MENU.animation(), move |d, t| {
         d.relative()
@@ -24,6 +25,7 @@ pub fn menu(card: Stateful<Div>, width: Pixels) -> impl IntoElement {
     })
 }
 
+/// Fade in the supplied overlay content.
 pub fn fade<E: IntoElement + Styled + 'static>(el: E) -> impl IntoElement {
     el.with_animation("modal-fade", motion::FADE.animation(), |d, t| d.opacity(t))
 }
@@ -252,6 +254,7 @@ fn filter(items: &[String], query: &str) -> Vec<usize> {
         .collect()
 }
 impl Overlay {
+    /// Build a dialog, anchored menu or command palette and initialize focus.
     pub fn open(options: Options, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = cx.focus_handle();
         let previous = w.focused(cx);
@@ -324,6 +327,7 @@ impl Overlay {
         self
     }
 
+    /// Show the title above the menu choices.
     pub fn with_menu_heading(mut self) -> Self {
         self.menu_style = MenuStyle::Titled;
         self
@@ -334,9 +338,11 @@ impl Overlay {
         self.icons = icons.collect();
         self
     }
+    /// Report whether this overlay is a searchable command palette.
     pub fn is_palette(&self) -> bool {
         self.options.kind == Kind::Palette
     }
+    /// Borrow the palette’s search editor when present.
     pub fn search_field(&self) -> Option<&Entity<Editor>> {
         self.query.as_ref()
     }
@@ -364,6 +370,7 @@ impl Overlay {
         self.results(labels, empty, cx);
         self.search_results = Some((rows, reach));
     }
+    /// Replace workspace rows and their corresponding actions together.
     pub fn workspace_results(
         &mut self,
         rows: Vec<WorkspaceResult>,

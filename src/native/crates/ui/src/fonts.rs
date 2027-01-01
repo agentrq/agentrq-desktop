@@ -30,6 +30,7 @@ pub fn system_mono() -> &'static str {
     SYSTEM_MONO.get().copied().unwrap_or(MONO)
 }
 
+/// Register bundled fonts with the application text system.
 pub fn install(text: &TextSystem) {
     let faces: &[&'static [u8]] = &[
         include_bytes!("../fonts/Inter-400.ttf"),

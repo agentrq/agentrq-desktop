@@ -14,6 +14,7 @@ use std::time::Duration;
 
 const COPIED: &str = r#"<path stroke-width="2" d="m1 12 5 5L17 6m-6 8 3 3 9-11"/>"#;
 
+/// Put plain text on the system clipboard.
 pub fn write(text: String, cx: &App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text));
 }
@@ -39,6 +40,7 @@ impl Styled for CopyButton {
     }
 }
 
+/// Create a copy action with temporary success feedback.
 pub fn button(
     id: impl Into<ElementId>,
     title: impl Into<String>,
@@ -72,6 +74,7 @@ pub fn button(
     }
 }
 impl CopyButton {
+    /// Show a label beside the copy icon.
     pub fn caption(mut self, label: impl Into<String>) -> Self {
         self.caption = Some(label.into());
         self
@@ -86,6 +89,7 @@ impl CopyButton {
             .h(px(38.))
             .px(px(21.))
     }
+    /// Override the icon color.
     pub fn ink(mut self, color: u32) -> Self {
         self.color = color;
         self
@@ -100,6 +104,7 @@ impl CopyButton {
         self.then = Some(Box::new(then));
         self
     }
+    /// Fit the copy control into a line of text.
     pub fn inline(mut self) -> Self {
         self.inline = true;
         self.size(px(17.))

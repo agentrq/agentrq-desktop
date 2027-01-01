@@ -15,6 +15,7 @@ use std::time::Duration;
 
 pub(super) const FPS: u32 = 10;
 
+/// Return whether the window can display ongoing animation.
 pub fn foreground(w: &Window) -> bool {
     w.is_window_active() && w.is_visible()
 }
@@ -47,6 +48,7 @@ impl RenderOnce for Indicator {
     }
 }
 
+/// Animate an icon between the supplied minimum opacity and full opacity.
 pub fn pulse(svg: Svg, period_ms: u64, low: f32) -> Indicator {
     Indicator(
         svg,
@@ -59,6 +61,7 @@ pub fn pulse(svg: Svg, period_ms: u64, low: f32) -> Indicator {
     )
 }
 
+/// Draw a pulsing circular status indicator.
 pub fn pulse_dot(diameter: f32, color: u32) -> Indicator {
     pulse(
         icon(
@@ -71,6 +74,7 @@ pub fn pulse_dot(diameter: f32, color: u32) -> Indicator {
     )
 }
 
+/// Rotate an icon continuously while motion is enabled.
 pub fn spin(svg: Svg) -> Indicator {
     Indicator(
         svg,
@@ -81,6 +85,7 @@ pub fn spin(svg: Svg) -> Indicator {
     )
 }
 
+/// Draw a loading spinner in the supplied color.
 pub fn spinner(color: u32) -> Indicator {
     spin(icon(
         r#"<circle cx="12" cy="12" r="9" opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke-width="3"/>"#,
@@ -89,6 +94,7 @@ pub fn spinner(color: u32) -> Indicator {
     ))
 }
 
+/// Draw the loading placeholder in the supplied color.
 pub fn placeholder(color: u32) -> Indicator {
     pulse(
         icon(
@@ -110,6 +116,7 @@ fn bounce(seconds: f32, dot: usize) -> f32 {
     }
 }
 
+/// Draw three staggered typing dots.
 pub fn typing(color: u32) -> impl IntoElement {
     canvas(
         |_, _, _| (),

@@ -17,6 +17,7 @@ fn at(x: f32, y: f32) -> Div {
 }
 
 impl Sheet {
+    /// Draw the typography and color specimens in the selected theme.
     pub fn render(&self, dark: bool, window: &gpui::Window) -> Div {
         let scale = window.scale_factor();
         let shift = baseline_shift(scale);

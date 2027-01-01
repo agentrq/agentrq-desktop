@@ -34,6 +34,7 @@ pub struct Colors {
     pub hover: u32,
 }
 impl Action {
+    /// Resolve the button fill, text and border for this action and state.
     pub fn colors(self, p: Palette) -> Colors {
         let dark = p.stage == DARK.stage;
         match self {
@@ -83,6 +84,7 @@ impl Action {
             (colors, 0.3)
         }
     }
+    /// Draw a labelled button and attach its activation handler.
     pub fn render(
         self,
         id: impl Into<ElementId>,
@@ -204,6 +206,7 @@ pub enum Toggle {
     CheckBox,
 }
 impl Toggle {
+    /// Render a controlled switch or checkbox with its accessible state.
     pub fn render(
         self,
         id: impl Into<ElementId>,
@@ -239,6 +242,7 @@ impl Toggle {
     }
 }
 
+/// Render mutually exclusive choices and report the picked index.
 pub fn radios(
     id: impl Into<ElementId>,
     label: &str,
@@ -1014,6 +1018,7 @@ pub struct Select {
     p: Palette,
 }
 impl Select {
+    /// Build a select control with the supplied choice ID initially selected.
     pub fn new(
         kind: SelectKind,
         label: &str,
@@ -1060,10 +1065,12 @@ impl Select {
             .collect();
         self
     }
+    /// Use the compact trigger layout.
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
     }
+    /// Show both directions on the trigger.
     pub fn paired_arrows(mut self) -> Self {
         self.paired_arrows = true;
         self
@@ -1075,6 +1082,7 @@ impl Select {
         self.bare = Some(size);
         self
     }
+    /// Return the selected choice, if its ID matched an item.
     pub fn selected(&self) -> Option<&Choice> {
         self.items.get(self.picker.selected)
     }

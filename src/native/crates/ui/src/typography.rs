@@ -27,6 +27,7 @@ pub enum Style {
 }
 
 impl Style {
+    /// Apply the selected text style and palette to a label.
     pub fn text(self, label: impl Into<SharedString>, p: Palette) -> Div {
         use Style::*;
         let dark = p.stage == DARK.stage;
@@ -85,6 +86,7 @@ impl Style {
     }
 }
 
+/// Render a page heading with the chosen density and line height.
 pub fn page_title(label: impl Into<SharedString>, compact: bool, tight: bool, p: Palette) -> Div {
     Style::Page { compact, tight }.text(label, p)
 }

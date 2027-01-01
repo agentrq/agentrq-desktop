@@ -29,6 +29,7 @@ pub const RISE: Curve = Curve(0.16, 1., 0.3, 1.);
 
 impl Curve {
     // Time is the x coordinate of a CSS cubic-bezier, not its parameter.
+    /// Evaluate the easing curve at a normalized time.
     pub fn at(self, time: f32) -> f32 {
         if time <= 0. || time >= 1. {
             return time.clamp(0., 1.);
@@ -62,10 +63,12 @@ pub const MODAL: Timing = Timing(300, RISE);
 pub const PROGRESS: Timing = Timing(500, DEFAULT);
 
 impl Timing {
+    /// Convert this timing into a GPUI animation.
     pub fn animation(self) -> Animation {
         Animation::new(Duration::from_millis(self.0)).with_easing(move |t| self.1.at(t))
     }
 
+    /// Return eased progress for the elapsed duration.
     pub fn progress(self, elapsed: Duration) -> f32 {
         self.1
             .at(elapsed.as_secs_f32() * 1000. / self.0.max(1) as f32)
@@ -94,14 +97,17 @@ fn ink_does_not_bleed_between_channels() {
     assert_eq!(tint(0x00ff00, 0xff00fe, 2.), 0xff00fe);
 }
 
+/// Return the remaining translation as the element settles into place.
 pub fn slide(distance: f32, t: f32) -> Pixels {
     px(mix(distance, 0., t))
 }
 
+/// Interpolate a width from the initial fraction to full size.
 pub fn zoom(width: Pixels, start: f32, t: f32) -> Pixels {
     width * mix(start, 1., t)
 }
 
+/// Scale the expanded height by the current progress.
 pub fn height(full: Pixels, t: f32) -> Pixels {
     full * t
 }
@@ -114,6 +120,7 @@ pub struct Tween {
 }
 
 impl Tween {
+    /// Initialize a transition at rest.
     pub fn new(value: f32) -> Self {
         Self {
             start: Instant::now(),
@@ -146,6 +153,7 @@ impl Tween {
         value
     }
 
+    /// Sample the transition and schedule another frame only while it is moving.
     pub fn advance(&mut self, target: f32, timing: Timing, w: &Window, cx: &App) -> f32 {
         let value = self.sample(
             Instant::now(),

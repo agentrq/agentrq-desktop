@@ -17,6 +17,7 @@ pub struct Toast {
     pub to: String,
 }
 impl Toast {
+    /// Return the dismissal delay in milliseconds for this kind of notification.
     pub fn duration(&self) -> u64 {
         if self.tone == "error" {
             20000
@@ -155,6 +156,7 @@ impl Toast {
                     .line_height(px(14.)),
             )
     }
+    /// Render one notification with its action and dismissal target.
     pub fn card(
         &self,
         id: usize,
@@ -337,6 +339,7 @@ impl Toast {
             )
     }
 }
+/// Position a stack of notifications within the current window.
 pub fn toast_stack(w: &Window) -> Div {
     let width = w.viewport_size().width;
     let small = width <= px(640.);
@@ -353,6 +356,7 @@ pub fn toast_stack(w: &Window) -> Div {
             px(400.)
         })
 }
+/// Display a single dismissible text notification.
 pub fn toast(
     label: &str,
     w: &Window,

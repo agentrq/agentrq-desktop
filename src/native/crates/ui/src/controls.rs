@@ -113,6 +113,7 @@ fn track_text(
 }
 
 impl Controls {
+    /// Initialize the controls gallery for a theme, state and open panel.
     pub fn new(
         preview: bool,
         dark: bool,

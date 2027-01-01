@@ -8,6 +8,7 @@ use gpui::{Bounds, Pixels, point, size};
 use std::time::{Duration, Instant};
 
 pub type Rect = Bounds<Pixels>;
+/// Construct a rectangle in scaled layout units.
 pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
 }
@@ -79,9 +80,11 @@ pub struct Picker {
     last: Option<Instant>,
 }
 impl Picker {
+    /// Return whether the picker has enough primary choices for a search field.
     pub fn searchable(&self) -> bool {
         self.items.len() > 8
     }
+    /// Return matching labels with their original indices, followed by matching extras.
     pub fn rows(&self) -> Vec<(usize, &str)> {
         self.matches().collect()
     }
@@ -94,6 +97,7 @@ impl Picker {
             .filter(move |(_, s)| query.is_empty() || s.to_lowercase().contains(&query))
             .map(|(i, s)| (i, s.as_str()))
     }
+    /// Clear previous searches and highlight the selection or the first available row.
     pub fn show(&mut self) {
         self.query.clear();
         self.typed.clear();
@@ -105,9 +109,11 @@ impl Picker {
             0
         });
     }
+    /// Test whether an index is the primary or secondary selection.
     pub fn checked(&self, index: usize) -> bool {
         index == self.selected || self.secondary == Some(index)
     }
+    /// Combine the primary and optional secondary labels for the closed trigger.
     pub fn label(&self) -> String {
         let main = self
             .items
@@ -132,6 +138,7 @@ impl Picker {
             .map(|d| (from + if forward { d } else { n - d % n }) % n)
             .find(|row| !self.disabled.contains(&rows[*row].0))
     }
+    /// Select a primary item or toggle an extra, ignoring disabled indices.
     pub fn pick(&mut self, index: usize) {
         if self.disabled.contains(&index) {
             return;
@@ -143,6 +150,7 @@ impl Picker {
         }
         self.open = false;
     }
+    /// Handle list navigation, filtering and timed typeahead.
     pub fn key(&mut self, key: &str, now: Instant) {
         match key {
             "escape" | "tab" => self.open = false,

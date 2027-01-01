@@ -20,6 +20,7 @@ pub enum Variant {
 }
 
 impl Variant {
+    /// Choose the confirm button style for this variant.
     pub fn action(self) -> Action {
         match self {
             Self::Danger => Action::Danger,
@@ -60,6 +61,7 @@ pub struct Confirmation {
 }
 
 impl Confirmation {
+    /// Prepare a confirmation with a responsive footer and an optional icon.
     pub fn new(variant: Variant, title: impl Into<SharedString>, p: Palette, narrow: bool) -> Self {
         Self {
             variant,
@@ -69,10 +71,12 @@ impl Confirmation {
             icon: None,
         }
     }
+    /// Replace the default illustration with a caller-supplied element.
     pub fn icon(mut self, icon: impl IntoElement) -> Self {
         self.icon = Some(icon.into_any_element());
         self
     }
+    /// Create the action area, stacking buttons in reverse order on narrow screens.
     pub fn footer(&self) -> Div {
         let p = self.p;
         let dark = p.stage == DARK.stage;
@@ -175,6 +179,7 @@ impl Confirmation {
             .child(footer)
     }
 
+    /// Show a confirmation with the supplied body and action callbacks.
     pub fn prompt<T: 'static>(
         self,
         body: impl IntoElement,

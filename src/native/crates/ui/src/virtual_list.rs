@@ -12,6 +12,7 @@ pub struct VirtualList<K> {
 }
 
 impl<K: Eq> VirtualList<K> {
+    /// Initialize a measured list in stable key order.
     pub fn new(keys: Vec<K>) -> Self {
         Self {
             state: ListState::new(keys.len(), ListAlignment::Top, px(240.)),
@@ -59,6 +60,7 @@ impl<K: Eq> VirtualList<K> {
         self.keys = keys;
     }
 
+    /// Build a keyboard-scrollable list that requests visible rows from the caller.
     pub fn element(
         &self,
         id: impl Into<ElementId>,
@@ -146,6 +148,7 @@ impl Geometry {
 }
 
 impl Sections {
+    /// Restore the visible range and measured heights of a keyed section.
     pub fn rows(&self, key: impl Into<String>, len: usize, estimate: f32, gap: f32) -> Section {
         let state = self.0.borrow_mut().entry(key.into()).or_default().clone();
         let mut data = state.borrow_mut();
@@ -175,6 +178,7 @@ pub struct Section {
     after: f32,
 }
 impl Section {
+    /// Render the visible rows with spacers for the unmounted portions.
     pub fn render(self, mut row: impl FnMut(usize) -> AnyElement) -> Div {
         let Self {
             state,

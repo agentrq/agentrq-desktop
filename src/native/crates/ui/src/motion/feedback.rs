@@ -43,10 +43,12 @@ struct Feedback {
     down: Rc<Cell<bool>>,
 }
 
+/// Build the hover and press layers for the current interaction.
 pub fn control(p: crate::theme::Palette, radius: f32) -> impl IntoElement {
     let (color, alpha) = p.hover_layer();
     layers(color, alpha, p.press_ink(), radius)
 }
+/// Build interaction feedback using an explicit tint and opacity.
 pub fn feedback(color: u32, alpha: f32, radius: f32) -> impl IntoElement {
     layers(color, alpha, color, radius)
 }

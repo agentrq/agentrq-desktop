@@ -133,6 +133,7 @@ impl Rows {
         )
     }
 
+    /// Record a visible row and animate its displacement after a list edit.
     pub fn row(&self, index: usize, label: &str, row: Div, w: &Window, cx: &App) -> AnyElement {
         if cx.reduce_motion() || !super::foreground(w) {
             return row.into_any_element();

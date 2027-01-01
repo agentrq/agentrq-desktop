@@ -123,6 +123,7 @@ impl Focusable for Editor {
     }
 }
 impl Editor {
+    /// Create a focusable editor with an accessible label and the requested input mode.
     pub fn new(mode: Mode, label: impl Into<String>, p: Palette, cx: &mut Context<Self>) -> Self {
         Self {
             handle: cx.focus_handle().tab_stop(true),
@@ -170,6 +171,7 @@ impl Editor {
             manual_scroll: false,
         }
     }
+    /// Create a compact single-line editor that masks its value.
     pub fn secret(label: impl Into<String>, p: Palette, cx: &mut Context<Self>) -> Self {
         let mut v = Self::new(Mode::Field, label, p, cx);
         v.masked = true;
@@ -210,6 +212,7 @@ impl Editor {
     pub fn limit_input(&mut self, units: usize) {
         self.buffer.max_utf16 = Some(units);
     }
+    /// Borrow the underlying text, including the unmasked value of a secret field.
     pub fn value(&self) -> &str {
         &self.buffer.current.text
     }
@@ -228,6 +231,7 @@ impl Editor {
             self.changed(cx);
         }
     }
+    /// Select the entire buffer.
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.select_range(0..self.value().len(), cx)
     }
@@ -241,6 +245,7 @@ impl Editor {
         self.publish_selection(cx);
         cx.notify();
     }
+    /// Replace the value and reset selection, suggestions and undo history.
     pub fn set_value(&mut self, value: &str, cx: &mut Context<Self>) {
         self.reset_caret();
         self.column = None;
