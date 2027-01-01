@@ -43,6 +43,7 @@ pub struct Overlay {
     previous: Option<FocusHandle>,
     query: Option<Entity<Editor>>,
     matches: Vec<usize>,
+    icons: Vec<Option<&'static str>>,
     active: usize,
     scroll: ListState,
 }
@@ -92,11 +93,17 @@ impl Overlay {
             previous,
             scroll: ListState::new(matches.len(), ListAlignment::Top, px(42.)),
             matches,
+            icons: Vec::new(),
             query,
             p,
             options,
             active: 0,
         }
+    }
+    /// The original action index stays stable when the palette is filtered.
+    pub fn with_icons(mut self, icons: impl Iterator<Item = Option<&'static str>>) -> Self {
+        self.icons = icons.collect();
+        self
     }
     pub fn search_field(&self) -> Option<&Entity<Editor>> {
         self.query.as_ref()
@@ -343,6 +350,9 @@ impl Render for Overlay {
                     .border_color(rgb(if selected { p.ink } else { p.line }))
             })
             .when(selected, |d| d.bg(p.wash_on(rgb(p.stage))))
+            .when_some(this.icons.get(i).copied().flatten(), |d, svg| {
+                d.gap(px(12.)).child(crate::icons::icon(svg, 16., p.muted))
+            })
             .child(
                 text(label, if menu { 11. } else { 13. }, 16., p.ink)
                     .font_weight(FontWeight::MEDIUM)

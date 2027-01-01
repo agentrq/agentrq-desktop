@@ -578,7 +578,10 @@ impl Desktop {
                     actions: entries.iter().map(|(label, _)| label.clone()).collect(),
                 };
                 let p = theme::palette(self.dark);
-                let overlay = cx.new(|cx| Overlay::open(options, p, _w, cx));
+                let overlay = cx.new(|cx| {
+                    Overlay::open(options, p, _w, cx)
+                        .with_icons(entries.iter().map(|(_, cmd)| page_url::icon_for(*cmd)))
+                });
                 cx.subscribe_in(&overlay, _w, move |this, _, event, _, cx| {
                     this.commands = None;
                     if let Outcome::Chosen(index) = event
