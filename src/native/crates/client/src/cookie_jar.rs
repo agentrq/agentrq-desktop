@@ -18,7 +18,10 @@
 use std::fs;
 use std::io::BufReader;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{
+    Mutex, MutexGuard,
+    atomic::{AtomicBool, Ordering},
+};
 
 use cookie_store::{CookieStore, RawCookie};
 use reqwest::header::HeaderValue;
@@ -28,6 +31,9 @@ use crate::vault::{Vault, write_private};
 
 pub struct ProfileJar {
     store: Mutex<CookieStore>,
+    // Only read and set under the store lock. A late response may retain
+    // this jar after its profile and encryption key have been deleted.
+    retired: AtomicBool,
     file: PathBuf,
     vault: Option<Vault>,
 }
@@ -44,6 +50,7 @@ impl ProfileJar {
             .unwrap_or_default();
         Self {
             store: Mutex::new(store),
+            retired: AtomicBool::new(false),
             file,
             vault,
         }
@@ -56,6 +63,9 @@ impl ProfileJar {
     }
 
     fn save(&self, store: &CookieStore) {
+        if self.retired.load(Ordering::Relaxed) {
+            return;
+        }
         let Some(vault) = &self.vault else {
             return;
         };
@@ -76,6 +86,9 @@ impl ProfileJar {
     /// handler (wry#583), so the caller reads on a task of its own.
     pub fn adopt(&self, cookie: &RawCookie<'_>, server: &Url) -> bool {
         let mut store = self.lock();
+        if self.retired.load(Ordering::Relaxed) {
+            return false;
+        }
         let kept = store.insert_raw(cookie, server).is_ok();
         if kept {
             self.save(&store);
@@ -104,6 +117,12 @@ impl ProfileJar {
         self.vault.is_none()
     }
 
+    pub(crate) fn retire(&self) {
+        let mut store = self.lock();
+        self.retired.store(true, Ordering::Relaxed);
+        store.clear();
+    }
+
     /// Every cookie, for signing out.
     pub fn clear(&self) {
         let mut store = self.lock();
@@ -122,6 +141,9 @@ impl reqwest::cookie::CookieStore for ProfileJar {
             return;
         }
         let mut store = self.lock();
+        if self.retired.load(Ordering::Relaxed) {
+            return;
+        }
         store.store_response_cookies(cookies.into_iter(), url);
         self.save(&store);
     }

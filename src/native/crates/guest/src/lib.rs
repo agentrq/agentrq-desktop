@@ -28,6 +28,23 @@ pub mod smoke;
 pub use linux::startup_error;
 #[cfg(target_os = "macos")]
 mod macos;
+
+/// Called on the UI thread once the inactive profile has been forgotten.
+#[cfg(target_os = "macos")]
+pub fn forget_profile(id: &str) {
+    use agentrq_desktop_core::side_panel::child::{GuestStore, guest_store};
+    use wry::WebViewExtDarwin;
+    let version = objc2_foundation::NSProcessInfo::processInfo()
+        .operatingSystemVersion()
+        .majorVersion;
+    if let GuestStore::Named(uuid) = guest_store(id, version) {
+        wry::WebView::remove_data_store(&uuid, |result| {
+            if let Err(error) = result {
+                eprintln!("Could not clear the profile’s browser data: {error}");
+            }
+        });
+    }
+}
 mod policy;
 mod preview;
 mod sign_in;

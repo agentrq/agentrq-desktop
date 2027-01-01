@@ -73,15 +73,25 @@ impl Profiles {
             self.sessions.retain(|_, session| {
                 if session.id == id {
                     session.cancel_pending();
-                    session.jar.clear();
+                    session.jar.retire();
                     false
                 } else {
                     true
                 }
             });
-            let dir = self.root.join("sessions").join(id);
-            if dir.try_exists()? {
-                fs::remove_dir_all(dir)?;
+            use agentrq_desktop_core::side_panel::{
+                child::panel_data_dir, permission_store::PermissionStore,
+            };
+            PermissionStore::new(&self.root, id).forget();
+            for dir in [
+                self.root.join("sessions").join(id),
+                self.root.join("guests").join(panel_data_dir(id)),
+            ] {
+                if let Err(e) = fs::remove_dir_all(dir)
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(e.into());
+                }
             }
         }
         Ok(next)
@@ -102,7 +112,20 @@ impl Profiles {
         Ok(config)
     }
     pub fn active(&mut self) -> Result<Session> {
-        let p = self.config().active();
+        self.session_for(&self.config().active())
+    }
+
+    /// Read another profile's identity without making it active.
+    pub fn other_sessions(&mut self) -> Vec<Session> {
+        let list = self.list();
+        list.profiles
+            .iter()
+            .filter(|p| p.id != list.active_profile_id)
+            .filter_map(|p| self.session_for(p).ok())
+            .collect()
+    }
+
+    fn session_for(&mut self, p: &crate::profiles::Profile) -> Result<Session> {
         let url = self.locked.as_deref().unwrap_or(&p.server_url);
         let base = normalize_server_url(url).map_err(Error::Invalid)?;
         let dir = self.root.join("sessions").join(&p.id).join(digest(&base));
@@ -119,7 +142,7 @@ impl Profiles {
             reqwest::Client::builder().cookie_provider(jar.clone()),
         )?;
         let session = Session {
-            id: p.id,
+            id: p.id.clone(),
             api,
             jar,
             memory_only,
@@ -288,8 +311,28 @@ mod tests {
         p.rename(&other, "Another").unwrap();
         p.choose(&server.url).await.unwrap();
         assert!(matches!(p.identify().await, Err(Error::Expired)));
+        let second = p.active().unwrap();
+        second.password("xyz").await.unwrap();
+        let guest = root.join("guests").join(format!("panel-{other}"));
+        fs::create_dir_all(&guest).unwrap();
+        fs::write(guest.join("cookies"), "secret").unwrap();
         p.activate(&first.id).unwrap();
+        assert_eq!(p.other_sessions()[0].id, other);
+        assert_eq!(p.list().active_profile_id, first.id);
         assert_eq!(p.remove(&other, &first.id).unwrap().profiles.len(), 1);
+        assert!(!guest.exists());
+        assert!(p.other_sessions().is_empty());
+        let url = server.url.parse().unwrap();
+        assert!(second.jar.sent_to(&url).is_empty());
+        // A late response or guest sign-in cannot recreate the deleted jar.
+        assert!(matches!(second.password("xyz").await, Err(Error::Expired)));
+        assert!(
+            !second
+                .jar
+                .adopt(&cookie_store::RawCookie::new("at", "late"), &url)
+        );
+        second.jar.clear();
+        assert!(second.jar.sent_to(&url).is_empty());
         assert_eq!(p.remove(&first.id, "").unwrap().profiles.len(), 1);
         assert!(!root.join("sessions").join(&other).exists());
         let mut p = Profiles::with_lock(root, Some(&server.url)).unwrap();
