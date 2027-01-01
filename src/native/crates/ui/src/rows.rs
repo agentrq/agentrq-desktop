@@ -842,6 +842,15 @@ mod tests {
 /// Bound the decoded dimensions as well as the transfer. Pre-crop the first
 /// frame once at twice the largest native avatar size, in GPUI's BGRA order.
 pub fn picture(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    decode_picture(bytes, true)
+}
+
+/// Decode a bounded attachment without the avatar's square crop.
+pub fn poster(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    decode_picture(bytes, false)
+}
+
+fn decode_picture(bytes: &[u8], crop: bool) -> Option<std::sync::Arc<gpui::RenderImage>> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -864,15 +873,19 @@ pub fn picture(bytes: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
     if side == 0 {
         return None;
     }
-    let mut pixels = image
-        .crop_imm(
-            (image.width() - side) / 2,
-            (image.height() - side) / 2,
-            side,
-            side,
-        )
-        .resize_exact(112, 112, image::imageops::FilterType::Lanczos3)
-        .to_rgba8();
+    let mut pixels = if crop {
+        image
+            .crop_imm(
+                (image.width() - side) / 2,
+                (image.height() - side) / 2,
+                side,
+                side,
+            )
+            .resize_exact(112, 112, image::imageops::FilterType::Lanczos3)
+    } else {
+        image
+    }
+    .to_rgba8();
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }
@@ -894,6 +907,10 @@ fn avatar_decoding_is_bounded_and_cropped() {
             }
         });
         sample.write_to(&mut out, format).unwrap();
+        assert_eq!(
+            poster(out.get_ref()).unwrap().as_bytes(0).unwrap().len(),
+            192 * 96 * 4
+        );
         let img = picture(out.get_ref()).unwrap();
         let bytes = img.as_bytes(0).unwrap();
         assert_eq!(bytes.len(), 112 * 112 * 4);

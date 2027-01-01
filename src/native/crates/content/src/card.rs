@@ -934,26 +934,48 @@ impl Card {
             }
             "Image" | "Video" | "AudioPlayer" => {
                 let url = string(&c["url"]);
-                let poster = if name == "Video" {
-                    string(&c["posterUrl"])
-                } else {
-                    url.clone()
-                };
-                if name != "AudioPlayer"
-                    && let Some(image) = (v.image)(&poster)
-                {
-                    d = d.child(img(image).max_w_full().rounded(px(6.)))
-                }
                 let alt = string(&c["description"]);
+                if name == "Image" {
+                    if let Some(image) = (v.image)(&url) {
+                        d = d.child(img(image).max_w_full().rounded(px(6.)))
+                    }
+                } else {
+                    d = d.w_full().max_w(px(576.)).flex().flex_col().gap(px(4.));
+                    if name == "AudioPlayer" && !alt.is_empty() {
+                        d = d.child(ui::rows::text(alt.clone(), 11., 16.5, p.quiet).truncate());
+                    }
+                }
                 if let Some(source) = media_source(&url, &v.media) {
-                    let label = match name {
-                        "AudioPlayer" | "Video" if alt.is_empty() => "Play".to_owned(),
-                        _ if !alt.is_empty() => alt,
-                        _ => name.to_owned(),
-                    };
-                    d = d.child(v.button(("media", i), label, move |w, cx| {
-                        send(Action::Media(source.clone()), w, cx)
-                    }));
+                    if name == "AudioPlayer"
+                        && let Some(player) = v
+                            .audio
+                            .as_ref()
+                            .and_then(|resolve| resolve(source.strip_prefix("attachment:")?, p))
+                    {
+                        d = d.child(player);
+                    } else if name == "Video" {
+                        let poster = string(&c["posterUrl"]);
+                        let image = media_source(&poster, &v.media).and_then(|s| {
+                            (v.image)(&poster)
+                                .map(|img_src| img(img_src).max_w_full().into_any_element())
+                                .or_else(|| v.poster.as_ref()?(s.strip_prefix("attachment:")?))
+                        });
+                        d=d.child(ui::rows::button(("video",i),"Play video",p,move|_,w,cx|send(Action::Media(source.clone()),w,cx))
+                            .relative().justify_center().w_full().min_h(px(150.)).rounded(px(8.)).overflow_hidden().bg(rgb(0))
+                            .children(image)
+                            .child(div().absolute().inset_0().flex().items_center().justify_center().child(
+                            div().rounded_full().bg(rgba(0x252525dd)).size(px(48.)).flex().items_center().justify_center()
+                              .child(ui::icons::icon(r#"<path d="M7 4l13 8-13 8z" fill="currentColor"/>"#,24.,0xffffff)))));
+                    } else {
+                        let label = match name {
+                            "AudioPlayer" => "Open audio".to_owned(),
+                            _ if !alt.is_empty() => alt,
+                            _ => name.to_owned(),
+                        };
+                        d = d.child(v.button(("media", i), label, move |w, cx| {
+                            send(Action::Media(source.clone()), w, cx)
+                        }));
+                    }
                 } else if name != "Image" || (v.image)(&url).is_none() {
                     let fallback = match name {
                         "AudioPlayer" => "Audio not shown",

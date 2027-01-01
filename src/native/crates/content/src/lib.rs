@@ -49,6 +49,8 @@ pub struct View {
     pub media: Vec<(String, String)>,
     pub conversation: bool,
     pub clock24: bool,
+    pub audio: Option<Rc<dyn Fn(&str, Palette) -> Option<AnyElement>>>,
+    pub poster: Option<Rc<dyn Fn(&str) -> Option<AnyElement>>>,
     focus: FocusHandle,
     selection: Rc<RefCell<Selection>>,
 }
@@ -111,6 +113,8 @@ impl View {
             raw: Default::default(),
             conversation: false,
             clock24: true,
+            audio: None,
+            poster: None,
             image: Rc::new(|_| None),
             media: vec![],
             focus: cx.focus_handle(),

@@ -49,6 +49,7 @@ pub enum Command {
     AlwaysAllow(Key, String, String),
     Card(Key, serde_json::Value),
     File(Key, u64, Attachment),
+    CardMedia(Key, String, Sender<Vec<u8>>),
     Teams,
     Team(String),
     Status(Key, String),
@@ -962,6 +963,16 @@ async fn ensure_joined_account(api: Api) -> Result<bool> {
     }
     Ok(false)
 }
+async fn attachment_bytes(api: &Api, team: &str, key: &Key, id: &str) -> Result<Vec<u8>> {
+    if team.is_empty() {
+        r::get_workspaces_id_tasks_task_id_attachments_attachment_id(&key.space, &key.id, id)
+            .send(api).await
+    } else {
+        r::get_teams_team_id_tasks_task_id_attachments_attachment_id(team, &key.id, id)
+            .send(api).await
+    }
+}
+
 async fn online(
     profiles_store: &mut Profiles,
     session: &Session,
@@ -1680,22 +1691,13 @@ async fn online(
                     };
                     let _ = out.send(result).await;
                 }
+                Command::CardMedia(key, id, sender) => {
+                    if !sender.is_closed() && let Ok(bytes) = attachment_bytes(api, &state.team, &key, &id).await {
+                        let _ = sender.try_send(bytes);
+                    }
+                }
                 Command::File(key, request, file) => {
-                    let bytes = if state.team.is_empty() {
-                        r::get_workspaces_id_tasks_task_id_attachments_attachment_id(
-                            &key.space, &key.id, &file.id,
-                        )
-                        .send(api)
-                        .await
-                    } else {
-                        r::get_teams_team_id_tasks_task_id_attachments_attachment_id(
-                            &state.team,
-                            &key.id,
-                            &file.id,
-                        )
-                        .send(api)
-                        .await
-                    };
+                    let bytes = attachment_bytes(api, &state.team, &key, &file.id).await;
                     let result = match bytes {
                         Ok(bytes) => Update::Preview(
                             key,

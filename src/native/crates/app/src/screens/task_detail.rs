@@ -8,6 +8,8 @@ use super::*;
 use ui::tooltip::{Hint, Side};
 #[path = "task_detail/approval.rs"]
 mod approval;
+#[path = "task_detail/audio.rs"]
+mod audio;
 #[path = "task_detail/links.rs"]
 mod links;
 #[path = "task_detail/minimap.rs"]
@@ -807,6 +809,7 @@ impl Desktop {
                 });
                 view.palette = p;
                 view.media = media_names(m);
+                audio::attach(view, &key, m, cx);
                 view.clock24 = cx.try_global::<AccountClock>().copied()
                     .unwrap_or_else(|| AccountClock::new("browser")).0;
                 let fold = format!("pinned:{}", m.id);
@@ -1556,6 +1559,7 @@ impl Desktop {
                 block.child(activity.view_with_preview(view, None, readonly))
             } else if let Some(card) = &m.card {
                 view.media = media_names(m);
+                audio::attach(view, key, m, cx);
                 view.clock24 = cx.try_global::<AccountClock>().copied()
                     .unwrap_or_else(|| AccountClock::new("browser")).0;
                 block.child(
