@@ -414,6 +414,39 @@ pub fn label(status: &str) -> &'static str {
 }
 pub fn demo_thread(key: &Key) -> Thread {
     let mut t = Thread::default();
+    if key.id == "t3" {
+        t.chat.plan = Some(crate::conversation::plan::Plan::parse(
+            "- [x] Read the export\n- [ ] Compare clock offsets\n- [ ] Publish the report",
+        ));
+        let messages = [
+            "Compare the timestamps in [Field notes](/pano/notes) and [the catalogue](/workspaces/w2/tasks/t2).",
+            "I found two clocks in the export. [Review the changes](https://github.com/observatory/readings/pull/42) and [the issue](https://github.com/observatory/readings/issues/13).",
+            "Which clock is authoritative?",
+            "The receiver clock. It records UTC before transmission.",
+            "> Plan step: Compare clock offsets\n\nKeep the raw values too.",
+            "I kept both columns in the export.",
+            "Check the night run.",
+            "The night run has the same offset.",
+            "How many rows are affected?",
+            "Three rows are more than a second apart.",
+            "Use UTC for the report.",
+            "I’ll include the original timestamp beside each correction.",
+        ];
+        for (i, text) in messages.into_iter().enumerate() {
+            t.append(crate::records::message(client::routes::Message {
+                id: Some(i.to_string()),
+                sender: Some(if i % 2 == 0 { "human" } else { "agent" }.into()),
+                text: Some(text.into()),
+                created_at: Some((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339()),
+                ..Default::default()
+            }));
+        }
+        let mut links = crate::conversation::links::Index::default();
+        links.origins.push("https://app.agentrq.com".into());
+        links.replace(0, &t.messages, &[]);
+        t.chat.links = links.grouped(&key.id);
+        t.chat.fold(&t.messages);
+    }
     if key.id == "t2" {
         let text = "**Catalogue review** · 3 observations\n\nKeep the rows with a valid exposure.\n\n```python\nfor row in catalogue:\n    if row.exposure > 0:\n        print(row.name, row.exposure)\n```";
         t.messages[0] = Message {

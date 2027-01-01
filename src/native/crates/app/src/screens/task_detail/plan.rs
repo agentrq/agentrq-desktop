@@ -264,7 +264,7 @@ impl Desktop {
                         .px(px(4.))
                         .flex_none()
                         .gap(px(4.))
-                        .child(text("💬", 9., 13.5, p.muted))
+                        .child(comment_icon(p))
                         .when(!list.is_empty(), |b| {
                             b.child(
                                 text(list.len().to_string(), 9., 13.5, p.muted)
@@ -282,7 +282,7 @@ impl Desktop {
                                 text(
                                     step.clone(),
                                     11.,
-                                    16.5,
+                                    17.,
                                     if *done {
                                         p.muted
                                     } else if current {

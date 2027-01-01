@@ -5,6 +5,7 @@
 //! A single non-UI owner for profile state, requests, and document preparation.
 //! The live client batches stream events on its own runtime. Only changed
 //! message ranges cross the channel to the GPUI list.
+use crate::conversation::links::{Directory, Index, Link};
 use crate::screens::workspace_device as device;
 use crate::{model::*, records};
 use async_channel::{Receiver, Sender};
@@ -76,6 +77,7 @@ pub enum Update {
     Refresh,
     Team(String, Vec<Task>),
     Teams(Vec<(String, String)>),
+    Links(Key, Vec<Link>),
     Plan(Key, Option<crate::conversation::plan::Plan>),
     Feed(Key, usize, Vec<Message>, Activity),
     Suggestions(Key, Vec<String>),
@@ -196,6 +198,15 @@ async fn run(
         let local = device::open(&session.id, &session.api, &user).ok();
         crate::screens::account_notifications::restore(&session.id, local.as_ref());
         let landing = crate::screens::account::landing(&user);
+        let mut links = Index::default();
+        links
+            .origins
+            .push(session.api.server().trim_end_matches('/').into());
+        links.origins.extend(user.app_origins.unwrap_or_default());
+        links.projects = user
+            .addons
+            .as_ref()
+            .is_some_and(|a| a.iter().any(|s| s == "projects"));
         let _ = out
             .send(Update::Signed(
                 user.name.or(user.email).unwrap_or_else(|| "Account".into()),
@@ -206,7 +217,7 @@ async fn run(
                 user.addons.unwrap_or_default(),
             ))
             .await;
-        let next = online(&session, &rx, &out, notifications.as_ref(), local).await?;
+        let next = online(&session, &rx, &out, notifications.as_ref(), local, links).await?;
         let _ = out.send(Update::SignedOut(next.is_none())).await;
         match next {
             Some(Command::Activate(id)) => {
@@ -556,6 +567,7 @@ async fn online(
     out: &Sender<Update>,
     notifications: Option<&system::Events>,
     mut local: Option<client::local::Local>,
+    mut links: Index,
 ) -> Result<Option<Command>> {
     let api = &session.api;
     let live = Live::paged(api.clone())?;
@@ -566,6 +578,9 @@ async fn online(
         Request(Command),
     }
     // One request in flight, plus one refresh if another event arrived.
+    let mut directory = tokio::task::JoinSet::new();
+    let mut names = tokio::task::JoinSet::new();
+    let mut requested = HashMap::new();
     let mut previews = tokio::task::JoinSet::new();
     let mut refresh = false;
     let mut next_overview = tokio::time::Instant::now();
@@ -603,6 +618,26 @@ async fn online(
                 if let Some(Ok(Ok(reply))) = result {
                     state.overview = reply.workspaces.map(|v| v.into_iter().filter_map(records::overview).collect());
                     let _ = out.send(Update::Overview(state.overview.clone())).await;
+                }
+                continue;
+            }
+            result=directory.join_next(),if !directory.is_empty()=>{
+                if let Some(Ok(data))=result {
+                    links.directory=data;
+                    if let Some(key)=&state.current {
+                        let rows=links.resolve(&key.id,api,&mut names,&mut requested);
+                        let _=out.send(Update::Links(key.clone(),rows)).await;
+                    }
+                }
+                continue;
+            }
+            result=names.join_next(),if !names.is_empty()=>{
+                if let Some(Ok((page,title)))=result{
+                    if let Some(title)=title{links.directory.titles.insert(page,title);}
+                    else {links.directory.titles.remove(&page);}
+                    if let Some(key)=&state.current {
+                        let _=out.send(Update::Links(key.clone(),links.grouped(&key.id))).await;
+                    }
                 }
                 continue;
             }
@@ -687,6 +722,12 @@ async fn online(
                 if !state.first && frame.state.status == Status::Online {
                     state.first = true;
                     if let Ok(team) = r::get_teams().send(api).await {
+                        if links.projects {
+                            directory.spawn(Directory::load(
+                                api.clone(),
+                                team.teams.clone().unwrap_or_default(),
+                            ));
+                        }
                         let _ = out
                             .send(Update::Teams(
                                 team.teams
@@ -737,6 +778,13 @@ async fn online(
                             )
                         });
                         let _ = out.send(Update::Plan(key.clone(), plan)).await;
+                    }
+                    if let Update::Feed(key, start, rows, _) = &feed
+                        && let Some(thread) = frame.state.tasks.get(&key.id)
+                        && links.replace(*start, rows, &thread.pano_docs)
+                    {
+                        let groups = links.resolve(&key.id, api, &mut names, &mut requested);
+                        let _ = out.send(Update::Links(key.clone(), groups)).await;
                     }
                     let _ = out.send(feed).await;
                 }
@@ -830,6 +878,7 @@ async fn online(
                     }
                     state.current = key.clone();
                     state.previous.clear();
+                    links.replace(0, &[], &[]);
                     if let Some(k) = key {
                         if state.team.is_empty() {
                             live.open_task(&k.space, &k.id);
@@ -868,6 +917,9 @@ async fn online(
                                     .into_iter()
                                     .map(records::message),
                             );
+                            links.replace(0, &messages, &[]);
+                            let groups = links.resolve(&k.id, api, &mut names, &mut requested);
+                            let _ = out.send(Update::Links(k.clone(), groups)).await;
                             let _ = out
                                 .send(Update::Feed(k, 0, messages, Activity::Trajectory(vec![])))
                                 .await;

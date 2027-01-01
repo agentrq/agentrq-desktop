@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Per-task reading preferences and presentation of ordinary single-emoji replies.
+pub mod links;
 pub mod plan;
 use crate::model::{Board, Key, Message};
 use icu_properties::{CodePointSetData, props::ExtendedPictographic};
@@ -75,6 +76,9 @@ fn offline_replies_respect_assignment_and_handoff() {
 
 #[derive(Default)]
 pub struct Chat {
+    pub links: Vec<links::Link>,
+    pub links_open: bool,
+    pub links_folded: bool,
     pub plan: Option<plan::Plan>,
     pub plan_open: bool,
     pub comment: Option<(String, gpui::Entity<ui::editor::Editor>)>,

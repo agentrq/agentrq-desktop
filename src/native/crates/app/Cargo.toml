@@ -16,6 +16,10 @@ preview = ["system/preview", "guest/preview"]
 distribution = ["system/distribution"]
 
 [dependencies]
+regex = "1.13.2"
+percent-encoding = "2.3.2"
+url = "2.5.9"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 voice = { path = "../voice", optional = true }
 icu_properties = "2.4.0"
 unicode-segmentation = "1.14.0"

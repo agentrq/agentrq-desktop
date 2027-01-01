@@ -5,6 +5,8 @@
 //! V026 • Only visible messages are laid out. Each task retains its editor and
 //! list anchor when the user moves to another route.
 use super::*;
+#[path = "task_detail/links.rs"]
+mod links;
 #[path = "task_detail/plan.rs"]
 mod plan;
 
@@ -20,6 +22,18 @@ impl Render for Tip {
     }
 }
 
+// The panel must also work on installations without a color emoji font.
+fn comment_icon(p: Palette) -> gpui::Svg {
+    icon(
+        r#"<path stroke-width="2" d="M22 11c0 5-4.5 9-10 9l-5 2 1-3c-4-1.2-6-4.5-6-8 0-5 4.5-9 10-9s10 4 10 9Z"/><path stroke-width="3" d="M7 11h.01M12 11h.01M17 11h.01"/>"#,
+        11.,
+        if p.stage == theme::DARK.stage {
+            0xffffff
+        } else {
+            p.button
+        },
+    )
+}
 fn edge(p: Palette) -> u32 {
     if p.stage == theme::DARK.stage {
         p.rail
@@ -107,18 +121,16 @@ fn bar_title(
         })
         .when(!summary.is_empty(), |d| {
             d.child(
-                text(format!("· {summary}"), 11., 16.5, secondary(p))
+                text(format!("· {summary}"), 11., 17., secondary(p))
                     .min_w_0()
                     .truncate(),
             )
         })
         .when(!folded, |d| d.child(fill()))
         .when(comments > 0, |d| {
-            d.child(
-                text(format!("💬 {comments}"), 9., 13.5, p.muted)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .flex_none(),
-            )
+            d.child(row().gap(px(3.)).flex_none().child(comment_icon(p)).child(
+                text(comments.to_string(), 9., 13.5, p.muted).font_weight(FontWeight::SEMIBOLD),
+            ))
         })
         .when(!folded, |d| d.child(icon(arrow, 12., p.muted).flex_none()))
 }
@@ -478,9 +490,17 @@ impl Desktop {
                 )
                 .child(composer);
         }
+        let bounds = list_state.viewport_bounds();
+        let wide = if bounds.size.width > px(0.) {
+            bounds.size.width >= px(768.)
+        } else {
+            !narrow
+        };
+        let links = self.links_panel(&key, p, wide, false, w, cx);
+        let (inline, overlay) = if wide { (None, links) } else { (links, None) };
         let plan = self
             .plan_panel(&key, p, w, cx)
-            .map(|d| d.mx(px(if narrow { 6. } else { 16. })).mb(px(8.)));
+            .map(|d| d.mx(px(if wide { 16. } else { 14. })).mb(px(8.)));
         let thread = &mut self.threads.get_mut(&key).unwrap();
         let pin = thread.chat.pinned.as_ref().and_then(|id| {
             thread
@@ -556,6 +576,7 @@ impl Desktop {
             .child(header)
             .children(pinned)
             .children(plan)
+            .children(inline)
             .child(
                 column()
                     .id("messages")
@@ -563,7 +584,9 @@ impl Desktop {
                     .aria_label(format!("Messages, {count}"))
                     .min_h_0()
                     .flex_1()
-                    .child(feed),
+                    .relative()
+                    .child(feed)
+                    .children(overlay),
             )
             .child(queued)
             .child(composer)
@@ -628,6 +651,17 @@ impl Desktop {
             }
             return body;
         };
+        if i == 0
+            && m.files.is_empty()
+            && m.note.is_none()
+            && m.text.is_empty()
+            && m.metadata["transitions"]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+            && (thread.chat.plan.is_some() || !thread.chat.links.is_empty())
+        {
+            return div();
+        }
         let sender = if i == 0 {
             "Task"
         } else if m.mine {

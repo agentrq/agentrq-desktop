@@ -284,6 +284,9 @@ dependencies = [
  "gpui_platform",
  "guest",
  "icu_properties",
+ "percent-encoding",
+ "pulldown-cmark",
+ "regex",
  "serde_json",
  "sys-locale",
  "system",
@@ -291,6 +294,7 @@ dependencies = [
  "tokio",
  "ui",
  "unicode-segmentation",
+ "url",
  "voice",
 ]
 

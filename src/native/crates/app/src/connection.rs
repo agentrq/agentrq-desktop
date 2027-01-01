@@ -288,6 +288,7 @@ impl Desktop {
                 self.client.team = teams.first().map(|v| v.1.clone());
                 self.connection.teams = teams;
             }
+            Update::Links(key, links) => self.threads.entry(key).or_default().chat.links = links,
             Update::Plan(key, mut plan) => {
                 let t = self.threads.entry(key).or_default();
                 if let Some(next) = &mut plan {
