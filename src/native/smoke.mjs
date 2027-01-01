@@ -4,6 +4,7 @@
 
 // Run outside the application so an abort, early exit or stalled UI fails CI.
 import assert from 'node:assert/strict'
+import { BAND, PAGE, PDF, untilDrawn } from './scripts/smoke-drawn.mjs'
 import { macProcesses, socketTicks } from './scripts/smoke-processes.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -23,7 +24,7 @@ const log = data => appendFileSync(join(screens, 'smoke.log'), data)
 const dir = mkdtempSync(join(tmpdir(), 'preview-'))
 process.chdir(dir)
 copyFileSync(new URL('../agentrq/frontend/public/pwa-192x192.png', import.meta.url), 'sample.png')
-writeFileSync('sample.html', '<h1>Local HTML preview</h1>')
+writeFileSync('sample.html', BAND + '<h1>Local HTML preview</h1>')
 let pdf = '%PDF-1.4\n', xref = 'xref\n0 5\n0000000000 65535 f \n'
 const stream = '0 0.5 0.9 rg 30 30 140 140 re f\n'
 for (const [i, body] of ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
@@ -34,6 +35,8 @@ for (const [i, body] of ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 
 }
 writeFileSync('sample.pdf', pdf + xref + 'trailer\n<</Root 1 0 R/Size 5>>\nstartxref\n' + pdf.length + '\n%%EOF\n')
 
+// The window the pages open in, before any did.
+let without
 const verified = new Set()
 const focus = new Set()
 // Prove each page is active first. Its close marker is written by the UI
@@ -83,11 +86,11 @@ const server = createServer(async (req, res) => {
   const probe = path.slice(1)
   if (Object.hasOwn(probes, probe)) {
     res.setHeader('Content-Type', 'text/html')
-    return res.end(`<h1>${probe}</h1><script>${probes[probe]}</script>`)
+    return res.end(`${BAND}<h1>${probe}</h1><script>${probes[probe]}</script>`)
   }
   if (path === '/browser' || path === '/provider') {
     res.setHeader('Content-Type', 'text/html')
-    return res.end(path === '/browser' ? `<h1>Side panel</h1><input autofocus>
+    return res.end(path === '/browser' ? `${BAND}<h1>Side panel</h1><input autofocus>
       <script>
         oninput = () => fetch('/input')
         onfocus = () => fetch('/focus')
@@ -176,6 +179,7 @@ function screenshot(name) {
   else if (mac) execFileSync('screencapture', ['-x', file])
   else execFileSync('import', ['-window','root',file])
   copyFileSync(file, join(screens, file))
+  return readFileSync(file)
 }
 
 try {
@@ -225,7 +229,15 @@ try {
             const [x,y,w] = ['X','Y','WIDTH'].map(k => Number(bounds.match(new RegExp(k + '=(\\d+)'))[1]))
             execFileSync('xdotool', ['mousemove',String(x+w-230),String(y+130),'click','1','type','guest'])
           }
-          if (!name.startsWith('after-')) screenshot(name)
+          const color = name === 'pdf' ? PDF
+            : name === 'html' || name === 'browser' || Object.hasOwn(probes, name) ? PAGE : null
+          if (color) {
+            const shots = await untilDrawn(name, color, without, () => screenshot(name))
+            log(name + ' drawn in picture ' + shots + '\n')
+          } else if (!name.startsWith('after-')) {
+            const shot = screenshot(name)
+            if (name === 'wide') without = shot
+          }
           await sleep(100)
           if (mac && ['closed', 'restored', 'password', 'provider'].includes(name)) {
             sample(engines(phase + ' before quit'))

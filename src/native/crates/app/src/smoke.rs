@@ -238,10 +238,6 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                         assert!(!view!(|_, _, cx| panel.read(cx).page_holds_keyboard()));
                     }
                     view!(|_, _, cx| panel.read(cx).focus_page());
-                    if name == "pdf" {
-                        // The embedded PDF viewer paints after navigation completes.
-                        cx.background_executor().timer(Duration::from_secs(2)).await;
-                    }
                     capture(name, cx).await;
                     if name == "browser" {
                         // A click beside the page brings the keyboard back.
