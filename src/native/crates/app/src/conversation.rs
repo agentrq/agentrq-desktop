@@ -133,6 +133,11 @@ pub struct Chat {
     pub comment: Option<(String, gpui::Entity<ui::editor::Editor>)>,
     pub delayed: Option<Delayed>,
     pub queue: Queue,
+    /// A Stop, or a fork of this task, is on its way.
+    pub stopping: bool,
+    pub forking: bool,
+    /// The turn the server knows nothing of: the agent ended it without a word.
+    pub idle: Option<Turn>,
     pub pinned: Option<String>,
     pub collapsed: HashSet<String>,
     pub badges: HashMap<usize, Vec<ReactionBadge>>,
@@ -322,6 +327,8 @@ pub struct Pending {
     pub editor: Option<gpui::Entity<ui::editor::Editor>>,
     /// Kept back by a Stop until it is sent with Send Now.
     pub held: bool,
+    /// By the Stop on its way, which lets it go again if it is refused.
+    pub stopping: bool,
     /// Names the message to the server, which takes a name once: sent again
     /// after a lost answer, it is not posted twice.
     pub key: String,
@@ -335,6 +342,7 @@ impl Pending {
             files,
             editor: None,
             held: false,
+            stopping: false,
             key: message_key(),
             direct,
         }
@@ -376,7 +384,17 @@ impl Queue {
     /// otherwise send the next one and set the agent going again.
     pub fn hold(&mut self) {
         for item in self.items.iter_mut().skip(usize::from(self.sending)) {
+            item.stopping = !item.held;
             item.held = true;
+        }
+    }
+    /// The Stop was answered. One that was refused ended no turn, so what it
+    /// held goes as before.
+    pub fn stopped(&mut self, refused: bool) {
+        for item in &mut self.items {
+            if std::mem::take(&mut item.stopping) && refused {
+                item.held = false;
+            }
         }
     }
     /// Put back, ahead of anything written since, what was queued when the app
@@ -426,9 +444,23 @@ impl Queue {
             .is_some_and(|p| p.direct)
     }
 }
+/// What started a turn: the last thing a person said, and the agent's mark.
+pub type Turn = (Option<String>, Option<i64>);
 impl Thread {
+    pub fn turn(&self) -> Turn {
+        let messages = self.messages.get(1..).unwrap_or_default().iter().rev();
+        let said = messages.clone().find(|m| m.mine).map(|m| m.id.clone());
+        let mut marks = messages.filter(|m| m.metadata["type"] == "agent_usage");
+        (said, marks.next().and_then(marked_start))
+    }
     pub fn turn_active(&self, connected: bool, ends_turns: bool) -> bool {
-        if !connected {
+        if !connected
+            || self
+                .chat
+                .idle
+                .as_ref()
+                .is_some_and(|idle| *idle == self.turn())
+        {
             return false;
         }
         let messages = self.messages.get(1..).unwrap_or_default();

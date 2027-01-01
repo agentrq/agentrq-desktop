@@ -5,6 +5,10 @@
 //! The reply box of a task: its files, the messages held while the agent
 //! works, and sending.
 use super::*;
+use client::api::{Error, Result};
+
+/// The server's words for a Stop that found no turn of this task running.
+const NOTHING_TO_STOP: &str = "the agent has nothing running for this task";
 
 impl Desktop {
     pub(super) fn composer(
@@ -430,7 +434,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn enqueue(&mut self, key: &Key, text: String, files: Vec<Upload>) {
+    pub(crate) fn enqueue(&mut self, key: &Key, text: String, files: Vec<Upload>) {
         let Some(t) = self.threads.get_mut(key) else {
             return;
         };
@@ -447,10 +451,8 @@ impl Desktop {
                 .queue
                 .items
                 .push(crate::conversation::Pending::new(text, files, direct));
-            let ahead = &t.chat.queue.items[..t.chat.queue.items.len() - 1];
-            if ahead.iter().all(|p| p.held) {
-                self.drain_reply(key);
-            }
+            // One ahead that could not be delivered goes first, with this try.
+            self.drain_reply(key);
             self.keep_queue(key);
         }
     }
@@ -479,10 +481,76 @@ impl Desktop {
     /// Stop the agent's turn, keeping back what was queued for it.
     pub(crate) fn stop_turn(&mut self, key: &Key) {
         if let Some(t) = self.threads.get_mut(key) {
+            if std::mem::replace(&mut t.chat.stopping, true) {
+                return;
+            }
             t.chat.queue.hold();
         }
         self.keep_queue(key);
         self.dispatch(Command::Change(key.clone(), Change::Stop))
+    }
+    /// A Stop, or the end of a turn for Send Now, was answered.
+    fn stop_answered(&mut self, key: &Key, stop: bool, result: Result<()>) {
+        let Some(t) = self.threads.get_mut(key) else {
+            return;
+        };
+        if stop {
+            t.chat.stopping = false;
+        }
+        // Only a refusal says that nothing was stopped. With the answer lost,
+        // the queue stays as it is, for the person to send.
+        let refused =
+            matches!(&result, Err(Error::Http(s, _)) if (400..500).contains(s) && *s != 408);
+        if stop {
+            t.chat.queue.stopped(refused);
+        }
+        if let Err(e) = result {
+            let idle = matches!(&e, Error::Http(409, body) if body["error"] == NOTHING_TO_STOP);
+            if idle {
+                t.chat.idle = Some(t.turn());
+                t.chat.queue.working = false;
+            }
+            self.toast = Some(if idle {
+                "The agent had already stopped.".into()
+            } else {
+                format!("Failed to stop the task: {e}")
+            });
+        }
+        self.keep_queue(key);
+        if refused {
+            self.drain_reply(key);
+        }
+    }
+    /// Copy the conversation up to `message` into a new task, once.
+    pub(crate) fn fork_task(&mut self, key: &Key, message: &str) {
+        let forking = self.threads.get_mut(key).map(|t| &mut t.chat.forking);
+        if forking.is_some_and(|f| std::mem::replace(f, true)) {
+            return;
+        }
+        self.dispatch(Command::Change(key.clone(), Change::Fork(message.into())))
+    }
+    pub(crate) fn change_answered(&mut self, key: &Key, change: Change, result: Result<()>) {
+        match change {
+            Change::Stop => self.stop_answered(key, true, result),
+            Change::EndTurn => self.stop_answered(key, false, result),
+            Change::Rename(title) => match result {
+                Ok(()) => self.title_unsaved = None,
+                Err(e) => {
+                    self.title_unsaved = Some((key.clone(), title));
+                    self.toast = Some(format!(
+                        "Not renamed: {e}. What you typed is there when you rename it again."
+                    ))
+                }
+            },
+            _ => {
+                if let Some(t) = self.threads.get_mut(key) {
+                    t.chat.forking = false;
+                }
+                if let Err(e) = result {
+                    self.toast = Some(e.to_string())
+                }
+            }
+        }
     }
     pub(crate) fn drain_reply(&mut self, key: &Key) {
         if self.board.replies(key, false).can_send {
@@ -567,11 +635,23 @@ impl Desktop {
                         _ => None,
                     };
                     let primary = matches!(label, "Send Now" | "Save");
+                    // The queue moves on by itself: go by the message, not
+                    // by the place it had when the button was drawn.
+                    let id = item.key.clone();
+                    let name = if id.is_empty() {
+                        i.to_string()
+                    } else {
+                        id.clone()
+                    };
                     let act = move |t: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop>| {
                         let Some(thread) = t.threads.get_mut(&k) else {
                             return;
                         };
                         let q = &mut thread.chat.queue;
+                        let at = q.items.iter().position(|p| p.key == id);
+                        let Some(i) = (if id.is_empty() { Some(i) } else { at }) else {
+                            return;
+                        };
                         if (i == 0 && q.sending) || i >= q.items.len() {
                             return;
                         }
@@ -615,7 +695,7 @@ impl Desktop {
                     };
                     buttons = buttons.child(
                         ui::forms::chat_button(
-                            format!("queue-{label}-{i}"),
+                            format!("queue-{label}-{name}"),
                             label,
                             drawing,
                             primary,

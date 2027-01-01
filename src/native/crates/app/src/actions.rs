@@ -25,6 +25,15 @@ pub(crate) enum Change {
     Deliver(String),
     Elicit(String, String, Option<Value>),
 }
+impl Change {
+    /// Whether a screen keeps something until it knows what became of this.
+    pub(crate) fn awaited(&self) -> bool {
+        matches!(
+            self,
+            Self::Stop | Self::EndTurn | Self::Fork(_) | Self::Rename(_)
+        )
+    }
+}
 pub(super) async fn create_fork(api: &Api, workspace: &str, name: String) -> Result<String> {
     r::post_workspaces_id_forks(
         workspace,
@@ -722,7 +731,7 @@ impl Desktop {
         };
         let field = cx.new(|cx| {
             let mut e = Editor::new(Mode::Field, "Task title", p, cx);
-            e.set_value(&task.title, cx);
+            e.set_value(&self.title_to_edit(&k, &task.title), cx);
             e
         });
         cx.subscribe(&field, |t, _, ev, cx| {

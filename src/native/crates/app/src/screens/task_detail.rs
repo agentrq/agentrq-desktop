@@ -1975,12 +1975,7 @@ impl Desktop {
                                 "Fork into a new task from here",
                                 p,
                                 cx,
-                                move |t, _, _| {
-                                    t.dispatch(Command::Change(
-                                        k.clone(),
-                                        Change::Fork(mid.clone()),
-                                    ))
-                                },
+                                move |t, _, _| t.fork_task(&k, &mid),
                             )
                             .tooltip(ui::tooltip::title("Fork into a new task from here")).child(icon(ui::icons::FORK,12.,p.quiet)),
                         )

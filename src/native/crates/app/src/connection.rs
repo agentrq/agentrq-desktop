@@ -161,11 +161,7 @@ impl Desktop {
                 self.dispatch(Command::Page(name.to_owned(), 0));
             }
         }
-        let key = if r.main == "V026" || r.chat == Some("V026") {
-            Key::from_path(&self.path)
-        } else {
-            None
-        };
+        let key = self.task_shown();
         for (k, t) in &mut self.threads {
             if Some(k) != key.as_ref() {
                 t.trace.live.clear();
@@ -184,8 +180,13 @@ impl Desktop {
         }
         self.dispatch(Command::Open(key))
     }
-    /// Send `cmd`, which leaves this account. A comment still counting down
-    /// goes first, as it does when its task is left.
+    /// The task on the page, by itself or beside a board.
+    fn task_shown(&self) -> Option<Key> {
+        let r = router::resolve(&self.path);
+        (r.main == "V026" || r.chat == Some("V026"))
+            .then(|| Key::from_path(&self.path))
+            .flatten()
+    }
     /// Messages a sign-out deletes: what is queued, on screen or not.
     fn unsent(&self) -> usize {
         let queued = self.threads.values().map(|t| t.chat.queue.items.len());
@@ -213,6 +214,8 @@ impl Desktop {
             .collect();
         held.iter().for_each(|k| self.flush_delayed(k));
     }
+    /// Send `cmd`, which leaves this account. A comment still counting down
+    /// goes first, as it does when its task is left.
     pub(crate) fn leave(&mut self, cmd: Command) {
         self.connection.invitation_origin = (matches!(&cmd, Command::Logout)
             && router::resolve(&self.path).main == "AV001"
@@ -277,10 +280,7 @@ impl Desktop {
                 self.maintenance = notice;
                 if self.maintenance.is_none() && self.connection.signed {
                     self.pages.refresh();
-                    self.dispatch(Command::Open(
-                        Key::from_path(&self.path)
-                            .filter(|_| router::resolve(&self.path).main == "V026"),
-                    ));
+                    self.dispatch(Command::Open(self.task_shown()));
                 }
             }
             Update::Banners(banners) => self.banners = banners,
@@ -399,8 +399,8 @@ impl Desktop {
                     }
                     cx.emit(crate::screens::account::TeamChanged(id.clone()));
                     self.dispatch(Command::Team(id));
-                    if router::resolve(&self.path).main == "V026" {
-                        self.dispatch(Command::Open(Key::from_path(&self.path)));
+                    if let Some(key) = self.task_shown() {
+                        self.dispatch(Command::Open(Some(key)));
                     }
                 }
             }
@@ -446,9 +446,13 @@ impl Desktop {
                         self.connection.team_id.clone(),
                     ));
                     self.dispatch(Command::Team(self.connection.team_id.clone()));
-                    if router::resolve(&self.path).main == "V026" {
-                        self.dispatch(Command::Open(Key::from_path(&self.path)));
+                    if let Some(key) = self.task_shown() {
+                        self.dispatch(Command::Open(Some(key)));
                     }
+                }
+                // What could not be delivered meanwhile.
+                for key in self.threads.keys().cloned().collect::<Vec<_>>() {
+                    self.drain_reply(&key);
                 }
             }
             #[cfg(feature = "voice")]
@@ -470,12 +474,15 @@ impl Desktop {
                 for key in keys {
                     if let Some(t) = self.threads.get_mut(&key) {
                         t.chat.queue.finish(false);
+                        t.chat.queue.stopped(true);
+                        (t.chat.stopping, t.chat.forking) = (false, false);
                     }
                     self.drain_reply(&key);
                 }
                 self.dispatch(Command::Team(self.connection.team_id.clone()));
                 self.route_changed();
                 self.toast = Some(STILL_SIGNED.into());
+                self.resume_workspace_changes(cx);
             }
             Update::SignedOut(expired) => {
                 self.connection.leaving = false;
@@ -890,6 +897,7 @@ impl Desktop {
                     });
                 }
             }
+            Update::Answered(key, change, result) => self.change_answered(&key, change, result),
             Update::Changed(key, path) => {
                 self.pages.refresh_board();
                 if Key::from_path(&self.path).as_ref() == Some(&key) {
@@ -1760,6 +1768,203 @@ fn immediate_reply_retries_under_the_same_key_without_overwriting_next_draft(
             assert_eq!(thread.editor.as_ref().unwrap().read(cx).value(), "two");
         })
     });
+}
+
+#[gpui::test]
+fn a_queue_goes_on_when_nothing_was_running_and_after_an_outage(cx: &mut gpui::TestAppContext) {
+    use crate::shell::actions::Change;
+    use client::api::Error;
+    let key = Key::from_path("/tasks/active/w0/t0").unwrap();
+    let (app, cx) =
+        cx.add_window_view(|_, _| Desktop::new("/tasks/active/w0/t0".into(), true, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            let rx = d.connection.record_commands();
+            d.demo = false;
+            let sent = || {
+                std::iter::from_fn(|| rx.try_recv().ok())
+                    .filter_map(|c| match c {
+                        Command::Queued(_, text, ..) => Some(text),
+                        Command::Change(_, change) => Some(format!("{change:?}")),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let refusal = |why: &str| Err(Error::Http(409, serde_json::json!({"error":why})));
+            let working = |d: &mut Desktop, on| {
+                d.threads.get_mut(&key).unwrap().chat.queue.working = on;
+            };
+            let state = |d: &Desktop| {
+                let q = &d.threads[&key].chat.queue;
+                q.items.iter().map(|p| p.held).collect::<Vec<_>>()
+            };
+            sent();
+
+            // The agent ended its turn without a word: what waits for the end
+            // goes, and the same turn is not taken for a running one again.
+            working(d, true);
+            d.enqueue(&key, "one".into(), vec![]);
+            assert!(sent().is_empty());
+            let nothing = "the agent has nothing running for this task";
+            d.receive(
+                Update::Answered(key.clone(), Change::EndTurn, refusal(nothing)),
+                cx,
+            );
+            assert_eq!(sent(), ["one"]);
+            let t = d.threads.get_mut(&key).unwrap();
+            assert!(!t.turn_active(true, true));
+            t.append(crate::model::Message {
+                id: "next".into(),
+                mine: true,
+                ..Default::default()
+            });
+            assert!(t.turn_active(true, true), "a new turn counts again");
+            d.receive(Update::QueueResult(key.clone(), None), cx);
+
+            // A refused Stop lets go of what it held, and only of that.
+            working(d, true);
+            d.enqueue(&key, "kept".into(), vec![]);
+            d.stop_turn(&key);
+            d.stop_turn(&key);
+            assert_eq!(sent(), ["Stop"], "one Stop at a time");
+            d.receive(Update::Answered(key.clone(), Change::Stop, Ok(())), cx);
+            d.enqueue(&key, "two".into(), vec![]);
+            d.stop_turn(&key);
+            assert_eq!(state(d), [true, true]);
+            d.receive(
+                Update::Answered(key.clone(), Change::Stop, refusal("cannot")),
+                cx,
+            );
+            assert_eq!(state(d), [true, false]);
+            d.stop_turn(&key);
+            d.receive(
+                Update::Answered(key.clone(), Change::Stop, Err(Error::Timeout)),
+                cx,
+            );
+            assert_eq!(state(d), [true, true], "it may have stopped");
+            d.threads.get_mut(&key).unwrap().chat.queue.items.clear();
+            sent();
+
+            // One that could not be delivered goes ahead of the next, and by
+            // itself once the connection is back.
+            working(d, false);
+            d.enqueue(&key, "lost".into(), vec![]);
+            d.receive(Update::QueueResult(key.clone(), Some("offline".into())), cx);
+            assert_eq!(sent(), ["lost"]);
+            d.enqueue(&key, "after".into(), vec![]);
+            assert_eq!(sent(), ["lost"]);
+            d.receive(Update::QueueResult(key.clone(), Some("offline".into())), cx);
+            d.receive(Update::Reconnected, cx);
+            assert_eq!(sent(), ["lost"]);
+
+            // A second click makes no second fork, until the first is answered.
+            d.fork_task(&key, "m");
+            d.fork_task(&key, "m");
+            assert_eq!(sent(), ["Fork(\"m\")"]);
+            d.receive(
+                Update::Answered(key.clone(), Change::Fork("m".into()), Err(Error::Timeout)),
+                cx,
+            );
+            d.fork_task(&key, "m");
+            assert_eq!(sent().len(), 1);
+
+            // A title that could not be saved is there to try again.
+            let rename = Change::Rename("Typed".into());
+            d.receive(
+                Update::Answered(key.clone(), rename.clone(), refusal("no")),
+                cx,
+            );
+            assert_eq!(d.title_to_edit(&key, "Old"), "Typed");
+            d.receive(Update::Answered(key.clone(), rename, Ok(())), cx);
+            assert_eq!(d.title_to_edit(&key, "Old"), "Old");
+        })
+    });
+}
+
+#[gpui::test]
+fn a_queued_message_is_deleted_by_name_and_not_by_place(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
+    cx.update(|w, cx| {
+        app.update(cx, |d, cx| {
+            let queue = &mut d.threads.entry(key.clone()).or_default().chat.queue;
+            for text in ["first", "second", "third"] {
+                let item = crate::conversation::Pending::new(text.into(), vec![], true);
+                queue.items.push(item);
+            }
+            queue.next().unwrap();
+            cx.notify()
+        });
+    });
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let composer = cx.debug_bounds("task-composer").unwrap();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(composer.center().x, composer.top() - gpui::px(100.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-5000.))),
+        ..Default::default()
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let button = cx.debug_bounds("Delete").unwrap().center();
+    // Not behind the reply box.
+    assert!(button.y < cx.debug_bounds("task-composer").unwrap().top());
+    // The first arrives between the frame on screen and the click on the last.
+    let left = |d: &Desktop| {
+        let items = &d.threads[&key].chat.queue.items;
+        items.iter().map(|p| p.text.clone()).collect::<Vec<_>>()
+    };
+    cx.update(|_, cx| {
+        app.update(cx, |d, _| {
+            d.connection.record_commands();
+            d.demo = false;
+            let queue = &mut d.threads.get_mut(&key).unwrap().chat.queue;
+            queue.finish(true);
+            queue.working = true;
+        })
+    });
+    cx.update(|w, cx| {
+        use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+        let down = MouseDownEvent {
+            position: button,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        };
+        let up = MouseUpEvent {
+            position: button,
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        };
+        w.dispatch_event(PlatformInput::MouseDown(down), cx);
+        w.dispatch_event(PlatformInput::MouseUp(up), cx);
+        assert_eq!(left(app.read(cx)), ["second"]);
+    });
+}
+
+#[gpui::test]
+fn a_chat_beside_a_board_is_read_again_after_maintenance(cx: &mut gpui::TestAppContext) {
+    for path in ["/workspaces/w0/board/chat/t0", "/tasks/active/w0/t0"] {
+        let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+        cx.update(|_, cx| {
+            app.update(cx, |d, cx| {
+                let rx = d.connection.record_commands();
+                d.demo = false;
+                d.connection.signed = true;
+                d.receive(Update::Maintenance(None), cx);
+                let opened = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|c| match c {
+                    Command::Open(key) => Some(key),
+                    _ => None,
+                });
+                assert_eq!(opened.unwrap(), Key::from_path(path), "{path}");
+            })
+        });
+    }
 }
 
 #[cfg(test)]

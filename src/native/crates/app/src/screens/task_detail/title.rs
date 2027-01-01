@@ -42,6 +42,13 @@ pub(super) fn metrics(narrow: bool) -> (ui::editor::Inline, f32) {
 }
 
 impl Desktop {
+    /// The title to start from: one that could not be saved is not typed twice.
+    pub(crate) fn title_to_edit(&self, key: &Key, title: &str) -> String {
+        match &self.title_unsaved {
+            Some((k, typed)) if k == key => typed.clone(),
+            _ => title.to_owned(),
+        }
+    }
     pub(super) fn edit_title(
         &mut self,
         key: Key,
@@ -55,7 +62,7 @@ impl Desktop {
         let field = cx.new(|cx| {
             let mut editor = ui::editor::Editor::new(ui::editor::Mode::Field, "Task title", p, cx);
             editor.unframed();
-            editor.set_value(&task.title, cx);
+            editor.set_value(&self.title_to_edit(&key, &task.title), cx);
             editor.select_all(cx);
             editor
         });

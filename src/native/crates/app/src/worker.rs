@@ -193,6 +193,8 @@ pub enum Update {
     Failed(Option<Key>, String),
     Preview(Key, u64, crate::attachment::Display),
     Notice(String),
+    /// What became of a change its screen waits for.
+    Answered(Key, crate::shell::actions::Change, Result<()>),
 }
 /// Start the profile worker on its own thread. UI commands never wait for
 /// capacity. Updates apply backpressure until the window drains them.

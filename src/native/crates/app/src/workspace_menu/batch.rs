@@ -203,6 +203,15 @@ impl Desktop {
         }
     }
 
+    /// What was asked for while the account was being left went nowhere. Each
+    /// merge names what it takes, and one already made is refused.
+    pub(in crate::shell) fn resume_workspace_changes(&mut self, cx: &mut Context<Self>) {
+        self.workspace_menu.busy = false;
+        if let Some(batch) = self.merge_batch.take() {
+            self.advance_batch(batch, cx)
+        }
+    }
+
     fn advance_batch(&mut self, mut batch: Batch, cx: &mut Context<Self>) {
         if let Some((id, delete)) = batch.next(&self.board) {
             self.request += 1;

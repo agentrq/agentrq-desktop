@@ -364,8 +364,20 @@ impl Thread {
     /// the first reply, then respect the reader's choice across refreshes.
     pub fn replace_tail(&mut self, start: usize, messages: impl IntoIterator<Item = Message>) {
         let first = self.messages.len() <= 1;
-        self.messages.truncate(start);
-        self.messages.extend(messages);
+        // What is being filled in lives in the message. One that comes again
+        // as it was keeps it.
+        let mut forms: std::collections::HashMap<_, _> = self
+            .messages
+            .drain(start.min(self.messages.len())..)
+            .filter(|m| m.surface.is_some())
+            .map(|m| (m.id.clone(), m))
+            .collect();
+        self.messages.extend(messages.into_iter().map(|mut m| {
+            if let Some(old) = forms.remove(&m.id).filter(|old| old.metadata == m.metadata) {
+                (m.surface, m.card) = (old.surface, old.card);
+            }
+            m
+        }));
         if first && self.messages.len() > 1 {
             self.body_folded = true;
         }
@@ -995,4 +1007,36 @@ fn mode_suggestions_follow_the_running_tasks_agent() {
     b.spaces[0].connected = true;
     b.spaces[0].agents[0].modes.pop();
     assert!(b.mode_agent(&k).is_none());
+}
+
+#[test]
+fn a_form_being_filled_in_survives_a_refresh_of_its_task() {
+    use serde_json::json;
+    let card = |title: &str, model: serde_json::Value| Message {
+        id: "form".into(),
+        metadata: json!({"title":title}),
+        surface: Some(content::card::Surface {
+            id: "s".into(),
+            components: vec![],
+            model,
+            status: Default::default(),
+        }),
+        ..Default::default()
+    };
+    let other = |id: &str| Message {
+        id: id.into(),
+        ..Default::default()
+    };
+    let mut t = Thread::default();
+    t.replace_tail(0, [other("task"), card("Ask", json!({"name":"typed"}))]);
+    let name = |t: &Thread, i: usize| t.messages[i].surface.as_ref().unwrap().model["name"].clone();
+    t.replace_tail(
+        0,
+        [other("task"), other("new"), card("Ask", json!({"name":""}))],
+    );
+    assert_eq!(name(&t, 2), "typed");
+    // Asked again with other questions it is another form.
+    t.replace_tail(2, [card("Again", json!({"name":""}))]);
+    assert_eq!(name(&t, 2), "");
+    assert_eq!(t.messages.len(), 3);
 }

@@ -638,16 +638,27 @@ pub(super) async fn online(
                     let _ = out.send(Update::Workspace(serial, reply)).await;
                 }
                 Command::Change(key, change) => {
+                    let asked = change.awaited().then(|| change.clone());
                     match crate::shell::actions::submit(api, &key, change).await {
                         Err(Error::Expired) => break,
                         Ok(path) => {
                             live.reload();
+                            if let Some(asked) = asked {
+                                let _ =
+                                    out.send(Update::Answered(key.clone(), asked, Ok(()))).await;
+                            }
                             if let Some(path) = path {
                                 let _ = out.send(Update::Changed(key, path)).await;
                             }
                         }
                         Err(e) => {
-                            let _ = out.send(Update::Notice(e.to_string())).await;
+                            // A fork can be there although the move into it failed.
+                            live.reload();
+                            let said = match asked {
+                                Some(asked) => Update::Answered(key, asked, Err(e)),
+                                None => Update::Notice(e.to_string()),
+                            };
+                            let _ = out.send(said).await;
                         }
                     }
                 }
