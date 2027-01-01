@@ -241,7 +241,7 @@ fn first_launch_and_missing_display_fit_the_work_area() {
 fn client_bounds(mut frame: Bounds<Pixels>, r: [i32; 4], dpi: u32) -> Bounds<Pixels> {
     let logical = |x: i32| px(x as f32 * 96. / dpi as f32);
     let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
-    frame.origin = frame.origin + point(logical(dx / 2), logical(dy / 2));
+    frame.origin += point(logical(dx / 2), logical(dy / 2));
     frame.size.width -= logical(dx);
     frame.size.height -= logical(dy);
 
@@ -286,7 +286,7 @@ mod win_frame {
         display: &dyn gpui::PlatformDisplay,
     ) -> Bounds<Pixels> {
         // GetWindowRect uses screen coordinates, WINDOWPLACEMENT uses workspace coordinates.
-        frame.origin = frame.origin - (display.visible_bounds().origin - display.bounds().origin);
+        frame.origin -= display.visible_bounds().origin - display.bounds().origin;
         let (mut dpi, mut vertical) = (96, 96);
         // SAFETY: GPUI's Windows display ID is its HMONITOR. Both outputs are writable.
         if unsafe { GetDpiForMonitor(u64::from(display.id()) as isize, 0, &mut dpi, &mut vertical) }

@@ -562,7 +562,9 @@ impl Terminal {
                         let origin = bounds.origin + point(px(c as f32 * w), px(r as f32 * h));
                         if focused {
                             let cursor = Bounds::new(origin, size(px(1.), px(h)));
-                            if ui::motion::Cadence::Cursor(blink).phase(cursor, window, cx) % 2 == 0
+                            if ui::motion::Cadence::Cursor(blink)
+                                .phase(cursor, window, cx)
+                                .is_multiple_of(2)
                             {
                                 window.paint_quad(fill(cursor, rgb(fg)));
                             }

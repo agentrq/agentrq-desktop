@@ -91,8 +91,7 @@ mod tests {
         }));
         let _ = std::panic::catch_unwind(f);
         std::panic::set_hook(previous);
-        let text = out.lock().unwrap().clone();
-        text
+        std::mem::take(&mut *out.lock().unwrap())
     }
 
     #[test]

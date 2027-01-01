@@ -66,7 +66,7 @@ fn from_bgr(width: u16, height: u16, depth: u8, mut rgba: Vec<u8>) -> io::Result
     if !matches!(depth, 24 | 32) || rgba.len() != usize::from(width) * usize::from(height) * 4 {
         return Err(io::Error::other("Unsupported window pixel format"));
     }
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;
     }
@@ -131,7 +131,8 @@ impl Page {
 }
 
 pub fn prompt(window: &mut Window) {
-    // Let the command palette disappear before reading the window.
+    // Let the command palette disappear before reading the window. If it
+    // closes during printing there is nowhere to display an error prompt.
     window.on_next_frame(|w, cx| {
         let image = page(w);
         // The panel asks, previews and saves as PDF, so no question before it.

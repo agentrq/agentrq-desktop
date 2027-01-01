@@ -251,8 +251,10 @@ mod tests {
         // This pinned recording is 16 kHz mono signed PCM.
         let start = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
         let audio: Vec<_> = wav[start..]
-            .chunks_exact(2)
-            .map(|p| i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&p| f32::from(i16::from_le_bytes(p)) / 32768.)
             .collect();
         let model = std::fs::read(std::env::var_os("VOICE_MODEL").unwrap()).unwrap();
         model::verify(&model).unwrap();
