@@ -611,13 +611,11 @@ fn a_click_on_a_step_card_edits_it(cx: &mut TestAppContext) {
             .values()
             .any(|node| node["aria"]["role"] == "Dialog")
     }
-    /// The step form, which starts with its title field.
+    /// Only the edit dialog has the required task title input.
     fn titled(cx: &mut gpui::VisualTestContext) -> bool {
-        tree(cx)["nodes"]
-            .as_object()
-            .unwrap()
-            .values()
-            .any(|node| node["aria"]["label"] == "Title")
+        tree(cx)["nodes"].as_object().unwrap().values().any(|node| {
+            node["aria"]["label"] == "Task title" && node["aria"]["role"] == "TextInput"
+        })
     }
     for width in [1220., 460.] {
         let (_, cx) = cx.add_window_view(|_, _| Desktop::new("/workflows/wf0".into(), true, false));
