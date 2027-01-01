@@ -41,6 +41,9 @@ pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 #[derive(Clone)]
 pub struct View {
     editors: Rc<RefCell<card::Editors>>,
+    clocks: Rc<RefCell<card::Clocks>>,
+    /// The card field the keyboard is in.
+    focused: Rc<RefCell<Option<(String, String)>>>,
     touched: Rc<RefCell<std::collections::HashSet<(String, String)>>>,
     dialog: card::DialogSlot,
     tabs: Rc<RefCell<std::collections::HashMap<usize, usize>>>,
@@ -199,6 +202,8 @@ impl View {
             dialog: Default::default(),
             tabs: Default::default(),
             editors: Default::default(),
+            clocks: Default::default(),
+            focused: Default::default(),
             touched: Default::default(),
             raw: Default::default(),
             zoom: Default::default(),

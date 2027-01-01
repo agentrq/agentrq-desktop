@@ -5,12 +5,16 @@
 //! Compile an assembled A2UI surface on a worker. Recompile with the host's
 //! updated model after Edit. State changes are explicit, including retries.
 use crate::{Action, Document, View};
+use chrono::{NaiveDate, NaiveTime};
 use gpui::{prelude::*, *};
 use serde_json::{Value as V, json};
 use std::collections::HashMap;
 use ui::editor::{Editor, EditorEvent, Inline, Mode};
+use ui::forms::{ClockInput, Clocked};
 use ui::scale::px;
 pub(crate) type Editors = HashMap<(String, String), (Entity<Editor>, Subscription)>;
+/// The time of a card's date and time field, picked on the account's clock.
+pub(crate) type Clocks = HashMap<(String, String), (Entity<ClockInput>, Subscription)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Interaction {
@@ -488,6 +492,46 @@ impl Card {
         }))
     }
 }
+/// The date and the time of an ISO 8601 value, either of which may be absent.
+fn date_and_time(value: &str) -> (Option<NaiveDate>, Option<NaiveTime>) {
+    let time = value.rsplit('T').next().and_then(|s| s.get(..5));
+    (
+        value.get(..10).and_then(|s| s.parse().ok()),
+        time.and_then(|s| NaiveTime::parse_from_str(s, "%H:%M").ok()),
+    )
+}
+/// A picked time in the field's own form: alone, or after the day it is on,
+/// today when none is picked yet.
+fn timed(c: &V, value: &str, time: NaiveTime, today: NaiveDate) -> String {
+    let time = time.format("%H:%M");
+    if c["enableDate"] != true {
+        return time.to_string();
+    }
+    format!("{}T{time}", date_and_time(value).0.unwrap_or(today))
+}
+#[::core::prelude::v1::test]
+fn a_time_keeps_its_day() {
+    let today = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+    let nine = NaiveTime::from_hms_opt(9, 5, 0).unwrap();
+    let both = json!({"enableDate":true,"enableTime":true});
+    assert_eq!(
+        timed(&both, "2027-01-04T10:00", nine, today),
+        "2027-01-04T09:05"
+    );
+    assert_eq!(timed(&both, "", nine, today), "2027-01-02T09:05");
+    assert_eq!(timed(&json!({"enableTime":true}), "", nine, today), "09:05");
+    let (day, time) = date_and_time("2027-01-04T09:05:00Z");
+    assert_eq!(
+        (day.unwrap().to_string(), time),
+        ("2027-01-04".into(), Some(nine))
+    );
+    assert_eq!(date_and_time("09:05"), (None, Some(nine)));
+    assert_eq!(date_and_time("no"), (None, None));
+}
+/// A slider's number without the noise of its division into steps.
+fn settled(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
+}
 fn edit(n: &Node, value: V) -> Action {
     Action::Card(Interaction::Edit {
         component: n.id.clone(),
@@ -509,13 +553,21 @@ fn fraction(value: &V, max: &V) -> f32 {
         as f32
 }
 
+impl View {
+    fn focuses(&self, n: &Node) -> bool {
+        let focused = self.focused.borrow();
+        focused
+            .as_ref()
+            .is_some_and(|(id, path)| *id == n.id && *path == n.path)
+    }
+}
 impl Card {
     pub fn view(&self, v: &View, w: &mut Window, cx: &mut App) -> Div {
         let mut editors = v.editors.borrow_mut();
         for n in &self.nodes {
             let c = &n.props;
             let filter = c["component"] == "ChoicePicker" && c["filterable"] == true;
-            if !filter && !matches!(c["component"].as_str(), Some("TextField" | "DateTimeInput")) {
+            if !filter && c["component"] != "TextField" {
                 continue;
             }
             let key = (n.id.clone(), n.path.clone());
@@ -548,17 +600,12 @@ impl Card {
                         .detach();
                     });
                 }
-                let date = c["component"] == "DateTimeInput";
-                let touched = v.touched.clone();
                 let send = v.send.clone();
                 let sub = w.subscribe(&editor, cx, move |e, event, w, cx| {
                     if matches!(event, EditorEvent::Changed) {
                         if filter {
                             w.refresh();
                             return;
-                        }
-                        if date {
-                            touched.borrow_mut().insert(key.clone());
                         }
                         let value = json!(e.read(cx).value());
                         send(
@@ -579,13 +626,16 @@ impl Card {
                 e.masked = c["variant"] == "obscured";
                 e.numeric = c["variant"] == "number";
                 e.grow_to = (c["variant"] == "longText").then_some(266.);
-                if !filter {
-                    e.inline = Some(Inline {
-                        size: 13.,
-                        line: 18.,
-                        height: 18.,
-                        weight: FontWeight::NORMAL,
-                    });
+                e.on_field();
+                e.inline = Some(Inline {
+                    size: 13.,
+                    line: 18.,
+                    height: 18.,
+                    weight: FontWeight::NORMAL,
+                });
+                if filter {
+                    e.placeholder = Some("Filter");
+                    e.unframed();
                 }
                 e.error = if !e.disabled
                     && v.touched.borrow().contains(&(n.id.clone(), n.path.clone()))
@@ -602,7 +652,55 @@ impl Card {
                 }
             });
         }
+        let focused = editors
+            .iter()
+            .find(|(_, (e, _))| e.focus_handle(cx).is_focused(w))
+            .map(|(key, _)| key.clone());
+        *v.focused.borrow_mut() = focused;
         drop(editors);
+        let mut clocks = v.clocks.borrow_mut();
+        for n in &self.nodes {
+            let c = &n.props;
+            if c["component"] != "DateTimeInput" || c["enableTime"] != true {
+                continue;
+            }
+            let key = (n.id.clone(), n.path.clone());
+            let value = string(&c["value"]);
+            let time = date_and_time(&date_field(c, &value)).1;
+            if clocks
+                .get(&key)
+                .is_some_and(|(clock, _)| clock.read(cx).clock24 != v.clock24)
+            {
+                clocks.remove(&key);
+            }
+            let (clock, _) = clocks.entry(key.clone()).or_insert_with(|| {
+                let (full, p) = (v.clock24, v.palette);
+                let clock = cx.new(|cx| ClockInput::new(time, full, 13., p, cx));
+                let touched = v.touched.clone();
+                let send = v.send.clone();
+                let props = c.clone();
+                let mut value = value.clone();
+                let sub = w.subscribe(&clock, cx, move |_, picked: &Clocked, w, cx| {
+                    let today = chrono::Local::now().date_naive();
+                    value = timed(&props, &value, picked.0, today);
+                    touched.borrow_mut().insert(key.clone());
+                    send(
+                        Action::Card(Interaction::Edit {
+                            component: key.0.clone(),
+                            path: key.1.clone(),
+                            value: json!(value),
+                        }),
+                        w,
+                        cx,
+                    )
+                });
+                (clock, sub)
+            });
+            if !self.editing {
+                clock.update(cx, |clock, cx| clock.follow(time, v.palette, cx));
+            }
+        }
+        drop(clocks);
         let overlay = dialog::layer(self, v, w, cx);
         div()
             .children(overlay)
@@ -625,15 +723,6 @@ impl Card {
             .min_w_0()
             .when(c["weight"].as_f64().unwrap_or(0.) > 0., |d| d.flex_1());
         let selected = v.tabs.borrow().get(&i).copied().unwrap_or_default();
-        let button = |key: String, label: String, action: Action| {
-            let dispatch = v.send.clone();
-            v.answer(SharedString::from(key), label, move |w, cx| {
-                if active {
-                    dispatch(action.clone(), w, cx)
-                }
-            })
-            .when(!active, |b| b.opacity(0.6))
-        };
         match name {
             "Text" => {
                 if let Some(doc) = &n.document {
@@ -673,12 +762,15 @@ impl Card {
                 d = d.children(ids.into_iter().map(|j| self.draw(j, v, cx)))
             }
             "Card" => {
-                d = d
-                    .rounded(px(12.))
-                    .p(px(16.))
-                    .border_1()
-                    .border_color(rgb(p.line))
-                    .children(child(0))
+                let dark = p.stage == ui::theme::DARK.stage;
+                d = d.rounded(px(12.)).p(px(16.)).border_1().children(child(0));
+                d = if v.pano {
+                    d.border_color(rgb(p.line))
+                } else if dark {
+                    d.border_color(rgba(0xffffff12)).bg(rgba(0xffffff09))
+                } else {
+                    d.border_color(rgba(0xe4e4e7cc)).bg(rgb(0xfafafa))
+                }
             }
             "Divider" => {
                 d = if c["axis"] == "vertical" {
@@ -785,8 +877,12 @@ impl Card {
                     .border_color(rgb(colors.edge))
                     .bg(rgb(colors.fill))
                     .text_color(rgb(colors.ink))
-                    .when(chosen, |b| b.child("✓ "))
-                    .when(pending, |b| b.child("… "))
+                    .when(chosen, |b| {
+                        b.child(ui::rows::text("✓", 10., 15., colors.ink))
+                    })
+                    .when(pending, |b| {
+                        b.child(ui::rows::text("…", 10., 15., colors.ink))
+                    })
                     .children(face);
                 d = div().child(
                     ui::rows::button(("action", i), n.id.clone(), p, move |_, w, cx| {
@@ -801,28 +897,37 @@ impl Card {
             }
             "CheckBox" => {
                 let change = edit(n, json!(!truth(val)));
-                d = d.child(
-                    ui::forms::Toggle::CheckBox
-                        .render(("check", i), &label, truth(val), p, move |_, w, cx| {
-                            if active {
-                                send(change.clone(), w, cx)
-                            }
-                        })
-                        .when(!active, |b| b.opacity(0.6)),
-                )
+                d = d.child(ui::forms::check_row(
+                    ("check", i),
+                    &label,
+                    truth(val),
+                    !active,
+                    p,
+                    move |w, cx| send(change.clone(), w, cx),
+                ))
             }
             "ChoicePicker" => {
-                d = d.child(label.clone());
+                d = d.flex().flex_col().gap(px(6.));
+                if !label.is_empty() {
+                    d = d.child(field_label(label.clone(), p));
+                }
                 let mut query = String::new();
                 if c["filterable"] == true
                     && let Some((editor, _)) =
                         v.editors.borrow().get(&(n.id.clone(), n.path.clone()))
                 {
                     query = editor.read(cx).value().trim().to_lowercase();
-                    d = d.child(editor.clone());
+                    d = d.child(
+                        field_box(active, false, v.focuses(n), p)
+                            .child(ui::icons::icon(
+                                r#"<path stroke-width="2" d="M4 11a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M20 20l-3.5-3.5"/>"#,
+                                14.,
+                                p.muted,
+                            ))
+                            .child(div().min_w_0().flex_1().child(editor.clone())),
+                    );
                 }
                 let multi = c["variant"] == "multipleSelection";
-                let chips = c["displayStyle"] == "chips";
                 let options = array(&c["options"])
                     .iter()
                     .filter(|o| string(&o["label"]).to_lowercase().contains(&query))
@@ -834,197 +939,121 @@ impl Card {
                     .iter()
                     .map(|o| edit(n, toggle(val, &o["value"], multi)))
                     .collect::<Vec<_>>();
-                let checked = |opt: &&V| array(val).contains(&opt["value"]);
-                if !chips && !multi && !options.is_empty() {
-                    let selected = options.iter().position(checked).unwrap_or(options.len());
-                    let names = options
-                        .iter()
-                        .map(|o| o["label"].as_str().unwrap_or(""))
-                        .collect::<Vec<_>>();
-                    d = d.child(
-                        ui::forms::radios(
-                            ("radio", i),
-                            &label,
-                            &names,
-                            selected,
-                            p,
-                            move |index, w, cx| {
-                                if active && let Some(change) = changes.get(index) {
-                                    send(change.clone(), w, cx)
-                                }
-                            },
-                        )
-                        .when(!active, |b| b.opacity(0.6)),
-                    );
-                } else {
-                    let mut group = div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(5.))
-                        .when(!chips, |d| d.flex_col());
-                    for (k, (opt, change)) in options.iter().zip(changes).enumerate() {
-                        let key = format!("pick-{i}-{k}");
-                        let name = string(&opt["label"]);
-                        if chips {
-                            group =
-                                group.child(button(key, name, change).when(checked(opt), |b| {
-                                    b.bg(rgb(p.hover)).text_color(rgb(p.ink))
-                                }))
-                        } else {
-                            let send = v.send.clone();
-                            group = group.child(
-                                ui::forms::Toggle::CheckBox
-                                    .render(
-                                        SharedString::from(key),
-                                        &name,
-                                        checked(opt),
-                                        p,
-                                        move |_, w, cx| {
-                                            if active {
-                                                send(change.clone(), w, cx)
-                                            }
-                                        },
-                                    )
-                                    .when(!active, |b| b.opacity(0.6)),
-                            )
-                        }
+                let names = options
+                    .iter()
+                    .map(|o| string(&o["label"]))
+                    .collect::<Vec<_>>();
+                let checked = options
+                    .iter()
+                    .map(|o| array(val).contains(&o["value"]))
+                    .collect::<Vec<_>>();
+                let press = move |k: usize, w: &mut Window, cx: &mut App| {
+                    if active && let Some(change) = changes.get(k) {
+                        send(change.clone(), w, cx)
                     }
-                    d = d.child(group)
+                };
+                if c["displayStyle"] != "chips" {
+                    d = d.child(ui::forms::choice_rows(
+                        ("choices", i),
+                        &label,
+                        &names,
+                        &checked,
+                        multi,
+                        !active,
+                        p,
+                        press,
+                    ))
+                } else if multi {
+                    d = d.child(ui::forms::toggles(
+                        ("choices", i),
+                        &label,
+                        &names,
+                        &checked,
+                        !active,
+                        p,
+                        press,
+                    ))
+                } else {
+                    let selected = checked.iter().position(|on| *on).unwrap_or(names.len());
+                    let segments = names
+                        .iter()
+                        .enumerate()
+                        .map(|(k, name)| ui::forms::Segment {
+                            label: name.clone(),
+                            disabled: !active && k != selected,
+                        })
+                        .collect();
+                    d = d.child(ui::forms::segmented(
+                        ("choices", i),
+                        &label,
+                        segments,
+                        selected,
+                        ui::forms::SegmentStyle::Chat,
+                        p,
+                        press,
+                    ))
                 }
             }
             "Slider" => {
                 let min = c["min"].as_f64().unwrap_or(0.);
                 let max = c["max"].as_f64().unwrap_or(100.).max(min);
                 let x = val.as_f64().unwrap_or(min).clamp(min, max);
-                let step = (max - min) / c["steps"].as_f64().unwrap_or(100.).max(1.);
-                let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
-                let rect = bounds.clone();
-                let path = n.path.clone();
-                let component = n.id.clone();
-                let slide = move |pos: Point<Pixels>, w: &mut Window, cx: &mut App| {
-                    let b = bounds.get();
-                    if !active || step <= 0. || b.size.width <= px(0.) {
-                        return;
-                    }
-                    let f = ((pos.x - b.left()) / b.size.width).clamp(0., 1.) as f64;
-                    let y = (min + ((max - min) * f / step).round() * step).clamp(min, max);
-                    send(
-                        Action::Card(Interaction::Edit {
-                            component: component.clone(),
-                            path: path.clone(),
-                            value: json!(y),
-                        }),
-                        w,
-                        cx,
+                let steps = c["steps"].as_f64().filter(|s| *s >= 1.);
+                let span = (max - min).max(f64::EPSILON);
+                let (path, component) = (n.path.clone(), n.id.clone());
+                let rail = ui::forms::range(
+                    ("slider", i),
+                    &label,
+                    settled(x).to_string(),
+                    ((x - min) / span) as f32,
+                    (1. / steps.unwrap_or(100.)) as f32,
+                    !active,
+                    p,
+                    move |f, w, cx| {
+                        let mut y = min + span * f as f64;
+                        if let Some(steps) = steps {
+                            y = min + ((y - min) / (span / steps)).round() * (span / steps);
+                        }
+                        send(
+                            Action::Card(Interaction::Edit {
+                                component: component.clone(),
+                                path: path.clone(),
+                                value: json!(settled(y.clamp(min, max))),
+                            }),
+                            w,
+                            cx,
+                        )
+                    },
+                );
+                d = d
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .justify_between()
+                            .gap(px(12.))
+                            .mb(px(6.))
+                            .child(field_label(label.clone(), p))
+                            .child(
+                                ui::rows::text(settled(x).to_string(), 13., 18., p.ink)
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            ),
                     )
-                };
-                let start = slide.clone();
-                let rail = div()
-                    .flex_1()
-                    .cursor_pointer()
-                    .py(px(10.))
-                    .child(track(fraction(&json!(x - min), &json!(max - min)), p))
-                    .on_children_prepainted(move |b, _, _| {
-                        if let Some(first) = b.first() {
-                            rect.set(*first)
-                        }
-                    })
-                    .on_mouse_down(MouseButton::Left, move |e, w, cx| start(e.position, w, cx))
-                    .on_mouse_move(move |e, w, cx| {
-                        if e.pressed_button == Some(MouseButton::Left) {
-                            slide(e.position, w, cx)
-                        }
-                    });
-                d = d.child(format!("{label}  {x}")).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(button(
-                            format!("minus-{i}"),
-                            "−".into(),
-                            edit(n, json!((x - step).max(min))),
-                        ))
-                        .child(rail)
-                        .child(button(
-                            format!("plus-{i}"),
-                            "+".into(),
-                            edit(n, json!((x + step).min(max))),
-                        )),
-                )
+                    .child(rail)
             }
-            "TextField" | "DateTimeInput" => {
+            "TextField" => {
                 if let Some((e, _)) = v.editors.borrow().get(&(n.id.clone(), n.path.clone())) {
-                    let date = name == "DateTimeInput";
-                    let label = if date && label.is_empty() {
-                        "Date".to_owned()
-                    } else {
-                        label
-                    };
-                    let dark = p.stage == ui::theme::DARK.stage;
                     let invalid = e.read(cx).error.is_some();
-                    let mut control = div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .min_w_0()
-                        .w_full()
-                        .border_1()
-                        .rounded(px(4.))
-                        .border_color(rgb(if invalid { 0xfb2c36 } else { p.rail }))
-                        .bg(rgb(if active && dark {
-                            0x09090b
-                        } else if active {
-                            p.stage
-                        } else {
-                            p.hover
-                        }))
-                        .px(px(8.))
-                        .py(px(6.))
-                        .gap(px(6.))
+                    let mut control = field_box(active, invalid, v.focuses(n), p)
                         .child(div().min_w_0().flex_1().child(e.clone()));
-                    if date {
-                        let slot = v.dialog.clone();
-                        let time = c["enableTime"] == true && c["enableDate"] != true;
-                        let path = if time {
-                            "M12 7v5l3 2M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"
-                        } else {
-                            crate::icons::path("calendarToday")
-                        };
-                        control = control.when(active, |d| {
-                            d.child(
-                                ui::rows::button(
-                                    ("pick-date", i),
-                                    "Choose date or time",
-                                    p,
-                                    move |_, w, cx| dialog::request(&slot, i, w, cx),
-                                )
-                                .size(px(18.))
-                                .justify_center()
-                                .child(ui::icons::icon(
-                                    &format!(r#"<path d="{path}"/>"#),
-                                    13.,
-                                    p.ink,
-                                )),
-                            )
-                        });
-                    }
-                    let hint = if date {
-                        match (c["enableTime"] == true, c["enableDate"] == true) {
-                            (true, true) => "YYYY-MM-DDTHH:MM",
-                            (true, false) => "--:--",
-                            _ => "YYYY-MM-DD",
-                        }
-                        .to_string()
-                    } else {
-                        string(&c["placeholder"])
-                    };
+                    let hint = string(&c["placeholder"]);
                     if e.read(cx).value().is_empty() && !hint.is_empty() {
                         control = control.child(
                             ui::rows::text(hint, 13., 18., p.muted)
                                 .absolute()
                                 .top(px(6.))
                                 .left(px(8.))
-                                .right(px(26.))
+                                .right(px(8.))
                                 .truncate(),
                         );
                     }
@@ -1032,14 +1061,72 @@ impl Card {
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .when(!label.is_empty(), |d| {
-                            d.child(
-                                ui::rows::text(label, 12., 16., p.button)
-                                    .font_weight(FontWeight::BOLD),
-                            )
-                        })
+                        .when(!label.is_empty(), |d| d.child(field_label(label, p)))
                         .child(control);
                 }
+            }
+            "DateTimeInput" => {
+                let key = (n.id.clone(), n.path.clone());
+                let label = if label.is_empty() {
+                    "Date".to_owned()
+                } else {
+                    label
+                };
+                let value = date_field(c, &string(val));
+                let (day, time) = date_and_time(&value);
+                let invalid = active && v.touched.borrow().contains(&key) && n.error.is_some();
+                let mut control = field_box(active, invalid, false, p);
+                let dated = c["enableDate"] == true || c["enableTime"] != true;
+                if dated {
+                    let (shown, ink) = match day {
+                        Some(day) => (day.format("%m/%d/%Y").to_string(), p.ink),
+                        None => ("mm/dd/yyyy".to_owned(), p.muted),
+                    };
+                    let shown = ui::rows::text(shown, 13., 18., ink);
+                    let slot = v.dialog.clone();
+                    control = control.child(if active {
+                        ui::rows::button(
+                            ("pick-date", i),
+                            format!("{label}: choose date"),
+                            p,
+                            move |_, w, cx| dialog::request(&slot, i, w, cx),
+                        )
+                        .flex_1()
+                        .justify_start()
+                        .h(px(18.))
+                        .child(shown)
+                        .into_any_element()
+                    } else {
+                        shown.flex_1().into_any_element()
+                    });
+                }
+                if c["enableTime"] == true
+                    && let Some((clock, _)) = v.clocks.borrow().get(&key)
+                {
+                    control = control.child(if active {
+                        div()
+                            .flex_none()
+                            .pr(px(2.))
+                            .h(px(18.))
+                            .flex()
+                            .items_center()
+                            .child(clock.clone())
+                            .into_any_element()
+                    } else {
+                        let format = if v.clock24 { "%H : %M" } else { "%I : %M %p" };
+                        let shown = time.map_or_else(
+                            || "-- : --".to_owned(),
+                            |time| time.format(format).to_string(),
+                        );
+                        ui::rows::text(shown, 13., 18., p.ink).into_any_element()
+                    });
+                }
+                d = d
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(field_label(label, p))
+                    .child(control);
             }
             "Icon" => {
                 let path = crate::icons::path(&string(&c["name"]));
@@ -1151,6 +1238,43 @@ impl Card {
         }
         d.into_any_element()
     }
+}
+fn field_label(label: String, p: ui::theme::Palette) -> Div {
+    ui::rows::text(label, 12., 16., p.button).font_weight(FontWeight::BOLD)
+}
+/// The chat's 32 pixel field: white to type in, grey once it is read only.
+fn field_box(active: bool, invalid: bool, focused: bool, p: ui::theme::Palette) -> Div {
+    let dark = p.stage == ui::theme::DARK.stage;
+    let edge = match (invalid, focused, dark) {
+        (true, ..) => 0xfb2c36,
+        (false, true, false) => p.ink,
+        (false, true, true) => 0xd4d4d8,
+        _ => p.rail,
+    };
+    let ring = match (invalid, dark) {
+        (true, false) => 0xfb2c3626,
+        (true, true) => 0xfb2c3633,
+        (false, false) => 0x1018281a,
+        (false, true) => 0xffffff1a,
+    };
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .min_w_0()
+        .w_full()
+        .px(px(8.))
+        .py(px(6.))
+        .border_1()
+        .rounded(px(4.))
+        .border_color(rgb(edge))
+        .when(focused, |d| d.shadow(ui::theme::ring(ring, 2.)))
+        .bg(rgb(match (active, dark) {
+            (true, true) => 0x09090b,
+            (true, false) => p.stage,
+            _ => p.hover,
+        }))
 }
 fn track(f: f32, p: ui::theme::Palette) -> Div {
     div()

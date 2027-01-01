@@ -547,15 +547,18 @@ pub fn segmented(
                 cx.stop_propagation()
             })
             .child(
-                div()
-                    .text_size(px(10.))
-                    .line_height(px(15.))
-                    .font_weight(if chat {
-                        FontWeight::BOLD
-                    } else {
-                        FontWeight::SEMIBOLD
-                    })
-                    .child(shown),
+                if chat {
+                    crate::rows::letterspaced(&shown, 1.)
+                } else {
+                    div().child(shown)
+                }
+                .text_size(px(10.))
+                .line_height(px(15.))
+                .font_weight(if chat {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::SEMIBOLD
+                }),
             );
             Pill {
                 index: i,
@@ -566,6 +569,363 @@ pub fn segmented(
                 control,
             }
         }))
+}
+
+/// The chat toggle of which several may be on at once.
+pub fn toggles(
+    id: impl Into<ElementId>,
+    label: &str,
+    choices: &[String],
+    on: &[bool],
+    disabled: bool,
+    p: Palette,
+    press: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let dark = p.stage == DARK.stage;
+    let press = Rc::new(press);
+    div()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(label.to_owned())
+        .flex()
+        .flex_wrap()
+        .flex_none()
+        .self_start()
+        .max_w_full()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(if dark {
+            rgb(p.rail).alpha(0.5)
+        } else {
+            rgb(p.line)
+        })
+        .bg(rgb(if dark { p.line } else { 0xf3f4f6 }))
+        .children(choices.iter().enumerate().map(|(i, name)| {
+            let press = press.clone();
+            let selected = on.get(i) == Some(&true);
+            let off = disabled && !selected;
+            let surface = p.on(Interaction::Selected);
+            let control = button(i, name.clone(), surface, move |_, w, cx| {
+                if !disabled {
+                    press(i, w, cx)
+                }
+            })
+            .aria_toggled(toggled(selected))
+            .justify_center()
+            .px(px(10.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .when(off, |d| d.opacity(0.5))
+            .when(disabled, |d| d.cursor_default())
+            .child(
+                crate::rows::letterspaced(&name.to_uppercase(), 1.)
+                    .text_size(px(10.))
+                    .line_height(px(15.))
+                    .font_weight(FontWeight::BOLD),
+            );
+            Pill {
+                index: i,
+                selected,
+                disabled: off,
+                chat: true,
+                palette: p,
+                control,
+            }
+        }))
+}
+
+/// The browser's radio or check box, 14 pixels.
+pub fn mark(on: bool, multi: bool, disabled: bool, p: Palette) -> Div {
+    let dark = p.stage == DARK.stage;
+    let fill = if disabled {
+        if dark { 0x71717a } else { 0x808080 }
+    } else {
+        p.accent
+    };
+    let mark = div()
+        .flex_none()
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_else(multi, |d| d.rounded(px(3.)), |d| d.rounded_full());
+    if !on {
+        return mark
+            .border_1()
+            .border_color(rgb(if dark { 0x52525b } else { 0xd1d1d1 }))
+            .bg(rgb(if dark { 0x27272a } else { 0xffffff }));
+    }
+    let within = p.stage;
+    mark.bg(rgb(fill)).child(if multi {
+        icon(
+            r#"<path stroke-width="4" d="M5 13l4 4L19 7"/>"#,
+            12.,
+            within,
+        )
+        .into_any_element()
+    } else {
+        div()
+            .size(px(5.))
+            .rounded_full()
+            .bg(rgb(within))
+            .into_any_element()
+    })
+}
+
+/// A choice of a chat card as a full-width bordered row: radios, or check
+/// boxes when several may be picked.
+pub fn choice_rows(
+    id: impl Into<ElementId>,
+    label: &str,
+    names: &[String],
+    checked: &[bool],
+    multi: bool,
+    disabled: bool,
+    p: Palette,
+    change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let dark = p.stage == DARK.stage;
+    let change = Rc::new(change);
+    let n = names.len();
+    div()
+        .id(id)
+        .role(if multi { Role::Group } else { Role::RadioGroup })
+        .aria_label(label.to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .children(names.iter().enumerate().map(|(i, name)| {
+            let pick = change.clone();
+            let arrow = change.clone();
+            let on = checked.get(i) == Some(&true);
+            let (edge, fill, ink) = match (on, dark) {
+                (true, false) => (p.ink, 0xf9fafb, p.ink),
+                (true, true) => (0xe4e4e7, 0x232326, 0xffffff),
+                (false, false) => (p.rail, 0xffffff, 0x364153),
+                (false, true) => (p.rail, 0x09090b, 0xd4d4d8),
+            };
+            button(i, name.clone(), p, move |_, w, cx| {
+                if !disabled {
+                    pick(i, w, cx)
+                }
+            })
+            .role(if multi {
+                Role::CheckBox
+            } else {
+                Role::RadioButton
+            })
+            .aria_toggled(toggled(on))
+            .w_full()
+            .gap(px(10.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(edge))
+            .bg(rgb(fill))
+            .when(disabled, |d| d.cursor_default())
+            .when(disabled && !on, |d| d.opacity(0.5))
+            .when(!multi, |d| {
+                d.on_key_down(move |e, w, cx| {
+                    let forward = match e.keystroke.key.as_str() {
+                        "right" | "down" => true,
+                        "left" | "up" => false,
+                        _ => return,
+                    };
+                    let j = (i + if forward { 1 } else { n - 1 }) % n;
+                    for _ in 0..j.abs_diff(i) {
+                        if j > i {
+                            w.focus_next(cx)
+                        } else {
+                            w.focus_prev(cx)
+                        }
+                    }
+                    if !disabled {
+                        arrow(j, w, cx)
+                    }
+                    cx.stop_propagation()
+                })
+            })
+            .child(mark(on, multi, disabled, p))
+            .child(
+                text(name.clone(), 13., 18., ink)
+                    .min_w_0()
+                    .when(on, |d| d.font_weight(FontWeight::MEDIUM)),
+            )
+        }))
+}
+
+/// A card's check box and its label.
+pub fn check_row(
+    id: impl Into<ElementId>,
+    label: &str,
+    on: bool,
+    disabled: bool,
+    p: Palette,
+    change: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    button(id, label.to_owned(), p, move |_, w, cx| {
+        if !disabled {
+            change(w, cx)
+        }
+    })
+    .role(Role::CheckBox)
+    .aria_toggled(toggled(on))
+    .self_start()
+    .gap(px(8.))
+    .min_h(px(20.))
+    .rounded(px(4.))
+    .when(disabled, |d| d.cursor_default())
+    .child(mark(on, true, disabled, p))
+    .child(text(label.to_owned(), 13., 18., p.ink).min_w_0())
+}
+
+/// Where a key moves a range, both as fractions of it.
+pub fn range_key(key: &str, fraction: f32, step: f32) -> Option<f32> {
+    let page = step.max(0.1);
+    let moved = match key {
+        "left" | "down" => fraction - step,
+        "right" | "up" => fraction + step,
+        "pagedown" => fraction - page,
+        "pageup" => fraction + page,
+        "home" => 0.,
+        "end" => 1.,
+        _ => return None,
+    };
+    Some(moved.clamp(0., 1.))
+}
+
+const THUMB: f32 = 18.;
+
+struct RangeDrag(ElementId);
+
+/// A range as the browser draws it: a thin track filled up to a round
+/// handle, clicked, dragged or moved with the keys.
+pub fn range(
+    id: impl Into<ElementId>,
+    label: &str,
+    value: String,
+    fraction: f32,
+    step: f32,
+    disabled: bool,
+    p: Palette,
+    set: impl Fn(f32, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let dark = p.stage == DARK.stage;
+    let id = id.into();
+    let bounds = Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
+    let region = bounds.clone();
+    let set = Rc::new(set);
+    let to = |x: gpui::Pixels, b: gpui::Bounds<gpui::Pixels>| {
+        let travel = b.size.width - px(THUMB);
+        (travel > px(0.)).then(|| ((x - b.left() - px(THUMB / 2.)) / travel).clamp(0., 1.))
+    };
+    let (fill, rest, thumb, edge) = match (disabled, dark) {
+        (false, false) => (p.accent, 0xd1d1d1, 0xffffff, 0xc4c4c4),
+        (false, true) => (p.accent, 0x3a3a3f, 0xd4d4d4, 0xa1a1aa),
+        (true, false) => (0x808080, 0xe6e6e6, 0xf2f2f2, 0xd1d1d1),
+        (true, true) => (0x71717a, 0x2c2c30, 0x52525b, 0x52525b),
+    };
+    let (down, drag, keys) = (set.clone(), set.clone(), set);
+    let own = id.clone();
+    div()
+        .on_children_prepainted(move |children, _, _| {
+            if let Some(b) = children.first() {
+                region.set(*b)
+            }
+        })
+        .id(id.clone())
+        .role(Role::Slider)
+        .aria_label(label.to_owned())
+        .aria_value(value)
+        .w_full()
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(16.))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(5.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(rgb(rest))
+                        .child(
+                            div()
+                                .w(gpui::relative(fraction))
+                                .h_full()
+                                .rounded_full()
+                                .bg(rgb(fill)),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-1.))
+                        .left(gpui::relative(fraction))
+                        .ml(px(-THUMB * fraction))
+                        .size(px(THUMB))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(edge))
+                        .bg(rgb(thumb)),
+                ),
+        )
+        .when(disabled, |d| {
+            d.a11y_synthetic_children(crate::rows::disabled)
+        })
+        .when(!disabled, |d| {
+            d.focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .rounded_full()
+                .focus_visible(move |d| {
+                    let ring = if dark { 0xffffff40 } else { 0x10182833 };
+                    d.shadow(crate::theme::ring(ring, 2.))
+                })
+                .on_mouse_down(gpui::MouseButton::Left, move |e, w, cx| {
+                    if let Some(f) = to(e.position.x, bounds.get()) {
+                        down(f, w, cx)
+                    }
+                })
+                .on_drag(RangeDrag(own.clone()), |_, _, _, cx| {
+                    cx.new(|_| gpui::Empty)
+                })
+                .on_drag_move::<RangeDrag>(move |e, w, cx| {
+                    if e.drag(cx).0 == own
+                        && let Some(f) = to(e.event.position.x, e.bounds)
+                    {
+                        drag(f, w, cx)
+                    }
+                })
+                .on_key_down(move |e, w, cx| {
+                    if e.keystroke.modifiers != Modifiers::default() {
+                        return;
+                    }
+                    if let Some(f) = range_key(e.keystroke.key.as_str(), fraction, step) {
+                        keys(f, w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation()
+                    }
+                })
+        })
+}
+
+#[::core::prelude::v1::test]
+fn range_keys_step_and_stop_at_the_ends() {
+    assert_eq!(range_key("right", 0.5, 0.25), Some(0.75));
+    assert_eq!(range_key("down", 0.5, 0.25), Some(0.25));
+    assert_eq!(range_key("pageup", 0.5, 0.01), Some(0.6));
+    assert_eq!(range_key("pagedown", 0.5, 0.25), Some(0.25));
+    assert_eq!(range_key("left", 0., 0.25), Some(0.));
+    assert_eq!(range_key("home", 0.5, 0.25), Some(0.));
+    assert_eq!(range_key("end", 0.5, 0.25), Some(1.));
+    assert_eq!(range_key("a", 0.5, 0.25), None);
 }
 
 #[::core::prelude::v1::test]
@@ -823,6 +1183,7 @@ impl Render for Select {
                         p.ink,
                     )
                     .when(self.compact, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(self.bare.is_some(), |d| d.font_weight(FontWeight::NORMAL))
                     .when(self.bare.is_none(), |d| d.flex_1().truncate()),
                 )
                 .when(self.bare.is_none(), |d| {
@@ -1064,6 +1425,24 @@ impl ClockInput {
             p,
         }
     }
+    /// Follows the value and the colours of what holds it.
+    pub fn follow(&mut self, time: Option<NaiveTime>, p: Palette, cx: &mut Context<Self>) {
+        if self.p.stage != p.stage {
+            self.p = p;
+            for part in &self.parts {
+                part.update(cx, |part, cx| {
+                    part.p = p;
+                    cx.notify()
+                });
+            }
+            cx.notify()
+        }
+        if self.time != time && time.is_some() {
+            self.time = time;
+            self.show(cx);
+            cx.notify()
+        }
+    }
     fn show(&mut self, cx: &mut Context<Self>) {
         for (part, (_, _, current)) in self.parts.iter().zip(clock_parts(self.time, self.clock24)) {
             if let Some(current) = current {
@@ -1083,8 +1462,7 @@ impl Render for ClockInput {
             .gap(px(2.));
         for (i, part) in self.parts.iter().enumerate() {
             if i == 1 {
-                clock = clock
-                    .child(text(":", self.size, 15., self.p.ink).font_weight(FontWeight::SEMIBOLD));
+                clock = clock.child(text(":", self.size, 15., self.p.ink));
             }
             clock = clock.child(div().when(i == 2, |d| d.ml(px(4.))).child(part.clone()));
         }

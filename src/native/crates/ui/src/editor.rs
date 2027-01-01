@@ -105,6 +105,7 @@ pub struct Editor {
     pub(crate) readonly: bool,
     pub(crate) toolbar: bool,
     pub(crate) compact: bool,
+    on_field: bool,
     /// Keep the field border and reserve the left inset for a leading icon.
     pub leading_icon: bool,
     mac: bool,
@@ -155,6 +156,7 @@ impl Editor {
             readonly: false,
             toolbar: false,
             compact: false,
+            on_field: false,
             leading_icon: false,
             mac: cfg!(target_os = "macos"),
             manual_scroll: false,
@@ -171,6 +173,10 @@ impl Editor {
             height: 18.,
         });
         v
+    }
+    /// The field around it is the caller's, its background and focus too.
+    pub fn on_field(&mut self) {
+        self.on_field = true;
     }
     /// The text alone, for a caller that draws the field around it.
     pub fn unframed(&mut self) {
@@ -852,7 +858,7 @@ impl Render for Editor {
             // The outer field already paints its focus border. A shadow on
             // the transparent text canvas fills it with the focus colour.
             .when(
-                self.inline.is_some() && !self.compact && !self.leading_icon,
+                self.inline.is_some() && !self.compact && !self.leading_icon && !self.on_field,
                 |d| d.bg(rgb(p.stage)).focus_visible(crate::rows::focus_ring),
             )
             .aria_value(display)
@@ -985,6 +991,7 @@ impl Render for Editor {
                 ))
             })
             .when(borderless, |d| d.border_0().bg(rgb(p.stage)))
+            .when(borderless && self.on_field, |d| d.bg(rgba(0)))
             .when(self.disabled && self.inline.is_none(), |d| d.opacity(0.5))
             .child(
                 div()
