@@ -285,6 +285,7 @@ dependencies = [
  "guest",
  "icu_properties",
  "serde_json",
+ "sys-locale",
  "system",
  "terminal",
  "tokio",

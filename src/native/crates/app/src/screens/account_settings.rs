@@ -4,6 +4,7 @@
 
 //! V005 · Account-wide preferences and server-provided settings tabs.
 use super::{account::*, account_delete, account_notifications, account_organization, billing};
+use crate::shell::AccountClock;
 use gpui::{FontWeight, Role, div, rgb};
 const ORG: &str = "addon-authn-organization";
 const BILLING: &str = "addon-stripe-billing";
@@ -79,11 +80,15 @@ fn general(p: &Page, cx: &Ctx<Page>) -> View {
                 .on_click(cx.listener(move |p, _, _, cx| {
                     let patch = json!({"display":{"timeFormat":key}});
                     if p.demo {
-                        p.data["settings"]["settings"]["display"] = patch["display"].clone()
+                        p.data["settings"]["settings"]["display"] = patch["display"].clone();
+                        cx.set_global(AccountClock::new(key))
                     } else {
                         p.run(
                             request!(r::put_account_settings(&Default::default()).json(&patch)),
-                            |p, v, _| p.data["settings"] = v,
+                            move |p, v, cx| {
+                                p.data["settings"] = v;
+                                cx.set_global(AccountClock::new(key));
+                            },
                             cx,
                         )
                     }
@@ -92,7 +97,11 @@ fn general(p: &Page, cx: &Ctx<Page>) -> View {
         )
     }
     let clock = chrono::Local::now()
-        .format(if format == "24h" { "%H:%M" } else { "%I:%M %p" })
+        .format(if AccountClock::new(format).0 {
+            "%H:%M"
+        } else {
+            "%I:%M %p"
+        })
         .to_string();
     col()
         .gap(px(8.))

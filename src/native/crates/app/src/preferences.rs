@@ -130,3 +130,54 @@ fn follows_native_appearance() {
     assert!(!dark(Light) && !dark(VibrantLight));
     assert!(dark(Dark) && dark(VibrantDark));
 }
+
+/// The browser option uses the desktop locale's hour cycle. An explicit
+/// account choice always wins, even when month names are in English.
+#[derive(Clone, Copy)]
+pub(crate) struct AccountClock(pub bool);
+impl gpui::Global for AccountClock {}
+impl AccountClock {
+    pub fn new(format: &str) -> Self {
+        static DEFAULT: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| locale_24(&sys_locale::get_locale().unwrap_or_default()));
+        Self(match format {
+            "24h" => true,
+            "12h" => false,
+            _ => *DEFAULT,
+        })
+    }
+}
+
+fn locale_24(locale: &str) -> bool {
+    const HOUR_12: &str =
+        "AE AG AL AR AS AU BB BD BH BM BN BO BQ BS BT CA CC CL CO CR CU CW CY DJ DM
+        DO DZ EC EG EH ER ET FJ FM GD GH GM GR GT GU GY HK HN HT IN IQ JM JO KH KI
+        KN KP KR KW KY LB LC LR LS LY MH MO MP MR MV MW MX MY NA NI NZ OM PA PE PG
+        PH PK PR PS PW PY QA SA SB SD SG SL SO SS SV SY SZ TC TD TK TN TO TT TV TW
+        UM US UY VC VE VG VI VU WS YE ZM";
+    let mut parts = locale.split(['-', '_']);
+    let language = parts.next().unwrap_or("");
+    let region = parts.find(|s| s.len() == 2);
+    // CLDR regional defaults, with French Canada following its language.
+    match (language, region) {
+        ("fr", Some("CA")) => true,
+        (_, Some(region)) => !HOUR_12.split_ascii_whitespace().any(|r| r == region),
+        _ => !matches!(
+            language,
+            "" | "C" | "en" | "ar" | "ko" | "hi" | "bn" | "el" | "ur" | "fil"
+        ),
+    }
+}
+
+#[test]
+fn clock_precedence() {
+    assert!(AccountClock::new("24h").0);
+    assert!(!AccountClock::new("12h").0);
+    assert_eq!(AccountClock::new("browser").0, AccountClock::new("").0);
+    for locale in ["fr-CA", "en-GB", "de", "zh-Hans-CN"] {
+        assert!(locale_24(locale))
+    }
+    for locale in ["en_CA", "en-US", "zh-Hant-TW", "en", ""] {
+        assert!(!locale_24(locale))
+    }
+}

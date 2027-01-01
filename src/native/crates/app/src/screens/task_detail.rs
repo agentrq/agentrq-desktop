@@ -577,6 +577,10 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let clock = cx
+            .try_global::<AccountClock>()
+            .copied()
+            .unwrap_or_else(|| AccountClock::new("browser"));
         let replies = self.board.replies(key, false);
         let thread = self.threads.get_mut(key).unwrap();
         if thread.chat.hidden.contains(&i) {
@@ -665,12 +669,11 @@ impl Desktop {
             }
             let who = if m.mine { "You" } else { "Agent" };
             let label = if let Some(created) = m.created {
-                let elapsed = chrono::Utc::now().timestamp() - created.timestamp();
-                let age = if elapsed < 60 {
-                    "JUST NOW".into()
-                } else {
-                    format!("{} AGO", crate::records::relative(elapsed).to_uppercase())
-                };
+                let age = message_age(
+                    created.with_timezone(&chrono::Local).fixed_offset(),
+                    chrono::Local::now().fixed_offset(),
+                    clock,
+                );
                 format!("{who} · {age}")
             } else {
                 who.to_owned()
@@ -731,7 +734,7 @@ impl Desktop {
                                     .child(copy),
                             ),
                     )
-                    .child(timeline(m, p, narrow));
+                    .child(timeline(m, p, narrow, clock));
             }
             let folded = thread.body_folded;
             let target = key.clone();
@@ -779,7 +782,7 @@ impl Desktop {
             if folded {
                 return body
                     .child(block.child(text(m.text.clone(), 11., 16., p.quiet).truncate()))
-                    .child(timeline(m, p, narrow));
+                    .child(timeline(m, p, narrow, clock));
             }
             task_box = Some(
                 block
@@ -1143,7 +1146,7 @@ impl Desktop {
         if m.metadata["type"] == "draft" {
             tools = None;
         }
-        body.when(i == 0, |d| d.child(timeline(m, p, narrow)))
+        body.when(i == 0, |d| d.child(timeline(m, p, narrow, clock)))
             .children(tools)
     }
     fn composer(
@@ -1955,19 +1958,91 @@ fn elapsed_excludes_before_start_and_after_close() {
     assert_eq!(duration(187200), "2d 4h");
 }
 
-fn timeline(m: &Message, p: Palette, narrow: bool) -> Div {
+fn message_age(at: Stamp, now: Stamp, clock: AccountClock) -> String {
+    match (now - at).num_milliseconds() {
+        -59999..=59999 => "JUST NOW".into(),
+        ms @ 60000..=3599999 => format!("{}M AGO", ms / 60000),
+        ms @ 3600000..=86399999 => format!("{}H AGO", ms / 3600000),
+        _ => at
+            .format(if clock.0 {
+                "%b %-d, %H:%M"
+            } else {
+                "%b %-d, %I:%M %p"
+            })
+            .to_string(),
+    }
+}
+
+#[test]
+fn message_dates_keep_the_rolling_day() {
+    let now = Stamp::parse_from_rfc3339("2027-01-01T00:00:00Z").unwrap();
+    for (seconds, label) in [
+        (-60, "Jan 1, 00:01"),
+        (-59, "JUST NOW"),
+        (59, "JUST NOW"),
+        (60, "1M AGO"),
+        (3600, "1H AGO"),
+        (86399, "23H AGO"),
+        (86400, "Dec 31, 00:00"),
+    ] {
+        assert_eq!(
+            message_age(
+                now - chrono::Duration::seconds(seconds),
+                now,
+                AccountClock(true)
+            ),
+            label
+        );
+    }
+    assert_eq!(
+        message_age(now - chrono::Duration::days(1), now, AccountClock(false)),
+        "Dec 31, 12:00 AM"
+    );
+}
+
+fn transition_time(at: Stamp, now: Stamp, clock: AccountClock) -> String {
+    let today = at.date_naive() == now.date_naive();
+    at.format(match (today, clock.0) {
+        (true, true) => "%H:%M",
+        (true, false) => "%I:%M %p",
+        (false, true) => "%b %-d, %H:%M",
+        (false, false) => "%b %-d, %I:%M %p",
+    })
+    .to_string()
+}
+
+#[test]
+fn transition_dates_use_local_calendar_days() {
+    let now = Stamp::parse_from_rfc3339("2027-01-01T00:00:20+02:00").unwrap();
+    let prior = now - chrono::Duration::seconds(21);
+    assert_eq!(
+        transition_time(prior, now, AccountClock(true)),
+        "Dec 31, 23:59"
+    );
+    assert_eq!(
+        transition_time(prior, now, AccountClock(false)),
+        "Dec 31, 11:59 PM"
+    );
+    assert_eq!(transition_time(now, now, AccountClock(true)), "00:00");
+    assert_eq!(transition_time(now, now, AccountClock(false)), "12:00 AM");
+}
+
+fn timeline(m: &Message, p: Palette, narrow: bool, clock: AccountClock) -> Div {
     let Some(states) = m.metadata["transitions"]
         .as_array()
         .filter(|a| !a.is_empty())
     else {
         return div().h(px(14.));
     };
-    let now = chrono::Utc::now().fixed_offset();
+    let now = chrono::Local::now().fixed_offset();
     let times = states
         .iter()
         .filter_map(|item| {
             let time = Stamp::parse_from_rfc3339(item["createdAt"].as_str()?).ok()?;
-            Some((item["toState"].as_str()?, time))
+            Some((
+                item["toState"].as_str()?,
+                time.with_timezone(&chrono::Local).fixed_offset(),
+            ))
         })
         .collect::<Vec<_>>();
     let mut worked = 0;
@@ -2039,8 +2114,23 @@ fn timeline(m: &Message, p: Palette, narrow: bool) -> Div {
             "paused" => "Paused",
             state => label(state),
         };
+        let time = transition_time(*start, now, clock);
+        let mut title = format!("{name} · {time}");
+        if !closed {
+            title.push_str(&format!(" · {}", duration(secs)));
+        }
+        if let Some(by) = states
+            .get(i)
+            .and_then(|item| item["by"].as_str())
+            .filter(|by| !by.is_empty())
+        {
+            title.push_str(&format!(" · by {by}"));
+        }
         line = line.child(
             column()
+                .id(("transition", i))
+                .aria_label(title.clone())
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(title.clone(), p)).into())
                 .min_w(px(if narrow { 20. } else { 72. }))
                 .when(!current, |d| d.flex_1())
                 .when(current, |d| d.flex_none())
@@ -2053,15 +2143,7 @@ fn timeline(m: &Message, p: Palette, narrow: bool) -> Div {
                         ink,
                         FontWeight::BOLD,
                     ))
-                    .child(text(
-                        start
-                            .with_timezone(&chrono::Local)
-                            .format("%I:%M %p")
-                            .to_string(),
-                        9.,
-                        11.,
-                        p.muted,
-                    ))
+                    .child(text(time, 9., 11.25, p.muted).whitespace_nowrap())
                 }),
         );
     }

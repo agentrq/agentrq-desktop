@@ -32,6 +32,7 @@ pub(crate) mod keyboard;
 #[path = "preferences.rs"]
 mod preferences;
 use actions::Change;
+pub(crate) use preferences::AccountClock;
 #[path = "connection.rs"]
 mod connection;
 use crate::worker::Command;
@@ -199,6 +200,16 @@ fn fill() -> Div {
 }
 fn text(s: impl Into<SharedString>, size: f32, line: f32, color: u32) -> Div {
     ui::rows::text(s, size, line, color)
+}
+struct Tooltip(String, Palette);
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        text(self.0.clone(), 12., 16., self.1.stage)
+            .bg(rgb(self.1.ink))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(4.))
+    }
 }
 fn button(
     id: impl Into<ElementId>,

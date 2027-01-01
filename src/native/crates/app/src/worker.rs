@@ -63,6 +63,7 @@ pub enum Update {
         Vec<String>,
     ),
     SignedOut(bool),
+    Clock(String),
     Reconnected,
     TeamChanged(String),
     Board(Board),
@@ -566,6 +567,10 @@ async fn online(
     let mut next_overview = tokio::time::Instant::now();
     let mut latest: Option<Arc<Frame>> = None;
     let mut last_status = Status::Connecting;
+    // The initial read belongs to this session. Drop it on a profile switch.
+    let clock = async { r::get_account_settings().send(api).await };
+    tokio::pin!(clock);
+    let mut reading_clock = true;
     #[cfg(feature = "voice")]
     if let Some(store) = &local {
         let _ = out.send(voice_languages(store)).await;
@@ -576,6 +581,13 @@ async fn online(
         .unwrap_or_default();
     loop {
         let cmd = tokio::select! {
+            result = &mut clock, if reading_clock => {
+                reading_clock = false;
+                if let Some(format) = result.ok().and_then(|r| r.settings?.display?.time_format) {
+                    let _ = out.send(Update::Clock(format)).await;
+                }
+                continue;
+            }
             _ = tokio::time::sleep_until(next_overview), if refresh && previews.is_empty() => {
                 refresh=false;
                 next_overview = tokio::time::Instant::now()+std::time::Duration::from_secs(1);

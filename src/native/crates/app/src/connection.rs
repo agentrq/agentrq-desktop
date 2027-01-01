@@ -180,7 +180,16 @@ impl Desktop {
             }
             #[cfg(feature = "voice")]
             Update::VoiceLanguages(languages) => self.voice_languages = languages,
+            Update::Clock(format) => {
+                // A save made while the initial read was pending wins.
+                if !cx.has_global::<AccountClock>() {
+                    cx.set_global(AccountClock::new(&format));
+                }
+            }
             Update::SignedOut(expired) => {
+                if cx.has_global::<AccountClock>() {
+                    cx.remove_global::<AccountClock>();
+                }
                 self.announcements.clear();
                 self.cancel_voice();
                 #[cfg(feature = "voice")]
