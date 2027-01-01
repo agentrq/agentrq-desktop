@@ -62,6 +62,8 @@ pub struct View {
     /// Attachment names and server URLs belonging to the enclosing message.
     pub media: Vec<(String, String)>,
     pub conversation: bool,
+    /// Use the 13px Markdown scale of the workspace memory and skill readers.
+    pub workspace_document: bool,
     pub pano: bool,
     pub clock24: bool,
     pub audio: Option<Rc<dyn Fn(&str, Palette) -> Option<AnyElement>>>,
@@ -215,6 +217,7 @@ impl View {
             raw: Default::default(),
             zoom: Default::default(),
             conversation: false,
+            workspace_document: false,
             pano: false,
             clock24: true,
             audio: None,
@@ -581,6 +584,31 @@ impl Page<'_> {
             .into_any_element()
     }
 }
+fn heading_size(level: u8, workspace_document: bool) -> f32 {
+    // The settings readers use 1.3, 1.15, 1.05 and 1em on a 13px base.
+    let sizes = if workspace_document {
+        [16.9, 14.95, 13.65, 13.]
+    } else {
+        [18.2, 16.35, 14.7, 14.]
+    };
+    match level {
+        1..=3 => sizes[usize::from(level - 1)],
+        _ => sizes[3],
+    }
+}
+
+#[std::prelude::v1::test]
+fn workspace_headings_follow_the_reader_without_resizing_other_documents() {
+    assert_eq!(
+        [1, 2, 3, 4, 5, 6].map(|n| heading_size(n, true)),
+        [16.9, 14.95, 13.65, 13., 13., 13.]
+    );
+    assert_eq!(
+        [1, 2, 3, 4].map(|n| heading_size(n, false)),
+        [18.2, 16.35, 14.7, 14.]
+    );
+}
+
 impl Document {
     /// Render the document with the default fenced code controls.
     pub fn view(&self, v: &View) -> Div {
@@ -613,12 +641,7 @@ impl Document {
             let unmarked;
             match &b.kind {
                 Kind::Heading(n) => {
-                    let size = match n {
-                        1 => 18.2,
-                        2 => 16.35,
-                        3 => 14.7,
-                        _ => 14.,
-                    };
+                    let size = heading_size(*n, v.workspace_document);
                     top = size;
                     after = size * 0.4;
                     weight = 700;

@@ -821,6 +821,7 @@ fn viewer(
             }),
             cx,
         );
+        view.workspace_document = true;
         inline_image::install(&mut view, cx, vec![]);
         body.child(doc.view(&view))
     };
