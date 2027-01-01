@@ -799,9 +799,10 @@ impl Card {
                         } else {
                             n.children.first().copied()
                         };
+                        let name = trigger_name(inner.map(|j| &self.nodes[j].props));
                         let slot = v.dialog.clone();
                         d = d.child(
-                            ui::rows::button(("modal", i), "Open details", p, move |_, w, cx| {
+                            ui::rows::button(("modal", i), name, p, move |_, w, cx| {
                                 dialog::request(&slot, key, w, cx)
                             })
                             .border_1()
@@ -1259,6 +1260,21 @@ impl Card {
         }
         d.into_any_element()
     }
+}
+/// A modal's trigger is named by the words on it, as a button is in the web.
+fn trigger_name(face: Option<&V>) -> String {
+    face.filter(|c| c["component"] == "Text")
+        .map(|c| string(&c["text"]))
+        .filter(|text| !text.is_empty() && !marked_up(text))
+        .unwrap_or_else(|| "Open details".into())
+}
+#[::core::prelude::v1::test]
+fn a_modal_trigger_is_named_by_its_words() {
+    let text = json!({"component":"Text","text":"Read the log"});
+    assert_eq!(trigger_name(Some(&text)), "Read the log");
+    let icon = json!({"component":"Icon","name":"info"});
+    assert_eq!(trigger_name(Some(&icon)), "Open details");
+    assert_eq!(trigger_name(None), "Open details");
 }
 fn field_label(label: String, p: ui::theme::Palette) -> Div {
     ui::rows::text(label, 12., 16., p.button).font_weight(FontWeight::BOLD)
