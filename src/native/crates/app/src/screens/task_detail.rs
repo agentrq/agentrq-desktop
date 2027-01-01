@@ -476,12 +476,84 @@ use ui::editor::{Editor, EditorEvent, Mode};
 const CHAT: &str = r#"<path stroke-width="2.2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>"#;
 const WRENCH: &str = r#"<path stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 1021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.929a2.548 2.548 0 00-3.586-3.586l-6.837 5.63m5.108-.929l-4.655 5.653" />"#;
 const TOOLS: &str = r#"<mask id="task-view-tools-cut"><rect width="24" height="24" fill="white" /><path transform="translate(10.5 9) scale(.7)" d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" fill="black" stroke="black" stroke-width="8" /></mask><g mask="url(#task-view-tools-cut)"><path transform="scale(.8)" stroke-width="2.75" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></g><path transform="translate(10.5 9) scale(.7)" stroke-width="3.1" d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />"#;
+const UPLOAD: &str = r#"<path stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>"#;
 const EXPAND: &str = r#"<path stroke-width="2" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>"#;
 const PANEL: &str = r#"<path stroke-width="2" d="M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zm11 0v14"/>"#;
 const FILE: &str = r#"<path stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>"#;
 const CLIP: &str = r#"<path stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/>"#;
 impl Desktop {
     pub(super) fn conversation(
+        &mut self,
+        p: Palette,
+        pane_width: f32,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let view = self.conversation_body(p, pane_width, w, cx);
+        self.accept_files(view, p, cx)
+    }
+    /// Files dropped anywhere on a task join its next message, as in the web.
+    /// With no agent to take them, only a person's task does.
+    fn accept_files(&self, view: Div, p: Palette, cx: &Context<Self>) -> Div {
+        let Some(key) = Key::from_path(&self.path) else {
+            return view;
+        };
+        let staged = self.threads.get(&key).is_some_and(|t| t.staged.is_some());
+        let taken = !self.board.replies(&key, staged).read_only
+            && (self.board.space(&key.space).is_some_and(|s| s.connected)
+                || self.board.task(&key).is_some_and(|t| t.human || t.pending));
+        if !taken {
+            return view;
+        }
+        let dark = self.dark;
+        let overlay = column()
+            .debug_selector(|| "task-drop".into())
+            .absolute()
+            .top(px(16.))
+            .bottom(px(16.))
+            .left(px(16.))
+            .right(px(16.))
+            .items_center()
+            .justify_center()
+            .border(px(4.))
+            .border_dashed()
+            .border_color(rgb(if dark { 0x3f3f46 } else { 0xd1d5dc }))
+            .rounded(px(12.))
+            .bg(rgba(if dark { 0x18181bf2 } else { 0xfffffff2 }))
+            .child(
+                row()
+                    .size(px(64.))
+                    .justify_center()
+                    .rounded_full()
+                    .shadow(ui::theme::shadow_sm())
+                    .bg(rgb(if dark { 0x27272a } else { 0xf3f4f6 }))
+                    .child(icon(UPLOAD, 32., p.button)),
+            )
+            .child(
+                text("Drop files to attach", 14., 20., p.ink)
+                    .mt(px(12.))
+                    .font_weight(FontWeight::BOLD),
+            )
+            .child(
+                text(
+                    "Files will be uploaded with your next message",
+                    10.,
+                    15.,
+                    p.quiet,
+                )
+                .mt(px(4.)),
+            )
+            .invisible()
+            .group_drag_over::<gpui::ExternalPaths>("task-drop", |s| s.visible());
+        view.relative()
+            .group("task-drop")
+            .on_drop(cx.listener(move |t, paths: &gpui::ExternalPaths, _, cx| {
+                let files = paths.0.iter().cloned().map(Upload::File).collect();
+                t.add_files(&key, files, cx);
+            }))
+            .child(overlay)
+    }
+    fn conversation_body(
         &mut self,
         p: Palette,
         pane_width: f32,
@@ -2552,6 +2624,11 @@ impl Desktop {
         .px(px(8.))
         .gap(px(4.))
         .bg(rgb(if yolo { 0x4b5563 } else { chip }))
+        .aria_toggled(if yolo {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
         .child(icon(icons::FLAME, 12., ink))
         .child(text("YOLO", 9., 14., ink).font_weight(FontWeight::BOLD));
         let avatar = ui::agent_logo(
@@ -2745,16 +2822,10 @@ impl Desktop {
             .px(px(if narrow { 4. } else { 16. }))
             .pb(px(layout.composer_bottom()))
             .border_t_1()
-            .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
-            .on_drop(cx.listener(|t, paths: &gpui::ExternalPaths, _, cx| {
-                if let Some(k) = Key::from_path(&t.path) {
-                    t.add_files(&k, paths.0.iter().cloned().map(Upload::File).collect(), cx);
-                }
-            }));
+            .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }));
         #[cfg(feature = "voice")]
         let area = area.children(voice_status);
-        area.when(cx.has_active_drag(),|d|d.child(text("Drop files to attach",11.,17.,p.quiet)))
-            .when(!field_files_empty,|d|d.child(text("Files will be uploaded with your next message",11.,17.,p.quiet)))
+        area.when(!field_files_empty,|d|d.child(text("Files will be uploaded with your next message",11.,17.,p.quiet)))
             .when(missing && !self.connection.offline,|d|d.child(self.waiting_agent(&start_key,agent,name,p,cx)))
             .child(inner)
             .when(stoppable && staged.is_none() && !replies.offline && !paused, |d| {
@@ -4635,4 +4706,35 @@ fn title_edits_cancel_commit_and_save_on_blur(cx: &mut gpui::TestAppContext) {
             assert!(app.read(cx).title_edit.is_none());
         });
     }
+}
+
+#[gpui::test]
+fn a_file_dropped_on_the_conversation_joins_the_reply(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    cx.simulate_resize(gpui::size(px(1280.), px(720.)));
+    cx.update(|w, cx| {
+        app.update(cx, |d, cx| {
+            let space = d.board.spaces.iter_mut().find(|s| s.id == key.space);
+            space.unwrap().connected = true;
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+    });
+    let zone = cx.debug_bounds("task-drop").unwrap();
+    // High in the pane, well away from the message box.
+    let position = zone.origin + gpui::point(px(40.), px(40.));
+    let paths = gpui::ExternalPaths(
+        [std::path::PathBuf::from("/tmp/a.txt")]
+            .into_iter()
+            .collect(),
+    );
+    cx.simulate_event(gpui::FileDropEvent::Entered { position, paths });
+    cx.simulate_event(gpui::FileDropEvent::Submit { position });
+    cx.run_until_parked();
+    app.read_with(cx, |d, _| {
+        let names: Vec<_> = d.threads[&key].uploads.iter().map(Upload::name).collect();
+        assert_eq!(names, ["a.txt"]);
+    });
 }

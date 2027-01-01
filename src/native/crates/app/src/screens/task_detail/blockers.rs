@@ -475,6 +475,8 @@ impl Desktop {
                     "completed" | "ongoing" => 0x00c950,
                     "rejected" | "blocked" => 0xfb2c36,
                     "cron" => 0x53eafd,
+                    "paused" if self.dark => 0xff8904,
+                    "paused" => 0xffb86a,
                     _ => p.muted,
                 };
                 let path = format!("/workspaces/{space}/tasks/{id}");
