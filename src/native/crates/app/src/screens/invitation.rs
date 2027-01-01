@@ -96,3 +96,34 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     }
     p.center(body)
 }
+pub(super) fn day(at: &Value) -> String {
+    chrono::DateTime::parse_from_rfc3339(s(at))
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%b %-d, %Y")
+                .to_string()
+        })
+        .unwrap_or_else(|_| {
+            chrono::NaiveDate::parse_from_str(s(at), "%Y-%m-%d")
+                .map(|d| d.format("%b %-d, %Y").to_string())
+                .unwrap_or_default()
+        })
+}
+pub(super) fn summary(p: &Page, i: &Value) -> View {
+    let name = s(&i["organizationName"]);
+    let by = s(&i["invitedByName"]);
+    let role = if i["role"] == "admin" {
+        "an admin"
+    } else {
+        "a member"
+    };
+    let from = if by.is_empty() || by == name {
+        format!("As {role}")
+    } else {
+        format!("{by} · as {role}")
+    };
+    col()
+        .min_w_0()
+        .child(p.heading(name.to_owned()).truncate())
+        .child(p.help(format!("{from} · until {}", day(&i["expiresAt"]))))
+}

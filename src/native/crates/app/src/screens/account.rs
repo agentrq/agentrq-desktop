@@ -38,7 +38,8 @@ pub(crate) struct Page {
     pub dark: bool,
     pub small: bool,
     pub(super) compact: bool,
-    tight: bool,
+    pub(super) tight: bool,
+    dialog_focus: Option<(gpui::FocusHandle, Option<gpui::FocusHandle>)>,
     pub(super) narrow_filters: bool,
     pub path: String,
     pub profile: String,
@@ -98,6 +99,11 @@ pub(crate) fn mount(
             })
             .detach();
         }
+        if page.data["gone"] == true && !owner.read(cx).account_panel_open() {
+            page.data["gone"] = Value::Null;
+            page.data["returned"] = json!(true);
+            cx.notify();
+        }
         page.dark = dark;
         page.p = theme::palette(dark);
         page.compact = window.viewport_size().width < px(1024.);
@@ -145,6 +151,7 @@ impl Page {
             small: false,
             compact: false,
             tight: false,
+            dialog_focus: None,
             narrow_filters: false,
             path: path.to_owned(),
             profile: profile.to_owned(),
@@ -193,6 +200,66 @@ impl Render for Page {
             }
         }
         let body = (self.draw)(self, cx);
+        let modal = if self.mode == "change" && self.data["changeTitle"].is_string() {
+            Some((
+                super::billing::dialog(self, cx),
+                super::billing::close as fn(&mut Page, &mut Context<Page>),
+            ))
+        } else {
+            None
+        };
+        let overlay = modal.map(|(content, close)| {
+            let (focus, _) = self.dialog_focus.get_or_insert_with(|| {
+                let prev = window.focused(cx);
+                let handle = cx.focus_handle();
+                window.focus(&handle, cx);
+                (handle, prev)
+            });
+            div()
+                .absolute()
+                .inset_0()
+                .size_full()
+                .bg(gpui::rgba(0x00000066))
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(16.))
+                .occlude()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |p, _, _, cx| {
+                        close(p, cx);
+                        cx.notify()
+                    }),
+                )
+                .child(ui::overlay::dialog(
+                    col()
+                        .id("account-confirm")
+                        .role(Role::Dialog)
+                        .track_focus(focus)
+                        .on_key_down(cx.listener(move |p, e: &gpui::KeyDownEvent, _, cx| {
+                            if e.keystroke.key == "escape" {
+                                close(p, cx);
+                                cx.stop_propagation();
+                                cx.notify()
+                            }
+                        }))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .max_w(px(512.))
+                        .max_h_full()
+                        .overflow_y_scroll()
+                        .bg(rgb(self.p.stage))
+                        .rounded(px(12.))
+                        .shadow_lg()
+                        .p(px(24.))
+                        .child(content),
+                ))
+        });
+        if overlay.is_none()
+            && let Some((_, Some(prev))) = self.dialog_focus.take()
+        {
+            window.focus(&prev, cx)
+        }
         col()
             .size_full()
             .when(!self.error.is_empty(), |d| {
@@ -224,6 +291,7 @@ impl Render for Page {
                 )
             })
             .child(body)
+            .children(overlay)
     }
 }
 pub(super) fn col() -> Div {

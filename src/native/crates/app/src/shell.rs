@@ -1546,6 +1546,9 @@ impl Desktop {
     }
 }
 impl Desktop {
+    pub(crate) fn account_panel_open(&self) -> bool {
+        self.panel && self.panel_url.is_some()
+    }
     pub(crate) fn open_account_page(&mut self, url: String, cx: &mut Context<Self>) {
         self.close_guest(cx);
         self.panel_url = Some(url);
