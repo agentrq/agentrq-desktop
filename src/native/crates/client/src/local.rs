@@ -198,7 +198,10 @@ fn is_legacy_preference(key: &str, mine: bool) -> bool {
         | "agentrq:pano-enlarged"
         | "agentrq.toolActivity.shown"
         | "request_fullscreen" => true,
-        "agentrq.toastSilence" | "agentrq:lastLaunch" | "agentrq:lastAcpGateway" => mine,
+        "agentrq.toastSilence"
+        | "agentrq:lastLaunch"
+        | "agentrq:lastAcpGateway"
+        | "agentrq:tasksFoldedSections" => mine,
         _ if key.starts_with("local_cache_") || key.starts_with("stt_lang_") => true,
         _ => mine && (key.starts_with("auto_title_") || key.starts_with("agentrq.cardPins.")),
     }
@@ -622,16 +625,26 @@ mod tests {
             ("agentrq:queued:w:t".into(), queue.to_string()),
             ("agentrq:draft:w:t".into(), "next".into()),
             ("agentrq:lastLaunch".into(), "old".into()),
+            ("agentrq:tasksFoldedSections".into(), r#"["needs"]"#.into()),
             ("theme".into(), "dark".into()),
             ("stt_lang_x".into(), "en".into()),
         ]);
         let other = Settings::from_legacy(values.clone(), false).unwrap();
         assert!(other.queues.is_empty() && other.drafts.is_empty());
         assert!(!other.preferences.contains_key("agentrq:lastLaunch"));
+        assert!(
+            !other
+                .preferences
+                .contains_key("agentrq:tasksFoldedSections")
+        );
         assert_eq!(other.preferences["theme"], "dark");
         assert_eq!(other.preferences["stt_lang_x"], "en");
         let mine = Settings::from_legacy(values, true).unwrap();
         assert_eq!(mine.preferences["agentrq:lastLaunch"], "old");
+        assert_eq!(
+            mine.preferences["agentrq:tasksFoldedSections"],
+            r#"["needs"]"#
+        );
         assert_eq!(mine.drafts["w:t"], "next");
         assert_eq!(mine.queues["w:t"], *queue.as_array().unwrap());
     }

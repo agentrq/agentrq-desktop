@@ -122,17 +122,6 @@ fn navigation_skips_headers_and_includes_the_page_button() {
     assert_eq!(destination(&items, 6, 1, "enter"), None);
 }
 
-pub(super) fn read_folds(demo: bool) -> HashSet<String> {
-    if demo {
-        return HashSet::new();
-    }
-    system::directory()
-        .ok()
-        .and_then(|dir| std::fs::read(dir.join("task-sections.json")).ok())
-        .and_then(|data| serde_json::from_slice(&data).ok())
-        .unwrap_or_default()
-}
-
 pub(in crate::shell) fn section_heading(
     id: &'static str,
     title: &'static str,
@@ -150,11 +139,8 @@ pub(in crate::shell) fn section_heading(
         _ => None,
     };
     let toggle = button(format!("section-{id}"), title, p, cx, move |t, _, _| {
-        t.task_layout=None;
-        if !t.task_folds.remove(id) { t.task_folds.insert(id.into()); }
-        if !t.demo && let Ok(dir)=system::directory() && let Ok(data)=serde_json::to_vec(&t.task_folds) {
-            let _=std::fs::write(dir.join("task-sections.json"),data);
-        }
+        t.task_layout = None;
+        t.connection.drafts.toggle_section(id);
     })
     .aria_expanded(!folded)
     .gap(px(8.)).h(px(32.))
@@ -819,7 +805,7 @@ impl Desktop {
                 if !bare {
                     headings.insert(items.len(), group.title);
                     items.push((group.id, group.rows.len(), None));
-                    if self.task_folds.contains(group.id) {
+                    if self.connection.drafts.section_folded(group.id) {
                         continue;
                     }
                 }
@@ -1221,7 +1207,7 @@ impl Desktop {
                                     status,
                                     headings[&index],
                                     length,
-                                    this.task_folds.contains(status),
+                                    this.connection.drafts.section_folded(status),
                                     p,
                                     cx,
                                 ));

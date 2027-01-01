@@ -12,7 +12,11 @@ use crate::{
 };
 use client::{api::Result, local::Local, routes::AuthenticatedUser, session::Session};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::mpsc, thread};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::mpsc,
+    thread,
+};
 
 /// A message still to reach the server, as it is kept across restarts.
 pub struct Saved {
@@ -83,6 +87,7 @@ impl Saved {
     }
 }
 
+const TASK_FOLDS: &str = "agentrq:tasksFoldedSections";
 const BROWSER: &str = "side-panel";
 
 #[derive(Default, Debug, PartialEq, Clone)]
@@ -112,6 +117,7 @@ impl Browser {
 }
 pub(crate) enum Write {
     Browser(Browser),
+    TaskFolds(BTreeSet<String>),
     Draft(String, String),
     Queue(String, Vec<Saved>),
 }
@@ -119,6 +125,7 @@ pub(crate) enum Write {
 #[derive(Default)]
 pub struct Drafts {
     pub browser: Browser,
+    task_folds: BTreeSet<String>,
     initial: BTreeMap<String, String>,
     queues: BTreeMap<String, Vec<Value>>,
     /// Messages waiting in this person's other accounts.
@@ -153,6 +160,12 @@ impl Drafts {
             .get(BROWSER)
             .map(|data| Browser::read(data))
             .unwrap_or_default();
+        let task_folds = local
+            .settings
+            .preferences
+            .get(TASK_FOLDS)
+            .and_then(|data| serde_json::from_str(data).ok())
+            .unwrap_or_default();
         let initial = local.settings.drafts.clone();
         let queues = local.settings.queues.clone();
         let elsewhere = local.queued_elsewhere();
@@ -161,6 +174,12 @@ impl Drafts {
             while let Ok(first) = rx.recv() {
                 for write in std::iter::once(first).chain(rx.try_iter()) {
                     match write {
+                        Write::TaskFolds(ids) => {
+                            local
+                                .settings
+                                .preferences
+                                .insert(TASK_FOLDS.into(), json!(ids).to_string());
+                        }
                         Write::Browser(state) => {
                             let value = serde_json::json!({"open":state.open,"full":state.full,"width":state.width,"page":state.page});
                             local
@@ -191,11 +210,23 @@ impl Drafts {
         });
         Self {
             browser,
+            task_folds,
             initial,
             queues,
             elsewhere,
             writer: Some(writer.into()),
             join: Some(join),
+        }
+    }
+    pub fn section_folded(&self, id: &str) -> bool {
+        self.task_folds.contains(id)
+    }
+    pub fn toggle_section(&mut self, id: &str) {
+        if !self.task_folds.remove(id) {
+            self.task_folds.insert(id.into());
+        }
+        if let Some(writer) = &self.writer {
+            let _ = writer.send(Write::TaskFolds(self.task_folds.clone()));
         }
     }
     pub fn browser_open(&mut self, open: bool) {
@@ -392,5 +423,31 @@ fn browser_state_is_private_to_the_account_and_survives_close() {
         Browser::read(r#"{"page":"file:///tmp/x"}"#),
         Browser::default()
     );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn folded_sections_follow_the_account_and_clear_on_sign_out() {
+    let root = std::env::temp_dir().join(format!("folds-{}", getrandom::u64().unwrap()));
+    let (tx, _rx) = async_channel::unbounded();
+    let server = "https://test.invalid";
+    let open = |account| {
+        Drafts::start(
+            Local::open(&root, "first", server, "user", account).unwrap(),
+            tx.clone(),
+        )
+    };
+    let mut prefs = open("");
+    prefs.toggle_section("needs");
+    prefs.toggle_section("stuck");
+    prefs.toggle_section("needs");
+    drop(prefs);
+    assert!(!open("team").section_folded("stuck"));
+    let prefs = open("");
+    assert!(prefs.section_folded("stuck"));
+    assert!(!prefs.section_folded("needs"));
+    drop(prefs);
+    client::local::forget_person(&root, "first", server).unwrap();
+    assert!(!open("").section_folded("stuck"));
     std::fs::remove_dir_all(root).unwrap();
 }

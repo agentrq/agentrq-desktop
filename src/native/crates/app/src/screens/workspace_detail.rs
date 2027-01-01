@@ -628,7 +628,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
     for g in groups {
         let status = g.id;
         let group: Vec<_> = g.rows.iter().map(|&i| &tasks[i]).collect();
-        let folded = t.task_folds.contains(status);
+        let folded = t.connection.drafts.section_folded(status);
         let mut section = column().flex_shrink_0().child(task_list::section_heading(
             status,
             g.title,
