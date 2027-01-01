@@ -76,6 +76,7 @@ pub enum Update {
     ),
     SignedOut(bool),
     Clock(String),
+    Disconnected,
     Reconnected,
     TeamChanged(String),
     Board(Board),
@@ -854,9 +855,7 @@ async fn online(
                     }
                     last_status = frame.state.status.clone();
                     if matches!(last_status, Status::Offline | Status::Maintenance) {
-                        let _ = out
-                            .send(Update::Notice("Disconnected. Reconnecting…".into()))
-                            .await;
+                        let _ = out.send(Update::Disconnected).await;
                     }
                 }
                 if !state.first && frame.state.status == Status::Online {

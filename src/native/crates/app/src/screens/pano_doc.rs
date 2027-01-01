@@ -42,7 +42,7 @@ pub(super) fn doc_action(
         "Reduce" => {
             r#"<path stroke-width="2" d="M9 9V4.5M9 9H4.5M9 9 3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5 5.25 5.25"/>"#
         }
-        "Create task" => PANO_TASK,
+        "Make it a task" => PANO_TASK,
         "Edit" => {
             r#"<path stroke-width="1.75" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Z"/>"#
         }
@@ -1137,9 +1137,13 @@ impl Desktop {
             }
             if d.created_by_workspace_id.is_none() {
                 let d = d.clone();
-                bar = bar.child(doc_action("task", "Create task", p, cx, move |t, w, cx| {
-                    t.make_task(d.clone(), p, w, cx)
-                }))
+                bar = bar.child(doc_action(
+                    "task",
+                    "Make it a task",
+                    p,
+                    cx,
+                    move |t, w, cx| t.make_task(d.clone(), p, w, cx),
+                ))
             }
             bar = bar
                 .child(doc_action("edit", "Edit", p, cx, move |t, _, cx| {

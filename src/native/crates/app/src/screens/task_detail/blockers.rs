@@ -155,7 +155,9 @@ impl Desktop {
         let thread = self.threads.get(key)?;
         let meta = &thread.messages.first()?.metadata;
         let status = &self.board.task(key)?.status;
-        let edit = editable(status, meta) && self.board.space(&key.space).is_some();
+        let edit = !self.connection.offline
+            && editable(status, meta)
+            && self.board.space(&key.space).is_some();
         let deps = list(meta, "blockedBy");
         if !edit && deps.is_empty() && list(meta, "blocks").is_empty() {
             return None;

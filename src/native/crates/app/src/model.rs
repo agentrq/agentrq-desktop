@@ -189,6 +189,7 @@ impl Upload {
 }
 pub struct Thread {
     pub saving_blockers: bool,
+    pub starting_agent: Option<(String, Option<String>)>,
     pub chat: crate::conversation::Chat,
     pub views: std::collections::HashMap<usize, content::View>,
     pub activity: Option<content::activity::Activity>,
@@ -220,6 +221,7 @@ impl Default for Thread {
         Self {
             list,
             saving_blockers: false,
+            starting_agent: None,
             chat: Default::default(),
             views: Default::default(),
             activity: None,

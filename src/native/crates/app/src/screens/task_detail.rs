@@ -285,8 +285,16 @@ impl Desktop {
                 editor
             })
             .clone();
-        let disabled =
-            thread.sending || self.board.replies(&key, thread.staged.is_some()).read_only;
+        if thread.starting_agent.as_ref().is_some_and(|(agent, _)| {
+            self.board
+                .space(&key.space)
+                .is_some_and(|s| s.current(agent).is_some())
+        }) {
+            thread.starting_agent = None;
+        }
+        let disabled = self.connection.offline
+            || thread.sending
+            || self.board.replies(&key, thread.staged.is_some()).read_only;
         let send_label = if thread.staged.is_some() {
             "Hand the task over"
         } else if thread.chat.queue.working {
@@ -1391,6 +1399,81 @@ impl Desktop {
         body.when(i == 0, |d| d.child(timeline(m, p, narrow, clock)))
             .children(tools)
     }
+    fn waiting_agent(
+        &self,
+        key: &Key,
+        agent: &str,
+        name: &str,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let state = self.threads[key]
+            .starting_agent
+            .as_ref()
+            .filter(|(a, _)| a == agent);
+        let label = match state {
+            Some((_, None)) => format!("Starting {name}…"),
+            Some((_, Some(reason))) => reason.clone(),
+            None => format!("Waiting for {name}, which isn't running here."),
+        };
+        let mut notice = row()
+            .gap(px(8.))
+            .min_h(px(48.))
+            .px(px(12.))
+            .bg(rgb(p.hover))
+            .child(text(label, 11., 17., p.button).min_w_0().flex_1());
+        if !matches!(state, Some((_, None))) {
+            let label = if state.is_some() {
+                "Try again".to_string()
+            } else {
+                format!("Start {name}")
+            };
+            let k = key.clone();
+            let agent = agent.to_owned();
+            notice = notice.child(
+                answer(
+                    "start-chosen-agent",
+                    label.clone(),
+                    p,
+                    cx,
+                    move |t, _, cx| {
+                        let Some(thread) = t.threads.get_mut(&k) else {
+                            return;
+                        };
+                        let key = k.clone();
+                        let agent = agent.clone();
+                        let space = key.space.clone();
+                        let target = agent.clone();
+                        thread.starting_agent = Some((agent.clone(), None));
+                        boards::run(
+                            t.profile.clone(),
+                            cx,
+                            move |api| async move {
+                                crate::worker::start_agent(&api, &space, &target).await
+                            },
+                            move |t, result, _| {
+                                if let Err(err) = result
+                                    && let Some(thread) = t.threads.get_mut(&key)
+                                    && thread
+                                        .starting_agent
+                                        .as_ref()
+                                        .is_some_and(|(a, _)| a == &agent)
+                                {
+                                    let reason = match err {
+                                        client::api::Error::Invalid(reason) => reason.into(),
+                                        other => other.to_string(),
+                                    };
+                                    thread.starting_agent = Some((agent, Some(reason)));
+                                }
+                            },
+                        )
+                    },
+                )
+                .child(text(label, 11., 17., p.ink)),
+            );
+        }
+        notice
+    }
     fn composer(
         &self,
         field: Entity<Editor>,
@@ -1440,6 +1523,17 @@ impl Desktop {
         let human = task.is_some_and(|t| t.human);
         let replies = self.board.replies(&key, staged.is_some());
         let field_files_empty = field.read(cx).attachments.is_empty();
+        let missing = staged.is_none()
+            && task.is_some_and(|t| {
+                !t.human && matches!(t.status.as_str(), "notstarted" | "ongoing" | "blocked")
+            })
+            && !agent.is_empty()
+            && self
+                .board
+                .space(&key.space)
+                .is_some_and(|s| s.current(agent).is_none());
+        let start_key = key.clone();
+        let working = self.threads[&key].chat.queue.working;
         let empty = field.read(cx).value().is_empty();
         let chip = if self.dark { 0x323236 } else { 0xf3f4f6 };
         let ink = if yolo { 0xffffff } else { p.muted };
@@ -1557,7 +1651,12 @@ impl Desktop {
             .when(empty, |d| {
                 d.child(
                     text(
-                        if replies.read_only {
+                        if self.connection.offline {
+                            "Offline — reconnect to reply".to_owned()
+                        } else if working && staged.is_none() {
+                            "The agent is working — your message will be queued until it finishes"
+                                .to_owned()
+                        } else if replies.read_only {
                             "Waiting for agent...".to_owned()
                         } else if staged.is_some() {
                             format!("Hand this task to {name}…")
@@ -1608,6 +1707,7 @@ impl Desktop {
         let area = area.children(voice_status);
         area.when(cx.has_active_drag(),|d|d.child(text("Drop files to attach",11.,17.,p.quiet)))
             .when(!field_files_empty,|d|d.child(text("Files will be uploaded with your next message",11.,17.,p.quiet)))
+            .when(missing && !self.connection.offline,|d|d.child(self.waiting_agent(&start_key,agent,name,p,cx)))
             .child(inner)
             .when(paused, |d|d.child(text("Paused, since the person it was from left. An admin of the account can start it again.",11.,17.,p.pending)))
             .when(!paused && replies.offline, |d| {
@@ -1710,7 +1810,7 @@ impl Desktop {
         files: Vec<Upload>,
         cx: &mut Context<Self>,
     ) {
-        if self.board.replies(key, false).can_send {
+        if !self.connection.offline && self.board.replies(key, false).can_send {
             self.flush_comment(key);
             self.enqueue(key, text, files);
             cx.notify();
@@ -1762,7 +1862,7 @@ impl Desktop {
     fn queued(&self, key: &Key, p: Palette, cx: &Context<Self>) -> Div {
         let q = &self.threads[key].chat.queue;
         let mut area = column().flex_none();
-        let can_send = self.board.replies(key, false).can_send;
+        let can_send = !self.connection.offline && self.board.replies(key, false).can_send;
         if can_send && q.working {
             let k = key.clone();
             area = area.child(
@@ -1770,7 +1870,7 @@ impl Desktop {
                     .mx(px(16.))
                     .gap(px(8.))
                     .child(text(
-                        "Agent working · Replies will queue",
+                        "The agent is working. Messages are queued here and sent one at a time, each editable until its turn to go. Press stop to interrupt it.",
                         11.,
                         18.,
                         p.quiet,
@@ -1922,7 +2022,10 @@ impl Desktop {
         let Some(field) = thread.editor.clone() else {
             return;
         };
-        if thread.sending || !self.board.replies(key, thread.staged.is_some()).can_send {
+        if self.connection.offline
+            || thread.sending
+            || !self.board.replies(key, thread.staged.is_some()).can_send
+        {
             return;
         }
         let text = field.read(cx).value().to_owned();

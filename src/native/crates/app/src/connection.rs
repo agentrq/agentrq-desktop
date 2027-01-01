@@ -33,6 +33,7 @@ pub(super) struct Connection {
     cancelling: bool,
     removing: Option<String>,
     pub signed: bool,
+    pub(super) offline: bool,
     pub(super) addons: Vec<String>,
     resume: Option<(String, String)>,
     pub drafts: crate::drafts::Drafts,
@@ -213,6 +214,7 @@ impl Desktop {
                 self.toast = message;
             }
             Update::Signed(name, api, id, drafts, landing, addons) => {
+                self.connection.offline = false;
                 self.connection.password.clear();
                 self.connection.signup = false;
                 self.connection.invited = false;
@@ -245,7 +247,12 @@ impl Desktop {
                     }
                 }
             }
+            Update::Disconnected => {
+                self.connection.offline = true;
+                self.toast = Some("Disconnected. Reconnecting…".into());
+            }
             Update::Reconnected => {
+                self.connection.offline = false;
                 if self.toast.as_deref() == Some("Disconnected. Reconnecting…") {
                     self.toast = None;
                 }
@@ -464,6 +471,7 @@ impl Desktop {
                 }
             }
             Update::Changed(key, path) => {
+                self.pages.refresh_board();
                 if Key::from_path(&self.path).as_ref() == Some(&key) {
                     self.visit(path)
                 }

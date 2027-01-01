@@ -111,6 +111,7 @@ pub(super) struct Notes {
     color: String,
     tag: Option<String>,
     busy: bool,
+    making_task: bool,
     uploads: Vec<r::PanoUpload>,
     allow: bool,
     clear: bool,
@@ -648,15 +649,28 @@ impl Desktop {
             self.toast = Some("No workspaces yet.".into());
             return;
         }
-        self.choose("Create task in",spaces.iter().map(|s|s.name.clone()).collect(),None,p,w,cx,move|t,i,_,cx|{
- let workspace=spaces[i].id.clone();let id=doc.id.clone().unwrap_or_default();
- if t.demo{t.visit("/workspaces/w0/tasks/t0".into());return}
- run(t.profile.clone(),cx,move|api|async move{
- let d=read(&api,&id).await?;
- let body=format!("{}\n\n---\nFrom the Pano doc {id}. Read it with the pano tool for its files and comments.",d.markdown.unwrap_or_default());
- task(&api,&workspace,&d.title.unwrap_or_default(),&body,json!({}),&[],None).await
- },|t,res,_|match res{Ok(k)=>t.visit(format!("/workspaces/{}/tasks/{}",k.space,k.id)),Err(e)=>t.toast=Some(failure(&e))})
- })
+        if self.pages.notes.making_task || doc.created_by_workspace_id.is_some() {
+            return;
+        }
+        self.choose("Make a task in",spaces.iter().map(|s|s.name.clone()).collect(),None,p,w,cx,move|t,i,_,cx|{
+            if t.pages.notes.making_task{return}
+            let workspace=spaces[i].id.clone();
+            let name=spaces[i].name.clone();
+            let id=doc.id.clone().unwrap_or_default();
+            if t.demo{t.visit("/workspaces/w0/tasks/t0".into());return}
+            t.pages.notes.making_task=true;
+            run(t.profile.clone(),cx,move|api|async move{
+                let d=read(&api,&id).await?;
+                let body=format!("{}\n\n---\nFrom the Pano doc `{id}`: read it with the pano tool for its files and comments.",d.markdown.unwrap_or_default());
+                task(&api,&workspace,&d.title.unwrap_or_default(),&body,json!({}),&[],None).await
+            },move|t,res,_|{
+                t.pages.notes.making_task=false;
+                match res{
+                    Ok(k)=>{t.visit(format!("/workspaces/{}/tasks/{}",k.space,k.id));t.toast=Some(format!("Task created in {name}"));},
+                    Err(e)=>t.toast=Some(format!("Failed to create the task. {}",failure(&e)))
+                }
+            })
+        })
     }
     fn note_card(&self, doc: &Doc, p: Palette, cx: &mut Cx) -> Div {
         let id = doc.id.clone().unwrap_or_default();
@@ -723,9 +737,9 @@ impl Desktop {
                 r#"<path stroke-width="1.75" d="M4.098 19.902a3.75 3.75 0 0 0 5.304 0l6.401-6.402M6.75 21A3.75 3.75 0 0 1 3 17.25V4.125C3 3.504 3.504 3 4.125 3h5.25c.621 0 1.125.504 1.125 1.125v4.072M6.75 21a3.75 3.75 0 0 0 3.75-3.75V8.197M6.75 21h13.125c.621 0 1.125-.504 1.125-1.125v-5.25c0-.621-.504-1.125-1.125-1.125h-4.072M10.5 8.197l2.88-2.88c.438-.439 1.15-.439 1.59 0l3.712 3.713c.44.44.44 1.152 0 1.59l-2.879 2.88M6.75 17.25h.008v.008H6.75v-.008Z"/>"#,
             ),
             ("Delete", PANO_DELETE),
-            ("Create task", PANO_TASK),
+            ("Make it a task", PANO_TASK),
         ] {
-            if label == "Create task" && doc.created_by_workspace_id.is_some() {
+            if label == "Make it a task" && doc.created_by_workspace_id.is_some() {
                 continue;
             }
             let edit = edit.clone();

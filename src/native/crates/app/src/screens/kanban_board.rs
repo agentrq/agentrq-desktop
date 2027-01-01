@@ -290,6 +290,7 @@ async fn load(api: &Api, scope: &Scope, limits: [usize; 5]) -> Result<(Vec<Card>
 #[derive(Debug, PartialEq)]
 enum Change {
     Drop(Option<String>, Option<f64>),
+    #[cfg(test)]
     Move(String),
     Proposal(bool),
     Spin(String, r::LaunchAgent),
@@ -318,6 +319,7 @@ async fn change(api: &Api, k: &Key, action: Change) -> Result<()> {
                     .await?;
             }
         }
+        #[cfg(test)]
         Change::Move(dest) => move_to(api, k, &dest).await?,
         Change::Proposal(true) => {
             r::patch_workspaces_id_tasks_task_id_assignee(s, id, &Default::default())
@@ -457,6 +459,7 @@ impl Desktop {
                             card.order = o
                         }
                     }
+                    #[cfg(test)]
                     Change::Move(dest) => card.task.key.space = dest,
                     _ => card.task.pending = false,
                 }
@@ -511,7 +514,14 @@ impl Desktop {
                     .child(format!("{error}   Retry")),
             )
         } else if state.loading && state.cards.is_empty() {
-            return root.items_center().justify_center().child("Loading board…");
+            return root
+                .items_center()
+                .justify_center()
+                .child(if self.connection.offline {
+                    "The server is not available right now. Trying again…"
+                } else {
+                    "Loading board…"
+                });
         }
         let mut lanes = row()
             .items_start()

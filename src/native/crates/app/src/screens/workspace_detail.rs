@@ -551,7 +551,11 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .child(title)
                 .child(tools),
         );
-    page = page.children(show_filters);
+    page = page
+        .children(show_filters)
+        .when(ws["archivedAt"].is_string(), |d| {
+            d.child(hint("Archived Workspace • Read Only", p))
+        });
     let offline = !readonly && !connected;
     let start = small && offline && query(&t.path, "start") == "agent";
     let fork_page = !parent.is_empty() && !readonly;
