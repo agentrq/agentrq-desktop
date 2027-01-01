@@ -42,8 +42,18 @@ fn examples() -> Vec<Value> {
     out
 }
 pub(super) fn display_day(day: &str) -> String {
-    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
-        .map(|d| d.format("%b %-d").to_string())
+    format_day(day, chrono::Local::now().date_naive())
+}
+fn format_day(day: &str, today: NaiveDate) -> String {
+    day.parse::<NaiveDate>()
+        .map(|d| {
+            d.format(if (d - today).num_days().abs() < 182 {
+                "%b %-d"
+            } else {
+                "%b %-d, %Y"
+            })
+            .to_string()
+        })
         .unwrap_or_default()
 }
 pub(super) fn target_title(day: &str) -> String {
@@ -68,16 +78,52 @@ pub(super) fn project_icon(p: &Page, project: &Value, size: f32) -> gpui::Svg {
     target_icon(p.p, project, size)
 }
 pub(super) fn target_icon(p: ui::theme::Palette, project: &Value, size: f32) -> gpui::Svg {
-    let color = match s(&project["color"]) {
-        "purple" => 0xad46ff,
-        "pink" => 0xf6339a,
-        "red" => 0xfb2c36,
-        "sky" => 0x00a6f4,
-        "gray" => p.quiet,
-        _ if p.stage == ui::theme::DARK.stage => 0x51a2ff,
-        _ => 0x2b7fff,
-    };
-    let path = match s(&project["icon"]) {
+    project_glyph(p, s(&project["icon"]), s(&project["color"]), size)
+}
+fn project_color(p: ui::theme::Palette, key: &str) -> u32 {
+    let dark = p.stage == ui::theme::DARK.stage;
+    match key {
+        "purple" => {
+            if dark {
+                0xc27aff
+            } else {
+                0xad46ff
+            }
+        }
+        "pink" => {
+            if dark {
+                0xfb64b6
+            } else {
+                0xf6339a
+            }
+        }
+        "red" => {
+            if dark {
+                0xff6467
+            } else {
+                0xfb2c36
+            }
+        }
+        "sky" => {
+            if dark {
+                0x00bcff
+            } else {
+                0x00a6f4
+            }
+        }
+        "blue" => {
+            if dark {
+                0x51a2ff
+            } else {
+                0x2b7fff
+            }
+        }
+        _ => p.quiet,
+    }
+}
+fn project_glyph(p: ui::theme::Palette, key: &str, tone: &str, size: f32) -> gpui::Svg {
+    let color = project_color(p, tone);
+    let path = match key {
         "desktop" => "M3 4H21V16H3ZM12 16V21M7 21H17",
         "exchange" => "M4 8H20L16 4M20 8L16 12M20 16H4L8 12M4 16L8 20",
         "sync" => "M4 11A8 8 0 0 1 19 8M20 3V8H15M20 13A8 8 0 0 1 5 16M4 21V16H9",
@@ -93,7 +139,9 @@ pub(super) fn target_icon(p: ui::theme::Palette, project: &Value, size: f32) -> 
         "bolt" => "M14 2L5 14H12L10 22L19 10H12Z",
         "terminal" => "M4 4H20V20H4Z M8 9l3 3-3 3M14 15h3",
         "target" => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
-        _ => "M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5",
+        _ => {
+            "M2.57 7.29 12 2.57l9.43 4.72L12 12zM2.57 12 12 16.71 21.43 12M2.57 16.71 12 21.43l9.43-4.72"
+        }
     };
     icon(
         &format!(r#"<path stroke-width="1.7" d="{path}"/>"#),
@@ -106,8 +154,8 @@ pub(super) fn priority_mark(p: &Page, key: &str) -> View {
         "low" => 1,
         "medium" => 2,
         "high" => 3,
-        "urgent" => return line("!", 14., 14., 0xfb2c36).text_center().w(px(14.)),
-        _ => return line("—", 11., 14., p.p.muted).text_center().w(px(14.)),
+        "urgent" => return div().child(icon(r##"<mask id="warning"><rect width="24" height="24" fill="white"/><path stroke-width="3.4" d="M12 8.5v3.5M12 17h.01"/></mask><path mask="url(#warning)" fill="black" d="M12 3 22 20H2Z"/>"##,14.,0xfb2c36)),
+        _ => return div().child(icon(r#"<path stroke-width="1.7" d="M3.4 18h17.2"/>"#,14.,p.p.muted)),
     };
     let mut mark = col()
         .w(px(14.))
@@ -156,7 +204,10 @@ pub(super) fn document(p: &Page, v: &Value, cx: &mut Ctx<Page>) -> View {
 }
 pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(12.));
-    let fields = if issue {
+    let editing = !issue && source["id"].is_string();
+    let fields = if editing {
+        &[("name", "Name"), ("summary", "Summary")][..]
+    } else if issue {
         &[("title", "Title"), ("dueDate", "Due date")][..]
     } else {
         &[
@@ -197,21 +248,15 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
             cx,
         ));
     }
+    if editing {
+        return b.child(appearance(p, source, cx));
+    }
     let mut props = row().items_start().gap(px(12.));
-    let colors = &["blue", "purple", "pink", "red", "sky", "gray"][..];
-    let icons = &[
-        "stack", "desktop", "exchange", "book", "sync", "machine", "bolt", "globe", "target",
-        "flask", "bug", "spark", "terminal", "chat",
-    ][..];
     for (key, options, default) in [
         ("status", STATUS, "backlog"),
         ("priority", PRIORITY, "none"),
-        ("color", colors, "blue"),
-        ("icon", icons, "stack"),
     ] {
-        if issue
-            && (matches!(key, "color" | "icon") || key == "status" && !source["id"].is_string())
-        {
+        if issue && key == "status" && !source["id"].is_string() {
             continue;
         }
         let current = source[key].as_str().unwrap_or(default);
@@ -250,6 +295,61 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
         .child(col().gap(px(4.)).child(p.heading(label(key))).child(
             super::team_project::form_choice(p, key, s(&source[key]["userId"]), people, cx),
         ))
+}
+fn appearance(p: &mut Page, source: &Value, cx: &Ctx<Page>) -> View {
+    let icons = [
+        "stack", "desktop", "exchange", "book", "sync", "machine", "bolt", "globe", "target",
+        "flask", "bug", "spark", "terminal", "chat",
+    ];
+    let colors = ["blue", "purple", "pink", "red", "sky", "gray"];
+    let tone = p
+        .choices
+        .get("color")
+        .map_or(s(&source["color"]), String::as_str);
+    let mut groups = row().items_start().gap_x(px(32.)).gap_y(px(16.));
+    for (key, items) in [("icon", icons.as_slice()), ("color", colors.as_slice())] {
+        let chosen = p.choices.get(key).map_or(s(&source[key]), String::as_str);
+        let mut chips = row().gap(px(4.));
+        for &item in items {
+            let selected = chosen == item || (chosen == "cube" && item == "stack");
+            let chip = control(p, format!("{key}-{item}"), label(item), cx, move |p, _| {
+                p.choices.insert(key.into(), item.into());
+            })
+            .role(Role::RadioButton)
+            .aria_toggled(if selected {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+            .tooltip(ui::tooltip::title(label(item)))
+            .size(px(32.))
+            .justify_center()
+            .border_1()
+            .border_color(gpui::rgba(0))
+            .when(selected, |d| {
+                d.border_color(rgb(p.p.muted))
+                    .bg(rgb(if p.dark { 0x27272a } else { 0xf9fafb }))
+            });
+            chips = chips.child(if key == "icon" {
+                chip.child(project_glyph(p.p, item, tone, 16.))
+            } else {
+                chip.child(
+                    div()
+                        .size(px(14.))
+                        .rounded_full()
+                        .bg(rgb(project_color(p.p, item))),
+                )
+            });
+        }
+        groups = groups.child(
+            col()
+                .min_w_0()
+                .gap(px(6.))
+                .child(p.heading(label(key)))
+                .child(chips),
+        );
+    }
+    groups
 }
 pub(super) fn dialog(p: &Page, title: &'static str, body: View, _cx: &Ctx<Page>) -> View {
     p.team_dialog.set(Some(title));
@@ -752,7 +852,11 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 })),
         );
     if projects.is_empty() {
-        return p.with_header(header,body.items_center().py(px(64.)).gap(px(20.)).child(p.help("A project gathers the team’s milestones, links, workspaces and progress towards one goal.")).child(p.choose("New project","create",cx)));
+        let empty=body.items_center().py(px(64.)).gap(px(12.))
+            .child(icon(r#"<path d="M2 8 12 3 22 8 12 13ZM2 12l10 5 10-5M2 16l10 5 10-5"/>"#,48.,p.p.rail))
+            .child(line("A project gathers the team's work towards one goal: its milestones, links and the workspaces working on it, with its progress in one place.",13.,19.5,if p.dark{0xd4d4d8}else{0x4a5565}).max_w(px(384.)).text_center())
+            .child(p.choose("New project","create",cx).mt(px(8.)));
+        return p.with_header(header, empty);
     }
     let first = !p.fields.contains_key("q");
     let q = p.choices.get("q").cloned().unwrap_or_default();
@@ -805,9 +909,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .flex()
                 .justify_center()
                 .items_center()
-                .w(px(if p.small && p.narrow_filters {
-                    56.
-                } else if key == "all" {
+                .w(px(if key == "all" {
                     56.
                 } else if key == "archived" {
                     85.
@@ -830,35 +932,41 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
         )
     }
     body = body.child(
-        row().justify_between().mb(px(16.)).child(bar).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(10.))
-                .bg(rgb(p.p.stage))
-                .w(px(if wide { 224. } else { 144. }))
-                .h(px(32.))
-                .border_1()
-                .border_color(rgb(p.p.line))
-                .rounded(px(8.))
-                .child(icon(ui::icons::SEARCH, 14., p.p.muted))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .relative()
-                        .child(search.clone())
-                        .when(search.read(cx).value().is_empty(), |d| {
-                            d.child(
-                                line("Search", 12., 16., p.p.muted)
-                                    .absolute()
-                                    .top(px(7.))
-                                    .left(px(0.)),
-                            )
-                        }),
-                ),
-        ),
+        row()
+            .flex_nowrap()
+            .justify_between()
+            .mb(px(16.))
+            .child(bar.flex_none())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .bg(rgb(p.p.stage))
+                    .min_w_0()
+                    .w(px(if wide { 224. } else { 144. }))
+                    .h(px(32.))
+                    .border_1()
+                    .border_color(rgb(p.p.line))
+                    .rounded(px(8.))
+                    .child(icon(ui::icons::SEARCH, 14., p.p.muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .relative()
+                            .child(search.clone())
+                            .when(search.read(cx).value().is_empty(), |d| {
+                                d.child(
+                                    line("Search", 12., 16., p.p.muted)
+                                        .absolute()
+                                        .top(px(7.))
+                                        .left(px(0.)),
+                                )
+                            }),
+                    ),
+            ),
     );
     if wide {
         let caption = |label| line(label, 11., 16., p.p.muted);
@@ -1069,7 +1177,8 @@ pub(super) fn control(
     cx: &Ctx<Page>,
     act: impl Fn(&mut Page, &mut Ctx<Page>) + 'static,
 ) -> gpui::Stateful<View> {
-    let hover = p.p.hover;
+    let hover = if p.dark { 0x27272a } else { 0xf3f4f6 };
+    let ring = p.p.ring;
     let title = title.into();
     div()
         .id(id)
@@ -1082,8 +1191,8 @@ pub(super) fn control(
         .items_center()
         .gap(px(8.))
         .rounded(px(6.))
-        .hover(|d| d.opacity(0.8))
-        .focus_visible(move |d| d.border_1().border_color(rgb(hover)))
+        .hover(move |d| d.bg(rgb(hover)))
+        .focus_visible(move |d| d.shadow(ui::theme::ring(ring, 2.)))
         .on_click(cx.listener(move |p, _, _, cx| {
             if !p.busy {
                 act(p, cx);
@@ -1143,7 +1252,11 @@ fn project_days_and_status_labels() {
     assert_eq!(target_title("2027-01-15"), "Target Fri, Jan 15, 2027");
     assert_eq!(target_title(""), "No target date");
     assert_eq!(target_title("2027-02-29"), "No target date");
-    assert_eq!(display_day("2027-01-04"), "Jan 4");
+    let now = "2027-01-04".parse().unwrap();
+    assert_eq!(format_day("2027-01-04", now), "Jan 4");
+    assert_eq!(format_day("2027-07-04", now), "Jul 4");
+    assert_eq!(format_day("2027-07-05", now), "Jul 5, 2027");
+    assert_eq!(format_day("2026-07-06", now), "Jul 6, 2026");
     assert_eq!(display_day("2027-02-29"), "");
     assert_eq!(label("notstarted"), "Not started");
     assert_eq!(label("high"), "High");
@@ -1166,7 +1279,13 @@ fn move_day(day: NaiveDate, key: &str) -> Option<NaiveDate> {
     }
 }
 fn set_day(p: &mut Page, key: &str, value: &str, cx: &mut Ctx<Page>) {
-    if let Some(field) = p.fields.get(key) {
+    if let Some(version) = p.choices.get("day-version").and_then(|v| v.parse().ok()) {
+        if !allowed_day(&p.data["detail"]["project"], key, value) {
+            return;
+        }
+        super::team_project::save_property(p, key, value, version, cx);
+        p.choices.remove("day-version");
+    } else if let Some(field) = p.fields.get(key) {
         field.update(cx, |e, cx| e.set_value(value, cx));
     }
     p.choices.remove("calendar");
@@ -1180,10 +1299,66 @@ pub(super) fn day_field(
     value: &str,
     cx: &mut Ctx<Page>,
 ) -> View {
+    date_control(p, key, title, value, None, cx)
+}
+
+fn allowed_day(project: &Value, key: &str, day: &str) -> bool {
+    let (start, end) = if key == "startDate" {
+        (day, s(&project["targetDate"]))
+    } else {
+        (s(&project["startDate"]), day)
+    };
+    start.is_empty() || end.is_empty() || start <= end
+}
+#[test]
+fn project_dates_allow_same_day_and_clearing_but_never_invert() {
+    let v = json!({"startDate":"2027-01-05","targetDate":"2027-01-10"});
+    for (key, date, ok) in [
+        ("startDate", "2027-01-11", false),
+        ("startDate", "2027-01-10", true),
+        ("targetDate", "2027-01-04", false),
+        ("targetDate", "2027-01-05", true),
+        ("startDate", "", true),
+        ("targetDate", "", true),
+    ] {
+        assert_eq!(allowed_day(&v, key, date), ok)
+    }
+    assert!(allowed_day(&Value::Null, "startDate", "2027-05-01"));
+}
+pub(super) fn project_day(
+    p: &mut Page,
+    key: &'static str,
+    title: &str,
+    project: &Value,
+    cx: &mut Ctx<Page>,
+) -> View {
+    date_control(
+        p,
+        key,
+        title,
+        s(&project[key]),
+        project["version"].as_i64(),
+        cx,
+    )
+}
+
+fn date_control(
+    p: &mut Page,
+    key: &'static str,
+    title: &str,
+    value: &str,
+    version: Option<i64>,
+    cx: &mut Ctx<Page>,
+) -> View {
     // The day button owns keyboard entry. The same draft value feeds the save as the other fields.
-    let _ = p.field(key, title, value, cx);
+    let inline = version.is_some();
+    let current = if inline {
+        value.to_owned()
+    } else {
+        let _ = p.field(key, title, value, cx);
+        p.value(key, cx)
+    };
     let open = p.choices.get("calendar").is_some_and(|k| k == key);
-    let current = p.value(key, cx);
     let selected = current.parse::<NaiveDate>().ok();
     let today = chrono::Local::now().date_naive();
     let day = p
@@ -1193,57 +1368,103 @@ pub(super) fn day_field(
         .or(selected)
         .unwrap_or(today);
     let caption = selected.map_or_else(|| title.to_owned(), |d| d.format("%b %-d, %Y").to_string());
-    let mut body = col().gap(px(6.)).child(p.heading(title)).child(
-        control(
-            p,
-            format!("date-{key}"),
-            format!(
-                "{title}: {}",
-                if selected.is_some() {
-                    caption.as_str()
-                } else {
-                    "none"
-                }
-            ),
-            cx,
-            move |p, _| {
-                p.choices.remove("cursor");
-                if open {
-                    p.choices.remove("calendar");
-                } else {
-                    p.choices.remove("menu");
-                    p.choices.insert("calendar".into(), key.into());
-                }
-            },
-        )
-        .aria_expanded(open)
-        .h(px(38.))
-        .w_full()
-        .px(px(10.))
-        .border_1()
-        .border_color(rgb(p.p.line))
-        .child(icon(
-            r#"<path stroke-width="1.75" d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4"/>"#,
-            16.,
-            p.p.quiet,
-        ))
-        .child(line(
-            caption,
-            13.,
-            18.,
+    let trigger = control(
+        p,
+        format!("date-{key}"),
+        format!(
+            "{title}: {}",
             if selected.is_some() {
-                p.p.ink
+                caption.as_str()
             } else {
-                p.p.muted
-            },
-        ))
-        .on_key_down(cx.listener(move |p, e: &KeyDownEvent, _, cx| {
-            if !open && matches!(e.keystroke.key.as_str(), "delete" | "backspace") {
-                set_day(p, key, "", cx);
-                cx.stop_propagation();
+                "none"
             }
-        })),
-    );
+        ),
+        cx,
+        move |p, _| {
+            p.choices.remove("cursor");
+            if open {
+                p.choices.remove("calendar");
+            } else {
+                p.project_menu = None;
+                p.choices.remove("day-version");
+                if let Some(version) = version {
+                    p.choices.insert("day-version".into(), version.to_string());
+                }
+                p.choices.remove("menu");
+                p.choices.insert("calendar".into(), key.into());
+            }
+        },
+    )
+    .aria_expanded(open)
+    .when(inline, |d| {
+        let late = key == "targetDate"
+            && selected.is_some_and(|v| v < today)
+            && STATUS[..4].contains(&s(&p.data["detail"]["project"]["status"]));
+        let ink = if late {
+            if p.dark { 0xff6467 } else { 0xe7000b }
+        } else if selected.is_none() {
+            p.p.muted
+        } else if p.dark {
+            0xd4d4d8
+        } else {
+            0x364153
+        };
+        let text = if selected.is_none() {
+            title.trim_end_matches(" date").to_owned()
+        } else {
+            display_day(&current)
+        };
+        let tip = selected.map_or_else(
+            || title.to_owned(),
+            |v| {
+                format!(
+                    "{title}: {}{}",
+                    if v == today { "today, " } else { "" },
+                    v.format("%a, %b %-d, %Y")
+                )
+            },
+        );
+        d.h(px(28.))
+            .mx(px(-2.))
+            .px(px(6.))
+            .tooltip(ui::tooltip::title(tip))
+            .child(line(text, 12., 16., ink).font(ui::theme::tabular(400)))
+    })
+    .when(!inline, |d| {
+        d.h(px(38.))
+            .w_full()
+            .px(px(10.))
+            .border_1()
+            .border_color(rgb(p.p.line))
+            .child(icon(
+                r#"<path stroke-width="1.75" d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4"/>"#,
+                16.,
+                p.p.quiet,
+            ))
+            .child(line(
+                caption,
+                13.,
+                18.,
+                if selected.is_some() {
+                    p.p.ink
+                } else {
+                    p.p.muted
+                },
+            ))
+    })
+    .on_key_down(cx.listener(move |p, e: &KeyDownEvent, _, cx| {
+        if !open && matches!(e.keystroke.key.as_str(), "delete" | "backspace") {
+            if let Some(version) = version {
+                super::team_project::save_property(p, key, "", version, cx)
+            } else {
+                set_day(p, key, "", cx)
+            }
+            cx.stop_propagation();
+        }
+    }));
+    let mut body = col()
+        .when(!inline, |d| d.gap(px(6.)).child(p.heading(title)))
+        .child(trigger);
     if !open {
         return body;
     }
@@ -1284,6 +1505,17 @@ pub(super) fn day_field(
             let Some(date) = start.checked_add_days(Days::new(week * 7 + n)) else {
                 continue;
             };
+            if inline && !allowed_day(&p.data["detail"]["project"], key, &date.to_string()) {
+                days = days.child(
+                    p.help(date.day().to_string())
+                        .opacity(0.4)
+                        .text_center()
+                        .w(px(32.))
+                        .h(px(28.))
+                        .pt(px(6.)),
+                );
+                continue;
+            }
             let active = date == day;
             let color = if active {
                 p.p.stage
@@ -1314,6 +1546,11 @@ pub(super) fn day_field(
     }
     let popup = calendar
         .id("calendar")
+        .on_mouse_down_out(cx.listener(|p, _, _, cx| {
+            p.choices.remove("calendar");
+            p.choices.remove("day-version");
+            cx.notify()
+        }))
         .role(Role::Group)
         .aria_label(title.to_owned())
         .bg(rgb(p.p.stage))

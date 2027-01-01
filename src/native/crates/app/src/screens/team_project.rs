@@ -1836,6 +1836,7 @@ fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
                 .mt(px(2.))
                 .w_full()
                 .h(px(4.))
+                .mb(px(6.))
                 .bg(rgb(p.p.line))
                 .rounded_full()
                 .child(
@@ -1904,8 +1905,373 @@ fn project_layout_uses_the_space_inside_the_sidebar() {
     assert_eq!(layout(px(1024.)), Layout::Columns);
 }
 
-fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> View {
-    let phone = p.project_layout == Layout::Phone;
+use gpui::{Focusable, KeyDownEvent, Window};
+use ui::{
+    editor::{Editor, EditorEvent, Inline, Mode},
+    picker::Picker,
+};
+
+pub(super) struct ProjectMenu {
+    key: &'static str,
+    search: gpui::Entity<Editor>,
+    picker: Picker,
+    values: Vec<String>,
+    scroll: gpui::ScrollHandle,
+    trigger: gpui::FocusHandle,
+    version: i64,
+}
+
+fn member_name(member: &Value) -> &str {
+    match s(&member["name"]) {
+        "" => s(&member["email"]),
+        name => name,
+    }
+}
+fn property_options(key: &str, members: &[Value]) -> Vec<(String, String)> {
+    if key == "lead" {
+        return std::iter::once((String::new(), "No lead".into()))
+            .chain(
+                members
+                    .iter()
+                    .map(|m| (s(&m["userId"]).into(), member_name(m).into())),
+            )
+            .collect();
+    }
+    (if key == "status" { STATUS } else { PRIORITY })
+        .iter()
+        .map(|v| (v.to_string(), label(v)))
+        .collect()
+}
+fn project_value<'a>(project: &'a Value, key: &str) -> &'a str {
+    if key == "lead" {
+        s(&project[key]["userId"])
+    } else {
+        s(&project[key])
+    }
+}
+fn open_property(p: &mut Page, key: &'static str, w: &mut Window, cx: &mut Ctx<Page>) {
+    if p.busy {
+        return;
+    }
+    p.choices.remove("calendar");
+    let project = &p.data["detail"]["project"];
+    let current = project_value(project, key);
+    let (values, items): (Vec<_>, Vec<_>) =
+        property_options(key, list(&p.data["roster"]["members"]))
+            .into_iter()
+            .unzip();
+    let mut picker = Picker::default();
+    picker.items = items;
+    picker.selected = values
+        .iter()
+        .position(|id| id == current)
+        .unwrap_or(usize::MAX);
+    picker.show();
+    let search = cx.new(|cx| {
+        let placeholder = match key {
+            "status" => "Search statuses",
+            "priority" => "Search priorities",
+            _ => "Search members",
+        };
+        let mut e = Editor::new(Mode::Field, placeholder, p.p, cx);
+        e.placeholder = Some(placeholder);
+        e.inline = Some(Inline {
+            size: 12.,
+            weight: FontWeight::NORMAL,
+            line: 16.,
+            height: 30.,
+        });
+        e
+    });
+    cx.subscribe(&search, |p, field, event, cx| {
+        if matches!(event, EditorEvent::Changed)
+            && let Some(m) = p.project_menu.as_mut()
+            && m.search == field
+        {
+            m.picker.query = field.read(cx).value().into();
+            m.picker.active = (!m.picker.rows().is_empty()).then_some(0);
+            m.scroll.scroll_to_item(0);
+            cx.notify();
+        }
+    })
+    .detach();
+    w.focus(&search.focus_handle(cx), cx);
+    let scroll = gpui::ScrollHandle::new();
+    if let Some(pos) = picker.active {
+        scroll.scroll_to_item(pos)
+    }
+    p.project_menu = Some(ProjectMenu {
+        key,
+        search,
+        picker,
+        values,
+        scroll,
+        trigger: p.issue_handles[key].clone(),
+        version: project["version"].as_i64().unwrap_or_default(),
+    });
+    cx.notify();
+}
+
+fn property_patch(key: &str, value: &str, version: i64) -> Value {
+    let field = if key == "lead" { "leadUserId" } else { key };
+    json!({(field):value,"version":version})
+}
+pub(super) fn save_property(
+    p: &mut Page,
+    key: &str,
+    value: &str,
+    version: i64,
+    cx: &mut Ctx<Page>,
+) {
+    if project_value(&p.data["detail"]["project"], key) == value {
+        return;
+    }
+    let fields = property_patch(key, value, version);
+    p.run(
+        request!(
+            r::patch_teams_team_projects_id(&p.segment(2), &p.segment(4), &Default::default())
+                .json(&fields)
+        ),
+        |p, _, _| p.reload_team(),
+        cx,
+    );
+}
+fn close_property(p: &mut Page, pick: Option<usize>, w: &mut Window, cx: &mut Ctx<Page>) {
+    if let Some(m) = p.project_menu.take() {
+        w.focus(&m.trigger, cx);
+        if let Some(i) = pick
+            && let Some(id) = m.values.get(i)
+        {
+            save_property(p, m.key, id, m.version, cx)
+        }
+        cx.notify()
+    }
+}
+
+fn property_mark(p: &Page, key: &str, value: &str, cx: &Ctx<Page>) -> View {
+    match key {
+        "status" => div().child(status_mark(p, value)),
+        "priority" => priority_mark(p, value),
+        _ => div().when_some(
+            list(&p.data["roster"]["members"])
+                .iter()
+                .find(|m| m["userId"] == value),
+            |d, m| d.child(p.avatar(m, 16., cx)),
+        ),
+    }
+}
+
+fn property_menu(p: &mut Page, project: &Value, key: &'static str, cx: &mut Ctx<Page>) -> View {
+    let focus = p
+        .issue_handles
+        .entry(key.into())
+        .or_insert_with(|| cx.focus_handle().tab_stop(true))
+        .clone();
+    let value = project_value(project, key);
+    let name = match key {
+        "lead" if value.is_empty() => "No lead".into(),
+        "lead" => member_name(&project["lead"]).to_owned(),
+        _ => label(value),
+    };
+    let open = p.project_menu.as_ref().is_some_and(|m| m.key == key);
+    let hover = if p.dark { 0x27272a } else { 0xf3f4f6 };
+    let ring = p.p.ring;
+    let trigger = row()
+        .id(key)
+        .track_focus(&focus)
+        .role(Role::ComboBox)
+        .aria_label(label(key))
+        .aria_expanded(open)
+        .flex_nowrap()
+        .max_w_full()
+        .h(px(28.))
+        .px(px(6.))
+        .mx(px(-6.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .focus_visible(move |d| d.shadow(ui::theme::ring(ring, 2.)))
+        .hover(move |d| d.bg(rgb(hover)))
+        .when(!value.is_empty(), |d| {
+            d.child(property_mark(p, key, value, cx))
+        })
+        .child(line(name, 12., 16., p.p.button).min_w_0().truncate())
+        .on_click(cx.listener(move |p, _, w, cx| {
+            if open {
+                close_property(p, None, w, cx)
+            } else {
+                open_property(p, key, w, cx)
+            }
+        }))
+        .on_key_down(cx.listener(move |p, e: &KeyDownEvent, w, cx| {
+            if !open && matches!(e.keystroke.key.as_str(), "up" | "down" | "space" | "enter") {
+                open_property(p, key, w, cx);
+                cx.stop_propagation()
+            }
+        }));
+    let root = col().max_w_full().items_start().child(trigger);
+    let Some(m) = p.project_menu.as_ref().filter(|m| m.key == key) else {
+        return root;
+    };
+    let mut options = div()
+        .id("options")
+        .role(Role::ListBox)
+        .aria_label(label(key))
+        .max_h(px(256.))
+        .overflow_y_scroll()
+        .track_scroll(&m.scroll);
+    let rows = m.picker.rows();
+    if rows.is_empty() {
+        options = options.child(p.help("No match").px(px(8.)).py(px(6.)))
+    }
+    for (pos, (i, name)) in rows.into_iter().enumerate() {
+        let selected = i == m.picker.selected;
+        let active = m.picker.active == Some(pos);
+        options = options.child(
+            row()
+                .id(("option", i))
+                .role(Role::ListBoxOption)
+                .aria_selected(selected)
+                .cursor_pointer()
+                .flex_nowrap()
+                .px(px(8.))
+                .h(px(32.))
+                .rounded(px(6.))
+                .when(active, |d| d.bg(rgb(hover)))
+                .on_mouse_move(cx.listener(move |p, _, _, cx| {
+                    if let Some(m) = p.project_menu.as_mut()
+                        && m.picker.active != Some(pos)
+                    {
+                        m.picker.active = Some(pos);
+                        cx.notify()
+                    }
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |p, _, w, cx| {
+                        close_property(p, Some(i), w, cx);
+                        cx.stop_propagation()
+                    }),
+                )
+                .child(
+                    div()
+                        .size(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(property_mark(p, key, &m.values[i], cx)),
+                )
+                .child(
+                    line(name.to_owned(), 12., 16., p.p.button)
+                        .font_weight(if selected {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .flex_1()
+                        .truncate(),
+                )
+                .when(selected, |d| {
+                    d.child(ui::icons::icon(
+                        r#"<path stroke-width="2.5" d="m5 13 4 4L19 7"/>"#,
+                        14.,
+                        p.p.ink,
+                    ))
+                }),
+        );
+    }
+    let popup = col()
+        .id("project-options")
+        .occlude()
+        .w(px(288.))
+        .gap(px(4.))
+        .p(px(4.))
+        .mt(px(8.))
+        .ml(px(-6.))
+        .bg(rgb(p.p.stage))
+        .border_1()
+        .border_color(rgb(p.p.line))
+        .rounded(px(12.))
+        .shadow(ui::theme::shadow_lg())
+        .on_mouse_down_out(cx.listener(|p, _, _, cx| {
+            p.project_menu = None;
+            cx.notify()
+        }))
+        .child(
+            div()
+                .h(px(32.))
+                .border_1()
+                .border_color(rgb(p.p.muted))
+                .bg(rgb(p.p.hover))
+                .rounded(px(6.))
+                .px(px(8.))
+                .child(m.search.clone()),
+        )
+        .child(options)
+        .capture_key_down(cx.listener(|p, e: &KeyDownEvent, w, cx| {
+            let Some(m) = p.project_menu.as_mut() else {
+                return;
+            };
+            let key = e.keystroke.key.as_str();
+            match key {
+                "escape" | "tab" => close_property(p, None, w, cx),
+                "up" | "down" => {
+                    m.picker.key(key, std::time::Instant::now());
+                    if let Some(pos) = m.picker.active {
+                        m.scroll.scroll_to_item(pos)
+                    }
+                    cx.notify()
+                }
+                "enter" => {
+                    if let Some((i, _)) = m
+                        .picker
+                        .active
+                        .and_then(|pos| m.picker.rows().get(pos).copied())
+                    {
+                        close_property(p, Some(i), w, cx)
+                    }
+                }
+                _ => return,
+            }
+            if key != "tab" {
+                cx.stop_propagation()
+            }
+        }));
+    root.child(gpui::deferred(
+        gpui::anchored().snap_to_window().child(popup),
+    ))
+}
+
+#[test]
+fn inline_project_edits_only_patch_the_displayed_version_and_one_property() {
+    let members = json!([{"userId":"x","name":"","email":"x@example.org"}]);
+    assert_eq!(
+        property_options("lead", list(&members)),
+        vec![
+            ("".into(), "No lead".into()),
+            ("x".into(), "x@example.org".into())
+        ]
+    );
+    assert_eq!(
+        property_options("status", &[]).last().unwrap().0,
+        "archived"
+    );
+    assert_eq!(
+        property_options("priority", &[]).last().unwrap().1,
+        "No priority"
+    );
+    assert_eq!(project_value(&example(), "lead"), "u0");
+    assert_eq!(project_value(&example(), "status"), "ongoing");
+    assert_eq!(
+        property_patch("lead", "", 7),
+        json!({"leadUserId":"","version":7})
+    );
+    assert_eq!(
+        property_patch("startDate", "2027-01-01", 9),
+        json!({"startDate":"2027-01-01","version":9})
+    );
+}
+fn project_header(p: &mut Page, project: &Value, issues: bool, cx: &mut Ctx<Page>) -> View {
+    let phone = p.small || p.project_layout == Layout::Phone;
     let url = format!("/teams/{}/projects", p.segment(2));
     let base = format!("{}/{}", url, s(&project["id"]));
     let mut tabs = row()
@@ -1924,7 +2290,7 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
         tabs = tabs.child(
             control(p, title, title, cx, move |p, cx| p.go(&url, cx))
                 .when(phone, |d| d.flex_1().justify_center())
-                .px(px(19.))
+                .px(px(18.5))
                 .h(px(28.))
                 .when(active, |d| {
                     d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
@@ -1936,97 +2302,94 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
                 ),
         )
     }
-    let status = s(&project["status"]);
-    let priority = s(&project["priority"]);
-    let lead = s(&project["lead"]["name"]);
-    let day = |k: &str, fallback: &str| {
-        if s(&project[k]).is_empty() {
-            line(fallback.to_owned(), 12., 16., p.p.muted)
-        } else {
-            line(display_day(s(&project[k])), 12., 16., p.p.ink)
-        }
-    };
     let archived = project["status"] == "archived";
     let version = project["version"].as_i64().unwrap_or_default();
+    let actions = row()
+        .flex_nowrap()
+        .gap(px(4.))
+        .child(
+            header_action(
+                p,
+                "Edit name, description, icon",
+                PENCIL,
+                "project-head",
+                cx,
+                |p, _| p.set_mode("edit"),
+            )
+            .size(px(32.)),
+        )
+        .child(
+            header_action(
+                p,
+                if archived {
+                    "Unarchive project"
+                } else {
+                    "Archive project"
+                },
+                r#"<path stroke-width="1.8" d="M3 4H21V8H3ZM5 8V20H19V8M9 12H15"/>"#,
+                "project-head",
+                cx,
+                move |p, cx| toggle_archive(p, archived, version, cx),
+            )
+            .size(px(32.)),
+        )
+        .child(
+            header_action(p, "Delete project", TRASH, "project-head", cx, |p, _| {
+                p.set_mode("delete")
+            })
+            .size(px(32.)),
+        );
+    let props=row().gap_x(px(if phone{12.}else{16.})).gap_y(px(4.)).mt(px(8.))
+        .child(property_menu(p,project,"status",cx))
+        .child(property_menu(p,project,"priority",cx))
+        .child(property_menu(p,project,"lead",cx))
+        .child(row().flex_nowrap().gap(px(6.)).h(px(28.))
+            .child(ui::icons::icon(r#"<path stroke-width="1.75" d="M3 7q0-2 2-2h14q2 0 2 2v11q0 2-2 2H5q-2 0-2-2zM3 10h18M8 3v4m8-4v4"/>"#,14.,p.p.muted))
+            .child(project_day(p,"startDate","Start date",project,cx))
+            .child(ui::icons::icon(r#"<path stroke-width="2" d="M13.5 4.5 21 12l-7.5 7.5M21 12H3"/>"#,12.,p.p.muted))
+            .child(project_day(p,"targetDate","Target date",project,cx)));
     let heading = col()
-        .group("project-head")
-        .gap(px(2.))
+        .min_w_0()
+        .flex_1()
         .child(
             control(p, "all-projects", "Projects", cx, move |p, cx| {
                 p.go(&url, cx)
             })
+            .self_start()
+            .mb(px(4.))
             .child(p.help("Projects")),
         )
         .child(
             row()
                 .flex_nowrap()
+                .gap(px(10.))
                 .child(project_icon(p, project, if phone { 16. } else { 20. }))
                 .child(
-                    ui::typography::page_title(s(&project["name"]).to_owned(), phone, false, p.p)
-                        .min_w_0()
-                        .truncate(),
-                )
-                .child(header_action(
-                    p,
-                    "Edit project",
-                    PENCIL,
-                    "project-head",
-                    cx,
-                    |p, _| p.set_mode("edit"),
-                ))
-                .child(header_action(
-                    p,
-                    if archived {
-                        "Unarchive project"
-                    } else {
-                        "Archive project"
-                    },
-                    r#"<path stroke-width="1.8" d="M3 4H21V8H3ZM5 8V20H19V8M9 12H15"/>"#,
-                    "project-head",
-                    cx,
-                    move |p, cx| toggle_archive(p, archived, version, cx),
-                ))
-                .child(header_action(
-                    p,
-                    "Delete project",
-                    TRASH,
-                    "project-head",
-                    cx,
-                    |p, _| p.set_mode("delete"),
-                )),
+                    line(
+                        s(&project["name"]).to_owned(),
+                        if phone { 18. } else { 24. },
+                        if phone { 22.5 } else { 30. },
+                        p.p.button,
+                    )
+                    .font_weight(FontWeight::BLACK)
+                    .min_w_0()
+                    .truncate(),
+                ),
         )
-        .child(
-            control(p, "edit-properties", "Edit project", cx, |p, _| {
-                p.set_mode("edit")
-            })
-            .mt(px(10.))
-            .min_h(px(26.))
-            .flex_wrap()
-            .child(status_mark(p, status))
-            .child(line(label(status), 12., 16., p.p.ink))
-            .child(priority_mark(p, priority).ml(px(8.)))
-            .child(line(label(priority), 12., 16., p.p.ink))
-            .when(!lead.is_empty(), |d| {
-                d.child(p.avatar(&project["lead"], 16., cx).ml(px(8.)))
-                    .child(line(lead.to_owned(), 12., 16., p.p.ink))
-            })
-            .child(
-                ui::icons::icon(
-                    r#"<path stroke-width="1.75" d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4"/>"#,
-                    14.,
-                    p.p.muted,
-                )
-                .ml(px(8.)),
-            )
-            .child(day("startDate", "Start"))
-            .child(p.help("→"))
-            .child(day("targetDate", "Target")),
-        );
-    row()
+        .child(props);
+    let mut head = row()
         .items_start()
-        .when(phone, |d| d.flex_col().gap(px(12.)))
-        .child(heading.when(!phone, |d| d.flex_1().min_w_0()))
-        .child(tabs)
+        .group("project-head")
+        .gap(px(16.))
+        .flex_nowrap()
+        .child(heading)
+        .child(actions.flex_none());
+    if phone {
+        col().gap(px(24.)).child(head).child(tabs)
+    } else {
+        head = head.child(tabs.flex_none());
+        head
+    }
 }
 struct ProjectGroup<'a> {
     name: &'a str,
@@ -2143,7 +2506,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let project = &data["project"];
     let version = project["version"].as_i64().unwrap_or_default();
     let tab = p.query("tab") == "issues";
-    let header = project_header(p, project, tab, cx);
+    let phone = p.small || p.project_layout == Layout::Phone;
+    let header = project_header(p, project, tab, cx).pb(px(if phone { 0. } else { 12. }));
     let mut b = col().gap(px(16.));
     if p.mode == "delete" {
         use ui::confirmation::{Confirmation, Variant};
@@ -2223,11 +2587,21 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         if !roster(p, cx) {
             return p.wait(cx);
         }
+        let edit_version = p
+            .choices
+            .entry("edit-version".into())
+            .or_insert_with(|| version.to_string())
+            .parse::<i64>()
+            .unwrap_or(version);
         b = b.child(properties(p, project, false, cx)).child(
             row()
                 .child(p.choose("Cancel", "", cx))
                 .child(p.project_action("Save", cx, move |p, cx| {
-                    let fields = patch(p, cx, &p.data["detail"]["project"]);
+                    if p.required("name", cx).is_none() {
+                        return;
+                    }
+                    let mut fields = patch(p, cx, &p.data["detail"]["project"]);
+                    fields["version"] = json!(edit_version);
                     p.run(
                         request!(
                             r::patch_teams_team_projects_id(&team, &id, &Default::default())
@@ -2249,7 +2623,12 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             .gap(px(10.))
             .min_w_0()
             .when(!s(&project["summary"]).is_empty(), |d| {
-                d.child(line(s(&project["summary"]).to_owned(), 16., 24., p.p.ink))
+                d.child(line(
+                    s(&project["summary"]).to_owned(),
+                    15.,
+                    24.,
+                    p.p.button,
+                ))
             })
             .when(!s(&project["description"]).is_empty(), |d| {
                 d.child(document(p, &project["description"], cx))

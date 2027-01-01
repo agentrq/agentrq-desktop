@@ -31,6 +31,7 @@ type SubmitProject = std::rc::Rc<dyn Fn(&mut Page, &mut Context<Page>)>;
 pub(crate) struct Page {
     project_submit: Option<SubmitProject>,
     pub(super) issue_handles: std::collections::HashMap<String, gpui::FocusHandle>,
+    pub(super) project_menu: Option<super::team_project::ProjectMenu>,
     pub(super) property_fields:
         std::collections::HashMap<&'static str, super::team_project::PropertyField>,
     scroll: gpui::ScrollHandle,
@@ -49,7 +50,6 @@ pub(crate) struct Page {
     pub(super) team_dialog: std::cell::Cell<Option<&'static str>>,
     pub(super) question: std::cell::Cell<Option<(&'static str, Div)>>,
     dialog_focus: Option<(gpui::FocusHandle, Option<gpui::FocusHandle>)>,
-    pub(super) narrow_filters: bool,
     pub path: String,
     pub profile: String,
     pub demo: bool,
@@ -131,7 +131,6 @@ pub(crate) fn mount(
         page.dark = dark;
         page.p = theme::palette(dark);
         page.compact = window.viewport_size().width < px(1024.);
-        page.narrow_filters = window.viewport_size().width < px(435.);
         page.tight = window.viewport_size().width < px(640.);
         page.small = window.viewport_size().width < px(768.);
     });
@@ -183,9 +182,9 @@ impl Page {
             question: Default::default(),
             project_submit: None,
             issue_handles: Default::default(),
+            project_menu: None,
             property_fields: Default::default(),
             dialog_focus: None,
-            narrow_filters: false,
             path: path.to_owned(),
             profile: profile.to_owned(),
             demo,
@@ -978,11 +977,7 @@ impl Page {
         ui::typography::page_title(title.to_owned(), self.small, false, self.p)
     }
     pub fn with_header(&self, header: Div, body: Div) -> Div {
-        let inset = if self.compact && team_path(&self.path).is_empty() {
-            24.
-        } else {
-            16.
-        };
+        let inset = if self.compact { 24. } else { 16. };
         col()
             .size_full()
             .min_h_0()
@@ -993,7 +988,18 @@ impl Page {
                     .map(|d| ui::scale::scroll(d, &self.scroll))
                     .overflow_y_scroll()
                     .size_full()
-                    .px(px(inset))
+                    .pl(px(inset))
+                    .pr(px(inset
+                        + if self.small
+                            && matches!(
+                                crate::router::resolve(&self.path).main,
+                                "AV016" | "AV017" | "AV004"
+                            )
+                        {
+                            6.
+                        } else {
+                            0.
+                        }))
                     .pt(px(inset))
                     .pb(px(80.))
                     .child(header.flex_shrink_0().mb(px(32.)))
@@ -1410,6 +1416,7 @@ impl Page {
             data.remove("cancelErrors");
         }
         self.mode = mode.into();
+        self.project_menu = None;
         self.property_fields.clear();
         self.project_submit = None;
         self.agent_panel = None;
