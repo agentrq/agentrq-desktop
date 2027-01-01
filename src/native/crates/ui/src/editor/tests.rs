@@ -368,6 +368,36 @@ fn slash_menu_ranks_prefix_before_contains(cx: &mut TestAppContext) {
             e.candidates = vec!["/review".into(), "/view".into(), "/check".into()];
             e.set_value("/Vi", cx);
             assert_eq!(e.options(), ["/view", "/review"]);
+            e.descriptions
+                .insert("/view".into(), ("".into(), "".into()));
+            e.descriptions
+                .insert("/review".into(), ("".into(), "skill".into()));
+            e.set_value("try /vi", cx);
+            assert_eq!(e.options(), ["/review"]);
+            e.set_value("try /tmp/vi", cx);
+            assert!(e.options().is_empty());
         });
     })
+}
+
+#[gpui::test]
+fn accepting_skill_replaces_the_suffix_and_reuses_the_space(cx: &mut TestAppContext) {
+    let (v, cx) = field(cx, false, "");
+    cx.update(|w, app| {
+        v.update(app, |e, cx| {
+            e.mode = Mode::Composer;
+            e.candidates = vec!["/review".into(), "/check".into()];
+            e.descriptions
+                .insert("/check".into(), ("".into(), "".into()));
+            e.set_value("use /rex here", cx);
+            e.select(7, false);
+            e.choose("/review".into(), w, cx);
+            assert_eq!(e.value(), "use /review here");
+            assert_eq!(e.selection(), 12..12);
+            e.set_value("/ch", cx);
+            e.choose("/check".into(), w, cx);
+            assert_eq!(e.value(), "/check");
+            assert!(e.options().is_empty());
+        })
+    });
 }

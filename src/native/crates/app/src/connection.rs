@@ -454,8 +454,7 @@ impl Desktop {
                     && let Some(editor) = &thread.editor
                 {
                     editor.update(cx, |e, cx| {
-                        e.candidates = board.candidates(&key, &thread.skills);
-                        e.descriptions = board.command_details(&key, &thread.skills);
+                        thread.suggestions.apply(&board, &key, e);
                         cx.notify()
                     });
                 }
@@ -668,12 +667,10 @@ impl Desktop {
             }
             Update::Suggestions(key, skills) => {
                 let t = self.threads.entry(key.clone()).or_default();
-                t.skills = skills;
+                t.suggestions = skills;
                 if let Some(editor) = &t.editor {
-                    let options = self.board.candidates(&key, &t.skills);
                     editor.update(cx, |e, cx| {
-                        e.candidates = options;
-                        e.descriptions = self.board.command_details(&key, &t.skills);
+                        t.suggestions.apply(&self.board, &key, e);
                         cx.notify()
                     });
                 }

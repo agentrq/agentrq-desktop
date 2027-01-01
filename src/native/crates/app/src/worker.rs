@@ -105,7 +105,7 @@ pub enum Update {
     Plan(Key, Option<crate::conversation::plan::Plan>),
     Feed(Key, usize, Vec<Message>, Vec<Arc<r::ToolCall>>),
     ToolActivity(Key, serde_json::Value),
-    Suggestions(Key, Vec<String>),
+    Suggestions(Key, Suggestions),
     Sent(Key, bool),
     Registry(Vec<(String, String)>),
     Configured(Key, Option<String>),
@@ -1566,26 +1566,29 @@ async fn online(
                         if state.team.is_empty() {
                             live.open_task(&k.space, &k.id);
                             live.mark_read(&k.id);
-                            if let Ok(reply) = r::get_workspaces_id_skills(&k.space).send(api).await
-                            {
-                                let mut suggestions: Vec<String> = reply
-                                    .skills
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .filter(|s| s.enabled != Some(false))
-                                    .filter_map(|s| s.name.map(|v| records::slash(&v)))
-                                    .collect();
-                                if teams
-                                    && let Ok(group) =
-                                        r::get_workspaces_id_team_skills(&k.space).send(api).await
-                                {
-                                    add_team_skills(
-                                        &mut suggestions,
-                                        group.skills.unwrap_or_default(),
-                                    );
+                            let api=api.clone();
+                            identities.spawn(async move {
+                                let (skills,workspace,account)=tokio::join!(
+                                    r::get_workspaces_id_skills(&k.space).send(&api),
+                                    r::get_workspaces_id_presets(&k.space).send(&api),
+                                    r::get_account_presets().send(&api)
+                                );
+                                let mut menu=Suggestions::default();
+                                for entry in skills.ok().and_then(|r|r.skills).unwrap_or_default(){
+                                    if entry.enabled==Some(false){continue}
+                                    let Some(name)=entry.name.as_ref().filter(|n|!n.is_empty()) else{continue};
+                                    let cmd=records::slash(name);
+                                    let description=serde_json::json!(entry)["description"].as_str().unwrap_or_default().to_owned();
+                                    menu.details.insert(cmd.clone(),(description,"skill".into()));
+                                    menu.skills.push(cmd);
                                 }
-                                let _ = out.send(Update::Suggestions(k, suggestions)).await;
-                            }
+                                if teams && let Ok(group)=r::get_workspaces_id_team_skills(&k.space).send(&api).await{
+                                    add_team_skills(&mut menu.skills,group.skills.unwrap_or_default());
+                                }
+                                menu.presets(&serde_json::json!(workspace.ok().and_then(|v|v.presets)),"Workspace preset");
+                                menu.presets(&serde_json::json!(account.ok().and_then(|v|v.presets)),"Account preset");
+                                Some(Update::Suggestions(k,menu))
+                            });
                         } else {
                             use client::live::DetailRead;
                             let detail =
@@ -1692,9 +1695,14 @@ async fn online(
                     let _ = out.send(result).await;
                 }
                 Command::CardMedia(key, id, sender) => {
-                    if !sender.is_closed() && let Ok(bytes) = attachment_bytes(api, &state.team, &key, &id).await {
-                        let _ = sender.try_send(bytes);
-                    }
+                    let api=api.clone();
+                    let team=state.team.clone();
+                    identities.spawn(async move {
+                        if !sender.is_closed() && let Ok(bytes) = attachment_bytes(&api, &team, &key, &id).await {
+                            let _ = sender.try_send(bytes);
+                        }
+                        None
+                    });
                 }
                 Command::File(key, request, file) => {
                     let bytes = attachment_bytes(api, &state.team, &key, &file.id).await;

@@ -339,7 +339,6 @@ impl Desktop {
         let field = thread
             .editor
             .get_or_insert_with(|| {
-                let candidates = self.board.candidates(&key, &thread.skills);
                 if let Some(saved) = self.connection.drafts.take(&Chat::storage(&key)) {
                     thread.chat.restore(&saved);
                 }
@@ -352,8 +351,7 @@ impl Desktop {
                         p,
                         cx,
                     );
-                    e.candidates = candidates;
-                    e.descriptions = self.board.command_details(&key, &thread.skills);
+                    thread.suggestions.apply(&self.board, &key, &mut e);
                     e.set_value(&draft, cx);
                     e
                 });
@@ -2181,7 +2179,7 @@ impl Desktop {
             .when(!paused && replies.offline, |d| {
                 let ink=if self.dark { 0xff6467 } else { 0xc10007 };
                 let message=held.map_or_else(||"Agent Offline. Messages cannot be delivered.".to_string(),|(_,name)|format!("Agent Offline. {name} waits to be confirmed."));
-                d.child(row().mt(px(8.)).min_h(px(33.)).py(px(6.)).border_1()
+                d.child(row().mt(px(8.)).min_h(px(33.)).py(px(8.)).border_1()
                     .border_color(rgb(if self.dark { 0x5a1a21 } else { 0xffc9c9 }))
                     .rounded(px(4.)).px(px(12.)).gap(px(12.))
                     .bg(rgb(if self.dark { 0x271115 } else { 0xfef2f2 }))

@@ -225,13 +225,72 @@ impl Upload {
         }
     }
 }
+#[derive(Default)]
+pub struct Suggestions {
+    pub skills: Vec<String>,
+    pub presets: Vec<(String, String)>,
+    pub details: std::collections::HashMap<String, (String, String)>,
+}
+impl Suggestions {
+    pub fn presets(&mut self, items: &serde_json::Value, scope: &str) {
+        for preset in items.as_array().into_iter().flatten() {
+            let (Some(name), Some(body)) = (preset["name"].as_str(), preset["body"].as_str())
+            else {
+                continue;
+            };
+            let key = format!("#{name}");
+            if name.is_empty() || self.details.contains_key(&key) {
+                continue;
+            }
+            let first = body
+                .lines()
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+                .unwrap_or_default();
+            self.details
+                .insert(key.clone(), (first.into(), scope.into()));
+            self.presets.push((key, body.into()));
+        }
+    }
+    pub fn apply(&self, board: &Board, key: &Key, e: &mut ui::editor::Editor) {
+        e.candidates = board.candidates(key, &self.skills);
+        e.presets = self.presets.clone();
+        e.descriptions = board.command_details(key, &self.skills);
+        for (name, info) in &self.details {
+            if e.descriptions
+                .get(name)
+                .is_none_or(|(_, hint)| hint == "skill")
+            {
+                e.descriptions.insert(name.clone(), info.clone());
+            }
+        }
+    }
+}
+#[test]
+fn nearer_preset_wins_with_its_first_nonblank_line() {
+    let mut menu = Suggestions::default();
+    menu.presets(
+        &serde_json::json!([{"name":"run","body":"\n A \nB"},{"name":""}]),
+        "Workspace preset",
+    );
+    menu.presets(
+        &serde_json::json!([{"name":"run","body":"C"},{"name":"go","body":"D"}]),
+        "Account preset",
+    );
+    assert_eq!(menu.presets.len(), 2);
+    assert_eq!(
+        menu.details["#run"],
+        ("A".into(), "Workspace preset".into())
+    );
+    assert_eq!(menu.details["#go"], ("D".into(), "Account preset".into()));
+}
 pub struct Thread {
     pub load: Option<client::live::DetailRead>,
     pub saving_blockers: bool,
     pub starting_agent: Option<(String, Option<String>)>,
     pub chat: crate::conversation::Chat,
     pub views: std::collections::HashMap<usize, content::View>,
-    pub skills: Vec<String>,
+    pub suggestions: Suggestions,
     pub body_folded: bool,
     pub ticking: bool,
     pub delivering: bool,
@@ -264,7 +323,7 @@ impl Default for Thread {
             starting_agent: None,
             chat: Default::default(),
             views: Default::default(),
-            skills: vec![],
+            suggestions: Default::default(),
             body_folded: false,
             ticking: false,
             delivering: false,

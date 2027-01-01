@@ -1089,31 +1089,24 @@ fn grip(side: Edge, size: f32, limit: f32, p: Palette, cx: &Cx) -> Stateful<Div>
     }
 }
 
-fn task_presets(data: &Value) -> Vec<(String, String)> {
-    let mut seen = std::collections::HashSet::new();
-    list(data, "presets")
-        .iter()
-        .chain(list(data, "account"))
-        .filter_map(|v| {
-            let name = string(v, "name");
-            (!name.is_empty() && seen.insert(name))
-                .then(|| (format!("#{name}"), string(v, "body").to_owned()))
-        })
-        .collect()
+fn task_presets(data: &Value) -> Suggestions {
+    let mut menu = Suggestions::default();
+    menu.presets(&data["presets"], "Workspace preset");
+    menu.presets(&data["account"], "Account preset");
+    menu
 }
-
 #[test]
 fn workspace_presets_take_precedence() {
     let data = json!({"presets":[{"name":"review","body":"local"}],
         "account":[{},{"name":"review","body":"other"},{"name":"publish","body":"share"}]});
     assert_eq!(
-        task_presets(&data),
+        task_presets(&data).presets,
         vec![
             ("#review".into(), "local".into()),
             ("#publish".into(), "share".into())
         ]
     );
-    assert!(task_presets(&Value::Null).is_empty());
+    assert!(task_presets(&Value::Null).presets.is_empty());
 }
 
 fn completion_hint(data: &Value, choice: &str) -> String {
@@ -1275,23 +1268,21 @@ pub(super) fn render(
         cx,
     );
     body.update(cx, |e, _| {
-        e.presets = task_presets(&data);
-        e.descriptions.clear();
-        for (kind, prefix, hint) in [
-            ("skills", "/", "skill"),
-            ("presets", "#", "Workspace preset"),
-            ("account", "#", "Account preset"),
-        ] {
-            for cmd in list(&data, kind) {
-                e.descriptions
-                    .entry(format!("{prefix}{}", string(cmd, "name")))
-                    .or_insert_with(|| (string(cmd, "description").into(), hint.into()));
+        let mut menu = task_presets(&data);
+        for skill in list(&data, "skills") {
+            if skill["enabled"] == false || string(skill, "name").is_empty() {
+                continue;
             }
+            let name = format!("/{}", string(skill, "name"));
+            menu.details.insert(
+                name.clone(),
+                (string(skill, "description").into(), "skill".into()),
+            );
+            menu.skills.push(name);
         }
-        e.candidates = list(&data, "skills")
-            .iter()
-            .map(|skill| format!("/{}", string(skill, "name")))
-            .collect();
+        e.descriptions = menu.details;
+        e.candidates = menu.skills;
+        e.presets = menu.presets;
         e.inline = Some(Inline {
             size: 13.,
             weight: FontWeight::MEDIUM,

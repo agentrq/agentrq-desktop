@@ -269,7 +269,20 @@ impl Editor {
         let Some(range) = self.buffer.current.token() else {
             return vec![];
         };
-        let prefix = self.value()[range].to_lowercase();
+        let inline = range.start > 0;
+        let prefix = self.value()[range.clone()].to_lowercase();
+        if prefix.starts_with('/') && prefix[1..].contains('/') {
+            return vec![];
+        }
+        if self.documents.is_empty()
+            && prefix.starts_with('#')
+            && (range.end != self.value().len()
+                || !prefix[1..]
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+        {
+            return vec![];
+        }
         if !self.documents.is_empty() {
             let Some(query) = prefix.strip_prefix('#') else {
                 return vec![];
@@ -296,6 +309,15 @@ impl Editor {
             .iter()
             .chain(self.presets.iter().map(|(n, _)| n))
         {
+            if inline
+                && v.starts_with('/')
+                && self
+                    .descriptions
+                    .get(v)
+                    .is_some_and(|(_, hint)| hint != "skill")
+            {
+                continue;
+            }
             let name = v.to_lowercase();
             if name.starts_with(&prefix) {
                 starts.push(v.clone())
@@ -310,25 +332,40 @@ impl Editor {
         starts
     }
     fn choose(&mut self, item: String, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(range) = self.buffer.current.token() {
+        if let Some(mut range) = self.buffer.current.token() {
+            if item.starts_with('/') && self.documents.is_empty() {
+                range.end += self.value()[range.end..]
+                    .split(|ch: char| ch == '/' || ch.is_whitespace())
+                    .next()
+                    .unwrap_or_default()
+                    .len();
+            }
             if !self.documents.is_empty() {
                 self.buffer.edit(Some(range), "");
             } else if let Some((_, body)) = self.presets.iter().find(|(name, _)| name == &item) {
                 self.buffer.edit(Some(range), body);
             } else {
-                let gap = if self
+                let argument = self
                     .descriptions
                     .get(&item)
-                    .is_some_and(|(_, hint)| hint.is_empty())
-                    || self.value()[range.end..].starts_with(char::is_whitespace)
-                {
-                    ""
-                } else {
+                    .is_none_or(|(_, hint)| !hint.is_empty());
+                let existing = self.value()[range.end..]
+                    .chars()
+                    .next()
+                    .filter(|ch| ch.is_whitespace());
+                let gap = if argument && existing.is_none() {
                     " "
+                } else {
+                    ""
                 };
+                let end = range.start + item.len();
                 self.buffer.edit(Some(range), &format!("{item}{gap}"));
+                if argument && let Some(space) = existing {
+                    self.select(end + space.len_utf8(), false);
+                }
             }
             self.changed(cx);
+            self.dismissed = true;
             cx.emit(EditorEvent::Suggest(item));
             w.focus(&self.handle, cx)
         }
@@ -930,9 +967,10 @@ impl Render for Editor {
                     .when(self.inline.is_some(), |d| d.p_0())
                     .child(field),
             );
+        let mut menu = None;
         if !options.is_empty() {
             let active = self.active % options.len();
-            root = root.child(
+            menu = Some(
                 div()
                     .id("suggestions")
                     .role(Role::ListBox)
@@ -944,11 +982,12 @@ impl Render for Editor {
                         "Commands and skills"
                     })
                     .track_scroll(&self.suggestion_scroll)
+                    .w_full()
                     .max_h(px(208.))
                     .overflow_y_scroll()
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(rgb(if dark { 0x3f3f46 } else { p.line }))
                     .shadow(crate::theme::shadow_sm())
                     .bg(rgb(if dark { 0x27272a } else { 0xffffff }))
                     .children(options.into_iter().enumerate().map(|(i, item)| {
@@ -965,6 +1004,7 @@ impl Render for Editor {
                             p,
                             cx.listener(move |v, _, w, cx| v.choose(item.clone(), w, cx)),
                         )
+                        .rounded(px(0.))
                         .role(Role::ListBoxOption)
                         .aria_selected(i == active)
                         .on_hover(cx.listener(move |v, inside, _, cx| {
@@ -1075,6 +1115,19 @@ impl Render for Editor {
                             .child(send),
                     ),
             )
+        }
+        if let Some(menu) = menu {
+            if composer && self.documents.is_empty() {
+                return div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(menu)
+                    .child(root);
+            }
+            return root.child(menu);
         }
         root
     }
