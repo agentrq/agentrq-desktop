@@ -73,17 +73,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     }
     let mut panel=panel.child(p.title(format!("{} invited you to {}",preview["invitedByName"].as_str().unwrap_or("Someone"),s(&preview["teamName"]))))
         .child(line("You will see what its members share with it, read-only, and choose what of yours to share.",14.,20.,p.p.quiet));
-    if let Some(imported) = preview["imported"].as_object() {
-        let name = imported
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("one of its members");
-        let work = imported
-            .get("work")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        panel=panel.child(p.help(format!("The imported file identifies you as {name}. If you join, you take ownership of the work attributed to that person ({work}). Decline if this is someone else.")));
+    if preview["imported"].is_object() {
+        panel = panel.child(p.help(invitations::imported(&preview["imported"])));
     }
     if has(&p.data["user"], "limits") {
         panel=panel.child(p.help(if has(&p.data["user"],"projects"){"This team and all its projects count toward your organization’s limits, whoever made them."}else{"This team counts toward your organization’s team limit."}));

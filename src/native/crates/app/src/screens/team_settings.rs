@@ -220,7 +220,7 @@ fn person_name(person: &Value) -> &str {
         .filter(|s| !s.is_empty())
         .unwrap_or(s(&person["email"]))
 }
-fn expires(minutes: i64) -> String {
+pub(super) fn expires(minutes: i64) -> String {
     if minutes <= 0 {
         return "expired".into();
     }
