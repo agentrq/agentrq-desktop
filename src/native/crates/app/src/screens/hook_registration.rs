@@ -273,7 +273,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(heading)
             .child(toolbar)
     };
-    let mut page = col().flex_none().gap(px(16.)).child(header.mb(px(8.)));
+    let mut page = col()
+        .flex_none()
+        .gap(px(16.))
+        .child(header.mb(px(if o.narrow { 10. } else { 8. })));
     match o.panel.as_str() {
         "Edit" => return page.child(o.registration(true, cx)),
         "Delete" => {
@@ -530,6 +533,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .unwrap_or(s(&input["name"]));
         inputs = inputs.child(
             line()
+                .gap(px(8.))
                 .items_start()
                 .child(text(label.to_owned(), 12., 16., p.quiet).min_w(px(112.)))
                 .child(

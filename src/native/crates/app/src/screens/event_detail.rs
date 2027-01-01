@@ -365,8 +365,9 @@ impl Ops {
                     detail: String::new(),
                 })
                 .collect();
-            let field =
-                cx.new(|cx| Select::new(SelectKind::Select, label, items, current, self.p, cx));
+            let field = cx.new(|cx| {
+                Select::new(SelectKind::Select, label, items, current, self.p, cx).paired_arrows()
+            });
             let k = key.to_owned();
             cx.subscribe(&field, move |o, source, event: &Picked, cx| {
                 if !o.busy && o.selects.get(&k) == Some(&source) {
@@ -447,12 +448,7 @@ impl Ops {
         }
         let step = self.panel == "Step";
         let project = s(&item["workspaceId"]).starts_with("project:");
-        let intro = if step {
-            format!(
-                "When {} fires, create this task.",
-                workflows::lookup(&self.data, "events", s(&item["eventId"]))
-            )
-        } else if label == "Workspace" {
+        let intro: String = if label == "Workspace" {
             "Each time this event fires, a task is created in the workspace you pick.".into()
         } else {
             "Each time this event fires, a task is created in the workspace you pick, or an issue in the project.".into()
@@ -471,7 +467,7 @@ impl Ops {
         };
         let p = self.p;
         let dark = p.stage == ui::theme::DARK.stage;
-        let help = |s| text(s, 11., 18., p.quiet);
+        let help = |s| text(s, 11., 18., p.quiet).font_weight(FontWeight::MEDIUM);
         let label = |s| text(s, 12., 16., p.button).font_weight(FontWeight::BOLD);
         let variable = |editor: Entity<Editor>,
                         name: &'static str,
@@ -508,6 +504,7 @@ impl Ops {
             let mut row = wrap()
                 .gap(px(6.))
                 .mt(px(2.))
+                .h(px(20.))
                 .child(text("Insert:", 11., 16., p.muted));
             for &(token, what, tip) in tokens {
                 let editor = editor.clone();
@@ -553,12 +550,21 @@ impl Ops {
                 .child(title)
                 .child(help("{{EVENT_SUBJECT}} becomes the event's one-line subject, such as Jira issue ABC-1234; the rest is used word for word."))
         };
-        let mut form = col().gap(px(if step { 16. } else { 24. })).child(text(
-            intro,
-            if step { 12. } else { 11. },
-            18.,
-            p.quiet,
-        ));
+        let intro = if step {
+            let event = workflows::lookup(&self.data, "events", s(&item["eventId"]));
+            line()
+                .gap_0()
+                .flex_wrap()
+                .child(text("When ", 14., 20., p.quiet))
+                .child(
+                    text(event, 14., 20., if dark { 0xc4b4ff } else { 0x7f22fe })
+                        .font_family(ui::fonts::system_mono()),
+                )
+                .child(text(" fires, create this task.", 14., 20., p.quiet))
+        } else {
+            text(intro, 11., 18., p.quiet).font_weight(FontWeight::MEDIUM)
+        };
+        let mut form = col().gap(px(if step { 16. } else { 24. })).child(intro);
         if step || self.narrow {
             form = form.child(destination).child(title)
         } else {
@@ -577,7 +583,7 @@ impl Ops {
                     col()
                         .gap(px(6.))
                         .child(label("Instructions"))
-                        .child(field.clone())
+                        .child(div().mb(px(8.)).child(field.clone()))
                         .child(insert(
                             field,
                             &[
@@ -995,7 +1001,7 @@ impl Ops {
             }
         }
         if !made && !has_tasks {
-            return rows.child(col().items_center().py(px(48.)).gap(px(4.))
+            return rows.child(col().items_center().py(px(50.)).gap(px(4.))
                 .child(text("No runs yet",14.,20.,self.p.ink).font_weight(FontWeight::SEMIBOLD))
                 .child(self.note(if self.key=="V029"{"A run begins when the start event fires; the task each step makes is listed here."}else{"Each time this event fires, what its triggers make is listed here. A hook fires it when its service calls; an agent fires it with workspace publishEvent."}).line_height(px(20.)).text_center().max_w(px(448.))));
         }

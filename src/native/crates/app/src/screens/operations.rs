@@ -1282,10 +1282,16 @@ impl Ops {
                 } else if self.key == "V029" && t == "Text" {
                     67.
                 } else {
-                    72.
+                    70.
                 }))
                 .text_size(px(10.))
-                .text_color(rgb(if active { self.p.ink } else { self.p.quiet }))
+                .text_color(rgb(if active {
+                    self.p.ink
+                } else if dark {
+                    self.p.muted
+                } else {
+                    self.p.quiet
+                }))
                 .when(active, |d| {
                     d.when(
                         events || matches!(self.key, "V006" | "V011" | "V029"),
@@ -1585,7 +1591,7 @@ impl Ops {
             .child(
                 body.flex_none()
                     .px(px(inset))
-                    .pt(px(8.))
+                    .pt(px(if self.panel == "Step" { 12. } else { 8. }))
                     .pb(px(if self.narrow { 24. } else { 28. })),
             );
         if !self.error.is_empty() && self.name_error().is_none() {
@@ -1604,6 +1610,8 @@ impl Ops {
                             .px(px(if self.narrow { 16. } else { 20. }))
                             .gap(px(if self.narrow { 8. } else { 12. }))
                             .when(self.narrow, |d| d.flex_col_reverse().items_stretch())
+                            .border_t_1()
+                            .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
                             .bg(rgb(if dark { 0x121215 } else { 0xfbfcfd }))
                             .py(px(12.))
                             .when(

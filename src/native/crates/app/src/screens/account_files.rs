@@ -555,7 +555,7 @@ impl Page {
         let plan = self.upload_bytes.is_some();
         let held = visible(s(&c["heldBack"]));
         if !team {
-            body=body.child(self.help(format!("Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported. Imports take up to {} MB.",limit>>20)))
+            body=body.child(ui::typography::Style::Help.text(format!("Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported. Imports take up to {} MB.",limit>>20), self.p))
                 .child(self.help("Tasks and Pano docs can be in only one account on this server. If you imported them into another account here, delete that account first."));
         }
         if let Some(message) = result["refusal"].as_str() {

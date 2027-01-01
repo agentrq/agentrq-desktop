@@ -771,7 +771,7 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 16.,
                 if p.dark { 0xd4d4d8 } else { 0x4a5565 },
             )
-            .font_weight(FontWeight::SEMIBOLD),
+            .font_weight(FontWeight::BOLD),
         )
         .on_click(cx.listener(move |p, _, _, cx| {
             p.choices.insert("left-behind".into(), (!open).to_string());

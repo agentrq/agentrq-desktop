@@ -939,6 +939,7 @@ impl Render for Editor {
                                 p.muted
                             },
                         )
+                        .when_some(self.code_face, |d, face| d.font_family(face))
                         .when(self.centered, |d| d.text_center())
                         .absolute()
                         .inset_0(),

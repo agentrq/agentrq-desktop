@@ -83,7 +83,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(
                     o.primary(if o.narrow { "+" } else { "+  New event" }, cx, new)
                         .aria_label("New event")
-                        .tooltip(ui::tooltip::title("New event (C)")),
+                        .when(o.panel.is_empty(), |d| {
+                            d.tooltip(ui::tooltip::title("New event (C)"))
+                        }),
                 ),
         )
         .child(
@@ -93,7 +95,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(o.search("events", cx)),
         );
     if o.panel == "New event" {
-        let hint = |label| text(label, 11., 16.5, p.quiet);
+        let hint = |label| text(label, 11., 17.875, p.quiet).font_weight(FontWeight::MEDIUM);
         let label = |name| text(name, 12., 16., p.button).font_weight(FontWeight::BOLD);
         let error = o.name_error();
         let mut field = |key, label, placeholder: &'static str, lines| {
@@ -101,12 +103,21 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             let empty = input.read(cx).value().is_empty();
             div().relative().child(input).when(empty, |d| {
                 d.child(
-                    text(placeholder, 14., 20., p.muted)
-                        .absolute()
-                        .top(px(11.))
-                        .left(px(13.))
-                        .right(px(13.))
-                        .when(lines == 1, |d| d.font_family(ui::fonts::system_mono())),
+                    text(
+                        placeholder,
+                        14.,
+                        if lines == 1 { 20. } else { 22.75 },
+                        if p.stage == ui::theme::DARK.stage {
+                            p.idle
+                        } else {
+                            p.muted
+                        },
+                    )
+                    .absolute()
+                    .top(px(11.))
+                    .left(px(13.))
+                    .right(px(13.))
+                    .when(lines == 1, |d| d.font_family(ui::fonts::system_mono())),
                 )
             })
         };
