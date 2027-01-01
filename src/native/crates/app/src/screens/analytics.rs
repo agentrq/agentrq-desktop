@@ -56,8 +56,7 @@ impl Range {
             for (name, day) in [("from", a), ("to", self.end)] {
                 q.push((
                     name,
-                    day.and_hms_opt(0, 0, 0)
-                        .unwrap()
+                    day.and_time(chrono::NaiveTime::MIN)
                         .and_utc()
                         .timestamp()
                         .to_string(),
@@ -153,8 +152,9 @@ fn chart(
                         .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
                         .map(|d| d.naive_utc())
                 };
-                let end =
-                    dt("rangeEnd").unwrap_or_else(|| range.end.and_hms_opt(23, 59, 59).unwrap());
+                let end = dt("rangeEnd").unwrap_or_else(|| {
+                    range.end.and_hms_opt(23, 59, 59).expect("valid end of day")
+                });
                 let start = dt("rangeStart").unwrap_or_else(|| {
                     end.checked_sub_days(Days::new(range.days().saturating_sub(1) as u64))
                         .unwrap_or(end)
@@ -895,7 +895,7 @@ fn date_input(t: &Desktop, field: &'static str, p: Palette, cx: &Cx) -> Div {
         .get("cursor-date")
         .parse::<NaiveDate>()
         .unwrap_or(date);
-    let first = cursor.with_day(1).unwrap();
+    let first = cursor.with_day(1).expect("every month has a first day");
     let mut header = row().justify_between();
     for (key, arrow) in [("pageup", "‹"), ("pagedown", "›")] {
         if key == "pagedown" {

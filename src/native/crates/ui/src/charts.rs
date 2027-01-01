@@ -292,6 +292,7 @@ impl Scale {
         rgba((base << 8) | [0, 64, 128, 191, 255][l])
     }
 }
+#[derive(Default)]
 struct Grid {
     headers: Vec<String>,
     rows: Vec<String>,
@@ -299,11 +300,7 @@ struct Grid {
 }
 impl HeatmapChart {
     fn grid(&self) -> Grid {
-        let mut grid = Grid {
-            headers: vec![],
-            rows: vec![],
-            cells: vec![],
-        };
+        let mut grid = Grid::default();
         if self.start > self.end {
             return grid;
         }
@@ -348,7 +345,9 @@ impl HeatmapChart {
                         header = d
                             .format(if weekday_labels { "%a" } else { "%b %-d" })
                             .to_string();
-                        let dt = d.and_hms_opt(r as u32, 0, 0).unwrap();
+                        let dt = d
+                            .and_hms_opt(r as u32, 0, 0)
+                            .expect("hourly grids have exactly 24 rows");
                         (
                             dt.format("%Y-%m-%d %H:00").to_string(),
                             dt.format(if clock24 {
@@ -605,30 +604,34 @@ impl Chart {
         body
     }
 }
+impl Plot {
+    fn sample<'a>(&'a self, cells: &'a [Option<Sample>], index: usize) -> Option<&'a Sample> {
+        match self {
+            Self::Line(line) => line.data.get(index),
+            Self::Heat(_) => cells.get(index)?.as_ref(),
+        }
+    }
+}
+
 impl Render for Chart {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let grid = match &self.plot {
-            Plot::Heat(h) => Some(h.grid()),
-            _ => None,
+            Plot::Heat(h) => h.grid(),
+            Plot::Line(_) => Grid::default(),
         };
-        let stride = grid.as_ref().map_or(1, |g| g.rows.len()) as isize;
-        let cells: Vec<_> = match &self.plot {
-            Plot::Line(line) => line.data.iter().cloned().map(Some).collect(),
-            Plot::Heat(_) => grid.as_ref().unwrap().cells.clone(),
-        };
-        if !cells.get(self.cursor).is_some_and(Option::is_some) {
-            self.cursor = cells.iter().position(Option::is_some).unwrap_or(0)
+        let stride = grid.rows.len().max(1) as isize;
+        if self.plot.sample(&grid.cells, self.cursor).is_none() {
+            self.cursor = grid.cells.iter().position(Option::is_some).unwrap_or(0)
         }
         let active = self
             .hover
             .or_else(|| self.focus.is_focused(w).then_some(self.cursor));
         let area = match &self.plot {
             Plot::Line(line) => self.line(line, active, cx),
-            Plot::Heat(heat) => self.heat(heat, grid.as_ref().unwrap(), active, cx),
+            Plot::Heat(heat) => self.heat(heat, &grid, active, cx),
         };
         let selected = active
-            .and_then(|i| cells.get(i))
-            .and_then(Option::as_ref)
+            .and_then(|i| self.plot.sample(&grid.cells, i))
             .map(|s| format!("{} · {}", s.label, s.count));
         div()
             .id("plot")
@@ -640,18 +643,21 @@ impl Render for Chart {
             .aria_label(self.label.clone())
             .aria_value(selected.clone().unwrap_or_default())
             .child(area)
-            .when_some(selected.filter(|_| grid.is_some()), |d, s| {
-                d.child(
-                    text(s, 10., 16., 0xffffff)
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .bg(rgb(0x101828))
-                        .rounded(px(4.))
-                        .px(px(10.))
-                        .py(px(4.)),
-                )
-            })
+            .when_some(
+                selected.filter(|_| matches!(self.plot, Plot::Heat(_))),
+                |d, s| {
+                    d.child(
+                        text(s, 10., 16., 0xffffff)
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .bg(rgb(0x101828))
+                            .rounded(px(4.))
+                            .px(px(10.))
+                            .py(px(4.)),
+                    )
+                },
+            )
             .on_key_down(cx.listener(move |v, e: &KeyDownEvent, _, cx| {
                 if e.keystroke.modifiers != Modifiers::default() {
                     return;
@@ -662,7 +668,7 @@ impl Render for Chart {
                     "up" => -1,
                     "down" => 1,
                     "enter" | "space" => {
-                        if let Some(Some(s)) = cells.get(v.cursor) {
+                        if let Some(s) = v.plot.sample(&grid.cells, v.cursor) {
                             cx.emit(s.clone())
                         }
                         0
@@ -670,7 +676,14 @@ impl Render for Chart {
                     _ => return,
                 };
                 v.hover = None;
-                v.cursor = next(&cells, v.cursor, delta);
+                v.cursor = match &v.plot {
+                    Plot::Line(line) => v
+                        .cursor
+                        .checked_add_signed(delta)
+                        .filter(|&i| i < line.data.len())
+                        .unwrap_or(v.cursor),
+                    Plot::Heat(_) => next(&grid.cells, v.cursor, delta),
+                };
                 cx.notify();
                 cx.stop_propagation()
             }))
@@ -687,6 +700,16 @@ mod tests {
             label: label.into(),
             count,
         }
+    }
+    #[test]
+    fn line_samples_come_from_the_series_and_stop_at_its_end() {
+        let plot = super::Plot::Line(ChartSvg {
+            data: vec![sample("Today", 9)],
+            color: 0,
+            fixed: None,
+        });
+        assert_eq!(plot.sample(&[], 0), Some(&sample("Today", 9)));
+        assert_eq!(plot.sample(&[], 1), None);
     }
     #[test]
     fn axes_and_spline() {
@@ -769,6 +792,12 @@ mod tests {
         );
         assert_eq!(grid.cells[23], Some(sample("Feb 29 11:00 PM", 4)));
         heat.end = heat.start - chrono::Duration::hours(1);
-        assert!(heat.grid().cells.is_empty())
+        assert!(heat.grid().cells.is_empty());
+        let plot = super::Plot::Heat(heat);
+        assert_eq!(
+            plot.sample(&grid.cells, 23),
+            Some(&sample("Feb 29 11:00 PM", 4))
+        );
+        assert_eq!(plot.sample(&grid.cells, 22), None);
     }
 }
