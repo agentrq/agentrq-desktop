@@ -172,6 +172,7 @@ pub struct Desktop {
     // The record a menu was opened on. A task list reads its own tasks, and
     // some of them are on none of the board's loaded pages.
     picked: Option<Task>,
+    pub(crate) crash_log: Option<std::path::PathBuf>,
     report: Option<report_issue::Report>,
     rename: Option<Entity<ui::editor::Editor>>,
     title_edit: Option<task_detail::TitleEdit>,
@@ -573,6 +574,7 @@ impl Desktop {
             cloning: Default::default(),
             selected: Default::default(),
             picked: None,
+            crash_log: None,
             report: None,
             rename: None,
             title_edit: None,

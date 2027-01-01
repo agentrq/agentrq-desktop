@@ -10,7 +10,9 @@ mod macos;
 mod menus;
 mod panic_log;
 mod printing;
-pub use panic_log::{install as install_panic_log, route as panic_route};
+pub use panic_log::{
+    install as install_panic_log, route as panic_route, take_notice as take_crash_notice,
+};
 #[cfg(any(windows, test))]
 mod coverage;
 #[cfg(target_os = "linux")]

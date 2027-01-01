@@ -507,6 +507,9 @@ impl Desktop {
                     .child(div().absolute().inset_0().occlude()),
             );
         }
+        if self.crash_log.is_some() {
+            frame = frame.child(Self::crash_notice(height, width, p, cx));
+        }
         if self.popup != Some(Popup::Help) {
             self.help_scroll.set_offset(Default::default());
         }

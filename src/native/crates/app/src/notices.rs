@@ -10,6 +10,62 @@ const CLOSE: &str = r#"<path stroke-linecap="round" stroke-width="2.5" d="M6 18L
 const UPDATE: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>"#;
 
 impl Desktop {
+    pub(super) fn crash_notice(
+        top: gpui::Pixels,
+        width: f32,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let label = "AgentRQ closed unexpectedly last time.";
+        let actions = row()
+            .gap(px(8.))
+            .child(
+                button("crash-folder", "Open log folder", p, cx, |t, _, cx| {
+                    if let Some(path) = &t.crash_log {
+                        cx.reveal_path(path);
+                    }
+                })
+                .p(px(6.))
+                .child("Open log folder"),
+            )
+            .child(
+                button("crash-report", "Report an issue", p, cx, move |t, w, cx| {
+                    t.crash_log = None;
+                    t.open_report(p, w, cx);
+                })
+                .p(px(6.))
+                .child("Report an issue"),
+            )
+            .child(
+                button("crash-dismiss", "Dismiss crash notice", p, cx, |t, _, _| {
+                    t.crash_log = None
+                })
+                .p(px(6.))
+                .child(icon(CLOSE, 14., p.quiet)),
+            );
+        row()
+            .absolute()
+            .top(top + px(10.))
+            .right(px(10.))
+            .max_w(px(width - 20.))
+            .when(width < 580., |d| d.flex_col().items_start())
+            .gap(px(6.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(8.))
+            .occlude()
+            .border_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.stage))
+            .shadow(theme::shadow_lg())
+            .child(
+                text(label, 12., 18., p.ink)
+                    .id("crash-message")
+                    .role(Role::Status)
+                    .aria_label(label),
+            )
+            .child(actions)
+    }
     pub(super) fn update_banner(
         notice: Notice,
         top: gpui::Pixels,
@@ -172,6 +228,23 @@ impl Desktop {
     }
 }
 
+#[gpui::test]
+fn crash_report_opens_a_local_draft(cx: &mut gpui::TestAppContext) {
+    let (app, win) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new("/login".into(), true, false);
+        d.crash_log = Some("logs/panic.log".into());
+        d
+    });
+    win.simulate_resize(gpui::size(px(420.), px(820.)));
+    win.run_until_parked();
+    assert!(win.debug_bounds("Open log folder").is_some());
+    let at = win.debug_bounds("Report an issue").unwrap().center();
+    win.simulate_click(at, Default::default());
+    win.run_until_parked();
+    app.read_with(win, |d, _| {
+        assert!(d.crash_log.is_none() && d.report.is_some())
+    });
+}
 #[gpui::test]
 fn update_decision_and_download_timeout(cx: &mut gpui::TestAppContext) {
     let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));

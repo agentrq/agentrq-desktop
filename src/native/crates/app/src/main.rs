@@ -100,6 +100,13 @@ fn main() -> std::io::Result<()> {
         }
         system::install(cx, events.clone(), updates.enabled);
         cx.set_global(events.clone());
+        let logs = root.join("logs");
+        cx.on_app_quit(move |_| {
+            // A worker may have recovered from a panic before normal quit.
+            let _ = system::take_crash_notice(&logs);
+            async {}
+        })
+        .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let (bounds, display_id) = if opts.demo && system::smoke_directory().is_none() {
             (
@@ -133,6 +140,7 @@ fn main() -> std::io::Result<()> {
                     shell::smoke::run(w, cx);
                 }
                 let mut desktop = desktop;
+                desktop.crash_log = system::take_crash_notice(&root.join("logs"));
                 desktop.follow_system(w, cx);
                 desktop.connect(cx);
                 system::listen(

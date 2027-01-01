@@ -65,7 +65,35 @@ fn append(dir: &Path, text: &str) -> std::io::Result<()> {
     }
     file.write_all(text.as_bytes())?;
     file.persist(log)?;
+    let _ = fs::remove_file(dir.join("panic.seen"));
     Ok(())
+}
+
+/// Only a new panic can cause a notice. A missing clean-exit marker alone
+/// would also flag machine shutdowns, updates and interrupted installs.
+pub fn take_notice(dir: &Path) -> Option<PathBuf> {
+    let _guard = WRITING.lock().ok()?;
+    let log = log_file(dir);
+    if log.metadata().ok()?.len() == 0 {
+        return None;
+    }
+    fs::File::create_new(dir.join("panic.seen")).ok()?;
+    Some(log)
+}
+
+#[test]
+fn show_once_per_panic_and_skip_panics_followed_by_clean_quit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    assert_eq!(take_notice(dir), None);
+    append(dir, "first panic\n").unwrap();
+    assert_eq!(take_notice(dir), Some(log_file(dir)));
+    assert_eq!(take_notice(dir), None);
+    append(dir, "caught panic\n").unwrap();
+    let _ = take_notice(dir); // the app quit normally
+    assert_eq!(take_notice(dir), None);
+    append(dir, "another panic\n").unwrap();
+    assert_eq!(take_notice(dir), Some(log_file(dir)));
 }
 
 /// Installs the hook. A failure to write is ignored: the panic is already the
