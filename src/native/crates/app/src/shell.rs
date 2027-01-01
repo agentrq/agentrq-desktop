@@ -1251,8 +1251,8 @@ impl Desktop {
         popup: Popup,
         scope: &FocusHandle,
         p: Palette,
-        w: &Window,
-        cx: &Context<Self>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Div {
         if popup == Popup::Machines {
             return self.machine_switcher(scope, p, w, cx);
@@ -1420,7 +1420,7 @@ impl Desktop {
                                 .spread_radius(px(-8.)),
                             ])
                             .rounded(px(12.))
-                            .child(self.account_menu(p, cx)),
+                            .child(self.account_menu(p, w, cx)),
                         px(menu_width),
                     ));
             }

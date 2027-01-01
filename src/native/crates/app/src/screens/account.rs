@@ -20,7 +20,7 @@ macro_rules! request {
         }
     }};
 }
-pub(super) use request;
+pub(crate) use request;
 pub(crate) type Draw = fn(&mut Page, &mut Context<Page>) -> Div;
 pub(crate) struct ProjectKey(pub String);
 impl gpui::EventEmitter<ProjectKey> for Desktop {}
@@ -131,7 +131,7 @@ impl Page {
         ui::rows::avatar(name, self.p, size, picture)
     }
 
-    fn new(
+    pub(crate) fn new(
         desktop: WeakEntity<Desktop>,
         draw: Draw,
         path: &str,
@@ -181,6 +181,9 @@ impl Render for Page {
         }
         if self.team_changed && !self.busy && self.error.is_empty() && self.mode.is_empty() {
             self.reload_team();
+        }
+        if self.path == "account-menu" {
+            return (self.draw)(self, cx);
         }
         let id = crate::router::resolve(&self.path).main;
         if !matches!(id, "V019" | "V015" | "V002" | "V016") {
@@ -353,7 +356,7 @@ impl Page {
     }
 }
 
-pub(super) use client::{
+pub(crate) use client::{
     api::{Api, Error},
     routes as r,
 };

@@ -343,6 +343,7 @@ async fn run(
         let local = device::open(&session.id, &session.api, &user).ok();
         crate::screens::account_notifications::restore(&session.id, local.as_ref());
         let landing = crate::screens::account::landing(&user);
+        let organization = joined(&user);
         let banners = crate::shell::Banners::from_user(&user);
         let closed = !banners.pages.is_empty();
         let _ = out.send(Update::Banners(banners)).await;
@@ -385,6 +386,7 @@ async fn run(
                 local,
                 links,
                 teams,
+                organization,
             )
             .await?
         };
@@ -892,6 +894,39 @@ fn maintenance_read_tolerates_partial_bodies() {
     assert!(notice.ends_at.is_some());
     assert!((10000..20000).contains(&poll_delay().as_millis()));
 }
+fn joined(user: &r::AuthenticatedUser) -> bool {
+    user.addons.iter().flatten().any(|a| a == "authn")
+        && user
+            .additional
+            .get("accountId")
+            .and_then(|v| v.as_str())
+            .is_some_and(|id| !id.is_empty() && Some(id) != user.id.as_deref())
+}
+#[test]
+fn only_joined_accounts_need_initial_workspaces() {
+    for (id, authn, want) in [
+        ("me", true, false),
+        ("", true, false),
+        ("org", false, false),
+        ("org", true, true),
+    ] {
+        let u=serde_json::from_value(serde_json::json!({"id":"me","accountId":id,"addons":if authn{vec!["authn"]}else{vec![]}})).unwrap();
+        assert_eq!(joined(&u), want)
+    }
+}
+async fn ensure_joined_account(api: Api) -> Result<bool> {
+    // An archived workspace is a deliberate choice. A failed or incomplete
+    // listing is not evidence that this account is empty.
+    let found = r::get_workspaces()
+        .query("archived", true)
+        .send(&api)
+        .await?;
+    if found.workspaces.is_some_and(|spaces| spaces.is_empty()) {
+        r::post_workspaces_supervisor().send(&api).await?;
+        return Ok(true);
+    }
+    Ok(false)
+}
 async fn online(
     profiles_store: &mut Profiles,
     session: &Session,
@@ -901,11 +936,16 @@ async fn online(
     mut local: Option<client::local::Local>,
     mut links: Index,
     teams: bool,
+    organization: bool,
 ) -> Result<Option<Command>> {
     let api = &session.api;
     let mut notices = api.page_notices();
     let mut checks = tokio::task::JoinSet::new();
     let mut maintenance = false;
+    let mut setup = tokio::task::JoinSet::new();
+    if organization {
+        setup.spawn(ensure_joined_account(api.clone()));
+    }
     let live = Live::paged(api.clone())?;
     let mut events = live.subscribe();
     let mut state = Stream::default();
@@ -957,6 +997,10 @@ async fn online(
         .unwrap_or_default();
     loop {
         let cmd = tokio::select! {
+            Some(answer)=setup.join_next(),if !setup.is_empty()=>{
+                if matches!(answer,Ok(Ok(true))){live.reload()}
+                continue
+            }
             Ok(())=notices.changed()=>{
                 let notice=notices.borrow_and_update().clone();
                 match notice{

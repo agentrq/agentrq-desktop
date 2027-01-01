@@ -229,7 +229,12 @@ impl Desktop {
             })
     }
 
-    pub(in crate::shell) fn account_menu(&self, p: Palette, cx: &Context<Self>) -> Div {
+    pub(in crate::shell) fn account_menu(
+        &self,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let separator = || {
             div().h(px(1.)).mx(px(4.)).my(px(4.)).bg(rgb(if self.dark {
                 0x27272a
@@ -298,6 +303,24 @@ impl Desktop {
             );
         } else {
             menu = menu.child(text(self.account.clone(), 13., 20., p.ink))
+        }
+        if self.demo || self.connection.addons.iter().any(|a| a == "authn") {
+            let desktop = cx.weak_entity();
+            let state = w.use_keyed_state(format!("org-list-{}", self.profile), cx, |_, _| {
+                crate::screens::account::Page::new(
+                    desktop,
+                    organization_rows,
+                    "account-menu",
+                    &self.profile,
+                    self.demo,
+                    self.dark,
+                )
+            });
+            state.update(cx, |m, _| {
+                m.p = p;
+                m.dark = self.dark;
+            });
+            menu = menu.child(separator()).child(state);
         }
         menu = menu
             .child(separator())
@@ -624,4 +647,131 @@ fn remembered_profiles_and_duplicate_scope() {
     other.server_url.clear();
     assert_eq!(title(&other), "Profile");
     assert_eq!(subtitle(&other, false), "Not signed in");
+}
+
+fn organization_rows(
+    page: &mut crate::screens::account::Page,
+    cx: &mut Context<crate::screens::account::Page>,
+) -> Div {
+    use crate::screens::account::{Api, Page, list, r, request, s};
+    use serde_json::json;
+    let p = page.p;
+    let demo = json!({"user":{"id":"kai"},"accounts":[{"accountId":"kai","name":"Studio","role":"admin"}],"invites":[{"id":"1","organizationName":"Design"}],"canCreate":true});
+    let data=page.read("organizations",demo,|api,_|async move{
+ let(user,mine,waiting)=tokio::join!(r::get_auth_user().send(&api),r::get_organizations().send(&api),r::get_incoming_organization_invitations().send(&api));
+ let mine=mine?;
+ Ok(json!({"user":user?,"accounts":mine.accounts,"canCreate":mine.can_create,"invites":waiting.ok().and_then(|v|v.invitations)}))
+ },cx);
+    if !page.error.is_empty() {
+        return row()
+            .pl(px(29.))
+            .gap(px(8.))
+            .child(text("Could not load your accounts.", 12., 16., p.quiet).flex_1())
+            .child(page.action(
+                ui::forms::Action::Cancel,
+                false,
+                "Try again",
+                cx,
+                |p, _, _| {
+                    p.error.clear();
+                    p.data = json!({})
+                },
+            ));
+    }
+    let Some(data) = data else { return div() };
+    let current = data["user"]["accountId"]
+        .as_str()
+        .unwrap_or(s(&data["user"]["id"]));
+    let mut entries = Vec::new();
+    for a in list(&data["accounts"]) {
+        entries.push((
+            s(&a["accountId"]),
+            s(&a["name"]),
+            if a["role"] == "admin" {
+                "Admin"
+            } else {
+                "Member"
+            },
+            "",
+        ))
+    }
+    for i in list(&data["invites"]) {
+        entries.push((
+            s(&i["id"]),
+            s(&i["organizationName"]),
+            "Invited",
+            "/organization-invitation?list=1",
+        ))
+    }
+    if data["canCreate"] == true {
+        entries.push((
+            "new-organization",
+            "Create organization",
+            "",
+            "/new-organization",
+        ))
+    }
+    let mut body = column()
+        .id("organizations")
+        .aria_label("Accounts")
+        .max_h(px(176.))
+        .overflow_y_scroll();
+    for (key, name, note, to) in entries {
+        let active = to.is_empty() && key == current;
+        let id = key.to_owned();
+        let mut item = ui::rows::button(
+            format!("org-{to}-{id}"),
+            name.to_owned(),
+            p,
+            cx.listener(move |page: &mut Page, _, _, cx| {
+                if page.busy {
+                    return;
+                }
+                if !to.is_empty() {
+                    page.go(to, cx)
+                } else if !active {
+                    page.run(
+                        request!(r::post_auth_refresh_account(
+                            &r::PostAuthRefreshAccountBody {
+                                account_id: Some(id.clone()),
+                                ..Default::default()
+                            }
+                        )),
+                        |p, _, cx| p.reload(cx),
+                        cx,
+                    )
+                }
+                cx.notify()
+            }),
+        )
+        .gap(px(10.))
+        .px(px(3.))
+        .py(px(6.))
+        .rounded(px(8.))
+        .flex_none()
+        .when(page.busy, |d| d.opacity(0.5))
+        .child(div().size(px(16.)).flex_none().when(active, |d| {
+            d.child(icon(
+                r#"<path stroke-width="1.75" d="M4.5 12.75l6 6 9-13.5"/>"#,
+                16.,
+                p.ink,
+            ))
+        }))
+        .child(
+            text(name.to_owned(), 13., 19.5, p.button)
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+        )
+        .child(text(note, 12., 16., p.muted).truncate());
+        if to.is_empty() {
+            item = item.role(gpui::Role::RadioButton).aria_toggled(if active {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+        }
+        body = body.child(item)
+    }
+    div().child(body)
 }
