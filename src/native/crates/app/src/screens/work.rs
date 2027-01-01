@@ -352,6 +352,28 @@ impl Desktop {
             },
         )
     }
+    pub(super) fn webhook_settings(
+        &mut self,
+        p: Palette,
+        width: f32,
+        panel: Div,
+        cx: &mut Cx,
+    ) -> Div {
+        self.work.compact = width < 640.;
+        self.work.narrow = width < 768.;
+        self.work.stack = width < 1024.;
+        column()
+            .size_full()
+            .min_w_0()
+            .child(workspace_settings::render(
+                self,
+                p,
+                width < 768.,
+                Some(panel),
+                cx,
+            ))
+    }
+
     pub(super) fn workspace_page(
         &mut self,
         id: &str,
@@ -386,7 +408,7 @@ impl Desktop {
         }
         page.child(match id {
             "V033" => workspace_form::render(self, p, small, cx),
-            "V034" => workspace_settings::render(self, p, small, cx),
+            "V034" => workspace_settings::render(self, p, small, None, cx),
             "AV011" => skills::render(self, p, small, cx),
             "AV012" => team_analytics::render(self, p, small, cx),
             "V031" => workspace_analytics::render(self, p, small, cx),

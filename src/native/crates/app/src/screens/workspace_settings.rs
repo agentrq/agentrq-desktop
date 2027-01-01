@@ -65,7 +65,7 @@ pub(super) const TABS: &[(&str, &str, &str)] = &[
     (
         "addon-webhook-webhooks",
         "Webhooks",
-        r#"<path stroke-width="2" d="M3 12h18M12 3l9 9-9 9"/>"#,
+        crate::screens::webhooks::ICON,
     ),
     (
         "danger",
@@ -1362,7 +1362,13 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
     }
     header
 }
-pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
+pub(super) fn render(
+    t: &mut Desktop,
+    p: Palette,
+    small: bool,
+    custom: Option<Div>,
+    cx: &mut Cx,
+) -> Div {
     let id = segment(&t.path, "workspaces");
     let tab = if base(&t.path).contains("/settings/skills") {
         "skills"
@@ -1375,7 +1381,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .map_or("general", |entry| entry.0);
     let home = format!("/workspaces/{id}");
     let header = header(t, &id, "Settings", p, small, cx);
-    let mut panel = panel(t, &id, tab, p, cx);
+    let mut panel = custom.unwrap_or_else(|| panel(t, &id, tab, p, cx));
     let parent = t
         .board
         .space(&id)
@@ -1405,7 +1411,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 || match k {
                     "git" | "sharing" | "addon-webhook-webhooks" => {
                         if t.demo {
-                            k == "sharing"
+                            matches!(k, "sharing" | "addon-webhook-webhooks")
                         } else {
                             t.work.features.as_ref().is_some_and(|f| f[k] == true)
                         }

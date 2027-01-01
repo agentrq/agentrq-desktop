@@ -75,11 +75,22 @@ pub(crate) fn mount(
     cx: &mut Context<Desktop>,
 ) -> Div {
     let desktop = cx.weak_entity();
-    let view = window.use_keyed_state(format!("account-{profile}-{path}"), cx, |_, _| {
-        Page::new(desktop, draw, path, profile, demo, dark)
+    // Keep the newly issued secret in this entity through the create → detail
+    // transition. Neither history nor a deep link carries a signing key.
+    let webhook = super::webhooks::selected(path) && crate::router::resolve(path).main == "V034";
+    let key = if webhook {
+        path.split('?').next().unwrap_or(path)
+    } else {
+        path
+    };
+    let view = window.use_keyed_state(format!("account-{profile}-{key}"), cx, |_, _| {
+        Page::new(desktop.clone(), draw, path, profile, demo, dark)
     });
     let owner = cx.entity();
     view.update(cx, |page, cx| {
+        if page.path != path {
+            *page = Page::new(desktop.clone(), draw, path, profile, demo, dark);
+        }
         if !page.subscribed && !team_path(path).is_empty() {
             page.subscribed = true;
             cx.subscribe(&owner, |p, _, event: &ProjectKey, cx| {
@@ -118,7 +129,9 @@ pub(crate) fn mount(
         page.tight = window.viewport_size().width < px(640.);
         page.small = window.viewport_size().width < px(768.);
     });
-    div().size_full().child(view)
+    div()
+        .when_else(webhook, |d| d.w_full().flex_none(), |d| d.size_full())
+        .child(view)
 }
 impl Page {
     pub(super) fn avatar(
@@ -223,6 +236,9 @@ impl Render for Page {
         }
         self.project_submit = None;
         let mut body = (self.draw)(self, cx);
+        if id == "V034" && super::webhooks::selected(&self.path) {
+            super::webhooks::watch_fields(self, window, cx);
+        }
         let team_title = self.team_dialog.take();
         let modal = if team_title.is_some() {
             // A form shares the route's data and drafts. Keep the current view
@@ -238,6 +254,11 @@ impl Render for Page {
             Some((
                 super::billing::dialog(self, cx),
                 super::billing::close as fn(&mut Page, &mut Context<Page>),
+            ))
+        } else if matches!(self.mode.as_str(), "delete-hook" | "rotate-hook") {
+            Some((
+                super::webhooks::dialog(self, cx),
+                super::webhooks::cancel as fn(&mut Page, &mut Context<Page>),
             ))
         } else if self.mode == "person-confirm" {
             Some((
@@ -356,10 +377,12 @@ impl Render for Page {
         {
             window.focus(&prev, cx)
         }
+        let webhook = id == "V034" && super::webhooks::selected(&self.path);
         col()
-            .size_full()
+            .when_else(webhook, |d| d.w_full().flex_none(), |d| d.size_full())
             .when(
-                !self.error.is_empty()
+                !webhook
+                    && !self.error.is_empty()
                     && team_title.is_none()
                     && !(matches!(id, "AV004" | "AV005") && self.data.get("detail").is_none()),
                 |d| {
@@ -606,6 +629,7 @@ impl Page {
         };
         let account = s(&self.data["user"]["accountId"]).to_owned();
         self.busy = true;
+        let route = self.path.clone();
         cx.spawn(async move |view, cx| {
             let result = cx
                 .background_executor()
@@ -617,6 +641,9 @@ impl Page {
                 })
                 .await;
             let _ = view.update(cx, |page, cx| {
+                if page.path != route {
+                    return;
+                }
                 page.busy = false;
                 match result {
                     Ok(value) => done(page, value, cx),
@@ -661,6 +688,10 @@ impl Page {
             .retain(|k, _| k == "user");
     }
     fn failed(&mut self, error: Error) {
+        if super::webhooks::selected(&self.path) && matches!(error, Error::Http(429, _)) {
+            self.error = super::webhooks::THROTTLED.into();
+            return;
+        }
         if crate::router::resolve(&self.path).main == "AV001" {
             self.mode = if matches!(error, Error::Http(410, _)) {
                 "gone"

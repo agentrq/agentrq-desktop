@@ -1916,7 +1916,7 @@ impl Render for Desktop {
                 {
                     let body = match screens::renderer(id) {
                         _ if id == "V034" && screens::webhooks::selected(&self.path) => {
-                            screens::account::mount(
+                            let panel = screens::account::mount(
                                 screens::webhooks::render,
                                 &self.path,
                                 &self.profile,
@@ -1924,7 +1924,8 @@ impl Render for Desktop {
                                 self.dark,
                                 w,
                                 cx,
-                            )
+                            );
+                            self.webhook_settings(p, width, panel, cx)
                         }
                         Outlet::Account(draw) => screens::account::mount(
                             draw,
