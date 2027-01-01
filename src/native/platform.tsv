@@ -31,7 +31,7 @@ id	feature or members	native owner	native source	Linux	macOS	Windows
 78	Unread badge, cleared on focus	Tray	crates/system/src/tray.rs	open	open	open
 79	Tray / menu-bar item	Tray	crates/system/src/tray.rs	open	open	open
 80	Global shortcut `Cmd/Ctrl+Shift+N`	Shortcuts	crates/system/src/menus.rs	open	open	open
-81	Deep links (`agentrq-tauri://`)	Navigation	crates/app/src/router.rs	open	open	open
+81	Deep links (`agentrq://` and saved links)	Navigation	crates/system/src/links.rs	open	open	open
 82	Single instance	Navigation	crates/app/src/router.rs	open	open	open
 83	Web links: panel, modifier click, app-drawn, sign-in	Navigation	crates/app/src/router.rs	open	open	open
 89	Toggle (`Cmd/Ctrl+\`, task header, sidebar, title bar)	Side panel	crates/guest/src/lib.rs	open	open	open

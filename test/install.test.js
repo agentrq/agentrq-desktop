@@ -162,7 +162,7 @@ test('Linux: writes the launcher entry and fetches the icons at the tag', () => 
     'Icon=agentrq-tauri',
     'Terminal=false',
     'Categories=Development;',
-    'MimeType=x-scheme-handler/agentrq-tauri;',
+    'MimeType=x-scheme-handler/agentrq;x-scheme-handler/agentrq-tauri;',
     'StartupWMClass=agentrq-tauri',
     '',
   ].join('\n'));

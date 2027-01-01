@@ -370,7 +370,7 @@ fn forward_second_launch() {
     let root = std::env::temp_dir().join(format!("rq-launch-{}", std::process::id()));
     let (tx, mut rx) = super::channel();
     assert!(primary(&root, Some("agentrq://tasks/a"), tx.clone()).unwrap());
-    assert!(!primary(&root, Some("agentrq://tasks/b"), tx).unwrap());
+    assert!(!primary(&root, Some("agentrq-tauri://tasks/b"), tx).unwrap());
     let mut seen = Vec::new();
     for _ in 0..100 {
         seen.extend(rx.drain());

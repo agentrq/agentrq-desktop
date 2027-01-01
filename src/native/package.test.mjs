@@ -38,6 +38,12 @@ test('only native release targets, no shell resources or updater signatures', ()
   assert.throws(() => packagePlan('linux', 'x64', manifest.replace(app.version, '0.0.0')), /versions differ/)
 })
 
+test('release packages register both URL schemes with a single launcher', () => {
+  assert.deepEqual(app.plugins['deep-link'].desktop.schemes, ['agentrq', 'agentrq-tauri'])
+  assert.match(read('bundle/Info.plist'), /<key>CFBundleURLSchemes<\/key>\s*<array>\s*<string>agentrq<\/string>\s*<string>agentrq-tauri<\/string>\s*<\/array>/)
+  assert.match(read('bundle/launcher.desktop'), /^MimeType=x-scheme-handler\/agentrq;x-scheme-handler\/agentrq-tauri;$/m)
+})
+
 test('Windows installs WebView2 and carries the installed icon and version', () => {
   const { platform, formats, bundle } = packagePlan('win32', 'x64', manifest)
   assert.equal(platform, 'windows')
