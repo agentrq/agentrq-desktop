@@ -104,8 +104,11 @@ def serve():
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
 def certs():
+    # Some Mac images put LibreSSL first. Use the runner's OpenSSL 3 if present.
+    cli = next((p for p in ('/opt/homebrew/opt/openssl@3/bin/openssl',
+                            '/usr/local/opt/openssl@3/bin/openssl') if mac and P(p).is_file()), 'openssl')
     def openssl(args):
-        run(['openssl',*args.split()], check=True, stderr=None)
+        run([cli,*args.split()], check=True, stderr=None)
     openssl('req -new -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 2 -subj /CN=RehearsalCA -addext basicConstraints=critical,CA:TRUE')
     openssl('req -new -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -subj /CN=localhost')
     P('ext').write_text('subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n')
@@ -140,7 +143,10 @@ def inspect(base):
 
 def shot():
     if mac:
-        run(['screencapture','-x',out/(stage+'.png')])
+        try:
+            run(['screencapture','-x',out/(stage+'.png')], timeout=10)
+        except subprocess.TimeoutExpired:
+            print('screencapture unavailable on this runner')
     elif win:
         run(['powershell','-NoProfile','-Command',"""Add-Type -AssemblyName System.Windows.Forms
 $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -215,8 +221,9 @@ Get-Process -Name agentrq-tauri -ErrorAction Ignore | Select-Object Id,Path,Main
 """])
     certs()
     serve()
-    run(['curl.exe','--fail','--max-time','8',url+'/latest-tauri.json'])
-    events.clear()
+    if win:
+        run(['curl.exe','--fail','--max-time','8',url+'/latest-tauri.json'])
+        events.clear()
     seed(prev)
     install()
     identity()
