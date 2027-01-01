@@ -587,6 +587,20 @@ fn task_choice(t: &Desktop, space: &str, cx: &Cx) -> Pick {
         ..Default::default()
     }
 }
+fn preview_label(mut label: String) -> String {
+    if let Some(rest) = label.get_mut(1..) {
+        rest.make_ascii_lowercase();
+    }
+    label
+}
+
+#[test]
+fn relative_preview_keeps_short_time_units() {
+    assert_eq!(preview_label("IN 3H 5M".into()), "In 3h 5m");
+    assert_eq!(preview_label("SOON".into()), "Soon");
+    assert_eq!(preview_label(String::new()), "");
+}
+
 fn options(
     t: &mut Desktop,
     root: &str,
@@ -695,6 +709,7 @@ fn options(
                             .compact()
                         });
                         cx.subscribe(&e, |t, _, _, cx| {
+                            t.work.set("option", "Schedule");
                             t.work.set("schedule-mode", "repeated");
                             cx.notify();
                         })
@@ -707,19 +722,54 @@ fn options(
                     column()
                         .flex_1()
                         .gap(px(6.))
-                        .child(caps("Frequency", p.quiet))
-                        .child(select),
+                        .child(ui::rows::tracked(
+                            "FREQUENCY",
+                            9.,
+                            0.9,
+                            p.quiet,
+                            FontWeight::SEMIBOLD,
+                        ))
+                        .child(
+                            div()
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .rounded(px(4.))
+                                .py(px(1.5))
+                                .child(select),
+                        ),
                 );
                 if !matches!(
                     preset.as_str(),
                     "15min" | "30min" | "hourly" | "2hour" | "saved"
                 ) {
+                    let clock = t.field("Repeat time", "09:00", 1, p, cx);
+                    clock.update(cx, |e, _| {
+                        e.inline = Some(ui::editor::Inline {
+                            size: 10.,
+                            weight: FontWeight::SEMIBOLD,
+                            line: 15.,
+                            height: 15.,
+                        })
+                    });
                     line = line.child(
                         column()
                             .w(px(110.))
                             .gap(px(6.))
-                            .child(caps("Time", p.quiet))
-                            .child(t.field("Repeat time", "09:00", 1, p, cx)),
+                            .child(ui::rows::tracked(
+                                "TIME",
+                                9.,
+                                0.9,
+                                p.quiet,
+                                FontWeight::SEMIBOLD,
+                            ))
+                            .child(
+                                div()
+                                    .border_1()
+                                    .border_color(rgb(p.line))
+                                    .rounded(px(4.))
+                                    .p(px(6.))
+                                    .child(clock),
+                            ),
                     );
                 }
                 fields = fields.child(line);
@@ -778,12 +828,15 @@ fn options(
                             )
                             .font_family(ui::fonts::system_mono()),
                         )
-                        .child(text(
-                            preview,
-                            9.,
-                            14.,
-                            if t.dark { 0x00bcff } else { 0x0084d1 },
-                        )),
+                        .child(
+                            text(
+                                preview_label(preview),
+                                9.,
+                                14.,
+                                if t.dark { 0x00bcff } else { 0x0084d1 },
+                            )
+                            .font_weight(FontWeight::BOLD),
+                        ),
                 );
             }
             return panel;
@@ -924,6 +977,7 @@ fn options(
                         .compact()
                     });
                     cx.subscribe(&e, |t, _, picked, cx| {
+                        t.work.set("option", "On completion");
                         t.work.set("trigger", picked.0.clone());
                         cx.notify();
                     })
@@ -1560,7 +1614,11 @@ fn task_tools(
                     .child(text(opt, 10., 14., color).font_weight(FontWeight::SEMIBOLD));
             }
         }
-        if !pano && on && matches!(opt, "Wait for" | "Schedule" | "On completion") {
+        if !pano
+            && on
+            && t.commands.is_none()
+            && matches!(opt, "Wait for" | "Schedule" | "On completion")
+        {
             let width: f32 = match opt {
                 "Wait for" => 340.,
                 "On completion" => 260.,
@@ -1569,7 +1627,7 @@ fn task_tools(
             let popup = column()
                 .id("task-option-menu")
                 .occlude()
-                .w(px(if compact { width.min(288.0_f32) } else { width }))
+                .w(px(if compact { width.min(288.) } else { width }))
                 .max_h(px(360.))
                 .overflow_y_scroll()
                 .rounded(px(12.))
