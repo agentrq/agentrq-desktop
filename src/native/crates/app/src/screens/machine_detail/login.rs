@@ -35,12 +35,16 @@ fn login_debug_omits_link_and_code() {
 
 fn read_prompt(output: &str) -> Prompt {
     use std::sync::LazyLock;
-    static LINK: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r#"https?://[^\s"'<>]+"#).unwrap());
-    static CODE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b").unwrap());
-    static PASTE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)\b(paste|enter)\b[^.]*\bcode\b").unwrap());
+    static LINK: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"https?://[^\s"'<>]+"#).expect("valid sign-in prompt pattern")
+    });
+    static CODE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b").expect("valid sign-in prompt pattern")
+    });
+    static PASTE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(paste|enter)\b[^.]*\bcode\b")
+            .expect("valid sign-in prompt pattern")
+    });
     let mut prompt = Prompt::default();
     for line in output.lines() {
         let line = line

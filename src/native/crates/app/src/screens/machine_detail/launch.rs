@@ -4,21 +4,21 @@
 
 //! Workspace selection, launch checks and agent startup.
 use super::*;
+use crate::screens::launch_value;
 
 pub(super) fn consented(o: &Ops) -> bool {
     o.item["consent"] == true && o.item["consentFor"] == o.item["agent"]
 }
-use crate::screens::launch_value;
 pub(super) fn agent_choices(data: &Value) -> Vec<(String, String)> {
     let mut choices = vec![("claude-code".into(), "Claude Code".into())];
-    let mut seen = HashSet::from(["claude-code".to_owned()]);
+    let mut seen = HashSet::from(["claude-code"]);
     for v in list(&data["agents"])
         .iter()
         .chain(list(&data["custom"]["agents"]))
     {
-        let k = id(v);
-        if !k.is_empty() && seen.insert(k.clone()) {
-            choices.push((k.clone(), v["name"].as_str().unwrap_or(&k).to_owned()))
+        let k = s(&v["id"]);
+        if !k.is_empty() && seen.insert(k) {
+            choices.push((k.to_owned(), v["name"].as_str().unwrap_or(k).to_owned()))
         }
     }
     choices
@@ -505,9 +505,8 @@ pub(super) fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
         o.item["workspaceId"] = o.data["workspaces"][0]["id"].clone()
     }
     let mut form = workspace_picker(o, cx);
-    let choices = agent_choices(&o.data);
     use crate::agent_picker::{self, Picker, Purpose};
-    let ws = s(&o.item["workspaceId"]).to_string();
+    let ws = s(&o.item["workspaceId"]);
     if o.agent_panel
         .as_ref()
         .is_none_or(|e| e.read(cx).workspace != ws || e.read(cx).machine != o.id)
@@ -515,11 +514,11 @@ pub(super) fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
         let initial = Default::default();
         let launch = cx.new(|cx| {
             let mut picker = Picker::new(
-                ws,
+                ws.to_owned(),
                 o.id.clone(),
                 Purpose::Launch,
                 vec![],
-                choices,
+                agent_choices(&o.data),
                 initial,
                 Default::default(),
                 o.p,
@@ -531,7 +530,10 @@ pub(super) fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
         o.item["agent"] = json!(launch.read(cx).draft.agent);
         attach_picker(o, launch, cx);
     }
-    let launch = o.agent_panel.as_ref().unwrap();
+    let launch = o
+        .agent_panel
+        .as_ref()
+        .expect("attach_picker installs the launch panel");
     form = form
         .child(div().h(px(20.)))
         .when(!o.narrow, |d| {
