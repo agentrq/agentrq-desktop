@@ -786,7 +786,7 @@ fn floating_menu_stays_clear_of_the_native_panel(cx: &mut TestAppContext) {
         });
         let menu = cx.debug_bounds("floating-menu").unwrap();
         let panel = cx.debug_bounds("guest-panel").unwrap();
-        assert!(!menu.intersects(&panel), "{menu:?} overlaps {panel:?}");
+        assert!(menu.top() >= panel.bottom(), "{menu:?} overlaps {panel:?}");
         assert!((menu.center().x - px(center)).abs() <= px(1.));
         cx.simulate_click(menu.center(), Default::default());
         cx.update(|_, cx| {

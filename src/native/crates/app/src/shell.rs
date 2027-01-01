@@ -1353,14 +1353,14 @@ impl Render for Desktop {
                 }),
             ));
         } else if compact || self.collapsed {
-            // A native guest sits above GPUI. Center in the remaining pane,
-            // or reserve a strip below a full-width or very narrow split.
+            // Keep the floating button clear of both the native guest and
+            // composer controls. Center under the conversation when it fits.
             let mut room = width;
             if let Some(panel) = &self.guest {
-                room -= panel.read(cx).layout_width(width);
-                if room < 96. {
-                    frame = frame.pb(px(41.));
-                    room = width;
+                frame = frame.pb(px(41.));
+                let pane = width - panel.read(cx).layout_width(width);
+                if pane >= 96. {
+                    room = pane;
                 }
             }
             frame = frame.child(
