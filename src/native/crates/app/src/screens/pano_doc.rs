@@ -624,10 +624,10 @@ impl Desktop {
         self.request += 1;
         let serial = self.request;
         if self.demo {
-            self.preview = Some((
-                name.clone(),
-                crate::worker::preview(&name, b"Nightly observations\n\nCheck the gain."),
-                false,
+            self.present_file(crate::attachment::open(
+                name,
+                &mime,
+                b"Nightly observations\n\nCheck the gain.".to_vec(),
             ));
             return;
         }
@@ -652,34 +652,12 @@ impl Desktop {
                     return;
                 }
                 match res {
+                    Err(Error::Http(404, _)) => {
+                        t.present_file(crate::attachment::Display::Unavailable)
+                    }
                     Err(e) => t.toast = Some(failure(&e)),
-                    Ok(Ok(display)) => {
-                        if let Some(key) = Key::from_path(&path) {
-                            t.show_file(&key, serial, display)
-                        }
-                    }
-                    Ok(Err(bytes)) => {
-                        let pick = cx.prompt_for_new_path(
-                            std::path::Path::new("."),
-                            Some(&crate::attachment::save_name(&suggested)),
-                        );
-                        cx.spawn(async move |this, cx| {
-                            if let Ok(Ok(Some(dest))) = pick.await {
-                                let result = cx
-                                    .background_executor()
-                                    .spawn(async move { crate::attachment::save(&dest, &bytes) })
-                                    .await;
-                                let _ = this.update(cx, |t, cx| {
-                                    t.toast = Some(match result {
-                                        Ok(()) => "File saved".into(),
-                                        Err(e) => e.to_string(),
-                                    });
-                                    cx.notify()
-                                });
-                            }
-                        })
-                        .detach()
-                    }
+                    Ok(Ok(display)) => t.present_file(display),
+                    Ok(Err(bytes)) => t.download_file(suggested, bytes.into(), None, cx),
                 }
             },
         )

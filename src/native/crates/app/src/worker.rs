@@ -1164,6 +1164,9 @@ async fn online(
                             request,
                             crate::attachment::open(file.filename, &file.mime, bytes),
                         ),
+                        Err(Error::Http(404, _)) => {
+                            Update::Preview(key, request, crate::attachment::Display::Unavailable)
+                        }
                         Err(e) => Update::Notice(e.to_string()),
                     };
                     let _ = out.send(result).await;

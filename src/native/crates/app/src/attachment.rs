@@ -38,8 +38,16 @@ pub fn save_name(name: &str) -> String {
         _ => name,
     }
 }
+pub struct Document {
+    pub name: String,
+    pub preview: Preview,
+    pub raw: bool,
+    pub data: std::sync::Arc<[u8]>,
+    pub downloading: bool,
+}
 pub enum Display {
-    Native(String, Preview),
+    Unavailable,
+    Native(Document),
     Panel(guest::Attachment),
 }
 pub fn local(path: &std::path::Path) -> std::io::Result<Display> {
@@ -99,17 +107,24 @@ pub fn open(name: String, mime: &str, bytes: Vec<u8>) -> Display {
         "png" | "image/png" => ("image/png", bytes),
         "jpg" | "jpeg" | "image/jpeg" => ("image/jpeg", bytes),
         "mmd" | "mermaid" | "dot" | "d2" | "plantuml" | "tex" => {
-            return diagram(kind, &String::from_utf8_lossy(&bytes));
+            return diagram_file(name, bytes);
         }
         _ => match media(kind) {
             Some(format) => {
-                return Display::Panel(guest::Attachment::media(
-                    name,
-                    format,
-                    STANDARD.encode(bytes),
-                ));
+                return Display::Panel(
+                    guest::Attachment::media(name, format, STANDARD.encode(&bytes))
+                        .with_original(bytes),
+                );
             }
-            None => return Display::Native(name.clone(), crate::worker::preview(&name, &bytes)),
+            None => {
+                return Display::Native(Document {
+                    preview: crate::worker::preview(&name, &bytes),
+                    name,
+                    raw: false,
+                    data: bytes.into(),
+                    downloading: false,
+                });
+            }
         },
     };
     Display::Panel(guest::Attachment::new(name, format, data))
@@ -156,19 +171,51 @@ fn diagram_document(source: &str) -> String {
     html
 }
 pub fn diagram(language: &str, source: &str) -> Display {
-    if source.len() > content::preview::LIMIT {
-        return Display::Native(language.into(), Preview::TooLarge);
+    diagram_file(language.into(), source.as_bytes().to_vec())
+}
+fn diagram_file(name: String, bytes: Vec<u8>) -> Display {
+    if bytes.len() > content::preview::LIMIT {
+        return Display::Native(Document {
+            name,
+            preview: Preview::TooLarge,
+            raw: false,
+            data: bytes.into(),
+            downloading: false,
+        });
     }
-    Display::Panel(guest::Attachment::new(
-        language.into(),
-        "text/html",
-        diagram_document(source).into_bytes(),
-    ))
+    Display::Panel(
+        guest::Attachment::new(
+            name,
+            "text/html",
+            diagram_document(&String::from_utf8_lossy(&bytes)).into_bytes(),
+        )
+        .with_original(bytes),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn downloads_preserve_names_and_bytes_even_with_generated_documents() {
+        for name in [
+            "test.mmd",
+            "sound.mp3",
+            "clip.mp4",
+            "test.html",
+            "lines.txt",
+            "image.png",
+        ] {
+            let original = vec![1, 0, 255, 128];
+            let (filename, data) = match open(name.into(), "", original.clone()) {
+                Display::Panel(file) => (file.name.clone(), file.download()),
+                Display::Native(doc) => (doc.name, doc.data),
+                Display::Unavailable => panic!(),
+            };
+            assert_eq!(name, filename);
+            assert_eq!(original.as_slice(), &*data);
+        }
+    }
     #[test]
     fn saving_replaces_the_confirmed_file() {
         let dir = std::env::temp_dir().join(format!("agentrq-save-{}", std::process::id()));
@@ -218,7 +265,10 @@ mod tests {
         assert!(!html.contains("<script>"));
         assert!(matches!(
             diagram("tex", &"x".repeat(65537)),
-            Display::Native(_, Preview::TooLarge)
+            Display::Native(Document {
+                preview: Preview::TooLarge,
+                ..
+            })
         ));
     }
 }

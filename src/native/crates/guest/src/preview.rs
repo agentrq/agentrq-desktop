@@ -37,9 +37,19 @@ pub struct Attachment {
     pub name: String,
     mime: &'static str,
     body: Arc<[u8]>,
+    original: Option<Arc<[u8]>>,
     media: bool,
 }
 impl Attachment {
+    /// Generated preview markup must never replace the file offered for saving.
+    pub fn with_original(mut self, bytes: Vec<u8>) -> Self {
+        self.original = Some(bytes.into());
+        self
+    }
+    pub fn download(&self) -> Arc<[u8]> {
+        self.original.as_ref().unwrap_or(&self.body).clone()
+    }
+
     /// Only bytes already fetched by the caller. Never take a path or authenticated URL.
     pub fn new(name: String, mime: &str, body: Vec<u8>) -> Self {
         let mime = match mime.split(';').next().unwrap_or("").trim() {
@@ -54,6 +64,7 @@ impl Attachment {
             name,
             mime,
             body: body.into(),
+            original: None,
             media: false,
         }
     }

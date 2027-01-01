@@ -122,6 +122,25 @@ impl Panel {
         if let Guest::Attachment(file) = &self.guest {
             return bar
                 .child(div().flex_1().truncate().child(file.name.clone()))
+                .child(
+                    text_action(
+                        if self.downloading {
+                            "Downloading…"
+                        } else {
+                            "Download"
+                        },
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.downloading
+                            && let Guest::Attachment(f) = &this.guest
+                        {
+                            this.downloading = true;
+                            cx.emit(Download(f.name.clone(), f.download()));
+                            cx.notify()
+                        }
+                    })),
+                )
                 .child(close);
         }
         bar.child(button("Back", BACK, self.back, p, cx, |this, _, _| {

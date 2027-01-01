@@ -75,10 +75,13 @@ pub enum Guest {
     Attachment(Attachment),
 }
 pub struct Closed;
+pub struct Download(pub String, pub std::sync::Arc<[u8]>);
+impl EventEmitter<Download> for Panel {}
 impl EventEmitter<Closed> for Panel {}
 
 /// One panel per owning window. Closing drops the engine even if someone still holds the entity.
 pub struct Panel {
+    pub downloading: bool,
     guest: Guest,
     profile: String,
     dir: PathBuf,
@@ -194,6 +197,7 @@ impl Panel {
         })
         .detach();
         Self {
+            downloading: false,
             guest,
             profile,
             closed: dir.is_none(),

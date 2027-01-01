@@ -133,7 +133,7 @@ pub struct Desktop {
     account: String,
     trajectory: bool,
     panel: bool,
-    preview: Option<(String, content::preview::Preview, bool)>,
+    preview: Option<crate::attachment::Document>,
     connection: connection::Connection,
     work: work::Pages,
     profile: String,
@@ -1240,6 +1240,12 @@ impl Desktop {
                 }
             })
             .detach();
+            cx.subscribe(&panel, |this, source, event: &guest::Download, cx| {
+                if this.guest.as_ref() == Some(&source) {
+                    this.download_file(event.0.clone(), event.1.clone(), Some(source), cx);
+                }
+            })
+            .detach();
             self.guest = Some(panel);
         }
     }
@@ -1255,14 +1261,66 @@ impl Desktop {
         if request != self.request || Key::from_path(owner).as_ref() != Some(key) {
             return;
         }
+        self.present_file(display)
+    }
+    fn download_file(
+        &mut self,
+        name: String,
+        bytes: std::sync::Arc<[u8]>,
+        panel: Option<Entity<guest::Panel>>,
+        cx: &mut Context<Self>,
+    ) {
+        let pick = cx.prompt_for_new_path(
+            std::path::Path::new("."),
+            Some(&crate::attachment::save_name(&name)),
+        );
+        cx.spawn(async move |this, cx| {
+            let notice = match pick.await {
+                Ok(Ok(Some(dest))) => {
+                    let data = bytes.clone();
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move { crate::attachment::save(&dest, &data) })
+                        .await;
+                    Some(match result {
+                        Ok(()) => "File saved".into(),
+                        Err(e) => e.to_string(),
+                    })
+                }
+                Ok(Err(e)) => Some(e.to_string()),
+                _ => None,
+            };
+            let _ = this.update(cx, |t, cx| {
+                if let Some(panel) = panel {
+                    panel.update(cx, |p, cx| {
+                        p.downloading = false;
+                        cx.notify()
+                    });
+                } else if let Some(doc) = &mut t.preview
+                    && std::sync::Arc::ptr_eq(&doc.data, &bytes)
+                {
+                    doc.downloading = false;
+                }
+                if notice.is_some() {
+                    t.toast = notice;
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    fn present_file(&mut self, display: crate::attachment::Display) {
         match display {
+            crate::attachment::Display::Unavailable => {
+                self.toast = Some("File no longer available".into())
+            }
             crate::attachment::Display::Panel(file) => {
                 self.preview = None;
                 self.pending_file = Some(file);
                 self.panel = true;
             }
-            crate::attachment::Display::Native(name, preview) => {
-                self.preview = Some((name, preview, false));
+            crate::attachment::Display::Native(doc) => {
+                self.preview = Some(doc);
             }
         }
     }
@@ -1609,14 +1667,26 @@ impl Render for Desktop {
         let scope = self
             .navigation
             .layer(self.popup, self.preview.is_some(), w, cx);
-        if let Some((name, preview, raw)) = &self.preview {
+        if let Some(crate::attachment::Document {
+            name,
+            preview,
+            raw,
+            downloading,
+            ..
+        }) = &self.preview
+        {
+            let label = if *downloading {
+                "Downloading…"
+            } else {
+                "Download"
+            };
             let v = content::View::new(
                 p,
                 std::rc::Rc::new(cx.processor(|t, event, _, cx| {
                     if let content::Action::Source(raw) = event
                         && let Some(preview) = &mut t.preview
                     {
-                        preview.2 = raw;
+                        preview.raw = raw;
                         cx.notify()
                     }
                 })),
@@ -1637,11 +1707,27 @@ impl Render for Desktop {
                     .p(px(16.))
                     .shadow(ui::theme::shadow_lg())
                     .child(
-                        row().child(name.clone()).child(fill()).child(
-                            button("close-file", "Close", p, cx, |t, _, _| t.preview = None)
+                        row()
+                            .child(div().flex_1().truncate().child(name.clone()))
+                            .child(
+                                button("download-file", label, p, cx, |t, _, cx| {
+                                    if let Some(doc) = &mut t.preview
+                                        && !doc.downloading
+                                    {
+                                        doc.downloading = true;
+                                        let (name, data) = (doc.name.clone(), doc.data.clone());
+                                        t.download_file(name, data, None, cx);
+                                        cx.notify();
+                                    }
+                                })
                                 .p(px(8.))
-                                .child("Close"),
-                        ),
+                                .child(label),
+                            )
+                            .child(
+                                button("close-file", "Close", p, cx, |t, _, _| t.preview = None)
+                                    .p(px(8.))
+                                    .child("Close"),
+                            ),
                     )
                     .child(preview.view(*raw, &v)),
             );
