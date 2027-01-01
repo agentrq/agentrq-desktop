@@ -290,6 +290,7 @@ pub struct Choice {
 pub struct Picked(pub String);
 impl EventEmitter<Picked> for Select {}
 pub struct Select {
+    compact: bool,
     kind: SelectKind,
     label: String,
     items: Vec<Choice>,
@@ -326,6 +327,7 @@ impl Select {
             .position(|item| item.id == selected)
             .unwrap_or(items.len());
         Self {
+            compact: false,
             kind,
             label: label.into(),
             items,
@@ -336,6 +338,10 @@ impl Select {
             scroll: ScrollHandle::new(),
             p,
         }
+    }
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
     }
     pub fn selected(&self) -> Option<&Choice> {
         self.items.get(self.picker.selected)
@@ -445,20 +451,32 @@ impl Render for Select {
                 .role(Role::ComboBox)
                 .aria_expanded(self.picker.open)
                 .aria_value(self.picker.label())
-                .h(px(42.))
                 .w_full()
-                .px(px(12.))
-                .border_1()
-                .border_color(rgb(p.rail))
-                .rounded(px(8.))
-                .gap(px(8.))
+                .when_else(
+                    self.compact,
+                    |d| d.h(px(28.)).px(px(6.)).rounded(px(6.)).gap(px(2.)),
+                    |d| {
+                        d.h(px(42.))
+                            .px(px(12.))
+                            .border_1()
+                            .border_color(rgb(p.rail))
+                            .rounded(px(8.))
+                            .gap(px(8.))
+                    },
+                )
                 .when(self.kind == SelectKind::Agent, |d| {
                     d.child(icon(AGENT, 16., p.quiet))
                 })
                 .child(
-                    text(self.picker.label(), 14., 20., p.ink)
-                        .flex_1()
-                        .truncate(),
+                    text(
+                        self.picker.label(),
+                        if self.compact { 10. } else { 14. },
+                        20.,
+                        p.ink,
+                    )
+                    .when(self.compact, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .flex_1()
+                    .truncate(),
                 )
                 .child(icon(r#"<path d="M6 9l6 6 6-6"/>"#, 14., p.quiet)),
             )

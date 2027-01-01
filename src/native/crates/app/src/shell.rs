@@ -1618,6 +1618,7 @@ impl Render for Desktop {
                         Outlet::Operations(key) => screens::operations::page(
                             key,
                             self.new_hook_url.take(),
+                            self.work.signing_in.take(),
                             &self.path,
                             &self.profile,
                             self.demo,

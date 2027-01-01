@@ -49,6 +49,7 @@ pub(crate) struct Page {
     pub message: String,
     pub busy: bool,
     pub mode: String,
+    pub agent_panel: Option<gpui::Entity<crate::agent_picker::Picker>>,
     pub fields: std::collections::HashMap<String, gpui::Entity<ui::editor::Editor>>,
     pub choices: std::collections::HashMap<String, String>,
     // Base values allow a fresh read to update untouched controls while
@@ -155,6 +156,7 @@ impl Page {
             busy: false,
             mode: String::new(),
             fields: Default::default(),
+            agent_panel: None,
             choices: Default::default(),
             originals: Default::default(),
             serial: Default::default(),
@@ -846,6 +848,7 @@ impl Page {
     }
     pub fn set_mode(&mut self, mode: &str) {
         self.mode = mode.into();
+        self.agent_panel = None;
         self.error.clear();
         self.message.clear();
         self.choices.retain(|k, _| {

@@ -267,6 +267,7 @@ mod workflows;
 pub(crate) fn page(
     key: &'static str,
     handoff: Option<(String, String)>,
+    signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
     path: &str,
     profile: &str,
     demo: bool,
@@ -334,6 +335,7 @@ pub(crate) fn page(
             drag: None,
             secrets: HashMap::new(),
             fields: HashMap::new(),
+            agent_panel: None,
             folded: if matches!(key, "V006" | "V029" | "V011") {
                 [
                     "Done",
@@ -357,6 +359,12 @@ pub(crate) fn page(
             sections: Default::default(),
             scroll: ScrollHandle::new(),
         };
+        if key=="V017" && page.tab=="New Session" && let Some((picker,consent))=signing_in
+            && picker.read(cx).machine==page.id {
+            let choice=picker.read(cx);
+            page.item=json!({"workspaceId":choice.workspace,"agent":choice.draft.agent,"consentFor":choice.draft.agent,"consent":consent,"openSignIn":true});
+            machine_detail::attach_picker(&mut page,picker,cx);
+        }
         page.reload(cx);
         if !demo && matches!(key, "V018" | "V017" | "V024" | "V011" | "V006" | "V029") {
             cx.spawn(async move |weak, cx| {
@@ -433,6 +441,7 @@ struct Ops {
     drag: Option<(String, Point<Pixels>, Point<Pixels>, bool)>,
     secrets: HashMap<String, (Entity<Editor>, bool)>,
     fields: HashMap<String, Entity<Editor>>,
+    agent_panel: Option<Entity<crate::agent_picker::Picker>>,
     folded: HashSet<String>,
     stacked_graph: bool,
     columns: usize,
@@ -670,6 +679,7 @@ impl Ops {
         });
     }
     fn close(&mut self) {
+        self.agent_panel = None;
         self.agent_login = None;
         self.picker.clear();
         self.panel.clear();

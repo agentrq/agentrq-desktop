@@ -97,7 +97,7 @@ fn held_machine<'a>(machines: &'a [Value], session: &Value) -> Option<&'a Value>
 fn launch_params(
     machine: &str,
     agent: &str,
-    agents: &[Value],
+    unverified: bool,
     allowed: bool,
     fields: [String; 3],
 ) -> Result<Value, String> {
@@ -108,10 +108,7 @@ fn launch_params(
     let mut body = json!({"machineId":machine,"kind":if gateway{"acp-gateway"}else{"claude-code"},"cols":100,"rows":30});
     if gateway {
         body["agent"] = json!(agent);
-        if agents
-            .iter()
-            .any(|a| a["id"] == agent && a["unverified"] == true)
-        {
+        if unverified {
             if !allowed {
                 return Err("Confirm installing this agent without a checksum.".into());
             }
@@ -238,9 +235,7 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                     return;
                 }
                 t.work.set("machine", &machine);
-                if let Some(d) = t.work.data.as_mut() {
-                    d["catalogue"] = Value::Null;
-                }
+                t.work.launch_panel = None;
             }))
         } else {
             let why = if m["online"] != true {
@@ -293,137 +288,51 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 );
             panel = panel.child(hint(format!("Runs in a folder of its own — {note}"), p));
         }
-        let catalogue = &data["catalogue"];
-        let agent = catalogue["selected"]
-            .as_str()
-            .unwrap_or("claude-code")
-            .to_string();
-        let agents = list(catalogue, "agents");
-        let adding = catalogue["open"] == true;
-        let key = machine.clone();
-        let mut rail = actions().child(chip(
-            "Claude Code",
-            agent == "claude-code" && t.work.get("last-acp").is_empty(),
-            p,
-            cx,
-            |t, _, cx| {
-                if !t.work.get("last-acp").is_empty() {
-                    t.work.replace("Model", "", cx);
-                    t.work.set("last-acp", "");
-                }
-                if let Some(d) = &mut t.work.data {
-                    d["catalogue"] = Value::Null;
-                }
-            },
-        ));
-        if agent != "claude-code" {
-            rail = rail.child(hint(agent.clone(), p))
-        }
-        panel = panel.child(
-            rail.child(chip("Add an agent", adding, p, cx, move |t, _, cx| {
-                if let Some(d) = &mut t.work.data {
-                    if adding && d["catalogue"]["loading"] != true {
-                        d["catalogue"]["open"] = json!(false);
-                        return;
-                    }
-                    if adding {
-                        return;
-                    }
-                    d["catalogue"]["open"] = json!(true);
-                    d["catalogue"]["loading"] = json!(!t.demo);
-                    d["catalogue"]["allowed"] = json!(false);
-                }
-                if t.demo {
-                    return;
-                }
-                t.work.revision += 1;
-                if t.registry.is_empty() {
-                    t.dispatch(Command::Registry)
-                }
-                t.work.replace("Search agents", "", cx);
-                let machine = key.clone();
-                t.run_request(
-                    move |api| async move {
-                        let result = r::get_machines_id_acp_agents(&machine).send(&api).await;
-                        Ok(match result {
-                            Ok(v) => json!({"agents":v.agents}),
-                            Err(_) => json!({"failed":true}),
-                        })
-                    },
-                    false,
-                    {
-                        let machine = key.clone();
-                        move |t, v, _| {
-                            if t.work.get("machine") == machine
-                                && let Some(d) = &mut t.work.data
-                                && d["catalogue"]["loading"] == true
-                            {
-                                d["catalogue"]["loading"] = json!(false);
-                                d["catalogue"]["agents"] = v["agents"].clone();
-                                d["catalogue"]["failed"] = v["failed"].clone();
-                            }
-                        }
-                    },
+        use crate::agent_picker::{self, Picker, Purpose};
+        if t.work
+            .launch_panel
+            .as_ref()
+            .is_none_or(|e| e.read(cx).workspace != id || e.read(cx).machine != machine)
+        {
+            t.work.set("allow-install", "");
+            let launch = cx.new(|cx| {
+                Picker::new(
+                    id.to_owned(),
+                    machine.clone(),
+                    Purpose::Launch,
+                    vec![],
+                    t.registry.clone(),
+                    Pick::default(),
+                    Pick::default(),
+                    p,
                     cx,
                 )
-            })),
-        );
-        if adding {
-            if catalogue["loading"] == true {
-                return panel.child(hint("Loading…", p));
-            }
-            if catalogue["failed"] == true {
-                panel = panel.child(hint("Could not load this machine’s agents.", p))
-            }
-            let mut all = t.registry.clone();
-            all.extend(agents.iter().map(|v| {
-                let id = string(v, "id").to_owned();
-                let name = v["name"].as_str().unwrap_or(&id).to_string();
-                (id, name)
-            }));
-            panel = panel.child(field_row(t, "Search agents", "", 1, p, cx));
-            let choices =
-                super::super::composer::agent_options(&all, &t.work.value("Search agents", cx));
-            if choices.is_empty() {
-                return panel.child(hint("No match", p));
-            }
-            let mut rows = column()
-                .id("launch-choices")
-                .max_h(px(224.))
-                .overflow_y_scroll();
-            for (id, name) in choices {
-                rows = rows.child(
-                    button(
-                        format!("launch-{id}"),
-                        name.clone(),
-                        p,
-                        cx,
-                        move |t, _, cx| {
-                            if let Some(d) = &mut t.work.data {
-                                d["catalogue"]["open"] = json!(false);
-                                d["catalogue"]["selected"] = json!(id);
-                                d["catalogue"]["allowed"] = json!(false);
-                            }
-                            t.work.set("last-acp", &id);
-                            t.work.replace("Model", "", cx);
-                            t.work.replace("Mode", "", cx);
-                        },
-                    )
-                    .p(px(6.))
-                    .child(name),
-                )
-            }
-            return panel.child(rows);
+            });
+            cx.observe(&launch, |_, _, cx| cx.notify()).detach();
+            cx.subscribe(&launch, |t, source, event, cx| {
+                if t.work.launch_panel.as_ref() == Some(&source)
+                    && let agent_picker::Event::Change(d) = event
+                    && t.work.get("allow-install") != d.agent
+                {
+                    t.work.set("allow-install", "");
+                    cx.notify()
+                }
+            })
+            .detach();
+            t.work.launch_panel = Some(launch);
         }
-        if catalogue["selected"].is_null() && !t.work.get("last-acp").is_empty() {
-            return panel.child(hint("Pick what to run.", p));
+        let launch = t.work.launch_panel.as_ref().unwrap();
+        panel = panel.child(agent_picker::embedded(launch, p, cx));
+        let picker = launch.read(cx);
+        let draft = picker.draft.clone();
+        let agent = draft.agent.clone();
+        let terminal = agent == "claude-code";
+        if picker.checking && !terminal {
+            return panel.child(hint("Loading agents…", p));
         }
-        let allowed = catalogue["allowed"] == true;
-        if agent != "claude-code"
-            && agents
-                .iter()
-                .any(|a| a["id"] == agent && a["unverified"] == true)
-        {
+        let unverified = picker.unverified.contains(&agent) && !terminal;
+        let allowed = t.work.get("allow-install") == agent;
+        if unverified {
             let weak = cx.weak_entity();
             let selected = agent.clone();
             panel = panel.child(ui::forms::Toggle::CheckBox.render(
@@ -433,39 +342,49 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 p,
                 move |on, _, cx| {
                     let _ = weak.update(cx, |t, cx| {
-                        if let Some(d) = &mut t.work.data
-                            && d["catalogue"]["selected"] == selected
-                        {
-                            d["catalogue"]["allowed"] = json!(on);
-                            cx.notify()
-                        }
+                        t.work.set("allow-install", if on { &selected } else { "" });
+                        cx.notify()
                     });
                 },
             ));
         }
-        let names = [
-            "Model",
-            "Effort",
-            if agent == "claude-code" {
-                "Autocompact"
+        let fields = [
+            draft.model.clone(),
+            draft.effort.clone(),
+            if terminal {
+                draft.compact.clone()
             } else {
-                "Mode"
+                draft.mode.clone()
             },
         ];
-        for k in names {
-            panel = panel.child(field_row(t, k, "", 1, p, cx))
-        }
-        let fields = names.map(|k| t.work.value(k, cx));
-        let payload = match launch_params(&machine, &agent, agents, allowed, fields) {
+        let payload = match launch_params(&machine, &agent, unverified, allowed, fields) {
             Ok(v) => v,
             Err(why) => return panel.child(hint(why, p)),
         };
+        if picker.needs_sign_in() {
+            return panel.child(chip("Sign in", true, p, cx, move |t, _, cx| {
+                if let Some(panel) = t.work.launch_panel.clone()
+                    && panel.read(cx).draft == draft
+                    && panel.read(cx).machine == machine
+                    && (!unverified || t.work.get("allow-install") == draft.agent)
+                {
+                    t.visit(format!("/machines/{machine}#new-session"));
+                    t.work.signing_in = Some((panel, unverified));
+                }
+            }));
+        }
         if t.work.saving {
             return panel.child(hint("Starting…", p));
         }
         let ws = id.to_string();
         panel = panel.child(chip("Start agent", true, p, cx, move |t, _, cx| {
-            if t.work.get("machine") != machine {
+            if t.work.get("machine") != machine
+                || t.work
+                    .launch_panel
+                    .as_ref()
+                    .is_none_or(|e| e.read(cx).draft != draft)
+                || unverified && t.work.get("allow-install") != draft.agent
+            {
                 return;
             }
             t.save(
@@ -489,12 +408,11 @@ fn held_session_and_launch_consent() {
     assert!(held_machine(&all[1..], &Value::Null).is_some());
     assert!(held_machine(all, &json!({"machineId":"held","status":"running"})).is_some());
     assert!(held_machine(all, &json!({"machineId":"held","status":"stopped"})).is_none());
-    let agents = [json!({"id":"unsafe","unverified":true})];
     let params = |id, on, model: &str| {
         launch_params(
             "m",
             id,
-            &agents,
+            id == "unsafe",
             on,
             [model.to_string(), "".into(), " slow ".into()],
         )
@@ -931,7 +849,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     )
                 }))
             }
-            page = page.child(modes);
+            page =
+                page.child(modes.id(gpui::SharedString::from(format!("session-modes-{}", a.id))));
             if let Some(note) = a.mode_notes.get(&a.mode) {
                 page = page.child(hint(note.clone(), p))
             }

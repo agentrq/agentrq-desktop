@@ -276,6 +276,45 @@ pub enum Event {
     Change(Pick),
     Terminal,
 }
+fn without_checksums(local: &Value) -> HashSet<String> {
+    local
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["unverified"] == true)
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect()
+}
+#[std::prelude::v1::test]
+fn only_the_machine_marks_an_install_unverified() {
+    let rows = json!([{"id":"first"},{"id":"second","unverified":true},{"id":"first","unverified":false},{"unverified":true}]);
+    assert_eq!(without_checksums(&rows), HashSet::from(["second".into()]));
+    assert!(without_checksums(&Value::Null).is_empty());
+}
+pub fn embedded(panel: &Entity<Picker>, p: Palette, cx: &mut App) -> Div {
+    if panel.read(cx).palette.stage != p.stage {
+        panel.update(cx, |t, cx| {
+            t.palette = p;
+            t.compact = None;
+            for e in [&t.search, &t.models] {
+                e.update(cx, |e, cx| {
+                    e.palette = p;
+                    cx.notify()
+                });
+            }
+            cx.notify()
+        })
+    }
+    div()
+        .w_full()
+        .max_w(px(420.))
+        .flex_none()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(rgb(p.line))
+        .overflow_hidden()
+        .child(panel.clone())
+}
 impl EventEmitter<Event> for Picker {}
 pub struct Picker {
     pub workspace: String,
@@ -286,6 +325,8 @@ pub struct Picker {
     pub machine: String,
     pub attached: Vec<Agent>,
     pub palette: Palette,
+    pub unverified: HashSet<String>,
+    pub checking: bool,
     registry: Items,
     picked: Vec<String>,
     machine_name: String,
@@ -294,6 +335,7 @@ pub struct Picker {
     adding: bool,
     search: Entity<Editor>,
     models: Entity<Editor>,
+    compact: Option<Entity<ui::forms::Select>>,
     remembered: HashMap<String, Pick>,
 }
 impl Picker {
@@ -354,6 +396,8 @@ impl Picker {
             purpose,
             attached,
             registry,
+            checking: false,
+            unverified: HashSet::new(),
             picked: vec![live.agent.clone(), draft.agent.clone()],
             live,
             opened: draft.clone(),
@@ -365,6 +409,7 @@ impl Picker {
             machine_name: String::new(),
             reports: HashMap::new(),
             fetching: HashSet::new(),
+            compact: None,
             remembered: HashMap::new(),
         };
         picker.lookup(cx);
@@ -379,9 +424,10 @@ impl Picker {
         };
         let space = self.workspace.clone();
         let machine = self.machine.clone();
-        let registry = self.registry.is_empty();
+        let registry = self.registry.is_empty() || self.purpose == Purpose::Launch;
+        self.checking = true;
         cx.spawn(async move |this, cx| {
-            let (machine, name, mut agents, session) = cx
+            let (machine, name, mut agents, session, unverified) = cx
                 .background_executor()
                 .spawn(async move {
                     tokio::runtime::Builder::new_current_thread()
@@ -436,7 +482,8 @@ impl Picker {
                             } else {
                                 vec![]
                             };
-                            entries.extend(options(&json!(local)));
+                            let local = json!(local);
+                            entries.extend(options(&local));
                             (
                                 id,
                                 name,
@@ -445,11 +492,14 @@ impl Picker {
                                     sessions.iter().find(|s| s.kind.as_deref() == Some(TERMINAL)
                                         && s.status.as_deref() == Some("running"))
                                 ),
+                                without_checksums(&local),
                             )
                         })
                 })
                 .await;
             let _ = this.update(cx, |t, cx| {
+                t.checking = false;
+                t.unverified = unverified;
                 t.registry.append(&mut agents);
                 t.machine = machine;
                 t.machine_name = name;
@@ -477,6 +527,18 @@ impl Picker {
             });
         })
         .detach()
+    }
+    pub fn recheck(&mut self, cx: &mut Context<Self>) {
+        self.reports.remove(&self.draft.agent);
+        self.load_models(cx);
+        cx.notify()
+    }
+    pub fn needs_sign_in(&self) -> bool {
+        self.draft.agent != TERMINAL
+            && self
+                .reports
+                .get(&self.draft.agent)
+                .is_some_and(|v| v["signInRequired"] == true)
     }
     fn load_models(&mut self, cx: &mut Context<Self>) {
         let id = self.draft.agent.clone();
@@ -573,7 +635,7 @@ impl Picker {
                 .map_or("Default".into(), |s| format!("Default ({s})"));
             list.insert(0, (default.into(), label));
             a.models = list;
-            if a.modes.is_empty() {
+            if id != TERMINAL && a.modes.is_empty() {
                 a.modes = options(&r["modes"]);
                 a.mode_notes = properties(&r["modes"], "description");
                 a.mode = r["currentMode"].as_str().unwrap_or_default().into()
@@ -609,6 +671,9 @@ impl Picker {
                     agent: id.clone(),
                     ..Default::default()
                 });
+            if self.purpose == Purpose::Launch {
+                self.draft.mode.clear()
+            }
             if !self.picked.contains(&id) {
                 self.picked.push(id)
             }
@@ -989,7 +1054,12 @@ impl Picker {
             && state["signInRequired"] != true
             && state["notInstalled"] != true
         {
-            "This machine listed no models for it yet. Type one, or start on its default.".into()
+            if self.workspace.is_empty() {
+                format!("Pick a workspace to list {}'s models.", a.name)
+            } else {
+                "This machine listed no models for it yet. Type one, or start on its default."
+                    .into()
+            }
         } else {
             String::new()
         };
@@ -1015,7 +1085,9 @@ impl Render for Picker {
         let a = self.agent();
         let agents = rail(&self.attached, &self.registry, &self.picked);
         let n = a.models.len() + groups(&a, "").iter().filter(|g| !g.0.is_empty()).count();
-        let height = (52 + 29 * n.max(a.efforts.len()))
+        let compact = self.purpose == Purpose::Launch && a.id == TERMINAL;
+        let height = (52 + 29 * n)
+            .max(52 + 29 * a.efforts.len() + if compact { 56 } else { 0 })
             .max(44 + 40 * agents.len())
             .min(296);
         let mut main = div()
@@ -1060,33 +1132,50 @@ impl Render for Picker {
                     .border_color(rgb(p.line))
                     .child(header(p).child(small("EFFORT", p.ink)))
                     .child(items);
-                if self.purpose == Purpose::Launch && a.id == TERMINAL {
-                    side = side
-                        .child(small("AUTO-COMPACT", p.muted).px(px(10.)))
-                        .child(
-                            button("compact".into(), "Auto-compact".into(), p)
-                                .px(px(10.))
-                                .h(px(28.))
-                                .child(line(
-                                    if self.draft.compact.is_empty() {
-                                        "400k (default)".into()
-                                    } else {
-                                        self.draft.compact.clone()
-                                    },
-                                    p.button,
-                                ))
-                                .on_click(cx.listener(|t, _, _, cx| {
-                                    let steps = [
-                                        "100k", "200k", "300k", "", "500k", "600k", "700k", "800k",
-                                        "900k",
-                                    ];
-                                    let i = steps
-                                        .iter()
-                                        .position(|v| *v == t.draft.compact)
-                                        .unwrap_or(3);
-                                    t.set("compact", steps[(i + 1) % steps.len()].into(), cx)
-                                })),
-                        )
+                if compact {
+                    use ui::forms::{Choice, Select, SelectKind};
+                    let selector = self.compact.get_or_insert_with(|| {
+                        let choices = (1..=9)
+                            .map(|i| {
+                                let value = format!("{i}00k");
+                                let (id, name) = if i == 4 {
+                                    (String::new(), "400k (default)".to_owned())
+                                } else {
+                                    (value.clone(), value)
+                                };
+                                Choice {
+                                    id,
+                                    name,
+                                    detail: String::new(),
+                                }
+                            })
+                            .collect();
+                        let menu = cx.new(|cx| {
+                            Select::new(
+                                SelectKind::Select,
+                                "Auto-compact",
+                                choices,
+                                &self.draft.compact,
+                                p,
+                                cx,
+                            )
+                            .compact()
+                        });
+                        cx.subscribe(&menu, |t, _, event: &ui::forms::Picked, cx| {
+                            t.set("compact", event.0.clone(), cx)
+                        })
+                        .detach();
+                        menu
+                    });
+                    side = side.child(
+                        col()
+                            .border_t_1()
+                            .border_color(rgb(p.line))
+                            .p(px(6.))
+                            .flex_none()
+                            .child(small("AUTO-COMPACT", p.muted).px(px(8.)))
+                            .child(selector.clone()),
+                    );
                 }
                 main = main.child(side)
             }

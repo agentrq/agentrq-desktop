@@ -177,20 +177,26 @@ impl Desktop {
             .child(panel)
     }
 }
-pub(super) fn agent_options(registry: &[(String, String)], query: &str) -> Vec<(String, String)> {
-    crate::agent_picker::catalogue(registry, query)
-}
 #[std::prelude::v1::test]
 fn catalogue_filters_and_accepts_only_safe_custom_ids() {
     let rows = vec![
         ("local-1".into(), "Agent Name".into()),
         ("local-1".into(), "Duplicate".into()),
     ];
-    assert_eq!(agent_options(&rows, "").len(), 1);
-    assert_eq!(agent_options(&rows, " Agent Name "), rows[..1]);
-    assert_eq!(agent_options(&rows, " local-1 "), rows[..1]);
-    assert_eq!(agent_options(&rows, "local")[1].1, "Use local");
+    assert_eq!(crate::agent_picker::catalogue(&rows, "").len(), 1);
+    assert_eq!(
+        crate::agent_picker::catalogue(&rows, " Agent Name "),
+        rows[..1]
+    );
+    assert_eq!(
+        crate::agent_picker::catalogue(&rows, " local-1 "),
+        rows[..1]
+    );
+    assert_eq!(
+        crate::agent_picker::catalogue(&rows, "local")[1].1,
+        "Use local"
+    );
     for q in ["-flag", "no name", "a/b", "claude-code"] {
-        assert!(agent_options(&rows, q).is_empty())
+        assert!(crate::agent_picker::catalogue(&rows, q).is_empty())
     }
 }

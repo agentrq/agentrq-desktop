@@ -4,6 +4,36 @@
 
 //! AV004 · The address may use an issue key. Mutations always use its ID.
 use super::{account::*, team_project::*, team_projects::*};
+fn apply_agent_choice(
+    body: &mut Value,
+    assignee: &str,
+    opened: &crate::model::Pick,
+    choice: &crate::model::Pick,
+) {
+    if assignee == "agent" && choice != opened {
+        body["chosenAgent"] = json!(choice.agent);
+        body["chosenModel"] = json!(choice.model);
+        body["chosenEffort"] = json!(choice.effort);
+    }
+}
+#[std::prelude::v1::test]
+fn issue_agent_choices_only_apply_to_explicit_agent_tasks() {
+    let mut body = json!({});
+    let opened = crate::model::Pick::default();
+    let choice = crate::model::Pick {
+        agent: "test".into(),
+        model: "small".into(),
+        ..Default::default()
+    };
+    apply_agent_choice(&mut body, "agent", &opened, &opened);
+    apply_agent_choice(&mut body, "human", &opened, &choice);
+    assert_eq!(body, json!({}));
+    apply_agent_choice(&mut body, "agent", &opened, &choice);
+    assert_eq!(
+        body,
+        json!({"chosenAgent":"test","chosenModel":"small","chosenEffort":""})
+    );
+}
 fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
     let Some(spaces) = p.read(
         "spaces",
@@ -43,41 +73,137 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
             p.choices.insert("workspaceId".into(), id.clone());
         }))
     }
-    for (key, label) in [
-        ("title", "Title"),
-        ("assignee", "Assignee"),
-        ("chosenAgent", "Agent"),
-        ("chosenModel", "Model"),
-        ("chosenEffort", "Effort"),
-    ] {
-        b = b.child(p.field(
-            key,
-            label,
-            if key == "title" {
-                s(&issue["title"])
-            } else {
-                ""
-            },
-            cx,
-        ))
-    }
+    let title = format!("{} {}", s(&issue["identifier"]), s(&issue["title"]))
+        .trim()
+        .chars()
+        .take(255)
+        .collect::<String>();
+    b = b.child(p.field("title", "Title", &title, cx));
     b = b.child(p.area("body", "Task description", s(&issue["description"]), cx));
-    for (key, label) in [
-        ("clearContext", "Clear context"),
-        ("allowAllCommands", "Allow all commands"),
-    ] {
-        b = b.child(p.toggle(key, label, p.checked(key, false), cx));
+    let assignee = p
+        .choices
+        .entry("assignee".into())
+        .or_insert_with(|| "agent".into())
+        .clone();
+    let mut who = row();
+    for (key, label) in [("agent", "Agent"), ("human", "Human")] {
+        who = who.child(p.action(
+            ui::forms::Action::Primary,
+            key == assignee,
+            label,
+            cx,
+            move |p, _, _| {
+                p.choices.insert("assignee".into(), key.into());
+            },
+        ));
     }
-    b.child(row().child(p.choose("Cancel","",cx)).child(p.button("Create task",cx,|p,_,cx|{
-    let Some(ws)=p.choices.get("workspaceId")else{p.error="Choose a workspace.".into();return};
-    let mut body=json!({"workspaceId":ws,"allowAllCommands":p.checked("allowAllCommands",false),"clearContext":p.checked("clearContext",false)});
-    for key in ["title","body","chosenAgent","chosenModel","chosenEffort","assignee"]{
-        let v=p.value(key,cx);if !v.is_empty(){body[key]=json!(v)}
+    b = b.child(who);
+    if assignee == "agent"
+        && let Some(ws) = p.choices.get("workspaceId")
+        && let Some(w) = list(&spaces["workspaces"]).iter().find(|v| v["id"] == *ws)
+    {
+        use crate::agent_picker::{self, Picker, Purpose};
+        if p.agent_panel
+            .as_ref()
+            .is_none_or(|e| e.read(cx).workspace != *ws)
+        {
+            let agents = serde_json::from_value(w.clone())
+                .ok()
+                .and_then(crate::records::workspace)
+                .map(|v| v.agents)
+                .unwrap_or_default();
+            let live = agents
+                .first()
+                .map(agent_picker::reported)
+                .unwrap_or_default();
+            let picker = cx.new(|cx| {
+                Picker::new(
+                    ws.clone(),
+                    String::new(),
+                    Purpose::Task,
+                    agents,
+                    vec![],
+                    live.clone(),
+                    live,
+                    p.p,
+                    cx,
+                )
+            });
+            p.agent_panel = Some(picker);
+        }
+        b = b.child(agent_picker::embedded(
+            p.agent_panel.as_ref().unwrap(),
+            p.p,
+            cx,
+        ));
     }
-    p.run(request!(r::post_teams_team_issues_id_work(&p.segment(2),s(&p.data["detail"]["issue"]["id"]),&Default::default()).json(&body)),|p,v,cx|{
-       if let Some(task)=v["task"]["id"].as_str(){p.go(&format!("/tasks/active/{}/{task}",s(&v["task"]["workspaceId"])),cx)}else{p.refresh()}
-    },cx)
- })))
+    if assignee == "agent" {
+        for (key, label) in [
+            ("clearContext", "Clear context"),
+            ("allowAllCommands", "Allow all commands"),
+        ] {
+            b = b.child(p.toggle(key, label, p.checked(key, false), cx));
+        }
+    }
+    b.child(row().child(p.choose("Cancel", "", cx)).child(p.button(
+        "Create task",
+        cx,
+        |p, _, cx| {
+            let Some(ws) = p.choices.get("workspaceId") else {
+                p.error = "Choose a workspace.".into();
+                return;
+            };
+            let assignee = p
+                .choices
+                .get("assignee")
+                .map(String::as_str)
+                .unwrap_or("agent");
+            let title = p.value("title", cx);
+            if title.trim().is_empty() {
+                p.error = "Enter a title.".into();
+                return;
+            }
+            let mut body = json!({"workspaceId":ws,"assignee":assignee,"title":title.trim()});
+            if assignee == "agent" {
+                for key in ["clearContext", "allowAllCommands"] {
+                    if p.checked(key, false) {
+                        body[key] = json!(true)
+                    }
+                }
+            }
+            let description = p.value("body", cx);
+            if description != s(&p.data["detail"]["issue"]["description"]) {
+                body["body"] = json!(description)
+            }
+            if let Some(panel) = &p.agent_panel
+                && panel.read(cx).workspace == *ws
+            {
+                let picker = panel.read(cx);
+                apply_agent_choice(&mut body, assignee, &picker.opened, &picker.draft);
+            }
+            p.run(
+                request!(
+                    r::post_teams_team_issues_id_work(
+                        &p.segment(2),
+                        s(&p.data["detail"]["issue"]["id"]),
+                        &Default::default()
+                    )
+                    .json(&body)
+                ),
+                |p, v, cx| {
+                    if let Some(task) = v["task"]["id"].as_str() {
+                        p.go(
+                            &format!("/tasks/active/{}/{task}", s(&v["task"]["workspaceId"])),
+                            cx,
+                        )
+                    } else {
+                        p.refresh()
+                    }
+                },
+                cx,
+            )
+        },
+    )))
 }
 fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(if kind == "subIssues" { 16. } else { 8. }));

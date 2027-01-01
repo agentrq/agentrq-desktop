@@ -1194,59 +1194,6 @@ fn consented(o: &Ops) -> bool {
     o.item["consent"] == true && o.item["consentFor"] == o.item["agent"]
 }
 use crate::screens::launch_value;
-fn fetch_models(o: &mut Ops, cx: &mut Cx) {
-    let workspace = s(&o.item["workspaceId"]);
-    let agent = s(&o.item["agent"]);
-    if workspace.is_empty() || agent.is_empty() {
-        o.error = "Choose a workspace and an agent first.".into();
-        return;
-    }
-    let lookup = if agent == "claude-code" {
-        "claude-acp"
-    } else {
-        agent
-    };
-    save!(
-        o,
-        cx,
-        get_workspaces_id_acp_models(workspace)
-            .query("machineId", &o.id)
-            .query("agent", lookup),
-        |o, d, _| o.item["suggestions"] = d
-    )
-}
-fn suggestions(o: &Ops, key: &'static str, values: &[Value], defaults: &[&str], cx: &Cx) -> Div {
-    let mut options: Vec<_> = values
-        .iter()
-        .filter_map(|v| {
-            let value = v.as_str().unwrap_or(s(&v["id"]));
-            if value.is_empty() || value == "default" {
-                return None;
-            }
-            Some((
-                value.to_owned(),
-                v["name"].as_str().unwrap_or(value).to_owned(),
-            ))
-        })
-        .collect();
-    if options.is_empty() {
-        options.extend(defaults.iter().map(|v| (v.to_string(), v.to_string())))
-    }
-    let mut row = wrap();
-    if !options.is_empty() {
-        options.insert(0, (String::new(), "Default".into()));
-    }
-    for (value, label) in options {
-        row = row.child(
-            o.action(format!("suggest-{key}-{value}"), label, cx, move |o, cx| {
-                if let Some(e) = o.fields.get(key) {
-                    e.update(cx, |e, cx| e.set_value(&value, cx))
-                }
-            }),
-        )
-    }
-    row
-}
 fn agent_choices(data: &Value) -> Vec<(String, String)> {
     let mut choices = vec![("claude-code".into(), "Claude Code".into())];
     let mut seen = HashSet::from(["claude-code".to_owned()]);
@@ -1374,7 +1321,9 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
         rows = rows.child(
             o.action(format!("workspace-{key}"), name(v), cx, move |o, _| {
                 o.item["workspaceId"] = json!(key);
-                o.item["suggestions"] = Value::Null;
+                o.agent_panel = None;
+                o.item["consent"] = json!(false);
+                o.item["done"] = json!(false);
                 o.fields.remove("workspace-search");
                 o.picker.clear()
             })
@@ -1393,6 +1342,23 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
     }
     form.child(rows)
 }
+pub(super) fn attach_picker(o: &mut Ops, launch: Entity<crate::agent_picker::Picker>, cx: &mut Cx) {
+    use crate::agent_picker;
+    cx.observe(&launch, |_, _, cx| cx.notify()).detach();
+    cx.subscribe(&launch, |o, source, event, cx| {
+        if o.agent_panel.as_ref() == Some(&source)
+            && let agent_picker::Event::Change(d) = event
+            && o.item["agent"] != d.agent
+        {
+            o.item["consent"] = json!(false);
+            o.item["done"] = json!(false);
+            o.item["agent"] = json!(d.agent);
+            cx.notify()
+        }
+    })
+    .detach();
+    o.agent_panel = Some(launch)
+}
 fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.panel == "Sign in" {
         return ways(o, cx);
@@ -1404,21 +1370,52 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
         o.item["workspaceId"] = o.data["workspaces"][0]["id"].clone()
     }
     let mut form = workspace_picker(o, cx);
-    let agents = list(&o.data["agents"]);
     let choices = agent_choices(&o.data);
     let picked = choices
         .iter()
         .find(|(id, _)| o.item["agent"] == *id)
         .map(|(_, name)| name.clone())
-        .unwrap_or_else(|| "agent".into());
+        .unwrap_or_else(|| s(&o.item["agent"]).to_owned());
     let start = format!("Start {picked}");
-    form = form.child(o.choice("agent", "Agent", choices, cx));
+    use crate::agent_picker::{self, Picker, Purpose};
+    let ws = s(&o.item["workspaceId"]).to_string();
+    if o.agent_panel
+        .as_ref()
+        .is_none_or(|e| e.read(cx).workspace != ws || e.read(cx).machine != o.id)
+    {
+        let initial = crate::model::Pick {
+            agent: s(&o.item["agent"]).to_owned(),
+            ..Default::default()
+        };
+        let launch = cx.new(|cx| {
+            Picker::new(
+                ws,
+                o.id.clone(),
+                Purpose::Launch,
+                vec![],
+                choices,
+                initial,
+                Default::default(),
+                o.p,
+                cx,
+            )
+        });
+        attach_picker(o, launch, cx);
+    }
+    let launch = o.agent_panel.as_ref().unwrap();
+    form = form.child(agent_picker::embedded(launch, o.p, cx));
+    let picker = launch.read(cx);
+    let needs_sign_in = picker.needs_sign_in();
     let agent = s(&o.item["agent"]).to_owned();
     let gateway = agent != "claude-code";
+    if gateway && picker.checking {
+        return form.child(o.note("Loading agents…"));
+    }
     let unverified = gateway
-        && agents
-            .iter()
-            .any(|v| v["id"] == agent && v["unverified"] == true);
+        && (picker.unverified.contains(&agent)
+            || list(&o.data["agents"])
+                .iter()
+                .any(|v| v["id"] == agent && v["unverified"] == true));
     if unverified {
         let selected = agent.clone();
         form = form.child(ui::forms::Toggle::CheckBox.render(
@@ -1438,46 +1435,11 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
             },
         ));
     }
-    let reported = o.item["suggestions"].clone();
-    form = form
-        .child(o.action("recheck", "Check available models", cx, fetch_models))
-        .child(o.input("model", "Model", "", 1, cx))
-        .child(suggestions(
-            o,
-            "model",
-            list(&reported["models"]),
-            if gateway {
-                &[]
-            } else {
-                &["haiku", "sonnet", "opus", "fable"]
-            },
-            cx,
-        ))
-        .child(o.input("effort", "Effort", "", 1, cx))
-        .child(suggestions(
-            o,
-            "effort",
-            &[],
-            &["low", "medium", "high", "xhigh", "max"],
-            cx,
-        ));
-    if gateway {
-        form = form
-            .child(o.input("mode", "Session mode", "", 1, cx))
-            .child(suggestions(o, "mode", list(&reported["modes"]), &[], cx))
-    } else {
-        form = form
-            .child(o.input("compact", "Auto-compact", "", 1, cx))
-            .child(suggestions(
-                o,
-                "compact",
-                &[],
-                &[
-                    "100k", "200k", "300k", "400k", "500k", "600k", "700k", "800k", "900k",
-                ],
-                cx,
-            ))
-    }
+    form = form.child(o.action("recheck", "Check available models", cx, |o, cx| {
+        if let Some(panel) = &o.agent_panel {
+            panel.update(cx, |p, cx| p.recheck(cx))
+        }
+    }));
     if unverified && !consented(o) {
         return form
             .child(o.note("Confirm installing this agent without a checksum."))
@@ -1506,7 +1468,12 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
             |_, _, _| {},
         ));
     }
-    if reported["signInRequired"] == true && o.item["done"] != true {
+    if o.item["openSignIn"] == true && !o.busy {
+        o.item["openSignIn"] = json!(false);
+        sign_in(o, cx);
+        return ways(o, cx);
+    }
+    if needs_sign_in && o.item["done"] != true {
         return form.child(o.primary("Sign in", cx, sign_in));
     }
     form.child(
@@ -1519,10 +1486,20 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
 fn start_agent(o: &mut Ops, cx: &mut Cx) {
     let agent = s(&o.item["agent"]).to_owned();
     let gateway = agent != "claude-code";
+    let Some(panel) = &o.agent_panel else { return };
+    let picker = panel.read(cx);
+    if picker.draft.agent != agent
+        || gateway && picker.checking
+        || picker.needs_sign_in() && o.item["done"] != true
+    {
+        return;
+    }
+    let draft = picker.draft.clone();
     let unverified = gateway
-        && list(&o.data["agents"])
-            .iter()
-            .any(|v| v["id"] == agent && v["unverified"] == true);
+        && (picker.unverified.contains(&agent)
+            || list(&o.data["agents"])
+                .iter()
+                .any(|v| v["id"] == agent && v["unverified"] == true));
     if let Some((reason, _)) = workspace_blocker(&o.data, s(&o.item["workspaceId"])) {
         o.error = reason;
         return;
@@ -1543,16 +1520,22 @@ fn start_agent(o: &mut Ops, cx: &mut Cx) {
         o.error = "This workspace already has a live session.".into();
         return;
     }
-    for k in ["model", "effort", if gateway { "mode" } else { "compact" }] {
-        if !launch_value(k, &o.val(k, cx)) {
+    for (k, v) in [
+        ("agent", &draft.agent),
+        ("model", &draft.model),
+        ("effort", &draft.effort),
+        if gateway {
+            ("mode", &draft.mode)
+        } else {
+            ("compact", &draft.compact)
+        },
+    ] {
+        if !launch_value(k, v) {
             o.error = format!("Check the {k} value. The daemon cannot accept it.");
             return;
         }
     }
-    let optional = |k| {
-        let v = o.val(k, cx);
-        (!v.is_empty()).then_some(v)
-    };
+    let optional = |v: String| (!v.is_empty()).then_some(v);
     let body = LaunchAgent {
         machine_id: Some(o.id.clone()),
         kind: Some(
@@ -1564,10 +1547,14 @@ fn start_agent(o: &mut Ops, cx: &mut Cx) {
             .into(),
         ),
         agent: gateway.then(|| agent.clone()),
-        model: optional("model"),
-        effort: optional("effort"),
-        mode: if gateway { optional("mode") } else { None },
-        autocompact: if gateway { None } else { optional("compact") },
+        model: optional(draft.model),
+        effort: optional(draft.effort),
+        mode: if gateway { optional(draft.mode) } else { None },
+        autocompact: if gateway {
+            None
+        } else {
+            optional(draft.compact)
+        },
         allow_unverified: Some(unverified && consented(o)),
 
         cols: Some(100),

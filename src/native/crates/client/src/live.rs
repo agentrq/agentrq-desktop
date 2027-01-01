@@ -1074,6 +1074,10 @@ mod tests {
                 json!({"workspaceId":"w","currentModel":"m","agents":[{"agent":"new"}]}),
             ),
             (
+                "agent.mode",
+                json!({"workspaceId":"w","currentMode":"ask","modes":[{"id":"ask"},{"id":"plan"}]}),
+            ),
+            (
                 "agent.effort",
                 json!({"workspaceId":"w","currentEffort":"high"}),
             ),
@@ -1097,12 +1101,15 @@ mod tests {
             Some("high")
         );
         assert_eq!(row.additional["agents"][0]["agent"], "new");
+        assert_eq!(row.additional["agentMode"]["currentMode"], "ask");
+        assert_eq!(row.additional["agentMode"]["modes"][1]["id"], "plan");
         s.event(&event(
             "agent.connected",
             json!({"workspaceId":"w","connected":false}),
         ))
         .unwrap();
         assert_eq!(s.state.workspaces["w"].agent_asking, Some(false));
+        assert!(!s.state.workspaces["w"].additional.contains_key("agentMode"));
         assert_eq!(
             s.state.workspaces["w"].additional["agentClient"]["name"],
             "codex"

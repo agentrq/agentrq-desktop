@@ -51,6 +51,8 @@ mod workspace_settings;
 #[derive(Default)]
 pub(super) struct Pages {
     terminals: [terminal_text::TerminalText; 2],
+    launch_panel: Option<Entity<crate::agent_picker::Picker>>,
+    pub(super) signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
     form_size: task_form::FormSize,
     stack: bool,
     compact: bool,
@@ -96,6 +98,8 @@ impl Pages {
         self.terminals[1].asking(id)
     }
     pub(super) fn leave(&mut self) {
+        self.launch_panel = None;
+        self.signing_in = None;
         self.terminals = Default::default();
         self.set("confirm", "");
         self.refresh();

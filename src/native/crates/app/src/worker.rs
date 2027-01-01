@@ -40,7 +40,6 @@ pub enum Command {
     /// With the client key the server takes once.
     Queued(Key, String, Vec<Upload>, String),
     Reply(Key, String, Vec<Upload>),
-    Registry,
     Machines,
     Yolo(Key, bool),
     Configure(Key, Pick),
@@ -1081,25 +1080,6 @@ async fn online(
                     };
                     let _ = out.send(Update::Machines(machines)).await;
                 }
-                Command::Registry => match r::get_acp_registry_agents().send(api).await {
-                    Ok(r) => {
-                        let _ = out
-                            .send(Update::Registry(
-                                r.agents
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .filter_map(|a| {
-                                        let id = a.id?;
-                                        Some((id.clone(), a.name.unwrap_or(id)))
-                                    })
-                                    .collect(),
-                            ))
-                            .await;
-                    }
-                    Err(e) => {
-                        let _ = out.send(Update::Notice(e.to_string())).await;
-                    }
-                },
                 Command::Team(id) => {
                     state.team = id.clone();
                     if !id.is_empty() {
