@@ -2932,7 +2932,11 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
             col()
                 .gap(px(6.))
                 .min_w_0()
-                .when_else(key == "projectId", |d| d.w_full(), |d| d.flex_1())
+                .when_else(
+                    key == "projectId" && (p.compact || source["id"].is_string()),
+                    |d| d.w_full(),
+                    |d| d.flex_1(),
+                )
                 .child(form_label(
                     p,
                     if key == "parentId" { "Parent" } else { label },

@@ -342,13 +342,15 @@ pub(super) fn properties(
             cx,
         );
         p.fields["description"].update(cx, |e, _| {
-            e.code_face = Some(ui::fonts::system_mono());
+            let new_issue = issue && !source["id"].is_string();
+            let line = if new_issue { 20. } else { 21.125 };
+            e.code_face = (!new_issue).then(ui::fonts::system_mono);
             e.placeholder = Some("Markdown");
             e.unframed();
             e.inline = Some(ui::editor::Inline {
-                size: 13.,
-                line: 21.125,
-                height: rows as f32 * 21.125,
+                size: if new_issue { 14. } else { 13. },
+                line,
+                height: rows as f32 * line,
                 weight: FontWeight::NORMAL,
             });
         });
@@ -443,6 +445,10 @@ pub(super) fn properties(
         props = props.child(person.flex_1());
     } else {
         props = props.child(person.w_full());
+    }
+    if issue && !source["id"].is_string() && !p.compact {
+        // Leave the last grid cell free under the parent selector.
+        props = props.child(div().flex_1());
     }
     b = b.child(props.mt(px(if issue { -4. } else { 0. })));
     if issue {
