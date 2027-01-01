@@ -886,7 +886,17 @@ impl Desktop {
                         panel
                             .p(px(4.))
                             .gap_0()
-                            .w(px(224.))
+                            .w(px(if self.menu { 248. } else { 224. }))
+                            .border_color(rgb(if self.dark { 0x343438 } else { 0xeaecf0 }))
+                            .shadow(vec![
+                                gpui::BoxShadow::new(
+                                    px(0.),
+                                    px(12.),
+                                    rgba(if self.dark { 0x00000099 } else { 0x0000002e }).into(),
+                                )
+                                .blur_radius(px(16.))
+                                .spread_radius(px(-8.)),
+                            ])
                             .rounded(px(12.))
                             .child(self.account_menu(p, cx)),
                     );
@@ -899,14 +909,14 @@ impl Desktop {
                     .items_center()
                     .p(px(16.))
                     .occlude()
-                    .bg(rgba(0x00000066))
-                    .child(
-                        panel
-                            .p(px(24.))
-                            .rounded(px(4.))
-                            .w(px(448.))
-                            .child(self.remove_confirmation(p, cx)),
-                    );
+                    .bg(rgba(0x10182899))
+                    .child(panel.p_0().rounded(px(4.)).w(px(448.)).child(
+                        self.remove_confirmation(
+                            p,
+                            ui::scale::units(w.viewport_size().width) < 640.,
+                            cx,
+                        ),
+                    ));
             }
             Popup::More => {
                 if self.team().is_empty()

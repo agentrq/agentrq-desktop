@@ -135,13 +135,34 @@ impl Desktop {
                 row()
                     .px(px(3.))
                     .pt(px(6.))
-                    .pb(px(10.))
+                    .pb(px(11.))
                     .gap(px(10.))
                     .child(avatar(active, 32., p).text_size(px(12.)))
                     .child(labels),
             );
         } else {
             menu = menu.child(text(self.account.clone(), 13., 20., p.ink))
+        }
+        // Without a selected team the sidebar has no team switcher.
+        // Keep its creation and invitation links reachable on those accounts.
+        if self
+            .client
+            .team
+            .as_deref()
+            .is_none_or(|name| name.trim().is_empty())
+        {
+            for (name, path) in
+                screens::account::menu(self.team(), &self.connection.addons, self.demo)
+            {
+                menu = menu.child(
+                    button(path.clone(), name, p, cx, move |t, _, _| {
+                        t.visit(path.clone())
+                    })
+                    .h(px(32.))
+                    .px(px(3.))
+                    .child(text(name, 13., 19.5, p.button)),
+                );
+            }
         }
         menu = menu
             .child(separator())
@@ -159,7 +180,7 @@ impl Desktop {
                         t.dispatch(Command::Logout)
                     }
                 })
-                .h(px(31.5))
+                .h(px(32.))
                 .px(px(3.))
                 .gap(px(10.))
                 .rounded(px(8.))
@@ -237,7 +258,7 @@ impl Desktop {
             .child(
                 avatar(person, 24., p)
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(rgb(if self.dark { 0x3f3f46 } else { p.line }))
                     .text_size(px(10.))
                     .font_weight(FontWeight::BLACK),
             )
@@ -279,6 +300,7 @@ impl Desktop {
                         t.connection.can_cancel = true;
                         t.visit("/connection".into());
                     } else {
+                        t.connection.busy = true;
                         t.dispatch(Command::Add)
                     }
                 }
@@ -336,26 +358,35 @@ impl Desktop {
             .child(choices)
     }
 
-    pub(in crate::shell) fn remove_confirmation(&self, p: Palette, cx: &Context<Self>) -> Div {
+    pub(in crate::shell) fn remove_confirmation(
+        &self,
+        p: Palette,
+        narrow: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let danger = if self.dark { 0xff6467 } else { 0xe7000b };
         let close = button("close", "Close", p, cx, |t, _, _| t.popup = None)
             .p(px(6.))
             .child(icon(CROSS, 16., p.muted));
         let actions = row()
+            .when(narrow, |d| d.flex_col_reverse().items_stretch())
             .justify_end()
-            .gap(px(8.))
+            .gap(px(if narrow { 8. } else { 12. }))
             .border_t_1()
-            .border_color(rgb(p.line))
-            .pt(px(20.))
+            .border_color(rgb(if self.dark { 0x27272a } else { 0xf3f4f6 }))
+            .bg(rgb(if self.dark { 0x121214 } else { 0xfbfcfd }))
+            .px(px(if narrow { 16. } else { 20. }))
+            .py(px(12.))
             .child(
                 button("cancel", "Cancel", p, cx, |t, _, _| t.popup = None)
                     .h(px(38.))
-                    .px(px(16.))
+                    .px(px(17.))
+                    .justify_center()
                     .child(ui::rows::tracked(
                         "CANCEL",
                         11.,
                         1.1,
-                        p.quiet,
+                        if self.dark { 0xd4d4d8 } else { 0x4a5565 },
                         FontWeight::BLACK,
                     )),
             )
@@ -371,7 +402,8 @@ impl Desktop {
                     t.dismiss();
                 })
                 .h(px(38.))
-                .px(px(20.))
+                .px(px(21.))
+                .justify_center()
                 .rounded(px(4.))
                 .bg(rgb(0xe7000b))
                 .child(ui::rows::tracked(
@@ -382,12 +414,42 @@ impl Desktop {
                     FontWeight::BLACK,
                 )),
             );
-        column().gap(px(28.)).child(row().gap(px(16.)).items_start()
-            .child(row().size(px(40.)).flex_none().rounded(px(8.)).bg(rgba(0xff64671a)).justify_center().child(icon(BIN,20.,danger)))
-            .child(column().flex_1().min_w_0().gap(px(8.)).child(row().justify_between()
-                .child(text("Remove profile",20.,32.,p.ink).font_weight(FontWeight::BOLD)).child(close))
-            .child(text("This signs that account out on this computer and forgets its session. Nothing on the server is deleted.",14.,22.75,p.quiet).whitespace_normal().font_weight(FontWeight::MEDIUM))))
+        let message = "This signs that account out on this computer and forgets its session. Nothing on the server is deleted.";
+        let body = if narrow {
+            column().px(px(24.)).pt(px(28.)).pb(px(24.))
+        } else {
+            row().items_start().px(px(32.)).pt(px(32.)).pb(px(28.))
+        };
+        let mark = row()
+            .size(px(40.))
+            .flex_none()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(if self.dark { 0x4a2325 } else { 0xffe2e2 }))
+            .bg(rgb(if self.dark { 0x301b1e } else { 0xfef2f2 }))
+            .justify_center()
+            .child(icon(BIN, 20., danger));
+        let words = column()
+            .when(!narrow, |d| d.flex_1())
+            .min_w_0()
+            .gap(px(8.))
+            .child(text("Remove profile", 20., 32., p.ink).font_weight(FontWeight::BOLD))
+            .child(
+                text(message, 14., 22.75, p.quiet)
+                    .whitespace_normal()
+                    .font_weight(FontWeight::MEDIUM),
+            );
+        column()
+            .relative()
+            .flex_none()
+            .child(body.gap(px(16.)).child(mark).child(words))
             .child(actions)
+            .child(
+                close
+                    .absolute()
+                    .right(px(if narrow { 16. } else { 20. }))
+                    .top(px(if narrow { 30. } else { 34. })),
+            )
     }
 }
 

@@ -132,7 +132,7 @@ impl Desktop {
             }
             Update::CanCancel(enabled) => {
                 self.connection.can_cancel = enabled;
-                if self.connection.cancelling {
+                if self.connection.cancelling || enabled {
                     self.connection.busy = false;
                     self.connection.cancelling = false;
                 }
@@ -464,6 +464,7 @@ impl Desktop {
     }
     fn login(&mut self, provider: Option<&str>, cx: &mut Context<Self>) {
         if self.demo {
+            self.connection.can_cancel = false;
             self.connection.password.clear();
             self.visit("/tasks/active".into());
             return;
@@ -744,4 +745,51 @@ fn feed_announces_once_without_reading_history_or_permission_arguments() {
     batch[2].mine = true;
     batch[1].metadata["status"] = "answered".into();
     assert!(announcements(&[], &batch, true).is_empty());
+}
+
+#[gpui::test]
+fn cancel_discards_only_an_unfinished_add(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let app = cx.new(|_| Desktop::new("/tasks/active".into(), false, false));
+    app.update(cx, |d, cx| {
+        let (tx, rx) = async_channel::unbounded();
+        d.connection.tx = Some(tx);
+        assert!(!d.cancel_add());
+        d.receive(Update::CanCancel(true), cx);
+        d.connection.password = "retry".into();
+        d.connection.busy = true;
+        assert!(!d.cancel_add());
+        d.connection.busy = false;
+        assert!(d.cancel_add());
+        assert!(d.connection.password.is_empty());
+        assert!(!d.cancel_add());
+        assert!(matches!(rx.try_recv(), Ok(Command::CancelAdd)));
+        assert!(rx.is_empty());
+        d.receive(Update::CanCancel(false), cx);
+        assert!(!d.connection.busy);
+        assert!(!d.cancel_add());
+    });
+}
+
+#[gpui::test]
+fn late_results_cannot_restore_removed_profiles_or_overwrite_clock_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    let app = cx.new(|_| Desktop::new("/tasks/active".into(), true, false));
+    app.update(cx, |d, cx| {
+        let id = "other".to_string();
+        let account = d.connection.profiles[0].account.clone().unwrap();
+        d.receive(Update::Identity(id.clone(), account.clone()), cx);
+        assert_eq!(d.connection.profiles[1].account.as_ref(), Some(&account));
+        d.receive(Update::Removed(id.clone()), cx);
+        d.receive(Update::Identity(id.clone(), account), cx);
+        assert!(!d.connection.live.contains(&id));
+        assert_eq!(d.connection.profiles.len(), 1);
+        d.receive(Update::Clock("24h".into()), cx);
+        d.receive(Update::Clock("12h".into()), cx);
+        assert!(cx.global::<AccountClock>().0);
+        d.receive(Update::SignedOut(false), cx);
+        assert!(!cx.has_global::<AccountClock>());
+    });
 }
