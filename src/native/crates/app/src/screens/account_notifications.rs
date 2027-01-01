@@ -216,6 +216,12 @@ fn switch(
             .p(px(16.))
             .rounded(px(4.))
             .bg(rgb(if p.dark { 0x202023 } else { p.p.hover }))
+            .when(icon.is_some(), |d| {
+                d.border_1()
+                    .border_color(gpui::transparent_black())
+                    .shadow(ui::theme::shadow_sm())
+                    .hover(|s| s.bg(rgb(p.p.line)).border_color(rgb(p.p.idle)))
+            })
             .focus_visible(|d| d.border_1().border_color(rgb(p.p.muted)))
             .when_some(icon, |d, path| {
                 d.child(
@@ -290,7 +296,7 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
             .font_weight(FontWeight::BOLD)
             .mb(px(8.)),
     );
-    let help=p.help("Holds back pop-ups from every workspace in this browser only, for the time picked. Email, push and Slack are not affected.");
+    let help=line("Holds back pop-ups from every workspace in this browser only, for the time picked. Email, push and Slack are not affected.",11.,17.875,p.p.quiet).font_weight(FontWeight::MEDIUM).mt(px(8.)).whitespace_normal();
     if let Some(text) = silenced(&p.profile, "", cx) {
         return b
             .child(p.help(text))
@@ -338,13 +344,21 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
         .map(|t| t.0)
         .filter(|k| p.checked(k, true))
         .collect::<Vec<_>>();
-    b.child(row().gap(px(12.)).child(durations).child(p.action(
-        ui::forms::Action::Primary,
-        kinds.is_empty(),
-        "Silence",
-        cx,
-        move |p, _, cx| p.save_device(silence(&p.profile, "", Some((minutes, kinds.clone()))), cx),
-    )))
+    b.child(
+        row()
+            .mt(px(8.))
+            .gap(px(12.))
+            .child(durations)
+            .child(p.action(
+                ui::forms::Action::Primary,
+                kinds.is_empty(),
+                "Silence",
+                cx,
+                move |p, _, cx| {
+                    p.save_device(silence(&p.profile, "", Some((minutes, kinds.clone()))), cx)
+                },
+            )),
+    )
     .child(help)
 }
 #[test]

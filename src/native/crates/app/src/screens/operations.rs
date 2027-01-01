@@ -1904,7 +1904,10 @@ impl Render for Ops {
                 .items_center()
                 .justify_center()
                 .p(px(16.))
-                .when(!self.narrow, |d| d.pt(px(40.)))
+                .when(!self.narrow && self.panel != "Sign in", |d| d.pt(px(40.)))
+                .when(self.panel == "Sign in" && self.narrow, |d| {
+                    d.items_start().pt(window.viewport_size().height * 0.08)
+                })
                 .when(
                     matches!(
                         self.panel.as_str(),

@@ -1186,7 +1186,7 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
     let display = o
         .agent_panel
         .as_ref()
-        .filter(|_| workspace)
+        .filter(|_| workspace || machine_dialog)
         .map(|p| p.read(cx).agent())
         .filter(|a| a.id == agent && !a.name.is_empty())
         .map(|a| a.name)
@@ -1205,12 +1205,21 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                 16.,
                 o.p.muted,
             ));
-        col().relative().flex_none().pl(px(88.)).pr(px(40.)).py(px(32.)).gap(px(12.))
-        .child(line().absolute().left(px(33.)).top(px(33.)).size(px(40.)).justify_center().rounded(px(8.)).bg(rgb(o.p.hover)).border_1().border_color(rgb(o.p.line))
-            .child(icon(r#"<path stroke-width="2" d="M21 7a5 5 0 01-6 5L6 21H2v-4l3-3h3v-3h2l1-1a5.5 5.5 0 1110-3zM16 7h.01"/>"#,20.,o.p.quiet)))
-        .child(close.absolute().top(px(38.)).right(px(27.)))
+        let context = gpui::StyledText::new(context).with_highlights([(
+            3..3 + machine.len(),
+            gpui::HighlightStyle {
+                font_weight: Some(FontWeight::SEMIBOLD),
+                color: Some(rgb(o.p.ink).into()),
+                ..Default::default()
+            },
+        )]);
+        col().relative().flex_none().gap(px(12.))
+        .when_else(o.narrow,|d|d.px(px(25.)).pt(px(87.)).pb(px(27.)),|d|d.pl(px(89.)).pr(px(33.)).pt(px(33.)).pb(px(31.)))
+        .child(line().absolute().left(px(if o.narrow {25.}else{33.})).top(px(if o.narrow{29.}else{33.})).size(px(40.)).justify_center().rounded(px(8.)).bg(rgb(o.p.hover)).border_1().border_color(rgb(o.p.line))
+            .child(icon(r#"<path stroke-width="1.75" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/>"#,20.,o.p.quiet)))
+        .child(close.absolute().top(px(if o.narrow{35.}else{38.})).right(px(21.)))
         .child(text(format!("Sign in to {display}"),20.,28.,o.p.ink).font_weight(FontWeight::BOLD).whitespace_normal())
-        .child(text(context,14.,23.,o.p.quiet).whitespace_normal())
+        .child(div().text_size(px(14.)).line_height(px(23.)).text_color(rgb(o.p.quiet)).whitespace_normal().child(context))
     } else {
         o.card()
             .child(format!("Sign in to {display}"))
@@ -1240,7 +1249,7 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
         if !o.error.is_empty() {
             panel = panel.child(o.action("retry-login", "Try again", cx, sign_in))
         } else {
-            panel=panel.child(o.note(format!("{agent} has no sign-in that can be finished from another device. Sign it in on {machine} itself.")))
+            panel=panel.child(text(format!("{display} has no sign-in that can be finished from another device. Sign it in on {machine} itself."),11.,18.,o.p.quiet).font_weight(FontWeight::MEDIUM).mt(px(4.)).whitespace_normal())
         }
     } else {
         if ways.len() > 1 {
@@ -1271,7 +1280,7 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                 "Sign-in method",
                 options,
                 selected,
-                ui::forms::SegmentStyle::Default,
+                ui::forms::SegmentStyle::Stretch,
                 o.p,
                 move |index, _, cx| {
                     let _ = owner.update(cx, |o, cx| {
@@ -1373,7 +1382,7 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
     if workspace || machine_dialog {
         let label = if done { "Close" } else { "Cancel" };
         let mut footer = wrap()
-            .justify_end()
+            .when_else(o.narrow, |d| d.justify_center(), |d| d.justify_end())
             .gap(px(12.))
             .px(px(20.))
             .py(px(12.))

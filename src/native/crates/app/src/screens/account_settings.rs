@@ -201,6 +201,23 @@ fn normalize_preset_names() {
     assert_eq!(preset_name(" ### "), "");
     assert_eq!(preset_name("a-1"), "a-1");
 }
+pub(super) fn bind_preset_name(p: &Page, w: &mut gpui::Window, cx: &mut Ctx<Page>) {
+    use gpui::Focusable;
+    let editor = p.fields["name"].downgrade();
+    cx.on_blur(&p.fields["name"].focus_handle(cx), w, move |p, _, cx| {
+        if let Some(field) = editor.upgrade()
+            && p.fields.get("name") == Some(&field)
+        {
+            let raw = field.read(cx).value();
+            let name = preset_name(raw);
+            if name != raw {
+                field.update(cx, |e, cx| e.set_value(&name, cx));
+                cx.notify();
+            }
+        }
+    })
+    .detach();
+}
 fn save_preset(p: &mut Page, cx: &mut Ctx<Page>) {
     let name = preset_name(&p.value("name", cx));
     p.fields["name"].update(cx, |e, cx| e.set_value(&name, cx));
@@ -351,6 +368,9 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         )
     }
     let editing = edit.is_object();
+    if !p.fields.contains_key("name") {
+        p.choices.insert("bind-preset-name".into(), String::new());
+    }
     let name = p.submit_field("name", "Name", s(&edit["name"]), cx, save_preset);
     let message = p.input(
         "body",
@@ -498,37 +518,75 @@ fn danger(p: &Page, user: &Value, cx: &Ctx<Page>) -> View {
         ))
 }
 
+const GH_MARK: &str = r#"<path fill="black" stroke="none" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>"#;
+const GL_MARK: &str = r#"<path fill="black" stroke="none" d="m23.6 9.593-.034-.086L20.3.981a.851.851 0 0 0-.336-.405.875.875 0 0 0-1 .054.875.875 0 0 0-.29.44l-2.206 6.748H7.538L5.332.97a.857.857 0 0 0-.29-.441.875.875 0 0 0-1-.054.859.859 0 0 0-.336.405L.433 9.502l-.032.086a6.066 6.066 0 0 0 2.012 7.01l.011.009.03.021 4.976 3.727 2.462 1.863 1.5 1.132a1.009 1.009 0 0 0 1.219 0l1.5-1.132 2.461-1.863 5.006-3.749.013-.01a6.068 6.068 0 0 0 2.009-7.003z"/>"#;
 fn connections(p: &Page, cx: &Ctx<Page>) -> View {
-    let dot = || div().size(px(8.)).rounded_full().bg(rgb(0x22c55e));
-    let mut body = col()
-        .gap(px(18.))
-        .child(p.help("Private repositories skills are imported from, in every workspace."));
-    for (key, name) in [("github", "GitHub"), ("gitlab", "GitLab")] {
+    let mut body = col().gap(px(16.)).child(line(
+        "Private repositories skills are imported from, in every workspace.",
+        11.,
+        18.,
+        p.p.quiet,
+    ));
+    for (key, caption, svg) in [
+        ("github", "PRIVATE REPOSITORIES", GH_MARK),
+        ("gitlab", "PRIVATE PROJECTS", GL_MARK),
+    ] {
         let data = &p.data[key];
         if data["enabled"] != true {
             continue;
         }
-        body = body.child(p.heading(name));
+        let mark = || ui::icons::icon(svg, 14., p.p.ink);
         let installations = list(&data["installations"]);
         let connected = !s(&data["username"]).is_empty();
-        if key == "github" {
-            body = body.child(p.help(if installations.is_empty() {
-                "Connect GitHub to import from repositories you choose."
-            } else {
-                "Connected GitHub accounts"
-            }));
-        } else if !connected {
-            body = body.child(p.help(format!(
-                "Connect GitLab to import from your projects on {}.",
-                s(&data["host"])
-            )));
+        let mut info = row()
+            .min_w_0()
+            .when(!p.small, |d| d.flex_1())
+            .child(mark())
+            .child(ui::rows::tracked(
+                caption,
+                9.,
+                0.9,
+                p.p.muted,
+                FontWeight::BLACK,
+            ));
+        if key == "github" && installations.is_empty() {
+            info = info.child(line(
+                "Connect GitHub to import from repositories you choose.",
+                11.,
+                16.5,
+                p.p.quiet,
+            ));
+        } else if key == "gitlab" && !connected {
+            info = info.child(line(
+                format!(
+                    "Connect GitLab to import from your projects on {}.",
+                    s(&data["host"])
+                ),
+                11.,
+                16.5,
+                p.p.quiet,
+            ));
         }
+        let badge = |user: &str| {
+            row()
+                .gap(px(6.))
+                .pl(px(8.))
+                .pr(px(2.))
+                .py(px(2.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(p.p.line))
+                .child(div().size(px(6.)).rounded_full().bg(rgb(0x22c55e)))
+                .child(
+                    line(user.to_owned(), 11., 16.5, p.p.ink)
+                        .font_family(ui::fonts::system_mono())
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+        };
         for install in installations {
             let id = install["installationId"].to_string();
             let message = format!("Disconnected {}.", s(&install["account"]));
-            body = body.child(
-                row()
-                    .child(dot()).child(p.heading(s(&install["account"]).to_owned())).when(install["accountType"]=="Organization",|d|d.child(line("ORG",10.,15.,p.p.muted).font_weight(FontWeight::BOLD)))
+            info=info.child(badge(s(&install["account"])).when(install["accountType"]=="Organization",|d|d.child(line("ORG",10.,15.,p.p.muted).font_weight(FontWeight::BOLD)))
                     .child(p.confirm_with(
                         "Disconnect",
                         &format!("disconnect-{id}"),"Disconnect GitHub",
@@ -546,36 +604,71 @@ fn connections(p: &Page, cx: &Ctx<Page>) -> View {
         }
         if let Some(user) = data["username"].as_str().filter(|s| !s.is_empty()) {
             let message = format!("Disconnected {user}.");
-            body = body.child(
-                row().child(dot())
-                    .child(p.heading(format!("{user} {}", s(&data["host"]))))
-                    .child(p.confirm_with("Disconnect", "disconnect-gitlab","Disconnect GitLab",format!("Private projects of {user} can no longer be imported. Skills already imported stay. AgentRQ asks GitLab to revoke its access."), cx, move |p, cx| {
+            info=info.child(badge(user).child(line(s(&data["host"]).to_owned(),9.,14.,p.p.muted).font_weight(FontWeight::BOLD)).child(p.confirm_with("Disconnect", "disconnect-gitlab","Disconnect GitLab",format!("Private projects of {user} can no longer be imported. Skills already imported stay. AgentRQ asks GitLab to revoke its access."), cx, move |p, cx| {
                         let message=message.clone();p.run(request!(r::delete_gitlab_connection()), move |p,_,_| {p.refresh();p.message=message;}, cx)
                     })),
             )
         }
-        for (field, label) in [
-            (
+        let mut section = div()
+            .flex()
+            .gap(px(if p.small { 8. } else { 12. }))
+            .pt(px(12.))
+            .border_t_1()
+            .border_color(rgb(p.p.line))
+            .when_else(
+                p.small,
+                |d| d.flex_col().items_start(),
+                |d| d.items_center(),
+            )
+            .child(info);
+        let action = match (key, connected, data["canWrite"] == true) {
+            ("github", _, _) => Some((
                 "installUrl",
                 if installations.is_empty() {
                     "Connect GitHub"
                 } else {
                     "Manage on GitHub"
                 },
-            ),
-            ("authorizeUrl", "Connect GitLab"),
-            ("writeAuthorizeUrl", "Allow write access"),
-        ] {
-            if field == "authorizeUrl" && connected
-                || field == "writeAuthorizeUrl" && (!connected || data["canWrite"] == true)
-            {
-                continue;
+            )),
+            (_, false, _) => Some(("authorizeUrl", "Connect GitLab")),
+            (_, true, false) if data["writeAuthorizeUrl"].is_string() => {
+                Some(("writeAuthorizeUrl", "Allow write access"))
             }
-            if let Some(url) = data[field].as_str().filter(|v| v.starts_with("https://")) {
-                let url = url.to_owned();
-                body = body.child(p.button(label, cx, move |p, _, cx| p.panel(&url, cx)))
-            }
+            _ => None,
+        };
+        if let Some((field, label)) = action {
+            let url = s(&data[field]).to_owned();
+            let enabled = url.starts_with("https://");
+            section =
+                section.child(
+                    (if enabled {
+                        ui::rows::pressable(field, label, p.p)
+                    } else {
+                        div().id(field).flex().items_center().opacity(0.5).tooltip(
+                            ui::tooltip::title("The server did not provide a connection link."),
+                        )
+                    })
+                    .flex_none()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(p.p.line))
+                    .child(mark())
+                    .child(ui::rows::tracked(
+                        &label.to_uppercase(),
+                        11.,
+                        1.1,
+                        p.p.ink,
+                        FontWeight::BLACK,
+                    ))
+                    .when(enabled, |d| {
+                        d.on_click(cx.listener(move |p, _, _, cx| p.panel(&url, cx)))
+                    }),
+                );
         }
+        body = body.child(section);
     }
     body.child(p.button("Refresh", cx, |p, _, _| p.refresh()))
 }

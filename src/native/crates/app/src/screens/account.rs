@@ -249,6 +249,9 @@ impl Render for Page {
         }
         self.project_submit = None;
         let mut body = (self.draw)(self, cx);
+        if id == "V005" && self.choices.remove("bind-preset-name").is_some() {
+            super::account_settings::bind_preset_name(self, window, cx);
+        }
         if let Some(key) = self.choices.remove("team-autofocus")
             && let Some(field) = self.fields.get(&key)
         {
@@ -1689,6 +1692,28 @@ impl Page {
                 },
             );
             self.question.set(Some((title, content)));
+        }
+        if label == "Disconnect"
+            && id.starts_with("disconnect-")
+            && self.query("tab") == "connections"
+        {
+            let id = id.to_string();
+            return div().child(
+                ui::rows::pressable(id.clone(), title, self.p)
+                    .size(px(20.))
+                    .justify_center()
+                    .child(ui::icons::icon(
+                        r#"<path stroke-width="2.5" d="M6 6l12 12M18 6L6 18"/>"#,
+                        12.,
+                        self.p.muted,
+                    ))
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        if !p.busy {
+                            p.set_mode(&id);
+                            cx.notify();
+                        }
+                    })),
+            );
         }
         if id == "leave" {
             return div().child(
