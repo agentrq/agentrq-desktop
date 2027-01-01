@@ -71,6 +71,15 @@ impl Desktop {
         } else {
             router::resolve("/missing")
         };
+        system::panic_route(if !self.demo && !self.connection.signed {
+            if self.connection.config.is_none() {
+                "/connection"
+            } else {
+                "/login"
+            }
+        } else {
+            route.pattern
+        });
         if (compact && self.menu) || self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
             self.cancel_voice();
         }

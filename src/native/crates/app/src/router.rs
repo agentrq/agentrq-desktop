@@ -7,6 +7,7 @@ const TABLE: &str = include_str!("../../../routes.tsv");
 
 #[derive(Debug, PartialEq)]
 pub struct Route {
+    pub pattern: &'static str,
     pub main: &'static str,
     pub chat: Option<&'static str>,
     pub workspace: Option<String>,
@@ -16,6 +17,7 @@ pub fn resolve(url: &str) -> Route {
     let path = url.split(['?', '#']).next().unwrap().trim_end_matches('/');
     if path == "/connection" {
         return Route {
+            pattern: "/connection",
             main: "V002",
             chat: None,
             workspace: None,
@@ -23,7 +25,7 @@ pub fn resolve(url: &str) -> Route {
     }
     let parts: Vec<_> = path.split('/').collect();
     // Literal segments outrank parameters even when the list route comes first.
-    let (outlets, workspace) = TABLE
+    let (pattern, outlets, workspace) = TABLE
         .lines()
         .skip(1)
         .filter_map(|line| {
@@ -52,10 +54,13 @@ pub fn resolve(url: &str) -> Route {
             if segments.next().is_some() {
                 return None;
             }
-            Some((score, fields.nth(1)?, workspace))
+            Some((score, pattern, fields.nth(1)?, workspace))
         })
         .max_by_key(|(score, ..)| *score)
-        .map_or(("default=V019", None), |(_, value, id)| (value, id));
+        .map_or(
+            ("unknown", "default=V019", None),
+            |(_, pattern, value, id)| (pattern, value, id),
+        );
     if let Some(target) = outlets.strip_prefix("→ ") {
         return resolve(&target.replace(":teamId", parts[2]));
     }
@@ -63,6 +68,7 @@ pub fn resolve(url: &str) -> Route {
         .split(',')
         .map(|pair| pair.split_once('=').unwrap().1);
     Route {
+        pattern,
         main: ids.next().unwrap(),
         chat: ids.next(),
         workspace: workspace.map(str::to_owned),
@@ -95,6 +101,11 @@ mod tests {
 
     #[test]
     fn concrete_paths() {
+        assert_eq!(
+            resolve("/workspaces/private/tasks/secret?token=abc#title").pattern,
+            "/workspaces/:id/tasks/:taskId"
+        );
+        assert_eq!(resolve("/secret").pattern, "unknown");
         for (url, id) in [
             ("/", "V028"),
             ("/tasks/paused/?a=1", "V022"),
@@ -109,6 +120,7 @@ mod tests {
         assert_eq!(
             resolve("/teams/t/kanban/chat/a/b#top"),
             Route {
+                pattern: "/teams/:teamId/kanban/chat/:workspaceId/:taskId",
                 main: "V014",
                 chat: Some("V026"),
                 workspace: Some("a".into())

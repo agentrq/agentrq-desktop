@@ -8,10 +8,11 @@
 //! from its icon has nowhere for stderr to go, so without this a crash leaves
 //! no trace. The previous hook still runs after ours.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The file panics are appended to.
@@ -19,46 +20,52 @@ pub fn log_file(dir: &Path) -> PathBuf {
     dir.join("panic.log")
 }
 
-/// A panic from `unwrap` or a string slice quotes the value it failed on, which
-/// can be a message's text or an address with a token. People attach this log
-/// to bug reports, so the value is left out.
-fn without_values(message: String) -> String {
-    let end = [" value: ", " of `", "slicing `", " of string "]
-        .iter()
-        .filter_map(|mark| message.find(mark).map(|at| at + mark.len()))
-        .min();
-    match end {
-        Some(end) => format!("{}…", &message[..end]),
-        None => message,
+static ROUTE: Mutex<&'static str> = Mutex::new("startup");
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// Only the static pattern from the router, never the actual URL.
+pub fn route(pattern: &'static str) {
+    if let Ok(mut current) = ROUTE.lock() {
+        *current = pattern;
     }
 }
 
-/// One line per panic: when (Unix seconds), where, and what it said.
-pub fn line(info: &PanicHookInfo<'_>, now: SystemTime) -> String {
+fn line(info: &PanicHookInfo<'_>, now: SystemTime) -> String {
     let secs = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    // Always there in practice; std only reserves the right to omit it.
+    // Even literal panic payloads can come from the user. Keep only source
+    // coordinates, without a build machine's directory names.
     let at = info
         .location()
-        .map(|l| format!("{}:{}", l.file(), l.line()))
+        .map(|l| {
+            let file = l.file().rsplit(['/', '\\']).next().unwrap_or_default();
+            format!("{file}:{}", l.line())
+        })
         .unwrap_or_default();
-    let payload = info.payload();
-    let message = payload
-        .downcast_ref::<&str>()
-        .map(|s| s.to_string())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .map(without_values)
-        .unwrap_or_else(|| "non-string panic payload".to_string());
-    format!("{secs} panic at {at}: {message}\n")
+    let pattern = ROUTE.try_lock().map_or("unknown", |r| *r);
+    format!(
+        "{secs} panic at {at} version={} commit={} os={} arch={} route={pattern}\n",
+        env!("CARGO_PKG_VERSION"),
+        env!("BUILD_COMMIT"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
 }
 
-/// Appends `text` to the panic log in `dir`, creating both if needed.
-pub fn append(dir: &Path, text: &str) -> std::io::Result<()> {
+fn append(dir: &Path, text: &str) -> std::io::Result<()> {
+    let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     fs::create_dir_all(dir)?;
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_file(dir))?
-        .write_all(text.as_bytes())
+    let log = log_file(dir);
+    let old = fs::read_to_string(&log).unwrap_or_default();
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    let mut lines = old.lines().rev().take(19).collect::<Vec<_>>();
+    while let Some(line) = lines.pop() {
+        if line.len() <= 512 {
+            writeln!(file, "{line}")?;
+        }
+    }
+    file.write_all(text.as_bytes())?;
+    file.persist(log)?;
+    Ok(())
 }
 
 /// Installs the hook. A failure to write is ignored: the panic is already the
@@ -95,39 +102,35 @@ mod tests {
     }
 
     #[test]
-    fn names_the_time_the_place_and_the_message() {
-        let text = line_for(|| panic!("static message"));
-        assert!(text.starts_with("42 panic at "), "{text}");
-        assert!(text.contains("panic_log.rs:"), "{text}");
-        assert!(text.ends_with(": static message\n"), "{text}");
-
-        let n = 7;
-        assert!(line_for(move || panic!("formatted {n}")).ends_with(": formatted 7\n"));
-        assert!(line_for(|| std::panic::panic_any(5_u8)).ends_with(": non-string panic payload\n"));
-    }
-
-    #[test]
-    fn leaves_out_the_value_a_panic_quotes() {
-        let secret = line_for(|| {
-            Err::<(), _>("https://host/?token=abc").unwrap();
-        });
-        assert!(secret.ends_with("on an `Err` value: …\n"), "{secret}");
-        let text = line_for(|| {
-            let message = String::from("privé message text");
-            let _ = &message[..std::hint::black_box(5)];
-        });
-        assert!(!text.contains("message text"), "{text}");
-        let past = line_for(|| {
-            let message = String::from("private words");
-            let _ = &message[..std::hint::black_box(99)];
-        });
-        assert!(!past.contains("private words"), "{past}");
+    fn records_build_and_route_but_no_payload() {
+        route("/tasks/:filter");
+        let text = line_for(|| panic!("https://host/?token=abc"));
+        assert!(text.starts_with("42 panic at panic_log.rs:"), "{text}");
+        for field in [
+            "version=",
+            "commit=",
+            "os=",
+            "arch=",
+            "route=/tasks/:filter",
+        ] {
+            assert!(text.contains(field), "{text}");
+        }
+        assert!(!text.contains("token"));
+        let title = "private title";
+        assert!(!line_for(|| panic!("{title}")).contains(title));
     }
 
     #[test]
     fn appends_and_creates_the_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("logs");
+        for i in 0..25 {
+            append(&dir, &format!("{i}\n")).unwrap();
+        }
+        let log = fs::read_to_string(log_file(&dir)).unwrap();
+        assert_eq!(log.lines().count(), 20);
+        assert!(log.starts_with("5\n") && log.ends_with("24\n"));
+        fs::remove_file(log_file(&dir)).unwrap();
         append(&dir, "one\n").unwrap();
         append(&dir, "two\n").unwrap();
         assert_eq!(fs::read_to_string(log_file(&dir)).unwrap(), "one\ntwo\n");
@@ -155,7 +158,7 @@ mod tests {
 
         let log = fs::read_to_string(log_file(tmp.path())).unwrap();
         assert!(log.contains("panic at "), "{log}");
-        assert!(log.ends_with(": from the app\n"), "{log}");
+        assert!(!log.contains("from the app"), "{log}");
         assert!(*ran.lock().unwrap());
     }
 }
