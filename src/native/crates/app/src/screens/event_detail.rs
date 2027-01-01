@@ -12,9 +12,7 @@ pub(super) use target::TargetPicker;
 mod runs;
 pub(super) fn demo(key: &str) -> Value {
     let base = events::demo("");
-    let event = base["events"]
-        .as_array()
-        .unwrap()
+    let event = list(&base["events"])
         .iter()
         .find(|e| id(e) == key)
         .unwrap_or(&base["events"][0]);
@@ -172,7 +170,7 @@ pub(super) fn reconcile(
         .iter()
         .any(|k| mine[*k] != base[*k]);
     let mut clashes = json!({});
-    for (k, v) in saved.as_object().unwrap() {
+    for (k, v) in saved.as_object().expect("fields builds an object") {
         let held = match k.as_str() {
             "workspaceId" => granting || (runs && s(&saved[k]).starts_with("project:")),
             "assignee" => granting,
@@ -225,8 +223,16 @@ pub(super) fn reconcile(
 }
 
 impl Ops {
+    fn resolve_clash(&mut self, key: &str) {
+        if let Some(clashes) = self.item["clashes"].as_object_mut() {
+            clashes.remove(key);
+        }
+    }
     fn apply_task_fields(&mut self, values: &Value, cx: &mut Cx) {
-        for (key, value) in values.as_object().unwrap() {
+        let Some(fields) = values.as_object() else {
+            return;
+        };
+        for (key, value) in fields {
             self.item[key] = value.clone();
             if let Some(editor) = self.fields.get(key)
                 && editor.read(cx).value() != s(value)
@@ -689,7 +695,7 @@ impl Ops {
                                     "Keep mine",
                                     cx,
                                     move |o, _| {
-                                        o.item["clashes"].as_object_mut().unwrap().remove(&keep);
+                                        o.resolve_clash(&keep);
                                     },
                                 ))
                                 .child(self.action(
@@ -698,7 +704,7 @@ impl Ops {
                                     cx,
                                     move |o, cx| {
                                         o.apply_task_fields(&json!({(use_key.clone()):saved}), cx);
-                                        o.item["clashes"].as_object_mut().unwrap().remove(&use_key);
+                                        o.resolve_clash(&use_key);
                                     },
                                 )),
                         ),

@@ -194,7 +194,9 @@ fn step_form(o: &mut Ops, cx: &mut Cx) -> Div {
             }
             if o.demo {
                 payload["eventId"] = json!(event);
-                let steps = o.data["steps"].as_array_mut().unwrap();
+                let steps = o.data["steps"]
+                    .as_array_mut()
+                    .expect("demo workflows contain a step list");
                 if let Some(v) = steps.iter_mut().find(|v| id(v) == step) {
                     payload["id"] = json!(step);
                     *v = payload

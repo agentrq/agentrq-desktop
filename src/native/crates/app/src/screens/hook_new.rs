@@ -175,7 +175,11 @@ impl Ops {
             format!("show-{k}"),
             if show { "Hide key" } else { "Show key" },
             cx,
-            move |o, _| o.secrets.get_mut(&k).unwrap().1 = !show,
+            move |o, _| {
+                if let Some((_, reveal)) = o.secrets.get_mut(&k) {
+                    *reveal = !show;
+                }
+            },
         ));
         col()
             .gap(px(4.))
@@ -192,16 +196,10 @@ impl Ops {
         self.item = json!({"hookId":key});
     }
     pub(super) fn registration(&mut self, editing: bool, cx: &mut Cx) -> Div {
-        let data = self.data.clone();
-        let reg = &data["registration"];
+        let reg = self.data["registration"].clone();
         let p = self.p;
         let dark = p.stage == ui::theme::DARK.stage;
-        let required = |label| {
-            line()
-                .gap(px(3.))
-                .child(text(label, 12., 16., p.button).font_weight(FontWeight::BOLD))
-                .child(text("*", 12., 16., 0xfb2c36))
-        };
+        let required = |label| events::required(label, p);
         let mut form = col()
             .p(px(if self.narrow { 16. } else { 24. }))
             .gap(px(24.))
@@ -217,9 +215,10 @@ impl Ops {
                         self.p.quiet,
                     )),
             );
-        let hooks = list(&data["hooks"]);
+        let hooks = list(&self.data["hooks"]);
+        let offered = offered(hooks);
         // A registration's hook is fixed, so editing keeps one since turned off.
-        if !editing && offered(hooks).is_empty() || hooks.is_empty() {
+        if !editing && offered.is_empty() || hooks.is_empty() {
             return form
                 .child(col().gap(px(6.)).child(text("Hook *",12.,16.,self.p.ink).font_weight(FontWeight::BOLD))
                 .child(self.note("No hook is available yet. Your server’s operator adds the built-in ones.")))
@@ -232,7 +231,6 @@ impl Ops {
                 .aria_label("Hook")
                 .gap(px(8.))
                 .child(required("Hook"));
-            let offered = offered(hooks);
             let choices = std::rc::Rc::new(
                 offered
                     .iter()
@@ -420,7 +418,7 @@ impl Ops {
                 let mut routes=section().when(!self.stacked_graph,|d|d.flex_1())
                     .child(col().gap(px(2.)).child(text("Routes",14.,20.,p.button).font_weight(FontWeight::BOLD))
                     .child(text("Pick which of your events each request fires. One left unrouted is logged and fires nothing.",11.,16.5,p.quiet)));
-                if list(&data["events"]).is_empty() {
+                if list(&self.data["events"]).is_empty() {
                     routes = routes.child(self.link("Create an event", "/events", cx))
                 }
                 for ev in list(&hook["events"]) {
@@ -464,7 +462,7 @@ impl Ops {
                 }
                 let routed: Vec<&str> = routed.iter().map(String::as_str).collect();
                 if let Some(warning) =
-                    yolo_warning(list(&data["events"]), &routed, &self.data["yolo"])
+                    yolo_warning(list(&self.data["events"]), &routed, &self.data["yolo"])
                 {
                     let ink = if self.p.stage == ui::theme::DARK.stage {
                         0xffb900

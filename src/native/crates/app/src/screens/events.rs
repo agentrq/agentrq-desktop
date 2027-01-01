@@ -67,6 +67,58 @@ pub(super) fn create(o: &mut Ops, cx: &mut Cx) {
     ));
 }
 
+pub(super) fn required(label: &'static str, p: Palette) -> Div {
+    line()
+        .gap(px(3.))
+        .child(text(label, 12., 16., p.button).font_weight(FontWeight::BOLD))
+        .child(text("*", 12., 16., 0xfb2c36))
+}
+
+pub(super) fn optional(label: &'static str, p: Palette) -> Div {
+    line()
+        .justify_between()
+        .child(text(label, 12., 16., p.button).font_weight(FontWeight::BOLD))
+        .child(text("Optional", 11., 16., p.muted))
+}
+
+fn new_event_form(o: &mut Ops, cx: &mut Cx) -> Div {
+    let p = o.p;
+    let hint = |label| text(label, 11., 17.875, p.quiet).font_weight(FontWeight::MEDIUM);
+    let error = o.name_error();
+    let mut field = |key, label, placeholder: &'static str, lines| {
+        let input = o.field(key, label, "", lines, cx);
+        let empty = input.read(cx).value().is_empty();
+        div().relative().child(input).when(empty, |d| {
+            d.child(
+                text(
+                    placeholder,
+                    14.,
+                    if lines == 1 { 20. } else { 22.75 },
+                    if p.stage == ui::theme::DARK.stage {
+                        p.idle
+                    } else {
+                        p.muted
+                    },
+                )
+                .absolute()
+                .top(px(11.))
+                .left(px(13.))
+                .right(px(13.))
+                .when(lines == 1, |d| d.font_family(ui::fonts::system_mono())),
+            )
+        })
+    };
+    let body = col()
+            .gap(px(6.))
+            .child(text("Agents and hooks fire it by name. Its triggers turn it into tasks.", 12.,16.,p.quiet).mb(px(14.)))
+            .child(required("Name", p))
+            .child(field("name", "Name", "deploy_done", 1)).children(error)
+            .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores as you type.").mb(px(15.)))
+            .child(optional("Payload guidelines", p))
+            .child(field("guidelines", "Payload guidelines", "The commit SHA, the failing job's name and a link to its log.", 4))
+            .child(hint("Agents read this before they fire the event, so the payload carries what its tasks need.").mt(px(6.)));
+    o.form("New event", body, "Create event", cx, create)
+}
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let p = o.p;
     let new = |o: &mut Ops, _: &mut Cx| o.open("New event", Value::Null);
@@ -95,42 +147,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(o.search("events", cx)),
         );
     if o.panel == "New event" {
-        let hint = |label| text(label, 11., 17.875, p.quiet).font_weight(FontWeight::MEDIUM);
-        let label = |name| text(name, 12., 16., p.button).font_weight(FontWeight::BOLD);
-        let error = o.name_error();
-        let mut field = |key, label, placeholder: &'static str, lines| {
-            let input = o.field(key, label, "", lines, cx);
-            let empty = input.read(cx).value().is_empty();
-            div().relative().child(input).when(empty, |d| {
-                d.child(
-                    text(
-                        placeholder,
-                        14.,
-                        if lines == 1 { 20. } else { 22.75 },
-                        if p.stage == ui::theme::DARK.stage {
-                            p.idle
-                        } else {
-                            p.muted
-                        },
-                    )
-                    .absolute()
-                    .top(px(11.))
-                    .left(px(13.))
-                    .right(px(13.))
-                    .when(lines == 1, |d| d.font_family(ui::fonts::system_mono())),
-                )
-            })
-        };
-        let body = col()
-            .gap(px(6.))
-            .child(text("Agents and hooks fire it by name. Its triggers turn it into tasks.", 12.,16.,p.quiet).mb(px(14.)))
-            .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
-            .child(field("name", "Name", "deploy_done", 1)).children(error)
-            .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores as you type.").mb(px(15.)))
-            .child(line().justify_between().child(label("Payload guidelines")).child(text("Optional",11.,16.,p.muted)))
-            .child(field("guidelines", "Payload guidelines", "The commit SHA, the failing job's name and a link to its log.", 4))
-            .child(hint("Agents read this before they fire the event, so the payload carries what its tasks need.").mt(px(6.)));
-        page = page.child(o.form("New event", body, "Create event", cx, create))
+        page = page.child(new_event_form(o, cx))
     } else if o.panel == "Delete" {
         page = page.child(o.confirm(
             "Delete event",
