@@ -499,12 +499,19 @@ impl Desktop {
                     .h(px(31.))
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(rgb(if dark { p.rail } else { p.line }))
                     .bg(rgb(search_bg))
                     .px(px(10.))
                     .gap(px(10.))
                     .child(icon(icons::SEARCH, 12., p.muted).flex_none())
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(field)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(field.clone()),
+                    )
+                    .map(|d| ui::editor::Frame(d, field, ui::editor::Feedback::Border(p.muted))),
             )
             .child(
                 button("follow", "Follow", p, cx, move |d, _, _| {

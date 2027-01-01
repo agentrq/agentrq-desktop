@@ -406,10 +406,15 @@ impl Ops {
     pub(super) fn tabs(&self, tabs: &[&'static str], cx: &Cx) -> Div {
         line().child(self.switches(tabs, false, cx))
     }
-    pub(super) fn search(&mut self, what: &str, cx: &mut Cx) -> Div {
+    pub(super) fn search(&mut self, what: &str, cx: &mut Cx) -> impl IntoElement + Styled + use<> {
         self.search_field("search", what, cx)
     }
-    pub(super) fn search_field(&mut self, key: &'static str, what: &str, cx: &mut Cx) -> Div {
+    pub(super) fn search_field(
+        &mut self,
+        key: &'static str,
+        what: &str,
+        cx: &mut Cx,
+    ) -> impl IntoElement + Styled + use<> {
         let editor = self.field(key, &format!("Search {what}"), "", 1, cx);
         let empty = editor.read(cx).value().is_empty();
         let focus = editor.focus_handle(cx);
@@ -429,7 +434,7 @@ impl Ops {
             .child(
                 grow()
                     .overflow_hidden()
-                    .child(div().ml(px(8.)).child(editor)),
+                    .child(div().ml(px(8.)).child(editor.clone())),
             )
             .when(empty, |d| {
                 d.child(
@@ -461,6 +466,7 @@ impl Ops {
                     .aria_label("Clear search"),
                 )
             })
+            .map(|d| ui::editor::Frame(d, editor, ui::editor::Feedback::Search(p)))
     }
     pub(super) fn group(&self, label: &str, n: usize, hint: &str, cx: &Cx) -> Div {
         self.group_heading(label, n, hint, None, cx)

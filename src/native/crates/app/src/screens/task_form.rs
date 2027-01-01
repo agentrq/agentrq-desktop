@@ -681,6 +681,7 @@ pub(super) fn render(
     p: Palette,
     viewport: f32,
     viewport_height: f32,
+    w: &mut Window,
     cx: &mut Cx,
 ) -> Div {
     use ui::editor::Inline;
@@ -898,8 +899,17 @@ pub(super) fn render(
             },
         ))
     }
-    let mut box_ = card(p).child(t.measure_agent_box())
-        .border_color(rgb(p.ink)).shadow(ui::theme::shadow_lg()).relative()
+    let scope = t.work.form_focus.get_or_insert_with(|| {
+        w.focus(&body.focus_handle(cx), cx);
+        cx.focus_handle()
+    });
+    let edge = ui::editor::card_edge(
+        p,
+        scope.contains_focused(w, cx) || body.focus_handle(cx).is_focused(w),
+    );
+    let scope = scope.clone();
+    let mut box_ = card(p).track_focus(&scope).child(t.measure_agent_box())
+        .border_color(rgb(edge)).shadow(ui::theme::shadow_lg()).relative()
         .child(
             row()
                 .h(px(39.)).pt(px(8.)).gap(px(8.))
@@ -1260,6 +1270,21 @@ async fn pinned_workspace_flow() -> ApiResult<()> {
         .await?;
     r::delete_workspaces_id(&id).send(&api).await?;
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn task_editor_focus_pixels() {
+    for (path, label, dark) in [
+        ("/workspaces/w0/tasks/new", "Instructions", false),
+        ("/workspaces/w0/tasks/new", "Instructions", true),
+        ("/workspaces/w0/tasks/new", "Task Title", false),
+        ("/workspaces/w0/tasks/t0/edit", "Instructions", false),
+    ] {
+        super::super::tests::editor_focus_pixels(path, label, dark, |d| {
+            d.work.fields[&d.work.key(label)].clone()
+        });
+    }
 }
 
 #[gpui::test]

@@ -315,12 +315,15 @@ pub(super) fn property_menu(
             div()
                 .h(px(32.))
                 .border_1()
-                .border_color(rgb(p.p.muted))
+                .border_color(rgb(if p.dark { p.p.rail } else { p.p.line }))
                 .bg(rgb(p.p.hover))
                 .rounded(px(6.))
                 .px(px(8.))
                 .py(px(7.))
-                .child(m.search.clone()),
+                .child(m.search.clone())
+                .map(|d| {
+                    ui::editor::Frame(d, m.search.clone(), ui::editor::Feedback::Border(p.p.muted))
+                }),
         )
         .child(options)
         .capture_key_down(cx.listener(|p, e: &KeyDownEvent, w, cx| {

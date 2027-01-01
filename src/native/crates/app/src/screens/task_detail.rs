@@ -1028,7 +1028,7 @@ impl Desktop {
                         .flex_1()
                         .min_w_0()
                         .border_b_1()
-                        .border_color(rgb(p.accent))
+                        .border_color(rgb(if self.dark { 0xffffff } else { p.ink }))
                         .id("editing-title")
                         .on_mouse_down_out(cx.listener(|t, _, _, cx| t.finish_title(cx)))
                         .capture_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {

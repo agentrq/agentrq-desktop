@@ -134,7 +134,6 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 "Extract successful workarounds and record them in skills md files..."
             });
         });
-        let ring = p.p.ring;
         let mut group = col()
             .gap(px(8.))
             .child(line(title, 12., 16., p.p.button).font_weight(FontWeight::BOLD));
@@ -152,8 +151,8 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 .px(px(12.))
                 .py(px(10.))
                 .bg(rgb(if p.dark { 0x09090b } else { p.p.stage }))
-                .in_focus(move |d| d.shadow(ui::theme::ring(ring, 2.)))
-                .child(field),
+                .child(field.clone())
+                .map(|d| ui::editor::Frame(d, field, ui::editor::Feedback::Field(p.dark))),
         );
         out = out
             .child(group)

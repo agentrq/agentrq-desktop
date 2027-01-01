@@ -788,6 +788,7 @@ fn issue_toolbar(
         .entry("filter:milestone".into())
         .or_insert(initial);
     let search = search_editor(p, cx);
+    let input = search.clone();
     let q = search.read(cx).value().trim().to_lowercase();
     let mut toolbar =
         row()
@@ -816,7 +817,7 @@ fn issue_toolbar(
                     .h(px(32.))
                     .px(px(8.))
                     .child(ui::icons::icon(ui::icons::SEARCH, 14., p.p.muted))
-                    .child(div().flex_1().min_w_0().relative().child(search).when(
+                    .child(div().flex_1().min_w_0().relative().child(input).when(
                         q.is_empty(),
                         |d| {
                             d.child(
@@ -835,7 +836,8 @@ fn issue_toolbar(
                                 .border_1()
                                 .border_color(rgb(p.p.line)),
                         )
-                    }),
+                    })
+                    .map(|d| ui::editor::Frame(d, search, ui::editor::Feedback::Search(p.p))),
             );
     toolbar = toolbar
         .when(!phone, |d| d.child(div().flex_1()))
