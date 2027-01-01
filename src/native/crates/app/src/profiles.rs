@@ -158,7 +158,8 @@ impl Desktop {
         if let Some(profile) = active
             && !profile.label.is_empty()
         {
-            name.push_str(&format!(" · {}", profile.label));
+            name.push_str(" · ");
+            name.push_str(&profile.label);
         }
         let mut card = column()
             .items_center()
@@ -422,7 +423,7 @@ impl Desktop {
             .flex_1()
             .min_w_0()
             .rounded(px(4.))
-            .tooltip(ui::tooltip::title(sub.clone()))
+            .tooltip(ui::tooltip::title(sub))
             .child(
                 self.avatar(person, 24., p)
                     .border_1()
@@ -431,9 +432,9 @@ impl Desktop {
                     .font_weight(FontWeight::BLACK),
             )
             .child(labels);
-            let id = person.id.clone();
             let mut line = row().group("profile").mb(px(4.)).child(switch);
             if self.demo || self.connection.signed {
+                let id = person.id.clone();
                 line = line.child(
                     button(
                         format!("remove-{id}"),

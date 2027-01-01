@@ -72,11 +72,11 @@ fn suggestion(founder: &Value) -> String {
         return String::new();
     };
     let text = format!("{first}’s organization");
-    if text.encode_utf16().count() > 60
-        || regex::Regex::new(r"(?i)\p{Cf}|agentrq|\.\p{L}{2}")
-            .unwrap()
-            .is_match(&text)
-    {
+    static RESERVED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\p{Cf}|agentrq|\.\p{L}{2}")
+            .expect("valid organization name pattern")
+    });
+    if text.encode_utf16().count() > 60 || RESERVED.is_match(&text) {
         String::new()
     } else {
         text

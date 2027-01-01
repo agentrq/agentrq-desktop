@@ -5,20 +5,19 @@
 //! Offer selection and consent to the displayed checkout terms.
 use super::*;
 
-pub(super) fn eligible(b: &Value, period: &str, changing: bool) -> Vec<Value> {
+pub(super) fn eligible<'a>(b: &'a Value, period: &str, changing: bool) -> Vec<&'a Value> {
     list(&b["offers"])
         .iter()
         .filter(|o| {
             price(o, period, false) > 0
                 && !(changing && o["id"] == b["plan"]["id"] && period == s(&b["period"]))
         })
-        .cloned()
         .collect()
 }
 pub(super) fn consent(b: &Value, period: &str, seats: i64) -> Value {
     let today = Local::now().date_naive();
     let offers = eligible(b, period, false)
-        .iter()
+        .into_iter()
         .map(|o| {
             json!([
                 order(b, o, period, seats),
@@ -48,7 +47,7 @@ pub(super) fn checkout(
     let o = eligible(b, period, false)
         .into_iter()
         .find(|o| o["id"] == *id)?;
-    let mut v = order(b, &o, period, seats);
+    let mut v = order(b, o, period, seats);
     if !agreements(&v)
         .iter()
         .all(|(key, _)| ticked(&format!("{key}-{id}")))
@@ -198,7 +197,7 @@ pub(super) fn offers(p: &mut Page, b: &Value, changing: bool, cx: &mut Ctx<Page>
         )
     }
     for o in shown {
-        let amount = price(&o, period, false);
+        let amount = price(o, period, false);
         let name = s(&o["name"]);
         let id = o["id"].clone();
         let mut desc = col()
@@ -209,7 +208,7 @@ pub(super) fn offers(p: &mut Page, b: &Value, changing: bool, cx: &mut Ctx<Page>
             desc = desc.child(muted(p, s(&o["description"]).to_owned()))
         }
         let mut items = col().gap(px(6.)).mt(px(12.));
-        for f in features(&o, period, seats) {
+        for f in features(o, period, seats) {
             items = items.child(
                 div()
                     .flex()
@@ -240,7 +239,7 @@ pub(super) fn offers(p: &mut Page, b: &Value, changing: bool, cx: &mut Ctx<Page>
             ))
         }
         let other = if period == "year" {
-            off(&o)
+            off(o)
         } else if n(&o["seatYear"]) > 0 {
             format!("or {} per user a year", money(n(&o["seatYear"])))
         } else {
@@ -261,8 +260,8 @@ pub(super) fn offers(p: &mut Page, b: &Value, changing: bool, cx: &mut Ctx<Page>
             } else {
                 format!("Change to {name}")
             };
-            let extra = if price(&o, period, true) > 0 {
-                room(&o, seats).min(n(&b["extraAgents"]))
+            let extra = if price(o, period, true) > 0 {
+                room(o, seats).min(n(&b["extraAgents"]))
             } else {
                 0
             };
@@ -289,7 +288,7 @@ pub(super) fn offers(p: &mut Page, b: &Value, changing: bool, cx: &mut Ctx<Page>
             );
         if !changing {
             let mut costs = col().gap(px(6.));
-            for (label, text) in facts(b, &o, period, seats, Local::now().date_naive()) {
+            for (label, text) in facts(b, o, period, seats, Local::now().date_naive()) {
                 costs = costs.child(
                     div()
                         .flex()
@@ -301,7 +300,7 @@ pub(super) fn offers(p: &mut Page, b: &Value, changing: bool, cx: &mut Ctx<Page>
                         )),
                 )
             }
-            let order = order(b, &o, period, seats);
+            let order = order(b, o, period, seats);
             let mut terms = col().min_w_0().when(!p.tight, |d| d.flex_1());
             for (key, sentence) in agreements(&order) {
                 let link = if key == "agree-terms" {
@@ -311,7 +310,7 @@ pub(super) fn offers(p: &mut Page, b: &Value, changing: bool, cx: &mut Ctx<Page>
                 };
                 terms = terms.child(agreement(p, format!("{key}-{id}"), sentence, link, cx));
             }
-            let days = trial(b, &o);
+            let days = trial(b, o);
             let label = if days > 0 {
                 format!("Try it for {}", plural(days, "day"))
             } else {
