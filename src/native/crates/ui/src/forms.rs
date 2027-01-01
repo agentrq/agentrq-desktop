@@ -68,6 +68,20 @@ impl Action {
             },
         }
     }
+    fn appearance(self, p: Palette, disabled: bool) -> (Colors, f32) {
+        let mut colors = self.colors(p);
+        if !disabled {
+            return (colors, 1.);
+        }
+        if self == Self::Primary {
+            // GPUI applies opacity to each primitive. A translucent label on
+            // an already faded fill would be blended against the fill twice.
+            colors.fill = crate::motion::tint(p.stage, colors.fill, 0.3);
+            (colors, 1.)
+        } else {
+            (colors, 0.3)
+        }
+    }
     pub fn render(
         self,
         id: impl Into<ElementId>,
@@ -76,7 +90,7 @@ impl Action {
         disabled: bool,
         click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
-        let c = self.colors(p);
+        let (c, opacity) = self.appearance(p, disabled);
         crate::scale::target(div(), id)
             .role(Role::Button)
             .aria_label(label.to_owned())
@@ -93,7 +107,7 @@ impl Action {
             .when(self != Self::Cancel, |d| {
                 d.bg(rgb(c.fill)).when(matches!(self,Self::Secondary|Self::Import|Self::QuietDanger),|d|d.border_color(rgb(c.edge)))
             })
-            .when(disabled, |d| d.opacity(0.3).aria_description("Disabled").a11y_synthetic_children(crate::rows::disabled))
+            .when(disabled, |d| d.opacity(opacity).aria_description("Disabled").a11y_synthetic_children(crate::rows::disabled))
             .when(!disabled, |d| {
                 d.focusable()
                     .tab_stop(true)
@@ -114,6 +128,17 @@ impl Action {
                     .text(label.to_uppercase(), p)
                     .text_color(rgb(c.ink)),
             )
+    }
+}
+#[::core::prelude::v1::test]
+fn disabled_primary_keeps_the_label_at_full_contrast() {
+    for p in [crate::theme::LIGHT, DARK] {
+        let (off, opacity) = Action::Primary.appearance(p, true);
+        assert_eq!(opacity, 1.);
+        assert_eq!(off.ink, p.stage);
+        assert_eq!(off.fill, crate::motion::tint(p.stage, p.accent, 0.3));
+        assert_eq!(Action::Primary.appearance(p, false).0.fill, p.accent);
+        assert_eq!(Action::Secondary.appearance(p, true).1, 0.3);
     }
 }
 #[::core::prelude::v1::test]
