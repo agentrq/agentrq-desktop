@@ -425,11 +425,21 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             .border_1()
             .border_color(rgb(if is_event {
                 if dark { 0x381c6b } else { 0xddd6ff }
+            } else if node.external {
+                p.rail
             } else {
                 p.line
             }))
             .bg(rgb(if is_event {
-                if dark { 0x150d26 } else { 0xf5f3ff }
+                if node.external {
+                    if dark { 0x170f20 } else { 0xf9f8fd }
+                } else if dark {
+                    0x150d26
+                } else {
+                    0xf5f3ff
+                }
+            } else if node.external {
+                if dark { 0x141416 } else { 0xfafafb }
             } else {
                 p.stage
             }))

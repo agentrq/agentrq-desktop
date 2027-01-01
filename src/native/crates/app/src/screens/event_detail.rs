@@ -542,18 +542,23 @@ impl Ops {
                 w.focus(&editor.focus_handle(cx), cx)
             })
             .tooltip(ui::tooltip::title(tip))
-            .gap(px(5.))
-            .px(px(9.))
+            .gap(px(4.))
+            .px(px(8.))
             .h(px(if compact { 24. } else { 28. }))
             .flex_none()
             .border_1()
             .rounded(px(6.))
-            .border_color(rgb(p.line))
-            .bg(rgb(p.hover))
-            .child(icon(ui::icons::ADD, 10., p.muted))
+            .border_color(rgb(if dark { p.rail } else { p.line }))
+            .bg(rgb(if dark { p.stage } else { p.hover }))
+            .child(icon(ui::icons::ADD, 14., p.muted))
             .child(
-                text(name, if compact { 11. } else { 12. }, 16., p.button)
-                    .font_weight(FontWeight::SEMIBOLD),
+                text(
+                    name,
+                    if compact { 11. } else { 12. },
+                    16.,
+                    if dark { 0xe4e4e7 } else { 0x364153 },
+                )
+                .font_weight(FontWeight::SEMIBOLD),
             )
         };
         let title = if step {
@@ -606,7 +611,12 @@ impl Ops {
                 .border_1()
                 .border_color(rgb(p.rail))
                 .rounded_t(px(8.))
-                .child(text("Insert", 11., 16., p.quiet).font_weight(FontWeight::BOLD))
+                .bg(rgb(if dark { 0x09090b } else { 0xffffff }))
+                .child(
+                    text("Insert", 11., 16., p.quiet)
+                        .mr(px(4.))
+                        .font_weight(FontWeight::BOLD),
+                )
                 .child(variable(
                     body.clone(),
                     "Event payload",
@@ -714,27 +724,33 @@ impl Ops {
         } else {
             if !self.val("body", cx).contains("{{EVENT_PAYLOAD}}") {
                 let editor = self.fields["body"].clone();
+                let sky = if dark { 0xb8e6fe } else { 0x00598a };
+                const INFO: &str = r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM11 6h2v2h-2zM10 10h3v6h1v2h-4v-2h1v-4h-1z"/>"#;
                 form = form.child(
                     wrap()
-                        .justify_between()
-                        .gap_y(px(2.))
+                        .gap_y(px(4.))
                         .mt(px(-16.))
                         .px(px(12.))
-                        .py(px(6.))
+                        .py(px(8.))
                         .border_1()
-                        .border_color(rgb(if dark { 0x164e63 } else { 0xb8e6fe }))
-                        .bg(rgb(if dark { 0x0c2233 } else { 0xf0f9ff }))
+                        .border_color(rgb(if dark { 0x12506b } else { 0xb8e6fe }))
+                        .bg(rgb(if dark { 0x162630 } else { 0xf0f9ff }))
                         .rounded(px(8.))
-                        .child(text(
-                            if project {
-                                "This issue won't include what the event carried."
-                            } else {
-                                "This task won't include what the event carried."
-                            },
-                            12.,
-                            19.,
-                            if dark { 0x7dd3fc } else { 0x075985 },
-                        ))
+                        .child(icon(INFO, 16., sky))
+                        .child(
+                            text(
+                                if project {
+                                    "This issue won't include what the event carried."
+                                } else {
+                                    "This task won't include what the event carried."
+                                },
+                                12.,
+                                16.,
+                                sky,
+                            )
+                            .flex_1()
+                            .min_w(px(192.)),
+                        )
                         .child(
                             button(
                                 "insert-missing-payload",
@@ -750,13 +766,8 @@ impl Ops {
                             )
                             .underline()
                             .child(
-                                text(
-                                    "Insert the payload",
-                                    12.,
-                                    19.,
-                                    if dark { 0x7dd3fc } else { 0x075985 },
-                                )
-                                .font_weight(FontWeight::BOLD),
+                                text("Insert the payload", 12., 16., sky)
+                                    .font_weight(FontWeight::BOLD),
                             ),
                         ),
                 );
