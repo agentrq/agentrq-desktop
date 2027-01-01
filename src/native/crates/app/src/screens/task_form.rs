@@ -4,8 +4,9 @@
 
 //! V027 · One draft for the parent form. Only its delivery target changes.
 use super::*;
+use chrono::Datelike;
 use chrono::{Local, TimeZone, Timelike};
-use ui::forms::{Schedule, ScheduleInput};
+use ui::forms::{Choice, Schedule, SegmentStyle, Select, SelectKind, segmented};
 use ui::tooltip::{Hint, Side};
 pub(super) const CHOICE: [(&str, &str); 4] = [
     ("Agent", "chosenAgent"),
@@ -47,6 +48,156 @@ fn cron(value: Schedule) -> Result<String, &'static str> {
         return Err("Select a weekday.");
     }
     Ok(format!("{} {} * * {suffix}", utc.minute(), utc.hour()))
+}
+const FREQUENCIES: [(&str, &str); 10] = [
+    ("15min", "Every 15 mins"),
+    ("30min", "Every 30 mins"),
+    ("hourly", "Hourly"),
+    ("2hour", "Bi-hourly"),
+    ("12hour", "Twice a day"),
+    ("daily", "Daily"),
+    ("weekly", "Weekly"),
+    ("monthly", "Monthly"),
+    ("custom", "Custom..."),
+    ("saved", "As saved"),
+];
+
+fn strategy(saved: &str) -> &'static str {
+    if saved.is_empty() {
+        "none"
+    } else if scheduled_task_instances::one_time(saved) {
+        "onetime"
+    } else {
+        "repeated"
+    }
+}
+fn frequency_line(
+    preset: &str,
+    time: &str,
+    days: &str,
+    saved: &str,
+    now: chrono::DateTime<Local>,
+) -> Option<String> {
+    match preset {
+        "saved" => return Some(saved.to_owned()),
+        "15min" => return Some("*/15 * * * *".into()),
+        "30min" => return Some("*/30 * * * *".into()),
+        "hourly" => return Some("0 * * * *".into()),
+        "2hour" => return Some("0 */2 * * *".into()),
+        _ => {}
+    }
+    let stamp = chrono::NaiveTime::parse_from_str(time, "%H:%M").ok()?;
+    let local = now.date_naive().and_time(stamp);
+    let utc = |dt| Local.from_local_datetime(&dt).single().map(|d| d.to_utc());
+    let first = utc(local)?;
+    let h = first.hour();
+    let minute = first.minute();
+    let tail = match preset {
+        "12hour" => {
+            let h2 = utc(local.checked_add_signed(chrono::Duration::hours(12))?)?.hour();
+            format!("{},{} * * *", h.min(h2), h.max(h2))
+        }
+        "weekly" => format!("{h} * * {}", first.weekday().num_days_from_sunday()),
+        "monthly" => format!("{h} {} * *", utc(local.with_day(1)?)?.day()),
+        "daily" => format!("{h} * * *"),
+        "custom" => {
+            let mut selected = std::collections::BTreeSet::new();
+            for weekday in days.chars() {
+                let offset = i64::from(weekday.to_digit(10)?)
+                    - i64::from(local.weekday().num_days_from_sunday());
+                let date = utc(local.checked_add_signed(chrono::Duration::days(offset))?)?;
+                selected.insert(date.weekday().num_days_from_sunday().to_string());
+            }
+            if selected.is_empty() {
+                return None;
+            }
+            format!(
+                "{h} * * {}",
+                selected.into_iter().collect::<Vec<_>>().join(",")
+            )
+        }
+        _ => return None,
+    };
+    Some(format!("{minute} {tail}"))
+}
+fn schedule_line(t: &Desktop, original: &Value, cx: &Cx) -> Option<String> {
+    let saved = string(original, "cronSchedule");
+    let form = base(&t.path);
+    match t.work.get("schedule-mode") {
+        "none" => Some(String::new()),
+        "onetime" => {
+            let raw = format!(
+                "{}T{}",
+                t.work.value("Launch date", cx),
+                t.work.value("Launch time", cx)
+            );
+            let date = chrono::NaiveDateTime::parse_from_str(&raw, "%Y-%m-%dT%H:%M").ok()?;
+            if strategy(saved) == "onetime"
+                && scheduled_task_instances::due(original).is_some_and(|v| {
+                    v.with_timezone(&Local).format("%Y-%m-%dT%H:%M").to_string() == raw
+                })
+            {
+                return Some(saved.into());
+            }
+            let mut result = cron(Schedule::Once(date)).ok()?;
+            if !string(original, "missedAt").is_empty() && result == saved {
+                result.pop();
+                result.push('?');
+            }
+            Some(result)
+        }
+        "repeated" => {
+            let preset = &t.work.schedules.get(form)?.read(cx).selected()?.id;
+            frequency_line(
+                preset,
+                &t.work.value("Repeat time", cx),
+                t.work.or("active-days", "12345"),
+                saved,
+                Local::now(),
+            )
+        }
+        _ => Some(saved.to_owned()),
+    }
+}
+fn toggle_day(days: &str, day: char) -> String {
+    if !days.contains(day) {
+        format!("{days}{day}")
+    } else if days.len() == 1 {
+        days.into()
+    } else {
+        days.replace(day, "")
+    }
+}
+#[test]
+fn task_schedule_strategies() {
+    assert_eq!(strategy(""), "none");
+    assert_eq!(strategy("30 5 1 2 *"), "onetime");
+    assert_eq!(strategy("0 9 * * *"), "repeated");
+    assert_eq!(toggle_day("1", '1'), "1");
+    assert_eq!(toggle_day("12", '1'), "2");
+    assert_eq!(toggle_day("12", '3'), "123");
+    let now = Local.with_ymd_and_hms(2026, 5, 6, 12, 0, 0).unwrap();
+    let line = |preset, time, days| frequency_line(preset, time, days, "0 11 * * MON", now);
+    assert_eq!(line("saved", "", "").unwrap(), "0 11 * * MON");
+    for (i, (id, _)) in FREQUENCIES.iter().enumerate() {
+        let result = line(id, "09:00", "135").unwrap();
+        assert_eq!(result.split_whitespace().count(), 5);
+        if i < 4 {
+            assert_eq!(
+                result,
+                ["*/15 * * * *", "*/30 * * * *", "0 * * * *", "0 */2 * * *"][i]
+            )
+        }
+        if *id == "custom" {
+            assert_eq!(result.matches(',').count(), 2)
+        }
+        if *id == "12hour" {
+            assert_eq!(result.matches(',').count(), 1)
+        }
+    }
+    assert_eq!(line("daily", "25:00", ""), None);
+    assert_eq!(line("custom", "09:00", ""), None);
+    assert_eq!(line("bad", "09:00", ""), None);
 }
 fn back_path(previous: Option<&str>, root: &str, scheduled: bool) -> String {
     if let Some(prev) = previous
@@ -294,23 +445,9 @@ fn submit(t: &mut Desktop, cx: &mut Cx) {
         .work
         .or("assignee", data["assignee"].as_str().unwrap_or("agent"));
     let agent = assignee == "agent";
-    let schedule = match t.work.get("schedule-mode") {
-        "picker" => match t
-            .work
-            .schedules
-            .get(form)
-            .and_then(|e| e.read(cx).value(cx).ok())
-            .and_then(|s| cron(s).ok())
-        {
-            Some(s) => s,
-            None => {
-                t.work.error = "Check the date, time and selected weekdays.".into();
-                return;
-            }
-        },
-        "custom" => t.work.value("Cron (UTC)", cx),
-        "none" => String::new(),
-        _ => string(&data, "cronSchedule").to_owned(),
+    let Some(schedule) = schedule_line(t, &data, cx) else {
+        t.work.error = "Check the date, time and selected weekdays.".into();
+        return;
     };
     if !schedule.is_empty() && schedule.split_whitespace().count() != 5 {
         t.work.error = "Enter a five-field cron schedule.".into();
@@ -481,62 +618,172 @@ fn options(
             row = row.child(choice(t, "target", "New fork", "new", target, p, cx))
         }
         "Schedule" => {
-            let key = base(&t.path).to_string();
-            let default_mode = if string(original, "cronSchedule").is_empty() {
-                "none"
-            } else {
-                "custom"
-            };
-            let picker = t
-                .work
-                .schedules
-                .entry(key)
-                .or_insert_with(|| {
-                    cx.new(|cx| {
-                        ScheduleInput::new(Schedule::None, Local::now().date_naive(), p, cx)
-                    })
-                })
-                .clone();
-            panel = panel.child(caps("Execution Strategy", p.quiet));
-            for (v, name) in [
-                ("none", "None"),
-                ("picker", "Launch Date/Time"),
-                ("custom", "Cron"),
-            ] {
-                row = row.child(choice(t, "schedule-mode", name, v, default_mode, p, cx))
-            }
-            for (label, s) in [
-                ("Every 15 mins", "*/15 * * * *"),
-                ("Every 30 mins", "*/30 * * * *"),
-                ("Hourly", "0 * * * *"),
-                ("Bi-hourly", "0 */2 * * *"),
-                ("Twice a day", "0 */12 * * *"),
-                ("Daily", "0 9 * * *"),
-                ("Weekly", "0 9 * * 0"),
-                ("Monthly", "0 9 1 * *"),
-            ] {
-                row = row.child(chip(label, false, p, cx, move |t, _, cx| {
-                    t.work.set("schedule-mode", "custom");
-                    t.field("Cron (UTC)", s, 1, p, cx);
-                    t.work.replace("Cron (UTC)", s, cx)
-                }))
-            }
-            panel = panel.child(row);
-            return match t.work.or("schedule-mode", default_mode) {
-                "picker" => panel.child(picker),
-                "custom" => panel.child(field_row(
-                    t,
-                    "Cron (UTC)",
-                    string(original, "cronSchedule"),
-                    1,
+            let saved = string(original, "cronSchedule");
+            let mode = t.work.or("schedule-mode", strategy(saved)).to_owned();
+            let entity = cx.weak_entity();
+            panel = panel
+                .child(caps("Execution Strategy", p.quiet))
+                .child(segmented(
+                    "strategy",
+                    "Execution Strategy",
+                    vec!["None".into(), "One-time".into(), "Repeated".into()],
+                    match mode.as_str() {
+                        "onetime" => 1,
+                        "repeated" => 2,
+                        _ => 0,
+                    },
+                    SegmentStyle::Default,
                     p,
-                    cx,
-                )),
-                _ => panel,
-            };
+                    move |index, _, cx| {
+                        let _ = entity.update(cx, |d, cx| {
+                            d.work
+                                .set("schedule-mode", ["none", "onetime", "repeated"][index]);
+                            cx.notify();
+                        });
+                    },
+                ));
+            if mode == "onetime" {
+                let initial = if strategy(saved) == "onetime" {
+                    scheduled_task_instances::due(original)
+                        .map(|dt| {
+                            dt.with_timezone(&Local)
+                                .format("%Y-%m-%dT%H:%M")
+                                .to_string()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                let (date, time) = initial.split_once('T').unwrap_or(("", ""));
+                let date = t.field("Launch date", date, 1, p, cx);
+                let time = t.field("Launch time", time, 1, p, cx);
+                date.update(cx, |d, _| d.placeholder = Some("YYYY-MM-DD"));
+                time.update(cx, |d, _| d.placeholder = Some("HH:MM"));
+                panel = panel.child(caps("Launch Date/Time", p.quiet)).child(
+                    actions()
+                        .child(div().flex_1().child(date))
+                        .child(div().w(px(92.)).child(time)),
+                );
+            } else if mode == "repeated" {
+                let key = base(&t.path).to_owned();
+                let stored = strategy(saved) == "repeated";
+                let select = t
+                    .work
+                    .schedules
+                    .entry(key)
+                    .or_insert_with(|| {
+                        let items = FREQUENCIES
+                            .into_iter()
+                            .filter(|(id, _)| *id != "saved" || stored)
+                            .map(|(id, name)| Choice {
+                                id: id.into(),
+                                name: name.into(),
+                                detail: String::new(),
+                            })
+                            .collect();
+                        let e = cx.new(|cx| {
+                            Select::new(
+                                SelectKind::Select,
+                                "Frequency",
+                                items,
+                                if stored { "saved" } else { "daily" },
+                                p,
+                                cx,
+                            )
+                            .compact()
+                        });
+                        cx.subscribe(&e, |t, _, _, cx| {
+                            t.work.set("schedule-mode", "repeated");
+                            cx.notify();
+                        })
+                        .detach();
+                        e
+                    })
+                    .clone();
+                let preset = select.read(cx).selected().unwrap().id.clone();
+                let mut line = actions().child(
+                    column()
+                        .flex_1()
+                        .gap(px(6.))
+                        .child(caps("Frequency", p.quiet))
+                        .child(select),
+                );
+                if !matches!(
+                    preset.as_str(),
+                    "15min" | "30min" | "hourly" | "2hour" | "saved"
+                ) {
+                    line = line.child(
+                        column()
+                            .flex_1()
+                            .gap(px(6.))
+                            .child(caps("Time", p.quiet))
+                            .child(t.field("Repeat time", "09:00", 1, p, cx)),
+                    );
+                }
+                panel = panel.child(line);
+                if preset == "custom" {
+                    let days = t.work.or("active-days", "12345");
+                    let mut buttons = actions();
+                    for (day, name) in "0123456"
+                        .chars()
+                        .zip(["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"])
+                    {
+                        buttons =
+                            buttons.child(chip(name, days.contains(day), p, cx, move |t, _, _| {
+                                t.work.set(
+                                    "active-days",
+                                    toggle_day(t.work.or("active-days", "12345"), day),
+                                )
+                            }));
+                    }
+                    panel = panel.child(caps("Active Days", p.quiet)).child(buttons);
+                }
+            }
+            if mode != "none" {
+                let line = schedule_line(t, original, cx).unwrap_or_default();
+                let preview = if line.is_empty() {
+                    String::new()
+                } else if saved == line {
+                    scheduled_task_instances::relative_due(original)
+                } else {
+                    scheduled_task_instances::relative_due(&json!({"cronSchedule":line}))
+                };
+                panel = panel.child(
+                    actions()
+                        .justify_between()
+                        .border_t_1()
+                        .border_color(rgb(p.line))
+                        .pt(px(12.))
+                        .child(
+                            text(
+                                if line.is_empty() {
+                                    "----".to_owned()
+                                } else {
+                                    line
+                                },
+                                9.,
+                                14.,
+                                p.quiet,
+                            )
+                            .font_family(ui::fonts::system_mono()),
+                        )
+                        .child(text(
+                            preview,
+                            9.,
+                            14.,
+                            if t.dark { 0x00bcff } else { 0x0084d1 },
+                        )),
+                );
+            }
+            return panel;
         }
         "Wait for" => {
-            panel = panel.child(caps("Wait for", p.quiet));
+            panel = panel.child(caps("Wait for", p.quiet)).child(text(
+                "No agent is given this task until these are completed.",
+                10.,
+                14.,
+                p.muted,
+            ));
             let ids = t
                 .work
                 .get("blockers")
@@ -607,44 +854,80 @@ fn options(
                     "eventId"
                 },
             );
-            if !list(data, "events").is_empty() && !list(data, "workflows").is_empty() {
-                let mut tabs = actions();
-                for (k, name) in [("eventId", "Event"), ("workflowId", "Workflow")] {
-                    tabs = tabs.child(chip(name, k == kind, p, cx, move |t, _, _| {
-                        t.work.set("completion-kind", k);
-                        t.work.set("trigger", "none")
-                    }));
+            let workflow = kind == "workflowId";
+            let entity = cx.weak_entity();
+            panel = panel.child(segmented(
+                "completion-kind",
+                "On completion",
+                vec!["Event".into(), "Workflow".into()],
+                usize::from(workflow),
+                SegmentStyle::Default,
+                p,
+                move |index, _, cx| {
+                    let _ = entity.update(cx, |t, cx| {
+                        let key = base(&t.path);
+                        t.work.completions.remove(key);
+                        t.work
+                            .set("completion-kind", ["eventId", "workflowId"][index]);
+                        t.work.set("trigger", "none");
+                        cx.notify();
+                    });
+                },
+            ));
+            let mut items = vec![Choice {
+                id: "none".into(),
+                name: "None".into(),
+                detail: String::new(),
+            }];
+            for v in list(data, if workflow { "workflows" } else { "events" }) {
+                if workflow && string(v, "startEventId").is_empty() {
+                    row = row.child(text(
+                        format!("{} (no start event)", string(v, "name")),
+                        10.,
+                        14.,
+                        p.muted,
+                    ));
+                } else {
+                    items.push(Choice {
+                        id: format!("{kind}:{}", string(v, "id")),
+                        name: string(v, "name").into(),
+                        detail: String::new(),
+                    });
                 }
-                panel = panel.child(tabs);
             }
-            if kind == "workflowId" {
-                panel = panel.child(hint("Runs the whole pipeline, not just one event", p));
-            }
-            row = row.child(choice(t, "trigger", "None", "none", "none", p, cx));
-            for (list_key, key) in [("events", "eventId"), ("workflows", "workflowId")] {
-                if key != kind {
-                    continue;
-                }
-                for v in list(data, list_key) {
-                    if key == "workflowId" && string(v, "startEventId").is_empty() {
-                        row = row.child(text(
-                            format!("{} (no start event)", string(v, "name")),
-                            12.,
-                            18.,
-                            p.muted,
-                        ));
-                        continue;
-                    }
-                    row = row.child(choice(
-                        t,
-                        "trigger",
-                        string(v, "name"),
-                        format!("{key}:{}", string(v, "id")),
-                        "",
-                        p,
-                        cx,
-                    ))
-                }
+            let selected = t.work.or("trigger", "none").to_owned();
+            let select = t
+                .work
+                .completions
+                .entry(base(&t.path).to_owned())
+                .or_insert_with(|| {
+                    let e = cx.new(|cx| {
+                        Select::new(
+                            SelectKind::Select,
+                            if workflow { "Workflow" } else { "Event" },
+                            items,
+                            &selected,
+                            p,
+                            cx,
+                        )
+                        .compact()
+                    });
+                    cx.subscribe(&e, |t, _, picked, cx| {
+                        t.work.set("trigger", picked.0.clone());
+                        cx.notify();
+                    })
+                    .detach();
+                    e
+                })
+                .clone();
+            panel = panel.child(select);
+            if workflow {
+                panel = panel.child(text(
+                    "Runs the whole pipeline, not just one event",
+                    10.,
+                    14.,
+                    p.muted,
+                ));
             }
         }
         "Default" => {
@@ -1128,9 +1411,7 @@ pub(super) fn render(
         if editing && matches!(opt, "Fork" | "Wait for" | "On completion")
             || !agent && matches!(opt, "YOLO" | "Default")
             || opt == "On completion" && !has_triggers(&data)
-            || opt == "Wait for"
-                && !t.work.get("schedule-mode").is_empty()
-                && t.work.get("schedule-mode") == "custom"
+            || opt == "Wait for" && t.work.get("schedule-mode") == "repeated"
         {
             continue;
         }
@@ -1143,8 +1424,18 @@ pub(super) fn render(
             || opt == "Fork" && target != home
             || opt == "Wait for" && !t.work.get("blockers").is_empty()
             || opt == "On completion" && t.work.get("trigger").contains(':')
-            || opt == "Schedule" && matches!(t.work.get("schedule-mode"), "custom" | "picker");
-        let color = if active { p.stage } else { p.quiet };
+            || opt == "Schedule"
+                && t.work
+                    .or("schedule-mode", strategy(string(&original, "cronSchedule")))
+                    != "none";
+        let (color, fill, border) = match (opt, active, t.dark) {
+            ("Wait for", true, false) => (0xbb4d00, 0xfffbeb, 0xfee685),
+            ("Wait for", true, true) => (0xffb900, 0x392415, 0x973c00),
+            ("Schedule", true, false) => (0x1447e6, 0xeff6ff, 0xbedbff),
+            ("Schedule", true, true) => (0x51a2ff, 0x172442, 0x193cb8),
+            (_, true, _) => (p.stage, p.ink, p.line),
+            (_, false, _) => (p.quiet, if t.dark { p.line } else { 0xf3f4f6 }, p.line),
+        };
         let space = target.clone();
         let tip = match opt {
             "Fork" if target == "new" => Some("Goes to a new fork".into()),
@@ -1164,12 +1455,9 @@ pub(super) fn render(
                 .to_owned(),
             ),
             "Schedule" => Some(
-                if active {
-                    t.work.or("cron", "Schedule Active")
-                } else {
-                    "Set Schedule"
-                }
-                .to_owned(),
+                schedule_line(t, &original, cx)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Set Schedule".into()),
             ),
             "On completion" => Some(completion_hint(&data, t.work.get("trigger"))),
             "Wait for" => Some(match t.work.get("blockers").split_whitespace().count() {
@@ -1203,14 +1491,8 @@ pub(super) fn render(
         .gap(px(5.))
         .justify_center()
         .border_1()
-        .border_color(rgb(p.line))
-        .bg(rgb(if active {
-            p.ink
-        } else if t.dark {
-            p.line
-        } else {
-            0xf3f4f6
-        }));
+        .border_color(rgb(border))
+        .bg(rgb(fill));
         if opt == "Default" {
             let selection = task_choice(t, &target, cx);
             let live = t
@@ -1265,6 +1547,18 @@ pub(super) fn render(
             }
         } else {
             item = item.child(icon(svg, 14., color));
+            if opt == "Wait for" && !t.work.get("blockers").is_empty() {
+                item = item.px(px(6.)).child(text(
+                    t.work
+                        .get("blockers")
+                        .split_whitespace()
+                        .count()
+                        .to_string(),
+                    10.,
+                    14.,
+                    color,
+                ));
+            }
             if !compact && opt == "YOLO" {
                 item = item
                     .px(px(10.))

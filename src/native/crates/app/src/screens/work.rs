@@ -65,7 +65,8 @@ pub(super) struct Pages {
     features: Option<Value>,
     charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
     files: HashMap<String, Vec<std::path::PathBuf>>,
-    schedules: HashMap<String, Entity<ui::forms::ScheduleInput>>,
+    schedules: HashMap<String, Entity<ui::forms::Select>>,
+    completions: HashMap<String, Entity<ui::forms::Select>>,
     originals: HashMap<String, Value>,
     session: Rc<()>,
     route: String,
@@ -158,6 +159,9 @@ impl Pages {
                 "cronSchedule" => {
                     self.schedules.remove(&scope);
                     self.set("schedule-mode", "");
+                    for field in ["Launch date", "Launch time", "Repeat time"] {
+                        self.fields.remove(&(scope.clone(), field.into()));
+                    }
                     "Cron (UTC)"
                 }
                 "allowAllCommands" if base(&self.route).ends_with("/settings") => {
@@ -193,6 +197,7 @@ impl Pages {
         let path = scope.as_str();
         self.files.remove(path);
         self.schedules.remove(path);
+        self.completions.remove(path);
         self.originals.remove(path);
         self.fields.retain(|(k, _), _| k != path);
         self.values.retain(|(k, _), _| k != path);
