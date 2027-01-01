@@ -761,7 +761,9 @@ async fn online(
             }
             result=directory.join_next(),if !directory.is_empty()=>{
                 if let Some(Ok(data))=result {
-                    links.directory=data;
+                    // Titles already fetched stay: a directory has none.
+                    links.directory.teams=data.teams;
+                    links.directory.projects=data.projects;
                     if let Some(key)=&state.current {
                         let rows=links.resolve(&key.id,api,&mut names,&mut requested);
                         let _=out.send(Update::Links(key.clone(),rows)).await;

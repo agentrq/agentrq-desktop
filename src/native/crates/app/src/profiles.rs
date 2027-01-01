@@ -208,7 +208,10 @@ impl Desktop {
             }
             let id = person.id.clone();
             let name = title(person).to_owned();
-            let sub = subtitle(person, self.connection.live.contains(&id)).to_owned();
+            // Only a session asks who the others are: signed out, not knowing
+            // is not the same as their being signed out.
+            let live = !self.connection.signed || self.connection.live.contains(&id);
+            let sub = subtitle(person, live).to_owned();
             let mut labels = column()
                 .min_w_0()
                 .flex_1()
