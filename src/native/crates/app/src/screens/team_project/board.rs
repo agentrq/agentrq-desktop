@@ -475,15 +475,15 @@ fn issue_row(
     cx: &Ctx<Page>,
 ) -> View {
     let key = s(&i["identifier"]);
-    let id = s(&i["id"]).to_owned();
+    let id = s(&i["id"]);
     let url = format!(
         "/teams/{}/issues/{}",
         p.segment(2),
-        if key.is_empty() { &id } else { key }
+        if key.is_empty() { id } else { key }
     );
-    let title = s(&i["title"]).to_owned();
-    let status = s(&i["status"]).to_owned();
-    let muted = matches!(status.as_str(), "completed" | "rejected");
+    let title = s(&i["title"]);
+    let status = s(&i["status"]);
+    let muted = matches!(status, "completed" | "rejected");
     let (who, tip) = person_info(i);
     let mut meta = row()
         .flex_nowrap()
@@ -542,16 +542,18 @@ fn issue_row(
     let tasks = i["tasks"].as_u64().unwrap_or_default();
     let done = i["tasksCompleted"].as_u64().unwrap_or_default();
     let rejected = i["tasksRejected"].as_u64().unwrap_or_default();
-    let task_label = if rejected > 0 {
-        format!("{done} of {tasks} tasks completed, {rejected} rejected")
-    } else {
-        format!("{done} of {tasks} tasks")
+    let task_label = || {
+        if rejected > 0 {
+            format!("{done} of {tasks} tasks completed, {rejected} rejected")
+        } else {
+            format!("{done} of {tasks} tasks")
+        }
     };
     if !board && tasks > 1 {
         end = end.child(
             row()
                 .id("task-count")
-                .tooltip(ui::tooltip::title(task_label.clone()))
+                .tooltip(ui::tooltip::title(task_label()))
                 .w(px(if p.small { 48. } else { 100. }))
                 .child(meter(p, done, tasks))
                 .when(!p.small, |d| d.child(p.help(format!("{done}/{tasks}")))),
@@ -595,7 +597,7 @@ fn issue_row(
     )
     .track_focus(focus);
     let title_line = line(
-        title.clone(),
+        title.to_owned(),
         13.,
         18.,
         if muted { p.p.muted } else { p.p.ink },
@@ -608,26 +610,29 @@ fn issue_row(
                 .gap(px(12.))
                 .when(nested, |d| d.pl(px(26.)))
                 .child(meta.min_w(px(if p.small { 74. } else { 76. })))
-                .child(status_mark(p, &status))
+                .child(status_mark(p, status))
                 .child(title_line.flex_1().min_w_0().truncate())
                 .child(end.flex_none()),
         );
     }
     let drag = DragIssue {
-        id: id.clone(),
-        title,
+        id: id.to_owned(),
+        title: title.to_owned(),
         team: p.segment(2),
         project: p.segment(4),
         version: i["version"].as_i64().unwrap_or_default(),
         palette: p.p,
     };
-    let open = p.choices.get("moving") == Some(&id);
+    let open = p.choices.get("moving").is_some_and(|v| v == id);
+    let menu = open.then(|| card_menu(p, &drag, status, cx));
     let target = drag.clone();
-    let here = status.clone();
-    let pointer = drag.clone();
-    let current = status.clone();
-    let clicked = id.clone();
-    let initial = status.clone();
+    let here = status.to_owned();
+    let pointer = id.to_owned();
+    let current = status.to_owned();
+    let clicked = id.to_owned();
+    let initial = status.to_owned();
+    let id = id.to_owned();
+    let status = status.to_owned();
     let more = header_action(
         p,
         &format!("Move {key}"),
@@ -653,10 +658,10 @@ fn issue_row(
         .on_mouse_down(
             gpui::MouseButton::Right,
             cx.listener(move |p, _, w, cx| {
-                if let Some(handle) = p.issue_handles.get(&pointer.id) {
+                if let Some(handle) = p.issue_handles.get(&pointer) {
                     w.focus(handle, cx)
                 }
-                open_move(p, &pointer.id, &current);
+                open_move(p, &pointer, &current);
                 cx.stop_propagation();
                 cx.notify();
             }),
@@ -718,19 +723,19 @@ fn issue_row(
                             .w_full()
                             .gap(px(4.))
                             .child(row().child(meter(p, done, tasks)))
-                            .child(p.help(task_label)),
+                            .child(p.help(task_label())),
                     )
                 })
                 .child(end.w_full().min_h(px(16.)))
                 .cursor_grab()
                 .debug_selector(|| format!("issue-{}", drag.id))
-                .on_drag(drag.clone(), |d, _, _, cx| cx.new(|_| d.clone()))
+                .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
                 .on_drop(cx.listener(move |p, d: &DragIssue, _, cx| {
                     drop_issue(p, d, &status, Some(&id), cx)
                 })),
         )
         .child(more)
-        .when(open, |d| d.child(card_menu(p, &drag, s(&i["status"]), cx)))
+        .children(menu)
 }
 
 fn remembered_view(explicit: &str, stored: Option<String>) -> String {

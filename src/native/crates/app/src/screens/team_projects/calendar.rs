@@ -229,11 +229,6 @@ fn date_control(
             cx.stop_propagation();
         }
     }));
-    let limits = if project_form {
-        json!({"startDate":p.value("startDate",cx),"targetDate":p.value("targetDate",cx)})
-    } else {
-        Value::Null
-    };
     let mut body = col()
         .when(project_form, |d| {
             d.gap(px(6.)).child(form_caption(p, title, true))
@@ -245,6 +240,11 @@ fn date_control(
     if !open {
         return body;
     }
+    let limits = if project_form {
+        json!({"startDate":p.value("startDate",cx),"targetDate":p.value("targetDate",cx)})
+    } else {
+        Value::Null
+    };
     let mut head = row().justify_between();
     for (direction, name) in [("pageup", "Previous month"), ("pagedown", "Next month")] {
         if direction == "pagedown" {
@@ -282,8 +282,9 @@ fn date_control(
             let Some(date) = start.checked_add_days(Days::new(week * 7 + n)) else {
                 continue;
             };
-            if (inline && !allowed_day(&p.data["detail"]["project"], key, &date.to_string()))
-                || (project_form && !allowed_day(&limits, key, &date.to_string()))
+            let iso = date.to_string();
+            if (inline && !allowed_day(&p.data["detail"]["project"], key, &iso))
+                || (project_form && !allowed_day(&limits, key, &iso))
             {
                 days = days.child(
                     p.help(date.day().to_string())
@@ -304,13 +305,9 @@ fn date_control(
                 p.p.muted
             };
             days = days.child(
-                control(
-                    p,
-                    format!("day-{date}"),
-                    date.to_string(),
-                    cx,
-                    move |p, cx| set_day(p, key, &date.to_string(), cx),
-                )
+                control(p, format!("day-{date}"), iso, cx, move |p, cx| {
+                    set_day(p, key, &date.to_string(), cx)
+                })
                 .tab_stop(active)
                 .aria_selected(selected == Some(date))
                 .w(px(32.))
