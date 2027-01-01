@@ -1225,8 +1225,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
         };
         let last = groups.len() - 1;
         for (number, (title, group)) in groups.into_iter().enumerate() {
+            let count = feed_count(&data["counts"], status, &filter, group.len());
             let mut section = column().flex_shrink_0().child(
                 row()
+                    .id(format!("feed-heading-{status}-{number}"))
+                    .role(Role::Heading)
+                    .aria_level(3)
+                    .aria_label(format!("{title}, {count}"))
                     .gap(px(12.))
                     .mb(px(if wide { 12. } else { 6. }))
                     .h(px(15.))
@@ -1239,10 +1244,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                         p.quiet,
                         FontWeight::SEMIBOLD,
                     ))
-                    .child(badge(
-                        feed_count(&data["counts"], status, &filter, group.len()),
-                        p,
-                    )),
+                    .child(badge(count, p)),
             );
             if group.is_empty() {
                 section = section.child(

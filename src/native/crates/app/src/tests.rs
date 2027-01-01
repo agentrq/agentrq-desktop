@@ -1079,6 +1079,37 @@ fn panel_edges_follow_window_resize(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn workspace_sections_are_headings_with_their_count(cx: &mut TestAppContext) {
+    fn headings(node: &serde_json::Value, found: &mut Vec<String>) {
+        match node {
+            serde_json::Value::Object(map) => {
+                if map.get("role").and_then(|r| r.as_str()) == Some("Heading")
+                    && let Some(label) = map.get("label").and_then(|l| l.as_str())
+                {
+                    found.push(label.into());
+                }
+                map.values().for_each(|v| headings(v, found));
+            }
+            serde_json::Value::Array(all) => all.iter().for_each(|v| headings(v, found)),
+            _ => {}
+        }
+    }
+    let (_, cx) = cx.add_window_view(|_, _| Desktop::new("/workspaces/w0".into(), true, false));
+    cx.simulate_resize(size(px(1280.), px(860.)));
+    cx.simulate_accessibility_activation();
+    let mut found = vec![];
+    headings(&tree(cx), &mut found);
+    for section in ["Ongoing, ", "Not Started, "] {
+        assert!(
+            found.iter().any(|h| h
+                .strip_prefix(section)
+                .is_some_and(|n| n.parse::<usize>().is_ok())),
+            "{section} in {found:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn return_opens_the_address_typed_in_the_panel(cx: &mut TestAppContext) {
     let (app, cx) = cx.add_window_view(|_, _| {
         let mut d = Desktop::new(ROUTE.into(), true, false);
