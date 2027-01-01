@@ -25,7 +25,11 @@ fn button(
         .id(label)
         .role(Role::Button)
         .aria_label(label)
-        .tooltip(ui::tooltip::title(label))
+        .tooltip(ui::tooltip::title(if label == "Close" {
+            "Close (Esc)"
+        } else {
+            label
+        }))
         .flex_shrink_0()
         .size(px(28.))
         .justify_center()
@@ -126,7 +130,14 @@ impl Panel {
         .track_focus(&self.close_focus);
         if let Guest::Attachment(file) = &self.guest {
             return bar
-                .child(div().flex_1().truncate().child(file.name.clone()))
+                .child(
+                    div()
+                        .id("attachment-name")
+                        .tooltip(ui::tooltip::title(file.name.clone()))
+                        .flex_1()
+                        .truncate()
+                        .child(file.name.clone()),
+                )
                 .when_some(file.public_link.clone(), |bar, url| {
                     bar.child(
                         ui::copy::button("copy-link", "Copy link", url, p)
@@ -149,6 +160,11 @@ impl Panel {
                         },
                         p,
                     )
+                    .tooltip(ui::tooltip::title(if self.downloading {
+                        "Downloading…"
+                    } else {
+                        "Download"
+                    }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !this.downloading
                             && let Guest::Attachment(f) = &this.guest

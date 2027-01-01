@@ -2199,7 +2199,14 @@ impl Render for Desktop {
                     .shadow(ui::theme::shadow_lg())
                     .child(
                         row()
-                            .child(div().flex_1().truncate().child(name.clone()))
+                            .child(
+                                div()
+                                    .id("attachment-name")
+                                    .tooltip(ui::tooltip::title(name.clone()))
+                                    .flex_1()
+                                    .truncate()
+                                    .child(name.clone()),
+                            )
                             .when_some(public_link.clone(), |d, url| {
                                 d.child(
                                     ui::copy::button("copy-attachment", "Copy link", url, p)
@@ -2218,11 +2225,13 @@ impl Render for Desktop {
                                         cx.notify();
                                     }
                                 })
+                                .tooltip(ui::tooltip::title(label))
                                 .p(px(8.))
                                 .child(label),
                             )
                             .child(
                                 button("close-file", "Close", p, cx, |t, _, _| t.preview = None)
+                                    .tooltip(ui::tooltip::title("Close (Esc)"))
                                     .p(px(8.))
                                     .child("Close"),
                             ),
