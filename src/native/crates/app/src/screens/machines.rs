@@ -110,7 +110,8 @@ fn version_line(m: &Value, p: Palette, dark: bool) -> Div {
     col()
         .gap(px(2.))
         .child(
-            wrap()
+            line()
+                .overflow_hidden()
                 .gap(px(3.))
                 .child(text(
                     format!("{}/{} ·", s(&m["os"]), s(&m["arch"])),
@@ -213,7 +214,7 @@ pub(super) fn metrics(m: &Value, p: Palette) -> Div {
     ] {
         let cells = meter(percent);
         let bar = line().gap(px(4.)).mt(px(6.)).children((0..10).map(|i| {
-            grow().rounded_full().h(px(6.)).bg(rgb(if i < cells {
+            grow().rounded(px(4.)).h(px(6.)).bg(rgb(if i < cells {
                 if dark {
                     0xaec477
                 } else if percent > if title == "CPU" { 50. } else { 90. } {
@@ -253,7 +254,7 @@ pub(super) fn metrics(m: &Value, p: Palette) -> Div {
                             p.ink
                         },
                     )
-                    .font_weight(FontWeight::BOLD),
+                    .font(ui::theme::tabular(700)),
                 )
                 .child(bar)
                 .when(title == "MEMORY", |d| {
@@ -280,7 +281,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             text(
                 "Machines",
                 if o.narrow { 18. } else { 24. },
-                if o.narrow { 23. } else { 30. },
+                if o.narrow { 22.5 } else { 30. },
                 p.button,
             )
             .font_weight(FontWeight::BLACK),
@@ -297,10 +298,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .items_start()
             .mb(px(20.))
             .child(title)
-            .child(o.primary("+   Add machine", cx, code).w(px(129.))),
+            .child(o.primary("+   Add machine", cx, code).w(px(127.))),
     );
     if o.data["enrol"]["code"].is_string() {
-        page = page.child(guide(o, cx))
+        page = page.child(guide(o, cx).mb(px(12.)))
     }
     let machines = list(&o.data["machines"]);
     if machines.is_empty() && !o.data["enrol"]["code"].is_string() {
@@ -330,13 +331,21 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 name(m)
             };
             let status = if online { "Online" } else { "Offline" };
-            let mut card = o
-                .link("", format!("/machines/{}", id(m)), cx)
-                .aria_label(format!(
-                    "{title}, {}",
-                    if online { "Online" } else { "Offline" }
-                ))
-                .flex_col()
+            let target = format!("/machines/{}", id(m));
+            // The card changes its outline on hover, leaving the tiles untouched.
+            let card = ui::scale::target(col(), format!("{target}-"))
+                .role(Role::Button)
+                .aria_label(format!("{title}, {status}"))
+                .focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .focus_visible(ui::rows::focus_ring)
+                .on_click(ui::rows::once(cx.listener(move |o, _, _, cx| {
+                    cx.stop_propagation();
+                    if !o.busy {
+                        o.go(target.clone(), cx)
+                    }
+                })))
                 .items_stretch()
                 .justify_start()
                 .h_auto()
@@ -348,8 +357,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .bg(rgb(p.stage))
                 .border_1()
                 .border_color(rgb(edge))
+                .hover(move |d| d.border_color(rgb(if dark { p.rail } else { p.line })))
                 .child(
                     line()
+                        .gap(px(12.))
                         .justify_between()
                         .child(
                             col()
@@ -365,60 +376,95 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                                 .size(px(8.))
                                                 .flex_none()
                                                 .rounded_full()
-                                                .bg(rgb(if online { 0x00bc7d } else { p.rail })),
+                                                .bg(rgb(if online {
+                                                    0x00bc7d
+                                                } else if dark {
+                                                    0x52525c
+                                                } else {
+                                                    p.rail
+                                                })),
                                         )
                                         .child(
                                             text(title, 14., 20., p.ink)
-                                                .flex_1()
                                                 .min_w_0()
                                                 .font_weight(FontWeight::BOLD)
                                                 .truncate(),
-                                        ),
+                                        )
+                                        .when(m["needsConfirmation"] == true, |d| {
+                                            d.child(
+                                                ui::rows::tracked(
+                                                    "CONFIRM",
+                                                    10.,
+                                                    1.,
+                                                    if dark { 0xff6467 } else { 0xe7000b },
+                                                    FontWeight::BLACK,
+                                                )
+                                                .flex_none(),
+                                            )
+                                        })
+                                        .when(m["enabled"] == false, |d| {
+                                            d.child(
+                                                ui::rows::tracked(
+                                                    "DISABLED",
+                                                    10.,
+                                                    1.,
+                                                    if dark { 0xffb900 } else { 0xe17100 },
+                                                    FontWeight::BLACK,
+                                                )
+                                                .flex_none(),
+                                            )
+                                        }),
                                 )
                                 .child(version_line(m, p, dark)),
                         )
                         .child(
                             col()
+                                .flex_none()
                                 .items_end()
                                 .child(
                                     text(sessions.to_string(), 18., 28., p.ink)
-                                        .font_weight(FontWeight::BLACK),
+                                        .font(ui::theme::tabular(900)),
                                 )
-                                .child(
-                                    text(
-                                        if sessions == 1 { "AGENT" } else { "AGENTS" },
-                                        10.,
-                                        15.,
-                                        p.muted,
-                                    )
-                                    .font_weight(FontWeight::BLACK),
-                                ),
+                                .child(ui::rows::tracked(
+                                    if sessions == 1 { "AGENT" } else { "AGENTS" },
+                                    10.,
+                                    1.,
+                                    p.muted,
+                                    FontWeight::BLACK,
+                                )),
                         ),
-                );
-            if m["needsConfirmation"] == true {
-                card = card.child(o.note("Confirmation needed"))
-            } else if m["enabled"] == false {
-                card = card.child(o.note("Disabled"))
-            }
-            {
-                card = card.child(
+                )
+                .child(
                     div()
                         .mt(px(12.))
                         .pt(px(12.))
                         .border_t_1()
                         .border_color(rgb(edge))
                         .child(if needs_serve(m) {
-                            o.note(format!(
-                                "{}. Run agentrqd serve on it to bring it back.",
-                                offline_label(m)
-                            ))
+                            wrap()
+                                .gap(px(3.))
+                                .child(text(
+                                    format!("{}. Run", offline_label(m)),
+                                    11.,
+                                    16.5,
+                                    p.quiet,
+                                ))
+                                .child(
+                                    text(
+                                        "agentrqd serve",
+                                        11.,
+                                        16.5,
+                                        if dark { 0xd4d4d8 } else { 0x364153 },
+                                    )
+                                    .font_family(ui::fonts::system_mono()),
+                                )
+                                .child(text("on it to bring it back.", 11., 16.5, p.quiet))
                         } else if !m["metrics"].is_object() {
                             text("No readings yet", 11., 16.5, p.muted)
                         } else {
                             metrics(&m["metrics"], p)
                         }),
-                )
-            }
+                );
             row = row.child(card)
         }
         if chunk.len() < n {

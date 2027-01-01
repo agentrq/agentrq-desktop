@@ -1691,7 +1691,7 @@ impl Render for Ops {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         self.stacked_graph = window.viewport_size().width < px(1024.);
         self.columns = match ui::scale::units(window.viewport_size().width) {
-            w if self.key == "V017" && w < 1356. => 2,
+            w if self.key == "V017" => machine_detail::session_columns(w),
             w if w >= 1280. => 3,
             w if w >= 960. => 2,
             _ => 1,

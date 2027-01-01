@@ -183,7 +183,14 @@ fn sections(o: &Ops, cx: &mut Cx) -> Div {
             .rounded(px(2.))
             .px(px(16.))
             .gap(px(12.))
-            .when(active, |d| d.bg(rgb(p.ink)).shadow(ui::theme::shadow_sm()))
+            .when(active, |d| {
+                d.bg(rgb(if p.stage == ui::theme::DARK.stage {
+                    0xffffff
+                } else {
+                    p.ink
+                }))
+                .shadow(p.settings_shadow())
+            })
             .child(icon(path, 16., color))
             .child(ui::rows::tracked(
                 &label.to_uppercase(),
@@ -197,6 +204,26 @@ fn sections(o: &Ops, cx: &mut Cx) -> Div {
     nav
 }
 
+// Sessions follow the viewport breakpoints. Resource tiles have a
+// separate container breakpoint because they share the row with the tabs.
+pub(super) fn session_columns(width: f32) -> usize {
+    if width >= 1280. {
+        3
+    } else if width >= 640. {
+        2
+    } else {
+        1
+    }
+}
+
+#[std::prelude::v1::test]
+fn session_grid_breakpoints() {
+    assert_eq!(
+        [420., 639., 640., 1279., 1280., 1356.].map(session_columns),
+        [1, 1, 2, 2, 3, 3]
+    );
+}
+
 fn sessions(o: &Ops, cx: &Cx) -> Div {
     let rows = list(&o.data["sessions"]);
     let p = o.p;
@@ -204,6 +231,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
     let running = rows.iter().filter(|s| live(s)).count();
     let mut page = o
         .card()
+        .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
         .shadow(ui::theme::shadow_sm())
         .p(px(if o.narrow { 24. } else { 32. }))
         .gap(px(16.))
@@ -218,7 +246,12 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                 ),
         );
     if rows.is_empty() {
-        return page.child(o.note("No agents have run on this machine yet."));
+        return page.child(text(
+            "No agents have run on this machine yet.",
+            12.,
+            16.,
+            p.muted,
+        ));
     }
     let grid = o
         .sections
@@ -231,19 +264,20 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                 let k = id(session);
                 let space = s(&session["workspaceId"]);
                 let title = session_label(session);
-                let color = match s(&session["status"]) {
-                    "running" if o.data["machine"]["needsConfirmation"] != true => 0x00bc7d,
-                    "starting" => 0xfe9a00,
-                    "failed" => 0xef4444,
-                    _ => p.muted,
+                let held = o.data["machine"]["needsConfirmation"] == true;
+                let (dot, color) = match s(&session["status"]) {
+                    "running" if !held => (0x00bc7d, if dark { 0x00d492 } else { 0x009966 }),
+                    "starting" if !held => (0xfe9a00, if dark { 0xffb900 } else { 0xe17100 }),
+                    "failed" => (0xfb2c36, if dark { 0xff6467 } else { 0xe7000b }),
+                    _ => (if dark { 0x52525c } else { p.rail }, p.muted),
                 };
                 let mut row = line()
                     .items_start()
                     .flex_1()
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(rgb(p.line))
-                    .bg(rgb(if dark { 0x1c1c1f } else { 0xfbfcfd }))
+                    .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
+                    .bg(rgb(if dark { 0x1d1d20 } else { 0xfbfcfd }))
                     .p(px(12.))
                     .child(
                         div()
@@ -253,7 +287,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                             .tooltip(ui::tooltip::title(s(&session["status"]).to_owned()))
                             .size(px(8.))
                             .rounded_full()
-                            .bg(rgb(color)),
+                            .bg(rgb(dot)),
                     )
                     .child(
                         col()
@@ -279,16 +313,9 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                                     .truncate(),
                             )
                             .child(
-                                text(
-                                    summary(
-                                        session,
-                                        o.data["machine"]["needsConfirmation"] == true,
-                                    ),
-                                    10.,
-                                    15.,
-                                    color,
-                                )
-                                .truncate(),
+                                text(summary(session, held), 10., 15., color)
+                                    .font(ui::theme::tabular(400))
+                                    .truncate(),
                             )
                             .when(!s(&session["error"]).is_empty(), |d| {
                                 d.child(text(s(&session["error"]).to_owned(), 10., 15., 0xef4444))
@@ -307,7 +334,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                         .size(px(28.))
                         .px_0()
                         .rounded(px(6.))
-                        .bg(rgb(p.ink))
+                        .bg(rgb(p.accent))
                         .when(locked, |d| d.opacity(0.5))
                         .child(icon(
                             r#"<path stroke-width="2.5" d="m4 17 6-6-6-6m8 14h8"/>"#,
@@ -2175,7 +2202,7 @@ fn daemon_title(m: &Value) -> String {
 fn running(o: &Ops) -> usize {
     list(&o.data["sessions"]).iter().filter(|v| live(v)).count()
 }
-fn daemon_controls(o: &Ops, cx: &Cx, banner: bool) -> Div {
+fn daemon_controls(o: &Ops, cx: &Cx, banner: bool, phone: bool) -> Div {
     let m = &o.data["machine"];
     let version = s(&m["availableVersion"]);
     let title = if banner {
@@ -2203,24 +2230,22 @@ fn daemon_controls(o: &Ops, cx: &Cx, banner: bool) -> Div {
         card=card.child(o.note("Sessions come back as new terminals: same agent, same folder, empty scrollback. Claude Code agents resume their conversation."))
     }
     let disabled = m["online"] != true || m["needsConfirmation"] == true;
-    card.child(
-        o.action(
-            if banner { "update" } else { "restart-machine" },
-            if version.is_empty() {
-                "Restart daemon"
-            } else {
-                "Update daemon"
-            },
-            cx,
-            move |o, _| {
-                if !disabled {
-                    o.open("Daemon", o.data["machine"].clone())
-                }
-            },
-        )
-        .tooltip(ui::tooltip::title(daemon_title(m)))
-        .when(disabled, |d| d.opacity(0.5)),
-    )
+    let label = if version.is_empty() {
+        "Restart daemon"
+    } else {
+        "Update daemon"
+    };
+    let action = ui::forms::Action::Secondary.render(
+        if banner {"update"}else{"restart-machine"},
+        if phone {""} else {label},o.p,disabled || o.busy,
+        cx.listener(|o,_,_,cx|{
+            o.open("Daemon",o.data["machine"].clone());
+            cx.notify()
+        }),
+    ).aria_label(label).tooltip(ui::tooltip::title(daemon_title(m)))
+    .when(phone, |d|d.gap_0().px(px(10.)).child(icon(
+        r#"<path stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>"#,16.,o.p.button)));
+    card.child(action)
 }
 #[std::prelude::v1::test]
 fn daemon_safeguards() {
@@ -2529,7 +2554,7 @@ fn settings(o: &mut Ops, phone: bool, cx: &mut Cx) -> Div {
                     )),
             ),
     );
-    let daemon = tile("DAEMON", daemon_controls(o, cx, false));
+    let daemon = tile("DAEMON", daemon_controls(o, cx, false, phone));
     let danger = tile(
         "DANGER ZONE",
         line()
@@ -2650,6 +2675,9 @@ fn resources(o: &Ops, m: &Value, window: &Window) -> Div {
         )
         .font_weight(FontWeight::BOLD),
     );
+    let width = ui::scale::units(window.viewport_size().width);
+    let phone = width < 640.;
+    let stacked = width < 1356.;
     let load = list(&m["loadAvg"]);
     let mut extra = line().items_stretch().child(up);
     if !load.is_empty() {
@@ -2661,17 +2689,22 @@ fn resources(o: &Ops, m: &Value, window: &Window) -> Div {
         extra = extra.child(
             metric("LOAD")
                 .child(
-                    text(value, 14., 20., p.ink)
-                        .font_family(ui::fonts::system_mono())
-                        .font_weight(FontWeight::BOLD),
+                    text(
+                        value,
+                        if phone { 12. } else { 14. },
+                        if phone { 16. } else { 20. },
+                        p.ink,
+                    )
+                    .font_family(ui::fonts::system_mono())
+                    .font_weight(FontWeight::BOLD),
                 )
                 .child(text("1-, 5- and 15-minute", 11., 16.5, p.muted)),
         );
-    } else if o.columns < 3 {
+    } else if stacked {
         extra = extra.child(grow())
     }
     let usage = machines::metrics(m, p);
-    info = if o.columns < 3 {
+    info = if stacked {
         info.child(usage).child(extra)
     } else {
         info.child(line().items_stretch().child(usage.flex_1()).child(
@@ -2693,7 +2726,7 @@ fn resources(o: &Ops, m: &Value, window: &Window) -> Div {
         .collect::<Vec<_>>();
     // Size both shared columns from the text that is actually shown.
     let width = |value: &str, mono: bool| {
-        let mut font = ui::theme::face(false, 400);
+        let mut font = ui::theme::tabular(400);
         if mono {
             font.family = ui::fonts::system_mono().into();
         }
@@ -2707,7 +2740,12 @@ fn resources(o: &Ops, m: &Value, window: &Window) -> Div {
         };
         window
             .text_system()
-            .shape_line(value.to_owned().into(), px(11.), &[run], None)
+            .shape_line(
+                value.to_owned().into(),
+                px(if mono { 12. } else { 11. }),
+                &[run],
+                None,
+            )
             .width
             .ceil()
     };
@@ -2743,14 +2781,20 @@ fn resources(o: &Ops, m: &Value, window: &Window) -> Div {
         info = info.child(
             tile(line().gap(px(12.)))
                 .child(
-                    text(s(&d["mount"]).to_owned(), 11., 16.5, p.ink)
-                        .w(mount_width)
-                        .truncate()
-                        .font_family(ui::fonts::system_mono()),
+                    text(
+                        s(&d["mount"]).to_owned(),
+                        12.,
+                        16.,
+                        if dark { 0xe4e4e7 } else { 0x364153 },
+                    )
+                    .w(mount_width)
+                    .truncate()
+                    .font_family(ui::fonts::system_mono()),
                 )
                 .child(bar)
                 .child(
                     text(figure, 11., 16.5, p.muted)
+                        .font(ui::theme::tabular(400))
                         .w(figure_width)
                         .text_right(),
                 ),
@@ -2877,7 +2921,12 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
         page = page.child(o.note("Update to 0.9.3+ for forks and more."))
     }
     if !s(&machine["availableVersion"]).is_empty() {
-        page = page.child(daemon_controls(o, cx, true))
+        page = page.child(daemon_controls(
+            o,
+            cx,
+            true,
+            ui::scale::units(window.viewport_size().width) < 640.,
+        ))
     }
     match o.panel.as_str() {
         "Stop" | "Restart" => {
