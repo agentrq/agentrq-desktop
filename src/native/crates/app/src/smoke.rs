@@ -188,6 +188,30 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                 capture("help", cx).await;
                 key!("escape");
                 assert!(view!(|d, _, _| d.popup.is_none()));
+                // A page nobody serves says so instead of loading forever.
+                #[cfg(target_os = "macos")]
+                {
+                    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                    let port = free.local_addr().unwrap().port();
+                    drop(free);
+                    view!(|d, _, cx| {
+                        d.panel_url = Some(format!("http://127.0.0.1:{port}/"));
+                        d.panel = true;
+                        cx.notify();
+                    });
+                    frame(cx).await;
+                    let panel = view!(|d, _, _| d.guest.clone().unwrap());
+                    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                    while !view!(|_, _, cx| panel.read(cx).load_failed()) {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "no word about an unreachable page"
+                        );
+                        frame(cx).await;
+                    }
+                    view!(|d, _, cx| d.close_guest(cx));
+                    released(cx).await;
+                }
                 for name in ["browser", "timer", "socket", "audio", "html", "pdf", "png"] {
                     view!(|d, _, cx| {
                         if matches!(name, "browser" | "timer" | "socket" | "audio") {

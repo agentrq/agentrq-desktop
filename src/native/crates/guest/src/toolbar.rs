@@ -147,9 +147,14 @@ impl Panel {
     // History and focus requests can race navigation or closure. The next
     // engine event determines the actual state. Avoid logging private URLs.
     fn retry(&mut self) {
-        self.error = None;
+        let failed = self.error.take().is_some();
         if let Some(c) = &self.child {
-            let _ = c.web.reload();
+            // A page that never arrived leaves nothing to reload.
+            let _ = if failed {
+                c.web.load_url(&self.url)
+            } else {
+                c.web.reload()
+            };
         }
     }
     fn bar(&self, p: Palette, cx: &mut Context<Self>) -> Div {

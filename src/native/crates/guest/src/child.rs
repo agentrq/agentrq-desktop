@@ -189,8 +189,11 @@ impl Child {
         #[cfg(target_os = "windows")]
         super::windows::watch(&web, send.clone(), &pending, browser)?;
         #[cfg(target_os = "macos")]
-        if browser {
-            super::macos::watch(&web, &pending);
+        {
+            super::macos::watch_loads(&web, send.clone());
+            if browser {
+                super::macos::watch(&web, &pending);
+            }
         }
         #[cfg(feature = "preview")]
         if std::env::var_os("AGENTRQ_PREVIEW_SMOKE_DIR").is_some() {

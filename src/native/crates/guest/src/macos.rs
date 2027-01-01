@@ -4,7 +4,7 @@
 
 //! The generic synchronous permission callback omits WKSecurityOrigin.
 //! Retain WebKit's decision block on the UI thread, as in the Tauri shell.
-use super::child::{Queue, ask};
+use super::child::{Event, Queue, ask};
 use agentrq_desktop_core::side_panel::platform_permissions::{security_origin_url, wk_media_ask};
 use block2::Block;
 use objc2::{
@@ -14,7 +14,7 @@ use objc2::{
     sel,
 };
 use objc2_foundation::NSString;
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, sync::mpsc::Sender};
 use wry::WebViewExtMacOS;
 
 /// Whether typing goes to this page: it, or a view inside it, is the window's
@@ -78,6 +78,105 @@ impl Drop for PageKeys {
 
 thread_local! {
     static VIEWS: RefCell<HashMap<usize, Queue>> = RefCell::new(HashMap::new());
+    static LOADS: RefCell<HashMap<usize, Sender<Event>>> = RefCell::new(HashMap::new());
+}
+
+// Wry reports only loads that succeed. Without these two delegate methods an
+// unreachable address stays blank, and a restored one loads forever.
+// SAFETY: both delegate selectors below take self, _cmd and three objects.
+type Fail = unsafe extern "C-unwind" fn(
+    *mut AnyObject,
+    Sel,
+    *mut AnyObject,
+    *mut AnyObject,
+    *mut AnyObject,
+);
+
+/// A stopped load, or one the app's own policy refused or turned into a
+/// download, is not a failure to show.
+fn failed(domain: &str, code: isize) -> bool {
+    !matches!(
+        (domain, code),
+        ("NSURLErrorDomain", -999) | ("WebKitErrorDomain", 102)
+    )
+}
+
+/// # Safety
+/// WebKit must invoke this on the main thread with the WKNavigationDelegate
+/// failure ABI. The view and error must live through the call.
+// SAFETY: installed only for the matching delegate selectors in watch_loads.
+unsafe extern "C-unwind" fn fail(
+    _: *mut AnyObject,
+    _: Sel,
+    view: *mut AnyObject,
+    _: *mut AnyObject,
+    error: *mut AnyObject,
+) {
+    // SAFETY: NSError's accessors take no arguments, and none of these three
+    // returns null. The key's value, when present, is an NSURL.
+    unsafe {
+        let Some(error) = error.as_ref() else { return };
+        let domain: Retained<NSString> = msg_send![error, domain];
+        let code: isize = msg_send![error, code];
+        if failed(&domain.to_string(), code) {
+            let reason: Retained<NSString> = msg_send![error, localizedDescription];
+            let info: Retained<AnyObject> = msg_send![error, userInfo];
+            let key = NSString::from_str("NSErrorFailingURLKey");
+            let address: Option<Retained<AnyObject>> = msg_send![&*info, objectForKey: &*key];
+            let address: Option<Retained<NSString>> =
+                address.and_then(|url| msg_send![&*url, absoluteString]);
+            LOADS.with(|loads| {
+                if let Some(send) = loads.borrow().get(&(view as usize)) {
+                    // WebKit announces a page only once it arrives, so name the
+                    // one that did not.
+                    if let Some(address) = address {
+                        let _ = send.send(Event::Loading(address.to_string()));
+                    }
+                    let _ = send.send(Event::Failed(reason.to_string()));
+                }
+            });
+        }
+    }
+}
+
+/// Report this page's failed loads.
+pub fn watch_loads(web: &wry::WebView, send: Sender<Event>) {
+    let view = web.webview();
+    LOADS.with(|loads| {
+        loads
+            .borrow_mut()
+            .insert(Retained::as_ptr(&view) as usize, send)
+    });
+    // SAFETY: called on the main thread. The methods match the delegate ABI and
+    // are added once to Wry's own class, which has neither. WebKit looks up what
+    // a delegate answers when it is set, so set the same one again.
+    unsafe {
+        let delegate: Option<Retained<AnyObject>> = msg_send![&*view, navigationDelegate];
+        let Some(delegate) = delegate else { return };
+        for name in [
+            sel!(webView:didFailProvisionalNavigation:withError:),
+            sel!(webView:didFailNavigation:withError:),
+        ] {
+            objc2::ffi::class_addMethod(
+                std::ptr::from_ref(delegate.class()).cast_mut(),
+                name,
+                std::mem::transmute::<Fail, Imp>(fail),
+                c"v@:@@@".as_ptr(),
+            );
+        }
+        let none: Option<&AnyObject> = None;
+        let _: () = msg_send![&*view, setNavigationDelegate: none];
+        let _: () = msg_send![&*view, setNavigationDelegate: &*delegate];
+    }
+}
+
+#[test]
+fn only_real_load_failures_are_shown() {
+    assert!(failed("NSURLErrorDomain", -1004));
+    assert!(failed("NSURLErrorDomain", -1003));
+    assert!(failed("WebKitErrorDomain", 101));
+    assert!(!failed("NSURLErrorDomain", -999));
+    assert!(!failed("WebKitErrorDomain", 102));
 }
 type Handler = *mut Block<dyn Fn(isize)>;
 // SAFETY: the delegate selector below takes self, _cmd, three objects,
@@ -142,11 +241,9 @@ pub fn watch(web: &wry::WebView, pending: &Queue) {
     });
 }
 pub fn forget(web: &wry::WebView) {
-    VIEWS.with(|views| {
-        views
-            .borrow_mut()
-            .remove(&(Retained::as_ptr(&web.webview()) as usize))
-    });
+    let view = Retained::as_ptr(&web.webview()) as usize;
+    VIEWS.with(|views| views.borrow_mut().remove(&view));
+    LOADS.with(|loads| loads.borrow_mut().remove(&view));
 }
 
 /// End the page now. AppKit and WebKit hold a removed view for some hundred

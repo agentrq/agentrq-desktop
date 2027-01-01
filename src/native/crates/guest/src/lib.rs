@@ -339,6 +339,11 @@ impl Panel {
         );
     }
     #[cfg(all(feature = "preview", target_os = "macos"))]
+    /// Whether the panel says that its page did not load.
+    pub fn load_failed(&self) -> bool {
+        self.error.is_some() && !self.loading
+    }
+    #[cfg(all(feature = "preview", target_os = "macos"))]
     /// Check page focus during the macOS preview smoke test.
     pub fn page_holds_keyboard(&self) -> bool {
         use wry::WebViewExtMacOS;
