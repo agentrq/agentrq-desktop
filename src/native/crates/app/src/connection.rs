@@ -42,6 +42,9 @@ pub(super) struct Connection {
     pub team_tasks: Vec<Task>,
     pub team_spaces: Vec<Space>,
     pub team_id: String,
+    pub last_team: String,
+    pub last_pages: HashMap<String, String>,
+    pub shares: HashMap<String, Vec<client::routes::TeamWorkspace>>,
 }
 impl Desktop {
     pub(crate) fn dispatch(&self, cmd: Command) {
@@ -90,6 +93,9 @@ impl Desktop {
         self.preview = None;
         self.trajectory = false;
         let team = self.team().trim_start_matches("/teams/").to_string();
+        if !team.is_empty() {
+            self.connection.last_team.clone_from(&team);
+        }
         if team != self.connection.team_id {
             self.connection.team_id = team.clone();
             self.connection.team_tasks.clear();
@@ -221,6 +227,11 @@ impl Desktop {
                 self.connection.signup = false;
                 self.connection.invited = false;
                 self.connection.addons = addons;
+                if landing.is_some() {
+                    self.connection
+                        .addons
+                        .retain(|a| a != "teams" && a != "projects");
+                }
                 self.connection.linked_addons = linked;
                 self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
@@ -332,6 +343,10 @@ impl Desktop {
                 self.path = "/tasks/active".into();
                 self.client = client::Client::default();
                 self.connection.addons.clear();
+                self.connection.linked_addons = None;
+                self.connection.last_team.clear();
+                self.connection.last_pages.clear();
+                self.connection.shares.clear();
                 self.connection.teams.clear();
                 self.connection.team_tasks.clear();
                 self.connection.team_spaces.clear();
@@ -396,8 +411,9 @@ impl Desktop {
                     self.popup = None;
                 }
             }
-            Update::TeamSpaces(id, spaces) => {
+            Update::TeamSpaces(id, spaces, shares) => {
                 if self.connection.team_id == id {
+                    self.connection.shares.insert(id, shares);
                     self.connection.team_spaces = spaces;
                 }
             }

@@ -239,7 +239,18 @@ fn fork_links_choose_the_task_or_the_available_workspace() {
     assert_eq!(member_path(&w, Some(&t)), "/workspaces/fork/tasks/task");
 }
 
+const TIMELINE: &str = r#"<path transform="scale(1.5)" stroke-width="1" d="M3 1.5H8A1.5 1.5 0 0 1 8 4.5H3A1.5 1.5 0 0 1 3 1.5Z M7 6.5H13A1.5 1.5 0 0 1 13 9.5H7A1.5 1.5 0 0 1 7 6.5Z M5 11.5H9A1.5 1.5 0 0 1 9 14.5H5A1.5 1.5 0 0 1 5 11.5Z"/>"#;
+
+pub(super) fn project_section(path: &str) -> bool {
+    path.starts_with('/')
+        && matches!(
+            path.split(['/', '?', '#']).nth(1),
+            Some("projects" | "issues")
+        )
+}
+
 fn section(path: &str, target: &str) -> bool {
+    let workspace = screens::account::query(path, "workspace");
     let path = path
         .split(['?', '#'])
         .next()
@@ -248,7 +259,14 @@ fn section(path: &str, target: &str) -> bool {
     let within =
         |base: &str| path == base || path.strip_prefix(base).is_some_and(|v| v.starts_with('/'));
     if let Some(prefix) = target.strip_suffix("/tasks/active") {
+        if !prefix.is_empty() {
+            return workspace.is_empty()
+                && (within(&format!("{prefix}/tasks")) || within(&format!("{prefix}/kanban")));
+        }
         return path == target || within(&format!("{prefix}/kanban"));
+    }
+    if let Some(prefix) = target.strip_suffix("/projects") {
+        return path.strip_prefix(prefix).is_some_and(project_section);
     }
     within(target)
 }
@@ -258,6 +276,9 @@ fn selected_section_tracks_descendants_without_matching_similar_ids() {
     for (path, root) in [
         ("/workflows/wf", "/workflows"),
         ("/kanban/chat/w/t", "/tasks/active"),
+        ("/teams/a/projects/p1", "/teams/a/projects"),
+        ("/teams/a/issues/SKY-2?tab=history", "/teams/a/projects"),
+        ("/teams/a/tasks/completed/w/t", "/teams/a/tasks/active"),
         ("/teams/a/kanban", "/teams/a/tasks/active"),
         ("/tasks/active?filter=x", "/tasks/active"),
         ("/events/hooks/new", "/events"),
@@ -272,6 +293,11 @@ fn selected_section_tracks_descendants_without_matching_similar_ids() {
     assert!(!section("/workspaces/ab/settings", "/workspaces/a"));
     assert!(!section("/workflowsettings", "/workflows"));
     assert!(!section("/teams/b/kanban", "/teams/a/tasks/active"));
+    assert!(!section("/teams/ab/issues/x", "/teams/a/projects"));
+    assert!(!section(
+        "/teams/a/tasks/active?workspace=Sky",
+        "/teams/a/tasks/active"
+    ));
     assert!(!section("/tasks/active/w/t", "/tasks/active"));
 }
 
@@ -301,18 +327,317 @@ fn project_note_only_on_servers_known_to_lack_projects() {
     assert!(pro_projects(Some(&["teams".into()])));
     assert!(pro_projects(Some(&[])));
 }
+pub(super) fn shared_name(w: &client::routes::TeamWorkspace) -> &str {
+    w.shared_name
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or(w.name.as_deref())
+        .unwrap_or_default()
+        .trim()
+}
+
+pub(super) fn workspace_query(name: &str) -> String {
+    if name.is_empty() {
+        return String::new();
+    }
+    format!(
+        "?{}",
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("workspace", name)
+            .finish()
+    )
+}
+
 impl Desktop {
+    pub(super) fn has_addon(&self, name: &str) -> bool {
+        self.connection.addons.iter().any(|a| a == name)
+    }
+    pub(super) fn team_page_enabled(&self) -> bool {
+        let team = self.team();
+        if team.is_empty() {
+            return !matches!(
+                self.path.split(['?', '#']).next(),
+                Some("/team/new" | "/invitations")
+            ) || self.has_addon("teams");
+        }
+        self.has_addon("teams")
+            && (!project_section(&self.path[team.len()..]) || self.has_addon("projects"))
+    }
+    pub(super) fn next_team(&self) -> Option<&(String, String)> {
+        let teams = &self.connection.teams;
+        let id = self
+            .team()
+            .strip_prefix("/teams/")
+            .unwrap_or(&self.connection.last_team);
+        teams
+            .iter()
+            .find(|(key, _)| key == id)
+            .or_else(|| teams.first())
+    }
+    pub(super) fn remember_mode(&mut self) {
+        if !self.team_page_enabled()
+            || matches!(
+                router::resolve(&self.path).main,
+                "V002" | "V015" | "V016" | "AV009" | "V019"
+            )
+        {
+            return;
+        }
+        let id = self.team().trim_start_matches("/teams/").to_owned();
+        self.connection.last_pages.insert(id, self.path.clone());
+    }
+    pub(super) fn switch_target(&self, id: &str) -> String {
+        let team = self.team();
+        let path = self.path[team.len()..]
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default();
+        let prefix = if id.is_empty() {
+            String::new()
+        } else {
+            format!("/teams/{id}")
+        };
+        match path.split('/').nth(1) {
+            Some("pano") => return format!("{prefix}/pano"),
+            Some("kanban") => return format!("{prefix}/kanban"),
+            _ if !id.is_empty() && project_section(path) && self.has_addon("projects") => {
+                return format!("{prefix}/projects");
+            }
+            _ => {}
+        }
+        let ws = path
+            .strip_prefix("/workspaces/")
+            .and_then(|rest| self.board.space(rest.split('/').next()?));
+        let name = if team.is_empty() {
+            ws.map(|s| s.name.clone()).unwrap_or_default()
+        } else {
+            screens::account::query(&self.path, "workspace")
+        };
+        if id.is_empty() {
+            if let Some(w) = ws.or_else(|| {
+                self.board.spaces.iter().find(|w| {
+                    !name.is_empty()
+                        && w.parent.is_empty()
+                        && w.name.trim().to_lowercase() == name.trim().to_lowercase()
+                })
+            }) {
+                return format!("/workspaces/{}", w.id);
+            }
+        } else if !name.is_empty()
+            && let Some(w) = self
+                .connection
+                .shares
+                .get(id)
+                .into_iter()
+                .flatten()
+                .find(|w| shared_name(w).to_lowercase() == name.trim().to_lowercase())
+        {
+            return format!("{prefix}/tasks/active{}", workspace_query(shared_name(w)));
+        }
+        if name.is_empty() && path.starts_with("/tasks/") {
+            return format!("{prefix}{path}");
+        }
+        self.connection
+            .last_pages
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| format!("{prefix}/tasks/active"))
+    }
+    pub(super) fn team_shares(&self) -> &[client::routes::TeamWorkspace] {
+        self.connection
+            .shares
+            .get(self.team().trim_start_matches("/teams/"))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+    fn shared_workspaces(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let mut groups = std::collections::BTreeMap::new();
+        for share in self.team_shares() {
+            groups
+                .entry(shared_name(share).to_lowercase())
+                .or_insert_with(Vec::new)
+                .push(share);
+        }
+        let mut nav = column().gap(px(1.));
+        if groups.is_empty()
+            && (self.demo
+                || self
+                    .connection
+                    .shares
+                    .contains_key(self.team().trim_start_matches("/teams/")))
+        {
+            return nav.child(text("Nothing shared yet.", 11., 16., p.muted).px(px(8.)));
+        }
+        let selected = screens::account::query(&self.path, "workspace");
+        for (_, shares) in groups {
+            let name = shared_name(shares[0]);
+            let suffix = workspace_query(name);
+            let base = format!("{}/tasks/active", self.team());
+            let path = format!("{base}{suffix}");
+            let settings = shares
+                .iter()
+                .find_map(|s| s.team_workspace_id.as_ref())
+                .map(|id| format!("{}/team-workspaces/{id}/settings", self.team()));
+            let mut current = vec![];
+            let mut owners = HashSet::new();
+            let mut avatars = row();
+            for share in &shares {
+                let owner = share.owner.as_ref();
+                let label = owner.and_then(|o| o.name.as_deref()).unwrap_or_default();
+                if let Some(o) = owner
+                    && owners.insert(&o.user_id)
+                    && owners.len() <= 3
+                {
+                    avatars = avatars.child(ui::rows::avatar(label, p, 16., None).ml(px(-4.)));
+                }
+                if let Some(task) = self
+                    .search_tasks()
+                    .iter()
+                    .filter(|t| {
+                        Some(&t.key.space) == share.id.as_ref()
+                            && matches!(t.status.as_str(), "ongoing" | "blocked")
+                            && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1"))
+                    })
+                    .min_by_key(|t| t.status != "ongoing")
+                {
+                    current.push((label, task))
+                }
+            }
+            if owners.len() > 3 {
+                avatars = avatars.child(text(format!("+{}", owners.len() - 3), 9., 12., p.muted));
+            }
+            let folded = self.folded.contains(&path);
+            let fold_key = path.clone();
+            let heading = WorkspaceRow {
+                name,
+                working: current
+                    .iter()
+                    .filter(|(_, t)| t.status == "ongoing")
+                    .count(),
+                total: shares.len(),
+                queued: 0,
+                open: (selected == name && router::resolve(&self.path).main != "V026")
+                    || settings
+                        .as_ref()
+                        .is_some_and(|target| section(&self.path, target)),
+            }
+            .render(
+                path.clone(),
+                p,
+                icon(VIEWS_ICON, 12., p.muted),
+                cx.listener(move |this, _, _, cx| {
+                    this.visit(path.clone());
+                    cx.notify()
+                }),
+            )
+            .flex_1()
+            .min_w_0()
+            .child(avatars);
+            nav = nav.child(
+                row()
+                    .group("team-share")
+                    .pr(px(8.))
+                    .child(heading)
+                    .when_some(settings, |d, url| {
+                        d.child(
+                            button(
+                                url.clone(),
+                                format!("{name} settings"),
+                                p,
+                                cx,
+                                move |t, _, _| t.visit(url.clone()),
+                            )
+                            .opacity(0.)
+                            .group_hover("team-share", |d| d.opacity(1.))
+                            .focus_visible(|d| d.opacity(1.))
+                            .child(icon(icons::SETTINGS, 14., p.quiet)),
+                        )
+                    })
+                    .when(!current.is_empty(), |d| {
+                        d.child(
+                            button(
+                                format!("fold-{fold_key}"),
+                                format!("Toggle {name}"),
+                                p,
+                                cx,
+                                move |t, _, _| {
+                                    if !t.folded.remove(&fold_key) {
+                                        t.folded.insert(fold_key.clone());
+                                    }
+                                },
+                            )
+                            .aria_expanded(!folded)
+                            .child(icon(
+                                if folded { BACK } else { DOWN },
+                                14.,
+                                p.quiet,
+                            )),
+                        )
+                    }),
+            );
+            if folded {
+                continue;
+            }
+            for (i, (owner, task)) in current.iter().enumerate() {
+                let dest = task.key.path(&base);
+                let open = section(&self.path, &dest);
+                let path = format!("{dest}{suffix}");
+                nav = nav.child(
+                    MemberRow {
+                        name: owner,
+                        task: &task.title,
+                        tone: task.tone(),
+                        queued: 0,
+                        first: i == 0,
+                        last: i + 1 == current.len(),
+                        open,
+                    }
+                    .render(
+                        path.clone(),
+                        p,
+                        ui::rows::avatar(owner, p, 14., None),
+                        icons::mark(task.tone(), p, 0, false),
+                        cx.listener(move |t, _, _, cx| {
+                            t.visit(path.clone());
+                            cx.notify()
+                        }),
+                    ),
+                );
+            }
+        }
+        nav
+    }
     pub(super) fn sidebar(&mut self, p: Palette, window: &Window, cx: &Context<Self>) -> Div {
         let folded = self.collapsed && window.viewport_size().width >= px(1024.);
-        let team_mode = !self.team().is_empty();
-        let pro = pro_projects(self.connection.linked_addons.as_deref());
+        let team_mode = !self.team().is_empty() && self.has_addon("teams");
+        let team_projects = team_mode && self.team_page_enabled() && self.has_addon("projects");
+        let pro = !team_mode && pro_projects(self.connection.linked_addons.as_deref());
         let projects = || {
-            button("projects-pro","Projects",p,cx,|t,_,_|{
-            t.popup=if t.popup==Some(Popup::Projects){None}else{Some(Popup::Projects)}
-        }).aria_expanded(self.popup==Some(Popup::Projects)).h(px(28.)).px(px(8.)).gap(px(10.)).mt(px(2.))
-            .child(icon(r#"<path transform="scale(1.5)" stroke-width="1" d="M3 1.5H8A1.5 1.5 0 0 1 8 4.5H3A1.5 1.5 0 0 1 3 1.5Z M7 6.5H13A1.5 1.5 0 0 1 13 9.5H7A1.5 1.5 0 0 1 7 6.5Z M5 11.5H9A1.5 1.5 0 0 1 9 14.5H5A1.5 1.5 0 0 1 5 11.5Z"/>"#,16.,p.quiet))
-            .when(!folded,|d|d.child("Projects").child(fill()).child(text("Pro",9.,14.,p.quiet).border_1().border_color(rgb(p.line)).px(px(4.))))
-            .when(folded,|d|d.justify_center().tooltip(move|_,cx|cx.new(|_|Tooltip("Projects".into(),p)).into()))
+            button("projects-pro", "Projects", p, cx, |t, _, _| {
+                t.popup = if t.popup == Some(Popup::Projects) {
+                    None
+                } else {
+                    Some(Popup::Projects)
+                }
+            })
+            .aria_expanded(self.popup == Some(Popup::Projects))
+            .h(px(28.))
+            .px(px(8.))
+            .gap(px(10.))
+            .mt(px(2.))
+            .child(icon(TIMELINE, 16., p.quiet))
+            .when(!folded, |d| {
+                d.child("Projects").child(fill()).child(
+                    text("Pro", 9., 14., p.quiet)
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .px(px(4.)),
+                )
+            })
+            .when(folded, |d| {
+                d.justify_center()
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip("Projects".into(), p)).into())
+            })
         };
         let link = |name: &'static str, path: &str, svg: &'static str| {
             let active = section(&self.path, path);
@@ -333,6 +658,8 @@ impl Desktop {
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into(), p)).into())
             })
         };
+        let project_path = format!("{}/projects", self.team());
+        let project_link = || link("Projects", &project_path, TIMELINE);
         if folded {
             let action =
                 |id: &'static str,
@@ -373,6 +700,11 @@ impl Desktop {
                         .child(action("unfold", "Workspaces", VIEWS_ICON, |t, _, _| {
                             t.collapsed = false
                         }))
+                        .when(self.has_addon("teams"), |d| {
+                            d.child(action("teams", "Teams menu", DOWN, |t, _, _| {
+                                t.popup = Some(Popup::More)
+                            }))
+                        })
                         .child(link("Pano", &format!("{}/pano", self.team()), PANO))
                         .when(pro, |d| d.child(projects()))
                         .child(link(
@@ -380,6 +712,7 @@ impl Desktop {
                             &format!("{}/tasks/active", self.team()),
                             TASKS,
                         ))
+                        .when(team_projects, |d| d.child(project_link()))
                         .when(!team_mode, |d| {
                             d.child(link("Analytics", "/analytics", STATS))
                                 .child(link("Events", "/events", EVENTS))
@@ -434,13 +767,16 @@ impl Desktop {
                 )
             });
         let selected = if self.dark { p.rail } else { p.stage };
+        let team_name = self
+            .next_team()
+            .map_or_else(|| "Team".into(), |(_, name)| format!("Team: {name}"));
         let account = bar(p)
             .mt(px(17.))
             .bg(rgb(if self.dark { p.line } else { 0xe9ebee }))
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(11.))
             .child(
-                button("me", "Me", p, cx, |t, _, _| t.visit("/tasks/active".into()))
+                button("me", "Me", p, cx, |t, _, _| t.visit(t.switch_target("")))
                     .px(px(12.))
                     .h_full()
                     .when(self.team().is_empty(), |d| {
@@ -450,25 +786,28 @@ impl Desktop {
                     })
                     .child("Me"),
             )
-            .when_some(self.client.team.as_ref(), |d, name| {
-                d.child(
-                    button("team", "Team", p, cx, |t, _, _| {
-                        let id = t.connection.teams.first().map_or("red", |v| v.0.as_str());
-                        t.visit(format!("/teams/{id}/tasks/active"))
-                    })
-                    .px(px(8.))
-                    .h_full()
-                    .when(!self.team().is_empty(), |d| {
-                        d.bg(rgb(selected)).text_color(rgb(p.accent))
-                    })
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(format!("Team: {name}")),
-                )
-            })
             .child(
-                button("profiles", "Profiles", p, cx, |t, _, _| {
+                button("team", "Team", p, cx, |t, _, _| {
+                    if !t.team().is_empty() {
+                        t.popup = Some(Popup::More);
+                    } else if let Some((id, _)) = t.next_team() {
+                        t.visit(t.switch_target(id))
+                    } else {
+                        t.visit("/team/new".into())
+                    }
+                })
+                .px(px(8.))
+                .h_full()
+                .when(!self.team().is_empty(), |d| {
+                    d.bg(rgb(selected)).text_color(rgb(p.accent))
+                })
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(team_name),
+            )
+            .child(
+                button("teams", "Teams menu", p, cx, |t, _, _| {
                     t.popup = Some(Popup::More)
                 })
                 .pr(px(3.))
@@ -478,7 +817,9 @@ impl Desktop {
         let top = -ui::scale::units(scroll.offset().y);
         let bottom = top + ui::scale::units(window.viewport_size().height);
         // Overview, three links and the workspace heading precede the groups.
-        let mut y = 40. + (if team_mode { 2. } else { 3. } + if pro { 1. } else { 0. }) * 30. + 36.;
+        let mut y = 40.
+            + (if team_mode { 2. } else { 3. } + if pro || team_projects { 1. } else { 0. }) * 30.
+            + 36.;
         let mut skipped = 0.;
         let mut nav = div()
             .id("navigation")
@@ -500,12 +841,13 @@ impl Desktop {
                 &format!("{}/tasks/active", self.team()),
                 TASKS,
             ))
+            .when(team_projects, |d| d.child(project_link()))
             .when(!team_mode, |d| {
                 d.child(link("Analytics", "/analytics", STATS))
             })
             .child(
                 group("Workspaces")
-                    .mt(px(4.))
+                    .mt(px(if team_mode { 10. } else { 4. }))
                     .mb(px(4.))
                     .child(fill())
                     .when(!team_mode, |d| {
@@ -521,7 +863,10 @@ impl Desktop {
                         )
                     }),
             );
-        for (parent, mut children) in self.board.families() {
+        if team_mode {
+            nav = nav.child(self.shared_workspaces(p, cx));
+        }
+        for (parent, mut children) in self.board.families().into_iter().filter(|_| !team_mode) {
             let path = format!("/workspaces/{}", parent.id);
             let folded = self.folded.contains(&parent.id);
             let target = f32::from(!folded);
@@ -834,13 +1179,7 @@ impl Desktop {
             .p(px(16.))
             .text_color(rgb(p.quiet))
             .child(brand)
-            .when(
-                self.client
-                    .team
-                    .as_ref()
-                    .is_some_and(|name| !name.trim().is_empty()),
-                |d| d.child(account),
-            )
+            .when(self.has_addon("teams"), |d| d.child(account))
             .child(nav)
             .child(footer)
     }
@@ -850,3 +1189,29 @@ const LOGO: &str = r#"<path stroke-width="2" d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2
 const PANO: &str = r#"<path stroke-width="1.5" transform="rotate(-5 12 12)" d="M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4"/>"#;
 const TASKS: &str = r#"<path stroke-width="1.5" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z"/>"#;
 const STATS: &str = r#"<path stroke-width="1.5" d="M4 20V10m5.33 10V4m5.34 16v-7M20 20V8"/>"#;
+
+#[std::prelude::v1::test]
+fn mode_switch_uses_shared_sections_and_remembers_each_destination() {
+    let mut app = Desktop::new("/settings".into(), true, false);
+    app.visit("/teams/red/issues/SKY-4".into());
+    assert_eq!(app.switch_target("blue"), "/teams/blue/projects");
+    assert_eq!(app.switch_target(""), "/settings");
+    assert_eq!(app.next_team().unwrap().0, "red");
+    app.visit("/teams/blue/settings".into());
+    assert_eq!(app.switch_target("red"), "/teams/red/issues/SKY-4");
+    app.visit("/teams/blue/pano/doc".into());
+    assert_eq!(app.switch_target("red"), "/teams/red/pano");
+    app.visit("/teams/blue/tasks/completed?member=u1".into());
+    assert_eq!(app.switch_target(""), "/tasks/completed");
+    app.visit("/teams/blue/tasks/active?workspace=observatory".into());
+    assert_eq!(
+        app.switch_target("red"),
+        "/teams/red/tasks/active?workspace=Observatory"
+    );
+    app.visit("/teams/blue/projects/a".into());
+    assert!(app.team_page_enabled());
+    app.connection.addons = vec!["teams".into()];
+    assert!(!app.team_page_enabled());
+    app.connection.addons = vec!["projects".into()];
+    assert!(!app.team_page_enabled());
+}

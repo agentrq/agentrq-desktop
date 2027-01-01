@@ -344,37 +344,6 @@ fn switch_machine_ranking() {
     assert_eq!(machine_links(&[], "")[0].1, "/machines");
     assert_eq!(machine_links(&vec![machines[0].clone(); 12], "").len(), 10);
 }
-fn personal_page(path: &str, board: &Board) -> String {
-    let path = path.split(['?', '#']).next().unwrap_or_default();
-    match path.split('/').nth(1) {
-        Some("kanban") => "/kanban".into(),
-        Some("pano") => "/pano".into(),
-        Some("tasks") => path.into(),
-        Some("workspaces")
-            if let Some(id) = path.split('/').nth(2)
-                && board.space(id).is_some() =>
-        {
-            format!("/workspaces/{id}")
-        }
-        _ => "/tasks/active".into(),
-    }
-}
-
-#[test]
-fn leaving_a_team_keeps_only_personal_destinations() {
-    let board = Board::demo();
-    for (from, to) in [
-        ("/kanban/chat/w1/t1", "/kanban"),
-        ("/pano/doc", "/pano"),
-        ("/tasks/completed?member=u1", "/tasks/completed"),
-        ("/workspaces/w0/tasks/t0", "/workspaces/w0"),
-        ("/workspaces/another", "/tasks/active"),
-        ("/projects/p1", "/tasks/active"),
-    ] {
-        assert_eq!(personal_page(from, &board), to);
-    }
-}
-
 fn row() -> Div {
     div().flex().items_center()
 }
@@ -582,6 +551,7 @@ impl Desktop {
         }
     }
     pub(crate) fn visit(&mut self, path: String) {
+        self.remember_mode();
         self.history.visit(&mut self.path, landing(path));
         self.route_changed();
         self.dismiss();
@@ -598,6 +568,7 @@ impl Desktop {
         self.toast = None;
     }
     fn back(&mut self, forward: bool) {
+        self.remember_mode();
         if !self.history.travel(&mut self.path, forward) && !forward {
             self.visit("/tasks/active".into())
         }
@@ -624,8 +595,8 @@ impl Desktop {
             .unwrap_or(id);
         let settings = format!("{team}/settings");
         let path = &self.path[team.len()..];
-        let back = personal_page(path, &self.board);
-        let editable = path.starts_with("/projects") || path.starts_with("/issues/");
+        let back = self.switch_target("");
+        let editable = sidebar::project_section(path) && self.has_addon("projects");
         row()
             .w_full()
             .flex_none()
@@ -1150,59 +1121,24 @@ impl Desktop {
                     ));
             }
             Popup::More => {
-                if self.team().is_empty()
-                    && router::resolve(&self.path).main == "V026"
-                    && let Some(key) = Key::from_path(&self.path)
-                {
-                    panel = panel.child(
-                        button("terminal", "Agent terminal", p, cx, move |t, _, _| {
-                            t.open_terminal(&key)
-                        })
-                        .h(px(32.))
-                        .px(px(8.))
-                        .child("Agent terminal"),
-                    );
+                if !self.team().is_empty() {
+                    panel = panel.child(link("Me".into(), self.switch_target("")));
                 }
-                if !self.demo {
-                    panel = panel
-                        .when(!self.titlebar.mac, |d| d.child(self.profile_list(p, cx)))
-                        .child(
-                            button("out", "Sign out", p, cx, |t, _, _| t.leave(Command::Logout))
-                                .p(px(8.))
-                                .child("Sign out"),
-                        );
-                    for (id, name) in &self.connection.teams {
-                        panel =
-                            panel.child(link(name.clone(), format!("/teams/{id}/tasks/active")));
-                    }
-                }
-                for (name, path) in
-                    screens::account::menu(self.team(), &self.connection.addons, self.demo)
-                {
-                    panel = panel.child(link(name.into(), path));
+                for (id, name) in &self.connection.teams {
+                    let target = if self.team() == format!("/teams/{id}") {
+                        self.path.clone()
+                    } else {
+                        self.switch_target(id)
+                    };
+                    panel = panel.child(link(name.clone(), target));
                 }
                 panel = panel
-                    .child(
-                        text(self.account.clone(), 14., 24., p.ink).font_weight(FontWeight::BOLD),
-                    )
-                    .child(link("Account settings".into(), "/settings".into()))
-                    .child(self.theme_picker(p, cx))
-                    .child(
-                        button("help", "Shortcuts", p, cx, |this, _, _| {
-                            this.popup = Some(Popup::Help)
-                        })
-                        .h(px(32.))
-                        .px(px(8.))
-                        .child("Keyboard shortcuts"),
-                    )
-                    .child(
-                        button("find", "Find a task", p, cx, |this, _, _| {
-                            this.popup = Some(Popup::Find)
-                        })
-                        .h(px(32.))
-                        .px(px(8.))
-                        .child("Find a task"),
-                    );
+                    .child(link("Create team".into(), "/team/new".into()))
+                    .child(link("Invitations".into(), "/invitations".into()));
+                if let Some((id, _)) = self.next_team() {
+                    panel =
+                        panel.child(link("Manage team".into(), format!("/teams/{id}/settings")));
+                }
             }
             Popup::Status => {
                 if let Some(key) = Key::from_path(&self.path) {
@@ -1494,7 +1430,11 @@ impl Render for Desktop {
         if w.focused(cx).is_none() {
             w.focus(&focus, cx)
         }
-        let route = router::resolve(&self.path);
+        let route = if self.team_page_enabled() {
+            router::resolve(&self.path)
+        } else {
+            router::resolve("/missing")
+        };
         if (compact && self.menu) || self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
             self.cancel_voice();
         }
@@ -1761,7 +1701,7 @@ impl Render for Desktop {
                 if !compact && route.chat.is_some() {
                     page = self.with_board_chat(page, p, w, cx);
                 }
-                if !self.team().is_empty() {
+                if !self.team().is_empty() && self.team_page_enabled() {
                     let top = width < 768.;
                     let bar = self.team_bar(p, top, cx);
                     page = column()

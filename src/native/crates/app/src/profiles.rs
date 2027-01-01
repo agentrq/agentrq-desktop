@@ -84,6 +84,29 @@ impl Connection {
         Self {
             live: list.profiles.iter().map(|p| p.id.clone()).collect(),
             profiles: list.profiles,
+            teams: vec![
+                ("red".into(), "Sky survey".into()),
+                ("blue".into(), "Observatory".into()),
+            ],
+            addons: vec!["teams".into(), "projects".into()],
+            shares: HashMap::from([(
+                "red".into(),
+                ["Kai Patel", "Ola Chen"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| client::routes::TeamWorkspace {
+                        id: Some(format!("w{i}")),
+                        name: Some("Observatory".into()),
+                        team_workspace_id: Some("sky".into()),
+                        owner: Some(client::routes::TeamOwner {
+                            user_id: Some(format!("u{i}")),
+                            name: Some(name.into()),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    })
+                    .collect(),
+            )]),
             ..Default::default()
         }
     }
@@ -240,27 +263,6 @@ impl Desktop {
             );
         } else {
             menu = menu.child(text(self.account.clone(), 13., 20., p.ink))
-        }
-        // Without a selected team the sidebar has no team switcher.
-        // Keep its creation and invitation links reachable on those accounts.
-        if self
-            .client
-            .team
-            .as_deref()
-            .is_none_or(|name| name.trim().is_empty())
-        {
-            for (name, path) in
-                screens::account::menu(self.team(), &self.connection.addons, self.demo)
-            {
-                menu = menu.child(
-                    button(path.clone(), name, p, cx, move |t, _, _| {
-                        t.visit(path.clone())
-                    })
-                    .h(px(32.))
-                    .px(px(3.))
-                    .child(text(name, 13., 19.5, p.button)),
-                );
-            }
         }
         menu = menu
             .child(separator())

@@ -217,8 +217,15 @@ impl Desktop {
         let team = !self.team().is_empty();
         self.team_filter
             .enter(screens::account::team_path(&self.path));
+        let shared = if team {
+            screens::account::query(&self.path, "workspace")
+        } else {
+            String::new()
+        };
+        let suffix = sidebar::workspace_query(&shared);
         let filter = filter(&self.path);
         let heading = match filter {
+            _ if !shared.is_empty() => shared.clone(),
             "active" | "completed" | "ongoing" => format!("{} Tasks", label(filter)),
             _ => label(filter).into(),
         };
@@ -251,9 +258,9 @@ impl Desktop {
                 .enumerate()
             {
                 let path = if id == "kanban" {
-                    format!("{}/kanban", self.team())
+                    format!("{}/kanban{suffix}", self.team())
                 } else {
-                    format!("{}/tasks/{id}", self.team())
+                    format!("{}/tasks/{id}{suffix}", self.team())
                 };
                 switch = switch.child(
                     button(
@@ -288,7 +295,7 @@ impl Desktop {
             toolbar = toolbar.child(switch)
         }
         if team {
-            let path = format!("{}/analytics", self.team());
+            let path = format!("{}/analytics{suffix}", self.team());
             toolbar = toolbar
                 .child(
                     button("team-analytics", "Team analytics", p, cx, move |t, _, _| {
@@ -303,6 +310,17 @@ impl Desktop {
                     .shadow(ui::theme::shadow_sm())
                     .child(icon(ui::icons::ANALYTICS, 14., p.quiet)),
                 )
+                .when(!shared.is_empty(), |d| {
+                    let skills = format!("{}/skills{suffix}", self.team());
+                    d.child(
+                        button("team-skills", "Skills", p, cx, move |t, _, _| {
+                            t.visit(skills.clone())
+                        })
+                        .size(px(32.))
+                        .justify_center()
+                        .child(icon(icons::SKILLS, 14., p.quiet)),
+                    )
+                })
                 .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)));
             for by in [Member, Workspace] {
                 let selected = self.team_filter.selected(by);
@@ -397,7 +415,12 @@ impl Desktop {
                 })
                 .filter(|(_, t)| {
                     !team
-                        || (self.team_filter.accepts(t)
+                        || ((shared.is_empty()
+                            || self.team_shares().iter().any(|w| {
+                                w.id.as_ref() == Some(&t.key.space)
+                                    && sidebar::shared_name(w) == shared
+                            }))
+                            && self.team_filter.accepts(t)
                             && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1")))
                 })
                 .map(|(i, _)| i)
@@ -427,7 +450,9 @@ impl Desktop {
         let mut stops: Vec<_> = items
             .iter()
             .enumerate()
-            .filter_map(|(index, (_, _, task))| task.map(|i| (index, tasks[i].key.path(&base))))
+            .filter_map(|(index, (_, _, task))| {
+                task.map(|i| (index, tasks[i].key.path(&base) + &suffix))
+            })
             .collect();
         let total = stops.len();
         if next.is_some() {
@@ -535,7 +560,7 @@ impl Desktop {
                                 .truncate(),
                             )
                     };
-                    let path = task.key.path(&format!("{}/tasks/{filter}", this.team()));
+                    let path = task.key.path(&format!("{}/tasks/{filter}", this.team())) + &suffix;
                     let waiting =
                         space.is_some_and(|s| s.asking) && task.status == "ongoing" && !task.human;
                     let activity = if waiting {

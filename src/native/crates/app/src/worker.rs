@@ -87,7 +87,7 @@ pub enum Update {
     Overview(Option<HashMap<String, Overview>>),
     Refresh,
     Team(String, Vec<Task>),
-    TeamSpaces(String, Vec<Space>),
+    TeamSpaces(String, Vec<Space>, Vec<r::TeamWorkspace>),
     Teams(Vec<(String, String)>),
     Links(Key, Vec<Link>),
     Plan(Key, Option<crate::conversation::plan::Plan>),
@@ -1047,13 +1047,11 @@ async fn online(
                 Command::Team(id) => {
                     state.team = id.clone();
                     if !id.is_empty() {
-                        if cfg!(target_os = "macos")
-                            && let Ok(reply) = r::get_teams_team_id_workspaces(&id).send(api).await
-                        {
-                            let spaces = reply
-                                .workspaces
-                                .unwrap_or_default()
-                                .into_iter()
+                        if let Ok(reply) = r::get_teams_team_id_workspaces(&id).send(api).await {
+                            let shares = reply.workspaces.unwrap_or_default();
+                            let spaces = shares
+                                .iter()
+                                .cloned()
                                 .filter_map(|w| {
                                     Some(Space {
                                         id: w.id?,
@@ -1073,7 +1071,9 @@ async fn online(
                                     })
                                 })
                                 .collect();
-                            let _ = out.send(Update::TeamSpaces(id.clone(), spaces)).await;
+                            let _ = out
+                                .send(Update::TeamSpaces(id.clone(), spaces, shares))
+                                .await;
                         }
                         match r::get_teams_team_id_tasks(&id).send(api).await {
                             Ok(resp) => {

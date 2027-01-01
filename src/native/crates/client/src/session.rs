@@ -287,6 +287,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn activation_reads_enabled_and_linked_addons_from_each_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut profiles = Profiles::with_lock(dir.path().into(), None).unwrap();
+        let mut servers = Vec::new();
+        for addons in [r#"["teams","projects"]"#, "[]"] {
+            let server = TestServer::start(move |r| match r.target.as_str() {
+                "/api/v1/auth/config" => reply("200 OK", &[], r#"{"rootLoginEnabled":true}"#),
+                "/api/v1/auth/user" => reply(
+                    "200 OK",
+                    &[],
+                    &format!(
+                        r#"{{"id":"a","addons":{addons},"linkedAddons":["teams","projects"]}}"#
+                    ),
+                ),
+                _ => reply("404 Not Found", &[], ""),
+            })
+            .await;
+            if !servers.is_empty() {
+                profiles.add("Second").unwrap();
+            }
+            profiles.choose(&server.url).await.unwrap();
+            servers.push((profiles.active().unwrap().id, server));
+        }
+        for i in [0, 1, 0] {
+            profiles.activate(&servers[i].0).unwrap();
+            let user = profiles.identify().await.unwrap();
+            assert_eq!(user.linked_addons.unwrap(), ["teams", "projects"]);
+            assert_eq!(user.addons.unwrap().len(), if i == 0 { 2 } else { 0 });
+        }
+    }
+
+    #[tokio::test]
     async fn isolated_persistent_and_locked() {
         let dir = tempfile::tempdir().unwrap();
         let server = TestServer::start(|r| match r.target.as_str() {
