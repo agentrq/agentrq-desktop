@@ -22,7 +22,7 @@ pub(super) fn options(
             .border_color(rgb(p.line))
     };
     let mut panel = column().p(px(16.)).gap(px(10.));
-    let mut row = actions();
+    let row = actions();
     match t.work.get("option") {
         "Fork" => {
             panel = panel.p(px(4.)).gap(px(2.));
