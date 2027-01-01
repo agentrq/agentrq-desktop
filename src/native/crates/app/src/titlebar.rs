@@ -152,10 +152,8 @@ fn dot(tab: &Tab, p: Palette) -> gpui::AnyElement {
 
 // GPUI focuses a button on mouse down and marks the event handled before
 // it reaches the drag region. Gaps and text leave the default action intact.
-fn control(button: Stateful<Div>, label: String, p: Palette) -> Stateful<Div> {
-    button
-        .flex_none()
-        .tooltip(ui::tooltip::title(label.clone()))
+fn control(button: Stateful<Div>, label: String) -> Stateful<Div> {
+    button.flex_none().tooltip(ui::tooltip::title(label))
 }
 
 impl Desktop {
@@ -271,7 +269,7 @@ impl Desktop {
                     )))
                 })
                 .child(div().min_w_0().truncate().child(tab.label));
-                nav = nav.child(control(item, tab.title, p));
+                nav = nav.child(control(item, tab.title));
             }
             if let Some((id, label)) = parent {
                 let index = count;
@@ -288,7 +286,7 @@ impl Desktop {
                 .mb(px(2.))
                 .justify_center()
                 .child(icon(PLUS, 14., p.muted));
-                nav = nav.child(control(plus, label, p));
+                nav = nav.child(control(plus, label));
             }
             fill().flex().h_full().items_end().child(nav)
         } else {
@@ -305,7 +303,7 @@ impl Desktop {
                 .truncate()
         };
         let round = |b: Stateful<Div>, label: String| {
-            control(b, label, p)
+            control(b, label)
                 .size(px(28.))
                 .rounded_full()
                 .justify_center()
