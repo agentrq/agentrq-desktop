@@ -221,7 +221,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .py(px(48.))
                 .gap(px(4.))
                 .child(text("No hooks registered",14.,20.,p.button).font_weight(FontWeight::SEMIBOLD))
-                .child(o.note("A registration gives a hook a URL of its own. Point your CI or any service at it, and each request it sends fires the events you route it to.").max_w(px(448.)).text_center().line_height(px(20.)))
+                .child(o.note("A registration gives a hook a URL of its own. Point GitHub, your CI or any service at it, and each request it sends fires the events you route it to.").max_w(px(448.)).text_center().line_height(px(20.)))
                 .child(o.primary("+  New registration", cx, new).mt(px(16.))),
         )
     } else if !regs.iter().any(matches) {

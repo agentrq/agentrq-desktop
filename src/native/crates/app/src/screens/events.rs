@@ -175,7 +175,18 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         .collect();
     events.sort_by_key(|v| s(&v["name"]));
     if list(&data["events"]).is_empty() {
-        return page.child(col().id("empty-actions").items_center().mt(px(80.)).gap(px(12.)).child(text("No events yet",14.,20.,p.button).font_weight(FontWeight::SEMIBOLD)).child(o.note("An event is a named signal. A hook fires it when an outside service calls, an agent with workspace publishEvent, and each of its triggers turns it into a task.").text_center().max_w(px(448.))).child(o.primary("+  New event",cx,new)));
+        return page.child(
+            o.nothing_yet(
+                "No events yet",
+                &[
+                    ("An event is a named signal. A hook fires it when an outside service calls, an agent with ", false),
+                    ("workspace publishEvent", true),
+                    (", and each of its triggers turns it into a task.", false),
+                ],
+                o.primary("+  New event", cx, new),
+            )
+            .mt(px(16.)),
+        );
     }
     if events.is_empty() {
         return page.child(o.note(format!("No event matches “{q}”.")).mt(px(24.)));

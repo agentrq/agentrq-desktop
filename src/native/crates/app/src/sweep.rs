@@ -820,6 +820,35 @@ fn writes(h: &Harness, from: usize) -> Vec<Seen> {
         .collect()
 }
 #[gpui::test]
+fn an_empty_list_explains_itself_in_a_centred_column(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    let searches = |tree: &Value| {
+        controls(tree).any(|a| {
+            a["role"] == "TextInput"
+                && a["label"]
+                    .as_str()
+                    .is_some_and(|label| label.starts_with("Search "))
+        })
+    };
+    for (path, search) in [("/events", true), ("/workflows", false)] {
+        h.mode(Empty);
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(860.)));
+        let tree = h.settle(&app, win, &rx);
+        assert_eq!(searches(&tree), search, "{path}");
+        let about = win.debug_bounds("empty-about").expect(path);
+        let list = win.debug_bounds("empty-actions").expect(path);
+        assert!(about.size.width <= px(448.), "{path}: {about:?}");
+        assert!(about.size.height > px(20.), "{path}: {about:?}");
+        let off = about.center().x - list.center().x;
+        assert!(off.abs() <= px(1.), "{path}: {off:?}");
+    }
+    h.mode(Normal);
+    let (app, win, rx) = h.open(cx, "/workflows", h.board().unwrap());
+    assert!(searches(&h.settle(&app, win, &rx)));
+}
+
+#[gpui::test]
 fn write_sweep(cx: &mut TestAppContext) {
     let h = Harness::new();
     let mut covered = Vec::new();

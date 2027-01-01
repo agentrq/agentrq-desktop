@@ -298,7 +298,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .items_start()
             .mb(px(20.))
             .child(title)
-            .child(o.primary("+   Add machine", cx, code).w(px(127.))),
+            .child(o.primary("+   Add machine", cx, code)),
     );
     if o.data["enrol"]["code"].is_string() {
         page = page.child(guide(o, cx).mb(px(12.)))

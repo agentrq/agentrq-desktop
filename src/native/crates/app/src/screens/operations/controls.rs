@@ -201,6 +201,28 @@ impl Ops {
             .map(|e| e.read(cx).value().trim().to_owned())
             .unwrap_or_default()
     }
+    /// A list with nothing in it yet: what it holds, and the way to the first.
+    pub(super) fn nothing_yet(
+        &self,
+        title: &'static str,
+        about: &[(&str, bool)],
+        first: Row,
+    ) -> Stateful<Div> {
+        col()
+            .id("empty-actions")
+            .debug_selector(|| "empty-actions".into())
+            .items_center()
+            .py(px(64.))
+            .child(text(title, 14., 20., self.p.button).font_weight(FontWeight::SEMIBOLD))
+            .child(
+                example(about, 12., 20., self.p.quiet)
+                    .debug_selector(|| "empty-about".into())
+                    .mt(px(4.))
+                    .max_w(px(448.))
+                    .text_center(),
+            )
+            .child(first.mt(px(20.)))
+    }
     pub(super) fn note(&self, msg: impl Into<SharedString>) -> Div {
         text(msg, 12., 18., self.p.quiet)
     }

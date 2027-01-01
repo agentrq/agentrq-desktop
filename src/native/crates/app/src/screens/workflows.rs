@@ -159,25 +159,25 @@ fn configured(w: &Value) -> bool {
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let p = o.p;
     let new = |o: &mut Ops, _: &mut Cx| o.open("New workflow", json!({}));
-    let mut page = col()
-        .flex_none()
-        .child(
-            line()
-                .items_start()
-                .mb(px(24.))
-                .child(o.title(
-                    "Workflows",
-                    "Events and workspaces chained into one named pipeline.",
-                ))
-                .child(
-                    o.primary(if o.narrow { "+" } else { "+  New workflow" }, cx, new)
-                        .aria_label("New workflow")
-                        .when(o.panel.is_empty(), |d| {
-                            d.tooltip(ui::tooltip::title("New workflow (C)"))
-                        }),
-                ),
-        )
-        .child(line().justify_end().child(o.search("workflows", cx)));
+    let mut page = col().flex_none().child(
+        line()
+            .items_start()
+            .mb(px(24.))
+            .child(o.title(
+                "Workflows",
+                "Events and workspaces chained into one named pipeline.",
+            ))
+            .child(
+                o.primary(if o.narrow { "+" } else { "+  New workflow" }, cx, new)
+                    .aria_label("New workflow")
+                    .when(o.panel.is_empty(), |d| {
+                        d.tooltip(ui::tooltip::title("New workflow (C)"))
+                    }),
+            ),
+    );
+    if !list(&o.data["workflows"]).is_empty() {
+        page = page.child(line().justify_end().child(o.search("workflows", cx)))
+    }
     if o.panel == "New workflow" {
         page = page.child(editor(o, cx))
     }
@@ -188,15 +188,15 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let data = &o.data;
     let all = list(&data["workflows"]);
     if all.is_empty() {
-        return page.child(
-            col().id("empty-actions")
-                .items_center()
-                .gap(px(12.))
-                .py(px(64.))
-                .child("No workflows yet")
-                .child(o.note("A workflow chains events and workspaces: each step turns an event into a task in a workspace, and the event that task fires leads to the next. Your supervisor agent builds them with its workflows tool."))
-                .child(o.primary("+  New workflow", cx, new)),
-        );
+        return page.child(o.nothing_yet(
+            "No workflows yet",
+            &[
+                ("A workflow chains events and workspaces: each step turns an event into a task in a workspace, and the event that task fires leads to the next. Your supervisor agent builds them with its ", false),
+                ("workflows", true),
+                (" tool.", false),
+            ],
+            o.primary("+  New workflow", cx, new),
+        ));
     }
     let slot = |t: String, w: f32| text(t, 12., 16., p.quiet).truncate().w(px(w)).text_right();
     let mut rows = col().mx(px(-8.));
