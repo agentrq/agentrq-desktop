@@ -5,6 +5,12 @@
 //! Share the platform input connection between composer and single-line fields.
 //! Subscribe to EditorEvent for intent. Owners decide when to clear a submitted draft.
 mod buffer;
+mod commands;
+mod pointer;
+#[cfg(test)]
+mod tests;
+use commands::*;
+pub use pointer::click_range;
 mod layout;
 use crate::scale::px;
 use crate::{
@@ -69,7 +75,14 @@ pub struct Editor {
     scroll: Point<Pixels>,
     active: usize,
     dismissed: bool,
-    dragging: bool,
+    drag: Option<pointer::Drag>,
+    menu: Option<Point<Pixels>>,
+    killed: String,
+    column: Option<Pixels>,
+    pub(crate) readonly: bool,
+    pub(crate) toolbar: bool,
+    pub(crate) compact: bool,
+    mac: bool,
     manual_scroll: bool,
 }
 impl Focusable for Editor {
@@ -100,7 +113,14 @@ impl Editor {
             scroll: Default::default(),
             active: 0,
             dismissed: false,
-            dragging: false,
+            drag: None,
+            menu: None,
+            killed: String::new(),
+            column: None,
+            readonly: false,
+            toolbar: false,
+            compact: false,
+            mac: cfg!(target_os = "macos"),
             manual_scroll: false,
         }
     }
@@ -108,11 +128,15 @@ impl Editor {
         &self.buffer.current.text
     }
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.buffer.current.anchor = 0;
-        self.buffer.current.cursor = self.value().len();
+        self.select(0, false);
+        self.select(self.value().len(), true);
+        self.publish_selection(cx);
         cx.notify();
     }
     pub fn set_value(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.column = None;
+        self.drag = None;
+        self.menu = None;
         self.buffer = Buffer::default();
         self.buffer.current.text = self.normalize(value);
         if !matches!(self.mode, Mode::TextArea(_)) {
@@ -139,6 +163,7 @@ impl Editor {
         }
     }
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.column = None;
         self.manual_scroll = false;
         self.active = 0;
         self.dismissed = false;
@@ -186,9 +211,19 @@ impl Editor {
         }
     }
     fn row(&self, index: usize) -> usize {
-        self.rows
+        let i = self
+            .rows
             .partition_point(|line| line.range.start <= index)
-            .saturating_sub(1)
+            .saturating_sub(1);
+        if self.buffer.current.upstream
+            && self.buffer.current.cursor == index
+            && i > 0
+            && self.rows[i - 1].range.end == index
+        {
+            i - 1
+        } else {
+            i
+        }
     }
     fn line_height(&self) -> f32 {
         if let Some(style) = self.inline {
@@ -219,6 +254,8 @@ impl Editor {
         if !self.value().is_char_boundary(to) {
             return;
         }
+        self.column = None;
+        self.buffer.current.upstream = false;
         self.buffer.current.cursor = to;
         if !extend {
             self.buffer.current.anchor = to
@@ -228,102 +265,52 @@ impl Editor {
         self.dismissed = false;
     }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        if self.disabled || self.buffer.marked.is_some() {
+        let k = &e.keystroke;
+        let mac = self.mac;
+        if self.disabled {
             return;
         }
-        let k = &e.keystroke;
+        if self.buffer.marked.is_some() {
+            cx.stop_propagation();
+            return;
+        }
         let key = k.key.as_str();
-        let s = &self.buffer.current;
-        let range = s.selection();
+        let m = k.modifiers;
         let options = self.options();
-        let shift = k.modifiers.shift;
-        if k.modifiers.control || k.modifiers.platform {
-            match key {
-                "a" => self.select_all(cx),
-                "x" | "c" if !range.is_empty() => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(self.value()[range].into()));
-                    if key == "x" {
-                        self.buffer.edit(None, "");
-                        self.changed(cx)
-                    }
-                }
-                "v" => {
-                    if let Some(item) = cx.read_from_clipboard() {
-                        self.paste(item, w, cx)
-                    }
-                }
-                "z" | "y" => {
-                    self.buffer.history(shift || key == "y");
-                    self.changed(cx)
-                }
-                "enter" if self.mode == Mode::Composer => self.submit(cx),
-                _ => return,
+        if self.menu.take().is_some() && key == "escape" {
+            cx.notify()
+        } else if let Some(cmd) = command(k, mac).filter(|_| {
+            options.is_empty()
+                || !matches!(key, "up" | "down")
+                || m.shift
+                || m.alt
+                || m.control
+                || m.platform
+        }) {
+            self.execute(cmd, m.shift, w, cx);
+            if matches!(cmd, Command::Move(..)) {
+                self.publish_selection(cx)
             }
-        } else if !options.is_empty() && matches!(key, "up" | "down" | "enter" | "escape") {
+        } else if (m.control || m.platform) && key == "enter" && self.mode == Mode::Composer {
+            self.submit(cx)
+        } else if m.control || m.alt || m.platform {
+            return;
+        } else if !options.is_empty() && matches!(key, "up" | "down" | "enter" | "tab" | "escape") {
             let n = options.len();
             match key {
                 "escape" => self.dismissed = true,
-                "enter" => self.choose(options[self.active % n].clone(), w, cx),
+                "enter" | "tab" => self.choose(options[self.active % n].clone(), w, cx),
                 "up" => self.active = (self.active + n - 1) % n,
                 _ => self.active = (self.active + 1) % n,
             }
-        } else {
-            let i = self.row(s.cursor);
-            match key {
-                "enter" if matches!(self.mode, Mode::TextArea(_) | Mode::Composer) => {
-                    self.buffer.edit(None, "\n");
-                    self.changed(cx)
-                }
-                "enter" => self.submit(cx),
-                "left" | "right" => {
-                    let right = key == "right";
-                    let to = if !shift && !range.is_empty() {
-                        if right { range.end } else { range.start }
-                    } else {
-                        s.adjacent(right)
-                    };
-                    self.select(to, shift)
-                }
-                "up" | "down" if self.mode != Mode::Field => {
-                    let target = if key == "up" {
-                        i.saturating_sub(1)
-                    } else {
-                        i + 1
-                    };
-                    let x = self.position(s.cursor).x;
-                    self.select(
-                        self.rows
-                            .get(target)
-                            .map_or(self.value().len(), |r| r.hit(x)),
-                        shift,
-                    )
-                }
-                "home" | "end" => {
-                    if let Some(row) = self.rows.get(i) {
-                        self.select(
-                            if key == "home" {
-                                row.range.start
-                            } else {
-                                row.range.end
-                            },
-                            shift,
-                        )
-                    }
-                }
-                "backspace" | "delete" => {
-                    let other = s.adjacent(key == "delete");
-                    let r = if range.is_empty() {
-                        s.cursor.min(other)..s.cursor.max(other)
-                    } else {
-                        range
-                    };
-                    if !r.is_empty() {
-                        self.buffer.edit(Some(r), "");
-                        self.changed(cx)
-                    }
-                }
-                _ => return,
+        } else if key == "enter" && !self.compact {
+            if self.mode == Mode::Field {
+                self.submit(cx)
+            } else {
+                self.insert("\n", cx)
             }
+        } else {
+            return;
         }
         w.prevent_default();
         cx.stop_propagation();
@@ -335,7 +322,7 @@ impl Editor {
         s: &str,
         cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        if self.disabled {
+        if self.disabled || self.readonly {
             return None;
         }
         let bytes = match r {
@@ -348,8 +335,8 @@ impl Editor {
     }
 }
 impl EntityInputHandler for Editor {
-    fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
-        if self.disabled {
+    fn paste(&mut self, item: ClipboardItem, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled || self.readonly {
             return;
         }
         if self.mode == Mode::Composer
@@ -360,7 +347,7 @@ impl EntityInputHandler for Editor {
         {
             cx.emit(EditorEvent::Attach(item.into_entries().collect()));
         } else if let Some(text) = item.text() {
-            self.replace_text_in_range(None, &text, w, cx);
+            self.insert(&text, cx);
         }
     }
     fn text_for_range(
@@ -494,7 +481,7 @@ impl Editor {
                 .line
                 .paint(pos, px(self.line_height()), TextAlign::Left, None, w, cx);
         }
-        if focus && selection.is_empty() {
+        if focus && !self.readonly && selection.is_empty() {
             w.paint_quad(fill(
                 Bounds::new(
                     origin + self.position(selection.start),
@@ -547,6 +534,7 @@ impl Render for Editor {
         } else {
             self.scroll.x.min(caret.x).max(caret.x + px(1.) - width)
         };
+        self.autoscroll(w, cx);
         let view = cx.entity();
         let handle = self.handle.clone();
         let input = canvas(
@@ -563,7 +551,10 @@ impl Render for Editor {
                     }
                     this.bounds = bounds;
                     this.paint(bounds, w, cx);
-                    if !this.disabled {
+                    if this.drag.is_some() {
+                        this.listen_drag(&view, w)
+                    }
+                    if !this.disabled && !this.readonly {
                         w.handle_input(&handle, ElementInputHandler::new(bounds, view.clone()), cx)
                     }
                 });
@@ -582,13 +573,14 @@ impl Render for Editor {
                 d.aria_description(error)
                     .a11y_synthetic_children(crate::rows::invalid)
             })
+            .when(self.readonly, |d| d.aria_description("Read only"))
             .when(self.disabled, |d| {
                 d.aria_description("Disabled")
                     .a11y_synthetic_children(crate::rows::disabled)
             })
             // The outer field already paints its focus border. A shadow on
             // the transparent text canvas fills it with the focus colour.
-            .when(self.inline.is_some(), |d| {
+            .when(self.inline.is_some() && !self.compact, |d| {
                 d.bg(rgb(p.stage)).focus_visible(crate::rows::focus_ring)
             })
             .aria_value(self.value().to_owned())
@@ -607,29 +599,40 @@ impl Render for Editor {
                             cx.notify()
                         }
                     }))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::pointer_down))
                     .on_mouse_down(
-                        MouseButton::Left,
+                        MouseButton::Right,
                         cx.listener(|v, e: &MouseDownEvent, w, cx| {
                             w.focus(&v.handle, cx);
-                            v.dragging = true;
-                            v.select(v.hit(e.position), e.modifiers.shift);
+                            let at = v.hit(e.position);
+                            if !v.buffer.current.selection().contains(&at) {
+                                v.select(at, false)
+                            }
+                            v.menu = Some(e.position);
+                            w.prevent_default();
+                            cx.stop_propagation();
                             cx.notify()
                         }),
                     )
-                    .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _, cx| {
-                        if e.dragging() && v.dragging {
-                            v.select(v.hit(e.position), true);
-                            cx.notify()
-                        }
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|v, _, _, _| v.dragging = false),
-                    )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(|v, _, _, _| v.dragging = false),
-                    )
+                    .when(cfg!(target_os = "linux"), |d| {
+                        d.on_mouse_down(
+                            MouseButton::Middle,
+                            cx.listener(|v, e: &MouseDownEvent, w, cx| {
+                                #[cfg(target_os = "linux")]
+                                if !v.readonly
+                                    && let Some(text) =
+                                        cx.read_from_primary().and_then(|i| i.text())
+                                {
+                                    w.focus(&v.handle, cx);
+                                    v.select(v.hit(e.position), false);
+                                    v.insert(&text, cx);
+                                    cx.stop_propagation()
+                                }
+                            }),
+                        )
+                    })
+                    .on_mouse_up(MouseButton::Left, cx.listener(|v, _, _, _| v.drag = None))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|v, _, _, _| v.drag = None))
             })
             .overflow_hidden()
             .relative()
@@ -639,9 +642,15 @@ impl Render for Editor {
                     d.child(
                         crate::rows::text(
                             hint,
-                            14.,
-                            20.,
-                            if p.stage == DARK.stage {
+                            self.inline.map_or(14., |v| v.size),
+                            line_height,
+                            if self.toolbar {
+                                if p.stage == DARK.stage {
+                                    0x71717b
+                                } else {
+                                    0x99a1af
+                                }
+                            } else if p.stage == DARK.stage {
                                 0x52525c
                             } else {
                                 p.muted
@@ -652,7 +661,11 @@ impl Render for Editor {
                     )
                 },
             )
-            .child(input);
+            .child(input)
+            .when_some(self.menu, |d, pos| d.child(self.context_menu(pos, cx)));
+        if self.compact {
+            return div().w_full().min_w_0().child(field);
+        }
         let dark = p.stage == DARK.stage;
         let options = if !self.disabled {
             self.options()

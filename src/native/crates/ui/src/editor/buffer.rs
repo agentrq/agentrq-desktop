@@ -10,6 +10,8 @@ pub(super) struct Snapshot {
     pub text: String,
     pub anchor: usize,
     pub cursor: usize,
+    // At a soft wrap the same offset belongs to two visual rows.
+    pub upstream: bool,
 }
 
 impl Snapshot {
@@ -85,6 +87,7 @@ impl Buffer {
         self.current.text.replace_range(r, s);
         self.current.anchor = inserted.end;
         self.current.cursor = inserted.end;
+        self.current.upstream = false;
         self.marked = None;
         Some(inserted)
     }
@@ -112,7 +115,7 @@ impl Buffer {
         self.current.cursor = caret;
         true
     }
-    pub fn history(&mut self, redo: bool) {
+    pub fn history(&mut self, redo: bool) -> bool {
         let (from, to) = if redo {
             (&mut self.redo, &mut self.undo)
         } else {
@@ -121,6 +124,9 @@ impl Buffer {
         if let Some(snapshot) = from.pop() {
             to.push(std::mem::replace(&mut self.current, snapshot));
             self.marked = None;
+            true
+        } else {
+            false
         }
     }
 }
