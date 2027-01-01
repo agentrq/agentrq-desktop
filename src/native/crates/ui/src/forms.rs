@@ -4,6 +4,7 @@
 
 //! Standalone fields and controlled toggles. Schedule values are local wall times.
 //! The owner supplies today's date and handles timezone conversion on submit.
+use crate::popover::Opener;
 use crate::scale::px;
 use crate::{
     editor::{Editor, EditorEvent, Mode},
@@ -1201,7 +1202,7 @@ impl Render for Select {
                 )
                 .track_focus(&self.handle)
                 .role(Role::ComboBox)
-                .aria_expanded(self.picker.open)
+                .opener(self.picker.open, cx.listener(|v, _, w, cx| v.toggle(w, cx)))
                 .aria_value(self.picker.label())
                 .when(self.bare.is_none(), |d| d.w_full())
                 .when(self.bare.is_some(), |d| d.h(px(15.)).rounded(px(2.)))

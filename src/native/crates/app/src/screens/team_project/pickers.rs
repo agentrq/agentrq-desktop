@@ -5,6 +5,7 @@
 //! Form selectors, issue relationships and filter menus.
 
 use super::*;
+use ui::popover::Opener;
 
 pub(in crate::screens) struct PropertyField {
     options: Vec<(String, String)>,
@@ -111,7 +112,13 @@ pub(super) fn filter_choice(
                     p.choices.insert("menu".into(), key.into());
                 }
             })
-            .aria_expanded(open)
+            .opener(
+                open,
+                cx.listener(|p, _, _, cx| {
+                    p.choices.remove("menu");
+                    cx.notify()
+                }),
+            )
             .on_key_down(ui::rows::tab_arrows(0, if open { count } else { 1 }))
             .border_1()
             .border_color(rgb(p.p.line))

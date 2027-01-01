@@ -389,7 +389,7 @@ impl Render for DateInput {
             cx.listener(|v, _, w, cx| v.toggle(w, cx)),
         )
         .track_focus(&self.trigger)
-        .aria_expanded(self.open)
+        .opener(self.open, cx.listener(|v, _, w, cx| v.toggle(w, cx)))
         .aria_value(shown.clone())
         .justify_start()
         .w_full()

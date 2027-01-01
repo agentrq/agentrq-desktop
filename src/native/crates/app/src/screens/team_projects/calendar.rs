@@ -5,6 +5,7 @@
 //! Date fields, calendar navigation and date range checks.
 
 use super::*;
+use ui::popover::Opener;
 
 use chrono::{Datelike, Days, Months, NaiveDate};
 
@@ -150,7 +151,14 @@ fn date_control(
             }
         },
     )
-    .aria_expanded(open)
+    .opener(
+        open,
+        cx.listener(|p, _, _, cx| {
+            p.choices.remove("calendar");
+            p.choices.remove("day-version");
+            cx.notify()
+        }),
+    )
     .when(inline, |d| {
         let late = key == "targetDate"
             && selected.is_some_and(|v| v < today)

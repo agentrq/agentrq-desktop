@@ -6,6 +6,7 @@
 
 use super::*;
 use std::rc::Rc;
+use ui::popover::Opener;
 
 pub(in crate::screens) fn project_issues() -> Value {
     let mut out = vec![];
@@ -649,8 +650,13 @@ fn issue_row(
     .absolute()
     .right(px(6.))
     .top(px(6.))
-    .tab_stop(false)
-    .aria_expanded(open);
+    .opener(
+        open,
+        cx.listener(|p, _, _, cx| {
+            p.choices.remove("moving");
+            cx.notify()
+        }),
+    );
     div()
         .relative()
         .group("issue-card")

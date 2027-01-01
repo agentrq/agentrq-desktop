@@ -1013,9 +1013,16 @@ impl Desktop {
                 d.tooltip(ui::tooltip::title(label))
             })
             .when(matches!(label, "Color" | "Make it a task"), |d| {
-                d.aria_expanded(open == Some(label))
-                    .relative()
-                    .child(anchor.measure())
+                d.opener(
+                    open == Some(label),
+                    cx.listener(|t, _, _, cx| {
+                        t.commands = None;
+                        t.pages.notes.menu = None;
+                        cx.notify()
+                    }),
+                )
+                .relative()
+                .child(anchor.measure())
             })
             .child(icon(svg, 16., color.muted()));
             foot = if disabled {

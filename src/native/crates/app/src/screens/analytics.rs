@@ -884,7 +884,7 @@ fn date_input(t: &Desktop, field: &'static str, p: Palette, cx: &Cx) -> Div {
         button(field,format!("{field} {label}"),p,cx,move|t,_,_|{
             t.work.set("calendar",if active {""} else {field});
             t.work.set("cursor-date",date.to_string());
-        }).w_full().h(px(24.)).justify_between()
+        }).opener(active,cx.listener(|t,_,_,cx|{t.work.set("calendar","");cx.notify()})).w_full().h(px(24.)).justify_between()
         .child(text(label,10.,15.,p.ink).font_weight(FontWeight::BLACK))
         .child(ui::icons::icon(r#"<g stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M7 3v4m10-4v4"/></g>"#,13.,p.quiet)));
     if !active {

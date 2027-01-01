@@ -514,7 +514,7 @@ impl Render for Overlay {
         let mut backdrop = div()
             .absolute()
             .inset_0()
-            .occlude()
+            .when(!menu, |d| d.occlude())
             .track_focus(&self.root)
             .on_key_down(cx.listener(Self::key))
             .on_action(cx.listener(|v, _: &Next, w, cx| v.tab(false, w, cx)))
@@ -522,18 +522,23 @@ impl Render for Overlay {
             .flex()
             .justify_center()
             .items_center()
-            .child(div().absolute().inset_0().on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|v, _, w, cx| {
-                    cx.stop_propagation();
-                    v.close(Outcome::Dismissed, w, cx)
-                }),
-            ));
+            .when(!menu, |d| {
+                d.child(div().absolute().inset_0().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|v, _, w, cx| {
+                        cx.stop_propagation();
+                        v.close(Outcome::Dismissed, w, cx)
+                    }),
+                ))
+            });
         if !menu {
             backdrop = backdrop.bg(rgba(0x10182899))
         }
         let mut card = div()
             .id("overlay")
+            .when(menu, |d| {
+                d.on_mouse_down_out(cx.listener(|v, _, w, cx| v.close(Outcome::Dismissed, w, cx)))
+            })
             .occlude()
             .role(if menu { Role::Menu } else { Role::Dialog })
             .aria_label(self.options.title.clone())

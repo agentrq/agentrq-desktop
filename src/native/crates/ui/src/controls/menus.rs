@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use super::*;
+use crate::popover::Opener;
 
 #[derive(Clone, Copy)]
 enum Menu {
@@ -93,7 +94,10 @@ impl Controls {
             .control(Action::Picker, Role::Button, "Workspace", cx)
             .w(anchor.size.width)
             .h(anchor.size.height)
-            .aria_expanded(self.picker.open)
+            .opener(
+                self.picker.open,
+                cx.listener(|v, _, w, cx| v.activate(Action::Picker, w, cx)),
+            )
             .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, w, cx| {
                 let k = &ev.keystroke;
                 if this.state == "disabled" {
@@ -467,7 +471,10 @@ impl Controls {
         let amber = if self.dark { 0xffb900 } else { 0xbb4d00 };
         let trigger = self
             .control(Action::Wait, Role::Button, "Wait for other tasks", cx)
-            .aria_expanded(self.wait_open)
+            .opener(
+                self.wait_open,
+                cx.listener(|v, _, w, cx| v.activate(Action::Wait, w, cx)),
+            )
             .aria_description(format!("{count} tasks"))
             .gap(px(4.))
             .w(px(width))

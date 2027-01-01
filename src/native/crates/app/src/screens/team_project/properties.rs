@@ -5,6 +5,7 @@
 //! Inline project property menus and versioned edits.
 
 use super::*;
+use ui::popover::Opener;
 
 use gpui::{Focusable, KeyDownEvent, Window};
 use ui::{
@@ -185,7 +186,10 @@ pub(super) fn property_menu(
         .track_focus(&focus)
         .role(Role::ComboBox)
         .aria_label(label(key))
-        .aria_expanded(open)
+        .opener(
+            open,
+            cx.listener(|p, _, w, cx| close_property(p, None, w, cx)),
+        )
         .flex_nowrap()
         .when(key == "lead", |d| {
             d.max_w(px(if p.small { 232. } else { 320. }))

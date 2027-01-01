@@ -4,6 +4,7 @@
 
 //! Workspace and project selection for triggers.
 use super::*;
+use ui::popover::Opener;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Destination {
@@ -321,7 +322,7 @@ impl Render for TargetPicker {
                     p.stage
                 }))
                 .role(Role::ComboBox)
-                .aria_expanded(open)
+                .opener(open, cx.listener(|v, _, w, cx| v.toggle(w, cx)))
                 .aria_value(label.clone())
                 .w_full()
                 .h(px(42.))

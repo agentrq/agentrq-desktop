@@ -403,7 +403,15 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                 .bg(rgb(p.stage))
                 .shadow(theme::shadow_sm())
                 .when(!expanded, |d| d.tooltip(ui::tooltip::title(label)))
-                .when(label == "Filters", |d| d.aria_expanded(expanded))
+                .when(label == "Filters", |d| {
+                    d.opener(
+                        expanded,
+                        cx.listener(|t, _, _, cx| {
+                            t.work.set("filters", "false");
+                            cx.notify()
+                        }),
+                    )
+                })
                 .when(label == "Filters" && expanded, |d| {
                     d.border_color(rgb(p.accent))
                         .bg(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
@@ -422,6 +430,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
         if expanded {
             mobile = mobile.child(gpui::deferred(
                 tabs.id("workspace-filters")
+                    .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                        t.work.set("filters", "false");
+                        cx.notify()
+                    }))
                     .absolute()
                     .top(px(40.))
                     .left_0()
