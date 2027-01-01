@@ -118,6 +118,9 @@ pub struct Chat {
     // A folded request may be trusted for future calls only after a full reading.
     pub reviewed: HashMap<String, bool>,
     pub delayed_labels: HashSet<String>,
+    /// Where the status steps are scrolled to, and the number of steps and
+    /// the width the newest was last brought into view for.
+    pub steps: (gpui::ScrollHandle, usize, gpui::Pixels),
     pub worked: HashMap<usize, i64>,
     pub toolbar_focus: HashMap<String, gpui::FocusHandle>,
     pub reaction_for: Option<String>,

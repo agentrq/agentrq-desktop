@@ -2480,8 +2480,11 @@ impl Desktop {
             })
             .detach();
         }
+        let steps = &mut thread.chat.steps;
         let reply = reply
-            .when(i == 0, |d| d.child(timeline(m, p, narrow, pending, clock)))
+            .when(i == 0, |d| {
+                d.child(timeline(m, p, narrow, pending, clock, steps))
+            })
             .children(tools.map(|items| {
                 row()
                     .relative()
@@ -2836,6 +2839,57 @@ thread_local! {
 }
 
 #[gpui::test]
+fn status_steps_never_overlap_and_show_the_newest(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    for (count, width) in [
+        (1, 1280.),
+        (3, 1280.),
+        (12, 1280.),
+        (40, 1280.),
+        (12, 1060.),
+    ] {
+        let (_, cx) = cx.add_window_view(|_, _| {
+            let mut d = Desktop::new(path.into(), true, false);
+            let mut thread = crate::model::demo_thread(&key);
+            let start = chrono::Utc::now() - chrono::Duration::days(3);
+            let steps = (0..count)
+                .map(|i| {
+                    serde_json::json!({
+                        "toState": if i % 2 == 0 { "ongoing" } else { "needsinput" },
+                        "createdAt": (start + chrono::Duration::minutes(i * 11)).to_rfc3339(),
+                    })
+                })
+                .collect::<Vec<_>>();
+            thread.messages[0].metadata = serde_json::json!({ "transitions": steps });
+            d.threads.insert(key.clone(), thread);
+            d
+        });
+        cx.simulate_resize(gpui::size(px(width), px(860.)));
+        for _ in 0..3 {
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx)
+            });
+        }
+        let bounds = |cx: &mut gpui::VisualTestContext, name: String| {
+            cx.debug_bounds(Box::leak(name.into_boxed_str()))
+        };
+        let strip =
+            bounds(cx, "task-steps".into()).unwrap_or_else(|| panic!("no steps: {count} {width}"));
+        for i in 0..count {
+            let time = bounds(cx, format!("step-time-{i}")).expect("a time");
+            if let Some(next) = bounds(cx, format!("step-{}", i + 1)) {
+                assert!(time.right() + px(4.) <= next.left(), "{count} {width} {i}");
+            }
+        }
+        let last = bounds(cx, format!("step-{}", count - 1)).unwrap();
+        assert!(last.left() >= strip.left(), "{count} {width}");
+        assert!(last.right() <= strip.right() + px(1.), "{count} {width}");
+    }
+}
+
+#[gpui::test]
 fn timeline_sleeps_only_when_hidden(cx: &mut gpui::TestAppContext) {
     let path = "/tasks/active/w0/t0";
     let key = Key::from_path(path).unwrap();
@@ -3104,7 +3158,79 @@ fn pending_only_recolors_the_current_open_segment() {
     }
 }
 
-fn timeline(m: &Message, p: Palette, narrow: bool, pending: bool, clock: AccountClock) -> Div {
+/// Who worked, as the latest step that names an agent and its model says.
+fn worked_label(states: &[serde_json::Value]) -> String {
+    let verb = if states.last().is_some_and(|s| s["toState"] == "ongoing") {
+        "working"
+    } else {
+        "worked"
+    };
+    let named = |item: &serde_json::Value, key: &str| {
+        item[key]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    };
+    let Some((item, agent)) = states
+        .iter()
+        .rev()
+        .find_map(|item| Some((item, named(item, "agent")?)))
+    else {
+        return verb.to_uppercase();
+    };
+    let model = named(item, "agentModel").map_or_else(String::new, |model| format!(" ({model})"));
+    format!("{agent}{model} {verb}").to_uppercase()
+}
+
+#[test]
+fn worked_label_names_the_latest_agent() {
+    let mut steps = vec![serde_json::json!({"toState":"notstarted"})];
+    assert_eq!(worked_label(&steps), "WORKED");
+    steps.push(serde_json::json!({"toState":"ongoing","agent":"first","agentModel":"one"}));
+    assert_eq!(worked_label(&steps), "FIRST (ONE) WORKING");
+    steps.push(serde_json::json!({"toState":"blocked","agent":"second","agentModel":""}));
+    steps.push(serde_json::json!({"toState":"completed","agent":""}));
+    assert_eq!(worked_label(&steps), "SECOND WORKED");
+}
+
+/// The side of the status steps where more of them are scrolled out of view.
+fn steps_fade(scroll: &gpui::ScrollHandle, left: bool, stage: u32) -> Div {
+    let scroll = scroll.clone();
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(24.))
+        .map(|d| if left { d.left_0() } else { d.right_0() })
+        .child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, w, _| {
+                    let (at, most) = (-scroll.offset().x, scroll.max_offset().x);
+                    let more = if left { at } else { most - at };
+                    if more > px(1.) {
+                        let clear = gpui::linear_color_stop(rgb(stage).opacity(0.), 1.);
+                        let full = gpui::linear_color_stop(rgb(stage), 0.);
+                        let angle = if left { 90. } else { 270. };
+                        w.paint_quad(gpui::fill(
+                            bounds,
+                            gpui::linear_gradient(angle, full, clear),
+                        ));
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
+fn timeline(
+    m: &Message,
+    p: Palette,
+    narrow: bool,
+    pending: bool,
+    clock: AccountClock,
+    steps: &mut (gpui::ScrollHandle, usize, gpui::Pixels),
+) -> Div {
     let Some(states) = m.metadata["transitions"]
         .as_array()
         .filter(|a| !a.is_empty())
@@ -3122,6 +3248,24 @@ fn timeline(m: &Message, p: Palette, narrow: bool, pending: bool, clock: Account
             ))
         })
         .collect::<Vec<_>>();
+    // A row that is too long starts at its newest step, and stays where it is
+    // scrolled to until a step is added or its width changes.
+    let width = steps.0.bounds().size.width;
+    if (steps.1, steps.2) != (times.len(), width) {
+        let shown = if narrow {
+            times.len().min(6)
+        } else {
+            times.len()
+        };
+        steps.0.scroll_to_item(shown.saturating_sub(1));
+        (steps.1, steps.2) = (times.len(), width);
+    }
+    // Darker on white than the dot, so that the words can be read.
+    let waiting_ink = if p.stage == theme::DARK.stage {
+        p.pending
+    } else {
+        0xd08700
+    };
     let mut worked = 0;
     let mut blocked = 0;
     let mut waiting = 0;
@@ -3129,6 +3273,7 @@ fn timeline(m: &Message, p: Palette, narrow: bool, pending: bool, clock: Account
         .id("task-timeline")
         .min_w_0()
         .overflow_x_scroll()
+        .track_scroll(&steps.0)
         .items_start()
         .flex_1();
     let mut total = row().flex_none().gap(px(4.));
@@ -3160,7 +3305,7 @@ fn timeline(m: &Message, p: Palette, narrow: bool, pending: bool, clock: Account
         let ink = match state {
             "blocked" if dark => 0xff6467,
             "blocked" => 0xe7000b,
-            "needsinput" | "pending" => p.pending,
+            "needsinput" | "pending" => waiting_ink,
             _ => p.quiet,
         };
         let label_color = if current && ink == p.quiet {
@@ -3230,9 +3375,12 @@ fn timeline(m: &Message, p: Palette, narrow: bool, pending: bool, clock: Account
                 .id(("transition", i))
                 .aria_label(title.clone())
                 .tooltip(ui::tooltip::title(title.clone()))
+                .debug_selector(move || format!("step-{i}"))
                 .min_w(px(if narrow { 20. } else { 72. }))
-                .when(!current, |d| d.flex_1())
-                .when(current, |d| d.flex_none())
+                // Never narrower than its own text: a date beside the time
+                // needs more than the minimum, and would run into the next.
+                .flex_shrink_0()
+                .when(!current, |d| d.flex_grow_1())
                 .child(segment)
                 .when(!narrow, |d| {
                     d.child(ui::rows::tracked(
@@ -3240,9 +3388,16 @@ fn timeline(m: &Message, p: Palette, narrow: bool, pending: bool, clock: Account
                         9.,
                         0.45,
                         label_color,
-                        FontWeight::BOLD,
+                        FontWeight::BLACK,
                     ))
-                    .child(text(time, 9., 11.25, p.muted).whitespace_nowrap())
+                    .child(
+                        div().pr(px(10.)).flex().child(
+                            text(time, 9., 11.25, p.muted)
+                                .debug_selector(move || format!("step-time-{i}"))
+                                .flex_none()
+                                .whitespace_nowrap(),
+                        ),
+                    )
                 }),
         );
     }
@@ -3273,20 +3428,20 @@ fn timeline(m: &Message, p: Palette, narrow: bool, pending: bool, clock: Account
             .child(stat("TOTAL", elapsed(&times, now), p.button).flex_none())
     } else {
         let last = times.last().map(|t| t.0);
-        total = total.child(stat(
-            if last == Some("ongoing") {
-                "WORKING"
-            } else {
-                "WORKED"
-            },
-            worked,
-            p.button,
-        ));
+        total = total.child(stat(&worked_label(states), worked, p.button));
         if blocked > 0 {
-            total = total.child(stat("· BLOCKED", blocked, 0xe7000b));
+            total = total.child(stat(
+                "· BLOCKED",
+                blocked,
+                if p.stage == theme::DARK.stage {
+                    0xff6467
+                } else {
+                    0xe7000b
+                },
+            ));
         }
         if waiting > 0 {
-            total = total.child(stat("· NEEDS INPUT", waiting, p.pending));
+            total = total.child(stat("· NEEDS INPUT", waiting, waiting_ink));
         }
         if matches!(last, Some("completed" | "rejected")) && times.iter().any(|t| t.0 == "ongoing")
         {
@@ -3297,7 +3452,15 @@ fn timeline(m: &Message, p: Palette, narrow: bool, pending: bool, clock: Account
             .mb(px(6.))
             .gap(px(4.))
             .child(total)
-            .child(line.flex_none())
+            .child(
+                div()
+                    .debug_selector(|| "task-steps".into())
+                    .relative()
+                    .flex()
+                    .child(line)
+                    .child(steps_fade(&steps.0, true, p.stage))
+                    .child(steps_fade(&steps.0, false, p.stage)),
+            )
     }
 }
 
