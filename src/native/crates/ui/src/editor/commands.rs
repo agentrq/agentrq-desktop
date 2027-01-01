@@ -278,7 +278,13 @@ impl Editor {
                     range
                 } else {
                     let other = if let Delete(unit, forward) = cmd {
-                        self.destination(unit, forward).0
+                        let to = self.destination(unit, forward).0;
+                        // At the start of a line there is only the break before it.
+                        if unit == Line && to == at {
+                            self.buffer.current.adjacent(forward)
+                        } else {
+                            to
+                        }
                     } else {
                         let end = paragraph(self.value(), at).end;
                         if at == end {

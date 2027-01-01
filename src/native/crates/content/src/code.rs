@@ -275,6 +275,8 @@ impl Page<'_> {
                     .justify_between()
                     .min_h(px(36.))
                     .px(px(8.))
+                    // GPUI clips to a rectangle, not to the frame's corners.
+                    .rounded_t(px(11.))
                     .bg(rgb(if !dark {
                         0xf0f0f1
                     } else if v.conversation {

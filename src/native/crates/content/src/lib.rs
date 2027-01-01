@@ -454,7 +454,9 @@ impl Page<'_> {
             .line_height(px(21.25));
         for (r, row) in rows.iter().enumerate() {
             let mut tr = div().flex().w_full().when(r == 0, |d| {
-                d.bg(rgb(if !chat {
+                // GPUI clips to a rectangle, so the fill rounds its own corners
+                // inside the 1 px border.
+                d.when(chat, |d| d.rounded_t(px(11.))).bg(rgb(if !chat {
                     p.hover
                 } else if dark {
                     0x1a1a1d
