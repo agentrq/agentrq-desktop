@@ -970,6 +970,11 @@ impl Page {
         ui::typography::page_title(title.to_owned(), self.small, false, self.p)
     }
     pub fn with_header(&self, header: Div, body: Div) -> Div {
+        let inset = if self.compact && team_path(&self.path).is_empty() {
+            24.
+        } else {
+            16.
+        };
         col()
             .size_full()
             .min_h_0()
@@ -980,8 +985,8 @@ impl Page {
                     .map(|d| ui::scale::scroll(d, &self.scroll))
                     .overflow_y_scroll()
                     .size_full()
-                    .px(px(if self.compact { 24. } else { 16. }))
-                    .pt(px(if self.compact { 24. } else { 16. }))
+                    .px(px(inset))
+                    .pt(px(inset))
                     .pb(px(80.))
                     .child(header.flex_shrink_0().mb(px(32.)))
                     .child(body.flex_shrink_0()),

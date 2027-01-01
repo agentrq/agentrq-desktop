@@ -197,11 +197,11 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             }
         }
     }
-    p.layout(
-        s(&data["name"]),
-        "Team workspace settings",
-        p.tabs(&tabs, tab, body, cx),
-    )
+    let subtitle = match s(&current["name"]) {
+        "" => "Team workspace settings".to_owned(),
+        name => format!("Team workspace settings · {name}"),
+    };
+    p.layout(s(&data["name"]), &subtitle, p.tabs(&tabs, tab, body, cx))
 }
 fn open_file(p: &mut Page, path: Option<String>, cx: &mut Ctx<Page>) {
     if p.edited("content", cx) || p.edited("path", cx) {

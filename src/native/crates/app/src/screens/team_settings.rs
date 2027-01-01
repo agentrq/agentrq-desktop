@@ -21,17 +21,64 @@ fn send(p: &mut Page, mail: String, cx: &mut Ctx<Page>) {
             r::post_teams_team_id_invitations(&team, &Default::default())
                 .json(&json!({"email":mail,"version":version}))
         ),
-        move |p, v, _| {
-            if let Some(link) = v["link"].as_str() {
-                p.data["link"] = json!({"link":link,"email":mail,"sent":v["emailSent"]});
-                p.set_mode("invite-link");
-            } else {
-                p.refresh()
-            }
-        },
+        move |p, v, cx| invitation_created(p, &mail, v, cx),
         cx,
     )
 }
+
+fn invitation_created(p: &mut Page, mail: &str, v: Value, cx: &mut Ctx<Page>) {
+    // A resend or an edit made while the request was in flight must not
+    // consume the next address. Only clear the address we actually sent.
+    if p.value("email", cx) == mail {
+        p.fields.remove("email");
+    }
+    if let Some(link) = v["link"].as_str().filter(|link| !link.is_empty()) {
+        p.data["link"] = json!({"link":link,"email":mail,"sent":v["emailSent"]});
+        p.mode = "invite-link".into();
+    } else {
+        p.reload_team();
+    }
+    p.notify(
+        if v["emailSent"] == true {
+            "Invitation sent"
+        } else {
+            "Invitation created"
+        }
+        .into(),
+        cx,
+    );
+}
+
+#[gpui::test]
+fn invitation_link_and_resend_keep_the_next_address(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let page = cx.new(|_| {
+        Page::new(
+            gpui::WeakEntity::new_invalid(),
+            render,
+            "/teams/t/settings?tab=invitations",
+            "test",
+            false,
+            false,
+        )
+    });
+    page.update(cx, |p, cx| {
+        p.field("email", "Invite by email", "next@example.org", cx);
+        invitation_created(p, "prior@example.org", json!({"link":"private"}), cx);
+        assert_eq!(p.mode, "invite-link");
+        assert_eq!(p.data["link"]["email"], "prior@example.org");
+        super::team_projects::dismiss(p, cx);
+        assert!(p.mode.is_empty());
+        assert!(p.data.get("link").is_none());
+        assert_eq!(p.value("email", cx), "next@example.org");
+        invitation_created(p, "prior@example.org", json!({"emailSent":true}), cx);
+        assert_eq!(p.value("email", cx), "next@example.org");
+        invitation_created(p, "next@example.org", json!({"link":""}), cx);
+        assert!(p.mode.is_empty());
+        assert!(p.value("email", cx).is_empty());
+    });
+}
+
 fn invite(p: &mut Page, cx: &mut Ctx<Page>) {
     if let Some(mail) = p.required("email", cx) {
         send(p, mail, cx)
@@ -462,6 +509,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 let email = s(&i["email"]).to_owned();
                 let id = s(&i["id"]).to_owned();
                 let resend = id.clone();
+                let revoked = format!("Invitation to {email} revoked");
                 b = b.child(
                     row()
                         .child(
@@ -506,21 +554,23 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 cx,
                             )
                         }))
-                        .child(
-                            p.confirm("Revoke", &format!("revoke-{id}"), cx, move |p, cx| {
-                                p.run(
-                                    request!(
-                                        r::delete_teams_team_id_invitations_invitation_id(
-                                            &p.segment(2),
-                                            &id
-                                        )
-                                        .query("version", v)
-                                    ),
-                                    Page::saved,
-                                    cx,
-                                )
-                            }),
-                        ),
+                        .child(p.button("Revoke", cx, move |p, _, cx| {
+                            let notice = revoked.clone();
+                            p.run(
+                                request!(
+                                    r::delete_teams_team_id_invitations_invitation_id(
+                                        &p.segment(2),
+                                        &id
+                                    )
+                                    .query("version", v)
+                                ),
+                                move |p, _, cx| {
+                                    p.reload_team();
+                                    p.notify(notice, cx)
+                                },
+                                cx,
+                            )
+                        })),
                 );
             }
         }

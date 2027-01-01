@@ -257,7 +257,8 @@ pub(super) fn dialog(p: &Page, title: &'static str, body: View, _cx: &Ctx<Page>)
 }
 pub(super) fn dismiss(p: &mut Page, _cx: &mut Ctx<Page>) {
     if p.mode == "invite-link" {
-        p.refresh();
+        p.mode.clear();
+        p.reload_team();
         p.message.clear();
         return;
     }
