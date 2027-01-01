@@ -194,7 +194,8 @@ fn switch(
     icon: Option<&str>,
     cx: &Ctx<Page>,
 ) -> View {
-    let disabled = key == "news" && (p.busy || p.data["settings"].is_null());
+    let disabled = key == "news"
+        && (p.busy || p.data["settings"].is_null() || p.data["settings"]["waiting"] == true);
     let (bg, border, knob) = match (p.dark, on) {
         (true, true) => (p.p.accent, p.p.accent, p.p.stage),
         (false, true) => (p.p.ink, p.p.ink, p.p.stage),
@@ -281,7 +282,7 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
     if p.data["user"]["closed"].is_null() {
         let on = p.data["settings"]["settings"]["email"]["news"] == "on";
         b=b.child(line("Email",12.,16.,p.p.button).font_weight(FontWeight::BOLD))
-            .child(switch(p,"news","News about new features",on,None,cx)).when(p.data["settings"].is_null()&&!p.error.is_empty(),|b|b.child(line("Could not read this setting.",11.,16.5,0xdc2626)))
+            .child(switch(p,"news","News about new features",on,None,cx)).when(p.data["settings"]["waiting"]==true,|b|b.child(p.help("The server is not available right now. Trying again…"))).when(p.data["settings"].is_null()&&!p.error.is_empty(),|b|b.child(line("Could not read this setting.",11.,16.5,0xdc2626)))
             .child(line("Off unless you turn it on. Emails about terms, security and changes to the service come either way.",11.,16.,p.p.quiet).mb(px(24.)))
     }
     b = b.child(
@@ -289,12 +290,14 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
             .font_weight(FontWeight::BOLD)
             .mb(px(8.)),
     );
+    let help=p.help("Holds back pop-ups from every workspace in this browser only, for the time picked. Email, push and Slack are not affected.");
     if let Some(text) = silenced(&p.profile, "", cx) {
         return b
             .child(p.help(text))
             .child(p.button("Turn back on", cx, |p, _, cx| {
                 p.save_device(silence(&p.profile, "", None), cx)
-            }));
+            }))
+            .child(help);
     }
     let icons = [
         "M12 4v16m8-8H4",
@@ -311,30 +314,38 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
         .get("minutes")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(30);
-    let mut durations = row();
-    for (n, label) in DURATIONS {
-        durations = durations.child(p.button(
-            &format!("{}{label}", if n == minutes { "✓ " } else { "" }),
-            cx,
-            move |p, _, _| {
-                p.choices.insert("minutes".into(), n.to_string());
-            },
-        ))
-    }
-    b.child(durations)
-        .child(p.button("Silence", cx, move |p, _, cx| {
-            let kinds = TYPES
-                .iter()
-                .map(|t| t.0)
-                .filter(|k| p.checked(k, true))
-                .collect::<Vec<_>>();
-            if kinds.is_empty() {
-                p.error = "Select at least one notification type.".into();
-                return;
-            }
-            p.save_device(silence(&p.profile, "", Some((minutes, kinds))), cx);
-        }))
-        .child(p.help("Holds back pop-ups on this device for the time picked. Email, push and Slack are not affected."))
+    let owner = cx.weak_entity();
+    let durations = ui::forms::segmented(
+        "silence-durations",
+        "Silence duration",
+        DURATIONS.iter().map(|(_, label)| (*label).into()).collect(),
+        DURATIONS
+            .iter()
+            .position(|(n, _)| *n == minutes)
+            .unwrap_or(1),
+        ui::forms::SegmentStyle::Default,
+        p.p,
+        move |index, _, cx| {
+            let _ = owner.update(cx, |p, cx| {
+                p.choices
+                    .insert("minutes".into(), DURATIONS[index].0.to_string());
+                cx.notify()
+            });
+        },
+    );
+    let kinds = TYPES
+        .into_iter()
+        .map(|t| t.0)
+        .filter(|k| p.checked(k, true))
+        .collect::<Vec<_>>();
+    b.child(row().gap(px(12.)).child(durations).child(p.action(
+        ui::forms::Action::Primary,
+        kinds.is_empty(),
+        "Silence",
+        cx,
+        move |p, _, cx| p.save_device(silence(&p.profile, "", Some((minutes, kinds.clone()))), cx),
+    )))
+    .child(help)
 }
 #[test]
 fn expiry_and_category() {

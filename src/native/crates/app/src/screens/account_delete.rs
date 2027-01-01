@@ -357,14 +357,14 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
                 };
                 let after = after(&offers.iter().collect::<Vec<_>>());
                 let label = cancel_label(&offers, several);
-                body=body.child(p.heading("Recommended")).child(p.help(format!("Nothing is charged any more, and everything works until {until}. Nothing is deleted now.{waits} {after}")))
-                    .child(p.button(&label,cx,move|p,_,cx|{
+                body=body.child(row().child(p.heading(label.clone())).child(line("Recommended",10.,15.,p.p.stage).font_weight(gpui::FontWeight::BOLD).px(px(6.)).py(px(2.)).rounded(px(2.)).bg(gpui::rgb(p.p.ink)))).child(p.help(format!("Nothing is charged any more, and everything works until {until}. Nothing is deleted now.{waits} {after}")))
+                    .child(p.action(ui::forms::Action::Primary, p.busy, if p.pending_label==Some("cancel") {"Cancelling…"} else {&label},cx,move|p,_,cx|{
                         let offers=offers.clone();
                         p.run(move|api,account|cancel_offers(api,account,offers,several),|p,errors,_|{
                             // Keep the typed confirmation and refetch before offering a retry.
                             p.data.as_object_mut().unwrap().remove("subscriptions");
                             p.data["cancelErrors"]=errors;
-                        },cx)
+                        },cx); if p.busy {p.pending_label=Some("cancel");}
                     }));
             } else {
                 let canceled: Vec<_> = all

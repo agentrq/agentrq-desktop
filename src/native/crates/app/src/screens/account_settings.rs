@@ -36,6 +36,26 @@ fn apply_settings(p: &mut Page, reply: Value, cx: &mut Ctx<Page>) {
     p.data["settings"] = reply;
 }
 
+fn news_read(result: client::api::Result<Value>) -> client::api::Result<Value> {
+    match result {
+        Err(Error::Network(_) | Error::Timeout | Error::Http(503, _)) => {
+            Ok(json!({"waiting":true}))
+        }
+        other => other,
+    }
+}
+#[test]
+fn only_retry_transient_news_errors() {
+    for err in [
+        Error::Network("offline".into()),
+        Error::Timeout,
+        Error::Http(503, Value::Null),
+    ] {
+        assert_eq!(news_read(Err(err)).unwrap()["waiting"], true);
+    }
+    assert!(news_read(Err(Error::Expired)).is_err());
+    assert_eq!(news_read(Ok(json!({}))).unwrap(), json!({}));
+}
 fn current_read(before: &Value, current: &Value, busy: bool) -> bool {
     !busy && current == before
 }
@@ -168,6 +188,40 @@ fn remove_only_the_acknowledged_account_preset() {
     );
 }
 
+fn preset_name(name: &str) -> String {
+    name.to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+#[test]
+fn normalize_preset_names() {
+    assert_eq!(preset_name(" #Ship/IT.._NOW 42---"), "ship-it-now-42");
+    assert_eq!(preset_name(" ### "), "");
+    assert_eq!(preset_name("a-1"), "a-1");
+}
+fn save_preset(p: &mut Page, cx: &mut Ctx<Page>) {
+    let name = preset_name(&p.value("name", cx));
+    p.fields["name"].update(cx, |e, cx| e.set_value(&name, cx));
+    if name.is_empty() || p.value("body", cx).is_empty() {
+        return;
+    }
+    let patch = json!({"name": name,"body":p.value("body",cx)});
+    if let Some(old) = p.mode.strip_prefix("edit-") {
+        p.run(
+            request!(r::put_account_presets_name(old, &Default::default()).json(&patch)),
+            Page::saved,
+            cx,
+        );
+    } else {
+        p.run(
+            request!(r::post_account_presets(&Default::default()).json(&patch)),
+            Page::saved,
+            cx,
+        );
+    }
+}
 fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let Some(data) = p.read(
         "presets",
@@ -297,7 +351,7 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         )
     }
     let editing = edit.is_object();
-    let name = p.field("name", "Name", s(&edit["name"]), cx);
+    let name = p.submit_field("name", "Name", s(&edit["name"]), cx, save_preset);
     let message = p.input(
         "body",
         "Message",
@@ -354,31 +408,7 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 blank || p.busy,
                 if editing { "Save Preset" } else { "Add Preset" },
                 cx,
-                move |p, _, cx| {
-                    let Some(name) = p.required("name", cx) else {
-                        return;
-                    };
-                    let Some(body) = p.required("body", cx) else {
-                        return;
-                    };
-                    let patch = json!({"name":name.trim_start_matches('#'),"body":body});
-                    if editing {
-                        p.run(
-                            request!(
-                                r::put_account_presets_name(s(&edit["name"]), &Default::default())
-                                    .json(&patch)
-                            ),
-                            Page::saved,
-                            cx,
-                        )
-                    } else {
-                        p.run(
-                            request!(r::post_account_presets(&Default::default()).json(&patch)),
-                            Page::saved,
-                            cx,
-                        )
-                    }
-                },
+                |p, _, cx| save_preset(p, cx),
             )),
     )
 }
@@ -469,6 +499,7 @@ fn danger(p: &Page, user: &Value, cx: &Ctx<Page>) -> View {
 }
 
 fn connections(p: &Page, cx: &Ctx<Page>) -> View {
+    let dot = || div().size(px(8.)).rounded_full().bg(rgb(0x22c55e));
     let mut body = col()
         .gap(px(18.))
         .child(p.help("Private repositories skills are imported from, in every workspace."));
@@ -494,18 +525,19 @@ fn connections(p: &Page, cx: &Ctx<Page>) -> View {
         }
         for install in installations {
             let id = install["installationId"].to_string();
+            let message = format!("Disconnected {}.", s(&install["account"]));
             body = body.child(
                 row()
-                    .child(p.heading(s(&install["account"]).to_owned()))
+                    .child(dot()).child(p.heading(s(&install["account"]).to_owned())).when(install["accountType"]=="Organization",|d|d.child(line("ORG",10.,15.,p.p.muted).font_weight(FontWeight::BOLD)))
                     .child(p.confirm_with(
                         "Disconnect",
                         &format!("disconnect-{id}"),"Disconnect GitHub",
                         format!("Private repositories of {} can no longer be imported. Skills already imported stay. The app stays installed on GitHub until you uninstall it there.",s(&install["account"])),
                         cx,
                         move |p, cx| {
-                            p.run(
+                            let message=message.clone(); p.run(
                                 request!(r::delete_github_installations_id(&id)),
-                                Page::saved,
+                                move |p,_,_| {p.refresh();p.message=message;},
                                 cx,
                             )
                         },
@@ -513,11 +545,12 @@ fn connections(p: &Page, cx: &Ctx<Page>) -> View {
             )
         }
         if let Some(user) = data["username"].as_str().filter(|s| !s.is_empty()) {
+            let message = format!("Disconnected {user}.");
             body = body.child(
-                row()
+                row().child(dot())
                     .child(p.heading(format!("{user} {}", s(&data["host"]))))
-                    .child(p.confirm_with("Disconnect", "disconnect-gitlab","Disconnect GitLab",format!("Private projects of {user} can no longer be imported. Skills already imported stay. AgentRQ asks GitLab to revoke its access."), cx, |p, cx| {
-                        p.run(request!(r::delete_gitlab_connection()), Page::saved, cx)
+                    .child(p.confirm_with("Disconnect", "disconnect-gitlab","Disconnect GitLab",format!("Private projects of {user} can no longer be imported. Skills already imported stay. AgentRQ asks GitLab to revoke its access."), cx, move |p, cx| {
+                        let message=message.clone();p.run(request!(r::delete_gitlab_connection()), move |p,_,_| {p.refresh();p.message=message;}, cx)
                     })),
             )
         }
@@ -667,7 +700,29 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 "History: tool calls, plans, cards in messages, comments on Pano docs, which person wrote a message, the order you gave tasks by hand, and statistics.",
             ),
         ] {
-            b = b.child(p.heading(title)).child(p.help(body))
+            b = b.child(p.heading(title));
+            for point in body.lines() {
+                let end = point.find(':').unwrap_or_default();
+                let text = StyledText::new(point).with_highlights([(
+                    0..end,
+                    HighlightStyle {
+                        font_weight: Some(FontWeight::BOLD),
+                        ..Default::default()
+                    },
+                )]);
+                b = b.child(
+                    row().flex_nowrap().items_start().child(p.help("•")).child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(rgb(p.p.quiet))
+                            .whitespace_normal()
+                            .child(text),
+                    ),
+                );
+            }
         }
     }
     if user["closed"].is_null() {
@@ -723,7 +778,14 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         && p.read(
             "settings",
             json!({"settings":{"display":{"timeFormat":"browser"}}}),
-            request!(r::get_account_settings()),
+            move |api, account| async move {
+                let result = request!(r::get_account_settings())(api, account).await;
+                if tab == "notifications" {
+                    news_read(result)
+                } else {
+                    result
+                }
+            },
             cx,
         )
         .is_none()

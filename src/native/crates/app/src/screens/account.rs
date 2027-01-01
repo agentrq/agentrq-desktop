@@ -58,6 +58,7 @@ pub(crate) struct Page {
     pub error: String,
     pub message: String,
     pub busy: bool,
+    pub pending_label: Option<&'static str>,
     pub mode: String,
     pub agent_panel: Option<gpui::Entity<crate::agent_picker::Picker>>,
     pub fields: std::collections::HashMap<String, gpui::Entity<ui::editor::Editor>>,
@@ -193,6 +194,7 @@ impl Page {
             error: String::new(),
             message: String::new(),
             busy: false,
+            pending_label: None,
             mode: String::new(),
             fields: Default::default(),
             agent_panel: None,
@@ -782,6 +784,7 @@ impl Page {
                     return;
                 }
                 page.busy = false;
+                page.pending_label = None;
                 match result {
                     Ok(value) => done(page, value, cx),
                     Err(err) => page.failed(err),

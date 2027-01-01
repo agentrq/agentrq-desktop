@@ -35,6 +35,35 @@ const MAX_LIMIT: u64 = 128 << 20;
 
 // Preview agent instructions literally. Preserve line breaks and tabs, but
 // make invisible formatting and direction changes visible before consent.
+fn note_link(note: &Value) -> Option<(&str, &str)> {
+    let path = note["link"].as_str()?;
+    let label = note["linkText"].as_str()?.trim();
+    (path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && !label.is_empty())
+    .then_some((path, label))
+}
+#[test]
+fn only_link_structured_in_app_notes() {
+    let note = json!({"link":"/teams/a/settings?tab=data","linkText":"Export the team"});
+    assert_eq!(
+        note_link(&note),
+        Some(("/teams/a/settings?tab=data", "Export the team"))
+    );
+    for path in [
+        "https://example.org",
+        "//example.org",
+        "/\\example.org",
+        "/\n",
+        "relative",
+    ] {
+        assert!(note_link(&json!({"link":path,"linkText":"a"})).is_none());
+    }
+    assert!(note_link(&json!({"link":"/teams","linkText":" "})).is_none());
+    assert!(note_link(&json!("plain")).is_none());
+}
 fn visible(text: &str) -> String {
     let mut out = String::new();
     for c in text.replace("\r\n", "\n").chars() {
@@ -362,9 +391,15 @@ impl Page {
         }
         let team = team.map(str::to_string);
         self.action(
-            ui::forms::Action::Export,
+            if self.path == "/no-organization" {
+                ui::forms::Action::Secondary
+            } else {
+                ui::forms::Action::Export
+            },
             false,
-            if team.is_some() {
+            if self.pending_label == Some("export") {
+                "Preparing…"
+            } else if team.is_some() {
                 "Export the team"
             } else {
                 "Export my data"
@@ -394,6 +429,9 @@ impl Page {
                                 return;
                             }
                         };
+                        if p.busy {
+                            return;
+                        }
                         p.run(
                             move |api, account| async move {
                                 let reply = if account.is_empty() {
@@ -420,6 +458,9 @@ impl Page {
                             },
                             cx,
                         );
+                        if p.busy {
+                            p.pending_label = Some("export");
+                        }
                         cx.notify()
                     });
                 })
@@ -625,12 +666,28 @@ impl Page {
             }
         }
         if plan || ended {
-            for note in list(&last["notes"])
+            for (i, note) in list(&last["notes"])
                 .iter()
                 .chain(list(&last["reasons"]))
                 .chain(list(&last["addOnNotes"]))
+                .enumerate()
             {
-                body = body.child(self.help(visible(note.as_str().unwrap_or(s(&note["text"])))));
+                let mut entry =
+                    row().child(self.help(visible(note.as_str().unwrap_or(s(&note["text"])))));
+                if let Some((path, label)) = note_link(note) {
+                    let path = path.to_owned();
+                    let title = visible(label);
+                    entry = entry.child(
+                        ui::rows::pressable(format!("import-note-{i}"), title.clone(), self.p)
+                            .role(gpui::Role::Link)
+                            .text_size(px(12.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .underline()
+                            .child(title)
+                            .on_click(cx.listener(move |p, _, _, cx| p.go(&path, cx))),
+                    );
+                }
+                body = body.child(entry);
             }
         }
         if let Some(bytes) = self.upload_bytes.clone() {
@@ -684,55 +741,70 @@ impl Page {
                     let file = bytes.clone();
                     let token = approval.clone();
                     let fetch = entry["text"].is_null();
-                    body = body.child(self.button(
-                        &format!("{} {label}", if open { "−" } else { "+" }),
-                        cx,
-                        move |p, _, cx| {
-                            if p.busy {
-                                return;
-                            }
-                            p.choices.insert(key.clone(), (!open).to_string());
-                            if !open && fetch {
-                                let query = |req: client::api::Request<r::ImportResult>| {
-                                    req.limits(file.len() as u64, MAX_LIMIT)
-                                        .query("text", at)
-                                        .query("approval", &token)
-                                };
-                                let done = move |p: &mut Page, v: Value, _: &mut Ctx<Page>| {
-                                    p.data["import"]["import"]["counts"]["agentTexts"][at]["text"] =
-                                        v["text"].clone();
-                                };
-                                if team {
-                                    let req = r::post_data_kind_import("team", (*file).clone())
-                                        .limits(file.len() as u64, MAX_LIMIT)
-                                        .query("text", at)
-                                        .query("approval", &token);
-                                    p.run(request!(req), done, cx)
-                                } else {
-                                    p.run(
-                                        request!(query(r::post_account_import((*file).clone()))),
-                                        done,
-                                        cx,
-                                    )
-                                }
-                            }
-                        },
-                    ));
+                    body =
+                        body.child(
+                            ui::rows::pressable(format!("import-text-{at}"), label.clone(), self.p)
+                                .aria_expanded(open)
+                                .gap(px(6.))
+                                .child(if open { "▾" } else { "▸" })
+                                .child(label)
+                                .on_click(cx.listener(move |p, _, _, cx| {
+                                    if p.busy {
+                                        return;
+                                    }
+                                    p.choices.insert(key.clone(), (!open).to_string());
+                                    if !open && fetch {
+                                        let query = |req: client::api::Request<r::ImportResult>| {
+                                            req.limits(file.len() as u64, MAX_LIMIT)
+                                                .query("text", at)
+                                                .query("approval", &token)
+                                        };
+                                        let done =
+                                            move |p: &mut Page, v: Value, _: &mut Ctx<Page>| {
+                                                p.data["import"]["import"]["counts"]["agentTexts"]
+                                                    [at]["text"] = v["text"].clone();
+                                            };
+                                        if team {
+                                            let req =
+                                                r::post_data_kind_import("team", (*file).clone())
+                                                    .limits(file.len() as u64, MAX_LIMIT)
+                                                    .query("text", at)
+                                                    .query("approval", &token);
+                                            p.run(request!(req), done, cx)
+                                        } else {
+                                            p.run(
+                                                request!(query(r::post_account_import(
+                                                    (*file).clone()
+                                                ))),
+                                                done,
+                                                cx,
+                                            )
+                                        }
+                                    }
+                                    cx.notify();
+                                })),
+                        );
                     if open {
-                        body = body.child(self.help(if let Some(text) = entry["text"].as_str() {
-                            review_text(text)
-                        } else if self.busy {
-                            "Reading it from your file…".into()
-                        } else {
-                            format!(
-                                "{}. Close it and open it again to try once more.",
-                                if self.error.is_empty() {
-                                    "It was not read"
+                        body = body.child(
+                            gpui::div()
+                                .id(("import-body", at))
+                                .max_h(px(192.))
+                                .overflow_y_scroll()
+                                .child(self.help(if let Some(text) = entry["text"].as_str() {
+                                    review_text(text)
+                                } else if self.busy {
+                                    "Reading it from your file…".into()
                                 } else {
-                                    &self.error
-                                }
-                            )
-                        }))
+                                    format!(
+                                        "{}. Close it and open it again to try once more.",
+                                        if self.error.is_empty() {
+                                            "It was not read"
+                                        } else {
+                                            &self.error
+                                        }
+                                    )
+                                })),
+                        )
                     }
                 }
                 if items.len() > shown {
