@@ -265,10 +265,44 @@ fn switch(
 pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
     let mut b = col().gap(px(8.));
     if p.data["user"]["closed"].is_null() {
-        let on = p.data["settings"]["settings"]["email"]["news"] == "on";
-        b=b.child(line("Email",12.,16.,p.p.button).font_weight(FontWeight::BOLD))
-            .child(switch(p,"news","News about new features",on,None,cx)).when(p.data["settings"]["waiting"]==true,|b|b.child(p.help("The server is not available right now. Trying again…"))).when(p.data["settings"].is_null()&&!p.error.is_empty(),|b|b.child(line("Could not read this setting.",11.,16.5,0xdc2626)))
-            .child(line("Off unless you turn it on. Emails about terms, security and changes to the service come either way.",11.,16.,p.p.quiet).mb(px(24.)))
+        let reply = &p.data["settings"];
+        let on = reply["settings"]["email"]["news"] == "on";
+        let (heading, label, help) = if reply["newsToAll"] == true {
+            (
+                "Emails from our team",
+                "News, tips and questions about AgentRQ",
+                "On until you turn it off. Emails that your account needs come either way: about signing in, invitations, payments, the end of a trial, the deletion of data, terms, security and changes to the service.",
+            )
+        } else {
+            (
+                "Email",
+                "News about new features",
+                "Off unless you turn it on. Emails about terms, security and changes to the service come either way.",
+            )
+        };
+        b = b
+            .child(
+                line(heading, 12., 16., p.p.button)
+                    .font_weight(FontWeight::BOLD)
+                    .id("news-heading")
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(heading),
+            )
+            .child(switch(p, "news", label, on, None, cx))
+            .when(reply["waiting"] == true, |b| {
+                b.child(p.help("The server is not available right now. Trying again…"))
+            })
+            .when(reply.is_null() && !p.error.is_empty(), |b| {
+                b.child(line("Could not read this setting.", 11., 16.5, 0xdc2626))
+            })
+            .child(
+                line(help, 11., 16., p.p.quiet)
+                    .mb(px(24.))
+                    .id("news-help")
+                    .role(Role::Paragraph)
+                    .aria_label(help),
+            )
     }
     b = b.child(
         line("SILENCE TOASTS ON THIS DEVICE", 10., 15., p.p.muted)

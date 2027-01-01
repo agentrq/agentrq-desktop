@@ -83,7 +83,7 @@ impl Data {
             skill: Mutex::new(
                 json!({"id":"review","name":"review","workspaceIds":["w1"],"enabled":true}),
             ),
-            preferences: Mutex::new(json!({"display":{"timeFormat":"24h"}})),
+            preferences: Mutex::new(json!({"display":{"timeFormat":"24h"},"email":{"news":"off"}})),
             dependency: Mutex::new(None),
             workspace: Mutex::new(json!({"id":"w1","name":"North 1"})),
             presets: Mutex::new(vec![
@@ -378,7 +378,7 @@ impl Data {
                 json!({"eventTypes":[{"type":"task.created"},{"type":"task.status"}]})
             }
             "workspaces/w1/webhooks/wh/deliveries" => json!({"deliveries":[]}),
-            "account/settings" if state == Choices => {
+            "account/settings" if matches!(state, Choices | Changed) => {
                 let mut settings = self.preferences.lock().unwrap();
                 if req.method == "PUT" {
                     let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -387,7 +387,11 @@ impl Data {
                         .unwrap()
                         .extend(body.as_object().unwrap().clone());
                 }
-                json!({"settings":*settings})
+                if state == Changed {
+                    json!({"settings":*settings,"newsToAll":true})
+                } else {
+                    json!({"settings":*settings})
+                }
             }
             "skills/review" | "workspaces/w1/skills/review" | "workspaces/w2/skills/review"
                 if state == Choices =>

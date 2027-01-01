@@ -661,6 +661,48 @@ fn sharing_skill_access_and_news_recover_from_refusal(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn news_copy_follows_the_server_independently_of_the_switch(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Changed);
+    let path = "/settings?tab=notifications";
+    let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+    let team = "News, tips and questions about AgentRQ";
+    let features = "News about new features";
+    let check = |win: &mut VisualTestContext, label: &str, toggled: &str| {
+        let tree = h.settle(&app, win, &rx);
+        let field = nodes(&tree).find(|a| a["label"] == label).unwrap();
+        assert_eq!(field["toggled"], toggled);
+        let (heading, help) = if label == team {
+            (
+                "Emails from our team",
+                "On until you turn it off. Emails that your account needs come either way: about signing in, invitations, payments, the end of a trial, the deletion of data, terms, security and changes to the service.",
+            )
+        } else {
+            (
+                "Email",
+                "Off unless you turn it on. Emails about terms, security and changes to the service come either way.",
+            )
+        };
+        assert!(nodes(&tree).any(|a| a["role"] == "Heading" && a["label"] == heading));
+        assert!(nodes(&tree).any(|a| a["role"] == "Paragraph" && a["label"] == help));
+    };
+    check(win, team, "False");
+    pick_button(win, team, false);
+    check(win, team, "True");
+    h.mode(Choices);
+    let from = h.count();
+    pick_button(win, team, true);
+    check(win, features, "False");
+    let calls = writes(&h, from);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&calls[0].body).unwrap(),
+        json!({"email":{"news":"off"}})
+    );
+    win.update(|w, _| w.remove_window());
+}
+
+#[gpui::test]
 fn skill_import_sends_only_the_selected_paths(cx: &mut TestAppContext) {
     let h = Harness::new();
     h.mode(Choices);

@@ -382,6 +382,7 @@ record!(PostAuthRefreshAccountReply {
 
 record!(GetAccountSettingsReply {
     settings: AccountSettings,
+    news_to_all: bool,
 });
 record!(PutAccountSettingsBodyDisplay {
     time_format: String,
@@ -391,6 +392,7 @@ record!(PutAccountSettingsBody {
 });
 record!(PutAccountSettingsReply {
     settings: AccountSettings,
+    news_to_all: bool,
 });
 record!(DeleteAccountBody {
     confirmation: String,
