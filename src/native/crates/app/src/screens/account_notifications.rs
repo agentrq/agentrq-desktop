@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Device-local timed notification rules, scoped to a profile.
+use crate::shell::AccountClock;
 use super::account::*;
 use gpui::{FontWeight, Role, Toggled, div, rgb};
 use std::{
@@ -25,6 +26,26 @@ impl Rule {
     fn active(&self, kind: &str, now: i64) -> bool {
         now < self.until && self.kinds.contains(&kind)
     }
+}
+/// When the silence ends, on the account's clock, with the day when it is not
+/// today.
+fn until_label(end: chrono::NaiveDateTime, today: chrono::NaiveDate, h24: bool) -> String {
+    let time = if h24 { "%H:%M" } else { "%I:%M %p" };
+    if end.date() == today {
+        end.format(time).to_string()
+    } else {
+        end.format(&format!("%a {time}")).to_string()
+    }
+}
+#[test]
+fn silence_end_follows_the_account_clock() {
+    let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 6).unwrap();
+    let end = day.and_hms_opt(15, 0, 0).unwrap();
+    assert_eq!(until_label(end, day, true), "15:00");
+    assert_eq!(until_label(end, day, false), "03:00 PM");
+    let before = day.pred_opt().unwrap();
+    assert_eq!(until_label(end, before, true), "Wed 15:00");
+    assert_eq!(until_label(end, before, false), "Wed 03:00 PM");
 }
 static RULES: LazyLock<Mutex<HashMap<String, Rule>>> = LazyLock::new(Default::default);
 pub(crate) fn muted(profile: &str, kind: &str) -> bool {
@@ -188,11 +209,16 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
         } else {
             labels.join(", ")
         };
+        let h24 = cx
+            .try_global::<AccountClock>()
+            .map_or_else(|| AccountClock::new("").0, |c| c.0);
         let until = chrono::DateTime::from_timestamp(rule.until, 0)
             .map(|t| {
-                t.with_timezone(&chrono::Local)
-                    .format("%a %H:%M")
-                    .to_string()
+                until_label(
+                    t.with_timezone(&chrono::Local).naive_local(),
+                    chrono::Local::now().date_naive(),
+                    h24,
+                )
             })
             .unwrap_or_default();
         return b

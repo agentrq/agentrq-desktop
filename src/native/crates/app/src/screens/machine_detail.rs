@@ -1907,7 +1907,6 @@ fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
     let (title, hint, sources) = agent_limit(&m);
     let mut body = o
         .card()
-        .child(o.input("machine", "Machine name", &name(&m), 1, cx))
         .child(title)
         .child(o.note(hint))
         .child(o.note(sources))
@@ -1932,7 +1931,8 @@ fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
                 return;
             }
         };
-        let patch = json!({"name":o.val("machine",cx),"maxSessions":n});
+        // The name is the daemon's, set when it enrols, so it is never sent.
+        let patch = json!({"maxSessions":n});
         save!(
             o,
             cx,
