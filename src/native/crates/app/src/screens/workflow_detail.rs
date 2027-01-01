@@ -9,6 +9,9 @@ use ui::tooltip::{Hint, Side};
 pub(super) mod graph;
 use graph::Graph;
 
+const ISSUE_BADGE_WIDTH: f32 = 40.;
+const GLOBAL_LINK_WIDTH: f32 = 42.;
+
 pub(super) fn demo(key: &str) -> Value {
     let mut d = workflows::demo("");
     d["workflow"] = d["workflows"][usize::from(key == "wf1")].clone();
@@ -272,7 +275,8 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                     ui::rows::tracked("ISSUE", 9., 0.45, p.quiet, FontWeight::BLACK)
                         .bg(rgb(p.line))
                         .rounded(px(4.))
-                        .px(px(6.))
+                        .w(px(ISSUE_BADGE_WIDTH))
+                        .justify_center()
                         .py(px(2.))
                         .flex_none(),
                 );
@@ -298,8 +302,13 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             }
             if node.external {
                 top = top.child(
-                    o.link("Global", format!("/events/{}", node.event), cx)
-                        .h(px(22.)),
+                    o.link("GLOBAL", format!("/events/{}", node.event), cx)
+                        .px_0()
+                        .w(px(GLOBAL_LINK_WIDTH))
+                        .h(px(20.))
+                        .text_size(px(9.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(if dark { 0x71717a } else { 0x99a1af })),
                 )
             } else {
                 top = top.child(step_buttons(o, task, cx))

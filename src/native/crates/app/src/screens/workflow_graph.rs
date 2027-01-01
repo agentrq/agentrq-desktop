@@ -308,6 +308,15 @@ mod tests {
         assert!(subscriber.external);
         assert_eq!(subscriber.label, "Checkout redesign");
         assert_eq!(graph.width, 237.);
+        // Card padding and borders, two gaps, badge and link must leave the
+        // project name the same room it gets on the desktop web card.
+        let available = graph.width
+            - 30.
+            - 16.
+            - super::super::ISSUE_BADGE_WIDTH
+            - super::super::GLOBAL_LINK_WIDTH;
+        assert!(available >= 109.);
+        assert_eq!(subscriber.event, "e");
         assert!(subscriber.tooltip("e").contains("Project · creates"));
         data["projects"] = json!([]);
         assert_eq!(
