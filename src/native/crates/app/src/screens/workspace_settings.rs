@@ -1413,9 +1413,11 @@ fn storage_units_and_clear_results() {
 fn storage(t: &mut Desktop, id: &str, dev: &Value, p: Palette, cx: &mut Cx) -> Div {
     let cache = format!("cache:{id}");
     let retention = format!("retention:{id}");
-    let on = t
-        .work
-        .enabled("cache", dev.get(&cache).unwrap_or(&dev["cache"]) == "true");
+    let choice = dev.get(&cache).unwrap_or(&dev["cache"]).as_str();
+    let on = t.work.enabled(
+        "cache",
+        crate::screens::workspace_device::cache_on(id, choice),
+    );
     let days = dev
         .get(&retention)
         .and_then(Value::as_str)

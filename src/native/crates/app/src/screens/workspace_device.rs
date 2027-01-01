@@ -31,6 +31,12 @@ pub(crate) fn open(profile: &str, api: &Api, user: &r::AuthenticatedUser) -> Res
         account,
     )
 }
+// The desktop default applies only to a known workspace in an open store.
+// An explicit workspace choice wins over an older account-wide preference.
+pub(crate) fn cache_on(workspace: &str, value: Option<&str>) -> bool {
+    !workspace.is_empty() && value.is_none_or(|v| v == "true")
+}
+
 fn keep(stamp: i64, days: i64, now: i64) -> bool {
     days == 0 || stamp >= now.saturating_sub(days.saturating_mul(86400))
 }
@@ -72,7 +78,7 @@ pub(crate) fn write(local: &mut Local, values: Value) -> Result<(Vec<String>, us
             freed += raw.len();
         }
         if clear
-            || setting("cache") != Some("true")
+            || !cache_on(id, setting("cache"))
             || !entry["time"].as_i64().is_some_and(|s| keep(s, days, now))
         {
             expired.push(key.clone());
@@ -93,20 +99,20 @@ pub(crate) fn write(local: &mut Local, values: Value) -> Result<(Vec<String>, us
     Ok((muted, freed))
 }
 pub(crate) fn cache_enabled(local: &Local) -> bool {
-    local
-        .settings
-        .preferences
-        .iter()
-        .any(|(k, v)| (k == "cache" || k.starts_with("cache:")) && v == "true")
+    let prefs = &local.settings.preferences;
+    prefs.get("cache").is_none_or(|v| v == "true")
+        || prefs
+            .iter()
+            .any(|(k, v)| k.starts_with("cache:") && v == "true")
 }
 pub(crate) fn remember(local: &mut Local, task: &r::Task) -> Result<()> {
     let prefs = &mut local.settings.preferences;
     let workspace = task.workspace_id.as_deref().unwrap_or_default();
-    if !prefs
+    let choice = prefs
         .get(&format!("cache:{workspace}"))
         .or_else(|| prefs.get("cache"))
-        .is_some_and(|v| v == "true")
-    {
+        .map(String::as_str);
+    if !cache_on(workspace, choice) {
         return Ok(());
     }
     let Some(id) = &task.id else { return Ok(()) };
@@ -153,7 +159,7 @@ fn retention_boundary() {
 }
 
 #[test]
-fn task_cache_is_opt_in_and_scoped() {
+fn task_cache_defaults_on_and_respects_account_and_workspace_choices() {
     let dir = std::env::temp_dir().join(format!(
         "workspace-device-{}-{}",
         std::process::id(),
@@ -167,6 +173,25 @@ fn task_cache_is_opt_in_and_scoped() {
         title: Some("Draft".into()),
         ..Default::default()
     };
+    assert!(cache_enabled(&local));
+    remember(
+        &mut local,
+        &r::Task {
+            id: Some("unknown".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(snapshot(&local)["tasks"], json!([]));
+    remember(&mut local, &task).unwrap();
+    assert_eq!(snapshot(&store("alice"))["tasks"][0]["title"], "Draft");
+    local.settings.preferences.insert(
+        "task:test".into(),
+        json!({"time":1,"workspaceId":"w","title":"Old"}).to_string(),
+    );
+    update(&mut local, Value::Null).unwrap();
+    assert_eq!(snapshot(&store("alice"))["tasks"][0]["title"], "Old");
+    update(&mut local, json!({"cache":"false"})).unwrap();
     remember(&mut local, &task).unwrap();
     assert_eq!(snapshot(&local)["tasks"], json!([]));
     assert!(!cache_enabled(&local));
