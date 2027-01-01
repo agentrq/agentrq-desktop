@@ -1234,9 +1234,40 @@ impl Card {
             }
             "Progress" => {
                 let f = fraction(val, &c["max"]);
+                let dark = p.stage == ui::theme::DARK.stage;
+                let (name_ink, value_ink, groove) = if dark {
+                    (0xe4e4e7, 0xf4f4f5, 0x27272a)
+                } else {
+                    (0x1e2939, 0x101828, 0xf3f4f6)
+                };
                 d = d
-                    .child(format!("{label}  {}%", (100. * f).round()))
-                    .child(track(f, p))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(
+                                ui::rows::text(label, 12., 16., name_ink)
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::BOLD),
+                            )
+                            .child(
+                                ui::rows::text(
+                                    format!("{}%", (100. * f).round()),
+                                    13.,
+                                    18.,
+                                    value_ink,
+                                )
+                                .flex_none()
+                                .font_weight(FontWeight::SEMIBOLD),
+                            ),
+                    )
+                    .child(track(f, groove, value_ink))
             }
             "Chart" => d = d.child(chart(c, p, i)),
             _ => {
@@ -1329,19 +1360,14 @@ fn field_box(active: bool, invalid: bool, focused: bool, p: ui::theme::Palette) 
             _ => p.hover,
         }))
 }
-fn track(f: f32, p: ui::theme::Palette) -> Div {
+fn track(f: f32, groove: u32, fill: u32) -> Div {
     div()
-        .flex_1()
+        .flex_none()
+        .w_full()
         .rounded_full()
         .h(px(6.))
-        .bg(rgb(p.line))
-        .child(
-            div()
-                .h_full()
-                .rounded_full()
-                .w(relative(f))
-                .bg(rgb(p.accent)),
-        )
+        .bg(rgb(groove))
+        .child(div().h_full().rounded_full().w(relative(f)).bg(rgb(fill)))
 }
 // Never pass an arbitrary URL to an opener. The host fetches by attachment ID.
 fn media_source(url: &str, files: &[(String, String)]) -> Option<String> {
@@ -1584,19 +1610,7 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
     if !bars {
         plot = plot.child(ui::charts::card_line(values.clone(), color, p))
     } else {
-        for y in [0.25, 0.5, 0.75] {
-            plot = plot.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(relative(y))
-                    .h(px(1.))
-                    .border_t_1()
-                    .border_dashed()
-                    .border_color(rgb(p.line)),
-            );
-        }
+        plot = plot.child(ui::charts::card_guides(p))
     }
     if max > 0. {
         for (y, name) in [(0.18, axis(max)), (0.82, "0".into())] {

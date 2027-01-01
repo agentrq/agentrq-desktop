@@ -178,6 +178,33 @@ fn controls(points: &[XY]) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// The dotted lines at a card chart's quarters, behind its line or bars.
+pub fn card_guides(p: Palette) -> impl IntoElement {
+    canvas(|_, _, _| (), move |b, _, w, _| draw_guides(b, p, w))
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+fn draw_guides(bounds: Bounds<Pixels>, p: Palette, w: &mut Window) {
+    let mut grid = PathBuilder::stroke(px(1.)).dash_array(&[px(2.), px(3.)]);
+    for y in [0.25, 0.5, 0.75] {
+        let at = bounds.origin + point(px(0.), bounds.size.height * y);
+        grid.move_to(at);
+        grid.line_to(at + point(bounds.size.width, px(0.)))
+    }
+    if let Ok(path) = grid.build() {
+        w.paint_path(
+            path,
+            if p.stage == DARK.stage {
+                rgba(0x27272a66)
+            } else {
+                rgb(p.line)
+            },
+        )
+    }
+}
+
 /// Card series can contain fractions, so use the same curve after normalization.
 pub fn card_line(values: Vec<f32>, color: u32, p: Palette) -> impl IntoElement {
     let n = values.len();
@@ -200,6 +227,8 @@ pub fn card_line(values: Vec<f32>, color: u32, p: Palette) -> impl IntoElement {
         move |b, _, w, _| draw(b, &points, None, color, p, w),
     )
     .absolute()
+    .top_0()
+    .left_0()
     .size_full()
 }
 fn draw(
@@ -217,21 +246,7 @@ fn draw(
                 bounds.size.height * (y / 100.),
             )
     };
-    let mut grid = PathBuilder::stroke(px(1.)).dash_array(&[px(2.), px(3.)]);
-    for y in [25., 50., 75.] {
-        grid.move_to(pos(0., y));
-        grid.line_to(pos(100., y))
-    }
-    if let Ok(path) = grid.build() {
-        w.paint_path(
-            path,
-            if p.stage == DARK.stage {
-                rgba(0x27272a66)
-            } else {
-                rgb(p.line)
-            },
-        )
-    }
+    draw_guides(bounds, p, w);
     let Some(&XY(x, y)) = points.first() else {
         return;
     };

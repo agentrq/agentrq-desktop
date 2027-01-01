@@ -34,7 +34,11 @@ pub fn raster(language: &str, source: &str) -> Option<Vec<u8>> {
             // Fenced math is already in display mode. Bare dollar signs
             // are literal, including a second pair wrapped around a formula.
             let source = escape_dollars(source);
-            latex_rust::latex_to_svg(source.trim(), &font, &latex_rust::SvgOptions::new()).ok()?
+            let options = latex_rust::SvgOptions {
+                display: true,
+                ..latex_rust::SvgOptions::new()
+            };
+            latex_rust::latex_to_svg(source.trim(), &font, &options).ok()?
         }
         _ => return None,
     };
