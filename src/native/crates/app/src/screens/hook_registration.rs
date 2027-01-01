@@ -244,7 +244,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             .border_1()
                             .border_color(rgb(p.rail))
                             .when(on, |d| d.justify_end())
-                            .child(div().size(px(16.)).rounded_full().bg(rgb(p.stage))),
+                            .child(div().size(px(16.)).rounded_full().bg(rgb(
+                                if !on && p.stage == ui::theme::DARK.stage {
+                                    0x9f9fa9
+                                } else {
+                                    p.stage
+                                },
+                            ))),
                     ),
                 )
                 .when(module.is_some(), |d| {
@@ -322,7 +328,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             line()
                 .items_start()
                 .gap(px(12.))
-                .mt(px(24.))
+                .mt(px(16.))
                 .mb(px(12.))
                 .child(
                     col()
@@ -335,7 +341,11 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         );
         let deliveries = list(&o.data["deliveries"]);
         if !has_requests {
-            return page.child(o.note("No requests yet."));
+            return page.child(col().items_center().py(px(48.))
+                .child(text("No requests yet",14.,20.,p.button).font_weight(FontWeight::SEMIBOLD))
+                .child(text("Each request the provider sends to this registration's URL is listed here, with the events it fired.",12.,20.,p.quiet).mt(px(4.)).text_center().max_w(px(448.)))
+                .child(o.action("show-url","Show the URL",cx,|o,_|o.tab="Configure".into())
+                    .mt(px(16.)).h(px(16.)).underline()));
         }
         let groups = run_groups(
             deliveries.iter().filter(|d| {

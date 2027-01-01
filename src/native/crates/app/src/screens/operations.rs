@@ -1222,14 +1222,17 @@ impl Ops {
                 } else {
                     72.
                 }))
-                .text_size(px(if events { 11. } else { 10. }))
+                .text_size(px(10.))
                 .text_color(rgb(if active { self.p.ink } else { self.p.quiet }))
                 .when(active, |d| {
-                    d.when(events || matches!(self.key, "V006" | "V029"), |d| {
-                        d.border_1()
-                            .border_color(rgb(if dark { 0x3f3f46 } else { 0xe5e7eb }))
-                    })
-                    .bg(rgb(if dark { self.p.line } else { self.p.stage }))
+                    d.when(
+                        events || matches!(self.key, "V006" | "V011" | "V029"),
+                        |d| {
+                            d.border_1()
+                                .border_color(rgb(if dark { 0x3f3f46 } else { 0xe5e7eb }))
+                        },
+                    )
+                    .bg(rgb(if dark { 0x27272a } else { self.p.stage }))
                     .shadow(ui::theme::shadow_sm())
                 }),
             )

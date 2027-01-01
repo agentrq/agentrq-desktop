@@ -877,9 +877,9 @@ impl Ops {
             }
         }
         if !made && !has_tasks {
-            return rows.child(col().items_center().py(px(32.)).gap(px(4.))
+            return rows.child(col().items_center().py(px(48.)).gap(px(4.))
                 .child(text("No runs yet",14.,20.,self.p.ink).font_weight(FontWeight::SEMIBOLD))
-                .child(self.note(if self.key=="V029"{"A run begins when the start event fires; the task each step makes is listed here."}else{"Each time this event fires, what its triggers make is listed here. A hook fires it when its service calls; an agent fires it with workspace publishEvent."}).text_center().max_w(px(448.))));
+                .child(self.note(if self.key=="V029"{"A run begins when the start event fires; the task each step makes is listed here."}else{"Each time this event fires, what its triggers make is listed here. A hook fires it when its service calls; an agent fires it with workspace publishEvent."}).line_height(px(20.)).text_center().max_w(px(448.))));
         }
         rows
     }
@@ -1131,18 +1131,32 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 ));
             }
             let has_rows = !list(&o.data["triggers"]).is_empty();
-            let mut toolbar=wrap().child(grow().child(text("Triggers",14.,20.,o.p.ink).font_weight(FontWeight::BOLD))
-                .child(o.note(if list(&o.data["projects"]).is_empty(){"Each one creates a task in a workspace when this event fires."}else{"Each one creates a task in a workspace or an issue in a project when this event fires."})));
-            if has_rows {
+            let p = o.p;
+            let help = if list(&o.data["projects"]).is_empty() {
+                "Each one creates a task in a workspace when this event fires."
+            } else {
+                "Each one creates a task in a workspace or an issue in a project when this event fires."
+            };
+            let mut toolbar = line().items_start().gap(px(12.)).child(
+                col()
+                    .flex_1()
+                    .gap(px(2.))
+                    .child(text("Triggers", 14., 20., p.ink).font_weight(FontWeight::BOLD))
+                    .child(text(help, 12., 16., p.quiet)),
+            );
+            if has_rows && !o.narrow {
                 toolbar = toolbar.child(o.search("triggers", cx));
             }
-            page = page.child(
-                toolbar.child(
-                    o.primary(if o.narrow { "+" } else { "+  Add trigger" }, cx, add)
-                        .aria_label("Add trigger")
-                        .tooltip(ui::tooltip::title("Add trigger (C)")),
-                ),
-            );
+            let add_button = o
+                .primary(if o.narrow { "+" } else { "+  Add trigger" }, cx, add)
+                .when(o.narrow, |d| d.w(px(32.)))
+                .aria_label("Add trigger")
+                .tooltip(ui::tooltip::title("Add trigger (C)"));
+            let mut heading = col().gap(px(12.)).child(toolbar.child(add_button));
+            if has_rows && o.narrow {
+                heading = heading.child(o.search("triggers", cx).w_full());
+            }
+            page = page.gap_0().child(heading.mt(px(32.)).mb(px(12.)));
             if let Some(error) = o.data["triggerError"].as_str() {
                 return page
                     .child(o.note("The triggers didn't load"))
@@ -1183,9 +1197,36 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             if groups.is_empty() {
                 return page.child(o.note(format!("No trigger matches “{query}”.")));
             }
-            let mut body = col().gap(px(4.));
-            for ((_, label), mut rows) in groups {
-                body = body.child(o.group(&label, rows.len(), "", cx));
+            let mut body = col();
+            let column = |name: &str| text(name.to_owned(), 11., 16.5, p.muted);
+            if !o.narrow {
+                body = body.child(
+                    line()
+                        .gap(px(12.))
+                        .h(px(24.))
+                        .child(column("Task").flex_1().pl(px(46.)))
+                        .child(column("Then fires").w(px(160.)))
+                        .child(column("Added").w(px(64.)).text_right())
+                        .child(div().w(px(32.))),
+                );
+            }
+            for ((project, label), mut rows) in groups {
+                let mark = if project {
+                    ui::icons::STEP
+                } else {
+                    ui::icons::WORKSPACE_ICON
+                };
+                body = body.child(
+                    o.group_heading(
+                        &label,
+                        rows.len(),
+                        "",
+                        Some(div().child(icon(mark, 14., p.muted))),
+                        cx,
+                    )
+                    .ml(px(-8.))
+                    .when(o.narrow, |d| d.mt_0()),
+                );
                 if o.folded.contains(&label) {
                     continue;
                 }
@@ -1205,7 +1246,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         format!("Fires {fires} once its work is done")
                     };
                     let mut info =
-                        wrap().child(text(s(&v["title"]).to_owned(), 13., 20., o.p.ink).truncate());
+                        line().child(text(s(&v["title"]).to_owned(), 13., 20., p.ink).truncate());
                     let actor = who(v);
                     let description = match actor {
                         "Agent · YOLO" => "The agent runs every command without asking",
@@ -1213,11 +1254,21 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         "Agent" => "An agent works on its task",
                         _ => "It makes an issue in the project",
                     };
-                    info = info.child(tipped(
-                        o.note(actor),
+                    let glyph = match actor {
+                        "Human" => ui::icons::PERSON,
+                        "Agent" | "Agent · YOLO" => ui::icons::AGENT,
+                        _ => ui::icons::STEP,
+                    };
+                    let who = tipped(
+                        div().child(icon(glyph, 14., p.quiet)),
                         format!("actor-{}", id(v)),
                         description.into(),
-                    ));
+                    );
+                    if actor == "Agent · YOLO" {
+                        info = info.child(
+                            text("YOLO", 10., 16., 0xb45309).font_weight(FontWeight::SEMIBOLD),
+                        );
+                    }
                     if archived || v["status"] == "paused" {
                         info=info.child(tipped(o.note("Paused"),format!("pause-{}",id(v)),if v["status"]=="paused"{PAUSED_SINCE_LEFT}else{"The project is archived: it makes nothing until the project is unarchived"}.into()));
                     }
@@ -1226,36 +1277,72 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     } else {
                         fires
                     };
-                    body = body.child(
-                        line()
-                            .child(
-                                grow().child(info).child(
-                                    o.note(
-                                        s(&v["body"]).lines().next().unwrap_or_default().to_owned(),
-                                    )
-                                    .truncate(),
-                                ),
+                    if !o.narrow {
+                        info = info.child(
+                            text(
+                                s(&v["body"]).lines().next().unwrap_or_default().to_owned(),
+                                12.,
+                                16.,
+                                p.quiet,
                             )
-                            .child(tipped(
-                                o.note(next).min_w(px(16.)).min_h(px(16.)),
+                            .flex_1()
+                            .truncate(),
+                        );
+                    }
+                    let mut content = col().flex_1().child(info);
+                    if o.narrow && !next.is_empty() {
+                        content = content.child(
+                            text(format!("Then fires {next}"), 11., 16., p.quiet).truncate(),
+                        );
+                    }
+                    let can_edit = project || !v["workspaceId"].is_null();
+                    let row = o
+                        .action(format!("edit-{}", id(v)), "", cx, move |o, _| {
+                            if can_edit {
+                                o.open("Trigger", item.clone())
+                            }
+                        })
+                        .when(!can_edit, |d| d.cursor_default().tab_stop(false))
+                        .aria_label(if can_edit {
+                            format!("Edit trigger: {}", s(&v["title"]))
+                        } else {
+                            s(&v["title"]).to_owned()
+                        })
+                        .gap(px(12.))
+                        .px_0()
+                        .pl(px(20.))
+                        .flex_1()
+                        .h_auto()
+                        .min_h(px(40.))
+                        .font_weight(FontWeight::NORMAL)
+                        .child(who)
+                        .child(content)
+                        .when(!o.narrow, |d| {
+                            d.child(tipped(
+                                text(next, 12., 16., p.quiet)
+                                    .font_family(ui::fonts::system_mono())
+                                    .truncate()
+                                    .w(px(160.))
+                                    .flex_none(),
                                 format!("fires-{}", id(v)),
                                 tip,
                             ))
-                            .when(project || !v["workspaceId"].is_null(), |d| {
-                                d.child(
-                                    o.action(format!("edit-{}", id(v)), "Edit", cx, move |o, _| {
-                                        o.open("Trigger", item.clone())
-                                    })
-                                    .tooltip(
-                                        ui::tooltip::title(format!(
-                                            "Edit trigger: {}",
-                                            s(&v["title"])
-                                        )),
-                                    ),
-                                )
-                            })
-                            .child(o.delete_button(v, "Delete trigger", cx)),
-                    )
+                        })
+                        .child(
+                            column(&age(&v["createdAt"]))
+                                .w(px(64.))
+                                .flex_none()
+                                .text_right(),
+                        );
+                    body = body.child(
+                        line().group("trigger-row").gap(px(12.)).child(row).child(
+                            o.delete_button(v, "Delete trigger", cx)
+                                .w(px(32.))
+                                .opacity(0.)
+                                .group_hover("trigger-row", |d| d.opacity(1.))
+                                .focus_visible(|d| d.opacity(1.)),
+                        ),
+                    );
                 }
             }
             page.child(body)

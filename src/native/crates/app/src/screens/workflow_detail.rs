@@ -633,77 +633,90 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                     })),
             );
     }
-    let can_save = o.workflow_dirty(cx) && o.panel != "Conflict" && !o.busy;
-    panel.child(
-        wrap().child(grow().child(o.note("Two spaces per level. Every item is - agent:name or - event:name, alternating: an event is consumed by agents, and each agent may emit one event.")))
-            .justify_end()
-            .child(o.action("discard", "Discard", cx, |o, cx| {
-                o.close();
-                o.reload(cx)
-            }))
-            .child(o.primary("Save", cx, move |o, cx| {
-                if !can_save{return;}
-                if o.panel=="Conflict" {return;}
-                let written = o.fields["workflow-text"].read(cx).value().to_owned();
-                let key = o.id.clone();
-                let version = o.data["version"].clone();
-                let submitted = written.clone();
-                let unchanged = written == s(&o.data["text"]);
-                if o.demo {
-                    o.data["text"] = json!(written);
-                    return;
-                }
-                o.request(
-                    cx,
-                    move |api| async move {
-                        let now = get_workflows_id_text(&key).send(&api).await?;
-                        if json!(now.version) != version {
-                            return Ok(json!(now));
-                        }
-                        if unchanged {
-                            return Ok(Value::Null);
-                        }
-                        put_workflows_id_text(
-                            &key,
-                            &PutWorkflowsIdTextBody {
-                                text: Some(written),
-                                version: now.version,
-                                ..Default::default()
-                            },
-                        )
-                        .send(&api)
-                        .await?;
-                        Ok(Value::Null)
-                    },
-                    move |o, d, cx| {
-                        if d.is_null() {
-                            if o.fields
-                                .get("workflow-text")
-                                .is_some_and(|e| e.read(cx).value() != submitted)
-                            {
-                                o.data["text"] = json!(submitted);
-                                let id = o.id.clone();
-                                save!(o, cx, get_workflows_id_text(&id), |o, current, _| {
-                                    if current["text"] == o.data["text"] {
-                                        o.data["version"] = current["version"].clone()
-                                    } else {
-                                        o.panel = "Conflict".into();
-                                        o.item = current
-                                    }
-                                });
-                            } else {
-                                // Keep the acknowledged text even if the follow-up read fails.
-                                o.data["text"] = json!(submitted);
-                                o.saved(d, cx)
-                            }
+    let discard = ui::forms::Action::Secondary.render(
+        "discard",
+        "Discard",
+        o.p,
+        !o.workflow_dirty(cx) || o.busy,
+        cx.listener(|o, _, _, cx| {
+            o.close();
+            o.reload(cx);
+            cx.notify();
+        }),
+    );
+    let save = ui::forms::Action::Primary.render(
+        "save-workflow-text",
+        "Save",
+        o.p,
+        o.busy || o.panel == "Conflict",
+        cx.listener(move |o, _, _, cx| {
+            if !o.workflow_dirty(cx) || o.panel == "Conflict" {
+                return;
+            }
+            let written = o.fields["workflow-text"].read(cx).value().to_owned();
+            let key = o.id.clone();
+            let version = o.data["version"].clone();
+            let submitted = written.clone();
+            let unchanged = written == s(&o.data["text"]);
+            if o.demo {
+                o.data["text"] = json!(written);
+                return;
+            }
+            o.request(
+                cx,
+                move |api| async move {
+                    let now = get_workflows_id_text(&key).send(&api).await?;
+                    if json!(now.version) != version {
+                        return Ok(json!(now));
+                    }
+                    if unchanged {
+                        return Ok(Value::Null);
+                    }
+                    put_workflows_id_text(
+                        &key,
+                        &PutWorkflowsIdTextBody {
+                            text: Some(written),
+                            version: now.version,
+                            ..Default::default()
+                        },
+                    )
+                    .send(&api)
+                    .await?;
+                    Ok(Value::Null)
+                },
+                move |o, d, cx| {
+                    if d.is_null() {
+                        if o.fields
+                            .get("workflow-text")
+                            .is_some_and(|e| e.read(cx).value() != submitted)
+                        {
+                            o.data["text"] = json!(submitted);
+                            let id = o.id.clone();
+                            save!(o, cx, get_workflows_id_text(&id), |o, current, _| {
+                                if current["text"] == o.data["text"] {
+                                    o.data["version"] = current["version"].clone()
+                                } else {
+                                    o.panel = "Conflict".into();
+                                    o.item = current
+                                }
+                            });
                         } else {
-                            o.panel = "Conflict".into();
-                            o.item = d
+                            // Keep the acknowledged text even if the follow-up read fails.
+                            o.data["text"] = json!(submitted);
+                            o.saved(d, cx)
                         }
-                    },
-                )
-            }).when(!can_save,|d|d.opacity(0.5).cursor_default())),
-    ).child(field)
+                    } else {
+                        o.panel = "Conflict".into();
+                        o.item = d
+                    }
+                },
+            )
+        }),
+    );
+    panel.child(line().items_start().gap(px(16.))
+        .child(text("Two spaces per level. Every item is - agent:name or - event:name, alternating: an event is consumed by agents, and each agent may emit one event.",11.,15.125,o.p.muted).flex_1().min_w_0())
+        .child(line().flex_none().child(discard).child(save)))
+        .child(field)
 }
 fn dead_ends(data: &Value) -> Vec<String> {
     let steps = list(&data["steps"]);
