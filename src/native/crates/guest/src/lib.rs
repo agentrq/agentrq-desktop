@@ -620,6 +620,12 @@ impl Panel {
         if resize && c.web.set_bounds(b).is_ok() {
             self.last = Some(b);
         }
+        self.poll_history(cx);
+        self.poll_permissions(cx);
+    }
+
+    fn poll_history(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = &self.child else { return };
         // Same-document history changes can arrive without a page load.
         let now = Instant::now();
         if now >= self.next_history {
@@ -633,6 +639,10 @@ impl Panel {
                 cx.notify()
             }
         }
+    }
+
+    fn poll_permissions(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = &self.child else { return };
         if self
             .prompt
             .as_ref()
