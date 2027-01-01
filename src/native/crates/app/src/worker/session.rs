@@ -1,0 +1,443 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Profile selection, authentication and sign-out.
+use super::*;
+
+fn profiles(p: &Profiles) -> Update {
+    let mut list = p.list();
+    if let Some(server) = p.locked_server() {
+        for row in &mut list.profiles {
+            row.server_url = server.into();
+        }
+    }
+    Update::Profiles(
+        list.active().server_url.clone(),
+        list.profiles,
+        p.locked_server().is_some(),
+    )
+}
+
+struct Adding {
+    previous: String,
+    id: String,
+}
+impl Adding {
+    fn start(p: &mut Profiles) -> Result<Self> {
+        let previous = p.list().active_profile_id;
+        let id = p.add("")?.active_profile_id;
+        Ok(Self { previous, id })
+    }
+    fn cancel(&self, p: &mut Profiles) -> Result<bool> {
+        let list = p.list();
+        if list.active_profile_id != self.id || list.active().account.is_some() {
+            return Ok(false);
+        }
+        let after = p.remove(&self.id, &self.previous)?;
+        Ok(after.active_profile_id != self.id)
+    }
+}
+
+fn account_label(user: &r::AuthenticatedUser, server: &str) -> String {
+    let name = [user.name.as_deref(), user.email.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("Profile");
+    let host = server
+        .split_once("://")
+        .map_or(server, |(_, s)| s)
+        .trim_end_matches('/');
+    format!("{name} · {host}")
+}
+
+#[test]
+fn added_profile_returns_to_the_selected_account() {
+    let root = std::env::temp_dir().join(format!("profiles-{}", getrandom::u64().unwrap()));
+    let mut p = Profiles::open(root.clone()).unwrap();
+    let first = p.list().active_profile_id;
+    let second = p.add("Work").unwrap().active_profile_id;
+    let adding = Adding::start(&mut p).unwrap();
+    assert_ne!(p.list().active().label, "New profile");
+    p.activate(&first).unwrap();
+    assert!(!adding.cancel(&mut p).unwrap());
+    p.activate(&adding.id).unwrap();
+    assert!(adding.cancel(&mut p).unwrap());
+    assert_eq!(p.list().active_profile_id, second);
+    assert_eq!(p.list().profiles.len(), 2);
+    assert!(!adding.cancel(&mut p).unwrap());
+    std::fs::remove_dir_all(root).unwrap();
+    let mut user = r::AuthenticatedUser::default();
+    assert_eq!(account_label(&user, "local"), "Profile · local");
+    user.email = Some("bob@example.org".into());
+    user.name = Some(" ".into());
+    assert_eq!(
+        account_label(&user, "https://a.test/"),
+        "bob@example.org · a.test"
+    );
+    user.name = Some("Bob".into());
+    assert_eq!(account_label(&user, "https://a.test/b"), "Bob · a.test/b");
+}
+
+pub(super) async fn run(
+    mut profiles_store: Profiles,
+    rx: Receiver<Command>,
+    out: Sender<Update>,
+    notifications: Option<system::Events>,
+) -> Result<()> {
+    let mut restore = true;
+    let list = profiles_store.list();
+    let mut adding = (client::profiles::can_discard_active_profile(Some(&list.state()))
+        && list.active().account.is_none())
+    .then(|| Adding {
+        id: list.active_profile_id.clone(),
+        previous: list
+            .profiles
+            .iter()
+            .rev()
+            .find(|p| p.id != list.active_profile_id)
+            .map(|p| p.id.clone())
+            .unwrap_or_default(),
+    });
+    loop {
+        let _ = out.send(profiles(&profiles_store)).await;
+        let _ = out.send(Update::CanCancel(adding.is_some())).await;
+        let login = if restore {
+            restore = false;
+            match profiles_store.identify().await {
+                Err(Error::Maintenance(body)) if body["error"]["reason"] == "maintenance" => {
+                    let session = profiles_store.active()?;
+                    wait_for_service(&session.api, body, &out).await;
+                    restore = true;
+                    continue;
+                }
+                result => result.ok(),
+            }
+        } else {
+            None
+        };
+        let user = if let Some(user) = login {
+            user
+        } else {
+            let Ok(cmd) = rx.recv().await else { break };
+            match cmd {
+                Command::ProbeMaintenance(url, body) => {
+                    if let Ok(api) = Api::new(&url) {
+                        wait_for_service(&api, body, &out).await;
+                        let _ = out.send(Update::RetryProbe).await;
+                    }
+                    continue;
+                }
+                Command::Add => {
+                    adding = Some(Adding::start(&mut profiles_store)?);
+                    continue;
+                }
+                Command::CancelAdd => {
+                    if let Some(pending) = &adding {
+                        match pending.cancel(&mut profiles_store) {
+                            Ok(true) => {
+                                let _ = out.send(Update::Removed(pending.id.clone())).await;
+                                restore = true;
+                                adding = None;
+                            }
+                            Ok(false) => adding = None,
+                            Err(e) => {
+                                let _ = out.send(Update::LoginEnded(Some(e.to_string()))).await;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Command::Activate(id) => {
+                    adding = None;
+                    profiles_store.activate(&id)?;
+                    restore = true;
+                    continue;
+                }
+                Command::Login(..) | Command::Browser(..) => {
+                    match login_user(&mut profiles_store, cmd, &out).await {
+                        Ok(u) => u,
+                        Err(Error::Maintenance(body))
+                            if body["error"]["reason"] == "maintenance" =>
+                        {
+                            let _ = out.send(Update::LoginEnded(None)).await;
+                            let session = profiles_store.active()?;
+                            wait_for_service(&session.api, body, &out).await;
+                            restore = true;
+                            continue;
+                        }
+                        Err(e) => {
+                            let message = login_error(e);
+                            let _ = out.send(Update::LoginEnded(message)).await;
+                            continue;
+                        }
+                    }
+                }
+                _ => continue,
+            }
+        };
+        let mut session = profiles_store.active()?;
+        if adding.take().is_some_and(|new| new.id == session.id)
+            && let Err(error) =
+                profiles_store.rename(&session.id, &account_label(&user, session.api.server()))
+        {
+            let _ = out.send(Update::Notice(error.to_string())).await;
+        }
+        let _ = out.send(Update::CanCancel(false)).await;
+        session.api = session.api.for_account(
+            user.additional
+                .get("accountId")
+                .and_then(serde_json::Value::as_str),
+        );
+        let _ = out.send(profiles(&profiles_store)).await;
+        let drafts = match crate::drafts::Drafts::open(&session, &user, out.clone()) {
+            Ok(drafts) => drafts,
+            Err(e) => {
+                let _ = out
+                    .send(Update::Notice(format!("Local drafts unavailable. {e}")))
+                    .await;
+                Default::default()
+            }
+        };
+        let local = device::open(&session.id, &session.api, &user).ok();
+        crate::screens::account_notifications::restore(&session.id, local.as_ref());
+        let landing = crate::screens::account::landing(&user);
+        let organization = joined(&user);
+        let banners = crate::shell::Banners::from_user(&user);
+        let closed = !banners.pages.is_empty();
+        let _ = out.send(Update::Banners(banners)).await;
+        let mut links = Index::default();
+        links
+            .origins
+            .push(session.api.server().trim_end_matches('/').into());
+        links.origins.extend(user.app_origins.unwrap_or_default());
+        links.projects = user
+            .addons
+            .as_ref()
+            .is_some_and(|a| a.iter().any(|s| s == "projects"));
+        let teams = user
+            .addons
+            .as_ref()
+            .is_some_and(|a| a.iter().any(|s| s == "teams"));
+        let _ = out
+            .send(Update::Signed(
+                user.id.unwrap_or_default(),
+                user.name.or(user.email).unwrap_or_else(|| "Account".into()),
+                session.api.clone(),
+                session.id.clone(),
+                drafts,
+                landing,
+                user.addons.unwrap_or_default(),
+                user.linked_addons,
+            ))
+            .await;
+        let next = if closed {
+            // Settings, billing and switching profiles remain available, but
+            // a closed account cannot read a board or open a workspace stream.
+            restricted(&session, &rx, &out, local).await
+        } else {
+            online(
+                &mut profiles_store,
+                &session,
+                &rx,
+                &out,
+                notifications.as_ref(),
+                local,
+                links,
+                teams,
+                organization,
+            )
+            .await?
+        };
+        let _ = out.send(Update::SignedOut(next.is_none())).await;
+        match next {
+            Some(Command::Activate(id)) => {
+                profiles_store.activate(&id)?;
+                restore = true
+            }
+            Some(Command::Add) => {
+                adding = Some(Adding::start(&mut profiles_store)?);
+            }
+            Some(Command::Logout) => {
+                let _ = session.sign_out().await;
+            }
+            None if rx.is_closed() => break,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+fn provider_request(
+    mut request: client::sign_in::Start,
+    token: &str,
+) -> Result<client::sign_in::Start> {
+    // The consent cookie must be set in the same temporary browser store
+    // as the provider redirect. Never put the private token in a query.
+    if let Some(fragment) = token.strip_prefix("invitation#").filter(|f| !f.is_empty()) {
+        request
+            .url
+            .path_segments_mut()
+            .map_err(|_| Error::Invalid("Invalid login URL"))?
+            .pop()
+            .push("organization-invitation");
+        request.url.set_fragment(Some(fragment));
+        return Ok(request);
+    }
+    // Only paths on the selected server are valid provider destinations.
+    let (provider, region) = token.split_once('?').unwrap_or((token, ""));
+    if !provider.is_empty() {
+        let mut path = request
+            .url
+            .path_segments_mut()
+            .map_err(|_| Error::Invalid("Invalid login URL"))?;
+        path.pop().extend(["api", "v1", "auth"]);
+        if client::auth::OAUTH_PROVIDERS.contains(&provider) {
+            path.push(provider);
+        } else if let Some(id) = provider.strip_prefix("oauth2/").filter(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        }) {
+            path.extend(["oauth2", id]);
+        } else {
+            return Err(Error::Invalid("Unknown sign-in provider"));
+        }
+        path.push("login");
+    }
+    if !region.is_empty() {
+        request.url.query_pairs_mut().append_pair("region", region);
+    }
+    Ok(request)
+}
+
+#[test]
+fn provider_routes_are_bound_to_the_server() {
+    let request = client::sign_in::start("https://server.test").unwrap();
+    assert_eq!(
+        provider_request(request.clone(), "").unwrap().url,
+        request.url
+    );
+    let invite = provider_request(request.clone(), "invitation#private").unwrap();
+    assert_eq!(
+        invite.url.as_str(),
+        "https://server.test/organization-invitation#private"
+    );
+    for provider in client::auth::OAUTH_PROVIDERS {
+        let route = provider_request(request.clone(), provider).unwrap();
+        assert_eq!(
+            route.url.as_str(),
+            format!("https://server.test/api/v1/auth/{provider}/login")
+        );
+        assert_eq!(route.allowed_host, request.allowed_host);
+        assert_eq!(route.deadline, request.deadline);
+    }
+    assert!(provider_request(request.clone(), "oauth2/../login").is_err());
+    assert_eq!(
+        provider_request(request.clone(), "oauth2/company?eu")
+            .unwrap()
+            .url
+            .as_str(),
+        "https://server.test/api/v1/auth/oauth2/company/login?region=eu"
+    );
+    assert!(provider_request(request, "https://elsewhere.test/").is_err());
+}
+pub(crate) fn login_error(error: Error) -> Option<String> {
+    match error {
+        Error::Invalid(guest::CANCELLED) => None,
+        Error::Invalid(reason) => Some(reason.into()),
+        Error::Network(_) | Error::Timeout => Some("Connection Error".into()),
+        Error::Http(429, _) => Some("Too many attempts. Try again later.".into()),
+        Error::Http(status, body) => Some(
+            body["error"]["message"]
+                .as_str()
+                .or_else(|| body["error"].as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(if status == 401 {
+                    "Invalid Token"
+                } else {
+                    "Sign-in failed."
+                })
+                .to_owned(),
+        ),
+        _ => Some(error.to_string()),
+    }
+}
+
+#[test]
+fn login_errors_keep_the_reason_without_the_response_envelope() {
+    use serde_json::json;
+    for (error, message) in [
+        (Error::Invalid(guest::CANCELLED), None),
+        (
+            Error::Invalid("Cancelled by server"),
+            Some("Cancelled by server"),
+        ),
+        (
+            Error::Network("request URL".into()),
+            Some("Connection Error"),
+        ),
+        (Error::Timeout, Some("Connection Error")),
+        (
+            Error::Http(401, json!({"error":"invalid root token"})),
+            Some("invalid root token"),
+        ),
+        (
+            Error::Http(403, json!({"error":{"message":"Access denied"}})),
+            Some("Access denied"),
+        ),
+        (Error::Http(401, json!({})), Some("Invalid Token")),
+        (
+            Error::Http(500, json!({"error":" "})),
+            Some("Sign-in failed."),
+        ),
+        (
+            Error::Http(429, json!({})),
+            Some("Too many attempts. Try again later."),
+        ),
+        (Error::Expired, Some("session expired")),
+    ] {
+        assert_eq!(login_error(error).as_deref(), message);
+    }
+}
+async fn login_user(
+    p: &mut Profiles,
+    cmd: Command,
+    out: &Sender<Update>,
+) -> Result<r::AuthenticatedUser> {
+    let (url, token, browser) = match cmd {
+        Command::Login(s, t) => (s, t, false),
+        Command::Browser(s, t) => (s, t, true),
+        _ => return Err(Error::Invalid("Expected sign in")),
+    };
+    if p.locked_server().is_none() {
+        p.choose(url.trim()).await?;
+    }
+    let session = p.active()?;
+    if browser {
+        let attempt = session.start_sign_in()?;
+        let request = provider_request(attempt.request.clone(), &token)?;
+        let deadline = request.deadline;
+        let (reply, result) = async_channel::bounded(1);
+        let login = guest::SignIn::new(request, move |outcome| {
+            let _ = reply.try_send(outcome);
+        });
+        out.send(Update::Browser(login))
+            .await
+            .map_err(|_| Error::Invalid("Sign-in closed"))?;
+        let cookies = tokio::time::timeout(
+            deadline.saturating_duration_since(std::time::Instant::now()),
+            result.recv(),
+        )
+        .await
+        .map_err(|_| Error::Timeout)?
+        .map_err(|_| Error::Invalid("Sign-in closed"))?
+        .map_err(Error::Invalid)?;
+        attempt.finish(cookies).await?;
+    } else {
+        session.password(&token).await?;
+    }
+    p.identify().await
+}
