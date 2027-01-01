@@ -3422,7 +3422,7 @@ pub fn delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_fi
 }
 record!(ImportResult {
     import: AccountImport = "import",
-    text: AccountImportText = "text",
+    text: String = "text",
 });
 record!(AccountImport {
     id: String = "id",

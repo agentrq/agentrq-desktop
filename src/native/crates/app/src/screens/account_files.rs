@@ -364,3 +364,14 @@ fn preview_exposes_controls() {
         "a\nb\t[U+202E][U+200B][U+0000]\u{fe0f}"
     );
 }
+
+#[test]
+fn checked_archive_text_is_a_string_for_both_endpoints() {
+    for text in ["", "Review this\n\u{202e}"] {
+        let wire = json!({"text": text});
+        let account: r::ImportResult = serde_json::from_value(wire.clone()).unwrap();
+        let team: r::AccountImportResponse = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(json!(account), wire);
+        assert_eq!(json!(team), wire);
+    }
+}
