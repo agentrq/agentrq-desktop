@@ -112,6 +112,7 @@ pub struct Space {
     pub connected: bool,
     pub asking: bool,
     pub commands: Vec<String>,
+    pub agent_client: String,
     pub agents: Vec<Agent>,
 }
 #[derive(Clone)]

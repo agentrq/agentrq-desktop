@@ -173,6 +173,13 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         overview: None,
         supports_stop: w.agent_supports_stop.unwrap_or(false),
         ends_turns: w.agent_ends_turns.unwrap_or(false),
+        agent_client: w
+            .additional
+            .get("agentClient")
+            .and_then(|entry| entry["name"].as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
         agents,
         id: w.id?,
         name: w.name?,
@@ -553,5 +560,14 @@ mod tests {
         assert_eq!(t.owner, "Me");
         let w=workspace(serde_json::from_value(json!({"id":"w","name":"Work","agentCommands":{"commands":[{"name":"start"},"/end"]}})).unwrap()).unwrap();
         assert_eq!(w.commands, ["/start", "/end"]);
+    }
+}
+
+#[test]
+fn the_last_logo_is_not_an_attached_session() {
+    for connected in [false, true] {
+        let s=workspace(serde_json::from_value(json!({"id":"w","name":"W","agentClient":{"name":" codex-cli "},"agentConnected":connected})).unwrap()).unwrap();
+        assert_eq!(s.agent_client, "codex-cli");
+        assert_eq!(s.current("").is_some(), connected)
     }
 }

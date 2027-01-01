@@ -275,6 +275,22 @@ fn selected_section_tracks_descendants_without_matching_similar_ids() {
     assert!(!section("/tasks/active/w/t", "/tasks/active"));
 }
 
+fn workspace_icon(space: &Space, fork: bool, size: f32, p: Palette) -> Div {
+    let name = if space.agent_client.is_empty() {
+        space.agents.first().map_or("", |a| a.name.as_str())
+    } else {
+        &space.agent_client
+    };
+    if name.is_empty() {
+        div().size(px(size)).child(icon(
+            if fork { icons::FORK } else { VIEWS_ICON },
+            size,
+            p.muted,
+        ))
+    } else {
+        ui::agent_logo(name, size, p, false, !space.connected, p.stage)
+    }
+}
 fn pro_projects(linked: Option<&[String]>) -> bool {
     linked.is_some_and(|entries| !entries.iter().any(|v| v == "projects"))
 }
@@ -541,7 +557,7 @@ impl Desktop {
                 let leader = div()
                     .relative()
                     .size(px(12.))
-                    .child(icon(VIEWS_ICON, 12., p.muted))
+                    .child(workspace_icon(parent, false, 12., p))
                     .child(
                         div()
                             .absolute()
@@ -681,7 +697,7 @@ impl Desktop {
                 .render(
                     format!("member-{}", w.id),
                     p,
-                    icon(if fork { icons::FORK } else { VIEWS_ICON }, 10., p.muted),
+                    workspace_icon(w, fork, 10., p),
                     div()
                         .flex_none()
                         .when(fork && phone && !team_mode, |d| d.mr(px(20.)))

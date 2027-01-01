@@ -242,6 +242,18 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
         let is_event = node.task.is_none();
         let mut top = line().h(px(20.));
         let title = if let Some(task) = &node.task {
+            if task["assignee"] != "human"
+                && let Some(agent) = list(&o.data["workspaces"])
+                    .iter()
+                    .find(|v| v["id"] == task["workspaceId"])
+                    .and_then(|ws| ws["agentClient"]["name"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            {
+                top = top
+                    .child(ui::agent_logo(agent, 18., p, false, false, p.stage))
+                    .gap(px(6.))
+            }
             top = top.child(o.note(node.label.clone()).truncate().flex_1());
             if task["status"] == "paused" {
                 top = top.child(tipped(

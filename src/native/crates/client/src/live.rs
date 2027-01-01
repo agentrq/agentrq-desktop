@@ -334,11 +334,17 @@ impl Store {
                 match e.kind.as_str() {
                     "agent.connected" => {
                         w.agent_connected = p["connected"].as_bool();
+                        if p["agentClient"].is_object() {
+                            w.additional
+                                .insert("agentClient".into(), p["agentClient"].clone());
+                        }
                         if w.agent_connected == Some(false) {
                             w.agent_asking = Some(false);
                             w.agent_models = None;
                             w.agent_effort = None;
-                            for key in ["agents", "agentClient", "agentCommands"] {
+                            // The sidebar keeps the last client's logo. A disconnected
+                            // workspace has no attached agents or available commands.
+                            for key in ["agents", "agentCommands"] {
                                 w.additional.remove(key);
                             }
                         }
@@ -1064,7 +1070,7 @@ mod tests {
         for (kind, p) in [
             (
                 "agent.connected",
-                json!({"workspaceId":"w","connected":true}),
+                json!({"workspaceId":"w","connected":true,"agentClient":{"name":"codex"}}),
             ),
             ("agent.asking", json!({"workspaceId":"w","asking":true})),
             (
@@ -1101,6 +1107,10 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(s.state.workspaces["w"].agent_asking, Some(false));
+        assert_eq!(
+            s.state.workspaces["w"].additional["agentClient"]["name"],
+            "codex"
+        );
         assert!(
             !s.state.workspaces["w"]
                 .additional

@@ -1525,6 +1525,14 @@ impl Desktop {
             .min_h(px(48.))
             .px(px(12.))
             .bg(rgb(p.hover))
+            .child(ui::agent_logo(
+                &format!("{agent} {name}"),
+                14.,
+                p,
+                false,
+                false,
+                p.hover,
+            ))
             .child(text(label, 11., 17., p.button).min_w_0().flex_1());
         if !matches!(state, Some((_, None))) {
             let label = if state.is_some() {
@@ -1678,17 +1686,14 @@ impl Desktop {
         .bg(rgb(if yolo { 0x4b5563 } else { chip }))
         .child(icon(icons::FLAME, 12., ink))
         .child(text("YOLO", 9., 14., ink).font_weight(FontWeight::BOLD));
-        let avatar = text(
-            name.chars().next().unwrap_or('A').to_string(),
-            9.,
+        let avatar = ui::agent_logo(
+            &format!("{} {name}", live.map_or(agent, |a| a.id.as_str())),
             14.,
-            p.button,
-        )
-        .w(px(14.))
-        .text_center()
-        .font_weight(FontWeight::BOLD)
-        .rounded(px(3.))
-        .bg(rgb(if self.dark { p.rail } else { p.line }));
+            p,
+            false,
+            false,
+            chip,
+        );
         let tip = format!("{name} · {chip_label}");
         let picker = button("pick-agent", "Model and effort", p, cx, |t, _, _| {
             t.pick_agent()

@@ -114,6 +114,15 @@ impl Desktop {
                 )
                 .p(px(7.))
                 .when(active, |d| d.bg(rgb(p.line)))
+                .gap(px(6.))
+                .child(ui::agent_logo(
+                    &format!("{id} {title}"),
+                    20.,
+                    p,
+                    id == "claude-code",
+                    false,
+                    p.stage,
+                ))
                 .child(text(title.clone(), 13., 18., p.button)),
             )
         }
@@ -162,6 +171,14 @@ impl Desktop {
                     })
                     .p(px(6.))
                     .gap(px(8.))
+                    .child(ui::agent_logo(
+                        &format!("{id} {name}"),
+                        16.,
+                        p,
+                        false,
+                        false,
+                        p.stage,
+                    ))
                     .child(text(name, 12., 16., p.button).truncate())
                     .when(added, |d| d.child(text("Added", 10., 14., p.quiet)))
                     .child(fill())
