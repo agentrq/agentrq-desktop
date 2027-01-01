@@ -265,7 +265,10 @@ impl Desktop {
             Update::TaskRead(key, result) => {
                 let thread = self.threads.entry(key).or_default();
                 // A refresh failure must leave the live editor and its draft in place.
-                if thread.load != Some(client::live::DetailRead::Loaded) {
+                if thread.load != Some(client::live::DetailRead::Loaded)
+                    || (!self.connection.team_id.is_empty()
+                        && result == Some(client::live::DetailRead::Gone))
+                {
                     thread.load = result;
                 }
             }

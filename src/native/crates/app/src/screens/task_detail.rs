@@ -218,6 +218,11 @@ impl Desktop {
                 .gap(px(8.))
                 .p(px(32.));
             let (title, detail, retry) = match state {
+                Some(DetailRead::Gone) if !self.team().is_empty() => (
+                    "No longer shared",
+                    "The workspace or this task is no longer available to this team.".to_string(),
+                    false,
+                ),
                 Some(DetailRead::Gone) => (
                     "Task not found",
                     "This task does not exist, or it was deleted or moved.".to_string(),
@@ -522,6 +527,20 @@ impl Desktop {
                     })
                     .child(title),
             )
+            .when(!narrow && !self.team().is_empty(), |d| {
+                d.when_some(
+                    self.team_shares()
+                        .iter()
+                        .find(|w| w.id.as_ref() == Some(&key.space)),
+                    |d, ws| {
+                        d.child(
+                            text(sidebar::shared_name(ws).to_owned(), 12., 16., p.quiet)
+                                .max_w(px(140.))
+                                .truncate(),
+                        )
+                    },
+                )
+            })
             .when_some(
                 task.filter(|t| !self.team().is_empty() && !t.owner.is_empty()),
                 |d, t| {

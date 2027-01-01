@@ -819,7 +819,12 @@ impl Page {
                 })
             })
             .clone();
-        if new && matches!(key, "name" | "confirm" | "confirmation" | "find-issue") {
+        if new
+            && matches!(
+                key,
+                "name" | "confirm" | "confirmation" | "find-issue" | "find-doc" | "property-search"
+            )
+        {
             cx.subscribe(&editor, |_, _, event, cx| {
                 if matches!(event, ui::editor::EditorEvent::Changed) {
                     cx.notify()

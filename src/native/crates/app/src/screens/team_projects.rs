@@ -343,7 +343,11 @@ fn cap(caps: &Value) -> Option<String> {
     None
 }
 
-async fn projects(api: Api, account: String, team: String) -> client::api::Result<Value> {
+pub(super) async fn projects(
+    api: Api,
+    account: String,
+    team: String,
+) -> client::api::Result<Value> {
     let statuses = GROUPS
         .iter()
         .map(|(key, _)| *key)

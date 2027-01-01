@@ -56,26 +56,51 @@ pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> Vie
     )
 }
 pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>) -> View {
+    let mut visible = list(&data["links"])
+        .iter()
+        .filter(|v| s(&v["removedAt"]).is_empty())
+        .collect::<Vec<_>>();
+    if p.mode == "link" {
+        return link_form(p, &visible, issue, cx);
+    }
+    visible.sort_by_key(|v| link_group(v));
     let mut b = col()
         .gap(px(8.))
-        .child(section_title(p, "Links", list(&data["links"]).len()));
-    for link in list(&data["links"]) {
+        .child(section_title(p, "Links", visible.len()));
+    if visible.is_empty() && issue {
+        b = b.child(
+            p.help("No links yet: the pull requests, runs and docs its tasks mention show here.")
+                .text_size(px(11.8)),
+        )
+    }
+    let mut group = "";
+    for link in visible {
+        let next = link_group(link);
+        if group != next {
+            group = next;
+            b = b.child(p.help(group))
+        }
         let key = s(&link["id"]).to_owned();
         let url = s(&link["url"]).to_owned();
-        let doc = s(&link["docId"]).to_owned();
+        let doc = doc_id(link).to_owned();
         let label = link["title"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .unwrap_or(s(&link["url"]));
-        b = b.child(
-            row()
-                .child(p.button(label, cx, move |p, _, cx| {
-                    if !doc.is_empty() {
-                        p.go(&format!("/teams/{}/pano/{doc}", p.segment(2)), cx)
-                    } else if url.starts_with("https://") || url.starts_with("http://") {
-                        cx.open_url(&url)
-                    }
-                }))
+            .unwrap_or_else(|| {
+                if doc.is_empty() {
+                    s(&link["url"])
+                } else {
+                    doc.as_str()
+                }
+            })
+            .to_owned();
+        b=b.child(div().id(format!("link-{key}")).child(row().flex_nowrap()
+            .child(control(p,"open-link",label.clone(),cx,move|p,cx|{
+                if !doc.is_empty(){p.go(&format!("/teams/{}/pano/{doc}",p.segment(2)),cx)}
+                else if valid_url(&url){cx.open_url(&url)}
+            }).h(px(32.)).flex_1().min_w_0().child(ui::icons::icon(r#"<path stroke-width="2" d="M9 15L15 9M10 7L13 4A5 5 0 0 1 20 11L17 14M14 17L11 20A5 5 0 0 1 4 13L7 10"/>"#,14.,p.p.muted))
+            .child(line(label,12.,16.,p.p.ink).truncate()))
+            .when(link["addedBy"].is_object(),|d|d.child(p.avatar(&link["addedBy"],16.,cx)))
                 .child(
                     p.confirm("Remove link", &format!("unlink-{key}"), cx, move |p, cx| {
                         let team = p.segment(2);
@@ -100,23 +125,181 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
                             )
                         }
                     }),
+                )));
+    }
+    b.child(secondary(p, "+ Add a link", "link", cx))
+}
+fn doc_id(link: &Value) -> &str {
+    link["docId"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .or_else(|| (link["kind"] == "pano").then(|| s(&link["targetId"])))
+        .unwrap_or_default()
+}
+fn link_group(link: &Value) -> &'static str {
+    if !doc_id(link).is_empty() {
+        "Pano docs"
+    } else if link["kind"] == "task" || link["taskId"].is_string() {
+        "Tasks"
+    } else if link["kind"] == "issue" {
+        "Issues"
+    } else {
+        "Links"
+    }
+}
+fn valid_url(url: &str) -> bool {
+    !url.chars().any(char::is_whitespace)
+        && url::Url::parse(url)
+            .is_ok_and(|u| u.host_str().is_some() && matches!(u.scheme(), "http" | "https"))
+}
+#[test]
+fn project_link_kinds_and_addresses() {
+    assert_eq!(
+        link_group(&json!({"kind":"pano","targetId":"d"})),
+        "Pano docs"
+    );
+    assert_eq!(link_group(&json!({"docId":"d"})), "Pano docs");
+    assert_eq!(link_group(&json!({"taskId":"t"})), "Tasks");
+    assert_eq!(link_group(&json!({"kind":"issue"})), "Issues");
+    assert_eq!(link_group(&json!({"url":"https://example.org"})), "Links");
+    for url in [
+        "file:///tmp/a",
+        "https://",
+        "https://example.org/a b",
+        "data:text/plain,abc",
+    ] {
+        assert!(!valid_url(url))
+    }
+    assert!(valid_url("https://example.org/path?q=1"));
+}
+fn link_form(p: &mut Page, visible: &[&Value], issue: bool, cx: &mut Ctx<Page>) -> View {
+    let pano = p.choices.get("link-kind").is_none_or(|v| v == "pano");
+    let mut form = col().gap(px(12.)).child(
+        row()
+            .child(p.button("Pano doc", cx, |p, _, _| {
+                p.choices.remove("link-kind");
+                p.error.clear()
+            }))
+            .child(p.button("URL", cx, |p, _, _| {
+                p.choices.insert("link-kind".into(), "url".into());
+                p.error.clear()
+            })),
+    );
+    if pano {
+        let Some(mine) = p.read(
+            "my-docs",
+            json!({"docs":[{"id":"plan","title":"Release plan"}]}),
+            request!(r::get_pano()),
+            cx,
+        ) else {
+            return p.wait(cx);
+        };
+        let Some(shared) = p.read(
+            "team-docs",
+            json!({"docs":[]}),
+            request!(r::get_teams_team_id_pano(&p.segment(2))),
+            cx,
+        ) else {
+            return p.wait(cx);
+        };
+        form = form.child(p.field("find-doc", "Search Pano docs", "", cx));
+        let q = p.value("find-doc", cx).to_lowercase();
+        let mut seen = std::collections::HashSet::new();
+        let mut shown = 0;
+        for doc in list(&mine["docs"]).iter().chain(list(&shared["docs"])) {
+            let id = s(&doc["id"]).to_string();
+            let title = doc["title"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .unwrap_or("Untitled");
+            if id.is_empty() || !seen.insert(id.clone()) || !title.to_lowercase().contains(&q) {
+                continue;
+            }
+            shown += 1;
+            let linked = visible.iter().any(|l| doc_id(l) == id);
+            let selected = p.choices.get("document") == Some(&id);
+            let owned = list(&mine["docs"]).iter().any(|v| v["id"] == id);
+            let already_shared = list(&shared["docs"]).iter().any(|v| v["id"] == id);
+            form = form.child(p.action(
+                ui::forms::Action::Cancel,
+                linked,
+                &format!(
+                    "{}{} · {}",
+                    if selected { "✓ " } else { "" },
+                    title,
+                    if linked {
+                        "Already linked"
+                    } else if owned {
+                        "Yours"
+                    } else {
+                        doc["ownerName"].as_str().unwrap_or("A teammate")
+                    }
                 ),
-        );
+                cx,
+                move |p, _, _| {
+                    p.choices.insert("document".into(), id.clone());
+                },
+            ));
+            if selected && owned && !already_shared {
+                form = form.child(p.help("Adding this document shares it with this team."))
+            }
+        }
+        if shown == 0 {
+            form = form.child(p.help("No matching Pano docs."))
+        }
+    } else {
+        form =
+            form.child(p.field("url", "URL", "", cx))
+                .child(p.field("link_title", "Title", "", cx))
     }
-    if issue && list(&data["links"]).is_empty() {
-        b = b.child(
-            p.help("No links yet: the pull requests, runs and docs its tasks mention show here."),
-        );
-    }
-    if p.mode != "link" {
-        return b.child(secondary(p, "+ Add a link", "link", cx));
-    }
-    col().gap(px(12.)).child(p.field("url","URL","",cx)).child(p.field("doc","Or Pano document ID","",cx)).child(p.field("link_title","Title","",cx)).child(row().child(p.choose("Cancel","",cx)).child(p.button("Add",cx,move|p,_,cx|{
-    let body=json!({"url":p.value("url",cx),"docId":p.value("doc",cx),"title":p.value("link_title",cx)});
-    let team=p.segment(2);
-    if issue{p.run(request!(r::post_teams_team_issues_id_links(&team,s(&p.data["detail"]["issue"]["id"]),&Default::default()).json(&body)),Page::saved,cx)}
-    else{p.run(request!(r::post_teams_team_projects_id_links(&team,&p.segment(4),&Default::default()).json(&body)),Page::saved,cx)}
- })))
+    form.child(row().child(p.choose("Cancel", "", cx)).child(p.button(
+        "Add",
+        cx,
+        move |p, _, cx| {
+            let body = if pano {
+                let Some(doc) = p.choices.get("document") else {
+                    p.error = "Choose a Pano doc.".into();
+                    return;
+                };
+                json!({"docId":doc})
+            } else {
+                let url = p.value("url", cx);
+                if !valid_url(&url) {
+                    p.error = "Enter an HTTP or HTTPS URL.".into();
+                    return;
+                }
+                json!({"url":url,"title":p.value("link_title",cx)})
+            };
+            let team = p.segment(2);
+            if issue {
+                p.run(
+                    request!(
+                        r::post_teams_team_issues_id_links(
+                            &team,
+                            s(&p.data["detail"]["issue"]["id"]),
+                            &Default::default()
+                        )
+                        .json(&body)
+                    ),
+                    Page::saved,
+                    cx,
+                )
+            } else {
+                p.run(
+                    request!(
+                        r::post_teams_team_projects_id_links(
+                            &team,
+                            &p.segment(4),
+                            &Default::default()
+                        )
+                        .json(&body)
+                    ),
+                    Page::saved,
+                    cx,
+                )
+            }
+        },
+    )))
 }
 fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(8.)).child(section_title(
@@ -293,6 +476,15 @@ pub(super) async fn load_all(
     team: String,
     id: String,
 ) -> client::api::Result<Value> {
+    load_issues(api, account, team, id, false).await
+}
+async fn load_issues(
+    api: Api,
+    account: String,
+    team: String,
+    id: String,
+    worked: bool,
+) -> client::api::Result<Value> {
     let mut data = json!({"issues":[]});
     let mut seen = std::collections::HashSet::new();
     loop {
@@ -301,6 +493,9 @@ pub(super) async fn load_all(
             return Err(Error::Invalid("Repeated issue cursor"));
         }
         let mut req = r::get_teams_team_issues(&team).query("cursor", cursor);
+        if worked {
+            req = req.query("workedBy", "me")
+        }
         if !id.is_empty() {
             req = req.query("project", &id)
         }
@@ -376,7 +571,12 @@ fn drop_issue(
     {
         return;
     }
-    let mut others: Vec<_> = list(&p.data["issues"]["issues"])
+    let page = if p.choices.get("filter:who").is_some_and(|v| v == "worked") {
+        "worked-issues"
+    } else {
+        "issues"
+    };
+    let mut others: Vec<_> = list(&p.data[page]["issues"])
         .iter()
         .filter(|i| i["status"] == status && i["id"] != drag.id)
         .collect();
@@ -391,7 +591,7 @@ fn drop_issue(
     );
     let patch = json!({"status":status,"sortOrder":next,"version":drag.version});
     if p.demo {
-        if let Some(items) = p.data["issues"]["issues"].as_array_mut()
+        if let Some(items) = p.data[page]["issues"].as_array_mut()
             && let Some(i) = items.iter_mut().find(|i| i["id"] == drag.id)
         {
             i["status"] = json!(status);
@@ -625,10 +825,11 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     if !roster(p, cx) {
         return p.wait(cx);
     }
+    let worked = p.choices.get("filter:who").is_some_and(|x| x == "worked");
     let Some(all) = p.read(
-        "issues",
+        if worked { "worked-issues" } else { "issues" },
         project_issues(),
-        move |api, account| load_all(api, account, team, id),
+        move |api, account| load_issues(api, account, team, id, worked),
         cx,
     ) else {
         return p.wait(cx);
@@ -671,6 +872,8 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     }
     let mut who = vec![
         ("".into(), "Anyone".into()),
+        ("mine".into(), "Assigned to me".into()),
+        ("worked".into(), "Worked on by me".into()),
         ("unassigned".into(), "Unassigned".into()),
     ];
     who.extend(
@@ -759,7 +962,11 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 && matches_issue(
                     i,
                     &q,
-                    get("filter:who"),
+                    match get("filter:who") {
+                        "mine" => s(&p.data["user"]["id"]),
+                        "worked" => "",
+                        v => v,
+                    },
                     get("filter:priority"),
                     get("filter:milestone"),
                     blocked == "yes",
