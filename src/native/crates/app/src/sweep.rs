@@ -127,7 +127,31 @@ impl Data {
             "workspaces/w1/tasks/card" if state == Choices => {
                 json!({"task":{"id":"card","workspaceId":"w1","status":"ongoing","messages":[{"id":"question","sender":"agent","metadata":choices::tasks::review_card()}]}})
             }
+            "workspaces/w1/tasks" | "workspaces/w1/tasks/t1/scheduled"
+                if state == Choices && matches!(req.method.as_str(), "POST" | "PUT") =>
+            {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                let mut row = self.detail.lock().unwrap();
+                row["task"]
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(body["task"].as_object().unwrap().clone());
+                row.clone()
+            }
             "workspaces/w1/tasks/t1" if state == Choices => self.detail.lock().unwrap().clone(),
+            "workspaces/w1/tasks/t1/workspace" | "workspaces/w1/tasks/t1/order"
+                if state == Choices =>
+            {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                let mut detail = self.detail.lock().unwrap();
+                let (field, key) = if path.ends_with("/order") {
+                    ("sortOrder", "order")
+                } else {
+                    ("workspaceId", "workspace")
+                };
+                detail["task"][field] = body[key]["value"].clone();
+                detail.clone()
+            }
             "workspaces/w1/tasks/t1/status" if state == Choices => {
                 let body: Value = serde_json::from_slice(&req.body).unwrap();
                 let mut detail = self.detail.lock().unwrap();
@@ -157,7 +181,12 @@ impl Data {
             }
             "tasks" if state == Choices && !req.target.contains("status=") => {
                 let mut data: Value = serde_json::from_str(&self.tasks).unwrap();
-                data["tasks"][0]["status"] = self.detail.lock().unwrap()["task"]["status"].clone();
+                let detail = self.detail.lock().unwrap();
+                for key in ["status", "workspaceId", "sortOrder"] {
+                    if let Some(value) = detail["task"].get(key) {
+                        data["tasks"][0][key] = value.clone();
+                    }
+                }
                 data
             }
             "pano" if state == Choices && req.method == "GET" => {

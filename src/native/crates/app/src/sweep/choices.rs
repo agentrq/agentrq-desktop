@@ -199,14 +199,14 @@ fn open_menu(win: &mut VisualTestContext, label: &'static str, keyboard: bool) {
 
 #[gpui::test]
 fn scheduled_task_choices_reach_the_request(cx: &mut TestAppContext) {
-    let h = Harness::new();
-    h.mode(Choices);
     for (path, save, completion) in [
         ("/workspaces/w1/tasks/new", "Create task", "Event"),
         ("/workspaces/w1/tasks/new", "Create task", "Workflow"),
         ("/workspaces/w1/tasks/t1/edit", "Save task", ""),
     ] {
         for keyboard in [false, true] {
+            let h = Harness::new();
+            h.mode(Choices);
             let (app, win, rx) = h.open(cx, path, h.board().unwrap());
             win.simulate_resize(gpui::size(px(1280.), px(940.)));
             let tree = h.settle(&app, win, &rx);
@@ -442,36 +442,58 @@ fn milestone_date_reaches_the_request(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn agent_launch_compaction(cx: &mut TestAppContext) {
-    let (_, win) = cx.add_window_view(|_, cx| {
-        cx.set_global(system::channel().0);
-        Desktop::new("/machines/m0#new-session".into(), true, false)
-    });
-    win.simulate_accessibility_activation();
-    win.simulate_resize(gpui::size(px(1280.), px(860.)));
-    search_choices(win, "Auto-compact", &["100k", "500k", "900k"]);
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/machines/w1#new-session", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(980.)));
+        h.settle(&app, win, &rx);
+        open_menu(win, "Search workspaces", keyboard);
+        if keyboard {
+            win.simulate_keystrokes("down down down enter");
+        } else {
+            ui::rows::click_option(win, "Middle space");
+        }
+        h.settle(&app, win, &rx);
+        search_choices(win, "Auto-compact", &["100k", "500k", "900k"], keyboard);
+        let from = h.count();
+        activate_named(win, "Start Claude Code");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/workspaces/w2/agent"))
+            .expect("terminal launch");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["autocompact"], "900k");
+        win.update(|w, _| w.remove_window());
+    }
 }
 
-fn search_choices(win: &mut VisualTestContext, field: &'static str, options: &[&'static str]) {
-    for keyboard in [false, true] {
-        for &label in options {
-            if keyboard {
-                let tree = opener_tree(win);
-                assert!(focus(win, &tree, field));
-                win.simulate_keystrokes("down");
-            } else {
-                open_menu(win, field, false);
-            }
-            opener_tree(win);
-            win.simulate_input(label);
-            opener_tree(win);
-            if keyboard {
-                win.simulate_keystrokes("enter");
-            } else {
-                ui::rows::click_option(win, label);
-            }
+fn search_choices(
+    win: &mut VisualTestContext,
+    field: &'static str,
+    options: &[&'static str],
+    keyboard: bool,
+) {
+    for &label in options {
+        if keyboard {
             let tree = opener_tree(win);
-            assert!(nodes(&tree).any(|a| a["label"] == field && a["value"] == label));
+            assert!(focus(win, &tree, field));
+            win.simulate_keystrokes("down");
+        } else {
+            open_menu(win, field, false);
         }
+        opener_tree(win);
+        win.simulate_input(label);
+        opener_tree(win);
+        if keyboard {
+            win.simulate_keystrokes("enter");
+        } else {
+            ui::rows::click_option(win, label);
+        }
+        let tree = opener_tree(win);
+        assert!(nodes(&tree).any(|a| a["label"] == field && a["value"] == label));
     }
 }
 
@@ -556,15 +578,18 @@ fn language_choices(cx: &mut TestAppContext) {
     win.simulate_accessibility_activation();
     win.simulate_resize(gpui::size(px(1280.), px(860.)));
     let items = voice::languages();
-    search_choices(
-        win,
-        "Voice Input Language",
-        &[
-            &items[items.len() / 2].1,
-            &items[0].1,
-            &items[items.len() - 1].1,
-        ],
-    );
+    for keyboard in [false, true] {
+        search_choices(
+            win,
+            "Voice Input Language",
+            &[
+                &items[items.len() / 2].1,
+                &items[0].1,
+                &items[items.len() - 1].1,
+            ],
+            keyboard,
+        );
+    }
 }
 
 #[gpui::test]
@@ -644,30 +669,66 @@ fn hook_route_reaches_the_request(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn moving_a_task_sends_the_destination(cx: &mut TestAppContext) {
-    let h = Harness::new();
-    h.mode(Choices);
     for keyboard in [false, true] {
-        let (app, win, rx) = h.open(cx, "/tasks/notstarted", h.board().unwrap());
-        win.simulate_resize(gpui::size(px(1280.), px(960.)));
-        h.settle(&app, win, &rx);
-        let row = win.debug_bounds("1 North").unwrap().center();
-        win.simulate_mouse_move(row, None, Default::default());
-        win.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
-        win.simulate_mouse_up(row, gpui::MouseButton::Right, Default::default());
-        open_menu(win, "Move Task", false);
-        pick_button(win, "Middle space", keyboard);
-        pick_button(win, "Last space", keyboard);
-        let from = h.count();
-        activate_named(win, "Move");
-        h.settle(&app, win, &rx);
-        let calls = writes(&h, from);
-        let call = calls
-            .iter()
-            .find(|r| r.target.ends_with("/tasks/t1/workspace"))
-            .expect("move");
-        let body: Value = serde_json::from_slice(&call.body).unwrap();
-        assert_eq!(body["workspace"]["value"], "w3", "{body}");
-        win.update(|w, _| w.remove_window());
+        for (path, width) in [
+            ("/tasks/notstarted", 1280.),
+            ("/tasks/notstarted", 420.),
+            ("/workspaces/w1", 420.),
+        ] {
+            for denied in [true, false] {
+                let h = Harness::new();
+                h.mode(Choices);
+                let mut board = h.board().unwrap();
+                board.tasks.truncate(1);
+                let (app, win, rx) = h.open(cx, path, board);
+                win.simulate_resize(gpui::size(px(width), px(960.)));
+                h.settle(&app, win, &rx);
+                if width == 420. {
+                    open_menu(win, "Task actions", keyboard);
+                } else if !keyboard {
+                    let row = win.debug_bounds("1 North").unwrap().center();
+                    win.simulate_mouse_move(row, None, Default::default());
+                    win.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
+                    win.simulate_mouse_up(row, gpui::MouseButton::Right, Default::default());
+                }
+                let action = if width == 420. && path.starts_with("/tasks") {
+                    "Move to workspace"
+                } else {
+                    "Move Task"
+                };
+                open_menu(win, action, keyboard);
+                pick_button(win, "Middle space", keyboard);
+                pick_button(win, "Last space", keyboard);
+                if denied {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                let from = h.count();
+                activate_named(win, "Move");
+                h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                let call = calls
+                    .iter()
+                    .find(|r| r.target.ends_with("/tasks/t1/workspace"))
+                    .expect("move");
+                let body: Value = serde_json::from_slice(&call.body).unwrap();
+                assert_eq!(body["workspace"]["value"], "w3", "{body}");
+                if denied {
+                    let toast = win.update(|_, cx| app.read(cx).toast.clone());
+                    assert!(
+                        toast.as_ref().is_some_and(|t| t.contains("Access denied")),
+                        "{toast:?}"
+                    );
+                }
+                h.mode(Choices);
+                deliver(&app, win, Update::Board(h.board().unwrap()));
+                h.settle(&app, win, &rx);
+                assert_eq!(
+                    win.update(|_, cx| app.read(cx).board.tasks[0].key.space.clone()),
+                    if denied { "w1" } else { "w3" }
+                );
+                win.update(|w, _| w.remove_window());
+            }
+        }
     }
 }
 
@@ -1256,10 +1317,10 @@ fn inline_project_dates_reload_or_keep_the_previous_value(cx: &mut TestAppContex
 
 #[gpui::test]
 fn machine_and_fork_launch_send_the_selected_agent(cx: &mut TestAppContext) {
-    let h = Harness::new();
-    h.mode(Choices);
     for keyboard in [false, true] {
         for spin in [false, true] {
+            let h = Harness::new();
+            h.mode(Choices);
             let path = if spin {
                 "/tasks/notstarted"
             } else {
@@ -1334,14 +1395,16 @@ fn machine_and_fork_launch_send_the_selected_agent(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn task_agent_choices_survive_dismissal_and_save(cx: &mut TestAppContext) {
-    let h = Harness::new();
-    h.mode(Choices);
     for keyboard in [false, true] {
-        for (path, save) in [
-            ("/workspaces/w1/tasks/new", "Create task"),
-            ("/workspaces/w1/tasks/t1/edit", "Save task"),
-            ("/pano", "Send"),
+        for (path, save, width) in [
+            ("/workspaces/w1/tasks/new", "Create task", 1280.),
+            ("/workspaces/w1/tasks/t1/edit", "Save task", 1280.),
+            ("/workspaces/w1/tasks/new", "Create task", 420.),
+            ("/workspaces/w1/tasks/t1/edit", "Save task", 420.),
+            ("/pano", "Send", 1280.),
         ] {
+            let h = Harness::new();
+            h.mode(Choices);
             let mut board = h.board().unwrap();
             board.spaces[0].agents=vec![
                 crate::records::agent(&json!({"agent":"base","title":"Planner"})).unwrap(),
@@ -1358,13 +1421,22 @@ fn task_agent_choices_survive_dismissal_and_save(cx: &mut TestAppContext) {
             } else {
                 "Instructions"
             };
+            let agents = board.spaces[0].agents.clone();
             let (app, win, rx) = h.open(cx, path, board);
-            win.simulate_resize(gpui::size(px(1280.), px(940.)));
+            win.simulate_resize(gpui::size(px(width), px(940.)));
             let tree = h.settle(&app, win, &rx);
             assert!(focus_matching(win, &tree, input, true));
             win.simulate_input("Review");
             if save == "Save task" {
-                pick_button(win, "AGENT", keyboard);
+                pick_button(
+                    win,
+                    if width == 420. {
+                        "Switch assignee"
+                    } else {
+                        "AGENT"
+                    },
+                    keyboard,
+                );
             }
             open_menu(win, "Default", keyboard);
             for name in [
@@ -1407,6 +1479,19 @@ fn task_agent_choices_survive_dismissal_and_save(cx: &mut TestAppContext) {
             ] {
                 assert_eq!(body["task"][key], value, "{path} {body}");
             }
+            win.update(|w, _| w.remove_window());
+            let mut board = h.board().unwrap();
+            board.spaces[0].agents = agents;
+            let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/t1/edit", board);
+            win.simulate_resize(gpui::size(px(width), px(940.)));
+            let tree = h.settle(&app, win, &rx);
+            assert!(
+                nodes(&tree).any(|a| a["label"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("Thorough · High · Implement"))),
+                "{path} {width} {:?}",
+                names(&tree, path)
+            );
             win.update(|w, _| w.remove_window());
         }
     }
