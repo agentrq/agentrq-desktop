@@ -46,6 +46,8 @@ pub(super) struct Connection {
     pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
     pub team_tasks: Vec<Task>,
+    pub team_error: String,
+    pub team_loaded: bool,
     pub team_spaces: Vec<Space>,
     pub team_id: String,
     pub last_team: String,
@@ -105,6 +107,8 @@ impl Desktop {
         if team != self.connection.team_id {
             self.connection.team_id = team.clone();
             self.connection.team_tasks.clear();
+            self.connection.team_loaded = false;
+            self.connection.team_error.clear();
             self.connection.team_spaces.clear();
             self.dispatch(Command::Team(team));
         }
@@ -271,6 +275,10 @@ impl Desktop {
             }
             Update::TeamChanged(id) => {
                 if self.connection.team_id == id {
+                    self.pages.refresh();
+                    if matches!(router::resolve(&self.path).main, "AV011" | "AV012") {
+                        self.work.refresh_team();
+                    }
                     cx.emit(crate::screens::account::TeamChanged(id.clone()));
                     self.dispatch(Command::Team(id));
                     if router::resolve(&self.path).main == "V026" {
@@ -371,6 +379,8 @@ impl Desktop {
                 self.cloning = Default::default();
                 self.connection.teams.clear();
                 self.connection.team_tasks.clear();
+                self.connection.team_loaded = false;
+                self.connection.team_error.clear();
                 self.connection.team_spaces.clear();
                 self.connection.team_id.clear();
                 self.preview = None;
@@ -453,7 +463,14 @@ impl Desktop {
             }
             Update::Team(id, tasks) => {
                 if self.connection.team_id == id {
+                    self.connection.team_loaded = true;
+                    self.connection.team_error.clear();
                     self.connection.team_tasks = tasks
+                }
+            }
+            Update::TeamError(id, error) => {
+                if self.connection.team_id == id {
+                    self.connection.team_error = error;
                 }
             }
             Update::Teams(teams) => {

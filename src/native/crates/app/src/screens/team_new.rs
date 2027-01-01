@@ -44,6 +44,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         ..Default::default()
                     })),
                     |p, v, cx| {
+                        p.refresh_teams(cx);
                         p.go(
                             &format!("/teams/{}/settings?tab=invitations", s(&v["id"])),
                             cx,

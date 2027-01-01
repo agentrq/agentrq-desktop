@@ -51,7 +51,10 @@ fn rename(p: &mut Page, cx: &mut Ctx<Page>) {
             r::patch_teams_team_id(&p.segment(2), &Default::default())
                 .json(&json!({"name":name,"version":version}))
         ),
-        Page::saved,
+        |p, v, cx| {
+            p.refresh_teams(cx);
+            Page::saved(p, v, cx)
+        },
         cx,
     )
 }
@@ -482,7 +485,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                             r::post_teams_team_id_leave(&p.segment(2), &Default::default())
                                 .json(&json!({"version":v}))
                         ),
-                        |p, _, cx| p.go("/", cx),
+                        |p, _, cx| {
+                            p.refresh_teams(cx);
+                            p.go("/", cx)
+                        },
                         cx,
                     )
                 }));
@@ -513,7 +519,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 request!(
                                     r::delete_teams_team_id(&p.segment(2)).query("version", v)
                                 ),
-                                |p, _, cx| p.go("/", cx),
+                                |p, _, cx| {
+                                    p.refresh_teams(cx);
+                                    p.go("/", cx)
+                                },
                                 cx,
                             )
                         },

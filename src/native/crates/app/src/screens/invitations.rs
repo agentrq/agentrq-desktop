@@ -6,6 +6,7 @@
 use super::account::*;
 pub(super) fn joined(page: &mut Page, team: Value, cx: &mut Ctx<Page>) {
     if let Some(id) = team["id"].as_str() {
+        page.refresh_teams(cx);
         page.go(&format!("/teams/{id}/tasks/active?joined=1"), cx)
     }
 }

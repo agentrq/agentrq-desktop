@@ -20,6 +20,8 @@ const PERSON: &str = ui::icons::PERSON;
 struct Scope {
     workspace: String,
     team: String,
+    shared: String,
+    member: String,
 }
 impl Scope {
     fn resolve(path: &str, board: &Board) -> Self {
@@ -37,6 +39,7 @@ impl Scope {
             },
             ["", "teams", id, "kanban"] => Self {
                 team: id.to_string(),
+                shared: screens::account::query(path, "workspace"),
                 ..Default::default()
             },
             _ => Self::default(),
@@ -248,8 +251,14 @@ async fn load(api: &Api, scope: &Scope, limits: [usize; 5]) -> Result<(Vec<Card>
         };
         for offset in (0..limits[i]).step_by(10) {
             let batch = if !scope.team.is_empty() {
-                r::get_teams_team_id_tasks(&scope.team)
-                    .query("status", status)
+                let mut req = r::get_teams_team_id_tasks(&scope.team);
+                if !scope.shared.is_empty() {
+                    req = req.query("workspace", &scope.shared)
+                }
+                if !scope.member.is_empty() {
+                    req = req.query("member", &scope.member)
+                }
+                req.query("status", status)
                     .query("limit", 10)
                     .query("offset", offset)
                     .send(api)
@@ -499,7 +508,21 @@ impl Desktop {
         }
     }
     pub(super) fn kanban_page(&mut self, p: Palette, compact: bool, cx: &mut Context<Self>) -> Div {
-        let scope = Scope::resolve(&self.path, &self.board);
+        let mut scope = Scope::resolve(&self.path, &self.board);
+        if !scope.team.is_empty() {
+            self.team_filter
+                .enter(screens::account::team_path(&self.path));
+            let name = self.team_filter.selected(task_list::Dimension::Member);
+            if !name.is_empty() {
+                scope.member = self
+                    .team_shares()
+                    .iter()
+                    .filter_map(|w| w.owner.as_ref())
+                    .find(|o| o.name.as_deref() == Some(name))
+                    .and_then(|o| o.user_id.clone())
+                    .unwrap_or_default();
+            }
+        }
         let chat = self.path.contains("/chat/");
         if compact && chat {
             return div();
@@ -1593,9 +1616,9 @@ impl Desktop {
             }
             let path = if global {
                 if key == "kanban" {
-                    format!("{}/kanban", self.team())
+                    format!("{}/kanban{}", self.team(), suffix(&self.path))
                 } else {
-                    format!("{}/tasks/{key}", self.team())
+                    format!("{}/tasks/{key}{}", self.team(), suffix(&self.path))
                 }
             } else if key == "kanban" {
                 format!("{ws}/board")
@@ -1743,6 +1766,28 @@ impl Desktop {
             }
         }
         if global && !self.team().is_empty() {
+            use task_list::Dimension::*;
+            let shared = screens::account::query(&self.path, "workspace");
+            for by in [Member, Workspace] {
+                let value = if by == Workspace {
+                    shared.as_str()
+                } else {
+                    self.team_filter.selected(by)
+                };
+                let name = self.team_label(by, value).to_owned();
+                head = head.child(
+                    button(by.all(), name.clone(), p, cx, move |t, _, _| {
+                        t.popup = Some(Popup::TeamFilter(by))
+                    })
+                    .h(px(32.))
+                    .max_w(px(144.))
+                    .px(px(8.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(px(8.))
+                    .child(text(name, 12., 16., p.button).truncate()),
+                );
+            }
             return head;
         }
         let ink = if self.dark { 0x09090b } else { 0xffffff };

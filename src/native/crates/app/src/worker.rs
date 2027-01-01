@@ -48,6 +48,7 @@ pub enum Command {
     AlwaysAllow(Key, String, String),
     Card(Key, serde_json::Value),
     File(Key, u64, Attachment),
+    Teams,
     Team(String),
     Status(Key, String),
     Terminal(Key, String, u64),
@@ -88,6 +89,7 @@ pub enum Update {
     Overview(Option<HashMap<String, Overview>>),
     Refresh,
     Team(String, Vec<Task>),
+    TeamError(String, String),
     TeamSpaces(String, Vec<Space>, Vec<r::TeamWorkspace>),
     Teams(Vec<(String, String)>),
     Links(Key, Vec<Link>),
@@ -319,6 +321,10 @@ async fn run(
             .addons
             .as_ref()
             .is_some_and(|a| a.iter().any(|s| s == "projects"));
+        let teams = user
+            .addons
+            .as_ref()
+            .is_some_and(|a| a.iter().any(|s| s == "teams"));
         let _ = out
             .send(Update::Signed(
                 user.id.unwrap_or_default(),
@@ -339,6 +345,7 @@ async fn run(
             notifications.as_ref(),
             local,
             links,
+            teams,
         )
         .await?;
         let _ = out.send(Update::SignedOut(next.is_none())).await;
@@ -678,6 +685,83 @@ fn voice_languages(local: &client::local::Local) -> Update {
     )
 }
 
+fn add_team_skills(commands: &mut Vec<String>, skills: Vec<r::TeamWorkspaceSkill>) {
+    for skill in skills {
+        if skill.on == Some(true)
+            && skill.clash != Some(true)
+            && let Some(name) = skill.name.filter(|name| !name.is_empty())
+        {
+            let command = records::slash(&name);
+            if !commands.contains(&command) {
+                commands.push(command)
+            }
+        }
+    }
+}
+
+#[test]
+fn only_enabled_non_conflicting_team_commands() {
+    let mut commands = vec!["/clean".into()];
+    let skills=serde_json::from_str(r#"[{"name":"clean","on":true},{"name":"run","on":true},{"name":"stop","on":false},{"name":"other","on":true,"clash":true},{"name":"","on":true}]"#).unwrap();
+    add_team_skills(&mut commands, skills);
+    assert_eq!(commands, ["/clean", "/run"]);
+}
+
+// A refresh builds a complete replacement off the event loop. The same task
+// may cross a page boundary when a teammate changes its status during a read.
+fn append_team_page(
+    tasks: &mut Vec<Task>,
+    seen: &mut std::collections::HashSet<String>,
+    page: Vec<r::TeamTask>,
+) -> Result<bool> {
+    let before = tasks.len();
+    for row in page {
+        if let Some(task) = records::summary(serde_json::from_value(serde_json::to_value(row)?)?)
+            && seen.insert(task.key.id.clone())
+        {
+            tasks.push(task);
+        }
+    }
+    Ok(tasks.len() > before)
+}
+#[test]
+fn team_pages_keep_owners_and_stop_on_a_repeated_page() {
+    let mut tasks = vec![];
+    let mut seen = Default::default();
+    let batch = |from: usize| {
+        (from..from+50).map(|index|serde_json::from_value(serde_json::json!({"id":index.to_string(),"workspaceId":"w","owner":{"name":"Ola"}})).unwrap()).collect()
+    };
+    assert!(append_team_page(&mut tasks, &mut seen, batch(0)).unwrap());
+    assert!(append_team_page(&mut tasks, &mut seen, batch(49)).unwrap());
+    assert!(!append_team_page(&mut tasks, &mut seen, batch(49)).unwrap());
+    assert_eq!(tasks.len(), 99);
+    assert_eq!(tasks[98].owner, "Ola");
+}
+async fn team_tasks(api: Api, team: String) -> (String, Result<Vec<Task>>) {
+    let result = async {
+        let mut tasks = vec![];
+        let mut seen = Default::default();
+        let mut offset = 0;
+        loop {
+            let page = r::get_teams_team_id_tasks(&team)
+                .query("limit", 50)
+                .query("offset", offset)
+                .send(&api)
+                .await?
+                .tasks
+                .unwrap_or_default();
+            let len = page.len();
+            offset += len;
+            if !append_team_page(&mut tasks, &mut seen, page)? || len < 50 {
+                break;
+            }
+        }
+        Ok(tasks)
+    }
+    .await;
+    (team, result)
+}
+
 async fn online(
     profiles_store: &mut Profiles,
     session: &Session,
@@ -686,6 +770,7 @@ async fn online(
     notifications: Option<&system::Events>,
     mut local: Option<client::local::Local>,
     mut links: Index,
+    teams: bool,
 ) -> Result<Option<Command>> {
     let api = &session.api;
     let live = Live::paged(api.clone())?;
@@ -696,6 +781,7 @@ async fn online(
         Request(Command),
     }
     // One request in flight, plus one refresh if another event arrived.
+    let mut team_reads = tokio::task::JoinSet::new();
     let mut directory = tokio::task::JoinSet::<Directory>::new();
     let mut names = tokio::task::JoinSet::new();
     let mut requested = HashMap::new();
@@ -738,6 +824,13 @@ async fn online(
         .unwrap_or_default();
     loop {
         let cmd = tokio::select! {
+            Some(result)=team_reads.join_next(),if !team_reads.is_empty()=>{
+                if let Ok((id,result))=result && id==state.team{
+                    let update=match result{Ok(tasks)=>Update::Team(id,tasks),Err(e)=>Update::TeamError(id,format!("{e}"))};
+                    let _=out.send(update).await;
+                }
+                continue;
+            }
             Some(result) = identities.join_next(), if !identities.is_empty() => {
                 if let Ok(Some(identity))=result {let _=out.send(identity).await;}
                 continue;
@@ -1080,7 +1173,22 @@ async fn online(
                     };
                     let _ = out.send(Update::Machines(machines)).await;
                 }
+                Command::Teams => {
+                    if let Ok(reply) = r::get_teams().send(api).await {
+                        let _ = out
+                            .send(Update::Teams(
+                                reply
+                                    .teams
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .filter_map(|t| Some((t.id?, t.name?)))
+                                    .collect(),
+                            ))
+                            .await;
+                    }
+                }
                 Command::Team(id) => {
+                    team_reads.abort_all();
                     state.team = id.clone();
                     if !id.is_empty() {
                         if let Ok(reply) = r::get_teams_team_id_workspaces(&id).send(api).await {
@@ -1111,25 +1219,7 @@ async fn online(
                                 .send(Update::TeamSpaces(id.clone(), spaces, shares))
                                 .await;
                         }
-                        match r::get_teams_team_id_tasks(&id).send(api).await {
-                            Ok(resp) => {
-                                let tasks = resp
-                                    .tasks
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .filter_map(|t| {
-                                        records::summary(
-                                            serde_json::from_value(serde_json::to_value(t).ok()?)
-                                                .ok()?,
-                                        )
-                                    })
-                                    .collect();
-                                let _ = out.send(Update::Team(id, tasks)).await;
-                            }
-                            Err(e) => {
-                                let _ = out.send(Update::Notice(e.to_string())).await;
-                            }
-                        }
+                        team_reads.spawn(team_tasks(api.clone(), id));
                     }
                 }
                 Command::Page(filter, offset) => live.page(filter, offset),
@@ -1147,13 +1237,22 @@ async fn online(
                             live.mark_read(&k.id);
                             if let Ok(reply) = r::get_workspaces_id_skills(&k.space).send(api).await
                             {
-                                let suggestions = reply
+                                let mut suggestions: Vec<String> = reply
                                     .skills
                                     .unwrap_or_default()
                                     .into_iter()
                                     .filter(|s| s.enabled != Some(false))
                                     .filter_map(|s| s.name.map(|v| records::slash(&v)))
                                     .collect();
+                                if teams
+                                    && let Ok(group) =
+                                        r::get_workspaces_id_team_skills(&k.space).send(api).await
+                                {
+                                    add_team_skills(
+                                        &mut suggestions,
+                                        group.skills.unwrap_or_default(),
+                                    );
+                                }
                                 let _ = out.send(Update::Suggestions(k, suggestions)).await;
                             }
                         } else {

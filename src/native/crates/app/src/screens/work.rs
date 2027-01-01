@@ -97,6 +97,11 @@ impl Pages {
     pub(super) fn task_question(&self, id: &str) -> bool {
         self.terminals[1].asking(id)
     }
+    pub(super) fn refresh_team(&mut self) {
+        if !self.saving && !self.loading && self.error.is_empty() {
+            self.refresh()
+        }
+    }
     pub(super) fn leave(&mut self) {
         self.launch_panel = None;
         self.signing_in = None;

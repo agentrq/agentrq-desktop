@@ -108,7 +108,7 @@ pub(super) enum Dimension {
 }
 use Dimension::*;
 impl Dimension {
-    fn all(self) -> &'static str {
+    pub(super) fn all(self) -> &'static str {
         match self {
             Member => "All members",
             Workspace => "All workspaces",
@@ -128,7 +128,7 @@ pub(super) struct Selection {
     workspace: String,
 }
 impl Selection {
-    fn selected(&self, by: Dimension) -> &str {
+    pub(super) fn selected(&self, by: Dimension) -> &str {
         match by {
             Member => &self.member,
             Workspace => &self.workspace,
@@ -145,7 +145,7 @@ impl Selection {
             .into_iter()
             .all(|by| self.selected(by).is_empty() || self.selected(by) == by.key(task))
     }
-    fn enter(&mut self, team: &str) {
+    pub(super) fn enter(&mut self, team: &str) {
         if self.team != team {
             *self = Self {
                 team: team.to_owned(),
@@ -189,11 +189,16 @@ fn team_filter_images_only_identify_specific_choices(_cx: &mut gpui::TestAppCont
     }
 }
 impl Desktop {
-    fn team_label<'a>(&'a self, by: Dimension, key: &'a str) -> &'a str {
+    pub(super) fn team_label<'a>(&'a self, by: Dimension, key: &'a str) -> &'a str {
         if key.is_empty() {
             by.all()
         } else if by == Workspace {
-            self.board.space(key).map_or(key, |s| &s.name)
+            self.team_shares()
+                .iter()
+                .find(|w| w.id.as_deref() == Some(key))
+                .map(sidebar::shared_name)
+                .or_else(|| self.board.space(key).map(|s| s.name.as_str()))
+                .unwrap_or(key)
         } else {
             key
         }
@@ -215,7 +220,13 @@ impl Desktop {
             .search_tasks()
             .iter()
             .filter(|task| !self.demo || matches!(task.key.id.as_str(), "t0" | "t1"))
-            .map(|t| by.key(t))
+            .map(|t| {
+                if by == Workspace && !self.demo {
+                    self.team_label(by, &t.key.space)
+                } else {
+                    by.key(t)
+                }
+            })
             .chain([""])
             .collect::<std::collections::BTreeSet<_>>();
         let mut options = column();
@@ -224,7 +235,12 @@ impl Desktop {
             let value = key.to_owned();
             options = options.child(
                 button(("team-filter", i), name.clone(), p, cx, move |t, _, _| {
-                    t.team_filter.set(by, value.clone());
+                    if by == Workspace && !t.demo {
+                        let path = t.path.split('?').next().unwrap_or_default();
+                        t.visit(format!("{path}{}", sidebar::workspace_query(&value)));
+                    } else {
+                        t.team_filter.set(by, value.clone());
+                    }
                     t.dismiss();
                 })
                 .min_h(px(32.))
@@ -362,7 +378,11 @@ impl Desktop {
                 })
                 .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)));
             for by in [Member, Workspace] {
-                let selected = self.team_filter.selected(by);
+                let selected = if by == Workspace && !shared.is_empty() {
+                    shared.as_str()
+                } else {
+                    self.team_filter.selected(by)
+                };
                 let label = self.team_label(by, selected);
                 toolbar = toolbar.child(
                     button(
@@ -573,8 +593,19 @@ impl Desktop {
                 if let Some(i) = task {
                     let filter = crate::model::filter(&this.path);
                     let task = &this.search_tasks()[i];
-                    let space = this.board.space(&task.key.space);
-                    let name = space.map_or(task.key.space.as_str(), |s| &s.name);
+                    let space = if team {
+                        this.connection
+                            .team_spaces
+                            .iter()
+                            .find(|s| s.id == task.key.space)
+                    } else {
+                        this.board.space(&task.key.space)
+                    };
+                    let name = if team {
+                        this.team_label(Workspace, &task.key.space)
+                    } else {
+                        space.map_or(task.key.space.as_str(), |s| &s.name)
+                    };
                     let fork = space.is_some_and(|s| !s.parent.is_empty());
                     let workspace = || {
                         row()
@@ -903,37 +934,81 @@ impl Desktop {
         .min_h_0()
         .flex_1()
         .w_full();
-        column()
-            .size_full()
-            .min_w_0()
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .px(px(pad))
-                    .pt(px(if narrow { 24. } else { 16. }))
-                    .pb(px(32.))
-                    .gap(px(16.))
-                    .when(team && narrow, |d| d.flex_col().gap(px(12.)))
-                    .child(
-                        ui::typography::page_title(heading, narrow, false, p)
-                            .when(!team || !narrow, |d| d.flex_1())
-                            .min_w_0()
-                            .truncate(),
-                    )
-                    .child(toolbar),
-            )
-            .child(
-                column()
-                    .id("task-list")
-                    .role(Role::List)
-                    .aria_label(format!("Tasks, {total}"))
-                    .flex_1()
-                    .min_h_0()
-                    .relative()
-                    .child(list)
-                    .children(leaving),
-            )
+        let header = column().size_full().min_w_0().child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .px(px(pad))
+                .pt(px(if narrow { 24. } else { 16. }))
+                .pb(px(32.))
+                .gap(px(16.))
+                .when(team && narrow, |d| d.flex_col().gap(px(12.)))
+                .child(
+                    ui::typography::page_title(heading, narrow, false, p)
+                        .when(!team || !narrow, |d| d.flex_1())
+                        .min_w_0()
+                        .truncate(),
+                )
+                .child(toolbar),
+        );
+        if team && !self.demo {
+            let notice = column()
+                .gap(px(12.))
+                .mx(px(pad))
+                .p(px(16.))
+                .border_1()
+                .border_dashed()
+                .border_color(rgb(p.line))
+                .rounded(px(12.));
+            if !self.connection.team_error.is_empty() {
+                return header.child(
+                    notice
+                        .child(text(self.connection.team_error.clone(), 12., 18., p.ink))
+                        .child(
+                            button("retry-team", "Retry", p, cx, |t, _, _| {
+                                t.connection.team_error.clear();
+                                t.dispatch(Command::Team(t.connection.team_id.clone()))
+                            })
+                            .child("Retry"),
+                        ),
+                );
+            }
+            if !self.connection.team_loaded {
+                return header.child(notice.child(text("Loading tasks…", 12., 18., p.quiet)));
+            }
+            if self.team_shares().is_empty() && self.search_tasks().is_empty() {
+                return header.child(
+                    notice
+                        .child(text(
+                            "Nothing shared yet. Members choose which workspaces to share.",
+                            12.,
+                            18.,
+                            p.quiet,
+                        ))
+                        .child(
+                            button(
+                                "share-workspaces",
+                                "Share your workspaces",
+                                p,
+                                cx,
+                                |t, _, _| t.visit(format!("{}/settings?tab=workspaces", t.team())),
+                            )
+                            .child("Share your workspaces"),
+                        ),
+                );
+            }
+        }
+        header.child(
+            column()
+                .id("task-list")
+                .role(Role::List)
+                .aria_label(format!("Tasks, {total}"))
+                .flex_1()
+                .min_h_0()
+                .relative()
+                .child(list)
+                .children(leaving),
+        )
     }
 }
 pub(super) const VIEWS: [(&str, &str); 6] = [
