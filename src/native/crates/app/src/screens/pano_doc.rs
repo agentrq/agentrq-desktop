@@ -602,7 +602,7 @@ impl Desktop {
                 let (conflict, msg) = classify(&e);
                 a.conflict = conflict;
                 if base(&self.path) != key {
-                    self.toast = Some(format!("Not saved: {msg}"));
+                    self.toast = Some(Self::save_failure(&e, &msg));
                 }
                 a.error = Some(msg)
             }
@@ -937,9 +937,17 @@ impl Desktop {
                                 "Saved comment. Could not notify {}",
                                 failed.join(", ")
                             ))
+                        } else if base(&t.path) != key {
+                            t.toast = Some("Saved.".into());
                         }
                     }
-                    Err(e) => a.error = Some(failure(&e)),
+                    Err(e) => {
+                        let message = failure(&e);
+                        if base(&t.path) != key {
+                            t.toast = Some(Self::save_failure(&e, &message));
+                        }
+                        a.error = Some(message);
+                    }
                 }
             },
         )

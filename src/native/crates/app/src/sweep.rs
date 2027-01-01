@@ -57,7 +57,7 @@ impl Data {
             docs: json!({"docs":docs}).to_string(),
         }
     }
-    fn respond(&self, req: &Seen, empty: bool) -> Vec<Step> {
+    fn respond(&self, req: &Seen, state: State) -> Vec<Step> {
         let path = req
             .target
             .split('?')
@@ -89,7 +89,28 @@ impl Data {
             "auth/user" => {
                 json!({"id":"u","accountId":"u","name":"Tester","organizationName":"North","organizationRole":"owner","email":"u@example.test","addons":ADDONS})
             }
-            _ if empty => {
+            "workspaces" if state == Changed => {
+                json!({"workspaces":[{"id":"w1","name":"Changed remotely"},{"id":"w2","name":"North 2"}]})
+            }
+            "tasks" if state == Changed => {
+                json!({"tasks":[{"id":"t1","workspaceId":"w1","title":"Remote task","status":"notstarted"}]})
+            }
+            "teams/sample/team-workspaces/sample" if state == Changed => {
+                json!({"name":"Studio","mission":"Remote edit","version":2})
+            }
+            "teams/sample/team-workspaces/sample" if state != Empty => {
+                json!({"name":"Studio","mission":"Old","version":1})
+            }
+            "events/w1" if state == Changed => {
+                json!({"event":{"id":"w1","name":"Alert","payloadGuidelines":"Remote edit"}})
+            }
+            "workflows/w1" if state == Changed => {
+                json!({"workflow":{"id":"w1","name":"Remote edit","steps":[]}})
+            }
+            "pano/w1" if state == Changed => {
+                json!({"doc":{"id":"w1","title":"One","markdown":"Remote edit"}})
+            }
+            _ if state == Empty => {
                 json!({"workspaces":[],"tasks":[],"machines":[],"docs":[],"events":[],"hooks":[],"teams":[],"sessions":[],"workflows":[],"subscriptions":[]})
             }
             "workspaces" => return reply("200 OK", &[], &self.spaces),
@@ -113,8 +134,11 @@ impl Data {
             "machines/w1" => {
                 json!({"machine":{"id":"w1","name":"Station","online":true,"maxSessions":3}})
             }
+            "sessions/w1/restart" | "sessions/replacement" => {
+                json!({"session":{"id":"replacement","machineId":"w1","workspaceId":"w1","status":"running","kind":"agent"}})
+            }
             "sessions/w1" => {
-                json!({"session":{"id":"w1","machineId":"w1","workspaceId":"w1","endedAt":"2026-12-21T12:00:00Z"}})
+                json!({"session":{"id":"w1","machineId":"w1","workspaceId":"w1","status":"running","kind":"agent"}})
             }
             "events" => json!({"events":[{"id":"w1","name":"Alert"}]}),
             "events/w1" => json!({"event":{"id":"w1","name":"Alert"}}),
@@ -154,13 +178,11 @@ impl Harness {
             let server = rt.block_on(TestServer::start(move |req| {
                 let (state, writes_only) = *mode.lock().unwrap();
                 if writes_only && req.method == "GET" {
-                    return data.respond(req, false);
+                    return data.respond(req, Normal);
                 }
                 let (code, message) = match state {
-                    Normal | Empty => return data.respond(req, state == Empty),
-                    Changed if req.target.ends_with("/workspaces")=>return reply("200 OK",&[],r#"{"workspaces":[{"id":"w1","name":"Changed remotely"},{"id":"w2","name":"North 2"}]}"#),
-                    Changed=>return data.respond(req,false),
-                    Large => return large.respond(req, false),
+                    Normal | Empty | Changed => return data.respond(req, state),
+                    Large => return large.respond(req, Large),
                     Forbidden => ("403 Forbidden", "Access denied"),
                     Missing => ("404 Not Found", "Not found"),
                     Failure => ("500 Internal Server Error", "Server error"),
@@ -222,6 +244,32 @@ impl Harness {
             let mut detail_read = None;
             let update = self.rt.block_on(async {
                 match cmd {
+                    Command::Login(url, token) => {
+                        assert_eq!(url, self.server.url);
+                        let result = async {
+                            r::post_auth_root_login(&r::PostAuthRootLoginBody {
+                                root_token: Some(token),
+                                ..Default::default()
+                            })
+                            .send(api)
+                            .await?;
+                            r::get_auth_user().send(api).await
+                        }
+                        .await;
+                        match result {
+                            Ok(user) => Update::Signed(
+                                user.id.unwrap(),
+                                user.name.unwrap(),
+                                api.clone(),
+                                "sweep".into(),
+                                Default::default(),
+                                None,
+                                user.addons.unwrap_or_default(),
+                                None,
+                            ),
+                            Err(e) => Update::LoginEnded(worker::login_error(e)),
+                        }
+                    }
                     Command::Change(key, change) => {
                         match actions::submit(api, &key, change).await {
                             Ok(Some(path)) => Update::Changed(key, path),
@@ -523,17 +571,26 @@ fn route_sweep(cx: &mut TestAppContext) {
 // Debug snapshots expose focus, actions and names but no bounds. Walk the
 // window's actual tab stops, checking the focused accessibility node.
 fn focus(cx: &mut VisualTestContext, tree: &Value, label: &str) -> bool {
+    focus_matching(cx, tree, label, false)
+}
+fn focus_matching(cx: &mut VisualTestContext, tree: &Value, label: &str, input: bool) -> bool {
+    let matches = |a: &Value| {
+        a["label"] == label
+            && a["role"]
+                .as_str()
+                .is_some_and(|r| r.ends_with("Input") == input)
+    };
     let count = tree["frame"]["tab_stop_count"].as_u64().unwrap();
     // Most controls are in paint order. Jump to the likely tab stop first,
     // verify its name, then walk the remaining stops for nested focus scopes.
     let chain: Vec<_> = controls(tree)
         .filter(|a| a["description"] != "Disabled")
         .collect();
-    let distance = chain.iter().rev().position(|a| a["label"] == label);
+    let distance = chain.iter().rev().position(|a| matches(a));
     cx.update(|w, cx| {
         let already = tree["gpui_focus"]
             .as_str()
-            .is_some_and(|id| tree["nodes"][id]["aria"]["label"] == label);
+            .is_some_and(|id| matches(&tree["nodes"][id]["aria"]));
         if !already && let Some(jump) = distance {
             for _ in 0..=jump {
                 w.focus_prev(cx);
@@ -544,7 +601,7 @@ fn focus(cx: &mut VisualTestContext, tree: &Value, label: &str) -> bool {
             if let Some(json) = w.debug_a11y_tree_json() {
                 let tree: Value = serde_json::from_str(&json).unwrap();
                 if let Some(id) = tree["gpui_focus"].as_str()
-                    && tree["nodes"][id]["aria"]["label"] == label
+                    && matches(&tree["nodes"][id]["aria"])
                 {
                     return true;
                 }
@@ -584,15 +641,20 @@ fn press(w: &mut Window, cx: &mut gpui::App, count: usize) {
 fn draft(tree: &Value) -> Option<String> {
     controls(tree)
         .find(|a| {
-            a["role"] == "TextInput"
-                && a["label"].as_str().is_some_and(|s| {
-                    let s = s.to_lowercase();
-                    !s.starts_with("filter")
-                        && (s == "name"
-                            || s.ends_with(" name")
-                            || s == "title"
-                            || s.ends_with(" title"))
-                })
+            (a["role"] == "MultilineTextInput"
+                && matches!(
+                    a["label"].as_str(),
+                    Some("Mission" | "Comment" | "Guidelines")
+                ))
+                || a["role"] == "TextInput"
+                    && a["label"].as_str().is_some_and(|s| {
+                        let s = s.to_lowercase();
+                        !s.starts_with("filter")
+                            && (s == "name"
+                                || s.ends_with(" name")
+                                || s == "title"
+                                || s.ends_with(" title"))
+                    })
         })
         .and_then(|a| a["label"].as_str().map(str::to_owned))
 }
@@ -612,18 +674,33 @@ fn submit(tree: &Value) -> Option<String> {
                 .to_ascii_lowercase();
             matches!(
                 word.as_str(),
-                "post" | "create" | "save" | "update" | "invite" | "send" | "publish" | "apply"
+                "comment"
+                    | "post"
+                    | "create"
+                    | "save"
+                    | "update"
+                    | "invite"
+                    | "send"
+                    | "publish"
+                    | "apply"
             )
         })
         .map(str::to_owned)
 }
-fn typed(tree: &Value) -> bool {
-    controls(tree).any(|a| a["value"].as_str().is_some_and(|v| v.contains("sweep")))
+fn field_value(tree: &Value, label: &str) -> String {
+    controls(tree)
+        .find(|a| a["label"] == label && a["role"].as_str().is_some_and(|r| r.ends_with("Input")))
+        .and_then(|a| a["value"].as_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 fn writes(h: &Harness, from: usize) -> Vec<Seen> {
     h.server.seen.lock().unwrap()[from..]
         .iter()
         .filter(|req| !matches!(req.method.as_str(), "GET" | "HEAD"))
+        // The terminal reconnect thread obtains tickets independently of the
+        // controls. Count only user mutations, including Stop and Restart.
+        .filter(|req| !(req.method == "POST" && req.target.ends_with("/terminal/ticket")))
         .cloned()
         .collect()
 }
@@ -639,7 +716,10 @@ fn write_sweep(cx: &mut TestAppContext) {
         let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
         let mut tree = h.settle(&app, win, &rx);
         let entry = buttons(&tree)
-            .find(|s| s.starts_with("New ") && !matches!(*s, "New task" | "New registration"))
+            .find(|s| {
+                (s.starts_with("New ") || s.starts_with("Edit "))
+                    && !matches!(*s, "New task" | "New registration" | "Edit Task")
+            })
             .map(str::to_owned);
         if draft(&tree).is_none()
             && let Some(name) = entry
@@ -659,29 +739,45 @@ fn write_sweep(cx: &mut TestAppContext) {
             win.update(|w, _| w.remove_window());
             continue;
         };
-        if !focus(win, &tree, &field) {
+        if !focus_matching(win, &tree, &field, true) {
             missed.insert(format!("{path}: {field}"));
             win.update(|w, _| w.remove_window());
             continue;
         }
         win.simulate_input("sweep");
         tree = h.settle(&app, win, &rx);
+        let mut edited = vec![(field.as_str(), field_value(&tree, &field))];
+        assert!(
+            edited[0].1.contains("sweep"),
+            "{path} draft not visible {field}"
+        );
         for body in ["Instructions", "Write in markdown"] {
-            if nodes(&tree).any(|a| a["label"] == body) && focus(win, &tree, body) {
-                win.simulate_input("work");
+            if nodes(&tree).any(|a| a["label"] == body) && focus_matching(win, &tree, body, true) {
+                win.simulate_input("second draft");
                 tree = h.settle(&app, win, &rx);
+                let value = field_value(&tree, body);
+                assert!(value.contains("second draft"), "{path} no {body}");
+                edited.push((body, value));
             }
         }
-        assert!(typed(&tree), "{path} draft not visible {field}");
+        let kept = |tree: &Value| {
+            for (label, value) in &edited {
+                assert_eq!(
+                    field_value(tree, label),
+                    *value,
+                    "{path} lost edit to {label}"
+                );
+            }
+        };
         h.mode(Changed);
         let board = h.board().unwrap();
         assert_eq!(board.spaces[0].name, "Changed remotely");
-        h.mode(Normal);
         deliver(&app, win, Update::Board(board));
         deliver(&app, win, Update::Refresh);
         deliver(&app, win, Update::TeamChanged("sample".into()));
         tree = h.settle(&app, win, &rx);
-        assert!(typed(&tree), "{path} draft overwritten");
+        h.mode(Normal);
+        kept(&tree);
         let Some(name) = submit(&tree) else {
             eprintln!("no submit {path} {:?}", buttons(&tree).collect::<Vec<_>>());
             missed.insert(format!("{path}: {field}"));
@@ -707,10 +803,11 @@ fn write_sweep(cx: &mut TestAppContext) {
                 assert_eq!(d.path, "/tasks/active", "{path} navigated back");
                 let notice = d.toast.as_deref().unwrap_or_default();
                 assert!(
-                    if state == Normal {
-                        matches!(notice, "Saved." | "Created.")
-                    } else {
-                        notice.starts_with("Not saved")
+                    match state {
+                        Normal => matches!(notice, "Saved." | "Created."),
+                        Offline =>
+                            notice == "Connection lost. Check whether your change was saved.",
+                        _ => notice.starts_with("Not saved"),
                     },
                     "{path} {state:?} after leaving: {notice}"
                 );
@@ -740,10 +837,10 @@ fn write_sweep(cx: &mut TestAppContext) {
             );
             if state == Normal {
                 covered.push(format!("{path} {name}"));
-                cases.extend([Normal, Forbidden].map(|s| (path.clone(), Some(s))));
+                cases.extend([Normal, Forbidden, Offline].map(|s| (path.clone(), Some(s))));
                 break;
             }
-            assert!(typed(&tree), "{path} {name} lost edit after {state:?}");
+            kept(&tree);
             assert!(
                 has_message(&tree),
                 "{path} {name} missing write error for {state:?}"
@@ -756,8 +853,8 @@ fn write_sweep(cx: &mut TestAppContext) {
         "{} form paths {covered:?}\nControls outside the form pass {missed:?}",
         covered.len()
     );
-    assert_eq!(departures, covered.len() * 2);
-    assert!(covered.len() >= 12, "lost a previously reachable form");
+    assert_eq!(departures, covered.len() * 3);
+    assert!(covered.len() >= 16, "lost a previously reachable form");
 }
 
 // Accessibility roles do not say whether an action sends HTTP. Try mutation
@@ -850,7 +947,7 @@ fn button_sweep(cx: &mut TestAppContext) {
             }
             let start = h.count();
             let opens = action == label
-                && ["Delete", "Rotate", "Stop"]
+                && ["Delete", "Rotate", "Stop", "Restart"]
                     .iter()
                     .any(|v| label.starts_with(v));
             activate(win, if opens { 1 } else { 2 });
@@ -869,7 +966,7 @@ fn button_sweep(cx: &mut TestAppContext) {
                     let phrase = prompt
                         .trim_start_matches("Type ")
                         .trim_end_matches(" to confirm.");
-                    if focus(win, &tree, &prompt) {
+                    if focus_matching(win, &tree, &prompt, true) {
                         win.simulate_input(phrase);
                         tree = h.settle(&app, win, &rx);
                         assert!(
@@ -882,8 +979,11 @@ fn button_sweep(cx: &mut TestAppContext) {
                     }
                 } else if let Some(confirm) = find_confirmation(&tree) {
                     if win.update(|_, cx| app.read(cx).commands.is_some()) {
+                        // Overlay confirmations start on Cancel. Let the
+                        // selected action paint before sending both key downs.
                         win.simulate_keystrokes("right");
-                        activate(win, 2);
+                        h.settle(&app, win, &rx);
+                        win.simulate_keystrokes("enter enter");
                     } else if focus(win, &tree, &confirm) {
                         action = confirm;
                         activate(win, 2);
@@ -896,7 +996,26 @@ fn button_sweep(cx: &mut TestAppContext) {
                 break;
             }
             sent = true;
-            assert_eq!(calls.len(), 1, "{path} {label} {state:?}");
+            assert_eq!(
+                calls.len(),
+                1,
+                "{path} {label} {state:?} {:?}",
+                calls
+                    .iter()
+                    .map(|v| (&v.method, &v.target))
+                    .collect::<Vec<_>>()
+            );
+            if label == "Stop this session" {
+                assert_eq!(calls[0].method, "DELETE");
+            } else if label == "Restart this session" {
+                assert!(calls[0].target.ends_with("/restart"));
+                if state == Normal {
+                    assert_eq!(
+                        win.update(|_, cx| app.read(cx).path.clone()),
+                        "/sessions/replacement"
+                    );
+                }
+            }
             if state != Normal {
                 assert!(
                     has_message(&tree),
@@ -914,9 +1033,60 @@ fn button_sweep(cx: &mut TestAppContext) {
         }
         win.update(|w, _| w.remove_window());
     }
-    assert!(reached.len() >= 20, "lost button coverage {missed:?}");
+    assert!(reached.len() >= 24, "lost button coverage {missed:?}");
     println!(
         "{} button paths {reached:?}, unreached candidates {missed:?}",
         reached.len()
     );
+}
+
+#[gpui::test]
+fn password_sweep(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    let mut reached = 0;
+    for path in routes().filter(|path| router::resolve(path).main == "V016") {
+        h.mode(Normal);
+        let (app, win, rx) = h.open(cx, &path, Board::default());
+        let mut tree = h.settle(&app, win, &rx);
+        let field = controls(&tree)
+            .find(|a| a["role"] == "PasswordInput")
+            .unwrap()["label"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(focus_matching(win, &tree, &field, true));
+        win.simulate_input("sweep");
+        tree = h.settle(&app, win, &rx);
+        for state in [Forbidden, Missing, Failure, Offline, Normal] {
+            assert!(focus(win, &tree, "Access Pipeline"));
+            *h.state.lock().unwrap() = (state, true);
+            let start = h.count();
+            activate(win, 2);
+            tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, start);
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].target, "/api/v1/auth/root/login");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&calls[0].body).unwrap()["rootToken"],
+                "sweep"
+            );
+            win.update(|_, cx| {
+                let d = app.read(cx);
+                if state == Normal {
+                    assert!(d.connection.signed && d.connection.secret.is_none());
+                    assert_eq!(d.path, "/tasks/active");
+                } else {
+                    assert!(!d.connection.signed && has_message(&tree));
+                    assert_eq!(
+                        d.connection.secret.as_ref().unwrap().read(cx).value(),
+                        "sweep"
+                    );
+                }
+            });
+        }
+        reached += 1;
+        win.update(|w, _| w.remove_window());
+    }
+    assert!(reached >= 2);
+    println!("{reached} password form paths");
 }

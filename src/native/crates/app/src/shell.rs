@@ -641,6 +641,15 @@ impl Desktop {
             self.voice = None;
         }
     }
+    pub(crate) fn save_failure(error: &client::api::Error, reason: &str) -> String {
+        match error {
+            // A dropped reply does not tell us whether the server committed.
+            client::api::Error::Network(_) | client::api::Error::Timeout => {
+                "Connection lost. Check whether your change was saved.".into()
+            }
+            _ => format!("Not saved: {reason}"),
+        }
+    }
     /// A route-local view can disappear while its write is in flight. Report
     /// the outcome to the same signed-in profile without navigating it back.
     pub(crate) fn report_background_save(
@@ -654,10 +663,7 @@ impl Desktop {
             return false;
         }
         self.toast = Some(match result {
-            Err(client::api::Error::Network(_) | client::api::Error::Timeout) => {
-                "Connection lost. Check whether your change was saved.".into()
-            }
-            Err(_) => "Not saved. The server refused the change.".into(),
+            Err(error) => Self::save_failure(error, "The server refused the change."),
             Ok(data)
                 if data["error"].is_string()
                     || data["problem"].is_string()

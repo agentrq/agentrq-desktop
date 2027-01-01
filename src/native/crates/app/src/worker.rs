@@ -482,7 +482,7 @@ fn provider_routes_are_bound_to_the_server() {
     );
     assert!(provider_request(request, "https://elsewhere.test/").is_err());
 }
-fn login_error(error: Error) -> Option<String> {
+pub(crate) fn login_error(error: Error) -> Option<String> {
     match error {
         Error::Invalid(guest::CANCELLED) => None,
         Error::Invalid(reason) => Some(reason.into()),

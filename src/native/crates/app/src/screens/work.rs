@@ -723,7 +723,10 @@ impl Desktop {
                 })
                 .map(String::from)
                 .ok_or(data["launchError"].as_str().map(String::from)),
-            Err(e) => Ok(failure(e)),
+            Err(e) => {
+                self.toast = Some(Self::save_failure(&e, &failure_reason(&e)));
+                return;
+            }
         };
         match failed {
             Ok(reason) => self.toast = Some(format!("Not saved: {reason}")),
@@ -791,8 +794,11 @@ fn agent_refusal_is_readable() {
     }
 }
 fn failure(e: client::api::Error) -> String {
+    failure_reason(&e)
+}
+fn failure_reason(e: &client::api::Error) -> String {
     match e {
-        client::api::Error::Http(_, ref v) => v["error"]["message"]
+        client::api::Error::Http(_, v) => v["error"]["message"]
             .as_str()
             .or_else(|| v["error"].as_str())
             .map(str::to_string)
