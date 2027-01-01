@@ -1169,13 +1169,21 @@ impl Desktop {
             }
             if d.created_by_workspace_id.is_none() {
                 let d = d.clone();
-                bar = bar.child(doc_action(
-                    "task",
-                    "Make it a task",
-                    p,
-                    cx,
-                    move |t, w, cx| t.make_task(d.clone(), p, w, cx),
-                ))
+                let anchor = MenuAnchor::default();
+                let hit = anchor.clone();
+                bar = bar.child(
+                    doc_action("task", "Make it a task", p, cx, move |t, w, cx| {
+                        t.make_task(d.clone(), hit.bounds(), p, w, cx)
+                    })
+                    .relative()
+                    .child(anchor.measure())
+                    .when(self.pages.notes.making_task, |d| {
+                        d.opacity(0.4)
+                            .tab_stop(false)
+                            .cursor_default()
+                            .a11y_synthetic_children(ui::rows::disabled)
+                    }),
+                )
             }
             bar = bar
                 .child(doc_action("edit", "Edit", p, cx, move |t, _, cx| {

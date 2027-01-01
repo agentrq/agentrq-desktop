@@ -12,14 +12,15 @@ const PAPER: Timing = Timing(200, DEFAULT);
 #[derive(Clone, Copy)]
 pub(in super::super) enum Board {
     Personal,
+    MenuOpen,
     Team,
 }
 
 impl Board {
     fn targets(self, hovered: bool, focused: bool) -> (f32, f32) {
         (
-            f32::from(hovered || focused),
-            f32::from(hovered && matches!(self, Self::Personal)),
+            f32::from(hovered || focused || matches!(self, Self::MenuOpen)),
+            f32::from(hovered && !matches!(self, Self::Team)),
         )
     }
 }
@@ -206,6 +207,7 @@ pub(in super::super) fn link(
 
 #[test]
 fn card_states_and_tape() {
+    assert_eq!(Board::MenuOpen.targets(false, false), (1., 0.));
     for board in [Board::Personal, Board::Team] {
         assert_eq!(board.targets(false, false), (0., 0.));
         assert_eq!(board.targets(false, true), (1., 0.));

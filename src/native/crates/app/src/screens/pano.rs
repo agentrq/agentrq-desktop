@@ -11,6 +11,20 @@ pub(super) const PANO_TASK: &str = r#"<path stroke-width="1.75" d="M9 5H7a2 2 0 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::rc::Rc;
 use ui::editor::{Editor, EditorEvent, Mode};
+/// A keyboard click opens the same menu as a pointer click.
+#[derive(Clone, Default)]
+pub(super) struct MenuAnchor(Rc<std::cell::Cell<ui::picker::Rect>>);
+impl MenuAnchor {
+    pub(super) fn measure(self) -> impl IntoElement {
+        gpui::canvas(move |bounds, _, _| self.0.set(bounds), |_, (), _, _| {})
+            .absolute()
+            .inset_0()
+    }
+    pub(super) fn bounds(&self) -> ui::picker::Rect {
+        self.0.get()
+    }
+}
+
 pub(super) type Doc = r::PanoDoc;
 pub(super) type Cx<'a> = Context<'a, Desktop>;
 #[derive(Clone, Copy)]
@@ -132,7 +146,8 @@ pub(super) struct Notes {
     color: String,
     tag: Option<String>,
     busy: bool,
-    making_task: bool,
+    pub(super) making_task: bool,
+    menu: Option<(String, &'static str)>,
     uploads: Vec<r::PanoUpload>,
     /// "Allow all" as the person set it; until then the supervisor's default.
     allow: Option<bool>,
@@ -697,6 +712,9 @@ impl Desktop {
         )
     }
     fn recolor(&mut self, mut doc: Doc, color: &str, cx: &mut Cx) {
+        if doc.color.as_deref() == Some(color) {
+            return;
+        }
         doc.color = Some(color.to_owned());
         if self.demo {
             self.pages.notes.write(doc);
@@ -720,16 +738,91 @@ impl Desktop {
             },
         )
     }
-    pub(super) fn make_task(&mut self, doc: Doc, p: Palette, w: &mut Window, cx: &mut Cx) {
+    fn note_menu(
+        &mut self,
+        overlay: Entity<ui::overlay::Overlay>,
+        w: &mut Window,
+        cx: &mut Cx,
+        choose: impl Fn(&mut Self, usize, &mut Cx) + 'static,
+    ) {
+        cx.subscribe_in(&overlay, w, move |t, _, evt, _, cx| {
+            t.commands = None;
+            t.pages.notes.menu = None;
+            if let ui::overlay::Outcome::Chosen(i) = evt {
+                choose(t, *i, cx);
+            }
+            cx.notify()
+        })
+        .detach();
+        self.commands = Some(overlay);
+        cx.notify()
+    }
+    fn color_menu(
+        &mut self,
+        doc: Doc,
+        anchor: ui::picker::Rect,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        use ui::overlay::{Kind, Options, Overlay};
+        let selected = PAPERS
+            .iter()
+            .position(|s| Some(s.name) == doc.color.as_deref());
+        let menu = cx.new(|cx| {
+            Overlay::open(
+                Options {
+                    kind: Kind::Menu(anchor),
+                    title: "Paper color".into(),
+                    description: String::new(),
+                    content: None,
+                    actions: PAPERS.iter().map(|s| s.label.to_owned()).collect(),
+                },
+                p,
+                w,
+                cx,
+            )
+            .with_swatches(PAPERS.map(|s| s.swatch).into(), selected)
+        });
+        self.pages.notes.menu = doc.id.clone().map(|id| (id, "Color"));
+        self.note_menu(menu, w, cx, move |t, i, cx| {
+            t.recolor(doc.clone(), PAPERS[i].name, cx)
+        });
+    }
+    pub(super) fn make_task(
+        &mut self,
+        doc: Doc,
+        anchor: ui::picker::Rect,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        use ui::overlay::{Kind, Options, Overlay};
         let spaces = self.board.spaces.clone();
-        if spaces.is_empty() {
-            self.toast = Some("No workspaces yet.".into());
-            return;
-        }
         if self.pages.notes.making_task || doc.created_by_workspace_id.is_some() {
             return;
         }
-        self.choose("Make a task in",spaces.iter().map(|s|s.name.clone()).collect(),None,p,w,cx,move|t,i,_,cx|{
+        let menu = cx.new(|cx| {
+            Overlay::open(
+                Options {
+                    kind: Kind::Menu(anchor),
+                    title: "Make a task in".into(),
+                    description: if spaces.is_empty() {
+                        "No workspaces yet.".into()
+                    } else {
+                        String::new()
+                    },
+                    content: None,
+                    actions: spaces.iter().map(|s| s.name.clone()).collect(),
+                },
+                p,
+                w,
+                cx,
+            )
+            .with_menu_heading()
+        });
+        self.pages.notes.menu = doc.id.clone().map(|id| (id, "Make it a task"));
+        self.note_menu(menu,w,cx,move|t,i,cx|{
             if t.pages.notes.making_task{return}
             let workspace=spaces[i].id.clone();
             let name=spaces[i].name.clone();
@@ -753,6 +846,13 @@ impl Desktop {
         let id = doc.id.clone().unwrap_or_default();
         let path = format!("/pano/{id}");
         let edit = format!("{path}?edit=1");
+        let open = self
+            .pages
+            .notes
+            .menu
+            .as_ref()
+            .filter(|(owner, _)| self.commands.is_some() && owner == &id)
+            .map(|(_, action)| *action);
         let color = paper(doc.color.as_deref().unwrap_or_default());
         let author = owner(&self.board, doc);
         let by = author.clone();
@@ -822,26 +922,27 @@ impl Desktop {
             let edit = edit.clone();
             let doc = doc.clone();
             let disabled = label == "Make it a task" && self.pages.notes.making_task;
+            let anchor = MenuAnchor::default();
+            let hit = anchor.clone();
             let action = paper_card::link(format!("{label}{id}"), label, cx, move |t, w, cx| {
                 let doc = doc.clone();
                 match label {
                     "Edit" => t.visit(edit.clone()),
                     "Delete" => t.delete_note(doc, p, w, cx),
-                    "Color" => t.choose(
-                        "Paper color",
-                        PAPERS.iter().map(|p| p.label.to_string()).collect(),
-                        None,
-                        p,
-                        w,
-                        cx,
-                        move |t, i, _, cx| t.recolor(doc.clone(), PAPERS[i].name, cx),
-                    ),
-                    _ => t.make_task(doc, p, w, cx),
+                    "Color" => t.color_menu(doc, hit.bounds(), p, w, cx),
+                    _ => t.make_task(doc, hit.bounds(), p, w, cx),
                 }
             })
             .p(px(4.))
             .rounded(px(2.))
-            .tooltip(ui::tooltip::title(label))
+            .when(self.commands.is_none(), |d| {
+                d.tooltip(ui::tooltip::title(label))
+            })
+            .when(matches!(label, "Color" | "Make it a task"), |d| {
+                d.aria_expanded(open == Some(label))
+                    .relative()
+                    .child(anchor.measure())
+            })
             .child(icon(svg, 16., color.muted()));
             foot = if disabled {
                 foot.child(
@@ -859,7 +960,11 @@ impl Desktop {
             };
         }
         paper_card::card(
-            paper_card::Board::Personal,
+            if open.is_some() {
+                paper_card::Board::MenuOpen
+            } else {
+                paper_card::Board::Personal
+            },
             &id,
             color,
             self.dark,

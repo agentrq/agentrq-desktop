@@ -60,7 +60,49 @@ pub enum Outcome {
     Chosen(usize),
 }
 impl EventEmitter<Outcome> for Overlay {}
+#[derive(Default)]
+enum MenuStyle {
+    #[default]
+    Standard,
+    Titled,
+    Swatches {
+        fills: Vec<u32>,
+        checked: Option<usize>,
+    },
+}
+
+impl MenuStyle {
+    fn area(&self, anchor: Rect, viewport: Size<Pixels>, count: usize) -> Rect {
+        let window = Bounds::new(point(px(0.), px(0.)), viewport);
+        let (width, height) = match self {
+            Self::Standard => {
+                return place(
+                    anchor,
+                    window,
+                    size(px(220.), px(10. + 32. * count as f32)),
+                    None,
+                    false,
+                );
+            }
+            Self::Titled => (224., (35.5 + count.max(1) as f32 * 28.).min(256.)),
+            Self::Swatches { .. } => (12. + count as f32 * 26., 38.),
+        };
+        let mut area = place(anchor, window, size(px(width), px(height)), None, true);
+        let above = anchor.top() - area.size.height - px(4.);
+        let below = anchor.bottom() + px(4.);
+        let fits_above = above >= px(8.);
+        let fits_below = below + area.size.height <= viewport.height - px(8.);
+        if fits_above && (!fits_below || matches!(self, Self::Swatches { .. })) {
+            area.origin.y = above;
+        } else if fits_below {
+            area.origin.y = below;
+        }
+        area
+    }
+}
+
 pub struct Overlay {
+    menu_style: MenuStyle,
     options: Options,
     p: Palette,
     root: FocusHandle,
@@ -116,6 +158,7 @@ impl Overlay {
             None
         };
         Self {
+            menu_style: MenuStyle::Standard,
             root,
             previous,
             scroll: ListState::new(matches.len(), ListAlignment::Top, px(42.)),
@@ -128,6 +171,19 @@ impl Overlay {
             active: 0,
         }
     }
+    /// Keep navigation independent from the checked value as the user arrows through colors.
+    pub fn with_swatches(mut self, fills: Vec<u32>, checked: Option<usize>) -> Self {
+        assert_eq!(fills.len(), self.options.actions.len());
+        self.active = checked.filter(|i| *i < fills.len()).unwrap_or(0);
+        self.menu_style = MenuStyle::Swatches { fills, checked };
+        self
+    }
+
+    pub fn with_menu_heading(mut self) -> Self {
+        self.menu_style = MenuStyle::Titled;
+        self
+    }
+
     /// The original action index stays stable when the palette is filtered.
     pub fn with_icons(mut self, icons: impl Iterator<Item = Option<&'static str>>) -> Self {
         self.icons = icons.collect();
@@ -251,6 +307,9 @@ impl Render for Overlay {
         let kind = self.options.kind;
         let menu = matches!(kind, Kind::Menu(_));
         let palette = kind == Kind::Palette;
+        let titled = matches!(self.menu_style, MenuStyle::Titled);
+        let keyboard = w.last_input_was_keyboard();
+        let dark = p.stage == crate::theme::DARK.stage;
         let vertical = menu || palette;
         let viewport = w.viewport_size();
         let mut backdrop = div()
@@ -298,13 +357,12 @@ impl Render for Overlay {
         let mut placement = None;
         card = match kind {
             Kind::Menu(anchor) => {
-                let area = place(
-                    anchor,
-                    Bounds::new(point(px(0.), px(0.)), viewport),
-                    size(px(220.), px(10. + 32. * self.matches.len() as f32)),
-                    None,
-                    false,
-                );
+                let area = self.menu_style.area(anchor, viewport, self.matches.len());
+                if !matches!(self.menu_style, MenuStyle::Standard) {
+                    card =
+                        card.shadow(vec![])
+                            .border_color(rgb(if dark { p.rail } else { p.line }));
+                }
                 placement = Some(area);
                 card.absolute()
                     .left(area.left())
@@ -380,13 +438,34 @@ impl Render for Overlay {
             .when(!vertical, |d| {
                 d.flex_wrap().justify_end().gap(px(8.)).p(px(16.))
             });
+        if titled {
+            actions = actions.max_h(px(254.)).child(
+                crate::rows::tracked(
+                    &self.options.title.to_uppercase(),
+                    9.,
+                    0.9,
+                    p.muted,
+                    FontWeight::BLACK,
+                )
+                .px(px(12.))
+                .py(px(6.))
+                .flex_none(),
+            );
+            if self.matches.is_empty() {
+                actions = actions.child(
+                    text(self.options.description.clone(), 11., 16., p.quiet)
+                        .px(px(12.))
+                        .py(px(6.)),
+                );
+            }
+        }
         if palette && self.matches.is_empty() {
             actions = actions.child(text(empty, 12., 16., p.quiet).p(px(16.)))
         }
         let action = move |this: &mut Self, pos: usize, _: &mut Window, cx: &mut Context<Self>| {
             let i = this.matches[pos];
             let label = this.options.actions[i].clone();
-            let selected = pos == this.active;
+            let selected = pos == this.active && (!titled || keyboard);
             button(
                 i,
                 label.clone(),
@@ -406,7 +485,14 @@ impl Render for Overlay {
             })
             .flex_none()
             .px(px(12.))
-            .h(px(if palette { 42. } else { 32. }))
+            .h(px(if palette {
+                42.
+            } else if titled {
+                28.
+            } else {
+                32.
+            }))
+            .when(titled, |d| d.rounded(px(0.)))
             .when(vertical, |d| d.w_full())
             .when(!vertical, |d| {
                 d.border_1()
@@ -432,19 +518,78 @@ impl Render for Overlay {
                 d.gap(px(12.)).child(crate::icons::icon(svg, 16., p.muted))
             })
             .child(
-                text(label, if menu { 11. } else { 13. }, 16., p.ink)
-                    .font_weight(FontWeight::MEDIUM)
-                    .truncate(),
+                text(
+                    label,
+                    if titled {
+                        12.
+                    } else if menu {
+                        11.
+                    } else {
+                        13.
+                    },
+                    16.,
+                    if titled {
+                        if dark { 0xe4e4e7 } else { 0x364153 }
+                    } else {
+                        p.ink
+                    },
+                )
+                .when(!titled, |d| d.font_weight(FontWeight::MEDIUM))
+                .truncate(),
             )
             .into_any_element()
         };
-        if vertical && !self.matches.is_empty() {
-            let height = if palette { 42. } else { 32. };
-            actions = actions.child(
-                list(self.scroll.clone(), cx.processor(action))
-                    .w_full()
-                    .h(px((height * self.matches.len() as f32).min(312.))),
-            );
+        if let MenuStyle::Swatches { fills, checked } = &self.menu_style {
+            actions = actions.flex_row().p(px(8.)).gap(px(6.)).overflow_x_scroll();
+            for (i, &color) in fills.iter().enumerate() {
+                let label = self.options.actions[i].clone();
+                let selected = *checked == Some(i);
+                actions = actions.child(
+                    div()
+                        .id(i)
+                        .role(Role::RadioButton)
+                        .aria_label(label.clone())
+                        .tooltip(crate::tooltip::title(label))
+                        .aria_toggled(if selected {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
+                        .size(px(20.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(rgb(color))
+                        .border_1()
+                        .border_color(rgba(0x0000001a))
+                        .cursor_pointer()
+                        .when(selected, |d| {
+                            d.shadow(vec![
+                                BoxShadow::new(px(0.), px(0.), rgb(p.accent).into())
+                                    .spread_radius(px(3.)),
+                                BoxShadow::new(px(0.), px(0.), rgb(p.stage).into())
+                                    .spread_radius(px(1.)),
+                            ])
+                        })
+                        .when(i == self.active, |d| {
+                            d.aria_active_descendant()
+                                .when(keyboard, |d| d.border_color(rgb(p.accent)))
+                        })
+                        .on_click(
+                            cx.listener(move |v, _, w, cx| v.close(Outcome::Chosen(i), w, cx)),
+                        ),
+                );
+            }
+        } else if vertical && !self.matches.is_empty() {
+            let height = if palette {
+                42.
+            } else if titled {
+                28.
+            } else {
+                32.
+            };
+            actions = actions.child(list(self.scroll.clone(), cx.processor(action)).w_full().h(
+                px((height * self.matches.len() as f32).min(if titled { 220.5 } else { 312. })),
+            ));
         } else {
             for pos in 0..self.matches.len() {
                 actions = actions.child(action(self, pos, w, cx));
@@ -858,6 +1003,29 @@ pub fn toast(
 #[cfg(test)]
 mod tests {
     use super::{Kind, Options, Overlay, filter};
+    #[test]
+    fn compact_menu_placement() {
+        use super::MenuStyle;
+        use crate::{picker::rect, scale::px};
+        let viewport = gpui::size(px(400.), px(360.));
+        let anchor = rect(300., 100., 24., 24.);
+        let colors = MenuStyle::Swatches {
+            fills: vec![],
+            checked: None,
+        };
+        assert_eq!(colors.area(anchor, viewport, 7), rect(130., 58., 194., 38.));
+        assert_eq!(
+            colors.area(rect(0., 0., 24., 24.), viewport, 7),
+            rect(8., 28., 194., 38.)
+        );
+        let menu = MenuStyle::Titled;
+        assert_eq!(menu.area(anchor, viewport, 0), rect(100., 128., 224., 63.5));
+        assert_eq!(
+            menu.area(rect(300., 310., 24., 24.), viewport, 20),
+            rect(100., 50., 224., 256.)
+        );
+    }
+
     #[gpui::test]
     fn palette_navigation(cx: &mut gpui::TestAppContext) {
         let (view, cx) = cx.add_window_view(|w, cx| {
