@@ -1481,12 +1481,8 @@ impl Desktop {
                         row.palette = p;
                         row.height.get()
                     });
-                    return if let Some(h) = height {
-                        view.cached(gpui::StyleRefinement::default().w_full().h(h))
-                            .into_any_element()
-                    } else {
-                        view.into_any_element()
-                    };
+                    let size = height.map(|h| gpui::StyleRefinement::default().w_full().h(h));
+                    return ui::cache::leaf(view, size);
                 }
                 this.message(&key, index, p, layout, pos.shown, false, w, cx)
                     .into_any_element()

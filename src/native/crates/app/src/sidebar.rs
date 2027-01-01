@@ -622,17 +622,15 @@ impl Desktop {
                 && *key == self.workspace_style(window))
             .then_some(*height)
         });
-        if let Some(height) = cached {
-            view.cached(
+        ui::cache::leaf(
+            view,
+            cached.map(|height| {
                 gpui::StyleRefinement::default()
                     .w_full()
                     .h(px(height))
-                    .flex_none(),
-            )
-            .into_any_element()
-        } else {
-            view.into_any_element()
-        }
+                    .flex_none()
+            }),
+        )
     }
 
     pub(super) fn sidebar(

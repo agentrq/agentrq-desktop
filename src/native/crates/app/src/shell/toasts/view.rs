@@ -125,7 +125,8 @@ impl Render for DesktopWindow {
         // Cached scene replay omits accessibility nodes. Keep the page's
         // fields and actions available while an assistive client is attached.
         let hold = !cards.is_empty() && !w.is_a11y_active();
-        let frame = frame.child(cached_while(self.0.clone().into(), hold, w, cx));
+        let size = gpui::StyleRefinement::default().size_full();
+        let frame = frame.child(ui::cache::root(self.0.clone(), hold, size, w, cx));
         if cards.is_empty() {
             return frame;
         }
@@ -135,32 +136,6 @@ impl Render for DesktopWindow {
             .line_height(px(16.))
             .children(cards);
         frame.child(ui::Layer::Toast.wrap(stack))
-    }
-}
-
-/// Draws `view` cached while `hold` is true.
-///
-/// A view cached inside `view` records where it was drawn, and a frame that
-/// replays `view` leaves that record as it was. Drawn uncached right after,
-/// the inner view replays from the stale record, which ends the app. So the
-/// cache is left with one more cached frame and then a full refresh.
-fn cached_while(
-    view: gpui::AnyView,
-    hold: bool,
-    w: &mut Window,
-    cx: &mut gpui::App,
-) -> gpui::AnyElement {
-    let held = w.use_keyed_state("cached-while", cx, |_, _| false);
-    let leaving = !hold && *held.read(cx);
-    held.update(cx, |held, _| *held = hold);
-    if leaving {
-        w.defer(cx, |w, _| w.refresh());
-    }
-    if hold || leaving {
-        view.cached(gpui::StyleRefinement::default().size_full())
-            .into_any_element()
-    } else {
-        view.into_any_element()
     }
 }
 
@@ -368,62 +343,4 @@ fn incoming_error_can_replace_a_card_during_page_layout(cx: &mut gpui::TestAppCo
         assert_eq!(d.toasts[0].0, 2);
         assert_eq!(d.toasts[3].1.message, "Download failed");
     });
-}
-
-#[cfg(test)]
-mod leaving_the_cache {
-    use super::*;
-
-    struct Leaf;
-    impl Render for Leaf {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().child("leaf")
-        }
-    }
-
-    struct Page(Entity<Leaf>);
-    impl Render for Page {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let size = gpui::StyleRefinement::default().w(px(80.)).h(px(20.));
-            div().child(gpui::AnyView::from(self.0.clone()).cached(size))
-        }
-    }
-
-    struct Root {
-        page: Entity<Page>,
-        hold: bool,
-        /// Text drawn before the page, which moves its place in the text cache.
-        lines: usize,
-    }
-    impl Render for Root {
-        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let page = cached_while(self.page.clone().into(), self.hold, w, cx);
-            div()
-                .relative()
-                .size_full()
-                .children((0..self.lines).map(|line| div().child(format!("line {line}"))))
-                .child(div().absolute().inset_0().child(page))
-        }
-    }
-
-    #[gpui::test]
-    fn an_inner_cached_view_is_drawn_again_not_replayed(cx: &mut gpui::TestAppContext) {
-        let (root, cx) = cx.add_window_view(|_, cx| {
-            let leaf = cx.new(|_| Leaf);
-            Root {
-                page: cx.new(|_| Page(leaf)),
-                hold: true,
-                lines: 30,
-            }
-        });
-        cx.run_until_parked();
-        for (hold, lines) in [(true, 0), (false, 0), (false, 1)] {
-            root.update(cx, |root, cx| {
-                root.hold = hold;
-                root.lines = lines;
-                cx.notify();
-            });
-            cx.run_until_parked();
-        }
-    }
 }

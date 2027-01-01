@@ -381,9 +381,8 @@ impl Desktop {
                 ink,
                 header: None,
             });
-            let clock = timer
-                .cached(gpui::StyleRefinement::default().w(px(56.)).h(px(16.5)))
-                .into_any_element();
+            let size = gpui::StyleRefinement::default().w(px(56.)).h(px(16.5));
+            let clock = ui::cache::leaf(timer, Some(size));
             return body.child(self.question_row(&agent, Some(clock), layout.inner < 448., p, cx));
         }
 
@@ -461,25 +460,27 @@ impl Desktop {
                 .role(Role::Status)
                 .debug_selector(|| "working".into())
                 .aria_label(label)
-                .child(
-                    dots.cached(
+                .child(ui::cache::leaf(
+                    dots,
+                    Some(
                         gpui::StyleRefinement::default()
                             .w(px(16.))
                             .h(px(6.))
                             .flex_none(),
                     ),
-                )
+                ))
                 .child(if w.is_a11y_active() {
                     div().flex_1().min_w_0().child(timer).into_any_element()
                 } else {
-                    timer
-                        .cached(
+                    ui::cache::leaf(
+                        timer,
+                        Some(
                             gpui::StyleRefinement::default()
                                 .flex_1()
                                 .min_w_0()
                                 .h(px(16.5)),
-                        )
-                        .into_any_element()
+                        ),
+                    )
                 }),
         );
         if !state.busy || folded || recent.is_empty() {
