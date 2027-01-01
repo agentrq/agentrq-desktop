@@ -4,6 +4,7 @@
 
 // Run outside the application so an abort, early exit or stalled UI fails CI.
 import assert from 'node:assert/strict'
+import { macProcesses } from './scripts/smoke-processes.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -129,12 +130,13 @@ function engines(label) {
     : execFileSync('ps', ['-axo', 'pid=,comm='])
   const rows = list.toString().split(/\r?\n/).filter(s => /msedgewebview2|WebKit(Web|Network|GPU)|com\.apple\.WebKit\./i.test(s))
   log(label + ' engines ' + JSON.stringify(rows) + '\n')
-  return rows
+  return rows.map(row => row.trim())
 }
-const baseline = new Set(engines('before'))
-async function drained(label, quitting = false) {
+const baseline = new Set(mac ? [] : engines('before'))
+async function drained(sample, label, quitting = false) {
   for (let i = 0; i < 30; i++) {
-    const live = engines(label).filter(row => !baseline.has(row))
+    const live = sample(engines(label), quitting)
+    if (mac && quitting) log('surviving PIDs ' + JSON.stringify(live) + '\n')
     if (!live.length) return
     // WKWebView can keep a warm renderer and one of each shared helper.
     if (mac && !quitting && ['WebContent', 'Networking', 'GPU'].every(
@@ -164,6 +166,9 @@ try {
     const demo = phase === 'start' || phase.startsWith('restart')
     const root = join(dir, demo ? 'demo' : phase)
     const panic = join(root, 'logs', 'panic.log')
+    const sample = mac
+      ? macProcesses(engines(phase + ' before'))
+      : rows => rows.filter(row => !baseline.has(row))
     log('launch ' + phase + '\n')
     const child = spawn(app, demo ? ['--demo'] : [], { env: { ...process.env,
       AGENTRQ_SERVER_URL: 'http://127.0.0.1:' + server.address().port,
@@ -189,12 +194,12 @@ try {
           }
           if (name.startsWith('after-') || name === 'provider') {
             await sleep(1500)
-            await drained(name)
+            await drained(sample, name)
             assert(!connected, 'WebSocket survived close')
             assert.deepEqual([...late], [], 'activity after close')
             log('released ' + name + ' ' + JSON.stringify(Object.fromEntries(ticks)) + '\n')
           } else if (['browser','timer','socket','audio','html','pdf','png'].includes(name)) {
-            assert(engines(name).some(row => !baseline.has(row)), name + ' has no engine')
+            assert(sample(engines(name)).length, name + ' has no engine')
           }
           if (!windows && !mac && name === 'browser') {
             const bounds = execFileSync('xdotool', ['search','--name','AgentRQ Preview','getwindowgeometry','--shell']).toString()
@@ -203,6 +208,9 @@ try {
           }
           if (!name.startsWith('after-')) screenshot(name)
           await sleep(100)
+          if (mac && ['closed', 'restored', 'password', 'provider'].includes(name)) {
+            sample(engines(phase + ' before quit'))
+          }
           unlinkSync('capture')
         }
         await sleep(150)
@@ -216,7 +224,7 @@ try {
         log(phase + ' bounds ' + actual + '\n')
         assert.equal(actual, expected, phase + ' restored ' + actual + ' instead of ' + expected)
       } else assert(verified.has(phase))
-      await drained(phase + ' quit', true)
+      await drained(sample, phase + ' quit', true)
       assert.deepEqual([...late], [], 'activity after close')
     } finally {
       child.kill()

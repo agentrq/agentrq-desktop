@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import test from 'node:test'
+import { macProcesses } from './scripts/smoke-processes.mjs'
 import { licenses } from './scripts/licenses.mjs'
 import { packagePlan, phases, previewConfig, stageBundle, windowsResource } from './package.mjs'
 
@@ -123,4 +124,14 @@ test('third-party notices include fonts, package identifiers and distributed lic
   assert.ok(text.includes(read('crates/ui/fonts/Inter-LICENSE').trim()))
   assert.ok(text.includes(read('crates/ui/fonts/Mono-LICENSE').trim()))
   assert.ok(!text.includes('private undefined'))
+})
+
+test('Mac shutdown checks every observed PID, even if a different page opened last', () => {
+  const desktop = '10 WebKit.WebContent', page = '12 WebKit.WebContent'
+  const gpu = '15 WebKit.GPU', other = '18 WebKit.WebContent'
+  const sample = macProcesses([desktop])
+  assert.deepEqual(sample([desktop, page]), [page])
+  assert.deepEqual(sample([gpu]), [gpu])
+  assert.deepEqual(sample([desktop, page, gpu, other], true), [page, gpu])
+  assert.deepEqual(sample([other], true), [])
 })
