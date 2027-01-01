@@ -124,3 +124,100 @@ pub fn renderer(id: &str) -> Outlet {
         _ => panic!("unregistered screen {id}"),
     })
 }
+
+fn clash_value(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => "Empty".into(),
+        serde_json::Value::String(s) if s.is_empty() => "Empty".into(),
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Bool(on) => if *on { "On" } else { "Off" }.into(),
+        v => v.to_string(),
+    }
+}
+#[test]
+fn conflict_values_preserve_multiline_text() {
+    use serde_json::json;
+    for (value, expected) in [
+        (json!(null), "Empty"),
+        (json!(""), "Empty"),
+        (json!(" a\nb"), " a\nb"),
+        (json!(true), "On"),
+        (json!(false), "Off"),
+        (json!(0), "0"),
+    ] {
+        assert_eq!(clash_value(&value), expected);
+    }
+}
+pub(crate) fn field_clash(
+    key: &str,
+    saved: &serde_json::Value,
+    mine: &serde_json::Value,
+    p: ui::theme::Palette,
+    compact: bool,
+) -> Div {
+    use ui::rows::text;
+    let title = match key {
+        "title" => "Title",
+        "body" => "Instructions",
+        "name" => "Workspace Name",
+        "workspaceId" => "Workspace",
+        "workingDirectory" => "Working directory",
+        "description" => "Mission",
+        "inputSendDelaySeconds" => "Send delay",
+        "selfLearningLoopNote" => "Self-learning loop",
+        "allowAllCommands" => "YOLO mode",
+        "assignee" => "Assignee",
+        "emitEventId" => "Event on completion",
+        "text" => "Workflow text",
+        other => other,
+    };
+    let pair = div()
+        .flex()
+        .gap(px(8.))
+        .when(compact, |d| d.flex_col())
+        .children(
+            [("Saved now", saved), ("Yours, not saved", mine)].map(|(label, v)| {
+                div()
+                    .min_w_0()
+                    .when(!compact, |d| d.flex_1())
+                    .child(text(label, 11., 16.5, p.muted))
+                    .child(
+                        div()
+                            .id(format!("clash-{key}-{label}"))
+                            .max_h(px(if key == "text" { 256. } else { 96. }))
+                            .overflow_y_scroll()
+                            .child(
+                                text(clash_value(v), 12., 16., p.ink)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .when(key == "text", |d| d.font_family("monospace")),
+                            ),
+                    )
+            }),
+        );
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .min_w_0()
+        .pl(px(12.))
+        .py(px(4.))
+        .border_l_2()
+        .border_color(gpui::rgb(0xfe9a00))
+        .child(
+            text(
+                format!("{title} also changed somewhere else. Choose which to keep."),
+                12.,
+                16.,
+                p.ink,
+            )
+            .font_weight(FontWeight::BOLD),
+        )
+        .child(pair)
+}
+
+pub(crate) fn install_warning(agent: &str) -> String {
+    format!(
+        "Install {} without a checksum. The ACP registry publishes none for it on this machine, so its download cannot be verified.",
+        agent.trim()
+    )
+}

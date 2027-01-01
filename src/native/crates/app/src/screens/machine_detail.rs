@@ -745,24 +745,28 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
     form = form.child(o.choice("agent", "Agent", choices, cx));
     let agent = s(&o.item["agent"]).to_owned();
     let gateway = agent != "claude-code";
-    let unverified = agents
-        .iter()
-        .any(|v| v["id"] == agent && v["unverified"] == true);
+    let unverified = gateway
+        && agents
+            .iter()
+            .any(|v| v["id"] == agent && v["unverified"] == true);
     if unverified {
         let selected = agent.clone();
-        form = form.child(o.action(
+        form = form.child(ui::forms::Toggle::CheckBox.render(
             "allow",
-            if consented(o) {
-                "✓ Allow installation of this unverified agent"
-            } else {
-                "○ Allow installation of this unverified agent"
+            &crate::screens::install_warning(&agent),
+            consented(o),
+            o.p,
+            {
+                let weak = cx.weak_entity();
+                move |on, _, cx| {
+                    let _ = weak.update(cx, |o, cx| {
+                        o.item["consent"] = json!(on);
+                        o.item["consentFor"] = json!(selected);
+                        cx.notify()
+                    });
+                }
             },
-            cx,
-            move |o, _| {
-                o.item["consent"] = json!(!consented(o));
-                o.item["consentFor"] = json!(selected)
-            },
-        ))
+        ));
     }
     let reported = o.item["suggestions"].clone();
     form = form
@@ -804,6 +808,17 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
                 cx,
             ))
     }
+    if unverified && !consented(o) {
+        return form
+            .child(o.note("Confirm installing this agent without a checksum."))
+            .child(ui::forms::Action::Primary.render(
+                "start-disabled",
+                "Start agent",
+                o.p,
+                true,
+                |_, _, _| {},
+            ));
+    }
     form.child(
         wrap()
             .justify_end()
@@ -815,7 +830,7 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
                     return;
                 }
                 if unverified && !consented(o) {
-                    o.error = "Review the unverified agent before starting it.".into();
+                    o.error = "Confirm installing this agent without a checksum.".into();
                     return;
                 }
                 if list(&o.data["sessions"])

@@ -352,21 +352,73 @@ impl Desktop {
                     p.quiet,
                 ))
             }
-        } else if let Some(url) = config.sign_up_url.filter(|s| s.starts_with("https://")) {
-            form = form.child(
-                button("signup-site", "Sign up", p, cx, move |_, _, cx| {
-                    cx.open_url(&url)
-                })
-                .child("Sign up"),
-            )
         }
-        if signup
-            || (any
-                && (config.sign_ups_off == Some(true)
-                    || config.region.as_ref().is_some_and(|s| !s.is_empty())))
+        if any
+            && !closed
+            && let Some(terms) = config
+                .terms_url
+                .clone()
+                .filter(|s| s.starts_with("https://"))
         {
+            let mut line = row()
+                .justify_center()
+                .flex_wrap()
+                .text_size(px(11.))
+                .line_height(px(16.5))
+                .text_color(rgb(p.quiet))
+                .child("By continuing, you agree to the ")
+                .child(
+                    button("agree-terms", "Terms of Service", p, cx, move |_, _, cx| {
+                        cx.open_url(&terms)
+                    })
+                    .underline()
+                    .child("Terms of Service"),
+                );
+            if let Some(privacy) = config
+                .privacy_url
+                .clone()
+                .filter(|s| s.starts_with("https://"))
+            {
+                line = line.child(" and the ").child(
+                    button("agree-privacy", "Privacy Policy", p, cx, move |_, _, cx| {
+                        cx.open_url(&privacy)
+                    })
+                    .underline()
+                    .child("Privacy Policy"),
+                );
+            }
+            form = form.child(line.child("."));
+        }
+        if closed || (!signup && any && config.sign_ups_off == Some(true)) {
+            let mut notice = column().gap(px(4.)).items_center().child(
+                text(
+                    if closed {
+                        "This server takes no new accounts."
+                    } else {
+                        "New to AgentRQ? This server takes no new accounts."
+                    },
+                    14.,
+                    20.,
+                    p.quiet,
+                )
+                .text_center(),
+            );
+            if let Some(url) = config.sign_up_url.filter(|s| s.starts_with("https://")) {
+                let label = format!("Sign up at {url}");
+                notice = notice.child(
+                    button("signup-site", label.clone(), p, cx, move |_, _, cx| {
+                        cx.open_url(&url)
+                    })
+                    .child(text(label, 14., 20., p.ink).underline().text_center()),
+                );
+            }
+            form = form.child(notice);
+        }
+        if signup || (any && config.region.as_ref().is_some_and(|s| !s.is_empty())) {
             let label = if signup {
                 "Sign in"
+            } else if config.sign_ups_off == Some(true) {
+                "Sign up in another region"
             } else {
                 "Create an account"
             };

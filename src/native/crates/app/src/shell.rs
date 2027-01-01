@@ -1126,6 +1126,7 @@ impl Desktop {
                     "Alt + ← / →    Back / Forward",
                     "F6    Leave terminal or switch page focus",
                     "Esc    Close",
+                    "Single-key shortcuts pause while you are typing in a field.",
                 ] {
                     panel = panel.child(text(line, 13., 26., p.button))
                 }

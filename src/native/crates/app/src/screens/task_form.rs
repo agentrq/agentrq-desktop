@@ -152,7 +152,7 @@ fn save(t: &mut Desktop, root: String, target: String, edit: String, mut body: V
                 let latest = json!(latest);
                 let patch = match changes(&original, &latest["task"], &body["task"]) {
                     Ok(patch) => patch,
-                    Err(key) => return Ok(json!({"conflict":key,"current":latest["task"]})),
+                    Err(key) => return Ok(json!({"conflict":key,"current":latest["task"],"mine":body["task"][&key]})),
                 };
                 if latest["updatesKeepOmitted"] == true {
                     body = json!({"keepOmitted":true,"task":patch})
@@ -214,6 +214,7 @@ fn save(t: &mut Desktop, root: String, target: String, edit: String, mut body: V
             if let Some(key) = result["conflict"].as_str() {
                 t.work.set("conflict", key);
                 t.work.set("latest", result["current"].to_string());
+                t.work.set("mine",result["mine"].to_string());
                 return;
             }
             let mut owner = owner;
@@ -1243,13 +1244,17 @@ pub(super) fn render(
     if !t.work.get("conflict").is_empty() {
         let current: Value = serde_json::from_str(t.work.get("latest")).unwrap_or_default();
         let key = t.work.get("conflict");
+        let mine: Value = serde_json::from_str(t.work.get("mine")).unwrap_or_default();
         box_ =
-            box_.child(caption(
-                format!("{key} changed elsewhere. Saved value: {}", current[key]),
+            box_.child(crate::screens::field_clash(
+                key,
+                &current[key],
+                &mine,
                 p,
+                small,
             ))
             .child(actions().children(
-                [("Use saved", true), ("Keep mine", false)].map(|(label, replace)| {
+                [("Keep mine", false), ("Use the saved one", true)].map(|(label, replace)| {
                     let saved = current[key].clone();
                     chip(label, false, p, cx, move |t, _, _| {
                         t.work.resolve(saved.clone(), replace)

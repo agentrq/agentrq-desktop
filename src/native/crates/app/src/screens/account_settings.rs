@@ -356,6 +356,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             cx,
         )
         .is_none()
+        && tab == "general"
     {
         return p.wait(cx);
     }

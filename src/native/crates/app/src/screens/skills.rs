@@ -500,6 +500,21 @@ fn discovering_never_imports_and_empty_selection_never_means_all() {
 fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     let scope = s.clone();
     let Some(data) = t.load(demo(&s), move |api| read(api, scope), cx) else {
+        if !t.work.error.is_empty() && s.team.is_empty() && s.name.is_empty() {
+            return column()
+                .gap(px(8.))
+                .child(text(
+                    if s.ws.is_empty() {
+                        "Could not load your skills."
+                    } else {
+                        "Could not load this workspace's skills."
+                    },
+                    11.,
+                    16.5,
+                    0xdc2626,
+                ))
+                .child(chip("Try again", false, p, cx, |t, _, _| t.work.refresh()));
+        }
         return t.pending(p);
     };
     let mut d = column().gap(px(16.)).flex_shrink_0();
@@ -578,22 +593,47 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         if s.team.is_empty() {
             let enabled = skill["workspaceEnabled"] == true;
             let (ws, n) = (s.ws.clone(), name.to_string());
-            tools = tools.child(chip(
-                if enabled { "Enabled" } else { "Disabled" },
-                enabled,
-                p,
-                cx,
-                move |t, _, cx| {
-                    t.save(
-                        call!(
-                            r::patch_workspaces_id_skills_name(&ws, &n, &Default::default())
-                                .json(&json!({"enabled":!enabled}))
-                        ),
-                        saved,
-                        cx,
-                    )
-                },
-            ));
+            if skill["enabled"] == false {
+                tools = tools.child(
+                    hint("Off for all workspaces", p)
+                        .id(format!("off-{name}"))
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| {
+                                Tooltip(
+                                    "Turned off for the whole account, so no agent sees it".into(),
+                                    p,
+                                )
+                            })
+                            .into()
+                        }),
+                );
+            }
+            let title = if enabled {
+                "On: this workspace's agents can find and load it"
+            } else {
+                "Off: this workspace's agents do not see it"
+            };
+            tools = tools.child(
+                chip(
+                    if enabled { "Enabled" } else { "Disabled" },
+                    enabled,
+                    p,
+                    cx,
+                    move |t, _, cx| {
+                        t.save(
+                            call!(
+                                r::patch_workspaces_id_skills_name(&ws, &n, &Default::default())
+                                    .json(&json!({"enabled":!enabled}))
+                            ),
+                            saved,
+                            cx,
+                        )
+                    },
+                )
+                .aria_label(format!("On in this workspace: {name}"))
+                .opacity(if t.work.saving { 0.3 } else { 1. })
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(title.into(), p)).into()),
+            );
             for team in list(&data["team"], "teamWorkspaces") {
                 let (ws, n, id) = (
                     s.ws.clone(),
@@ -628,7 +668,10 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 .p(px(16.))
                 .gap(px(8.))
                 .child(tools)
-                .child(hint(description.to_owned(), p)),
+                .child(hint(description.to_owned(), p).when(
+                    skill["enabled"] == false || skill["workspaceEnabled"] == false,
+                    |d| d.opacity(0.55),
+                )),
         )
     }
     for skill in list(&data["team"], "skills") {

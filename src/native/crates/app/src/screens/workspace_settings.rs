@@ -157,17 +157,18 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
         .when(t.work.compact, |d| d.flex_col_reverse().items_stretch());
     let key = t.work.get("conflict").to_owned();
     if !key.is_empty() {
-        let msg = format!(
-            "{} changed elsewhere. Saved value {} · Your value {}",
-            key,
-            t.work.get("changed"),
-            draft[&key]
-        );
+        let now: Value = serde_json::from_str(t.work.get("changed")).unwrap_or_default();
         return column()
             .gap(px(10.))
-            .child(hint(msg, p))
+            .child(crate::screens::field_clash(
+                &key,
+                &now,
+                &draft[&key],
+                p,
+                t.work.compact,
+            ))
             .child(
-                line.children([("Use saved", true), ("Keep mine", false)].map(
+                line.children([("Keep mine", false), ("Use the saved one", true)].map(
                     |(label, replace)| {
                         chip(label, !replace, p, cx, move |t, _, _| {
                             let saved =

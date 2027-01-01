@@ -80,6 +80,7 @@ fn switch(
     icon: Option<&str>,
     cx: &Ctx<Page>,
 ) -> View {
+    let disabled = key == "news" && (p.busy || p.data["settings"].is_null());
     let (bg, border, knob) = match (p.dark, on) {
         (true, true) => (p.p.accent, p.p.accent, p.p.stage),
         (false, true) => (p.p.ink, p.p.ink, p.p.stage),
@@ -92,9 +93,8 @@ fn switch(
             .role(Role::Switch)
             .aria_label(name)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .focusable()
-            .tab_stop(true)
-            .cursor_pointer()
+            .when(!disabled, |d| d.focusable().tab_stop(true).cursor_pointer())
+            .when(disabled, |d| d.opacity(0.4))
             .flex()
             .items_center()
             .gap(px(16.))
@@ -141,6 +141,9 @@ fn switch(
                     ),
             )
             .on_click(cx.listener(move |p, _, _, cx| {
+                if disabled {
+                    return;
+                }
                 if key == "news" {
                     let patch = json!({"email":{"news":if on{"off"}else{"on"}}});
                     if p.demo {
@@ -164,7 +167,7 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
     if p.data["user"]["closed"].is_null() {
         let on = p.data["settings"]["settings"]["email"]["news"] == "on";
         b=b.child(line("Email",12.,16.,p.p.button).font_weight(FontWeight::BOLD))
-            .child(switch(p,"news","News about new features",on,None,cx))
+            .child(switch(p,"news","News about new features",on,None,cx)).when(p.data["settings"].is_null()&&!p.error.is_empty(),|b|b.child(line("Could not read this setting.",11.,16.5,0xdc2626)))
             .child(line("Off unless you turn it on. Emails about terms, security and changes to the service come either way.",11.,16.,p.p.quiet).mb(px(24.)))
     }
     b = b.child(

@@ -447,9 +447,27 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
     let field = o.field("workflow-text", "Workflow text", &initial, 18, cx);
     let mut panel = col().gap(px(12.));
     if o.panel == "Conflict" {
-        panel=panel.child("This workflow changed while you were editing. Review the saved text before replacing it.").child(o.note(s(&o.item["text"]).to_owned())).child(wrap()
- .child(o.action("saved","Use saved",cx,|o,_|{o.data["text"]=o.item["text"].clone();o.data["version"]=o.item["version"].clone();o.close()}))
- .child(o.action("mine","Keep mine",cx,|o,_|{o.data["version"]=o.item["version"].clone();o.data["text"]=o.item["text"].clone();o.panel.clear()})));
+        panel = panel
+            .child(crate::screens::field_clash(
+                "text",
+                &o.item["text"],
+                &json!(field.read(cx).value().to_string()),
+                o.p,
+                o.narrow,
+            ))
+            .child(
+                wrap()
+                    .child(o.action("saved", "Use the saved one", cx, |o, _| {
+                        o.data["text"] = o.item["text"].clone();
+                        o.data["version"] = o.item["version"].clone();
+                        o.close()
+                    }))
+                    .child(o.action("mine", "Keep mine", cx, |o, _| {
+                        o.data["version"] = o.item["version"].clone();
+                        o.data["text"] = o.item["text"].clone();
+                        o.panel.clear()
+                    })),
+            );
     }
     panel.child(
         wrap().child(grow().child(o.note("Two spaces per level. Every item is - agent:name or - event:name, alternating: an event is consumed by agents, and each agent may emit one event.")))
@@ -459,6 +477,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                 o.reload(cx)
             }))
             .child(o.primary("Save", cx, |o, cx| {
+                if o.panel=="Conflict" {return;}
                 let written = o.fields["workflow-text"].read(cx).value().to_owned();
                 let key = o.id.clone();
                 let version = o.data["version"].clone();

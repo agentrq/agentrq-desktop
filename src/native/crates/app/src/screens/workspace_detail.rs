@@ -217,7 +217,7 @@ fn stamp(board: &Board, id: &str) -> u64 {
     }
     h.finish()
 }
-fn menu(t: &Desktop, task: &Task, p: Palette, cx: &Cx) -> Div {
+fn menu(task: &Task, p: Palette, cx: &Cx) -> Div {
     let key = &task.key;
     let path = format!("/workspaces/{}/tasks/{}", key.space, key.id);
     let mut d = actions().child(link("Open", &path, p, cx)).child(chip(
@@ -726,7 +726,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     }),
             );
             if open && !readonly {
-                section = section.child(menu(t, task, p, cx))
+                section = section.child(menu(task, p, cx))
             }
             section.into_any_element()
         }));

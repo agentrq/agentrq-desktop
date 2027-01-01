@@ -403,9 +403,20 @@ impl Ops {
                 let keep = key.clone();
                 let use_key = key.clone();
                 let saved = value.clone();
+                let mine = self
+                    .fields
+                    .get(key)
+                    .map(|e| json!(e.read(cx).value().to_string()))
+                    .unwrap_or_else(|| item[key].clone());
                 form = form.child(
                     col()
-                        .child(self.note(format!("{key} changed elsewhere. Saved value: {value}")))
+                        .child(crate::screens::field_clash(
+                            key,
+                            value,
+                            &mine,
+                            self.p,
+                            self.narrow,
+                        ))
                         .child(
                             wrap()
                                 .child(self.action(
@@ -418,7 +429,7 @@ impl Ops {
                                 ))
                                 .child(self.action(
                                     format!("use-{key}"),
-                                    "Use saved",
+                                    "Use the saved one",
                                     cx,
                                     move |o, cx| {
                                         o.apply_task_fields(&json!({(use_key.clone()):saved}), cx);
