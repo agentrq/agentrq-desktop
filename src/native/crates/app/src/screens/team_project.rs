@@ -20,6 +20,14 @@ use super::{account::*, team_projects::*};
 pub(super) fn issue_example() -> Value {
     json!({"assignee":people()[0],"dueDate":"2027-01-18","milestoneId":"m","milestoneName":"First release","id":"i0","identifier":"DES-12","projectId":"design","projectName":"Dashboard","priority":"high","title":"Review navigation","status":"ongoing","description":"Check the **narrow** window.","version":2})
 }
+pub(super) fn save_issue(team: &str, p: &mut Page, id: &str, fields: &Value, cx: &mut Ctx<Page>) {
+    p.run(
+        request!(r::patch_teams_team_issues_id(team, id, &Default::default()).json(fields)),
+        Page::saved,
+        cx,
+    );
+}
+
 pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> View {
     if !roster(p, cx) {
         return p.wait(cx);
@@ -52,14 +60,7 @@ pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> Vie
             }
             let team = p.segment(2);
             if edit {
-                p.run(
-                    request!(
-                        r::patch_teams_team_issues_id(&team, s(&source["id"]), &Default::default())
-                            .json(&fields)
-                    ),
-                    Page::saved,
-                    cx,
-                );
+                save_issue(&team, p, s(&source["id"]), &fields, cx);
             } else {
                 p.run(
                     request!(r::post_teams_team_issues(&team, &Default::default()).json(&fields)),
@@ -129,26 +130,12 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
                 .child(
                     remove_relation(p, format!("unlink-{key}"),remove_label, cx, move |p, cx| {
                         let team = p.segment(2);
-                        let id = p.segment(4);
-                        if issue {
-                            p.run(
-                                request!(r::delete_teams_team_issues_id_links_link(
-                                    &team,
-                                    s(&p.data["detail"]["issue"]["id"]),
-                                    &key,
-                                )),
-                                Page::saved,
-                                cx,
-                            )
+                        let req = if issue {
+                            r::delete_teams_team_issues_id_links_link(&team, s(&p.data["detail"]["issue"]["id"]), &key)
                         } else {
-                            p.run(
-                                request!(r::delete_teams_team_projects_id_links_link(
-                                    &team, &id, &key
-                                )),
-                                Page::saved,
-                                cx,
-                            )
-                        }
+                            r::delete_teams_team_projects_id_links_link(&team, &p.segment(4), &key)
+                        };
+                        p.run(request!(req), Page::saved, cx)
                     }),
                 )));
     }

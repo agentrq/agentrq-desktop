@@ -1074,11 +1074,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             }
             let mut fields = patch(p, cx, &Value::Null);
             if p.fields.contains_key("issueKey") {
-                let key = p.value("issueKey", cx).to_ascii_uppercase();
-                if key.len() != 3 || !key.bytes().all(|b| b.is_ascii_uppercase()) {
-                    p.error = "Use three capital letters for the issue key.".into();
+                let Some(key) = super::team_settings::issue_key(p, cx) else {
                     return;
-                }
+                };
                 fields["issueKey"] = json!(key);
             }
             p.run(

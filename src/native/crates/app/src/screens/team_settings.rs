@@ -169,12 +169,16 @@ pub(super) fn suggest_key(name: &str) -> String {
         .take(3)
         .collect()
 }
-fn set_key(p: &mut Page, cx: &mut Ctx<Page>) {
+pub(super) fn issue_key(p: &mut Page, cx: &Ctx<Page>) -> Option<String> {
     let key = p.value("issueKey", cx).to_ascii_uppercase();
     if key.len() != 3 || !key.chars().all(|c| c.is_ascii_uppercase()) {
         p.error = "Use three capital letters for the issue key.".into();
-        return;
+        return None;
     }
+    Some(key)
+}
+fn set_key(p: &mut Page, cx: &mut Ctx<Page>) {
+    let Some(key) = issue_key(p, cx) else { return };
     let team = p.segment(2);
     p.run(
         move |api, _| async move {

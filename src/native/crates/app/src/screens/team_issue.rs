@@ -1019,14 +1019,7 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 .child(day_field(p, "dueDate", "Due date", s(&i[key]), cx))
                 .child(row_actions(p, cx, move |p, cx| {
                     let patch = json!({"version":version,"dueDate":p.value("dueDate",cx)});
-                    p.run(
-                        request!(
-                            r::patch_teams_team_issues_id(&p.segment(2), &id, &Default::default())
-                                .json(&patch)
-                        ),
-                        Page::saved,
-                        cx,
-                    )
+                    save_issue(&p.segment(2), p, &id, &patch, cx)
                 }));
         }
         if p.mode == key
@@ -1099,20 +1092,7 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                         format!("pick-{key}-{value}"),
                         name.clone(),
                         cx,
-                        move |p, cx| {
-                            p.run(
-                                request!(
-                                    r::patch_teams_team_issues_id(
-                                        &p.segment(2),
-                                        &id,
-                                        &Default::default()
-                                    )
-                                    .json(&patch)
-                                ),
-                                Page::saved,
-                                cx,
-                            )
-                        },
+                        move |p, cx| save_issue(&p.segment(2), p, &id, &patch, cx),
                     )
                     .on_key_down(ui::rows::tab_arrows(index, count))
                     .pl(px(88.))

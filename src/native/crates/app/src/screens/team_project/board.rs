@@ -174,14 +174,7 @@ fn drop_issue(
             i["sortOrder"] = json!(next);
         }
     } else {
-        p.run(
-            request!(
-                r::patch_teams_team_issues_id(&drag.team, &drag.id, &Default::default())
-                    .json(&patch)
-            ),
-            Page::saved,
-            cx,
-        );
+        save_issue(&drag.team, p, &drag.id, &patch, cx);
     }
     cx.stop_propagation();
     cx.notify()
