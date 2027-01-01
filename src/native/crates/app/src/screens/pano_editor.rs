@@ -11,11 +11,16 @@ use std::ops::Range;
 /// the web, not only the selected part of it: the bytes to replace, and with what.
 fn prefixed(text: &str, selection: Range<usize>, prefix: &str) -> (Range<usize>, String) {
     let start = text[..selection.start].rfind('\n').map_or(0, |i| i + 1);
-    let lines = text[start..selection.end]
-        .split('\n')
-        .map(|line| format!("{prefix}{line}"))
-        .collect::<Vec<_>>();
-    (start..selection.end, lines.join("\n"))
+    let selected = &text[start..selection.end];
+    let mut lines = String::with_capacity(selected.len() + prefix.len());
+    for (i, line) in selected.split('\n').enumerate() {
+        if i > 0 {
+            lines.push('\n');
+        }
+        lines.push_str(prefix);
+        lines.push_str(line);
+    }
+    (start..selection.end, lines)
 }
 #[test]
 fn list_buttons_start_the_lines() {
@@ -117,6 +122,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Div {
+        let d = std::rc::Rc::new(d);
         let id = d.id.clone().unwrap_or_default();
         let a = self.article();
         let color = paper(&a.color);
@@ -411,7 +417,7 @@ impl Desktop {
             .when(id != "new", |v| {
                 let dark = p.stage == ui::theme::DARK.stage;
                 v.child(button("delete","Delete",p,cx,move |t,w,cx| {
-                    if !t.article().busy {t.delete_note(d.clone(),p,w,cx)}
+                    if !t.article().busy {t.delete_note((*d).clone(),p,w,cx)}
                 }).size(px(38.)).rounded(px(4.)).justify_center().border_1()
                 .border_color(rgb(if dark {0x5a2024} else {0xffc9c9}))
                 .child(icon(r#"<path stroke-width="1.75" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/>"#,20.,if dark {0xff6467} else {0xe7000b})))

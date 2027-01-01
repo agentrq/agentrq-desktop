@@ -30,7 +30,7 @@ fn markdown(
     source: &str,
     color: Paper,
     p: Palette,
-    doc: Option<&Doc>,
+    doc: Option<&Rc<Doc>>,
     section: usize,
     window: &mut Window,
     cx: &mut Cx,
@@ -42,30 +42,28 @@ pub(super) fn markdown_files(
     source: &str,
     color: Paper,
     p: Palette,
-    doc: Option<&Doc>,
+    doc: Option<&Rc<Doc>>,
     section: usize,
     window: &mut Window,
     cx: &mut Cx,
 ) -> Div {
     let host = cx.weak_entity();
-    let mut md = source.to_owned();
-    let files: Vec<_> = doc
-        .into_iter()
-        .flat_map(|d| d.files.iter().flatten())
-        .cloned()
-        .collect();
+    let mut md = std::borrow::Cow::Borrowed(source);
+    let files = doc.and_then(|d| d.files.as_deref()).unwrap_or_default();
     use crate::shell::inline_image::{self, Source};
     let mut pictures: Vec<_> = uploads
         .iter()
         .filter_map(|u| Some((u.filename.clone()?, None, Source::Draft(u.data.clone()?))))
         .collect();
-    for f in &files {
+    for f in files {
         let name = f.filename.as_deref().unwrap_or_default();
         if let (Some(id), Some(fid)) = (doc.and_then(|d| d.id.clone()), f.id.clone()) {
             pictures.push((name.to_owned(), f.url.clone(), Source::Note(id, fid)));
         }
-        if !name.is_empty() {
-            md = md.replace(&format!("]({name})"), &format!("](attachment:{name})"))
+        if !name.is_empty() && md.contains(name) {
+            md = md
+                .replace(&format!("]({name})"), &format!("](attachment:{name})"))
+                .into();
         }
     }
     let note = doc.cloned();
@@ -74,11 +72,15 @@ pub(super) fn markdown_files(
             let _ = host.update(cx, |t, cx| t.expand_note_diagram(language, source, cx));
         } else if let content::Action::Link(url) = event {
             if let Some(name) = url.strip_prefix("attachment:")
-                && let Some(file) = files.iter().find(|f| f.filename.as_deref() == Some(name))
                 && let Some(d) = &note
+                && let Some(file) = d
+                    .files
+                    .iter()
+                    .flatten()
+                    .find(|f| f.filename.as_deref() == Some(name))
             {
                 let _ = host.update(cx, |t, cx| {
-                    t.open_note_file(d.clone(), file.clone(), false, cx)
+                    t.open_note_file((**d).clone(), file.clone(), false, cx)
                 });
             } else if !url.starts_with("attachment:") {
                 let _ = host.update(cx, |t, cx| t.message_link(url, w, cx));
@@ -152,6 +154,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Div {
+        let d = Rc::new(d);
         let color = paper(d.color.as_deref().unwrap_or_default());
         let id = d.id.clone().unwrap_or_default();
         let available = width(self, w);
@@ -284,7 +287,7 @@ impl Desktop {
                         "Toggle item",
                         p,
                         cx,
-                        move |t, _, cx| t.edit_item(doc.clone(), i.clone(), None, false, cx),
+                        move |t, _, cx| t.edit_item((*doc).clone(), i.clone(), None, false, cx),
                     )
                     .child(mark)
                     .into_any_element()
@@ -363,14 +366,14 @@ impl Desktop {
                             t.choose(title, actions, None, p, w, cx, move |t, j, _, cx| {
                                 if j >= offset {
                                     t.edit_item(
-                                        d.clone(),
+                                        (*d).clone(),
                                         i.clone(),
                                         Some(spaces[j - offset].clone()),
                                         false,
                                         cx,
                                     )
                                 } else if j == 1 {
-                                    t.edit_item(d.clone(), i.clone(), None, true, cx)
+                                    t.edit_item((*d).clone(), i.clone(), None, true, cx)
                                 } else if let Some((path, _)) = &current {
                                     t.visit(path.clone())
                                 }
@@ -465,7 +468,7 @@ impl Desktop {
                             .gap(px(6.))
                             .child(
                                 button(id.clone(), name.clone(), p, cx, move |t, _, cx| {
-                                    t.open_note_file(doc.clone(), file.clone(), false, cx)
+                                    t.open_note_file((*doc).clone(), file.clone(), false, cx)
                                 })
                                 .min_w_0()
                                 .child(
@@ -488,7 +491,7 @@ impl Desktop {
                                     p,
                                     cx,
                                     move |t, _, cx| {
-                                        t.open_note_file(note.clone(), copy.clone(), true, cx)
+                                        t.open_note_file((*note).clone(), copy.clone(), true, cx)
                                     },
                                 )
                                 .opacity(0.)
@@ -639,7 +642,7 @@ impl Desktop {
             },
         )
     }
-    fn personal_side(&mut self, d: Doc, p: Palette, w: &mut Window, cx: &mut Cx) -> Div {
+    fn personal_side(&mut self, d: Rc<Doc>, p: Palette, w: &mut Window, cx: &mut Cx) -> Div {
         let id = d.id.clone().unwrap_or_default();
         let mut side = column().gap(px(10.));
         if let Some(tasks) = d.tasks.as_ref().filter(|v| !v.is_empty()) {
@@ -655,7 +658,11 @@ impl Desktop {
                     id: task.task_id.clone().unwrap_or_default(),
                 };
                 let path = key.path(&format!("/pano/{id}/chat"));
-                let name = self.board.space(&ws).map_or(ws.clone(), |s| s.name.clone());
+                let name = self
+                    .board
+                    .space(&ws)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| ws.clone());
                 if self.board.task(&key).is_none() && !self.pages.titles.contains_key(&key) {
                     self.read_title(key.clone(), cx);
                 }
@@ -886,7 +893,7 @@ impl Desktop {
             let key=e.keystroke.key.as_str();
             let cmd=e.keystroke.modifiers.platform || e.keystroke.modifiers.control;
             if cmd && key=="enter" {
-                t.post_comment(submit.clone(),cx)
+                t.post_comment((*submit).clone(),cx)
             } else if e.keystroke.modifiers==gpui::Modifiers::default() && let Some(index)=selected {
                 match key {
                     "up"|"down"|"escape" => t.article().mention.navigate(key,options.len()),
@@ -898,7 +905,7 @@ impl Desktop {
             cx.notify();
         })).child(input)
         .when(raw.is_empty(),|s|s.child(text(shortcut_hint!("Comment, @ a workspace to ping its agent, # after it for one of its tasks (", enter, " to send)"),13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
-        .child(button("comment", "Comment", p, cx, move |t, _, cx|t.post_comment(d.clone(),cx)).tooltip(ui::tooltip::title("Comment"))
+        .child(button("comment", "Comment", p, cx, move |t, _, cx|t.post_comment((*d).clone(),cx)).tooltip(ui::tooltip::title("Comment"))
             .absolute().bottom(px(10.)).right(px(12.)).rounded_full().size(px(24.)).justify_center().bg(rgb(p.accent)).when(disabled,|d|d.opacity(0.3)).child(icon(r#"<path stroke-width="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18"/>"#,16.,p.stage))))
     }
 }

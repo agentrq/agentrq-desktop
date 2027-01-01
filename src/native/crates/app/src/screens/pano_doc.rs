@@ -422,7 +422,7 @@ impl Desktop {
             return;
         }
         a.busy = true;
-        let id = key.rsplit('/').next().unwrap().to_owned();
+        let id = key.rsplit('/').next().unwrap_or_default().to_owned();
         run(
             self.profile.clone(),
             cx,
@@ -669,7 +669,7 @@ impl Desktop {
     }
     fn note_files(&mut self, draft: bool, cx: &mut Cx) {
         let key = base(&self.path).to_owned();
-        let id = key.rsplit('/').next().unwrap().to_owned();
+        let id = key.rsplit('/').next().unwrap_or_default().to_owned();
         let a = self.article();
         if a.busy {
             return;
@@ -712,7 +712,7 @@ impl Desktop {
         if a.busy || a.pending.is_empty() {
             return;
         }
-        let id = key.rsplit('/').next().unwrap().to_owned();
+        let id = key.rsplit('/').next().unwrap_or_default().to_owned();
         if self.demo {
             if let Some(d) = &mut a.doc {
                 d.attachments
@@ -1043,18 +1043,10 @@ impl Desktop {
                     },
                 )
             });
-            d.markdown = Some(rewrite(
-                d.markdown.as_deref().unwrap_or_default(),
-                &item,
-                op,
-            ));
-            d.excerpt = d.markdown.clone();
-            d.checklist_done = Some(
-                items(d.markdown.as_deref().unwrap())
-                    .iter()
-                    .filter(|i| i.done)
-                    .count() as i64,
-            );
+            let markdown = rewrite(d.markdown.as_deref().unwrap_or_default(), &item, op);
+            d.checklist_done = Some(items(&markdown).iter().filter(|i| i.done).count() as i64);
+            d.excerpt = Some(markdown.clone());
+            d.markdown = Some(markdown);
             self.pages.notes.write(d.clone());
             article.doc = Some(d);
             return;

@@ -522,8 +522,8 @@ pub(super) async fn task(
     doc: Option<String>,
 ) -> Result<Key> {
     let mut task = json!({"title":title,"body":body,"createdBy":"human","assignee":"agent","status":"notstarted","attachments":files});
-    if let Some(opts) = opts.as_object() {
-        task.as_object_mut().unwrap().extend(opts.clone())
+    if let (Some(task), serde_json::Value::Object(opts)) = (task.as_object_mut(), opts) {
+        task.extend(opts)
     }
     let mut payload = json!({"task":task});
     if let Some(id) = doc {
