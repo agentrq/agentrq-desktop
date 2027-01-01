@@ -202,9 +202,19 @@ expected="$(printf '%s' "$release" | tr ',' '\n' | awk -v want="$asset" '
 	/"digest": *"sha256:/ { d = $0; sub(/.*"sha256:/, "", d); sub(/".*/, "", d); digest = d }
 	/"browser_download_url":/ {
 		u = $0; sub(/.*"browser_download_url": *"/, "", u); sub(/".*/, "", u)
-		if (u == want) { print digest; exit }
+		if (u == want) { print tolower(digest); exit }
 	}
 ' || true)"
+
+sha256_of() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | awk '{ print $1 }'
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$1" | awk '{ print $1 }'
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl dgst -sha256 "$1" | awk '{ print $NF }'
+	fi
+}
 
 # ------------------------------------------------------- already up to date?
 
@@ -221,11 +231,14 @@ if [ -z "$FORCE" ]; then
 				CFBundleShortVersionString 2>/dev/null || true)"
 		fi
 	else
-		# An AppImage does not report its version without being run, so the
-		# installer records what it wrote alongside the binary.
-		marker="${INSTALL_DIR:-$HOME/.local/bin}/$MARKER_FILE"
-		if [ -f "$marker" ]; then
-			installed="$(cat "$marker" 2>/dev/null || true)"
+		# The in-app updater replaces only the AppImage. A marker left
+		# behind by this script can still name the rollback version.
+		bindir="${INSTALL_DIR:-$HOME/.local/bin}"
+		target="$bindir/$BIN_NAME"
+		if [ -f "$target" ] && [ -x "$target" ] && [ -n "$expected" ] &&
+			[ "$(cat "$bindir/$MARKER_FILE" 2>/dev/null || true)" = "$version" ] &&
+			[ "$(sha256_of "$target" | tr 'A-F' 'a-f')" = "$expected" ]; then
+			installed="$version"
 		fi
 	fi
 
@@ -245,23 +258,13 @@ say "Downloading $filename..."
 curl -fL --progress-bar -o "$download" "$asset" </dev/null ||
 	die "download failed: $asset"
 
-sha256_of() {
-	if command -v sha256sum >/dev/null 2>&1; then
-		sha256sum "$1" | awk '{ print $1 }'
-	elif command -v shasum >/dev/null 2>&1; then
-		shasum -a 256 "$1" | awk '{ print $1 }'
-	elif command -v openssl >/dev/null 2>&1; then
-		openssl dgst -sha256 "$1" | awk '{ print $NF }'
-	fi
-}
-
 if [ -z "$expected" ]; then
 	note "GitHub lists no checksum for $filename; skipping verification."
 else
 	actual="$(sha256_of "$download" | tr 'A-F' 'a-f')"
 	if [ -z "$actual" ]; then
 		note "No SHA-256 tool found; skipping checksum verification."
-	elif [ "$actual" != "$(printf '%s' "$expected" | tr 'A-F' 'a-f')" ]; then
+	elif [ "$actual" != "$expected" ]; then
 		die "checksum mismatch for $filename -- the download is corrupt or has been tampered with. Nothing was installed."
 	else
 		note "Checksum verified."

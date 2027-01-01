@@ -16,7 +16,7 @@ const LOGOUT: &str = r#"<path stroke-width="1.75" d="M15.75 9V5.25A2.25 2.25 0 0
 const CROSS: &str = r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#;
 const ADD: &str = r#"<path stroke-width="2" d="M12 4v16m8-8H4"/>"#;
 
-fn title(profile: &Profile) -> &str {
+pub(super) fn title(profile: &Profile) -> &str {
     let known = profile.account.as_ref();
     [
         known.map(|a| a.name.as_str()),
@@ -265,9 +265,7 @@ impl Desktop {
                         .truncate(),
                 );
             }
-            let server = if active.server_url.is_empty()
-                || active.label.starts_with(&format!("{} · ", title(active)))
-            {
+            let server = if active.server_url.is_empty() {
                 active.label.clone()
             } else {
                 format!("{} · {}", active.label, active.server_url)
@@ -367,9 +365,7 @@ impl Desktop {
             }
             let id = person.id.clone();
             let name = title(person).to_owned();
-            // Only a session asks who the others are: signed out, not knowing
-            // is not the same as their being signed out.
-            let live = !self.connection.signed || self.connection.live.contains(&id);
+            let live = self.connection.live.contains(&id);
             let sub = subtitle(person, live).to_owned();
             let mut labels = column()
                 .min_w_0()
@@ -622,7 +618,16 @@ fn remembered_profiles_and_duplicate_scope() {
     other.account.as_mut().unwrap().name.clear();
     assert_eq!(title(&other), "User0@example.INVALID");
     assert_eq!(subtitle(&other, true), "https://other.test");
+    other.account = Some(client::identity::Account {
+        name: "Mira Vale".into(),
+        email: String::new(),
+        picture: String::new(),
+    });
+    other.server_url = "https://example.org".into();
+    assert_eq!(title(&other), "Mira Vale");
+    assert_eq!(subtitle(&other, true), "https://example.org");
     other.account = None;
+    assert_eq!(subtitle(&other, false), "https://example.org");
     assert_eq!(title(&other), "Default");
     other.label.clear();
     other.server_url.clear();

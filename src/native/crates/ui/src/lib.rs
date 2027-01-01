@@ -15,6 +15,7 @@ pub mod headless;
 pub mod icons;
 mod layer;
 pub use layer::Layer;
+pub mod loading;
 pub mod motion;
 pub mod picker;
 pub mod scale;

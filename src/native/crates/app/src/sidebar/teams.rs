@@ -60,7 +60,7 @@ impl Desktop {
                 .w(px(155.))
                 .px(px(4.))
                 .border_1()
-                .border_color(rgb(p.ink))
+                .border_color(rgb(if self.dark { 0xffffff } else { p.ink }))
                 .rounded(px(4.))
                 .child(editor.clone())
                 .capture_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
@@ -325,9 +325,10 @@ impl Desktop {
                 .child(link("Me", self.switch_target(""), ""));
         }
         div()
+            .debug_selector(|| "team-menu".into())
             .absolute()
             .left(px(if folded { 64. } else { 8. }))
-            .top(chrome + px(if folded { 68. } else { 109. }))
+            .top(chrome + px(self.sidebar_top() + if folded { 52. } else { 93. }))
             .bottom(px(8.))
             .child(ui::overlay::menu(panel, width))
     }
@@ -456,6 +457,13 @@ impl Desktop {
             return nav.child(text("Nothing shared yet.", 11., 16., p.muted).px(px(8.)));
         }
         let selected = screens::account::query(&self.path, "workspace");
+        let spaces: std::collections::HashMap<_, _> = self
+            .connection
+            .team_spaces
+            .iter()
+            .map(|s| (&s.id, s))
+            .collect();
+        let parents: HashSet<_> = spaces.values().map(|s| &s.parent).collect();
         for (_, shares) in groups {
             let name = shared_name(shares[0]);
             let suffix = workspace_query(name);
@@ -466,6 +474,7 @@ impl Desktop {
                 .find_map(|s| s.team_workspace_id.as_ref())
                 .map(|id| format!("{}/team-workspaces/{id}/settings", self.team()));
             let mut current = vec![];
+            let mut workspaces = vec![];
             let mut owners = HashSet::new();
             let mut avatars = row();
             for share in &shares {
@@ -494,7 +503,7 @@ impl Desktop {
                         ),
                     );
                 }
-                if let Some(task) = self
+                let task = self
                     .search_tasks()
                     .iter()
                     .filter(|t| {
@@ -502,9 +511,16 @@ impl Desktop {
                             && matches!(t.status.as_str(), "ongoing" | "blocked")
                             && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1"))
                     })
-                    .min_by_key(|t| t.status != "ongoing")
+                    .min_by_key(|t| t.status != "ongoing");
+                if let Some(task) = task {
+                    current.push((label, task));
+                }
+                // The group heading filters tasks. Keep a direct route to the
+                // parent and to forks that have no task row of their own.
+                if let Some(&space) = share.id.as_ref().and_then(|id| spaces.get(id))
+                    && ((!space.parent.is_empty() && task.is_none()) || parents.contains(&space.id))
                 {
-                    current.push((label, task))
+                    workspaces.push((space, task.map_or(Tone::Idle, Task::tone)));
                 }
             }
             if owners.len() > 3 {
@@ -559,7 +575,7 @@ impl Desktop {
                             .child(icon(icons::SETTINGS, 14., p.quiet)),
                         )
                     })
-                    .when(!current.is_empty(), |d| {
+                    .when(!current.is_empty() || !workspaces.is_empty(), |d| {
                         d.child(
                             button(
                                 format!("fold-{fold_key}"),
@@ -589,6 +605,30 @@ impl Desktop {
             if folded {
                 continue;
             }
+            for (i, &(space, tone)) in workspaces.iter().enumerate() {
+                let path = format!("{}/workspaces/{}", self.team(), space.id);
+                nav = nav.child(
+                    MemberRow {
+                        name: &space.name,
+                        task: "",
+                        tone,
+                        queued: 0,
+                        first: i == 0,
+                        last: i + 1 == workspaces.len() && current.is_empty(),
+                        open: section(&self.path, &path),
+                    }
+                    .render(
+                        path.clone(),
+                        p,
+                        workspace_icon(space, !space.parent.is_empty(), 10., p),
+                        agent_status(space, tone, p),
+                        cx.listener(move |t, _, _, cx| {
+                            t.visit(path.clone());
+                            cx.notify()
+                        }),
+                    ),
+                );
+            }
             for (i, (owner, task)) in current.iter().enumerate() {
                 let dest = task.key.path(&base);
                 let open = section(&self.path, &dest);
@@ -599,7 +639,7 @@ impl Desktop {
                         task: &task.title,
                         tone: task.tone(),
                         queued: 0,
-                        first: i == 0,
+                        first: i == 0 && workspaces.is_empty(),
                         last: i + 1 == current.len(),
                         open,
                     }

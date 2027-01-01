@@ -134,7 +134,6 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 "Extract successful workarounds and record them in skills md files..."
             });
         });
-        let ring = p.p.ring;
         let mut group = col()
             .gap(px(8.))
             .child(line(title, 12., 16., p.p.button).font_weight(FontWeight::BOLD));
@@ -152,8 +151,8 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 .px(px(12.))
                 .py(px(10.))
                 .bg(rgb(if p.dark { 0x09090b } else { p.p.stage }))
-                .in_focus(move |d| d.shadow(ui::theme::ring(ring, 2.)))
-                .child(field),
+                .child(field.clone())
+                .map(|d| ui::editor::Frame(d, field, ui::editor::Feedback::Field(p.dark))),
         );
         out = out
             .child(group)
@@ -164,7 +163,22 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
 }
 
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
-    settings(p, cx).unwrap_or_else(|| p.wait(cx))
+    settings(p, cx).unwrap_or_else(|| {
+        let data = &p.data["detail"];
+        if data.is_null() {
+            return p.wait(cx);
+        }
+        let tabs = tabs(&p.data["github"], &p.data["gitlab"]);
+        layout(
+            p,
+            &p.data["team"],
+            data,
+            &tabs,
+            &p.query("tab"),
+            p.wait(cx),
+            cx,
+        )
+    })
 }
 
 fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
@@ -191,10 +205,7 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
         cx,
     )?;
     let gl = p.read("gitlab", json!({}), request!(r::get_gitlab()), cx)?;
-    let mut tabs = vec![("general", "General"), ("skills", "Skills")];
-    if gh["enabled"] == true || gl["enabled"] == true {
-        tabs.push(("git", "Git Sync"))
-    }
+    let tabs = tabs(&gh, &gl);
     let selected = p.query("tab");
     let tab = tabs
         .iter()
@@ -343,11 +354,29 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
             })));
         }
     }
+    Some(layout(p, &current, &data, &tabs, tab, body, cx))
+}
+fn tabs(gh: &Value, gl: &Value) -> Vec<(&'static str, &'static str)> {
+    let mut tabs = vec![("general", "General"), ("skills", "Skills")];
+    if gh["enabled"] == true || gl["enabled"] == true {
+        tabs.push(("git", "Git Sync"))
+    }
+    tabs
+}
+fn layout(
+    p: &Page,
+    current: &Value,
+    data: &Value,
+    tabs: &[(&str, &str)],
+    tab: &str,
+    body: View,
+    cx: &Ctx<Page>,
+) -> View {
     let subtitle = match s(&current["name"]) {
         "" => "Team workspace settings".to_owned(),
         name => format!("Team workspace settings · {name}"),
     };
-    Some(p.layout(s(&data["name"]), &subtitle, p.tabs(&tabs, tab, body, cx)))
+    p.layout(s(&data["name"]), &subtitle, p.tabs(tabs, tab, body, cx))
 }
 fn save_instructions(p: &mut Page, patch: &Value, cx: &mut Ctx<Page>) {
     let req = r::put_teams_team_id_team_workspaces_team_workspace_id(

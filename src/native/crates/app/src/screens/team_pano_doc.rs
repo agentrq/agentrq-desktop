@@ -91,7 +91,11 @@ impl Desktop {
                 t.pages.refresh()
             }))
         } else {
-            page = page.child(text("Loading the note…", 11., 16., p.quiet))
+            page = page
+                .flex_1()
+                .pb_0()
+                .gap_0()
+                .child(ui::loading::pending(&self.path, p))
         }
         let handle = self.scrolls.entry(key.clone()).or_default();
         column().h_full().flex_1().min_w_0().child(

@@ -11,7 +11,12 @@ use ui::{
     theme::Palette,
 };
 
-pub fn field(input: Entity<Editor>, rows: u16, p: Palette, cx: &mut App) -> Stateful<Div> {
+pub fn field(
+    input: Entity<Editor>,
+    rows: u16,
+    p: Palette,
+    cx: &mut App,
+) -> impl IntoElement + Styled + use<> {
     input.update(cx, |e, _| {
         e.unframed();
         e.code_face = Some(ui::fonts::system_mono());
@@ -32,16 +37,20 @@ pub fn field(input: Entity<Editor>, rows: u16, p: Palette, cx: &mut App) -> Stat
         .overflow_hidden()
         .rounded(px(4.))
         .border_1()
-        .border_color(rgb(p.rail))
+        .border_color(rgb(if p.stage == ui::theme::DARK.stage {
+            p.rail
+        } else {
+            p.line
+        }))
         .bg(rgb(if p.stage == ui::theme::DARK.stage {
             0x18181b
         } else {
             p.stage
         }))
-        .in_focus(move |d| d.border_color(rgb(p.muted)))
         .px(px(12.))
         .py(px(if rows == 1 { 9. } else { 8. }))
-        .child(input)
+        .child(input.clone())
+        .map(|d| ui::editor::Frame(d, input, ui::editor::Feedback::Border(p.muted)))
 }
 pub fn primary(control: Stateful<Div>, label: &str, p: Palette) -> Stateful<Div> {
     control

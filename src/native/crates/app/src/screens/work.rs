@@ -71,12 +71,15 @@ pub(super) struct Pages {
     machine_read: Rc<()>,
     pub(super) signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
     form_size: task_form::FormSize,
+    form_focus: Option<gpui::FocusHandle>,
     stack: bool,
     show_search_hint: bool,
     compact: bool,
     narrow: bool,
     git_enabled: Option<bool>,
+    checking_git: bool,
     places: Option<Vec<r::Workplace>>,
+    places_revision: Option<u64>,
     organization_picker: Option<Entity<ui::forms::Select>>,
     charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
     files: HashMap<String, Vec<Upload>>,
@@ -94,6 +97,7 @@ pub(super) struct Pages {
     values: HashMap<(String, String), String>,
     data: Option<Value>,
     previous_report: Option<analytics::PreviousReport>,
+    arriving: bool,
     loading: bool,
     retry_seconds: u64,
     saving: bool,
@@ -155,6 +159,13 @@ fn watch_list<T: Send + 'static, F: Future<Output = ApiResult<T>> + Send + 'stat
 }
 
 impl Pages {
+    pub(super) fn workspace_name(&self, path: &str) -> Option<&str> {
+        if self.route != path {
+            return None;
+        }
+        self.data.as_ref()?["workspace"]["name"].as_str()
+    }
+
     // The workspace may have paged farther than the global task cache.
     pub(super) fn pending_feed_task(&self, key: &Key) -> Option<Task> {
         if self.loading || !self.error.is_empty() {
@@ -336,7 +347,7 @@ impl Pages {
         self.values.extend(picked);
     }
     fn refresh(&mut self) {
-        self.places = None;
+        self.places_revision = None;
         self.organization_picker = None;
         self.charts.clear();
         self.set("hover-period", "");
@@ -561,9 +572,11 @@ impl Desktop {
             self.work.set("confirm", "");
             self.work.reader = Default::default();
             self.work.form_size = Default::default();
+            self.work.form_focus = None;
             self.work.previous_report = None;
             self.work.refresh();
             self.work.route = self.path.clone();
+            self.work.arriving = true;
             if id == "V033" {
                 let name = self.field("Name", "", 1, p, cx);
                 w.focus(&name.focus_handle(cx), cx);
@@ -616,7 +629,7 @@ impl Desktop {
             "AV012" => team_analytics::render(self, p, small, cx),
             "V031" => workspace_analytics::render(self, p, small, cx),
             "V036" => analytics::render(self, p, small, cx),
-            "V027" => task_form::render(self, p, width, height, cx),
+            "V027" => task_form::render(self, p, width, height, w, cx),
             "V032" => workspace_detail::render(self, p, small, width, cx),
             "V023" => scheduled_task_instances::render(self, p, small, cx),
             "V022" => paused_work::render(self, p, small, cx),
@@ -726,45 +739,35 @@ impl Desktop {
         }
         if self.work.data.is_none() && !self.work.loading && self.work.error.is_empty() {
             self.work.loading = true;
+            if std::mem::take(&mut self.work.arriving) {
+                self.work.data = self.reads.get(&self.path, "workspace");
+            }
             self.run_request(
                 request,
                 Ask::Read,
-                |t, data, _| t.work.data = Some(data),
+                |t, data, _| {
+                    if data["away"] != true {
+                        t.reads.put(&t.path, "workspace", &data);
+                    }
+                    t.work.data = Some(data);
+                },
                 cx,
             );
         }
         self.work.data.clone()
     }
-    fn workspace_pending(&self, label: &'static str, p: Palette) -> Div {
+    fn workspace_pending(&self, p: Palette) -> Div {
         if self.work.retry_seconds > 0 {
             return hint("The server is not available right now. Trying again…", p).p(px(24.));
         }
-        if self.work.loading {
-            hint(label, p)
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(ui::motion::spinner(p.muted))
-        } else {
-            self.pending(p)
-        }
+        self.pending(p)
     }
     fn pending(&self, p: Palette) -> Div {
-        hint(
-            if self.work.loading {
-                "Loading…"
-            } else {
-                "Unable to load this page."
-            },
-            p,
-        )
-        .p(px(24.))
-        .when(self.work.loading, |d| {
-            d.flex()
-                .items_center()
-                .gap(px(8.))
-                .child(ui::motion::spinner(p.muted))
-        })
+        if self.work.loading {
+            ui::loading::pending(&self.path, p).px(px(16.))
+        } else {
+            hint("Unable to load this page.", p).p(px(24.))
+        }
     }
     fn save<F: Future<Output = ApiResult<Value>> + Send + 'static>(
         &mut self,
@@ -858,6 +861,7 @@ impl Desktop {
                 }
                 if !write {
                     if let Err(error) = &result
+                        && t.work.data.is_none()
                         && retry_workspace_read(&route, error)
                     {
                         t.work.retry_seconds = next_retry(t.work.retry_seconds);
@@ -891,7 +895,13 @@ impl Desktop {
                         }
                         done(t, data, cx)
                     }
-                    Err(e) => t.work.error = failure(e),
+                    Err(e) => {
+                        if !write {
+                            t.reads.remove(&route, "workspace");
+                            t.work.data = None;
+                        }
+                        t.work.error = failure(e)
+                    }
                 }
                 cx.notify()
             });

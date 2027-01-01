@@ -25,6 +25,8 @@ mod responses;
 pub use responses::preview;
 use responses::terminal_for;
 pub(crate) use responses::{encode_files, launchable, machine, post, start_agent};
+mod profile_reads;
+use profile_reads::ProfileReads;
 mod online;
 use online::online;
 #[cfg(test)]
@@ -41,6 +43,7 @@ use session::run;
 pub enum Command {
     ProbeMaintenance(String, serde_json::Value),
     People(Key),
+    RefreshProfiles,
     Picture((String, String)),
     Workspace(u64, String, WorkspaceRequest),
     Change(Key, crate::shell::actions::Change),
@@ -141,6 +144,7 @@ pub enum Update {
     Profiles(String, Vec<client::profiles::Profile>, bool),
     CanCancel(bool),
     Identity(String, client::identity::Account),
+    ProfileExpired(String),
     Removed(String),
     Browser(guest::SignIn),
     LoginEnded(Option<String>),
@@ -666,6 +670,8 @@ async fn wait_for_service(api: &Api, body: serde_json::Value, out: &Sender<Updat
     let _ = out.send(Update::Maintenance(None)).await;
 }
 async fn restricted(
+    profiles: &mut Profiles,
+    reads: &mut ProfileReads,
     session: &Session,
     rx: &Receiver<Command>,
     out: &Sender<Update>,
@@ -681,9 +687,15 @@ async fn restricted(
                 }
                 continue;
             }
+            Some(result) = reads.jobs.join_next() => {
+                reads.publish(result, profiles, out).await;
+                continue;
+            }
             cmd = rx.recv() => cmd.ok()?,
         };
         match cmd {
+            Command::RefreshProfiles => reads.refresh(profiles, true),
+            Command::Picture(key) => reads.picture(key),
             Command::Logout | Command::AccountGone => {
                 if session::sign_out(session, &cmd, out).await {
                     return Some(cmd);

@@ -259,7 +259,7 @@ impl Desktop {
             .child(column().gap(px(6.)).child(row().child(label("Title")).child(text(" *",12.,16.,0xfb2c36))).child(r.title.clone())
                 .when(r.invalid,|d|d.child(text("Give the issue a title",11.,16.5,0xe7000b))))
             .child(column().gap(px(6.)).child(row().justify_between().child(label("Description")).child(help("Optional").text_color(rgb(p.muted))))
-              .child(div().border_1().border_color(rgb(p.rail)).rounded(px(8.)).bg(rgb(if dark{0x09090b}else{p.stage})).p(px(10.)).px(px(12.)).child(r.description.clone()))
+              .child(div().border_1().border_color(rgb(p.rail)).rounded(px(8.)).bg(rgb(if dark{0x09090b}else{p.stage})).p(px(10.)).px(px(12.)).child(r.description.clone()).map(|d| ui::editor::Frame(d, r.description.clone(), ui::editor::Feedback::Field(dark))))
               .when(over>0,|d|d.child(text(format!("Too long for a GitHub link: shorten it by about {over} characters."),11.,16.5,0xe7000b)))
               .child(match r.log.clone() {
                   Some(log) => button("report-log","Show crash log in folder",p,cx,move |_,_,cx| cx.reveal_path(&log))

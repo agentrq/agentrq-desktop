@@ -517,7 +517,14 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             );
         return super::team_projects::dialog(p, "Invitation link", form, cx);
     }
-    settings(p, cx).unwrap_or_else(|| p.wait(cx))
+    settings(p, cx).unwrap_or_else(|| {
+        let name = s(&p.data["team"]["name"]).to_owned();
+        if name.is_empty() {
+            return p.wait(cx);
+        }
+        let head = header(p, &name, list(&p.data["members"]["members"]).len(), cx);
+        p.with_header(head, p.tabs(TABS, &p.query("tab"), p.wait(cx), cx))
+    })
 }
 
 fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {

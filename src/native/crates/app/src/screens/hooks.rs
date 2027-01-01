@@ -206,6 +206,12 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(o.switches(&["Events", "Hooks"], true, cx))
                 .child(o.search("hooks", cx)),
         );
+    if o.data.is_null() {
+        return page
+            .flex_1()
+            .gap_0()
+            .child(ui::loading::pending(&o.route, p));
+    }
     let query = o.val("search", cx).to_lowercase();
     let matches = |v: &Value| {
         format!("{} {}", name(v), s(&v["hookName"]))

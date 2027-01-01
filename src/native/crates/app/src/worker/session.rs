@@ -105,6 +105,10 @@ pub(super) async fn run(
     loop {
         let _ = out.send(profiles(&profiles_store)).await;
         let _ = out.send(Update::CanCancel(adding.is_some())).await;
+        // This scope owns the requests. Leaving it cancels every outstanding
+        // lookup before a new profile or login can consume its answers.
+        let mut reads = ProfileReads::default();
+        reads.refresh(&mut profiles_store, false);
         let mut unreachable = false;
         let login = if restore {
             restore = false;
@@ -127,9 +131,9 @@ pub(super) async fn run(
             Some(user) => Ok(user),
             None if unreachable => {
                 let _ = out.send(Update::Notice(UNREACHABLE.into())).await;
-                reach(&mut profiles_store, &out, &rx).await
+                reach(&mut profiles_store, &out, &rx, &mut reads).await
             }
-            None => Err(rx.recv().await.ok()),
+            None => Err(reads.wait(&mut profiles_store, &rx, &out).await),
         };
         let user = match login {
             Ok(user) => user,
@@ -260,10 +264,17 @@ pub(super) async fn run(
             .addons
             .as_ref()
             .is_some_and(|a| a.iter().any(|s| s == "teams"));
+        let display_name = [user.name.as_deref(), user.email.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .unwrap_or("Account")
+            .to_owned();
         let _ = out
             .send(Update::Signed(
                 user.id.unwrap_or_default(),
-                user.name.or(user.email).unwrap_or_else(|| "Account".into()),
+                display_name,
                 session.api.clone(),
                 session.id.clone(),
                 drafts,
@@ -272,13 +283,17 @@ pub(super) async fn run(
                 user.linked_addons,
             ))
             .await;
+        reads
+            .sessions
+            .insert(session.id.clone(), session.api.clone());
         let next = if closed {
             // Settings, billing and switching profiles remain available, but
             // a closed account cannot read a board or open a workspace stream.
-            restricted(&session, &rx, &out, local).await
+            restricted(&mut profiles_store, &mut reads, &session, &rx, &out, local).await
         } else {
             online(
                 &mut profiles_store,
+                &mut reads,
                 &session,
                 &rx,
                 &out,
@@ -290,6 +305,7 @@ pub(super) async fn run(
             )
             .await?
         };
+        drop(reads);
         if next.is_none() && !rx.is_closed() {
             expire_pages(&profiles_store, &session, &out).await;
         }
@@ -404,15 +420,16 @@ async fn reach(
     profiles: &mut Profiles,
     out: &Sender<Update>,
     rx: &Receiver<Command>,
+    reads: &mut ProfileReads,
 ) -> std::result::Result<r::AuthenticatedUser, Option<Command>> {
     loop {
-        if let Ok(cmd) = tokio::time::timeout(RETRY, rx.recv()).await {
-            return Err(cmd.ok());
+        if let Ok(cmd) = tokio::time::timeout(RETRY, reads.wait(profiles, rx, out)).await {
+            return Err(cmd);
         }
         match identify(profiles, out).await {
             Ok(user) => return Ok(user),
             Err(error) if away(&error) => {}
-            Err(_) => return Err(rx.recv().await.ok()),
+            Err(_) => return Err(reads.wait(profiles, rx, out).await),
         }
     }
 }

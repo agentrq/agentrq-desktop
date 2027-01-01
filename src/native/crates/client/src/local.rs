@@ -467,20 +467,37 @@ impl Local {
         Ok(true)
     }
 }
-/// Bring forward server selection, profile labels and identities once.
+/// Import server selection and labels once, repairing missing identities on upgrade.
 /// Browser cookies and passwords are never imported as preferences.
 pub fn import_profiles(root: &Path, source: &Path) -> Result<bool> {
     let dest = root.join(CONFIG_FILENAME);
-    if dest.try_exists()? {
-        return Ok(false);
-    }
-    // Never retain a raw copy of the installed profile file. It can include
-    // remembered accounts and fields unknown to this version.
     let raw = serde_json::from_slice(&fs::read(source)?)?;
     let mut config = server_config::migrate_config(&raw);
-    for profile in &mut config.profiles {
-        profile.account = None;
-        profile.muted_workspaces.clear();
+    if dest.try_exists()? {
+        // Earlier imports discarded accounts. Only fill gaps for the same
+        // profile on the same server. Never restore removed profiles.
+        let mut current: server_config::ServerConfig = serde_json::from_slice(&fs::read(&dest)?)?;
+        let mut changed = false;
+        for row in &mut current.profiles {
+            if row.account.is_none()
+                && !row.server_url.is_empty()
+                && let Some(old) = config.profiles.iter().find(|p| {
+                    p.id == row.id && p.partition == row.partition && p.server_url == row.server_url
+                })
+                && old.account.is_some()
+            {
+                row.account = old.account.clone();
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(false);
+        }
+        config = current;
+    } else {
+        for profile in &mut config.profiles {
+            profile.muted_workspaces.clear();
+        }
     }
     write_private(&dest, &serde_json::to_vec(&config)?)?;
     Ok(true)
@@ -948,7 +965,7 @@ mod tests {
         assert_eq!(state.settings.preferences["theme"], "dark");
         assert!(backup(&path, &path.join("new")).is_err());
         let config = root.join("legacy.json");
-        let original = r#"{"profiles":[{"id":"work","label":"Work","serverUrl":"https://example.org","mutedWorkspaces":["private"]}],"token":"secret"}"#;
+        let original = r#"{"profiles":[{"id":"work","label":"Work","serverUrl":"https://example.org","mutedWorkspaces":["private"],"account":{"name":"Mira Vale","email":"mira@example.org","picture":"/avatar","token":"secret"}}],"token":"secret"}"#;
         fs::write(&config, original).unwrap();
         let dest = root.join("native");
         assert!(import_profiles(&dest, &config).unwrap());
@@ -957,6 +974,19 @@ mod tests {
             serde_json::from_slice(&fs::read(dest.join(CONFIG_FILENAME)).unwrap()).unwrap();
         assert_eq!(data.active().server_url, "https://example.org");
         assert_eq!(data.active().label, "Work");
+        let account = data.active().account.as_ref().unwrap();
+        assert_eq!(account.name, "Mira Vale");
+        assert_eq!(account.email, "mira@example.org");
+        assert_eq!(account.picture, "/avatar");
+        let mut missing = data.clone();
+        missing.profiles[0].account = None;
+        let file = dest.join(CONFIG_FILENAME);
+        fs::write(&file, serde_json::to_vec(&missing).unwrap()).unwrap();
+        assert!(import_profiles(&dest, &config).unwrap());
+        assert_eq!(fs::read(&file).unwrap(), serde_json::to_vec(&data).unwrap());
+        missing.profiles[0].server_url = "https://other.example.org".into();
+        fs::write(&file, serde_json::to_vec(&missing).unwrap()).unwrap();
+        assert!(!import_profiles(&dest, &config).unwrap());
         assert!(data.active().muted_workspaces.is_empty());
         assert_eq!(fs::read_to_string(config).unwrap(), original);
         assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);

@@ -474,3 +474,51 @@ pub fn show_emoji(window: &gpui::Window) {
         keybd_event(WIN, 0, KEY_UP, 0);
     }
 }
+
+/// Keep native caption controls, hit testing and window geometry under OS control.
+/// macOS draws the bar inside the client area.
+pub fn shade_caption(_window: &gpui::Window, _dark: bool) {
+    #[cfg(any(windows, target_os = "linux"))]
+    let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(_window) else {
+        return;
+    };
+    #[cfg(windows)]
+    if let raw_window_handle::RawWindowHandle::Win32(h) = handle.as_raw() {
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const u32, size: u32) -> i32;
+        }
+        // Immersive dark mode also works on versions predating caption colors.
+        const DEFAULT: u32 = 0xffff_ffff;
+        for (attr, value) in [
+            (20, u32::from(_dark)),
+            (35, if _dark { 0 } else { DEFAULT }),
+            (36, if _dark { 0xffffff } else { DEFAULT }),
+        ] {
+            // SAFETY: the live window owns the handle and each attribute takes a DWORD.
+            unsafe { DwmSetWindowAttribute(h.hwnd.get(), attr, &value, 4) };
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let raw_window_handle::RawWindowHandle::Xcb(h) = handle.as_raw() {
+        use x11rb::{
+            protocol::xproto::{ConnectionExt, PropMode},
+            wrapper::ConnectionExt as _,
+        };
+        // X11 and XWayland window managers that style server decorations per window.
+        let Ok((conn, _)) = x11rb::connect(None) else {
+            return;
+        };
+        let atom = |name: &[u8]| Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom);
+        if let (Some(key), Some(utf8)) = (atom(b"_GTK_THEME_VARIANT"), atom(b"UTF8_STRING")) {
+            let result = if _dark {
+                conn.change_property8(PropMode::REPLACE, h.window.get(), key, utf8, b"dark")
+            } else {
+                conn.delete_property(h.window.get(), key)
+            };
+            if let Ok(cookie) = result {
+                let _ = cookie.check();
+            }
+        }
+    }
+}

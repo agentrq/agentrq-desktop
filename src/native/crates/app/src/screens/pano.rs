@@ -140,6 +140,7 @@ fn supervisor_is_ensured_once_per_visit_even_if_a_fork_has_that_name() {
 pub(super) struct Notes {
     pub(super) enlarged: bool,
     supervisor_attempt: Option<u64>,
+    pub(super) chat_focus: Option<gpui::FocusHandle>,
     deleting: HashSet<String>,
     pub docs: Vec<Doc>,
     pub loaded: bool,
@@ -183,11 +184,19 @@ impl Notes {
                 let e = cx.new(|cx| {
                     let mut e = Editor::new(mode, label, p, cx);
                     if key == "board" {
+                        let chat = mode == Mode::Composer;
+                        if chat {
+                            e.on_field();
+                        }
                         e.inline = Some(ui::editor::Inline {
-                            size: 12.,
-                            weight: FontWeight::NORMAL,
-                            line: 16.,
-                            height: 32.,
+                            size: if chat { 13. } else { 12. },
+                            weight: if chat {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            },
+                            line: if chat { 19.5 } else { 16. },
+                            height: if chat { 28. } else { 32. },
                         });
                     }
                     e.set_value(initial, cx);
@@ -1245,7 +1254,13 @@ impl Desktop {
                         .h(px(34.))
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(rgb(p.rail))
+                        .border_color(rgb(if field.focus_handle(cx).is_focused(w) {
+                            p.muted
+                        } else if dark {
+                            p.rail
+                        } else {
+                            p.line
+                        }))
                         .overflow_hidden()
                         .bg(rgb(p.stage))
                         .child(div().px(px(12.)).child(field))
@@ -1301,7 +1316,11 @@ impl Desktop {
                 |t, _, _| t.pages.refresh(),
             ))
         } else if !n.loaded {
-            grid = grid.child(text("Loading the Pano…", 11., 16.5, p.muted))
+            grid = grid
+                .flex_1()
+                .pb_0()
+                .gap_0()
+                .child(ui::loading::pending(&self.path, p))
         } else {
             let mut palette = row()
                 .rounded_full()
@@ -1376,7 +1395,7 @@ impl Desktop {
             .child(list)
             .when(
                 w.viewport_size().width >= px(1024.) && !self.path.contains("/chat/"),
-                |d| d.child(self.note_chat(p, size, cx)),
+                |d| d.child(self.note_chat(p, size, w, cx)),
             )
     }
 }

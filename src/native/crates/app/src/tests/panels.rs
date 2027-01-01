@@ -167,7 +167,7 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
     for dark in [false, true] {
         for (path, mac, width, attachment, top, bottom) in [
             (ROUTE, true, 1280., false, 40., 704.),
-            ("/tasks/active", true, 1280., false, 56., 704.),
+            ("/tasks/active", true, 1280., false, 40., 704.),
             (ROUTE, false, 1280., true, 40., 704.),
             (ROUTE, false, 420., true, 24., 679.),
             (ROUTE, true, 420., true, 40., 679.),
@@ -275,6 +275,163 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
                     (px(if mac { 40. } else { 24. }), px(720.))
                 );
             }
+        }
+    }
+}
+
+#[gpui::test]
+fn pages_start_at_one_height_below_the_title_bar(cx: &mut TestAppContext) {
+    const SIDES: [&str; 2] = ["sidebar", "guest-card"];
+    for (width, collapsed, zoom) in [
+        (1280., false, 0),
+        (1280., true, 0),
+        (1280., false, 2),
+        (900., true, 0),
+        (420., true, 0),
+    ] {
+        for panel in [false, true] {
+            let (app, view) = cx.add_window_view(|_, _| {
+                let mut d = Desktop::new(ROUTE.into(), true, false);
+                d.titlebar.mac = true;
+                d.panel = panel;
+                for _ in 0..zoom {
+                    d.system_action(system::ActionId::ZoomIn);
+                }
+                d
+            });
+            view.simulate_resize(size(px(width), px(720.)));
+            let mut first = None;
+            for path in [
+                ROUTE,
+                "/tasks/active",
+                "/workspaces/w0",
+                "/analytics",
+                "/pano",
+                "/machines",
+            ] {
+                view.update(|w, cx| {
+                    cx.set_reduce_motion(true);
+                    app.update(cx, |d, cx| {
+                        d.visit(path.into());
+                        d.collapsed = collapsed;
+                        d.sidebar_initialized = true;
+                        cx.notify();
+                    });
+                    w.draw(cx).clear(cx);
+                    w.draw(cx).clear(cx);
+                    let d = app.read(cx);
+                    if zoom == 0 {
+                        assert_eq!(d.content_top(w, cx), gpui::px(40.));
+                    }
+                    assert_eq!(d.guest.is_some(), panel, "{path}");
+                });
+                let card = view.debug_bounds("content-card").unwrap();
+                let bar = view.update(|w, cx| app.read(cx).content_top(w, cx));
+                assert_eq!(card.top(), bar, "{path} at {width}");
+                let tops = SIDES.map(|name| view.debug_bounds(name).map(|b| b.top()));
+                assert_eq!(
+                    tops[0].is_some(),
+                    width >= 1024. || (width >= 768. && !panel)
+                );
+                assert_eq!(tops[1].is_some(), panel);
+                for top in tops.into_iter().flatten() {
+                    assert_eq!(top, card.top(), "{path} at {width}");
+                }
+                if width < 768. {
+                    // The drawer hides the card, and starts at the same height.
+                    view.update(|w, cx| {
+                        app.update(cx, |d, cx| {
+                            d.menu = true;
+                            cx.notify();
+                        });
+                        w.draw(cx).clear(cx);
+                    });
+                }
+                let logo = view.debug_bounds("sidebar-brand").map(|b| b.center().y);
+                assert_eq!(logo.is_some(), width < 768. || tops[0].is_some());
+                let now = (card.top(), tops, logo);
+                assert_eq!(*first.get_or_insert(now), now, "{path} at {width}");
+                view.update(|_, cx| app.update(cx, |d, _| d.menu = false));
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn sidebar_arrow_is_level_with_the_back_arrow_of_a_task(cx: &mut TestAppContext) {
+    for path in [
+        ROUTE,
+        "/workspaces/w2/tasks/t2",
+        "/teams/sky/tasks/active/w3/t3",
+    ] {
+        for (width, collapsed, panel, scale) in [
+            (1280., false, false, 1.),
+            (1280., false, false, 2.),
+            (1280., true, false, 2.),
+            (1280., false, true, 2.),
+            (900., false, false, 2.),
+        ] {
+            let (_, view) = cx.add_window_view(|_, _| {
+                let mut d = Desktop::new(path.into(), true, false);
+                d.titlebar.mac = true;
+                d.panel = panel;
+                d.collapsed = collapsed;
+                d.sidebar_initialized = true;
+                d
+            });
+            let window = view.update(|w, _| w.window_handle());
+            view.simulate_window_scale_factor_change(window, scale);
+            view.simulate_resize(size(px(width), px(720.)));
+            view.update(|w, cx| {
+                cx.set_reduce_motion(true);
+                w.draw(cx).clear(cx);
+                w.draw(cx).clear(cx);
+            });
+            let mut centre = |name| f32::from(view.debug_bounds(name).expect(name).center().y);
+            let back = centre("Back");
+            assert!((back - 67.5).abs() <= 0.5, "{path}: {back}");
+            assert!((centre("task-title") - back).abs() <= 0.5);
+            let arrow = if collapsed {
+                "sidebar-brand"
+            } else {
+                "collapse-sidebar"
+            };
+            for name in ["sidebar-brand", arrow] {
+                let gap = (centre(name) - back).abs();
+                assert!(
+                    gap <= 0.5,
+                    "{name} is {gap} pt off at {path}, {width}×{scale}"
+                );
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn team_menu_opens_right_below_its_switch(cx: &mut TestAppContext) {
+    let (events, _inbox) = system::channel();
+    cx.update(|cx| cx.set_global(events));
+    for mac in [true, false] {
+        for width in [1280., 420.] {
+            let (app, view) = cx.add_window_view(|_, _| {
+                let mut d = Desktop::new("/tasks/active".into(), true, false);
+                d.titlebar.mac = mac;
+                d
+            });
+            view.simulate_resize(size(px(width), px(720.)));
+            view.update(|w, cx| {
+                cx.set_reduce_motion(true);
+                w.draw(cx).clear(cx);
+                app.update(cx, |d, cx| {
+                    d.menu = width < 768.;
+                    d.popup = Some(Popup::More);
+                    cx.notify();
+                });
+                w.draw(cx).clear(cx);
+            });
+            let switch = view.debug_bounds("team-switch").unwrap();
+            let menu = view.debug_bounds("team-menu").unwrap();
+            assert_eq!(menu.top(), switch.bottom() + px(4.), "mac={mac} at {width}");
         }
     }
 }

@@ -957,3 +957,115 @@ fn narrow_row_edit_and_delete_target_the_same_task(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn workspace_session_actions_leave_the_list_below_the_header(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    for (width, opener) in [(1280., "Agent mode"), (420., "Workspace actions")] {
+        let mut top = None;
+        for count in 0..=2 {
+            h.mode(if count == 0 { Normal } else { Choices });
+            let mut board = h.board().unwrap();
+            board.spaces[0].connected = true;
+            board.spaces[0].agents = ["Planner","Reviewer"].into_iter().take(count).map(|name|
+                crate::records::agent(&json!({"agent":name,"title":name,
+                    "mode":{"currentMode":"read","modes":[{"id":"read","name":"Inspect","description":"Read files"},{"id":"write","name":"Implement","description":"Edit files"}]}
+                })).unwrap()).collect();
+            let (app, win, rx) = h.open(cx, "/workspaces/w1", board);
+            win.simulate_resize(gpui::size(px(width), px(860.)));
+            h.settle(&app, win, &rx);
+            let y = win.debug_bounds("workspace-feed").unwrap().origin.y;
+            assert_eq!(*top.get_or_insert(y), y);
+            assert_eq!(
+                win.debug_bounds("Open terminal").is_some(),
+                count > 0 && width > 420.
+            );
+            assert_eq!(win.debug_bounds(opener).is_some(), count > 0);
+            if count > 0 {
+                let from = h.count();
+                open_menu(win, opener, true);
+                assert!(win.debug_bounds("Planner · Inspect").is_some());
+                assert_eq!(
+                    win.debug_bounds("Reviewer · Implement").is_some(),
+                    count == 2
+                );
+                win.simulate_keystrokes("escape");
+                opener_tree(win);
+                assert!(win.debug_bounds("Planner · Inspect").is_none());
+                open_menu(win, opener, false);
+                pick_button(win, "Planner · Inspect", false);
+                assert!(writes(&h, from).is_empty());
+                open_menu(win, opener, true);
+                if count == 2 {
+                    pick_button(win, "Reviewer · Implement", false);
+                } else {
+                    let tree = opener_tree(win);
+                    assert!(focus(win, &tree, "Planner · Inspect"));
+                    win.simulate_keystrokes("down");
+                    let tree = opener_tree(win);
+                    let id = tree["gpui_focus"].as_str().unwrap();
+                    assert_eq!(tree["nodes"][id]["aria"]["label"], "Planner · Implement");
+                    activate(win, 1);
+                }
+                h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                assert_eq!(calls.len(), 1, "width={width}, count={count}");
+                assert!(calls[0].target.ends_with("/workspaces/w1/agent/mode"));
+                let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+                assert_eq!(
+                    body["agent"],
+                    if count == 2 { "Reviewer" } else { "Planner" }
+                );
+                assert_eq!(body["mode"], "write");
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn list_rows_leave_eight_pixels_inside_both_hover_edges(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for (path, label, start, end, height) in [
+        (
+            "/tasks/active",
+            "1 North",
+            "task-content-t1",
+            "task-content-t1",
+            32.,
+        ),
+        (
+            "/workspaces/w1",
+            "First task",
+            "task-content-t1",
+            "task-content-t1",
+            32.,
+        ),
+        (
+            "/teams/sample/projects",
+            "project-Studio",
+            "project-start-Studio",
+            "project-end-Studio",
+            40.,
+        ),
+        (
+            "/teams/sample/projects/sample?tab=issues&view=list",
+            "ST-1 Sample issue",
+            "issue-start-i1",
+            "issue-end-i1",
+            36.,
+        ),
+    ] {
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(860.)));
+        h.settle(&app, win, &rx);
+        let row = win.debug_bounds(label).expect(label);
+        let first = win.debug_bounds(start).expect(start);
+        let last = win.debug_bounds(end).expect(end);
+        assert_eq!(row.size.height, px(height), "{path}");
+        assert_eq!(first.left() - row.left(), px(8.), "{path}");
+        assert_eq!(row.right() - last.right(), px(8.), "{path}");
+        win.update(|w, _| w.remove_window());
+    }
+}

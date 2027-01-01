@@ -46,6 +46,16 @@ impl Desktop {
             .guest
             .as_ref()
             .is_some_and(|panel| panel.read(cx).attachment());
+        // Dialogs already paint over the whole window. Only these layers
+        // start below the bar, keeping its controls and drag region live.
+        let drawer = rgba(0x000000b3);
+        self.titlebar.backdrop = if attachment || self.preview.is_some() {
+            Some(rgb(0))
+        } else if self.menu {
+            Some(drawer)
+        } else {
+            None
+        };
         let sidebar = !attachment && (!compact || self.menu);
         let sidebar_width = if !sidebar {
             0.
@@ -123,7 +133,6 @@ impl Desktop {
             .titlebar
             .mac
             .then(|| self.title_bar(&route, public, p, w, cx));
-        let tabs = self.titlebar.active.is_some();
         let menus = self.show_menus(w, cx).then(|| self.application_bar(p, cx));
         let height = self.content_top(w, cx);
         let mut frame = div().relative().flex().size_full();
@@ -148,6 +157,7 @@ impl Desktop {
                 && let Outlet::Account(draw) = screens::renderer(route.main)
             {
                 Some(screens::account::mount(
+                    &self.reads,
                     draw,
                     &self.path,
                     &self.profile,
@@ -169,6 +179,7 @@ impl Desktop {
             Some(self.sign_in(p, !compact, w, cx))
         } else if public && let Outlet::Account(draw) = screens::renderer(route.main) {
             Some(div().size_full().child(screens::account::mount(
+                &self.reads,
                 draw,
                 &self.path,
                 &self.profile,
@@ -197,6 +208,7 @@ impl Desktop {
                     content
                 } else {
                     div()
+                        .debug_selector(|| "sidebar".into())
                         .flex_none()
                         .h_full()
                         .overflow_hidden()
@@ -205,7 +217,7 @@ impl Desktop {
                 });
             }
             let mut panel_inset = inset;
-            let card = guest::CardInsets::new(compact, tabs);
+            let card = guest::CardInsets::new(compact, self.titlebar.mac);
             if (!compact || !self.menu) && !self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
                 let mut page = div()
                     .debug_selector(|| "content-card".into())
@@ -223,6 +235,7 @@ impl Desktop {
                     let body = match screens::renderer(id) {
                         _ if id == "V034" && screens::webhooks::selected(&self.path) => {
                             let panel = screens::account::mount(
+                                &self.reads,
                                 screens::webhooks::render,
                                 &self.path,
                                 &self.profile,
@@ -234,6 +247,7 @@ impl Desktop {
                             self.webhook_settings(p, width, panel, cx)
                         }
                         Outlet::Account(draw) => screens::account::mount(
+                            &self.reads,
                             draw,
                             &self.path,
                             &self.profile,
@@ -243,6 +257,7 @@ impl Desktop {
                             cx,
                         ),
                         Outlet::Operations(key) => screens::operations::page(
+                            &self.reads,
                             key,
                             self.new_hook_url.take(),
                             None,
@@ -433,7 +448,7 @@ impl Desktop {
                 );
             }
             if compact && self.menu && !attachment {
-                frame = frame.child(div().flex_1().h_full().bg(rgba(0x000000b3)).on_mouse_down(
+                frame = frame.child(div().flex_1().h_full().bg(drawer).on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         this.menu = false;
@@ -644,7 +659,11 @@ impl Desktop {
             frame = frame.child(Self::download_notice(path, height, p, cx));
         }
         self.sync_toasts(inline_error, cx);
-        self.show_dialogs(frame, height, narrow, p, w, cx)
+        self.show_dialogs(frame, narrow, p, w, cx)
+            .child(ui::Layer::watch_backdrop(
+                self.titlebar.backdrop.is_some() || self.work.signing_in.is_some(),
+                system::shade_caption,
+            ))
     }
 }
 
@@ -755,7 +774,6 @@ impl Desktop {
     fn show_dialogs(
         &mut self,
         mut frame: Div,
-        height: gpui::Pixels,
         narrow: bool,
         p: Palette,
         w: &mut Window,
@@ -764,6 +782,7 @@ impl Desktop {
         if let Some((picker, consent)) = self.work.signing_in.clone() {
             let route = format!("/machines/{}?launch#new-session", picker.read(cx).machine);
             let view = screens::operations::page(
+                &self.reads,
                 "V017",
                 None,
                 Some((picker, consent)),
@@ -820,32 +839,14 @@ impl Desktop {
             cx,
         );
         if let Some(commands) = &self.commands {
-            // Palette offsets are relative to the page. Anchored menus already
-            // use window coordinates, including the application menu bar.
-            frame = if !self.titlebar.mac && height > px(0.) && commands.read(cx).is_palette() {
-                frame.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .top(height)
-                        .child(commands.clone()),
-                )
-            } else {
-                frame.child(commands.clone())
-            };
+            frame = frame.child(commands.clone());
         } else if let Some((palette, opacity)) = exiting
             && self.popup.is_none()
             && self.preview.is_none()
             && self.guest.is_none()
         {
             palette.update(cx, |panel, _| panel.fade_out(opacity));
-            frame = frame.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .when(!self.titlebar.mac, |d| d.top(height))
-                    .child(palette),
-            );
+            frame = frame.child(palette);
         }
         if let Some(notice) = &self.maintenance {
             let (scope, _) = self

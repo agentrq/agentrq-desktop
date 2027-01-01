@@ -76,7 +76,7 @@ impl Desktop {
             },
         )
     }
-    pub(super) fn note_chat(&mut self, p: Palette, size: f32, cx: &mut Cx) -> Div {
+    pub(super) fn note_chat(&mut self, p: Palette, size: f32, w: &Window, cx: &mut Cx) -> Div {
         let notes = &mut self.pages.notes;
         let field = notes.field("board", "Message supervisor", "", Mode::Composer, p, cx);
         let mut area = column()
@@ -156,6 +156,10 @@ impl Desktop {
                 },
             ))
         }
+        let scope = notes
+            .chat_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
         let busy = notes.busy;
         let id = ws.map_or_else(|| "supervisor".to_owned(), |s| s.id.clone());
         let allow = ws.is_some_and(|s| s.allow_all);
@@ -179,6 +183,8 @@ impl Desktop {
             area = area.children(self.voice_status(&field, &id, p, cx));
         }
         area.child(column().relative().rounded(px(4.)).shadow_sm().child(self.measure_agent_box())
+            .track_focus(&scope).border_1().border_color(rgb(ui::editor::card_edge(p, scope.contains_focused(w,cx))))
+            .bg(rgb(if self.dark {p.line} else {p.stage}))
             .on_key_down(cx.listener(|t, e: &gpui::KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && t.close_pano_options() {
                     cx.stop_propagation();

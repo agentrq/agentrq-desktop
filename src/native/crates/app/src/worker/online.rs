@@ -7,6 +7,7 @@ use super::*;
 
 pub(super) async fn online(
     profiles_store: &mut Profiles,
+    reads: &mut ProfileReads,
     session: &Session,
     rx: &Receiver<Command>,
     out: &Sender<Update>,
@@ -54,21 +55,6 @@ pub(super) async fn online(
     let mut reading_registry = true;
     let mut agent_names = Vec::new();
     let mut identities = tokio::task::JoinSet::new();
-    let mut photos = HashMap::from([(session.id.clone(), api.clone())]);
-    for other in profiles_store.other_sessions() {
-        photos.insert(other.id.clone(), other.api.clone());
-        identities.spawn(async move {
-            let user = r::get_auth_user()
-                .timeout(std::time::Duration::from_millis(
-                    client::identity::IDENTITY_TIMEOUT_MS,
-                ))
-                .send(&other.api)
-                .await
-                .ok()?;
-            let account = client::identity::describe_identity(&serde_json::to_value(user).ok()?)?;
-            Some(Update::Identity(other.id, account))
-        });
-    }
     #[cfg(feature = "voice")]
     if let Some(store) = &local {
         let _ = out.send(voice_languages(store)).await;
@@ -137,6 +123,10 @@ pub(super) async fn online(
                     };
                     let _ = out.send(update).await;
                 }
+                continue;
+            }
+            Some(result) = reads.jobs.join_next() => {
+                reads.publish(result, profiles_store, out).await;
                 continue;
             }
             Some(result) = identities.join_next(), if !identities.is_empty() => {
@@ -385,19 +375,8 @@ pub(super) async fn online(
                         });
                     }
                 }
-                Command::Picture(key) => {
-                    let source = photos.get(&key.0).cloned();
-                    identities.spawn(async move {
-                        let image = async {
-                            let bytes = source?.picture(&key.1).await?;
-                            tokio::task::spawn_blocking(move || ui::rows::picture(&bytes))
-                                .await
-                                .ok()?
-                        }
-                        .await;
-                        Some(Update::Picture(key, image))
-                    });
-                }
+                Command::RefreshProfiles => reads.refresh(profiles_store, true),
+                Command::Picture(key) => reads.picture(key),
                 Command::FindCached(reply) => {
                     let tasks = local
                         .as_ref()
@@ -473,6 +452,7 @@ pub(super) async fn online(
                     {
                         let result = profiles_store.remove(&id, &session.id);
                         if !profiles_store.list().profiles.iter().any(|p| p.id == id) {
+                            reads.sessions.remove(&id);
                             let _ = out.send(Update::Removed(id)).await;
                         }
                         if let Err(error) = result {

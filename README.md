@@ -64,6 +64,10 @@ dependencies:
 sudo apt install ./AgentRQ-Tauri-<version>-x64.deb
 ```
 
+On v0.38.0, the Debian package can offer an AppImage update that it cannot
+install. Quit AgentRQ and use the apt command above to upgrade in place.
+Running `install.sh` alongside a Debian installation adds a separate AppImage.
+
 Or run the `.AppImage` directly after `chmod +x`. AppImages need FUSE 2:
 `sudo apt install libfuse2t64` on Ubuntu 24.04 and later, `libfuse2` on 22.04.
 
@@ -94,7 +98,8 @@ X11 or XWayland and the `lp` command from `cups-client`.
 ## Upgrading and going back
 
 Quit all running copies before upgrading. On first launch AgentRQ reads the
-previous installation’s profile names, active profile and valid server URLs.
+previous installation’s profile names, remembered names, email addresses,
+picture URLs, active profile and valid server URLs.
 It restores the window size, position and maximized state where the display
 allows. Existing native profiles and window settings take priority.
 `AGENTRQ_SERVER_URL` still fixes the server when configured.

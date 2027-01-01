@@ -312,7 +312,14 @@ impl Page {
             .when(self.small, |d| d.flex_col())
             .gap(px(32.))
             .child(menu)
-            .child(self.card().flex_1().min_w_0().min_h(px(500.)).child(body))
+            .child(
+                self.card()
+                    .debug_selector(|| "settings-panel".into())
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(px(500.))
+                    .child(body),
+            )
     }
 }
 

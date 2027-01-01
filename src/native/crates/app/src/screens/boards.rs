@@ -28,6 +28,21 @@ mod team_pano;
 #[path = "team_pano_doc.rs"]
 mod team_pano_doc;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn pano_editor_focus_pixels() {
+    for (path, key, label) in [
+        ("/pano/new", "new", "Title"),
+        ("/pano/new", "new", "Write in markdown"),
+        ("/pano", "board", "Filter by title"),
+        ("/pano", "board", "Message supervisor"),
+    ] {
+        super::tests::editor_focus_pixels(path, label, false, |d| {
+            d.pages.notes.fields[&(key.into(), label.into())].clone()
+        });
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Pages {
     board: kanban_board::State,
@@ -51,6 +66,12 @@ impl Pages {
             || self.notes.loading
             || self.shared.values().any(|v| v.loading)
             || self.articles.values().any(|v| v.loading)
+    }
+    pub(super) fn forget_team(&mut self, id: &str) {
+        self.board.forget_team(id);
+        self.shared.remove(id);
+        self.articles
+            .retain(|path, _| !path.starts_with(&format!("/teams/{id}/")));
     }
     pub(super) fn refresh_board(&mut self) {
         self.board_revision += 1;
@@ -314,7 +335,7 @@ impl Desktop {
             .flex_none()
             .w(px(guest::CARD_GAP))
             .h_full()
-            // Center both grips on the window row even when tabs lift the cards.
+            // Center both grips on the window row even when the title bar lifts the cards.
             .pt(px(card.bottom - card.top))
             .justify_center()
             .cursor_col_resize()

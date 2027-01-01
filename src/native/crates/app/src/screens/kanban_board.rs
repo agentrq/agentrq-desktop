@@ -151,7 +151,16 @@ impl Card {
     }
 }
 #[derive(Default)]
+struct Rows {
+    cards: Vec<Card>,
+    more: [bool; 5],
+    limits: [usize; 5],
+}
+
+#[derive(Default)]
 pub(super) struct State {
+    recent: std::collections::VecDeque<(Scope, Rows)>,
+    loaded: bool,
     spin: Option<Spin>,
     scope: Option<Scope>,
     cards: Vec<Card>,
@@ -166,6 +175,14 @@ pub(super) struct State {
     saving: Vec<Key>,
 }
 impl State {
+    pub(super) fn forget_team(&mut self, id: &str) {
+        self.recent.retain(|(scope, _)| scope.team != id);
+        if self.scope.as_ref().is_some_and(|scope| scope.team == id) {
+            self.scope = None;
+            self.cards.clear();
+            self.loaded = false;
+        }
+    }
     fn sorted(&self, lane: usize) -> Vec<&Card> {
         self.indices(lane)
             .into_iter()
@@ -386,9 +403,37 @@ impl Desktop {
         let rev = self.pages.board_revision;
         let state = &mut self.pages.board;
         if state.scope.as_ref() != Some(scope) {
-            *state = State {
-                scope: Some(scope.clone()),
+            let mut recent = std::mem::take(&mut state.recent);
+            if state.loaded
+                && state.error.is_none()
+                && let Some(old) = state.scope.take()
+            {
+                recent.push_front((
+                    old,
+                    Rows {
+                        cards: std::mem::take(&mut state.cards),
+                        more: state.more,
+                        limits: state.limits,
+                    },
+                ));
+                recent.truncate(8);
+            }
+            let found = recent
+                .iter()
+                .position(|(key, _)| key == scope)
+                .and_then(|i| recent.remove(i));
+            let loaded = found.is_some();
+            let rows = found.map(|(_, rows)| rows).unwrap_or_else(|| Rows {
                 limits: [10; 5],
+                ..Default::default()
+            });
+            *state = State {
+                recent,
+                loaded,
+                cards: rows.cards,
+                more: rows.more,
+                scope: Some(scope.clone()),
+                limits: rows.limits,
                 revision: rev.wrapping_sub(1),
                 ..Default::default()
             };
@@ -444,6 +489,7 @@ impl Desktop {
                 state.loading = false;
                 match result {
                     Ok((cards, more)) => {
+                        state.loaded = true;
                         state.cards = cards;
                         state.more = more;
                         state.error = None
@@ -529,20 +575,12 @@ impl Desktop {
                     .p(px(12.))
                     .child(format!("{error}   Retry")),
             )
-        } else if state.loading && state.cards.is_empty() {
-            return root
-                .items_center()
-                .justify_center()
-                .child(if self.connection.offline {
-                    "The server is not available right now. Trying again…"
-                } else {
-                    "Loading board…"
-                })
-                .when(!self.connection.offline, |d| {
-                    d.gap(px(12.)).children(
-                        (0..3).map(|_| ui::motion::placeholder(p.line).w(px(152.)).h(px(64.))),
-                    )
-                });
+        } else if state.loading && !state.loaded && state.cards.is_empty() {
+            return if self.connection.offline {
+                root.child("The server is not available right now. Trying again…")
+            } else {
+                root.child(ui::loading::pending(&self.path, p).px(px(16.)))
+            };
         }
         let mut lanes = row()
             .items_start()
@@ -1073,6 +1111,7 @@ impl Desktop {
         if spin.signing {
             let route = format!("/machines/{}?spin#new-session", picker.machine);
             let view = screens::operations::page(
+                &self.reads,
                 "V017",
                 None,
                 Some((spin.picker.clone(), consent)),

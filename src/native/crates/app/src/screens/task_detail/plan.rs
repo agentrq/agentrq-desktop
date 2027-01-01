@@ -3,7 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use super::*;
+use crate::conversation::Seconds;
 use crate::conversation::plan::{Block, quote};
+
+impl Render for Seconds {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(format!("Sending in {}s…", self.0))
+    }
+}
 
 const PLAN: &str = r#"<path stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>"#;
 const HINT: &str = "Comment on this step — the agent gets it as a message";
@@ -81,41 +88,41 @@ impl Desktop {
     ) {
         self.flush_delayed(key);
         let seconds = self.board.space(&key.space).map_or(0, |s| s.send_delay);
-        let Some(queue) = self.threads.get(key).map(|t| &t.chat.queue) else {
+        let Some(thread) = self.threads.get_mut(key) else {
             return;
         };
+        // Follow a new submission once. Ticks must respect subsequent scrolling.
+        thread.chat.map.pause(&thread.list, false);
+        let queue = &thread.chat.queue;
         if seconds == 0 || queue.working || queue.items.iter().any(|p| !p.held) {
             self.enqueue(key, text, files);
             return;
         }
         let k = key.clone();
+        let label = cx.new(|_| Seconds(seconds));
+        let clock = label.downgrade();
         let timer = cx.spawn(async move |app, cx| {
-            loop {
+            for left in (0..seconds).rev() {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(1))
                     .await;
-                let ticking = app.update(cx, |d, cx| {
-                    let Some(held) = d.threads.get_mut(&k).and_then(|t| t.chat.delayed.as_mut())
-                    else {
-                        return false;
-                    };
-                    held.seconds -= 1;
-                    cx.notify();
-                    if held.seconds == 0 {
+                if left == 0 {
+                    let _ = app.update(cx, |d, cx| {
                         d.flush_delayed(&k);
-                        return false;
-                    }
-                    true
-                });
-                if !matches!(ticking, Ok(true)) {
-                    return;
+                        cx.notify();
+                    });
+                } else {
+                    let _ = clock.update(cx, |seconds, cx| {
+                        seconds.0 = left;
+                        cx.notify();
+                    });
                 }
             }
         });
         self.threads.get_mut(key).unwrap().chat.delayed = Some(crate::conversation::Delayed {
             text,
             files,
-            seconds,
+            seconds: label,
             _timer: timer,
         });
         self.keep_queue(key);
@@ -136,7 +143,7 @@ impl Desktop {
         }
     }
 
-    fn take_back(&mut self, key: &Key, cx: &mut Context<Self>) {
+    pub(super) fn take_back(&mut self, key: &Key, cx: &mut Context<Self>) {
         let Some(t) = self.threads.get_mut(key) else {
             return;
         };
@@ -160,79 +167,6 @@ impl Desktop {
             });
         }
         self.keep_queue(key);
-    }
-
-    pub(super) fn countdown(
-        &self,
-        key: &Key,
-        held: &crate::conversation::Delayed,
-        p: Palette,
-        cx: &Context<Self>,
-    ) -> Div {
-        let k = key.clone();
-        let send = key.clone();
-        column().mx(px(16.)).mb(px(6.)).items_end().child(
-            column()
-                .relative()
-                .max_w(gpui::relative(0.9))
-                .px(px(14.))
-                .py(px(10.))
-                .gap(px(6.))
-                .child(ui::rows::dashed_outline(p.rail, 12.))
-                .child(
-                    row()
-                        .gap(px(6.))
-                        .child(div().size(px(6.)).rounded_full().bg(rgb(p.ink)))
-                        .child(
-                            text(format!("Sending in {}s…", held.seconds), 9., 13.5, p.quiet)
-                                .font_weight(FontWeight::SEMIBOLD),
-                        ),
-                )
-                .child(text(held.text.clone(), 13., 21.125, p.button))
-                .children(held.files.iter().map(|f| text(f.name(), 11., 16., p.quiet)))
-                .child(
-                    row()
-                        .mt(px(6.))
-                        .pt(px(12.))
-                        .border_t_1()
-                        .border_color(rgb(p.rail))
-                        .gap(px(8.))
-                        .justify_end()
-                        .child(
-                            button("cancel-delay", "Cancel", p, cx, move |d, _, cx| {
-                                d.take_back(&k, cx)
-                            })
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(rgb(p.rail))
-                            .child(ui::rows::tracked(
-                                "CANCEL",
-                                10.,
-                                1.,
-                                p.ink,
-                                FontWeight::BOLD,
-                            )),
-                        )
-                        .child(
-                            button("send-delay", "Send Now", p, cx, move |d, _, _| {
-                                d.flush_delayed(&send)
-                            })
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(4.))
-                            .bg(rgb(p.accent))
-                            .child(ui::rows::tracked(
-                                "SEND NOW",
-                                10.,
-                                1.,
-                                p.stage,
-                                FontWeight::BOLD,
-                            )),
-                        ),
-                ),
-        )
     }
 
     fn comment_form(
@@ -578,7 +512,9 @@ fn plan_countdown_delivers_once_to_its_original_task(cx: &mut gpui::TestAppConte
                 .delayed
                 .as_ref()
                 .unwrap()
-                .seconds,
+                .seconds
+                .read(cx)
+                .0,
             1
         );
     });

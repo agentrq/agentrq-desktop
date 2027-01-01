@@ -1123,7 +1123,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
         move |api| read(api, settings),
         cx,
     ) else {
-        return shell.child(page.child(t.pending(p)));
+        return shell.child(page.pb_0().gap_0().child(t.pending(p)));
     };
     // Keep the last accepted series when only the aggregation was refused.
     // A new date range must never show latency from the previous window.

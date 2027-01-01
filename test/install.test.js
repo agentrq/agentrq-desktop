@@ -184,6 +184,28 @@ test('Linux: the same version again is a no-op, and --force reinstalls', () => {
   assert.equal(forced.downloads.length, 1);
 });
 
+test('Linux: a rollback replaces an auto-updated AppImage despite the old marker', () => {
+  const { home } = run();
+  fs.writeFileSync(installed(home), 'a newer version installed on quit');
+  const rollback = run({ home, args: ['--version', TAG] });
+  assert.equal(rollback.r.status, 0, rollback.r.stderr);
+  assert.equal(fs.readFileSync(installed(home), 'utf8'), BODY);
+});
+
+test('Linux: a marker alone cannot suppress a missing or non-executable install', () => {
+  const { home } = run();
+  fs.unlinkSync(installed(home));
+  assert.equal(run({ home }).downloads.length, 1);
+  fs.chmodSync(installed(home), 0o644);
+  assert.equal(run({ home }).downloads.length, 1);
+  fs.accessSync(installed(home), fs.constants.X_OK);
+});
+
+test('Linux: without an asset digest a matching marker cannot prove the installed version', () => {
+  const { home } = run();
+  assert.equal(run({ home, digests: { [LINUX[0]]: null } }).downloads.length, 1);
+});
+
 test('Linux: --dir installs elsewhere', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'install-tauri-dir-'));
   const { r } = run({ args: ['--dir', dir] });
