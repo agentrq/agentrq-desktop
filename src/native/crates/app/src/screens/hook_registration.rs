@@ -141,7 +141,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let module = list(&o.data["hooks"])
         .iter()
         .find(|h| h["id"] == reg["hookId"]);
-    let mut subtitle = s(&reg["hookName"]).to_owned();
+    let mut subtitle = String::new();
     if let Some(h) = module {
         subtitle.push_str(&format!(
             " {} · {}",
@@ -153,11 +153,31 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             }
         ));
     }
-    subtitle.push_str(&format!(" · id {}", o.id));
-    if reg["hookAvailable"] == false {
-        subtitle.push_str(" · its hook is gone or turned off")
-    }
+    subtitle.push_str(" · id ");
     let p = o.p;
+    let mono = |value: &str| {
+        text(value.to_owned(), 12., 16., p.quiet).font_family(ui::fonts::system_mono())
+    };
+    let subtitle = line()
+        .mt(px(2.))
+        .gap_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(mono(s(&reg["hookName"])))
+        .child(text(subtitle, 12., 16., p.quiet))
+        .child(mono(&o.id))
+        .when(reg["hookAvailable"] == false, |d| {
+            d.child(text(
+                " · its hook is gone or turned off",
+                12.,
+                16.,
+                if p.stage == ui::theme::DARK.stage {
+                    0xff6467
+                } else {
+                    0xe7000b
+                },
+            ))
+        });
     let heading = col()
         .flex_1()
         .child(o.breadcrumb(cx))
@@ -175,16 +195,18 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         .truncate(),
                 ),
         )
-        .child(text(subtitle, 12., 16., p.quiet).mt(px(2.)).truncate());
+        .child(subtitle);
     let tabs = o
         .tabs(&["Configure", "Runs"], cx)
         .debug_selector(|| "hook-tabs".to_owned());
     let toolbar = line()
-        .items_center()
+        .items_start()
+        .gap(px(16.))
         .when(o.narrow, |row| row.justify_between())
         .child(tabs)
         .child(
             line()
+                .pt(px(4.))
                 .gap(px(8.))
                 .child(
                     o.action("toggle", "", cx, move |o, cx| {
@@ -216,9 +238,11 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         line()
                             .w(px(44.))
                             .h(px(24.))
-                            .px(px(4.))
+                            .px(px(3.))
                             .rounded_full()
-                            .bg(rgb(if on { p.ink } else { p.rail }))
+                            .bg(rgb(if on { p.accent } else { p.line }))
+                            .border_1()
+                            .border_color(rgb(p.rail))
                             .when(on, |d| d.justify_end())
                             .child(div().size(px(16.)).rounded_full().bg(rgb(p.stage))),
                     ),
@@ -243,7 +267,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(heading)
             .child(toolbar)
     };
-    let mut page = col().flex_none().gap(px(24.)).child(header);
+    let mut page = col().flex_none().gap(px(16.)).child(header.mb(px(8.)));
     match o.panel.as_str() {
         "Edit" => return page.child(o.registration(true, cx)),
         "Delete" => {
@@ -429,43 +453,48 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     } else {
         token
     };
+    let border = if p.stage == ui::theme::DARK.stage {
+        p.line
+    } else {
+        0xf3f4f6
+    };
+    let actions = line()
+        .flex_none()
+        .child(ui::copy::button("copy", "Copy URL", url.into(), p).form(p))
+        .child(ui::forms::Action::Secondary.render(
+            "rotate",
+            "Rotate token",
+            p,
+            o.busy,
+            cx.listener(|o, _, _, cx| {
+                o.open("Rotate", Value::Null);
+                cx.notify();
+            }),
+        ));
+    let address = text(url.to_owned(), 12., 16., p.button)
+        .font_family(ui::fonts::system_mono())
+        .min_w_0()
+        .bg(rgb(p.hover))
+        .rounded(px(8.))
+        .px(px(12.))
+        .py(px(8.));
+    let controls = if o.narrow {
+        col().gap(px(8.)).child(address).child(actions)
+    } else {
+        line()
+            .items_stretch()
+            .child(address.flex_1())
+            .child(actions)
+    };
     page = page.child(
-        o.card()
-            .child(ui::rows::tracked(
-                "PAYLOAD URL",
-                11.,
-                1.1,
-                p.quiet,
-                FontWeight::BOLD,
-            ))
-            .child(
-                wrap()
-                    .child(
-                        grow()
-                            .font_family(ui::fonts::system_mono())
-                            .text_size(px(12.))
-                            .bg(rgb(o.p.hover))
-                            .rounded(px(8.))
-                            .px(px(12.))
-                            .py(px(8.))
-                            .child(url.to_owned()),
-                    )
-                    .child(
-                        o.copy("copy", url.into(), cx)
-                            .h(px(38.))
-                            .px(px(16.))
-                            .bg(rgb(p.ink))
-                            .text_color(rgb(p.stage)),
-                    )
-                    .child(o.action("rotate", "Rotate token", cx, |o, _| {
-                        o.open("Rotate", Value::Null)
-                    })),
-            )
-            .child(o.note(if token.is_empty() {
+        o.card().border_color(rgb(border)).gap(px(8.))
+            .child(ui::rows::tracked("PAYLOAD URL", 11., 1.1, p.quiet, FontWeight::BOLD))
+            .child(controls)
+            .child(text(if token.is_empty() {
                 "The token was shown once, when it was made. Lost it? Rotate the token for a new URL."
             } else {
                 "Copy it now: the token is shown only this once. Give the provider this URL and the secret you set."
-            })),
+            },11.,16.5,p.quiet)),
     );
     let mut inputs = col().flex_1().gap(px(6.)).child(ui::rows::tracked(
         "INPUTS",
@@ -486,11 +515,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         inputs = inputs.child(
             line()
                 .items_start()
-                .child(o.note(label.to_owned()).w(px(112.)).flex_none())
+                .child(text(label.to_owned(), 12., 16., p.quiet).min_w(px(112.)))
                 .child(
                     text(setting(&reg, input), 12., 16., p.ink)
                         .font_family(ui::fonts::system_mono())
-                        .flex_1()
                         .min_w_0(),
                 ),
         );
@@ -512,12 +540,14 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .font_family(ui::fonts::system_mono())
                 .text_size(px(12.))
                 .child(event.clone())
-                .child("→");
+                .child(text("→", 12., 16., p.muted));
             route = if let Some(label) = label {
                 route.child(
                     o.link(label, format!("/events/{}", s(target)), cx)
                         .px_0()
-                        .h(px(18.)),
+                        .h(px(16.))
+                        .font_weight(FontWeight::NORMAL)
+                        .underline(),
                 )
             } else {
                 route.child(s(target).to_owned())
@@ -539,6 +569,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     }
     page.child(
         o.card()
+            .border_color(rgb(border))
             .gap(px(16.))
             .when(!o.narrow, |d| d.flex_row())
             .child(inputs)

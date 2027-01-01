@@ -25,6 +25,7 @@ pub struct CopyButton {
     title: String,
     value: String,
     caption: Option<String>,
+    form: Option<Palette>,
     color: u32,
     inline: bool,
     hover: u32,
@@ -62,6 +63,7 @@ pub fn button(
         title: title.into(),
         value,
         caption: None,
+        form: None,
         color: p.quiet,
         inline: false,
         hover: p.hover,
@@ -73,6 +75,16 @@ impl CopyButton {
     pub fn caption(mut self, label: impl Into<String>) -> Self {
         self.caption = Some(label.into());
         self
+    }
+    /// A labelled form action shows the check only during copy feedback.
+    pub fn form(mut self, p: Palette) -> Self {
+        self.form = Some(p);
+        self.hover = p.accent;
+        self.color = p.stage;
+        self.bg(rgb(p.accent))
+            .min_w(px(104.))
+            .h(px(38.))
+            .px(px(21.))
     }
     pub fn ink(mut self, color: u32) -> Self {
         self.color = color;
@@ -109,7 +121,7 @@ impl RenderOnce for CopyButton {
             .base
             .debug_selector(|| "copy-button".into())
             .aria_label(label.clone())
-            .tooltip(crate::tooltip::title(label))
+            .tooltip(crate::tooltip::title(label.clone()))
             .child(crate::motion::feedback(self.hover, 1., 4.))
             .focus_visible(|s| rows::focus_ring(s.opacity(1.)))
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
@@ -135,12 +147,20 @@ impl RenderOnce for CopyButton {
                 });
                 cx.stop_propagation();
             })
-            .child(icon(
-                if copied { COPIED } else { COPY },
-                self.glyph.unwrap_or(if self.inline { 13. } else { 12. }),
-                self.color,
-            ));
-        if let Some(label) = self.caption {
+            .when(self.form.is_none() || copied, |b| {
+                b.child(icon(
+                    if copied { COPIED } else { COPY },
+                    self.glyph.unwrap_or(if self.inline { 13. } else { 12. }),
+                    self.color,
+                ))
+            });
+        if let Some(p) = self.form {
+            button = button.child(
+                crate::typography::Style::Button
+                    .text(label.to_uppercase(), p)
+                    .text_color(rgb(p.stage)),
+            );
+        } else if let Some(label) = self.caption {
             button = button.child(label)
         }
         if copied {

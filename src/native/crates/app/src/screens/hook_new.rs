@@ -440,14 +440,9 @@ impl Ops {
             )
     }
     pub(super) fn copy(&self, key: &str, value: String, _cx: &Cx) -> ui::copy::CopyButton {
-        let label = if key == "copy" { "COPY URL" } else { "Copy" };
-        let mut p = self.p;
-        if key == "copy" {
-            p.hover = p.ink;
-        }
-        ui::copy::button(key.to_owned(), label, value, p)
-            .caption(label)
-            .ink(if key == "copy" { p.stage } else { p.quiet })
+        ui::copy::button(key.to_owned(), "Copy", value, self.p)
+            .caption("Copy")
+            .ink(self.p.quiet)
             .px(px(8.))
             .h(px(32.))
             .font_weight(FontWeight::SEMIBOLD)
