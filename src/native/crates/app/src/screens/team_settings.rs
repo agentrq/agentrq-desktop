@@ -4,7 +4,7 @@
 
 //! AV016 · Team membership and versioned sharing controls.
 use super::account::*;
-use gpui::{Focusable, Role, Toggled, div, rgb};
+use gpui::{Focusable, Role, div, rgb};
 const TABS: &[(&str, &str)] = &[
     ("members", "Members"),
     ("invitations", "Invitations"),
@@ -278,7 +278,14 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         return p.wait(cx);
     }
     let members = list(&m["members"]);
-    let v = data["version"].as_i64().unwrap_or_default();
+    let Some(v) = data["version"].as_i64().filter(|v| *v > 0) else {
+        return col()
+            .gap(px(12.))
+            .child(p.help("Unable to load team settings."))
+            .child(p.button("Retry", cx, |p, _, _| {
+                p.data.as_object_mut().unwrap().remove("team");
+            }));
+    };
     let name = s(&data["name"]).to_owned();
     let selected = p.query("tab");
     let tab = TABS
@@ -619,50 +626,33 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
                 }),
             );
         } else {
+            let key = format!("share-{id}");
+            let change = cx.listener(move |p, _: &(), _, cx| {
+                if p.busy {
+                    return;
+                }
+                if on {
+                    p.set_mode(&format!("unshare-{id}"))
+                } else {
+                    p.run(
+                        request!(
+                            r::put_workspaces_id_shares_team_id(
+                                &id,
+                                &p.segment(2),
+                                &Default::default()
+                            )
+                            .json(&json!({"version":version}))
+                        ),
+                        Page::saved,
+                        cx,
+                    );
+                }
+                cx.notify()
+            });
             item = item.child(
-                div()
-                    .id(format!("share-{id}"))
-                    .role(Role::Switch)
-                    .aria_label(format!("Share {name}"))
-                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                    .focusable()
-                    .tab_stop(true)
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .w(px(44.))
-                    .h(px(24.))
-                    .rounded_full()
-                    .bg(rgb(if on { p.p.ink } else { p.p.line }))
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .rounded_full()
-                            .ml(px(if on { 24. } else { 4. }))
-                            .bg(rgb(p.p.stage)),
-                    )
-                    .on_click(cx.listener(move |p, _, _, cx| {
-                        if p.busy {
-                            return;
-                        }
-                        if on {
-                            p.set_mode(&format!("unshare-{id}"))
-                        } else {
-                            p.run(
-                                request!(
-                                    r::put_workspaces_id_shares_team_id(
-                                        &id,
-                                        &p.segment(2),
-                                        &Default::default()
-                                    )
-                                    .json(&json!({"version":version}))
-                                ),
-                                Page::saved,
-                                cx,
-                            );
-                        }
-                        cx.notify()
-                    })),
+                ui::forms::Toggle::Switch
+                    .render(key, "", on, p.p, move |_, w, cx| change(&(), w, cx))
+                    .aria_label(format!("Share {name}")),
             );
         }
         body = body.child(item);

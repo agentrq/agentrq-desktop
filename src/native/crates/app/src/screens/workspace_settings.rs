@@ -1018,7 +1018,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
     let key = id.to_owned();
     let name = tab.to_owned();
     let demo = json!({"workspace":{"id":id,"name":"Observatory","slack":{"enabled":true,"installed":true,"channelName":"observatory","channelId":"C0123456789","authUrl":"https://slack.com/oauth/v2/authorize?scope=files%3Aread"},"forkOfId":t.board.space(id).map(|s|s.parent.clone())},
-        "extra":{"presets":[{"name":"summary","body":"Summarize the observation."}],"teams":[{"id":"t0","name":"Sky survey"}],"events":["task.created","task.updated"]},"device":{}});
+        "extra":{"presets":[{"name":"summary","body":"Summarize the observation."}],"teams":[{"id":"t0","name":"Sky survey","version":1}],"events":["task.created","task.updated"]},"device":{}});
     let Some(data) = t.load(
         demo,
         move |api| async move {
@@ -1047,7 +1047,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         "presets" => integrations::presets(t, id, extra, p, cx),
         "git" => integrations::git(t, id, extra, p, cx),
         "slack" => integrations::slack(t, id, &data["workspace"]["slack"], p, cx),
-        "sharing" => team_sharing::render(id, &data["workspace"], extra, p, cx),
+        "sharing" => team_sharing::render(t, id, &data["workspace"], extra, p, cx),
         "storage" => storage(t, id, &data["device"], p, cx),
         "danger" => danger(t, id, &data["workspace"], p, cx),
         _ => settings(t, id, tab, &data, p, cx),

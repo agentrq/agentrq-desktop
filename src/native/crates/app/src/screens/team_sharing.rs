@@ -119,7 +119,14 @@ fn switch(
         })
 }
 
-pub(super) fn render(id: &str, workspace: &Value, data: &Value, p: Palette, cx: &mut Cx) -> Div {
+pub(super) fn render(
+    t: &Desktop,
+    id: &str,
+    workspace: &Value,
+    data: &Value,
+    p: Palette,
+    cx: &mut Cx,
+) -> Div {
     let ws_name = string(workspace, "name").to_owned();
     let fork = !string(workspace, "forkOfId").is_empty();
     let shares = list(data, "shares");
@@ -143,7 +150,19 @@ pub(super) fn render(id: &str, workspace: &Value, data: &Value, p: Palette, cx: 
     for team in list(data, "teams") {
         let tid = string(team, "id").to_owned();
         let team_name = string(team, "name").to_owned();
-        let version = team["version"].as_i64().unwrap_or_default();
+        let Some(version) = team_version(team) else {
+            d = d.child(
+                card(p).child(
+                    row()
+                        .gap(px(12.))
+                        .p(px(16.))
+                        .child(caption(team_name, p))
+                        .child(hint("Unable to load team settings.", p))
+                        .child(chip("Retry", false, p, cx, |t, _, _| t.work.refresh())),
+                ),
+            );
+            continue;
+        };
         let share = shares.iter().find(|s| s["teamId"] == tid.as_str());
         let mut header = row().gap(px(12.)).px(px(16.)).py(px(12.)).child(
             column()
@@ -293,12 +312,26 @@ pub(super) fn render(id: &str, workspace: &Value, data: &Value, p: Palette, cx: 
             );
             d = d.child(
                 row()
+                    .id(format!("teammate-{}", string(peer, "workspaceId")))
                     .gap(px(12.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .child(ui::rows::avatar(
+                        name,
+                        p,
+                        32.,
+                        t.picture(string(peer, "picture")),
+                    ))
                     .child(
                         column()
                             .min_w_0()
                             .flex_1()
-                            .child(caption(name.to_owned(), p).truncate())
+                            .child(
+                                text(name.to_owned(), 14., 20., p.ink)
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .truncate(),
+                            )
                             .child(hint(updated(peer, chrono::Utc::now()), p)),
                     )
                     .child(switch(
@@ -325,6 +358,10 @@ pub(super) fn render(id: &str, workspace: &Value, data: &Value, p: Palette, cx: 
     d
 }
 
+fn team_version(team: &Value) -> Option<i64> {
+    team["version"].as_i64().filter(|v| *v > 0)
+}
+
 fn updated(peer: &Value, now: chrono::DateTime<chrono::Utc>) -> String {
     match chrono::DateTime::parse_from_rfc3339(string(peer, "updatedAt")) {
         Ok(at) => format!(
@@ -340,6 +377,13 @@ mod tests {
     use super::*;
     use ::core::prelude::v1::test;
 
+    #[test]
+    fn incomplete_team_records_cannot_send_a_zero_version() {
+        for team in [json!({}), json!({"version":0}), json!({"version":-1})] {
+            assert_eq!(team_version(&team), None);
+        }
+        assert_eq!(team_version(&json!({"version":18})), Some(18));
+    }
     #[test]
     fn a_new_share_names_no_part_and_a_switch_sends_them_all() {
         assert_eq!(
