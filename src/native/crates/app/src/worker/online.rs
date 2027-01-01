@@ -219,85 +219,7 @@ pub(super) async fn online(
                 {
                     live.open_task(&k.space, &k.id);
                 }
-                // Read presence before applying this batch, including rapid
-                // disconnect/reconnect pairs delivered in the same frame.
-                let mut changes = HashMap::new();
-                for event in &frame.events {
-                    let space = event.payload["workspaceId"].as_str().unwrap_or_default();
-                    if event.kind == "session.updated" {
-                        let _ = out
-                            .send(Update::SessionChanged(event.payload.clone()))
-                            .await;
-                    }
-                    if event.kind == "machine.updated" {
-                        let _ = out
-                            .send(Update::MachineChanged(event.payload.clone()))
-                            .await;
-                    }
-                    if event.kind == "agent.connected"
-                        && let Some(on) = event.payload["connected"].as_bool()
-                    {
-                        let before = changes.insert(space, on).or_else(|| {
-                            latest
-                                .as_ref()?
-                                .state
-                                .workspaces
-                                .get(space)?
-                                .agent_connected
-                        });
-                        let _ = out
-                            .send(Update::Presence(
-                                space.into(),
-                                before,
-                                on,
-                                muted.iter().any(|m| m == space),
-                            ))
-                            .await;
-                    } else if let Some(mut toast) =
-                        crate::shell::stream_toast(&event.kind, &event.payload)
-                    {
-                        let rule = match toast.kind {
-                            "permission" => "agent.needsInput",
-                            "failed" => "agent.connection",
-                            _ => &event.kind,
-                        };
-                        if !crate::screens::account_notifications::muted(&session.id, space, rule)
-                            && (toast.kind == "failed" || !muted.iter().any(|m| m == space))
-                        {
-                            if toast.kind != "failed" {
-                                toast.workspace = frame
-                                    .state
-                                    .workspaces
-                                    .get(space)
-                                    .and_then(|w| w.name.clone())
-                                    .unwrap_or_default();
-                            }
-                            let _ = out.send(Update::StreamToast(toast)).await;
-                        }
-                    }
-                    if event.kind == "machine.updated" && state.current.is_some() {
-                        let _ = out.send(Update::CheckMachine).await;
-                    }
-                    if event.kind == "toolCall.activity"
-                        && state.team.is_empty()
-                        && let Some(k) = &state.current
-                        && event.payload["taskId"] == k.id
-                    {
-                        let _ = out
-                            .send(Update::ToolActivity(k.clone(), event.payload.clone()))
-                            .await;
-                    }
-                    if event.kind == "agent.session"
-                        && let Some(id) = event.payload["taskId"].as_str()
-                    {
-                        let _ = out
-                            .send(Update::AgentSession(
-                                id.into(),
-                                event.payload["state"] == "resuming",
-                            ))
-                            .await;
-                    }
-                }
+                publish_events(&frame, latest.as_deref(), &state, &session.id, &muted, out).await;
                 let previous = latest.replace(frame.clone());
                 if frame.events.iter().any(|e| e.kind.starts_with("pano.")) {
                     let _ = out.send(Update::Refresh).await;
@@ -311,43 +233,7 @@ pub(super) async fn online(
                     let _ = out.send(Update::TeamChanged(state.team.clone())).await;
                 }
                 if let Some(sender) = notifications {
-                    for event in &frame.events {
-                        let space = event.payload["workspaceId"].as_str().unwrap_or_default();
-                        if crate::screens::account_notifications::muted(
-                            &session.id,
-                            space,
-                            &event.kind,
-                        ) {
-                            continue;
-                        }
-                        sender.task_event(
-                            &event.kind,
-                            &event.payload,
-                            &|id| {
-                                let ws = frame.state.workspaces.get(id);
-                                let name = ws.and_then(|w| w.name.clone()).unwrap_or_default();
-                                if event.kind == "reply.received"
-                                    && let Some(agent) = event.payload["messages"]
-                                        .as_array()
-                                        .and_then(|ms| ms.last())
-                                        .and_then(|m| m["agent"].as_str())
-                                        .filter(|s| !s.is_empty())
-                                {
-                                    let space = ws.and_then(|w| records::workspace((**w).clone()));
-                                    return format!(
-                                        "{} · {name}",
-                                        crate::conversation::agent_name(
-                                            space.as_ref(),
-                                            &agent_names,
-                                            agent
-                                        )
-                                    );
-                                }
-                                name
-                            },
-                            &muted,
-                        );
-                    }
+                    notify(sender, &frame, &session.id, &agent_names, &muted);
                 }
                 if frame.state.status == Status::Expired
                     || frame.errors.iter().any(|e| matches!(e, Error::Expired))
@@ -578,12 +464,11 @@ pub(super) async fn online(
                                 let shares = reply.workspaces.unwrap_or_default();
                                 let spaces = shares
                                     .iter()
-                                    .cloned()
                                     .filter_map(|w| {
                                         Some(Space {
-                                            id: w.id?,
-                                            name: w.name?,
-                                            parent: w.fork_of_id.unwrap_or_default(),
+                                            id: w.id.clone()?,
+                                            name: w.name.clone()?,
+                                            parent: w.fork_of_id.clone().unwrap_or_default(),
                                             connected: w
                                                 .additional
                                                 .get("agentConnected")
@@ -619,51 +504,7 @@ pub(super) async fn online(
                         if state.team.is_empty() {
                             live.open_task(&k.space, &k.id);
                             live.mark_read(&k.id);
-                            let api = api.clone();
-                            identities.spawn(async move {
-                                let (skills, workspace, account) = tokio::join!(
-                                    r::get_workspaces_id_skills(&k.space).send(&api),
-                                    r::get_workspaces_id_presets(&k.space).send(&api),
-                                    r::get_account_presets().send(&api)
-                                );
-                                let mut menu = Suggestions::default();
-                                for entry in skills.ok().and_then(|r| r.skills).unwrap_or_default()
-                                {
-                                    if entry.enabled == Some(false) {
-                                        continue;
-                                    }
-                                    let Some(name) = entry.name.as_ref().filter(|n| !n.is_empty())
-                                    else {
-                                        continue;
-                                    };
-                                    let cmd = records::slash(name);
-                                    let description = serde_json::json!(entry)["description"]
-                                        .as_str()
-                                        .unwrap_or_default()
-                                        .to_owned();
-                                    menu.details
-                                        .insert(cmd.clone(), (description, "skill".into()));
-                                    menu.skills.push(cmd);
-                                }
-                                if teams
-                                    && let Ok(group) =
-                                        r::get_workspaces_id_team_skills(&k.space).send(&api).await
-                                {
-                                    add_team_skills(
-                                        &mut menu.skills,
-                                        group.skills.unwrap_or_default(),
-                                    );
-                                }
-                                menu.presets(
-                                    &serde_json::json!(workspace.ok().and_then(|v| v.presets)),
-                                    "Workspace preset",
-                                );
-                                menu.presets(
-                                    &serde_json::json!(account.ok().and_then(|v| v.presets)),
-                                    "Account preset",
-                                );
-                                Some(Update::Suggestions(k, menu))
-                            });
+                            identities.spawn(suggestions(api.clone(), k, teams));
                         } else {
                             use client::live::DetailRead;
                             let detail =
@@ -883,4 +724,209 @@ pub(super) async fn online(
         }
     }
     Ok(None)
+}
+
+async fn publish_events(
+    frame: &Frame,
+    previous: Option<&Frame>,
+    state: &Stream,
+    profile: &str,
+    muted: &[String],
+    out: &Sender<Update>,
+) {
+    // Read presence before applying this batch, including rapid
+    // disconnect/reconnect pairs delivered in the same frame.
+    let mut changes = HashMap::new();
+    for event in &frame.events {
+        let space = event.payload["workspaceId"].as_str().unwrap_or_default();
+        if event.kind == "session.updated" {
+            let _ = out
+                .send(Update::SessionChanged(event.payload.clone()))
+                .await;
+        }
+        if event.kind == "machine.updated" {
+            let _ = out
+                .send(Update::MachineChanged(event.payload.clone()))
+                .await;
+        }
+        if event.kind == "agent.connected"
+            && let Some(on) = event.payload["connected"].as_bool()
+        {
+            let before = changes
+                .insert(space, on)
+                .or_else(|| previous?.state.workspaces.get(space)?.agent_connected);
+            let _ = out
+                .send(Update::Presence(
+                    space.into(),
+                    before,
+                    on,
+                    muted.iter().any(|m| m == space),
+                ))
+                .await;
+        } else if let Some(mut toast) = crate::shell::stream_toast(&event.kind, &event.payload) {
+            let rule = match toast.kind {
+                "permission" => "agent.needsInput",
+                "failed" => "agent.connection",
+                _ => &event.kind,
+            };
+            if !crate::screens::account_notifications::muted(profile, space, rule)
+                && (toast.kind == "failed" || !muted.iter().any(|m| m == space))
+            {
+                if toast.kind != "failed" {
+                    toast.workspace = frame
+                        .state
+                        .workspaces
+                        .get(space)
+                        .and_then(|w| w.name.clone())
+                        .unwrap_or_default();
+                }
+                let _ = out.send(Update::StreamToast(toast)).await;
+            }
+        }
+        if event.kind == "machine.updated" && state.current.is_some() {
+            let _ = out.send(Update::CheckMachine).await;
+        }
+        if event.kind == "toolCall.activity"
+            && state.team.is_empty()
+            && let Some(k) = &state.current
+            && event.payload["taskId"] == k.id
+        {
+            let _ = out
+                .send(Update::ToolActivity(k.clone(), event.payload.clone()))
+                .await;
+        }
+        if event.kind == "agent.session"
+            && let Some(id) = event.payload["taskId"].as_str()
+        {
+            let _ = out
+                .send(Update::AgentSession(
+                    id.into(),
+                    event.payload["state"] == "resuming",
+                ))
+                .await;
+        }
+    }
+}
+
+fn notify(
+    sender: &system::Events,
+    frame: &Frame,
+    profile: &str,
+    agent_names: &[(String, String)],
+    muted: &[String],
+) {
+    for event in &frame.events {
+        let space = event.payload["workspaceId"].as_str().unwrap_or_default();
+        if crate::screens::account_notifications::muted(profile, space, &event.kind) {
+            continue;
+        }
+        sender.task_event(
+            &event.kind,
+            &event.payload,
+            &|id| {
+                let ws = frame.state.workspaces.get(id);
+                let name = ws.and_then(|w| w.name.clone()).unwrap_or_default();
+                if event.kind == "reply.received"
+                    && let Some(agent) = event.payload["messages"]
+                        .as_array()
+                        .and_then(|ms| ms.last())
+                        .and_then(|m| m["agent"].as_str())
+                        .filter(|s| !s.is_empty())
+                {
+                    let space = ws.and_then(|w| records::workspace((**w).clone()));
+                    return format!(
+                        "{} · {name}",
+                        crate::conversation::agent_name(space.as_ref(), agent_names, agent)
+                    );
+                }
+                name
+            },
+            muted,
+        );
+    }
+}
+
+// Each source is optional. Losing one must not hide the other suggestions.
+async fn suggestions(api: Api, k: Key, teams: bool) -> Option<Update> {
+    let (skills, workspace, account) = tokio::join!(
+        r::get_workspaces_id_skills(&k.space).send(&api),
+        r::get_workspaces_id_presets(&k.space).send(&api),
+        r::get_account_presets().send(&api)
+    );
+    let mut menu = Suggestions::default();
+    for entry in skills.ok().and_then(|r| r.skills).unwrap_or_default() {
+        if entry.enabled == Some(false) {
+            continue;
+        }
+        let Some(name) = entry.name.as_ref().filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let cmd = records::slash(name);
+        let description = serde_json::json!(entry)["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        menu.details
+            .insert(cmd.clone(), (description, "skill".into()));
+        menu.skills.push(cmd);
+    }
+    if teams && let Ok(group) = r::get_workspaces_id_team_skills(&k.space).send(&api).await {
+        add_team_skills(&mut menu.skills, group.skills.unwrap_or_default());
+    }
+    menu.presets(
+        &serde_json::json!(workspace.ok().and_then(|v| v.presets)),
+        "Workspace preset",
+    );
+    menu.presets(
+        &serde_json::json!(account.ok().and_then(|v| v.presets)),
+        "Account preset",
+    );
+    Some(Update::Suggestions(k, menu))
+}
+
+#[tokio::test]
+async fn presence_uses_the_previous_event_within_a_batch() {
+    let mut previous = Frame {
+        state: Default::default(),
+        events: vec![],
+        errors: vec![],
+    };
+    previous.state.workspaces.insert(
+        "w".into(),
+        Arc::new(r::Workspace {
+            agent_connected: Some(true),
+            ..Default::default()
+        }),
+    );
+    let events = [false, true].map(|connected| client::live::Event {
+        kind: "agent.connected".into(),
+        payload: serde_json::json!({"workspaceId":"w", "connected":connected}),
+        team: None,
+        sequence: None,
+    });
+    let frame = Frame {
+        state: Default::default(),
+        events: events.into(),
+        errors: vec![],
+    };
+    let (tx, rx) = async_channel::unbounded();
+    publish_events(
+        &frame,
+        Some(&previous),
+        &Stream::default(),
+        "profile",
+        &["w".into()],
+        &tx,
+    )
+    .await;
+    for expected in [false, true] {
+        let Ok(Update::Presence(id, before, connected, muted)) = rx.try_recv() else {
+            panic!("missing presence update");
+        };
+        assert_eq!(id, "w");
+        assert_eq!(before, Some(!expected));
+        assert_eq!(connected, expected);
+        assert!(muted);
+    }
+    assert!(rx.is_empty());
 }
