@@ -99,7 +99,8 @@ pub(super) fn markdown_files(
     });
     let (document, v) = state.update(cx, |(document, v), _| {
         *document = document.update_pano(&md);
-        v.pano = true;
+        v.pano = doc.is_some();
+        v.markdown_size = doc.is_none().then_some(13.);
         v.palette = palette;
         v.send = send;
         (document.clone(), v.clone())

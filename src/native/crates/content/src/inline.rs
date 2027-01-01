@@ -406,12 +406,12 @@ impl Element for Paragraph {
     ) -> Vec<AnyElement> {
         let mut children = vec![];
         let dark = self.style.palette.stage == ui::theme::DARK.stage && !self.style.paper;
-        let baseline = w.text_system().baseline_offset(
-            cx.text_system()
-                .resolve_font(&face(false, self.style.weight)),
-            m.em,
-            m.height,
-        );
+        // Use the shaped line's metrics, as StyledText does. Some platforms
+        // report the font descent with the opposite sign from the line's.
+        let mut base = TextStyle::default().to_run(1);
+        base.font = face(false, self.style.weight);
+        let body = w.text_system().layout_line("M", m.em, &[base], None);
+        let baseline = (m.height + body.ascent - body.descent) * 0.5;
         m.wrap(bounds.size.width, |row, y| {
             let mut pos = bounds.origin + point(px(0.), y);
             let first = self.line.runs.partition_point(|(r, _)| r.end <= row.start);
@@ -516,5 +516,127 @@ impl Element for Paragraph {
         for child in children {
             child.paint(w, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Document, View};
+    use ::core::prelude::v1::test;
+
+    #[test]
+    fn only_nonblank_code_and_link_ends_have_actions() {
+        let doc = Document::parse("`  ` [`a` and **b**](https://example.org) `é`\n\n```\nx\n```");
+        let actions: Vec<_> = doc
+            .blocks
+            .iter()
+            .flat_map(|(_, block)| {
+                let line = &block.line;
+                (0..line.runs.len()).filter_map(move |i| action(line, i))
+            })
+            .collect();
+        assert_eq!(actions, ["https://example.org", "é"]);
+    }
+
+    struct Example {
+        view: View,
+        document: Document,
+        width: f32,
+    }
+
+    impl Render for Example {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(self.width))
+                .child(self.document.view(&self.view))
+        }
+    }
+
+    #[gpui::test]
+    fn action_follows_code_and_precedes_the_next_character(cx: &mut TestAppContext) {
+        // Exercise the installed Linux font backend as well as the portable
+        // test layout used on hosts without a display.
+        #[cfg(target_os = "linux")]
+        let mut real = TestAppContext::build_with_text_system(
+            cx.dispatcher.clone(),
+            None,
+            gpui_platform::current_platform(true).text_system(),
+        );
+        #[cfg(target_os = "linux")]
+        let cx = &mut real;
+        ui::fonts::install(cx.text_system());
+        let (article, cx) = cx.add_window_view(|_, cx| Example {
+            view: View::new(ui::theme::LIGHT, Rc::new(|_, _, _| {}), cx),
+            document: Document::default(),
+            width: 500.,
+        });
+        for (source, em) in [
+            ("Use `routes.rs`, then check", 13.),
+            ("Read `routes.rs`.", 14.),
+            ("## See `routes.rs`, too", 13.),
+            ("- Try `routes.rs` next", 13.),
+            ("**Use `routes.rs`!**", 12.),
+            ("[`routes.rs`](https://example.org), now", 13.),
+            ("| File |\n|---|\n| `routes.rs`. |", 13.),
+            ("| `routes.rs`, etc |\n|---|\n| body |", 14.),
+            ("End of line `routes.rs`", 11.),
+            ("See `routes.rs`\nnext", 15.),
+            ("Check `rust-skills` and `routes.rs`, too.", 13.),
+            ("Try `a_very_long_identifier_ending_in_routes.rs`.", 10.),
+        ] {
+            for (zoom, theme) in [
+                (0.8, ui::theme::LIGHT),
+                (1., ui::theme::DARK),
+                (1.5, ui::theme::LIGHT),
+            ] {
+                ui::scale::configure(zoom, 1.);
+                for width in [133., 520.] {
+                    cx.update(|w, cx| {
+                        article.update(cx, |article, cx| {
+                            article.document = Document::parse(source);
+                            article.width = width;
+                            article.view.palette = theme;
+                            article.view.markdown_size = Some(em);
+                            cx.notify();
+                        });
+                        w.refresh();
+                    });
+                    cx.run_until_parked();
+                    cx.update(|w, cx| w.draw(cx).clear(cx));
+                    let button = cx.debug_bounds("inline-copy-button").expect(source);
+                    cx.simulate_click(point(px(1.), button.center().y), Default::default());
+                    cx.update(|_, cx| {
+                        let selection = article.read(cx).view.selection.borrow();
+                        let text = &selection.text;
+                        let end = text.plain.find("routes.rs").expect(source) + "routes.rs".len();
+                        let lines = text.lines.borrow();
+                        let (_, code) = lines
+                            .iter()
+                            .find(|(at, l)| *at + l.len() == end)
+                            .expect(source);
+                        let last = code.position_for_index(code.len()).unwrap();
+                        let context =
+                            format!("{source} zoom={zoom} width={width} {last:?} {button:?}");
+                        assert!(last.x <= button.left(), "{context}");
+                        assert!(
+                            (last.y + code.line_height() * 0.5 - button.center().y).abs()
+                                < code.line_height() * 0.5,
+                            "{context}"
+                        );
+                        assert!(button.right() <= px(width) + gpui::px(1.), "{context}");
+                        if let Some((_, after)) = lines.iter().find(|(at, _)| *at == end) {
+                            let next = after.position_for_index(0).unwrap();
+                            assert!(
+                                next.y >= button.bottom() || next.x >= button.right(),
+                                "{context} {next:?}"
+                            );
+                            assert_eq!(code.line_height(), after.line_height());
+                        }
+                    });
+                }
+            }
+        }
+        ui::scale::configure(1., 1.);
     }
 }

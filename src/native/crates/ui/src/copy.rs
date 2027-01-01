@@ -127,7 +127,13 @@ impl RenderOnce for CopyButton {
         };
         let mut button = self
             .base
-            .debug_selector(|| "copy-button".into())
+            .debug_selector(move || {
+                if self.inline.is_some() {
+                    "inline-copy-button".into()
+                } else {
+                    "copy-button".into()
+                }
+            })
             .aria_label(label.clone())
             .tooltip(crate::tooltip::title(label.clone()))
             .child(crate::motion::feedback(

@@ -384,6 +384,7 @@ impl Desktop {
                     );
                     view.palette.ink = secondary(p);
                     view.conversation = true;
+                    view.markdown_size = Some(12.);
                     body = body.child(
                         doc.view(&view)
                             .flex_none()

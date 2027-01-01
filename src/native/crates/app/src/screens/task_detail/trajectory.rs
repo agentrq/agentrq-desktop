@@ -1073,6 +1073,7 @@ fn detail(
                     )
                 });
                 view.palette = p;
+                view.markdown_size = Some(13.);
                 body = body.child(doc.view(view));
             }
         } else if tr.tab == "Diff" {

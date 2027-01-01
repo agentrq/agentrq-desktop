@@ -112,7 +112,7 @@ fn select_in(view: &Rc<RefCell<Selection>>) {
 fn selected_in(view: &Rc<RefCell<Selection>>) -> bool {
     SELECTED.get() == Rc::as_ptr(view) as usize
 }
-/// A drawn document's text, and the ranges of it that are controls.
+/// A drawn document contains just its selectable text, without the controls.
 #[derive(Default)]
 struct Copyable {
     plain: String,
@@ -895,6 +895,16 @@ mod view_tests {
                 "See notes now",
             ),
             ("See `café` now", "café", "See café now"),
+            (
+                "Use `rust-skills` and `routes.rs`, too.",
+                "routes.rs",
+                "Use rust-skills and routes.rs, too.",
+            ),
+            (
+                "Open [`code`](https://example.org).",
+                "https://example.org",
+                "Open code.",
+            ),
             ("| A | B |\n|---|---|\n| x | y |", "A\tB\nx\ty", ""),
             (
                 "```mermaid\ngraph LR\nA --> B\n```",
@@ -914,7 +924,13 @@ mod view_tests {
             });
             cx.simulate_accessibility_activation();
             cx.update(|w, cx| w.draw(cx).clear(cx));
-            let b = cx.debug_bounds("copy-button").unwrap();
+            let b = cx
+                .debug_bounds(if plain.is_empty() {
+                    "copy-button"
+                } else {
+                    "inline-copy-button"
+                })
+                .unwrap();
             let clipboard = |cx: &gpui::VisualTestContext| {
                 cx.read_from_clipboard()
                     .and_then(|item| item.text())

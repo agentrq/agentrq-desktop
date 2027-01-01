@@ -727,7 +727,9 @@ impl Card {
             "Text" => {
                 if let Some(doc) = &n.document {
                     let mut text = v.clone();
-                    text.markdown_size = Some(if c["variant"] == "caption" {
+                    text.markdown_size = Some(if v.markdown_size == Some(10.) {
+                        10.
+                    } else if c["variant"] == "caption" {
                         11.
                     } else if v.pano {
                         14.
@@ -864,6 +866,7 @@ impl Card {
                     ),
                     None => {
                         let mut inner = v.clone();
+                        inner.markdown_size = Some(10.);
                         inner.palette.ink = colors.ink;
                         inner.palette.button = colors.ink;
                         n.children.first().map(|&j| {

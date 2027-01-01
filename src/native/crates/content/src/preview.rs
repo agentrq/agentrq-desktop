@@ -133,6 +133,10 @@ impl Preview {
                 } else {
                     rendered.as_ref().unwrap_or(source)
                 };
+                let mut page = v.clone();
+                if !raw && *label == "Markdown" {
+                    page.markdown_size = Some(15.);
+                }
                 let csv = !raw && *label == "CSV";
                 let code = !raw && *label == "Raw";
                 let wide = width >= 640.;
@@ -156,7 +160,7 @@ impl Preview {
                                         .px(px(if wide { 40. } else { 20. }))
                                         .py(px(padding))
                                 })
-                                .child(doc.view(v)),
+                                .child(doc.view(&page)),
                         ),
                 )
             }

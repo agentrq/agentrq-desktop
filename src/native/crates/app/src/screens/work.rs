@@ -948,6 +948,7 @@ fn document(body: &str, raw: bool, p: Palette, cx: &mut Cx) -> Div {
         cx,
     );
     inline_image::install(&mut view, cx, vec![]);
+    view.markdown_size = Some(13.);
     content::Document::parse(body).view(&view)
 }
 

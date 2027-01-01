@@ -1606,6 +1606,7 @@ impl Desktop {
         });
         view.palette = p;
         view.conversation = true;
+        view.palette.ink = if self.dark { 0xe4e4e7 } else { 0x1e2939 };
         // Text selected in an agent's message gets Quote and Copy.
         view.tools = !m.mine && m.metadata["type"] != "permission_request";
         // Asked only of the message with the toolbar: it scans the task list.
@@ -1873,7 +1874,7 @@ impl Desktop {
                 cx,
             ));
         } else if raw {
-            block = block.child(view.plain("body", &m.text, p.ink))
+            block = block.child(view.plain("body", &m.text, view.palette.ink))
         } else if crate::questions::expired(m) {
             block = block.child(text(
                 "The agent stopped waiting for this answer. It has to ask again.",
