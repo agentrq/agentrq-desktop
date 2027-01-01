@@ -5098,7 +5098,7 @@ pub fn patch_teams_team_projects_id(
     team: &str,
     id: &str,
     body: &ProjectRequest,
-) -> Request<ProjectResponse> {
+) -> Request<Project> {
     Request::new(
         Method::PATCH,
         "/api/v1/teams/{team}/projects/{id}",
@@ -5119,7 +5119,7 @@ pub fn post_teams_team_projects_id_milestones(
     team: &str,
     id: &str,
     body: &MilestoneRequest,
-) -> Request<ProjectResponse> {
+) -> Request<ProjectMilestone> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/projects/{id}/milestones",
@@ -5133,7 +5133,7 @@ pub fn patch_teams_team_projects_id_milestones_milestone(
     id: &str,
     milestone: &str,
     body: &MilestoneRequest,
-) -> Request<ProjectResponse> {
+) -> Request<ProjectMilestone> {
     Request::new(
         Method::PATCH,
         "/api/v1/teams/{team}/projects/{id}/milestones/{milestone}",
@@ -5146,7 +5146,7 @@ pub fn delete_teams_team_projects_id_milestones_milestone(
     team: &str,
     id: &str,
     milestone: &str,
-) -> Request<ProjectResponse> {
+) -> Request<()> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/projects/{id}/milestones/{milestone}",
@@ -5158,7 +5158,7 @@ pub fn post_teams_team_projects_id_links(
     team: &str,
     id: &str,
     body: &ProjectLinkRequest,
-) -> Request<ProjectResponse> {
+) -> Request<ProjectLink> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/projects/{id}/links",
@@ -5167,11 +5167,7 @@ pub fn post_teams_team_projects_id_links(
     .json(body)
 }
 /// DELETE /api/v1/teams/{team}/projects/{id}/links/{link} — removeProjectLink
-pub fn delete_teams_team_projects_id_links_link(
-    team: &str,
-    id: &str,
-    link: &str,
-) -> Request<ProjectResponse> {
+pub fn delete_teams_team_projects_id_links_link(team: &str, id: &str, link: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/projects/{id}/links/{link}",
@@ -5183,7 +5179,7 @@ pub fn post_teams_team_projects_id_workspaces(
     team: &str,
     id: &str,
     body: &ProjectWorkspaceRequest,
-) -> Request<ProjectResponse> {
+) -> Request<ProjectWorkspace> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/projects/{id}/workspaces",
@@ -5196,7 +5192,7 @@ pub fn delete_teams_team_projects_id_workspaces_workspace(
     team: &str,
     id: &str,
     workspace: &str,
-) -> Request<ProjectResponse> {
+) -> Request<()> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/projects/{id}/workspaces/{workspace}",
@@ -5246,11 +5242,7 @@ pub fn post_teams_team_issues_id_work(
     .json(body)
 }
 /// DELETE /api/v1/teams/{team}/issues/{id}/tasks/{task} — unlinkIssueTask
-pub fn delete_teams_team_issues_id_tasks_task(
-    team: &str,
-    id: &str,
-    task: &str,
-) -> Request<IssueResponse> {
+pub fn delete_teams_team_issues_id_tasks_task(team: &str, id: &str, task: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/issues/{id}/tasks/{task}",
@@ -5262,7 +5254,7 @@ pub fn post_teams_team_issues_id_links(
     team: &str,
     id: &str,
     body: &IssueLinkRequest,
-) -> Request<IssueResponse> {
+) -> Request<IssueLink> {
     Request::new(
         Method::POST,
         "/api/v1/teams/{team}/issues/{id}/links",
@@ -5271,11 +5263,7 @@ pub fn post_teams_team_issues_id_links(
     .json(body)
 }
 /// DELETE /api/v1/teams/{team}/issues/{id}/links/{link} — removeIssueLink
-pub fn delete_teams_team_issues_id_links_link(
-    team: &str,
-    id: &str,
-    link: &str,
-) -> Request<IssueResponse> {
+pub fn delete_teams_team_issues_id_links_link(team: &str, id: &str, link: &str) -> Request<()> {
     Request::new(
         Method::DELETE,
         "/api/v1/teams/{team}/issues/{id}/links/{link}",

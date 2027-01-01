@@ -748,7 +748,7 @@ async fn projects_milestones_links_and_workspaces() {
             )
         },
         json!({"version":1,"summary":""}),
-        detail,
+        r#"{"id":"p","version":2}"#,
     )
     .await;
     check(
@@ -765,7 +765,7 @@ async fn projects_milestones_links_and_workspaces() {
             )
         },
         json!({"name":"First"}),
-        r#"{"milestones":[{"id":"m","version":1}]}"#,
+        r#"{"id":"m","version":1}"#,
     )
     .await;
     check(
@@ -784,7 +784,7 @@ async fn projects_milestones_links_and_workspaces() {
             )
         },
         json!({"name":"Next","version":1}),
-        r#"{"milestones":[{"id":"m","version":2}]}"#,
+        r#"{"id":"m","version":2}"#,
     )
     .await;
     check(
@@ -792,7 +792,7 @@ async fn projects_milestones_links_and_workspaces() {
         "teams/t/projects/p/milestones/m?version=2",
         || delete_teams_team_projects_id_milestones_milestone("t", "p", "m").query("version", 2),
         Value::Null,
-        r#"{"milestones":[]}"#,
+        "",
     )
     .await;
     check(
@@ -809,7 +809,7 @@ async fn projects_milestones_links_and_workspaces() {
             )
         },
         json!({"docId":"d"}),
-        r#"{"links":[{"id":"l"}]}"#,
+        r#"{"id":"l"}"#,
     )
     .await;
     check(
@@ -817,7 +817,7 @@ async fn projects_milestones_links_and_workspaces() {
         "teams/t/projects/p/links/l",
         || delete_teams_team_projects_id_links_link("t", "p", "l"),
         Value::Null,
-        r#"{"links":[]}"#,
+        "",
     )
     .await;
     check(
@@ -834,7 +834,7 @@ async fn projects_milestones_links_and_workspaces() {
             )
         },
         json!({"workspaceId":"w"}),
-        r#"{"workspaces":[{"workspaceId":"w"}]}"#,
+        r#"{"workspaceId":"w"}"#,
     )
     .await;
     check(
@@ -842,7 +842,7 @@ async fn projects_milestones_links_and_workspaces() {
         "teams/t/projects/p/workspaces/w",
         || delete_teams_team_projects_id_workspaces_workspace("t", "p", "w"),
         Value::Null,
-        r#"{"workspaces":[]}"#,
+        "",
     )
     .await;
     check(
@@ -934,7 +934,7 @@ async fn issues_tasks_links_blockers_and_history() {
         "teams/t/issues/i/tasks/a",
         || delete_teams_team_issues_id_tasks_task("t", "i", "a"),
         Value::Null,
-        detail,
+        "",
     )
     .await;
     check(
@@ -951,7 +951,7 @@ async fn issues_tasks_links_blockers_and_history() {
             )
         },
         json!({"url":"https://example.org"}),
-        r#"{"links":[{"id":"l"}]}"#,
+        r#"{"id":"l"}"#,
     )
     .await;
     check(
@@ -959,7 +959,7 @@ async fn issues_tasks_links_blockers_and_history() {
         "teams/t/issues/i/links/l",
         || delete_teams_team_issues_id_links_link("t", "i", "l"),
         Value::Null,
-        r#"{"links":[]}"#,
+        "",
     )
     .await;
     check(
