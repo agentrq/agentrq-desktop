@@ -5,7 +5,30 @@
 //! The file stays local between checking and approval. Confirmation sends
 //! exactly the checked bytes, even if the selected file has since changed.
 use super::account::*;
-use std::{io::Read, path::Path, sync::Arc};
+use std::{io::Read, path::PathBuf, sync::Arc};
+
+// Only an explicit cancellation is silent. A missing desktop file
+// chooser or a dropped channel must leave a visible, retryable error.
+pub(super) fn picked<T, E: std::fmt::Display, C>(
+    result: std::result::Result<std::result::Result<Option<T>, E>, C>,
+) -> std::result::Result<Option<T>, String> {
+    result
+        .map_err(|_| "The file dialog closed unexpectedly. Try again.".to_owned())?
+        .map_err(|e| format!("Could not open the file dialog. {e}"))
+}
+
+#[test]
+fn picker_cancellation_is_distinct_from_failure() {
+    let pick = picked::<u8, &str, ()>;
+    assert_eq!(pick(Ok(Ok(Some(1)))), Ok(Some(1)));
+    assert_eq!(pick(Ok(Ok(None))), Ok(None));
+    assert!(pick(Err(())).unwrap_err().contains("unexpectedly"));
+    assert!(
+        pick(Ok(Err("No portal")))
+            .unwrap_err()
+            .contains("No portal")
+    );
+}
 
 const DEFAULT_LIMIT: u64 = 16 << 20;
 const MAX_LIMIT: u64 = 128 << 20;
@@ -308,45 +331,58 @@ impl Page {
                 "Export my data"
             },
             cx,
-            move |_, _, cx| {
-                let pick = cx
-                    .prompt_for_new_path(Path::new("."), Some(&format!("agentrq-{kind}.json.gz")));
+            move |page, _, cx| {
+                let route = page.path.clone();
+                let folder = std::env::home_dir().unwrap_or_else(|| PathBuf::from("."));
+                let pick =
+                    cx.prompt_for_new_path(&folder, Some(&format!("agentrq-{kind}.json.gz")));
                 let req = match &team {
                     Some(id) => r::get_data_kind_export("team").query("of", id),
                     None => r::get_account_export(),
                 };
                 cx.spawn(async move |page, cx| {
-                    if let Ok(Ok(Some(path))) = pick.await {
-                        let _ = page.update(cx, |p, cx| {
-                            p.run(
-                                move |api, account| async move {
-                                    let reply = if account.is_empty() {
-                                        req
-                                    } else {
-                                        req.account(&account)
-                                    }
-                                    .response(&api)
-                                    .await?;
-                                    crate::attachment::save(&path, &reply.body)?;
-                                    Ok(json!(
-                                        reply
-                                            .notes
-                                            .iter()
-                                            .map(|n| n.text.clone())
-                                            .collect::<Vec<_>>()
-                                    ))
-                                },
-                                |p, notes, _| {
-                                    p.message = format!(
-                                        "Export saved. {}",
-                                        list(&notes).iter().map(s).collect::<Vec<_>>().join(" ")
-                                    )
-                                },
-                                cx,
-                            );
-                            cx.notify()
-                        });
-                    }
+                    let choice = picked(pick.await);
+                    let _ = page.update(cx, |p, cx| {
+                        if p.path != route {
+                            return;
+                        }
+                        let path = match choice {
+                            Ok(Some(path)) => path,
+                            Ok(None) => return,
+                            Err(message) => {
+                                p.error = message;
+                                cx.notify();
+                                return;
+                            }
+                        };
+                        p.run(
+                            move |api, account| async move {
+                                let reply = if account.is_empty() {
+                                    req
+                                } else {
+                                    req.account(&account)
+                                }
+                                .response(&api)
+                                .await?;
+                                crate::attachment::save(&path, &reply.body)?;
+                                Ok(json!(
+                                    reply
+                                        .notes
+                                        .iter()
+                                        .map(|n| n.text.clone())
+                                        .collect::<Vec<_>>()
+                                ))
+                            },
+                            |p, notes, _| {
+                                p.message = format!(
+                                    "Export saved. {}",
+                                    list(&notes).iter().map(s).collect::<Vec<_>>().join(" ")
+                                )
+                            },
+                            cx,
+                        );
+                        cx.notify()
+                    });
                 })
                 .detach();
             },
@@ -725,7 +761,8 @@ impl Page {
                 "Import data"
             },
             cx,
-            move |_, _, cx| {
+            move |page, _, cx| {
+                let route = page.path.clone();
                 let pick = cx.prompt_for_paths(gpui::PathPromptOptions {
                     files: true,
                     directories: false,
@@ -733,14 +770,27 @@ impl Page {
                     prompt: None,
                 });
                 cx.spawn(async move |page, cx| {
-                    if let Ok(Ok(Some(mut paths))) = pick.await
-                        && let Some(path) = paths.pop()
-                    {
+                    let paths = match picked(pick.await) {
+                        Ok(paths) => paths,
+                        Err(message) => {
+                            let _ = page.update(cx, |p, cx| {
+                                if p.path == route {
+                                    p.error = message;
+                                    cx.notify();
+                                }
+                            });
+                            return;
+                        }
+                    };
+                    if let Some(path) = paths.and_then(|mut paths| paths.pop()) {
                         let data = cx
                             .background_executor()
                             .spawn(async move { bounded(std::fs::File::open(path)?, limit) })
                             .await;
                         let _ = page.update(cx, |p, cx| {
+                            if p.path != route {
+                                return;
+                            }
                             match data {
                                 Ok(bytes) => p.upload(team, Arc::new(bytes), None, cx),
                                 Err(Error::TooLarge) => p.error = TOO_LARGE.into(),

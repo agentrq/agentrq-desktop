@@ -81,9 +81,17 @@ fn upload(_o: &mut Ops, key: String, cx: &mut Cx) {
         prompt: Some("Choose a hook".into()),
     });
     cx.spawn(async move |weak, cx| {
-        if let Ok(Ok(Some(paths))) = pick.await
-            && let Some(path) = paths.into_iter().next()
-        {
+        let paths = match crate::screens::account_files::picked(pick.await) {
+            Ok(paths) => paths,
+            Err(message) => {
+                let _ = weak.update(cx, |o, cx| {
+                    o.error = message;
+                    cx.notify();
+                });
+                return;
+            }
+        };
+        if let Some(path) = paths.and_then(|mut paths| paths.pop()) {
             let _ = weak.update(cx, |o, cx| {
                 o.request(
                     cx,
