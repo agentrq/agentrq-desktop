@@ -442,7 +442,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .into_any_element()
             }));
         }
-        if deliveries.len() % 50 == 0 && o.data["end"] != true {
+        if deliveries.len().is_multiple_of(50) && o.data["end"] != true {
             page = page.child(o.action("more", "Load more", cx, more))
         }
         return page;

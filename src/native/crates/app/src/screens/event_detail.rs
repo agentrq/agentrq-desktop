@@ -438,6 +438,52 @@ impl Ops {
         }
         self.choice(key, label, choices, cx)
     }
+    fn payload_hint(&self, project: bool, dark: bool) -> Div {
+        let editor = self.fields["body"].clone();
+        let sky = if dark { 0xb8e6fe } else { 0x00598a };
+        const INFO: &str = r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM11 6h2v2h-2zM10 10h3v6h1v2h-4v-2h1v-4h-1z"/>"#;
+        wrap()
+            .gap_y(px(4.))
+            .mt(px(-16.))
+            .px(px(12.))
+            .py(px(8.))
+            .border_1()
+            .border_color(rgb(if dark { 0x12506b } else { 0xb8e6fe }))
+            .bg(rgb(if dark { 0x162630 } else { 0xf0f9ff }))
+            .rounded(px(8.))
+            .child(icon(INFO, 16., sky))
+            .child(
+                text(
+                    if project {
+                        "This issue won't include what the event carried."
+                    } else {
+                        "This task won't include what the event carried."
+                    },
+                    12.,
+                    16.,
+                    sky,
+                )
+                .flex_1()
+                .min_w(px(192.)),
+            )
+            .child(
+                button(
+                    "insert-missing-payload",
+                    "Insert the payload",
+                    self.p,
+                    move |_, w, cx| {
+                        cx.stop_propagation();
+                        editor.update(cx, |e, cx| {
+                            e.replace_text_in_range(None, "{{EVENT_PAYLOAD}}", w, cx)
+                        });
+                        w.focus(&editor.focus_handle(cx), cx)
+                    },
+                )
+                .underline()
+                .child(text("Insert the payload", 12., 16., sky).font_weight(FontWeight::BOLD)),
+            )
+    }
+
     pub(super) fn task_form(&mut self, cx: &mut Cx) -> Div {
         let item = self.item.clone();
         let mut targets: Vec<_> = list(&self.data["workspaces"])
@@ -711,57 +757,8 @@ impl Ops {
                 );
             }
         }
-        if !step {
-            if !self.val("body", cx).contains("{{EVENT_PAYLOAD}}") {
-                let editor = self.fields["body"].clone();
-                let sky = if dark { 0xb8e6fe } else { 0x00598a };
-                const INFO: &str = r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM11 6h2v2h-2zM10 10h3v6h1v2h-4v-2h1v-4h-1z"/>"#;
-                form = form.child(
-                    wrap()
-                        .gap_y(px(4.))
-                        .mt(px(-16.))
-                        .px(px(12.))
-                        .py(px(8.))
-                        .border_1()
-                        .border_color(rgb(if dark { 0x12506b } else { 0xb8e6fe }))
-                        .bg(rgb(if dark { 0x162630 } else { 0xf0f9ff }))
-                        .rounded(px(8.))
-                        .child(icon(INFO, 16., sky))
-                        .child(
-                            text(
-                                if project {
-                                    "This issue won't include what the event carried."
-                                } else {
-                                    "This task won't include what the event carried."
-                                },
-                                12.,
-                                16.,
-                                sky,
-                            )
-                            .flex_1()
-                            .min_w(px(192.)),
-                        )
-                        .child(
-                            button(
-                                "insert-missing-payload",
-                                "Insert the payload",
-                                self.p,
-                                move |_, w, cx| {
-                                    cx.stop_propagation();
-                                    editor.update(cx, |e, cx| {
-                                        e.replace_text_in_range(None, "{{EVENT_PAYLOAD}}", w, cx)
-                                    });
-                                    w.focus(&editor.focus_handle(cx), cx)
-                                },
-                            )
-                            .underline()
-                            .child(
-                                text("Insert the payload", 12., 16., sky)
-                                    .font_weight(FontWeight::BOLD),
-                            ),
-                        ),
-                );
-            }
+        if !step && !self.val("body", cx).contains("{{EVENT_PAYLOAD}}") {
+            form = form.child(self.payload_hint(project, dark));
         }
         if project {
             return form;

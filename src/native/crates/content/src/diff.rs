@@ -38,10 +38,10 @@ struct Line {
 
 /// Keep the last two components of an absolute path.
 pub fn short_path(s: &str) -> &str {
-    if s.starts_with('/') {
-        if let Some((i, _)) = s.rmatch_indices('/').nth(1).filter(|(i, _)| *i > 0) {
-            return &s[i + 1..];
-        }
+    if s.starts_with('/')
+        && let Some((i, _)) = s.rmatch_indices('/').nth(1).filter(|(i, _)| *i > 0)
+    {
+        return &s[i + 1..];
     }
     s
 }

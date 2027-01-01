@@ -137,7 +137,7 @@ impl Desktop {
         if !ttl.read(cx).numeric {
             ttl.update(cx, |e, _| {
                 e.numeric = true;
-                e.placeholder = Some("Default".into());
+                e.placeholder = Some("Default");
             });
         }
         for f in [&title, &md, &ttl] {

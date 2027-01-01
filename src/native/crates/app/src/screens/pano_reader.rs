@@ -737,7 +737,7 @@ impl Desktop {
             side = side.child(text("No comments yet.", 12., 16., p.quiet))
         }
         let clock = AccountClock::current(cx);
-        for (index, c) in comments.into_iter().enumerate() {
+        for (index, c) in comments.iter().enumerate() {
             let name = c
                 .workspace_id
                 .as_deref()
