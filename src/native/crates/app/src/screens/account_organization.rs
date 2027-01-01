@@ -721,3 +721,133 @@ fn plan_is_only_shown_when_known() {
         Some("Studio")
     );
 }
+
+#[tokio::test]
+async fn workplace_and_team_requests_stay_in_the_selected_account() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    use client::api::{Api, Error};
+    let server = TestServer::start(|req| {
+        assert_eq!(req.header("x-agentrq-page-account"), Some("account"));
+        let body = match (req.method.as_str(), req.target.as_str()) {
+            ("GET", "/api/v1/organizations") => r#"{"accounts":[{"accountId":"account"}]}"#,
+            ("GET", "/api/v1/organization") => r#"{"organization":{"name":"Lab"}}"#,
+            ("POST", "/api/v1/organization") => r#"{"accountId":"new"}"#,
+            ("PUT", "/api/v1/organization") => r#"{"organization":{"name":"Studio"}}"#,
+            ("PUT", "/api/v1/organization/members/m") => {
+                r#"{"organization":{"members":[{"userId":"m","role":"admin"}]}}"#
+            }
+            (
+                "DELETE",
+                "/api/v1/organization/members/m"
+                | "/api/v1/organization/membership"
+                | "/api/v1/organization",
+            ) => "{}",
+            ("GET", "/api/v1/teams") => r#"{"teams":[{"name":"Blue"}]}"#,
+            ("POST", "/api/v1/teams") => r#"{"name":"Green"}"#,
+            _ => {
+                return reply(
+                    "403 Forbidden",
+                    &[],
+                    r#"{"error":{"message":"Admin required"}}"#,
+                );
+            }
+        };
+        reply("200 OK", &[], body)
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap().for_account(Some("account"));
+    let workplaces = r::get_organizations().send(&api).await.unwrap();
+    assert_eq!(
+        workplaces.accounts.unwrap()[0].account_id.as_deref(),
+        Some("account")
+    );
+    let org = r::get_organization()
+        .send(&api)
+        .await
+        .unwrap()
+        .organization
+        .unwrap();
+    assert_eq!(org.name.as_deref(), Some("Lab"));
+    let new = r::post_organization(&r::CreateRequest {
+        name: Some("New".into()),
+        ..Default::default()
+    })
+    .send(&api)
+    .await
+    .unwrap();
+    assert_eq!(new.account_id.as_deref(), Some("new"));
+    let renamed = r::put_organization(&r::RenameRequest {
+        name: Some("Studio".into()),
+        ..Default::default()
+    })
+    .send(&api)
+    .await
+    .unwrap();
+    assert_eq!(
+        renamed.organization.unwrap().name.as_deref(),
+        Some("Studio")
+    );
+    let updated = r::put_organization_members_id(
+        "m",
+        &r::RoleRequest {
+            role: Some("admin".into()),
+            ..Default::default()
+        },
+    )
+    .send(&api)
+    .await
+    .unwrap();
+    assert_eq!(
+        updated.organization.unwrap().members.unwrap()[0]
+            .role
+            .as_deref(),
+        Some("admin")
+    );
+    assert_eq!(
+        r::get_teams().send(&api).await.unwrap().teams.unwrap()[0]
+            .name
+            .as_deref(),
+        Some("Blue")
+    );
+    let team = r::post_teams(&r::TeamNameRequest {
+        name: Some("Green".into()),
+        ..Default::default()
+    })
+    .send(&api)
+    .await
+    .unwrap();
+    assert_eq!(team.name.as_deref(), Some("Green"));
+    assert!(matches!(
+        r::delete_organization_members_id("owner").send(&api).await,
+        Err(Error::Http(403, _))
+    ));
+    r::delete_organization_members_id("m")
+        .send(&api)
+        .await
+        .unwrap();
+    r::delete_organization_membership()
+        .send(&api)
+        .await
+        .unwrap();
+    r::delete_organization(&r::DeleteRequest {
+        name: Some("Studio".into()),
+        ..Default::default()
+    })
+    .send(&api)
+    .await
+    .unwrap();
+    let seen = server.requests();
+    assert_eq!(seen.len(), 11);
+    for (i, expected) in [
+        (2, json!({"name":"New"})),
+        (3, json!({"name":"Studio"})),
+        (4, json!({"role":"admin"})),
+        (6, json!({"name":"Green"})),
+        (10, json!({"name":"Studio"})),
+    ] {
+        assert_eq!(
+            serde_json::from_slice::<Value>(&seen[i].body).unwrap(),
+            expected
+        );
+    }
+}

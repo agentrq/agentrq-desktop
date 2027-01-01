@@ -1022,3 +1022,46 @@ fn dashboard_display() {
     spread(&mut labels);
     assert_eq!(labels.map(|v| (v.0 * 100.).round()), [0., 91., 100.]);
 }
+
+#[tokio::test]
+async fn account_and_latency_use_the_same_window_and_keep_totals_on_latency_failure() {
+    use super::test_server::{TestServer, reply};
+    let server = TestServer::start(|req| {
+        assert_eq!(req.method, "GET");
+        match req.target.as_str() {
+            "/api/v1/stats?range=7d" => reply("200 OK", &[], r#"{"summary":{"tasksCompleted":4}}"#),
+            "/api/v1/stats/latency?aggregate=p50&range=7d" => {
+                reply("200 OK", &[], r#"{"summary":{"closed":3}}"#)
+            }
+            "/api/v1/stats?range=custom&from=86400&to=172800" => {
+                reply("200 OK", &[], r#"{"summary":{"messages":9}}"#)
+            }
+            "/api/v1/stats/latency?aggregate=max&range=custom&from=86400&to=172800" => {
+                reply("500 Internal Server Error", &[], "{}")
+            }
+            _ => reply("403 Forbidden", &[], "{}"),
+        }
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    let week = account(api.clone(), Range::new("7d", "", "", "p50").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(week["summary"]["tasksCompleted"], 4);
+    assert_eq!(week["latency"]["summary"]["closed"], 3);
+    let custom = Range::new("custom", "1970-01-02", "1970-01-03", "max").unwrap();
+    let partial = account(api.clone(), custom).await.unwrap();
+    assert_eq!(partial["summary"]["messages"], 9);
+    assert!(partial["latency"].is_null());
+    assert!(
+        account(api, Range::new("30d", "", "", "min").unwrap())
+            .await
+            .is_err()
+    );
+    let requests = server.requests();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(
+        requests[3].target,
+        "/api/v1/stats/latency?aggregate=max&range=custom&from=86400&to=172800"
+    );
+}
