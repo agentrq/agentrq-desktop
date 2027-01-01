@@ -24,7 +24,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 latency = latency.query(k, &v)
             }
             let mut data = json!(stats.send(&api).await?);
-            data["latency"] = json!(latency.send(&api).await.ok());
+            match latency.send(&api).await {
+                Ok(report) => data["latency"] = json!(report),
+                Err(error) => data["latencyError"] = json!(failure(error)),
+            }
             Ok(data)
         },
     )

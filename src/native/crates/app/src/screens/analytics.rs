@@ -77,7 +77,10 @@ async fn account(api: Api, range: Range) -> ApiResult<Value> {
         latency = latency.query(k, &v)
     }
     let mut data = json!(stats.send(&api).await?);
-    data["latency"] = json!(latency.send(&api).await.ok());
+    match latency.send(&api).await {
+        Ok(report) => data["latency"] = json!(report),
+        Err(error) => data["latencyError"] = json!(failure(error)),
+    }
     Ok(data)
 }
 fn demo(range: &Range, account: bool) -> Value {
@@ -687,7 +690,15 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
                 ))
                 .child(fill())
                 .child(tabs),
-        );
+        )
+        .when_some(data["latencyError"].as_str(), |body, reason| {
+            body.child(
+                text(reason.to_owned(), 12., 18., 0xef4444)
+                    .id("latency-error")
+                    .role(Role::Alert)
+                    .aria_label(reason.to_owned()),
+            )
+        });
     if summary.is_null() {
         return body.child(chip("Retry latency", false, p, cx, |t, _, _| {
             t.work.refresh()
@@ -1103,7 +1114,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
         return shell.child(page.child(hint("Choose a valid date range.", p)));
     };
     let settings = range.clone();
-    let Some(data) = t.load(
+    let Some(mut data) = t.load(
         if t.demo {
             demo(&range, account)
         } else {
@@ -1114,7 +1125,19 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     ) else {
         return shell.child(page.child(t.pending(p)));
     };
-    t.work.previous_report = None;
+    // Keep the last accepted series when only the aggregation was refused.
+    // A new date range must never show latency from the previous window.
+    if let Some(previous) = t.work.previous_report.take()
+        && data["latencyError"].is_string()
+        && previous.filters[1] != t.work.get("aggregate")
+        && [0, 2, 3]
+            .into_iter()
+            .all(|i| previous.filters[i] == t.work.get(FILTERS[i]))
+    {
+        t.work.set("aggregate", previous.filters[1].clone());
+        data["latency"] = previous.data["latency"].clone();
+        t.work.data = Some(data.clone());
+    }
     if !data["summary"].is_object()
         && !data["timeseries"].is_object()
         && !data["heatmap"].is_object()
@@ -1311,6 +1334,7 @@ async fn account_and_latency_use_the_same_window_and_keep_totals_on_latency_fail
     let partial = account(api.clone(), custom).await.unwrap();
     assert_eq!(partial["summary"]["messages"], 9);
     assert!(partial["latency"].is_null());
+    assert!(partial["latencyError"].as_str().unwrap().contains("500"));
     assert!(
         account(api, Range::new("30d", "", "", "min").unwrap())
             .await

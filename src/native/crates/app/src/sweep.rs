@@ -217,7 +217,19 @@ impl Data {
             "machines/w1/custom-agents/review-bot" if state == Choices => {
                 json!({"agents":[{"id":"review-bot","name":"Reviewer","command":["review","--stdio","--verbose"]}]})
             }
-            "stats" if state == Choices => json!({"summary":{"messages":5}}),
+            "stats" | "workspaces/w1/stats" if matches!(state, Choices | Changed) => {
+                json!({"summary":{"messages":5}})
+            }
+            "stats/latency" | "workspaces/w1/stats/latency" if state == Choices => {
+                json!({"summary":{"closed":0}})
+            }
+            "stats/latency" | "workspaces/w1/stats/latency" if state == Changed => {
+                return reply(
+                    "403 Forbidden",
+                    &[],
+                    r#"{"error":{"message":"Latency access denied"}}"#,
+                );
+            }
             "github" if state == Choices => json!({"enabled":true}),
             "workspaces/w1/git-sync" | "teams/sample/team-workspaces/sample/git-sync"
                 if state == Choices =>

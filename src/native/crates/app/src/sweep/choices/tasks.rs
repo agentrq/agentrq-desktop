@@ -9,67 +9,69 @@ fn analytics_filters_and_calendar_reach_both_reports(cx: &mut TestAppContext) {
     let h = Harness::new();
     h.mode(Choices);
     for keyboard in [false, true] {
-        for width in [1280., 420.] {
-            let (app, win, rx) = h.open(cx, "/analytics", h.board().unwrap());
-            win.simulate_resize(gpui::size(px(width), px(1500.)));
-            h.settle(&app, win, &rx);
-            for (name, query) in [
-                ("1D", "range=1d"),
-                ("WK", "range=week"),
-                ("30D", "range=30d"),
-                ("MO", "range=month"),
-                ("7D", "range=7d"),
-                ("MIN", "aggregate=min"),
-                ("MAX", "aggregate=max"),
-                ("P50", "aggregate=p50"),
-            ] {
-                let from = h.count();
-                pick_button(win, name, keyboard);
+        for path in ["/analytics", "/workspaces/w1/analytics"] {
+            for width in [1280., 420.] {
+                let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+                win.simulate_resize(gpui::size(px(width), px(1500.)));
                 h.settle(&app, win, &rx);
-                let seen = h.server.seen.lock().unwrap();
-                assert!(
-                    seen[from..]
-                        .iter()
-                        .any(|r| r.target.contains("/stats/latency?") && r.target.contains(query)),
-                    "{name} {width}"
-                );
-            }
-            pick_button(win, "CUST", keyboard);
-            let from = h.count();
-            for field in ["From mm/dd/yyyy", "To mm/dd/yyyy"] {
-                open_menu(win, field, keyboard);
-                if keyboard {
-                    win.simulate_keystrokes("enter");
-                } else {
-                    ui::rows::click_option(win, "Today");
+                for (name, query) in [
+                    ("1D", "range=1d"),
+                    ("WK", "range=week"),
+                    ("30D", "range=30d"),
+                    ("MO", "range=month"),
+                    ("7D", "range=7d"),
+                    ("MIN", "aggregate=min"),
+                    ("MAX", "aggregate=max"),
+                    ("P50", "aggregate=p50"),
+                ] {
+                    let from = h.count();
+                    pick_button(win, name, keyboard);
+                    h.settle(&app, win, &rx);
+                    let seen = h.server.seen.lock().unwrap();
+                    assert!(
+                        seen[from..]
+                            .iter()
+                            .any(|r| r.target.contains("/stats/latency?")
+                                && r.target.contains(query)),
+                        "{name} {width}"
+                    );
                 }
-                let tree = h.settle(&app, win, &rx);
-                let label = format!(
-                    "{} {}",
-                    field.split_once(' ').unwrap().0,
-                    chrono::Local::now().format("%m/%d/%Y")
-                );
-                assert!(nodes(&tree).any(|v| v["label"] == label), "{label} {width}");
+                pick_button(win, "CUST", keyboard);
+                let from = h.count();
+                for field in ["From mm/dd/yyyy", "To mm/dd/yyyy"] {
+                    open_menu(win, field, keyboard);
+                    if keyboard {
+                        win.simulate_keystrokes("enter");
+                    } else {
+                        ui::rows::click_option(win, "Today");
+                    }
+                    let tree = h.settle(&app, win, &rx);
+                    let label = format!(
+                        "{} {}",
+                        field.split_once(' ').unwrap().0,
+                        chrono::Local::now().format("%m/%d/%Y")
+                    );
+                    assert!(nodes(&tree).any(|v| v["label"] == label), "{label} {width}");
+                }
+                let day = chrono::Local::now()
+                    .date_naive()
+                    .and_time(chrono::NaiveTime::MIN)
+                    .and_utc()
+                    .timestamp();
+                let query = format!("range=custom&from={day}&to={day}");
+                for route in ["/stats?", "/stats/latency?"] {
+                    assert!(
+                        h.server.seen.lock().unwrap()[from..]
+                            .iter()
+                            .any(|r| r.target.contains(route) && r.target.contains(&query)),
+                        "{route} {query}"
+                    );
+                }
+                win.update(|w, _| w.remove_window());
             }
-            let day = chrono::Local::now()
-                .date_naive()
-                .and_time(chrono::NaiveTime::MIN)
-                .and_utc()
-                .timestamp();
-            let query = format!("range=custom&from={day}&to={day}");
-            for route in ["/stats?", "/stats/latency?"] {
-                assert!(
-                    h.server.seen.lock().unwrap()[from..]
-                        .iter()
-                        .any(|r| r.target.contains(route) && r.target.contains(&query)),
-                    "{route} {query}"
-                );
-            }
-            win.update(|w, _| w.remove_window());
         }
     }
 }
-
 #[gpui::test]
 fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
     for keyboard in [false, true] {
@@ -506,31 +508,46 @@ fn reply_choices_configure_handoff_and_fork(cx: &mut TestAppContext) {
 #[gpui::test]
 fn refused_report_restores_the_previous_range_and_can_retry(cx: &mut TestAppContext) {
     for keyboard in [false, true] {
-        let h = Harness::new();
-        h.mode(Choices);
-        let (app, win, rx) = h.open(cx, "/analytics", h.board().unwrap());
-        win.simulate_resize(gpui::size(px(1280.), px(1250.)));
-        h.settle(&app, win, &rx);
-        pick_button(win, "30D", keyboard);
-        h.settle(&app, win, &rx);
-        h.mode(Forbidden);
-        pick_button(win, "1D", keyboard);
-        let tree = h.settle(&app, win, &rx);
-        assert!(tree.to_string().contains("Access denied"));
-        assert!(
-            nodes(&tree).any(|a| a["label"] == "MAX"),
-            "latency controls were lost"
-        );
-        h.mode(Choices);
-        let from = h.count();
-        pick_button(win, "MAX", keyboard);
-        h.settle(&app, win, &rx);
-        assert!(
-            h.server.seen.lock().unwrap()[from..]
-                .iter()
-                .any(|r| r.target.ends_with("aggregate=max&range=30d"))
-        );
-        win.update(|w, _| w.remove_window());
+        for path in ["/analytics", "/workspaces/w1/analytics"] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1280.), px(1250.)));
+            h.settle(&app, win, &rx);
+            pick_button(win, "30D", keyboard);
+            h.settle(&app, win, &rx);
+            h.mode(Forbidden);
+            pick_button(win, "1D", keyboard);
+            let tree = h.settle(&app, win, &rx);
+            assert!(tree.to_string().contains("Access denied"));
+            assert!(
+                nodes(&tree).any(|a| a["label"] == "MAX"),
+                "latency controls were lost"
+            );
+            h.mode(Choices);
+            let from = h.count();
+            pick_button(win, "MAX", keyboard);
+            h.settle(&app, win, &rx);
+            assert!(
+                h.server.seen.lock().unwrap()[from..]
+                    .iter()
+                    .any(|r| r.target.ends_with("aggregate=max&range=30d"))
+            );
+            h.mode(Changed);
+            pick_button(win, "MIN", keyboard);
+            let tree = h.settle(&app, win, &rx);
+            assert!(tree.to_string().contains("Latency access denied"));
+            h.mode(Choices);
+            let from = h.count();
+            pick_button(win, "7D", keyboard);
+            h.settle(&app, win, &rx);
+            assert!(
+                h.server.seen.lock().unwrap()[from..]
+                    .iter()
+                    .any(|r| r.target.ends_with("aggregate=max&range=7d"))
+            );
+            win.update(|w, _| w.remove_window());
+        }
     }
 }
 
