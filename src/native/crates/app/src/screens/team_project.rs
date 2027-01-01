@@ -1053,12 +1053,11 @@ fn issue_row(
         return div().child(
             card.w_full()
                 .h(px(36.))
-                .px(px(6.))
                 .gap(px(12.))
                 .when(nested, |d| d.pl(px(26.)))
                 .child(meta)
                 .child(status_mark(p, &status))
-                .child(title_line.flex_1().truncate())
+                .child(title_line.flex_1().min_w_0().truncate())
                 .child(end),
         );
     }
@@ -1279,6 +1278,7 @@ pub(super) fn choice(
         .or_else(|| options.first().filter(|_| value.is_empty()))
         .unwrap_or(&fallback);
     let open = p.choices.get("menu").is_some_and(|m| m == key);
+    let compact = key.starts_with("filter:") && (p.small || p.project_layout == Layout::Phone);
     let blockers = if key == "filter:priority" { 3 } else { 0 };
     let count = options.len() + blockers + 1;
     let mut menu = col()
@@ -1303,27 +1303,64 @@ pub(super) fn choice(
             .border_color(rgb(p.p.line))
             .h(px(32.))
             .px(px(8.))
-            .child(line(current.1.clone(), 12., 16., p.p.ink))
-            .when(
-                key == "filter:priority"
-                    && p.choices
-                        .get("filter:blocked")
-                        .is_some_and(|v| !v.is_empty()),
-                |d| {
-                    d.child(p.help(if p.choices["filter:blocked"] == "yes" {
-                        "Blocked"
-                    } else {
-                        "Not blocked"
-                    }))
-                },
-            )
-            .child(ui::icons::icon(
-                r#"<path stroke-width="2" d="m6 9 6 6 6-6"/>"#,
-                12.,
-                p.p.muted,
-            )),
+            .bg(rgb(p.p.stage))
+            .when(compact, |d| {
+                let path = match key {
+                    "filter:who" => {
+                        "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                    }
+                    "filter:priority" => "M4 19h16M7 14h10M10 9h4",
+                    _ => "M5 21V3M5 4h14l-3 4.5 3 4.5H5",
+                };
+                d.w(px(32.))
+                    .justify_center()
+                    .tooltip(ui::tooltip::title(current.1.clone()))
+                    .child(ui::icons::icon(
+                        &format!(r#"<path stroke-width="2" d="{path}"/>"#),
+                        14.,
+                        if value.is_empty() { p.p.quiet } else { p.p.ink },
+                    ))
+            })
+            .when(!compact, |d| {
+                d.child(line(current.1.clone(), 12., 16., p.p.button))
+                    .when(
+                        key == "filter:priority"
+                            && p.choices
+                                .get("filter:blocked")
+                                .is_some_and(|v| !v.is_empty()),
+                        |d| {
+                            d.child(p.help(if p.choices["filter:blocked"] == "yes" {
+                                "Blocked"
+                            } else {
+                                "Not blocked"
+                            }))
+                        },
+                    )
+                    .child(ui::icons::icon(
+                        r#"<path stroke-width="2" d="m6 9 6 6 6-6"/>"#,
+                        12.,
+                        p.p.muted,
+                    ))
+            }),
         );
     if open {
+        let mut panel = col()
+            .id(format!("options-{key}"))
+            .w(px(208.))
+            .max_h(px(300.))
+            .overflow_y_scroll()
+            .occlude()
+            .mt(px(40.))
+            .bg(rgb(p.p.stage))
+            .border_1()
+            .border_color(rgb(p.p.line))
+            .rounded(px(10.))
+            .p(px(4.))
+            .shadow(ui::theme::shadow_lg())
+            .on_mouse_down_out(cx.listener(|p, _, _, cx| {
+                p.choices.remove("menu");
+                cx.notify()
+            }));
         if key == "filter:priority" {
             for (index, (id, name)) in [
                 ("", "Any blockers"),
@@ -1333,7 +1370,7 @@ pub(super) fn choice(
             .into_iter()
             .enumerate()
             {
-                menu = menu.child(
+                panel = panel.child(
                     control(p, format!("blocked-{id}"), name, cx, move |p, _| {
                         p.choices.insert("filter:blocked".into(), id.into());
                         p.choices.remove("menu");
@@ -1346,7 +1383,7 @@ pub(super) fn choice(
         }
         for (index, (id, name)) in options.into_iter().enumerate() {
             let prior = prior.clone();
-            menu = menu.child(
+            panel = panel.child(
                 control(p, format!("{key}-{id}"), name.clone(), cx, move |p, _| {
                     select_relation(&mut p.choices, key, &id, &prior);
                     p.choices.remove("menu");
@@ -1357,6 +1394,9 @@ pub(super) fn choice(
                 .child(p.help(name)),
             )
         }
+        menu = menu.child(gpui::deferred(
+            gpui::anchored().snap_to_window().child(panel),
+        ));
     }
     menu
 }
@@ -1380,6 +1420,7 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         .get("filter:view")
         .cloned()
         .unwrap_or_else(|| p.query("view"));
+    let phone = p.small || p.project_layout == Layout::Phone;
     let board = view == "board";
     let milestones = view == "milestones";
     let mut tabs = row()
@@ -1399,16 +1440,31 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             control(p, key, name, cx, move |p, _| {
                 p.choices.insert("filter:view".into(), key.into());
             })
-            .px(px(22.))
+            .px(px(if phone { 11.3 } else { 21. }))
             .h(px(24.))
             .when(active, |d| {
                 d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
                     .shadow(ui::theme::shadow_sm())
             })
-            .child(
-                line(name, 10., 15., if active { p.p.accent } else { p.p.quiet })
-                    .font_weight(FontWeight::SEMIBOLD),
-            ),
+            .aria_selected(active)
+            .when(!phone, |d| {
+                d.child(
+                    line(name, 10., 15., if active { p.p.accent } else { p.p.quiet })
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+            })
+            .when(phone, |d| {
+                let path = match key {
+                    "list" => "M4 6h16M4 12h16M4 18h16",
+                    "board" => "M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v11h-4z",
+                    _ => "M4 5h7M8 9h12M4 14h7M8 18h12",
+                };
+                d.tooltip(ui::tooltip::title(name)).child(ui::icons::icon(
+                    &format!(r#"<path stroke-width="2" d="{path}"/>"#),
+                    14.,
+                    if active { p.p.ink } else { p.p.quiet },
+                ))
+            }),
         )
     }
     let mut who = vec![
@@ -1460,7 +1516,9 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let blocked = get("filter:blocked");
     let mut toolbar =
         row()
-            .child(tabs)
+            .flex_nowrap()
+            .gap(px(if phone { 6. } else { 8. }))
+            .child(tabs.flex_none())
             .child(filter_choice(p, "filter:who", who, cx))
             .child(filter_choice(p, "filter:priority", priorities, cx))
             .child(filter_choice(p, "filter:milestone", points.clone(), cx))
@@ -1470,7 +1528,16 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                     .border_1()
                     .border_color(rgb(p.p.line))
                     .rounded(px(8.))
-                    .w(px(224.))
+                    .min_w_0()
+                    .bg(rgb(p.p.stage))
+                    .when(phone, |d| d.flex_1())
+                    .when(!phone, |d| {
+                        d.w(px(if p.project_layout == Layout::Columns {
+                            224.
+                        } else {
+                            176.
+                        }))
+                    })
                     .h(px(32.))
                     .px(px(8.))
                     .child(ui::icons::icon(ui::icons::SEARCH, 14., p.p.muted))
@@ -1485,16 +1552,18 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                             )
                         },
                     ))
-                    .child(
-                        line("/", 10., 14., p.p.muted)
-                            .px(px(5.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(rgb(p.p.line)),
-                    ),
+                    .when(!phone && q.is_empty(), |d| {
+                        d.child(
+                            line("/", 10., 14., p.p.muted)
+                                .px(px(5.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(p.p.line)),
+                        )
+                    }),
             );
     toolbar = toolbar
-        .child(div().flex_1())
+        .when(!phone, |d| d.child(div().flex_1()))
         .child(primary(p, "New issue", "issue", cx));
     let mut entries: Vec<_> = list(&all["issues"])
         .iter()
@@ -1629,12 +1698,8 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 })
                 .w_full()
                 .h(px(36.))
-                .pl(px(6.))
                 .tab_stop(!board)
                 .aria_expanded(!folded)
-                .when(!milestones, |d| d.child(status_mark(p, &key)))
-                .when_some(point, |d, m| d.child(milestone_icon(p, m)))
-                .child(section_title(p, &name, count))
                 .when(!board, |d| {
                     d.child(ui::icons::icon(
                         if folded {
@@ -1646,6 +1711,9 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                         p.p.muted,
                     ))
                 })
+                .when(!milestones, |d| d.child(status_mark(p, &key)))
+                .when_some(point, |d, m| d.child(milestone_icon(p, m)))
+                .child(section_title(p, &name, count))
                 .when_some(point, |d, m| {
                     d.child(
                         row()
@@ -1979,7 +2047,7 @@ fn open_property(p: &mut Page, key: &'static str, w: &mut Window, cx: &mut Ctx<P
             size: 12.,
             weight: FontWeight::NORMAL,
             line: 16.,
-            height: 30.,
+            height: 16.,
         });
         e
     });
@@ -2083,7 +2151,9 @@ fn property_menu(p: &mut Page, project: &Value, key: &'static str, cx: &mut Ctx<
         .aria_label(label(key))
         .aria_expanded(open)
         .flex_nowrap()
-        .max_w_full()
+        .when(key == "lead", |d| {
+            d.max_w(px(if p.small { 232. } else { 320. }))
+        })
         .h(px(28.))
         .px(px(6.))
         .mx(px(-6.))
@@ -2108,7 +2178,7 @@ fn property_menu(p: &mut Page, project: &Value, key: &'static str, cx: &mut Ctx<
                 cx.stop_propagation()
             }
         }));
-    let root = col().max_w_full().items_start().child(trigger);
+    let root = col().flex_none().items_start().child(trigger);
     let Some(m) = p.project_menu.as_ref().filter(|m| m.key == key) else {
         return root;
     };
@@ -2185,7 +2255,7 @@ fn property_menu(p: &mut Page, project: &Value, key: &'static str, cx: &mut Ctx<
         .w(px(288.))
         .gap(px(4.))
         .p(px(4.))
-        .mt(px(8.))
+        .mt(px(36.))
         .ml(px(-6.))
         .bg(rgb(p.p.stage))
         .border_1()
@@ -2204,6 +2274,7 @@ fn property_menu(p: &mut Page, project: &Value, key: &'static str, cx: &mut Ctx<
                 .bg(rgb(p.p.hover))
                 .rounded(px(6.))
                 .px(px(8.))
+                .py(px(7.))
                 .child(m.search.clone()),
         )
         .child(options)
@@ -2237,7 +2308,9 @@ fn property_menu(p: &mut Page, project: &Value, key: &'static str, cx: &mut Ctx<
             }
         }));
     root.child(gpui::deferred(
-        gpui::anchored().snap_to_window().child(popup),
+        gpui::anchored()
+            .snap_to_window_with_margin(px(8.))
+            .child(popup),
     ))
 }
 
@@ -2507,7 +2580,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let version = project["version"].as_i64().unwrap_or_default();
     let tab = p.query("tab") == "issues";
     let phone = p.small || p.project_layout == Layout::Phone;
-    let header = project_header(p, project, tab, cx).pb(px(if phone { 0. } else { 12. }));
+    let header = project_header(p, project, tab, cx).pb(px(if tab || phone { 0. } else { 12. }));
+
     let mut b = col().gap(px(16.));
     if p.mode == "delete" {
         use ui::confirmation::{Confirmation, Variant};
@@ -2617,7 +2691,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         b = b.child(issue_form(p, json!({"projectId":id}), cx));
         return dialog(p, "New issue", b, cx);
     } else if tab {
-        b = issues(p, &data, cx);
+        b = issues(p, &data, cx).when(phone, |d| d.mt(px(-10.)));
     } else {
         let left = col()
             .gap(px(10.))

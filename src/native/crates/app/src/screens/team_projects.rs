@@ -1225,6 +1225,8 @@ pub(super) fn section_title(p: &Page, title: &str, count: usize) -> View {
         .child(line(count.to_string(), 12., 16., p.p.muted))
 }
 pub(super) fn primary(p: &Page, title: &str, mode: &'static str, cx: &Ctx<Page>) -> View {
+    let compact =
+        mode == "issue" && (p.small || p.project_layout == super::team_project::Layout::Phone);
     div().child(
         control(p, format!("primary-{mode}"), title, cx, move |p, _| {
             p.set_mode(mode)
@@ -1234,17 +1236,19 @@ pub(super) fn primary(p: &Page, title: &str, mode: &'static str, cx: &Ctx<Page>)
         })
         .h(px(32.))
         .flex_none()
-        .px(px(12.))
+        .px(px(if compact { 8. } else { 12. }))
         .rounded(px(4.))
         .bg(rgb(if p.dark { 0xffffff } else { 0x101828 }))
         .child(icon(ui::icons::ADD, 16., p.p.stage))
-        .child(ui::rows::tracked(
-            &title.to_uppercase(),
-            10.,
-            1.,
-            p.p.stage,
-            FontWeight::BOLD,
-        )),
+        .when(!compact, |d| {
+            d.child(ui::rows::tracked(
+                &title.to_uppercase(),
+                10.,
+                1.,
+                p.p.stage,
+                FontWeight::BOLD,
+            ))
+        }),
     )
 }
 #[test]
@@ -1546,6 +1550,7 @@ fn date_control(
     }
     let popup = calendar
         .id("calendar")
+        .mt(px(if inline { 36. } else { 66. }))
         .on_mouse_down_out(cx.listener(|p, _, _, cx| {
             p.choices.remove("calendar");
             p.choices.remove("day-version");
