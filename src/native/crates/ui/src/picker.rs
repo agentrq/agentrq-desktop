@@ -83,24 +83,27 @@ impl Picker {
         self.items.len() > 8
     }
     pub fn rows(&self) -> Vec<(usize, &str)> {
+        self.matches().collect()
+    }
+    fn matches(&self) -> impl Iterator<Item = (usize, &str)> {
         let query = self.query.trim().to_lowercase();
         self.items
             .iter()
             .chain(&self.extra)
             .enumerate()
-            .filter(|(_, s)| s.to_lowercase().contains(&query))
+            .filter(move |(_, s)| query.is_empty() || s.to_lowercase().contains(&query))
             .map(|(i, s)| (i, s.as_str()))
-            .collect()
     }
     pub fn show(&mut self) {
         self.query.clear();
         self.typed.clear();
         self.open = true;
-        self.active = self
-            .rows()
-            .get(self.selected)
-            .map(|_| self.selected)
-            .or_else(|| self.rows().first().map(|_| 0));
+        let count = self.items.len() + self.extra.len();
+        self.active = (count != 0).then_some(if self.selected < count {
+            self.selected
+        } else {
+            0
+        });
     }
     pub fn checked(&self, index: usize) -> bool {
         index == self.selected || self.secondary == Some(index)
@@ -123,8 +126,7 @@ impl Picker {
         }
     }
     /// The row after or before `from` that can be picked, wrapping round.
-    fn next(&self, from: usize, forward: bool) -> Option<usize> {
-        let rows = self.rows();
+    fn next(&self, rows: &[(usize, &str)], from: usize, forward: bool) -> Option<usize> {
         let n = rows.len();
         (1..=n)
             .map(|d| (from + if forward { d } else { n - d % n }) % n)
@@ -142,18 +144,30 @@ impl Picker {
         self.open = false;
     }
     pub fn key(&mut self, key: &str, now: Instant) {
-        let n = self.rows().len();
         match key {
             "escape" | "tab" => self.open = false,
             "enter" => {
-                if let Some((index, _)) = self.active.and_then(|i| self.rows().get(i).copied()) {
+                let index = self
+                    .active
+                    .and_then(|i| self.matches().nth(i).map(|(index, _)| index));
+                if let Some(index) = index {
                     self.pick(index)
                 }
             }
-            "up" if n > 0 => self.active = self.next(self.active.unwrap_or(0), false),
-            "down" if n > 0 => self.active = self.next(self.active.unwrap_or(n - 1), true),
-            "home" if !self.searchable() && n > 0 => self.active = self.next(n - 1, true),
-            "end" if !self.searchable() && n > 0 => self.active = self.next(0, false),
+            "up" | "down" | "home" | "end" => {
+                let rows = self.rows();
+                let Some(last) = rows.len().checked_sub(1) else {
+                    return;
+                };
+                let (from, forward) = match key {
+                    "up" => (self.active.unwrap_or(0), false),
+                    "down" => (self.active.unwrap_or(last), true),
+                    "home" if !self.searchable() => (last, true),
+                    "end" if !self.searchable() => (0, false),
+                    _ => return,
+                };
+                self.active = self.next(&rows, from, forward);
+            }
             _ if self.searchable() => {
                 match key {
                     "backspace" => {
@@ -163,7 +177,8 @@ impl Picker {
                     s if s.chars().count() == 1 => self.query.push_str(s),
                     _ => return,
                 }
-                self.active = (!self.rows().is_empty()).then_some(0);
+                let active = self.matches().next().map(|_| 0);
+                self.active = active;
             }
             s if s.chars().count() == 1 => {
                 if self
@@ -178,6 +193,7 @@ impl Picker {
                     .active
                     .map_or(0, |i| i + usize::from(self.typed.chars().count() == 1));
                 let rows = self.rows();
+                let n = rows.len();
                 if let Some(i) = (0..n)
                     .map(|i| (i + start) % n)
                     .find(|i| rows[*i].1.to_lowercase().starts_with(&self.typed))
@@ -212,6 +228,28 @@ fn a_disabled_item_is_stepped_over_and_never_picked() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opening_resets_search_and_handles_a_missing_selection() {
+        let mut picker = Picker {
+            items: vec!["North".into()],
+            extra: vec!["West".into()],
+            selected: 7,
+            query: "old".into(),
+            ..Default::default()
+        };
+        picker.show();
+        assert_eq!(picker.active, Some(0));
+        assert_eq!(picker.rows(), [(0, "North"), (1, "West")]);
+        picker.selected = 1;
+        picker.show();
+        assert_eq!(picker.active, Some(1));
+        picker.query = " WEST ".into();
+        picker.key("enter", Instant::now());
+        assert!(picker.open);
+        picker.active = Some(0);
+        picker.key("enter", Instant::now());
+        assert_eq!(picker.secondary, Some(1));
+    }
     #[test]
     fn position_and_reflow() {
         let view = rect(0., 0., 320., 648.);

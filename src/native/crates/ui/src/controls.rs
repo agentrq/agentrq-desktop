@@ -338,10 +338,8 @@ impl Controls {
                     .opacity(if i == 0 || i == 6 { 0.9 } else { 1. })
             });
         }
-        if i == 0 {
-            if self.state == "focus" {
-                el = el.shadow(ring(p))
-            }
+        if i == 0 && self.state == "focus" {
+            el = el.shadow(ring(p))
         }
         let label = if self.state == "loading" {
             "Saving…"

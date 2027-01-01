@@ -24,8 +24,10 @@ fn metrics(
     placeholder: Option<&'static str>,
     coarse: bool,
 ) -> (&'static str, f32, f32, f32, f32, f32) {
+    if let Some(label) = placeholder {
+        return (label, 28., 6., 10., 12., 16.);
+    }
     match index {
-        _ if placeholder.is_some() => (placeholder.unwrap(), 28., 6., 10., 12., 16.),
         1 => ("compact", 36., 4., 12., 12., 18.),
         2 => ("chat", 32., 4., 8., 13., 18.),
         _ => (
