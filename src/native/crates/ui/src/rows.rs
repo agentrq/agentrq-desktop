@@ -90,13 +90,59 @@ pub fn button(
     pressable(id, label, p).on_click(once(click))
 }
 
+/// First button reached in GPUI's bubbling hit-test order. The test sends
+/// a pointer move before the click so a covered row cannot pass by name alone.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Default)]
+struct PointerTarget(Option<SharedString>);
+#[cfg(any(test, feature = "test-support"))]
+impl Global for PointerTarget {}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn click_option(win: &mut VisualTestContext, label: &'static str) {
+    let bounds = win.debug_bounds(label).expect(label);
+    let pos = bounds.center();
+    win.update(|w, cx| {
+        assert!(
+            Bounds::new(Point::default(), w.viewport_size()).contains(&pos),
+            "{label} {bounds:?}"
+        );
+        cx.set_global(PointerTarget::default());
+    });
+    win.simulate_mouse_move(pos, None, Default::default());
+    win.update(|_, cx| {
+        assert_eq!(
+            cx.global::<PointerTarget>().0.as_deref(),
+            Some(label),
+            "top button at {pos:?}"
+        );
+        cx.remove_global::<PointerTarget>();
+    });
+    win.simulate_click(pos, Default::default());
+}
+
 /// The caller owns the click policy, including controls that accept only a single answer.
 pub fn pressable(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     p: Palette,
 ) -> Stateful<Div> {
-    crate::scale::target(div(), id)
+    let label = label.into();
+    let control = crate::scale::target(div(), id);
+    #[cfg(any(test, feature = "test-support"))]
+    let control = {
+        let target = label.clone();
+        control
+            .debug_selector(|| label.to_string())
+            .on_mouse_move(move |_, _, cx| {
+                if cx.has_global::<PointerTarget>() {
+                    cx.global_mut::<PointerTarget>()
+                        .0
+                        .get_or_insert_with(|| target.clone());
+                }
+            })
+    };
+    control
         .role(Role::Button)
         .aria_label(label)
         .focusable()

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum State {
     Normal,
+    Choices,
     Empty,
     Large,
     Changed,
@@ -65,6 +66,22 @@ impl Data {
             .unwrap()
             .trim_start_matches("/api/v1/");
         let body = match path {
+            "workspaces" if state == Choices => json!({"workspaces":[
+                {"id":"w1","name":"First space"},{"id":"w2","name":"Middle space"},{"id":"w3","name":"Last space"}]}),
+            "events" if state == Choices => json!({"events":[
+                {"id":"w1","name":"alert"},{"id":"e2","name":"middle_event"},{"id":"e3","name":"last_event"}]}),
+            "events/w1" if state == Choices => json!({"event":{"id":"w1","name":"alert"}}),
+            "workflows/w1" if state == Choices => {
+                json!({"workflow":{"id":"w1","name":"build","startEventId":"w1"}})
+            }
+            "workflows/w1/steps" if state == Choices => {
+                json!({"updatesKeepOmitted":true,"workflowSteps":[
+                {"id":"step","eventId":"w1","title":"Existing","workspaceId":"w1","assignee":"agent"}]})
+            }
+            "events/w1/triggers" if state == Choices => {
+                json!({"updatesKeepOmitted":true,"eventTriggers":[
+                {"id":"trigger","eventId":"w1","title":"Existing","workspaceId":"w1","assignee":"agent"}]})
+            }
             "pano" if req.method == "POST" => {
                 json!({"doc":{"id":"result","title":"sweep","markdown":"work"}})
             }
@@ -217,7 +234,7 @@ impl Harness {
                     return data.respond(req, Normal);
                 }
                 let (code, message) = match state {
-                    Normal | Empty | Changed => return data.respond(req, state),
+                    Normal | Empty | Changed | Choices => return data.respond(req, state),
                     Large => return large.respond(req, Large),
                     Forbidden => ("403 Forbidden", "Access denied"),
                     Missing => ("404 Not Found", "Not found"),
@@ -626,7 +643,7 @@ fn focus_matching(cx: &mut VisualTestContext, tree: &Value, label: &str, input: 
                 } else {
                     matches!(
                         r,
-                        "Button" | "RadioButton" | "CheckBox" | "Switch" | "MenuItem"
+                        "Button" | "RadioButton" | "CheckBox" | "Switch" | "MenuItem" | "ComboBox"
                     )
                 }
             })
@@ -1782,3 +1799,6 @@ fn form_opener_sweep(cx: &mut TestAppContext) {
         sweep_toggle(win, label, labels[(i + 1) % labels.len()]);
     }
 }
+
+#[path = "sweep/choices.rs"]
+mod choices;

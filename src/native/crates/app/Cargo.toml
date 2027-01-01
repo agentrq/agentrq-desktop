@@ -44,3 +44,6 @@ terminal = { path = "../terminal" }
 [[bin]]
 name = "agentrq-desktop-native"
 path = "src/main.rs"
+
+[dev-dependencies]
+ui = { workspace = true, features = ["test-support"] }
