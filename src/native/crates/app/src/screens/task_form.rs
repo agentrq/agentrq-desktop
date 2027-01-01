@@ -2019,7 +2019,12 @@ pub(super) fn render(
                 cx.stop_propagation();
                 cx.notify()
             } else if k.key == "escape" {
-                t.visit(cancel.clone());
+                // An open option closes first; the next press leaves.
+                if t.work.get("option").is_empty() {
+                    t.visit(cancel.clone());
+                } else {
+                    t.work.set("option", "");
+                }
                 cx.stop_propagation();
                 cx.notify()
             }
@@ -2228,4 +2233,27 @@ async fn pinned_workspace_flow() -> ApiResult<()> {
         .await?;
     r::delete_workspaces_id(&id).send(&api).await?;
     Ok(())
+}
+
+#[gpui::test]
+fn escape_closes_an_open_option_before_leaving(cx: &mut gpui::TestAppContext) {
+    let path = "/workspaces/w0/tasks/new";
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            d.work.set("option", "Schedule");
+            let field = d.work.fields[&d.work.key("Instructions")].clone();
+            w.focus(&field.focus_handle(cx), cx);
+        });
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|_, cx| {
+        let d = app.read(cx);
+        assert_eq!(d.path, path);
+        assert!(d.work.get("option").is_empty());
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|_, cx| assert_ne!(app.read(cx).path, path));
 }
