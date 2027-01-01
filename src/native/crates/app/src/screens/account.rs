@@ -1550,10 +1550,6 @@ impl Page {
                     id.trim_start_matches("delete-")
                 ),
             ),
-            "Remove" if id.starts_with("remove-") && self.path.contains("account") => (
-                "Remove preset",
-                format!("Remove the preset '{}'?", id.trim_start_matches("remove-")),
-            ),
             "Remove" => (
                 "Remove dependency",
                 "Remove this dependency between the two issues?".into(),

@@ -149,6 +149,24 @@ fn general(p: &Page, cx: &Ctx<Page>) -> View {
                 .child(line(format!("{clock}."), 11., 16., p.p.ink)),
         )
 }
+// Removing a different preset must leave the name and message being edited intact.
+fn removed_preset(data: &mut Value, name: &str) {
+    if let Some(rows) = data["presets"]["presets"].as_array_mut() {
+        rows.retain(|p| p["name"] != name);
+    }
+}
+
+#[test]
+fn remove_only_the_acknowledged_account_preset() {
+    let mut data = json!({"presets":{"presets":[{"name":"one"},{"name":"one-more"}]},"settings":{"enabled":true}});
+    removed_preset(&mut data, "one");
+    removed_preset(&mut data, "one");
+    assert_eq!(
+        data,
+        json!({"presets":{"presets":[{"name":"one-more"}]},"settings":{"enabled":true}})
+    );
+}
+
 fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let Some(data) = p.read(
         "presets",
@@ -172,21 +190,64 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         if p.mode == mode {
             edit = preset.clone()
         }
+        let edit = ui::rows::pressable(format!("edit-{name}"), format!("Edit #{name}"), p.p)
+            .p(px(4.))
+            .mt(px(-4.))
+            .child(ui::icons::icon(
+                r#"<path stroke-width="2" d="M15 5l4 4M4 20l5-1L21 7a3 3 0 00-4-4L5 15z"/>"#,
+                16.,
+                p.p.rail,
+            ))
+            .on_click(cx.listener(move |p, _, _, cx| {
+                if !p.busy {
+                    p.set_mode(&mode);
+                    cx.notify();
+                }
+            }));
+        let target = name.clone();
+        let remove = ui::rows::pressable(format!("remove-{name}"), format!("Remove #{name}"), p.p)
+            .p(px(4.))
+            .mt(px(-4.))
+            .child(ui::icons::icon(
+                r#"<path stroke-width="2" d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/>"#,
+                16.,
+                p.p.rail,
+            ))
+            .on_click(cx.listener(move |p, _, _, cx| {
+                let name = target.clone();
+                p.run(
+                    request!(r::delete_account_presets_name(&name)),
+                    move |p, _, _| removed_preset(&mut p.data, &name),
+                    cx,
+                )
+            }));
         b = b.child(
             row()
-                .child(p.heading(format!("#{name}")))
-                .child(p.help(s(&preset["body"]).to_owned()).flex_1())
-                .child(p.choose("Edit", &mode, cx))
+                .flex_nowrap()
+                .items_start()
+                .p(px(16.))
+                .border_1()
+                .border_color(rgb(p.p.line))
+                .bg(rgb(if p.dark { 0x202023 } else { 0xf9fafb }))
+                .rounded(px(4.))
                 .child(
-                    p.confirm("Remove", &format!("remove-{name}"), cx, move |p, cx| {
-                        p.run(
-                            request!(r::delete_account_presets_name(&name)),
-                            Page::saved,
-                            cx,
+                    col()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(px(4.))
+                        .child(
+                            line(format!("#{name}"), 12., 16., p.p.ink)
+                                .font_weight(FontWeight::BOLD),
                         )
-                    }),
-                ),
-        );
+                        .child(
+                            p.help(s(&preset["body"]).to_owned())
+                                .max_h(px(51.))
+                                .overflow_hidden(),
+                        ),
+                )
+                .child(edit)
+                .child(remove),
+        )
     }
     let editing = edit.is_object();
     let name = p.field("name", "Name", s(&edit["name"]), cx);
