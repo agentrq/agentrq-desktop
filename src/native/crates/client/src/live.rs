@@ -344,7 +344,7 @@ impl Store {
                             w.agent_effort = None;
                             // The sidebar keeps the last client's logo. A disconnected
                             // workspace has no attached agents or available commands.
-                            for key in ["agents", "agentCommands"] {
+                            for key in ["agents", "agentCommands", "agentMode"] {
                                 w.additional.remove(key);
                             }
                         }
@@ -352,6 +352,12 @@ impl Store {
                     "agent.asking" => w.agent_asking = p["asking"].as_bool(),
                     "agent.models" => w.agent_models = Some(serde_json::from_value(p.clone())?),
                     "agent.effort" => w.agent_effort = Some(serde_json::from_value(p.clone())?),
+                    "agent.mode" => {
+                        w.additional.insert(
+                            "agentMode".into(),
+                            serde_json::json!({"modes":p["modes"],"currentMode":p["currentMode"]}),
+                        );
+                    }
                     "agent.commands" => {
                         w.additional.insert(
                             "agentCommands".into(),

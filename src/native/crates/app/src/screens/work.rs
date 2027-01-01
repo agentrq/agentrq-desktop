@@ -602,8 +602,20 @@ fn workspace_read_outages_back_off_without_retrying_refusals() {
     }
     assert_eq!([0, 1, 2, 16, 30].map(next_retry), [1, 2, 4, 30, 30]);
 }
+#[std::prelude::v1::test]
+fn agent_refusal_is_readable() {
+    let reason = "the connected agent does not offer that mode";
+    for response in [json!({"error":{"message":reason}}), json!({"error":reason})] {
+        assert_eq!(failure(client::api::Error::Http(400, response)), reason)
+    }
+}
 fn failure(e: client::api::Error) -> String {
     match e {
+        client::api::Error::Http(_, ref v) => v["error"]["message"]
+            .as_str()
+            .or_else(|| v["error"].as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| e.to_string()),
         client::api::Error::Network(_) | client::api::Error::Timeout => {
             "Offline. Check your connection and try again.".into()
         }

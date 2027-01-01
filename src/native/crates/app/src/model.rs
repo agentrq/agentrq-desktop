@@ -368,11 +368,30 @@ impl Board {
             has_archived: true,
         }
     }
+    // Let the task delivery handle /mode including invalid names and refusals.
+    // The workspace endpoint cannot address a particular task's session.
+    pub fn mode_agent(&self, key: &Key) -> Option<&Agent> {
+        let task = self.task(key)?;
+        let space = self.space(&key.space)?;
+        if !space.connected || task.human || task.status != "ongoing" {
+            return None;
+        }
+        space.current(&task.chosen).filter(|a| a.modes.len() > 1)
+    }
     pub fn candidates(&self, key: &Key, skills: &[String]) -> Vec<String> {
         let mut names = self
             .space(&key.space)
             .map(|s| s.commands.clone())
             .unwrap_or_default();
+        if let Some(agent) = self.mode_agent(key) {
+            for cmd in std::iter::once("/mode".to_string())
+                .chain(agent.modes.iter().map(|(id, _)| format!("/mode {id}")))
+            {
+                if !names.contains(&cmd) {
+                    names.push(cmd)
+                }
+            }
+        }
         for skill in skills {
             if !names.contains(skill) {
                 names.push(skill.clone())
@@ -754,4 +773,30 @@ fn patches_preserve_descending_task_ids() {
             .collect::<Vec<_>>(),
         ["d", "b", "a"]
     );
+}
+
+#[test]
+fn mode_suggestions_follow_the_running_tasks_agent() {
+    let mut b = Board::demo();
+    let k = b.tasks[0].key.clone();
+    b.spaces[0].commands = vec!["/mode".into()];
+    assert_eq!(
+        b.candidates(&k, &[]),
+        ["/mode", "/mode read", "/mode write"]
+    );
+    b.tasks[0].chosen = "other".into();
+    assert!(b.mode_agent(&k).is_none());
+    b.tasks[0].chosen = "codex".into();
+    assert!(b.mode_agent(&k).is_some());
+    b.tasks[0].human = true;
+    assert!(b.mode_agent(&k).is_none());
+    b.tasks[0].human = false;
+    b.tasks[0].status = "completed".into();
+    assert!(b.mode_agent(&k).is_none());
+    b.tasks[0].status = "ongoing".into();
+    b.spaces[0].connected = false;
+    assert!(b.mode_agent(&k).is_none());
+    b.spaces[0].connected = true;
+    b.spaces[0].agents[0].modes.pop();
+    assert!(b.mode_agent(&k).is_none());
 }

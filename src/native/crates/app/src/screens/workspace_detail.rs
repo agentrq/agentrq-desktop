@@ -898,6 +898,45 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     } else if let Some(sid) = data["session"]["id"].as_str().filter(|s| !s.is_empty()) {
         page = page.child(link("Open terminal", format!("/sessions/{sid}"), p, cx))
     }
+    if connected
+        && !readonly
+        && team.is_empty()
+        && let Some(space) = t.board.space(&id)
+    {
+        for a in space.agents.iter().filter(|a| a.modes.len() > 1) {
+            let mut modes = actions().child(caption(format!("{} · Mode", a.name), p));
+            for (mode, name) in &a.modes {
+                let active = mode == &a.mode;
+                let (ws, agent, mode) = (id.clone(), a.id.clone(), mode.clone());
+                modes = modes.child(chip(name.clone(), active, p, cx, move |t, _, cx| {
+                    if active
+                        || !t.board.space(&ws).is_some_and(|s| {
+                            s.connected
+                                && s.current(&agent).is_some_and(|a| {
+                                    a.modes.len() > 1 && a.modes.iter().any(|m| m.0 == mode)
+                                })
+                        })
+                    {
+                        return;
+                    }
+                    let body = r::PostWorkspacesIdAgentModeBody {
+                        agent: Some(agent.clone()),
+                        mode: Some(mode.clone()),
+                        ..Default::default()
+                    };
+                    t.save(
+                        call!(r::post_workspaces_id_agent_mode(&ws, &body)),
+                        |_, _, _| {},
+                        cx,
+                    )
+                }))
+            }
+            page = page.child(modes);
+            if let Some(note) = a.mode_notes.get(&a.mode) {
+                page = page.child(hint(note.clone(), p))
+            }
+        }
+    }
     if !connected && !question {
         page = page.children(terminal_text::last_screen(t, p, cx));
     }

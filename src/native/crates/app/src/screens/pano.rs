@@ -102,8 +102,27 @@ pub(super) fn demo() -> Vec<Doc> {
  files:Some(vec![r::PanoFile{id:Some("f0".into()),filename:Some("readings.md".into()),size:Some(36),..Default::default()}]),..Default::default()
  }).collect()
 }
+fn needs_supervisor(board: &Board, attempt: Option<u64>, visit: u64) -> bool {
+    attempt != Some(visit)
+        && !board
+            .spaces
+            .iter()
+            .any(|s| s.name == "supervisor" && s.parent.is_empty())
+}
+#[std::prelude::v1::test]
+fn supervisor_is_ensured_once_per_visit_even_if_a_fork_has_that_name() {
+    let mut board = Board::demo();
+    board.spaces[1].name = "supervisor".into();
+    assert!(needs_supervisor(&board, None, 5));
+    assert!(!needs_supervisor(&board, Some(5), 5));
+    assert!(needs_supervisor(&board, Some(5), 6));
+    board.spaces[1].parent.clear();
+    board.spaces[1].connected = false;
+    assert!(!needs_supervisor(&board, None, 6));
+}
 #[derive(Default)]
 pub(super) struct Notes {
+    supervisor_attempt: Option<u64>,
     pub docs: Vec<Doc>,
     pub loaded: bool,
     pub loading: bool,
@@ -1005,6 +1024,27 @@ impl Desktop {
             return div();
         }
         let n = &mut self.pages.notes;
+        if !self.demo
+            && !self.connection.offline
+            && needs_supervisor(&self.board, n.supervisor_attempt, self.request)
+        {
+            n.supervisor_attempt = Some(self.request);
+            run(
+                self.profile.clone(),
+                cx,
+                |api| async move { r::post_workspaces_supervisor().send(&api).await },
+                |t, res, _| match res {
+                    Ok(v) => {
+                        if let Some(space) = v.workspace.and_then(crate::records::workspace)
+                            && t.board.space(&space.id).is_none()
+                        {
+                            t.board.spaces.push(space);
+                        }
+                    }
+                    Err(e) => t.toast = Some(failure(&e)),
+                },
+            );
+        }
         if !n.loading && (!n.loaded || n.revision != self.pages.revision) {
             n.revision = self.pages.revision;
             if self.demo {

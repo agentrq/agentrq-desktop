@@ -169,6 +169,7 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
     {
         entry["models"] = json!(w.agent_models);
         entry["effort"] = json!(w.agent_effort);
+        entry["mode"] = w.additional.get("agentMode").cloned().unwrap_or_default();
         agents.extend(agent(&entry));
     }
     Some(Space {
