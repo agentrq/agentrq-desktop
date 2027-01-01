@@ -1101,7 +1101,7 @@ impl Page {
                         + if self.small
                             && matches!(
                                 crate::router::resolve(&self.path).main,
-                                "AV016" | "AV017" | "AV004"
+                                "AV016" | "AV017" | "AV004" | "V005"
                             )
                         {
                             6.

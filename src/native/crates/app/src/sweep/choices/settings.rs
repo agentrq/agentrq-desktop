@@ -377,6 +377,17 @@ fn workspace_templates_and_directory(cx: &mut TestAppContext) {
                 }
             );
             win.update(|w, _| w.remove_window());
+            let reload = if path.ends_with("new") {
+                "/workspaces/created/settings"
+            } else {
+                path
+            };
+            let (app, win, rx) = h.open(cx, reload, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1440.), px(1450.)));
+            let tree = h.settle(&app, win, &rx);
+            assert_eq!(field_value(&tree, "Working directory"), "/qa/project");
+            assert_eq!(field_value(&tree, "Mission"), mission);
+            win.update(|w, _| w.remove_window());
         }
     }
 }
@@ -420,6 +431,10 @@ fn workspace_settings_changes(cx: &mut TestAppContext) {
             assert!(calls[0].target.ends_with("/workspaces/w1"));
             let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
             assert_eq!(body["workspace"], expected, "{tab}");
+            win.update(|w, _| w.remove_window());
+            let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1440.), px(1400.)));
+            let tree = h.settle(&app, win, &rx);
             for label in labels {
                 let control = nodes(&tree).find(|a| a["label"] == *label).unwrap();
                 assert_eq!(

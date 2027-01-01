@@ -904,9 +904,9 @@ fn team_skill_workspace_changes_route(cx: &mut TestAppContext) {
 #[gpui::test]
 fn inline_project_choices_update_the_property(cx: &mut TestAppContext) {
     for (name, choice, key, expected) in [
-        ("Lead", "Robin", "leadUserId", "b"),
-        ("Status", "Blocked", "status", "blocked"),
-        ("Priority", "Medium", "priority", "medium"),
+        ("Project lead", "Robin", "leadUserId", "b"),
+        ("Project status", "Blocked", "status", "blocked"),
+        ("Project priority", "Medium", "priority", "medium"),
     ] {
         for keyboard in [false, true] {
             let h = Harness::new();
@@ -914,20 +914,35 @@ fn inline_project_choices_update_the_property(cx: &mut TestAppContext) {
             let (app, win, rx) = h.open(cx, "/teams/sample/projects/sample", h.board().unwrap());
             win.simulate_resize(gpui::size(px(1280.), px(960.)));
             h.settle(&app, win, &rx);
-            open_menu(win, name, keyboard);
-            let from = h.count();
-            if keyboard {
-                win.simulate_input(choice);
-                opener_tree(win);
-                win.simulate_keystrokes("enter");
-            } else {
-                ui::rows::click_option(win, choice);
+            let before = opener_tree(win);
+            let original = nodes(&before).find(|a| a["label"] == name).unwrap()["value"].clone();
+            for reject in [true, false] {
+                if reject {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                open_menu(win, name, keyboard);
+                let from = h.count();
+                if keyboard {
+                    win.simulate_input(choice);
+                    opener_tree(win);
+                    win.simulate_keystrokes("enter");
+                } else {
+                    ui::rows::click_option(win, choice);
+                }
+                let tree = h.settle(&app, win, &rx);
+                h.mode(Choices);
+                let calls = writes(&h, from);
+                assert_eq!(calls.len(), 1, "{name} {keyboard}");
+                let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+                assert_eq!(body[key], expected, "{body}");
+                let after = nodes(&tree).find(|a| a["label"] == name).unwrap();
+                if reject {
+                    assert!(tree.to_string().contains("Access denied"));
+                    assert_eq!(after["value"], original);
+                } else {
+                    assert_eq!(after["value"], choice, "{name}");
+                }
             }
-            h.settle(&app, win, &rx);
-            let calls = writes(&h, from);
-            assert_eq!(calls.len(), 1, "{name} {keyboard}");
-            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
-            assert_eq!(body[key], expected, "{body}");
             win.update(|w, _| w.remove_window());
         }
     }

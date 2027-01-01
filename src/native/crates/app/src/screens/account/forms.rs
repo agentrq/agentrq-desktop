@@ -283,14 +283,13 @@ impl Page {
                         16.,
                         ink,
                     ))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(1.))
-                            .children(name.to_uppercase().chars().map(|ch| {
-                                line(ch.to_string(), 10., 15., ink).font_weight(FontWeight::BOLD)
-                            })),
-                    )
+                    .child(ui::rows::tracked(
+                        &name.to_uppercase(),
+                        10.,
+                        1.,
+                        ink,
+                        FontWeight::BOLD,
+                    ))
                     .when(id == "invitations", |d| {
                         let count = list(&self.data["pending"]["invitations"]).len();
                         d.when(count > 0, |d| {

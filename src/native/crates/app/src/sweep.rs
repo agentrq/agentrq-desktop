@@ -266,6 +266,9 @@ impl Data {
                 let mut project = self.project.lock().unwrap();
                 if req.method == "PATCH" {
                     let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    if body["leadUserId"] == "b" {
+                        project["lead"] = json!({"userId":"b","name":"Robin"});
+                    }
                     project
                         .as_object_mut()
                         .unwrap()
@@ -368,7 +371,7 @@ impl Data {
                 json!({"atOnce":true,"due":875,"from":"2027-02-01T12:00:00Z","recurring":48000,"revision":12})
             }
             "billing/change" => json!({"payUrl":"https://example.invalid/change"}),
-            "workspaces/w1" if state == Choices => {
+            "workspaces/w1" | "workspaces/created" if state == Choices => {
                 let mut workspace = self.workspace.lock().unwrap();
                 if req.method == "PATCH" {
                     let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -380,7 +383,11 @@ impl Data {
                 json!({"workspace":*workspace,"updatesKeepOmitted":true})
             }
             "workspaces" if state == Choices && req.method == "POST" => {
-                json!({"workspace":{"id":"created","name":"review"}})
+                let mut workspace = self.workspace.lock().unwrap();
+                *workspace =
+                    serde_json::from_slice::<Value>(&req.body).unwrap()["workspace"].clone();
+                workspace["id"] = json!("created");
+                json!({"workspace":*workspace})
             }
             "workspaces/w1/presets"
             | "account/presets"
@@ -2165,7 +2172,13 @@ fn opener_sweep(cx: &mut TestAppContext) {
             "/teams/sample/projects/sample",
             false,
             1280.,
-            &["Status", "Priority", "Lead", "Start date", "Target date"],
+            &[
+                "Project status",
+                "Project priority",
+                "Project lead",
+                "Start date",
+                "Target date",
+            ],
         ),
         (
             "/teams/sample/projects/sample?tab=issues&view=board",
