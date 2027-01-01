@@ -240,14 +240,120 @@ fn attach(t: &mut Desktop, _: &mut Window, cx: &mut Cx) {
         if let Ok(Ok(Some(paths))) = picker.await {
             let _ = this.update(cx, |t, cx| {
                 if Rc::ptr_eq(&session, &t.work.session) {
-                    let files = t.work.files.entry(path).or_default();
-                    files.extend(paths.into_iter().map(Upload::File));
-                    cx.notify()
+                    let files = paths.into_iter().map(Upload::File).collect();
+                    take_files(t, path, files, cx);
                 }
             });
         }
     })
     .detach()
+}
+const MB: u64 = 1 << 20;
+/// What a server that says no limits takes: one file, and one request.
+const OLDER_LIMITS: (u64, u64) = (3 * MB, 4 * MB);
+fn upload_size(file: &Upload) -> u64 {
+    match file {
+        Upload::File(path) => path.metadata().map_or(0, |m| m.len()),
+        Upload::Pasted(image) => image.bytes.len() as u64,
+        Upload::Stored { data, .. } => data.len() as u64 / 4 * 3,
+    }
+}
+/// The picked files the server takes, in their order, and why not the others,
+/// in the web's words.
+fn fitting(picked: Vec<Upload>, held: &[Upload], limits: (u64, u64)) -> (Vec<Upload>, Vec<String>) {
+    let (file_bytes, request_bytes) = limits;
+    // The words of the request need room too.
+    let room = request_bytes.saturating_sub(MB / 4);
+    let encoded = |size: u64| size.div_ceil(3) * 4;
+    let mut taken: u64 = held.iter().map(|f| encoded(upload_size(f))).sum();
+    let in_mb = |bytes: u64| (bytes as f64 / MB as f64 * 10.).ceil() / 10.;
+    let mut fits = vec![];
+    let mut refused = vec![];
+    for file in picked {
+        let (name, size) = (file.name(), upload_size(&file));
+        if size > file_bytes {
+            refused.push(format!(
+                "\"{name}\" is {} MB. A file may be at most {} MB here.",
+                in_mb(size),
+                in_mb(file_bytes)
+            ));
+        } else if taken + encoded(size) > room {
+            refused.push(format!(
+                "\"{name}\" does not fit: the files of one message may be about {} MB together. Send it in another message.",
+                room * 3 / 4 / MB
+            ));
+        } else {
+            taken += encoded(size);
+            fits.push(file);
+        }
+    }
+    (fits, refused)
+}
+fn hold(t: &mut Desktop, form: String, picked: Vec<Upload>, limits: (u64, u64), cx: &mut Cx) {
+    let held = t.work.files.entry(form).or_default();
+    let (fits, refused) = fitting(picked, held, limits);
+    held.extend(fits);
+    if !refused.is_empty() {
+        t.toast = Some(refused.join(" "));
+    }
+    cx.notify()
+}
+/// Adds files to the new task's, refusing at once what the server would refuse
+/// when the task is sent.
+pub(super) fn take_files(t: &mut Desktop, form: String, picked: Vec<Upload>, cx: &mut Cx) {
+    let api = cx
+        .try_global::<terminal::SessionClient>()
+        .map(|s| s.0.clone());
+    let Some(api) = api.filter(|_| !t.demo) else {
+        return hold(t, form, picked, OLDER_LIMITS, cx);
+    };
+    let session = t.work.session.clone();
+    cx.spawn(async move |this, cx| {
+        let user = cx
+            .background_executor()
+            .spawn(async move {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .ok()?;
+                rt.block_on(r::get_auth_user().send(&api)).ok()
+            })
+            .await;
+        let stated = user.and_then(|u| u.attachment_limits);
+        let limit = |v: Option<i64>, older: u64| v.map_or(older, |v| v.max(0) as u64);
+        let limits = stated.map_or(OLDER_LIMITS, |l| {
+            (
+                limit(l.file_bytes, OLDER_LIMITS.0),
+                limit(l.request_bytes, OLDER_LIMITS.1),
+            )
+        });
+        let _ = this.update(cx, |t, cx| {
+            if Rc::ptr_eq(&session, &t.work.session) {
+                hold(t, form, picked, limits, cx)
+            }
+        });
+    })
+    .detach()
+}
+#[test]
+fn a_file_the_server_would_refuse_is_left_out_with_its_reason() {
+    let file = |bytes: usize| Upload::Stored {
+        name: "a.bin".into(),
+        mime: "application/octet-stream".into(),
+        data: "A".repeat(bytes / 3 * 4).into(),
+    };
+    let limits = (2 * MB, 3 * MB);
+    let (fits, refused) = fitting(vec![file(3 * MB as usize)], &[], limits);
+    assert!(fits.is_empty());
+    assert_eq!(
+        refused,
+        ["\"a.bin\" is 3 MB. A file may be at most 2 MB here."]
+    );
+    let (fits, refused) = fitting(vec![file(MB as usize); 3], &[], limits);
+    assert_eq!(fits.len(), 2);
+    assert!(refused[0].starts_with("\"a.bin\" does not fit"));
+    let (fits, _) = fitting(vec![file(MB as usize)], &fits, limits);
+    assert!(fits.is_empty());
 }
 fn normalized(v: &Value, key: &str) -> Value {
     match key {
@@ -285,6 +391,85 @@ fn changes(original: &Value, latest: &Value, mine: &Value) -> Result<Value, Stri
         }
     }
     Ok(patch)
+}
+/// Who can take a new task, as the web lists them: the workspace and its forks,
+/// each with what its agent is on, then a fork made with the task.
+fn takers(board: &Board, root: &str) -> Vec<(String, String, String)> {
+    let parent = board.space(root);
+    let mut family: Vec<&Space> = board
+        .spaces
+        .iter()
+        .filter(|w| (w.id == root || w.parent == root) && !board.archived.contains(&w.id))
+        .collect();
+    family.sort_by_key(|w| w.parent == root);
+    let mut takers: Vec<_> = family
+        .into_iter()
+        .map(|w| {
+            let name = parent.filter(|_| w.parent == root).map_or_else(
+                || sidebar::sidebar_name(&w.name),
+                |parent| sidebar::short_name(w, parent),
+            );
+            let current = w.overview.as_ref().and_then(|o| o.current.as_ref());
+            let detail = match current {
+                Some(task) => task.title.clone(),
+                None if w.connected => "Free".into(),
+                None => "No agent running".into(),
+            };
+            (w.id.clone(), name, detail)
+        })
+        .collect();
+    let can_fork = parent.is_some_and(|w| w.parent.is_empty() && !board.archived.contains(&w.id));
+    if can_fork {
+        takers.push(("new".into(), "New fork".into(), "Made with the task".into()));
+    }
+    takers
+}
+fn taker_row(
+    id: String,
+    name: String,
+    detail: String,
+    selected: bool,
+    p: Palette,
+    cx: &mut Cx,
+) -> Stateful<Div> {
+    let label = format!("{name}, {detail}");
+    let picked = id.clone();
+    button(format!("taker-{id}"), label, p, cx, move |t, _, _| {
+        t.work.set("target", &picked);
+        t.work.set("option", "");
+    })
+    .role(Role::ListBoxOption)
+    .aria_selected(selected)
+    .w_full()
+    .gap(px(8.))
+    .px(px(8.))
+    .py(px(6.))
+    .rounded(px(6.))
+    .child(div().size(px(14.)).flex_none().when(selected, |d| {
+        d.child(icon(
+            r#"<path stroke-width="2.5" d="M5 13l4 4L19 7"/>"#,
+            14.,
+            p.ink,
+        ))
+    }))
+    .child(
+        text(name, 12., 16., p.ink)
+            .flex_none()
+            .max_w(gpui::relative(0.55))
+            .truncate()
+            .font_weight(if selected {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            }),
+    )
+    .child(
+        text(detail, 11., 16., p.muted)
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_right(),
+    )
 }
 fn selected(t: &Desktop, root: &str) -> String {
     let id = t.work.or("target", query(&t.path, "fork"));
@@ -764,15 +949,11 @@ fn options(
     let mut row = actions();
     match t.work.get("option") {
         "Fork" => {
-            for w in t
-                .board
-                .spaces
-                .iter()
-                .filter(|w| w.id == root || w.parent == root)
-            {
-                row = row.child(choice(t, "target", &w.name, &w.id, target, p, cx));
+            panel = panel.p(px(4.)).gap(px(2.));
+            for (id, name, detail) in takers(&t.board, root) {
+                let selected = id == target;
+                panel = panel.child(taker_row(id, name, detail, selected, p, cx));
             }
-            row = row.child(choice(t, "target", "New fork", "new", target, p, cx))
         }
         "Schedule" => {
             let saved = string(original, "cronSchedule");
@@ -1523,6 +1704,15 @@ fn task_tools(
                 button(label, label, p, cx, move |t, _, _| {
                     t.work.set("assignee", v)
                 })
+                .hint(
+                    if v == "agent" {
+                        "Assign to Agent"
+                    } else {
+                        "Assign to Human"
+                    },
+                    Side::Top,
+                    p,
+                )
                 .h(px(24.))
                 .px(px(10.))
                 .when(active, |d| {
@@ -2263,19 +2453,10 @@ pub(super) fn render(
         .on_drop(cx.listener(move |t, paths: &gpui::ExternalPaths, _, cx| {
             // An edit saves no new files, so none are taken.
             if !t.work.saving && !editing {
-                t.work
-                    .files
-                    .entry(base(&t.path).to_owned())
-                    .or_default()
-                    .extend(
-                        paths
-                            .0
-                            .iter()
-                            .filter(|p| p.is_file())
-                            .cloned()
-                            .map(Upload::File),
-                    );
-                cx.notify();
+                let files = paths.0.iter().filter(|p| p.is_file());
+                let files = files.cloned().map(Upload::File).collect();
+                let form = base(&t.path).to_owned();
+                take_files(t, form, files, cx);
             }
         }))
         .when(cx.has_active_drag() && !editing, |d| {
@@ -2557,5 +2738,33 @@ fn a_pasted_file_is_attached_to_the_new_task(cx: &mut gpui::TestAppContext) {
         let files = &d.work.files["/workspaces/w0/tasks/new"];
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].name(), "notes.txt");
+    });
+}
+
+#[gpui::test]
+fn the_fork_picker_says_what_each_agent_is_on(cx: &mut gpui::TestAppContext) {
+    let (app, cx) =
+        cx.add_window_view(|_, _| Desktop::new("/workspaces/w0/tasks/new".into(), true, false));
+    app.update(cx, |d, _| {
+        let root = d.board.space("w0").unwrap().name.clone();
+        let fork = d.board.spaces.iter_mut().find(|w| w.id == "w1").unwrap();
+        fork.parent = "w0".into();
+        fork.name = format!("{root} North");
+        fork.connected = false;
+        fork.overview = None;
+        let parent = d.board.spaces.iter_mut().find(|w| w.id == "w0").unwrap();
+        parent.connected = true;
+        parent.overview = None;
+        let rows = takers(&d.board, "w0");
+        assert_eq!((rows[0].0.as_str(), rows[0].2.as_str()), ("w0", "Free"));
+        let north = rows.iter().find(|r| r.0 == "w1").unwrap();
+        assert_eq!(
+            (north.1.as_str(), north.2.as_str()),
+            ("north", "No agent running")
+        );
+        assert_eq!(rows.last().unwrap().1, "New fork");
+        d.board.archived.insert("w0".into());
+        let left = takers(&d.board, "w0");
+        assert!(left.iter().all(|r| r.0 != "w0" && r.0 != "new"));
     });
 }

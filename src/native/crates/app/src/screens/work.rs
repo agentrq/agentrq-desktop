@@ -636,9 +636,7 @@ impl Desktop {
             cx.subscribe(&e, move |t, e, event, cx| {
                 if let EditorEvent::Attach(entries) = event {
                     let form = base(&t.path).to_owned();
-                    let files = t.work.files.entry(form).or_default();
-                    files.extend(Upload::from_clipboard(entries));
-                    cx.notify()
+                    task_form::take_files(t, form, Upload::from_clipboard(entries), cx);
                 }
                 if let EditorEvent::Changed = event {
                     if key.1 == "Repository URL" {
