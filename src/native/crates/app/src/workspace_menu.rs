@@ -248,6 +248,23 @@ impl Desktop {
         self.request_workspace(Request::Open(fork));
     }
 
+    pub(super) fn merge_from_settings(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(space) = self.board.space(id) else {
+            return;
+        };
+        if space.parent.is_empty() || space.unfinished > 0 {
+            return;
+        }
+        self.workspace_menu = State {
+            id: id.to_owned(),
+            name: space.name.clone(),
+            parent: space.parent.clone(),
+            ..Default::default()
+        };
+        self.popup = Some(Popup::Workspace);
+        self.choose_workspace(Action::Merge, cx);
+    }
+
     fn choose_workspace(&mut self, action: Action, cx: &mut Context<Self>) {
         if self.popup != Some(Popup::Workspace)
             || !self

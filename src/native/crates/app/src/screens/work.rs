@@ -130,11 +130,11 @@ impl Pages {
                     "Cron (UTC)"
                 }
                 "allowAllCommands" if base(&self.route).ends_with("/settings") => {
-                    "Allow all commands"
+                    "YOLO Mode (Execute All)"
                 }
                 "allowAllCommands" => "YOLO",
                 "clearContext" => "Clear context",
-                "clearContextDefault" => "Clear context by default",
+                "clearContextDefault" => "Clear context before each task",
                 "inputSendDelaySeconds" => "delay",
                 "autoAllowedTools" => {
                     self.values
@@ -277,6 +277,7 @@ impl Desktop {
         let small = width < 768.;
         self.work.narrow = small;
         if self.work.route != self.path {
+            self.work.set("confirm", "");
             self.work.form_size = Default::default();
             self.work.refresh();
             self.work.route = self.path.clone();
@@ -427,6 +428,12 @@ impl Desktop {
                 if write {
                     t.work.saving = false;
                     cx.notify()
+                }
+                if write
+                    && let Ok(data) = &result
+                    && let Some(old) = data["clearWorkspace"].as_str()
+                {
+                    t.dispatch(Command::Device(json!({"clearWorkspace":old})));
                 }
                 if write && route != t.path {
                     t.answered_elsewhere(&route, result);
@@ -639,6 +646,61 @@ fn decode(value: &str) -> String {
     }
     String::from_utf8(bytes).unwrap_or_else(|_| value.into())
 }
+fn warning(
+    t: &Desktop,
+    key: &'static str,
+    label: &'static str,
+    message: String,
+    p: Palette,
+    cx: &Cx,
+    run: impl Fn(&mut Desktop, &mut Cx) + 'static,
+) -> Div {
+    use ui::forms::Action;
+    if t.work.get("confirm") != key {
+        return div().child(Action::QuietDanger.render(
+            key,
+            label,
+            p,
+            t.work.saving,
+            cx.listener(move |t, _, _, cx| {
+                t.work.set("confirm", key);
+                cx.notify()
+            }),
+        ));
+    }
+    column()
+        .gap(px(12.))
+        .child(text(message, 13., 20., p.ink).whitespace_normal())
+        .child(
+            actions()
+                .justify_end()
+                .child(Action::Cancel.render(
+                    "cancel-confirm",
+                    "Cancel",
+                    p,
+                    false,
+                    cx.listener(|t, _, _, cx| {
+                        t.work.set("confirm", "");
+                        cx.notify()
+                    }),
+                ))
+                .child(Action::Danger.render(
+                    "proceed",
+                    label,
+                    p,
+                    t.work.saving,
+                    cx.listener(move |t, _, _, cx| {
+                        if t.work.get("confirm") != key {
+                            return;
+                        }
+                        t.work.set("confirm", "");
+                        run(t, cx);
+                        cx.notify()
+                    }),
+                )),
+        )
+}
+
 fn confirm(
     t: &Desktop,
     id: &str,

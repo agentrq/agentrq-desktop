@@ -4,6 +4,7 @@
 
 //! V034 · Workspace settings. Preserve the base snapshot of each draft across tab switches.
 use super::*;
+use ui::forms::Action;
 #[path = "workspace_integrations.rs"]
 mod integrations;
 pub(super) const TABS: &[(&str, &str, &str)] = &[
@@ -160,6 +161,7 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
         let now: Value = serde_json::from_str(t.work.get("changed")).unwrap_or_default();
         return column()
             .gap(px(10.))
+            .child(hint("Choose before saving:",p))
             .child(crate::screens::field_clash(
                 &key,
                 &now,
@@ -485,8 +487,8 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 draft["autoAllowedTools"] = json!(tools)
             }
             for (k, label) in [
-                ("allowAllCommands", "Allow all commands"),
-                ("clearContextDefault", "Clear context by default"),
+                ("allowAllCommands", "YOLO Mode (Execute All)"),
+                ("clearContextDefault", "Clear context before each task"),
             ] {
                 body = body.child(toggle(t, label, base[k] == true, p, cx));
                 if !t.work.get(label).is_empty() {
@@ -559,41 +561,82 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             .mb(px(-pad)),
     )
 }
-fn storage(t: &mut Desktop, dev: &Value, p: Palette, cx: &mut Cx) -> Div {
-    let on = string(dev, "cache") == "true";
-    let days = string(dev, "retention");
-    let mut line = actions();
-    for n in [0, 7, 30, 90] {
-        line = line.child(choice(
-            t,
-            "retention",
-            if n == 0 {
-                "Forever".into()
-            } else {
-                format!("{n} days")
-            },
-            n.to_string(),
-            if days.is_empty() { "0" } else { days },
-            p,
-            cx,
-        ))
+fn storage(t: &mut Desktop, id: &str, dev: &Value, p: Palette, cx: &mut Cx) -> Div {
+    let cache = format!("cache:{id}");
+    let retention = format!("retention:{id}");
+    let on = t
+        .work
+        .enabled("cache", dev.get(&cache).unwrap_or(&dev["cache"]) == "true");
+    let days = dev
+        .get(&retention)
+        .and_then(Value::as_str)
+        .or_else(|| dev["retention"].as_str())
+        .unwrap_or("0");
+    let mut body = column().p(px(24.)).gap(px(16.)).border_1().border_color(rgb(p.rail)).rounded(px(4.))
+        .child(caption("This device only",p))
+        .child(ui::forms::Toggle::Switch.render("cache","Keep a copy on this device",on,p,cx.listener(move |t, next, _, cx|{
+            t.work.set("cache",next.to_string());
+            t.dispatch(Command::Device(json!({(cache.clone()):next.to_string()})));
+            t.work.refresh();cx.notify()
+        })))
+        .child(hint("Tasks you open are kept locally so lists appear instantly and you can search their titles and descriptions without a connection.",p))
+        .child(hint("This choice is not shared with your other devices, and the server is always what an open task shows.",p));
+    if on {
+        let mut line = actions();
+        for n in [0, 7, 30, 90] {
+            let key = retention.clone();
+            line = line.child(chip(
+                if n == 0 {
+                    "Until I clear it".into()
+                } else {
+                    format!("{n} days")
+                },
+                t.work.or("retention", days) == n.to_string(),
+                p,
+                cx,
+                move |t, _, _| {
+                    t.work.set("retention", n.to_string());
+                    t.dispatch(Command::Device(json!({(key.clone()):n.to_string()})));
+                    t.work.refresh()
+                },
+            ));
+        }
+        body=body.child(caption("Keep tasks for",p)).child(line)
+            .child(hint("Counted from the last time you opened a task, not from when it was written — so anything you keep coming back to stays.",p));
     }
-    let mut body = column()
-        .gap(px(12.))
-        .child(heading("Local Storage", true, p))
-        .child(toggle(t, "Cache opened tasks", on, p, cx))
-        .child(caption("Retention", p))
-        .child(line);
-    let days = t.work.or("retention", days).to_owned();
-    body=body.child(chip("Save storage settings",true,p,cx,move|t,_,_|{
-        t.dispatch(Command::Device(json!({"cache":t.work.enabled("Cache opened tasks",on).to_string(),"retention":days})));
-        t.work.refresh()
-    })).child(confirm(t,"clear","Clear local cache",p,cx,|t,cx|{
-        t.dispatch(Command::Device(json!({"clear":true})));t.work.refresh();cx.notify()
-    })).child(field_row(t,"Search cached tasks","",1,p,cx));
+    let ws = id.to_owned();
+    body = body.child(
+        actions()
+            .justify_between()
+            .child(hint(
+                format!(
+                    "This device is storing {} bytes of tasks across all workspaces.",
+                    dev["bytes"].as_u64().unwrap_or(0)
+                ),
+                p,
+            ))
+            .child(Action::Secondary.render(
+                "clear",
+                "Clear this workspace",
+                p,
+                false,
+                cx.listener(move |t, _, _, cx| {
+                    t.dispatch(Command::Device(json!({"clearWorkspace":ws})));
+                    t.work.refresh();
+                    cx.notify()
+                }),
+            )),
+    );
+    if !on {
+        return body;
+    }
+    body = body.child(field_row(t, "Search cached tasks", "", 1, p, cx));
     let filter = t.work.value("Search cached tasks", cx).to_lowercase();
     let mut found = false;
-    for task in list(dev, "tasks") {
+    for task in list(dev, "tasks")
+        .iter()
+        .filter(|task| task["workspaceId"] == id)
+    {
         let title = string(task, "title");
         let text = string(task, "body");
         if !format!("{title} {text}").to_lowercase().contains(&filter) {
@@ -604,11 +647,7 @@ fn storage(t: &mut Desktop, dev: &Value, p: Palette, cx: &mut Cx) -> Div {
             column()
                 .child(link(
                     title,
-                    format!(
-                        "/workspaces/{}/tasks/{}",
-                        string(task, "workspaceId"),
-                        string(task, "id")
-                    ),
+                    format!("/workspaces/{id}/tasks/{}", string(task, "id")),
                     p,
                     cx,
                 ))
@@ -621,140 +660,219 @@ fn storage(t: &mut Desktop, dev: &Value, p: Palette, cx: &mut Cx) -> Div {
         body.child(hint("No cached tasks found.", p))
     }
 }
+
 fn reset_result(
     result: ApiResult<r::PostWorkspacesIdResetIdReply>,
+    id: &str,
     skip: bool,
 ) -> ApiResult<Value> {
     match result {
+        Ok(reply) => Ok(json!({"id":reply.id,"clearWorkspace":id})),
         Err(e @ client::api::Error::Http(409, _)) if !skip => {
-            Ok(json!({"error": failure(e), "copyFailed":true}))
+            Ok(json!({"copyFailed":true,"error":failure(e)}))
         }
-        other => Ok(json!(other?)),
+        Err(e) => Err(e),
     }
 }
 
 #[test]
-fn only_failed_copies_offer_to_skip_files_once() {
-    let err = |status| Err(client::api::Error::Http(status, json!({})));
-    assert_eq!(reset_result(err(409), false).unwrap()["copyFailed"], true);
-    assert!(reset_result(err(409), true).is_err());
-    assert!(reset_result(err(403), false).is_err());
+fn only_first_copy_conflict_can_offer_to_skip() {
+    let conflict = |status| Err(client::api::Error::Http(status, json!({})));
     assert_eq!(
-        reset_result(
-            Ok(r::PostWorkspacesIdResetIdReply {
-                id: Some("new".into()),
-                ..Default::default()
-            }),
-            false
-        )
-        .unwrap()["id"],
-        "new"
+        reset_result(conflict(409), "w", false).unwrap()["copyFailed"],
+        true
+    );
+    assert!(reset_result(conflict(409), "w", true).is_err());
+    assert!(reset_result(conflict(403), "w", false).is_err());
+    let reply = r::PostWorkspacesIdResetIdReply {
+        id: Some("new".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        reset_result(Ok(reply), "old", true).unwrap(),
+        json!({"id":"new","clearWorkspace":"old"})
     );
 }
 
-fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
-    let archived = !string(ws, "archivedAt").is_empty();
-    let parent = string(ws, "forkOfId").to_owned();
-    let mut body = column().gap(px(20.)).child(heading("Danger Zone", true, p));
-    let key = id.to_owned();
-    if !parent.is_empty() {
-        let delete = t.work.enabled("Delete fork folder", false);
-        body = body
-            .child(toggle(t, "Delete fork folder", false, p, cx))
-            .child(confirm(t, "merge", "Merge fork", p, cx, move |t, cx| {
-                let path = format!("/workspaces/{parent}");
-                t.save(
-                    call!(
-                        r::post_workspaces_id_merge(&key, &Default::default())
-                            .json(&json!({"deleteFolder":delete}))
-                    ),
-                    move |t, _, _| t.visit(path),
-                    cx,
-                )
-            }))
-    }
-    let name = string(ws, "name");
-    let question = t.work.get("confirm");
-    if !archived && question == "archive" {
-        body = body.child(hint(format!("Are you sure you want to archive {}? It will be hidden from the active workspaces list, but you can still access it via direct link. Event triggers and workflow steps that create tasks in it are deleted, and unarchiving does not restore them.",sidebar::sidebar_name(name)),p));
-    }
-    let key = id.to_owned();
-    body = body.child(confirm(
-        t,
-        if archived { "unarchive" } else { "archive" },
-        if archived {
-            "Unarchive workspace"
-        } else {
-            "Archive workspace"
+fn reset(t: &mut Desktop, id: String, skip: bool, cx: &mut Cx) {
+    t.save(
+        move |api| async move {
+            let body = r::PostWorkspacesIdResetIdBody {
+                skip_uncopied_files: Some(skip),
+                ..Default::default()
+            };
+            reset_result(
+                r::post_workspaces_id_reset_id(&id, &body).send(&api).await,
+                &id,
+                skip,
+            )
         },
-        p,
-        cx,
-        move |t, cx| {
-            if archived {
-                t.save(call!(r::post_workspaces_id_unarchive(&key)), saved, cx)
-            } else {
-                t.save(
-                    call!(r::post_workspaces_id_archive(&key)),
-                    |t, _, _| t.visit("/tasks".into()),
-                    cx,
-                )
+        |t, data, _| {
+            if data["copyFailed"] == true {
+                t.work.set("confirm", "skip");
+                t.toast = Some(string(&data, "error").to_owned());
+            } else if let Some(id) = data["id"].as_str() {
+                t.toast = Some("Workspace ID reset. Start its agent again.".into());
+                t.visit(format!("/workspaces/{id}"))
             }
         },
-    ));
-    let key = id.to_owned();
-    let skip = question == "reset-anyway";
-    if skip {
-        body = body.child(heading("Some Files Could Not Be Copied",true,p)).child(hint("Nothing was changed, so you can try again later. Resetting anyway revokes every MCP token and leaves those files out, along with any not yet tried if the storage stops answering: this workspace can no longer open them, though links copied earlier may still work.",p));
-    } else if question == "reset" {
-        body = body.child(hint(format!("Give '{name}' a new ID? Do this only if its MCP token has been compromised. Every token issued for it is revoked: a running agent stops working until you start it again, and links to this workspace and its tasks change too."),p));
-    }
-    body = body.child(confirm(
-        t,
-        if skip { "reset-anyway" } else { "reset" },
-        "Reset Workspace ID",
-        p,
         cx,
-        move |t, cx| {
-            let req = r::post_workspaces_id_reset_id(
-                &key,
-                &r::PostWorkspacesIdResetIdBody {
-                    skip_uncopied_files: Some(skip),
-                    ..Default::default()
+    )
+}
+
+fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
+    let name = string(ws, "name");
+    let archived = !string(ws, "archivedAt").is_empty();
+    let parent = string(ws, "forkOfId");
+    let dark = t.dark;
+    let mut body = column().gap(px(16.));
+    let card = |title: String, help: String, notice: &str, control: Stateful<Div>| {
+        let purge = title == "Purge Workspace";
+        let merge = title.starts_with("Merge into ");
+        let (edge, fill) = match (dark, purge, merge) {
+            (true, _, true) => (0x3f3f46, 0x1d1d20),
+            (false, _, true) => (0xe5e7eb, 0xfcfcfd),
+            (true, true, _) => (0x4d181b, 0x24181b),
+            (false, true, _) => (0xffc9c9, 0xfef2f2),
+            (true, false, _) => (0x38181b, 0x231a1d),
+            (false, false, _) => (0xffe2e2, 0xfffbfb),
+        };
+        let detail = column()
+            .min_w_0()
+            .when(!t.work.narrow, |d| d.flex_1())
+            .gap(px(4.))
+            .child(
+                text(
+                    title,
+                    14.,
+                    20.,
+                    if purge {
+                        if dark { 0xfb2c36 } else { 0xe7000b }
+                    } else {
+                        p.ink
+                    },
+                )
+                .font_weight(FontWeight::BOLD),
+            )
+            .child(
+                text(help, 11., 16.5, if dark { 0x9f9fa9 } else { 0x4a5565 })
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_normal(),
+            )
+            .when(!notice.is_empty(), |d| {
+                d.child(
+                    text(
+                        notice.to_owned(),
+                        11.,
+                        16.5,
+                        if dark { 0xffb900 } else { 0xbb4d00 },
+                    )
+                    .mt(px(4.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_normal(),
+                )
+            });
+        div()
+            .flex()
+            .when(t.work.narrow, |d| d.flex_col())
+            .when(!t.work.narrow, |d| d.items_center())
+            .gap(px(24.))
+            .border_1()
+            .border_color(rgb(edge))
+            .bg(rgb(fill))
+            .p(px(24.))
+            .rounded(px(4.))
+            .shadow(ui::theme::shadow_sm())
+            .child(detail)
+            .child(control)
+    };
+    let key = id.to_owned();
+    if !parent.is_empty() {
+        let parent_name = t.board.space(parent).map_or(parent, |s| s.name.as_str());
+        let n = t.board.space(id).map(|s| s.unfinished);
+        let notice = match n {
+            Some(1) => "Not yet: 1 task is not finished.".into(),
+            Some(n) if n > 1 => format!("Not yet: {n} tasks are not finished."),
+            _ => String::new(),
+        };
+        body=body.child(card(format!("Merge into {parent_name}"),format!("Stops this fork's agent, moves every task back to {parent_name} with its whole thread, and removes the fork. Its folder is left as it is, unless you choose to delete it."),&notice,
+            Action::Primary.render("merge","Merge Fork",p,n!=Some(0)||t.work.saving,cx.listener(move|t,_,_,cx|{t.merge_from_settings(&key,cx);cx.notify()}))));
+    } else {
+        let count = t.board.spaces.iter().filter(|s| s.parent == id).count();
+        if count > 0 {
+            body=body.child(hint(format!("This workspace has {count} fork{}. Merge {} back before archiving or purging it.",if count==1{""}else{"s"},if count==1{"it"}else{"them"}),p))
+        }
+        body = body.child(card(
+            if archived {
+                "Restore Workspace"
+            } else {
+                "Archive Workspace"
+            }
+            .into(),
+            if archived {
+                "Bring this workspace back to active status."
+            } else {
+                "Make this workspace read-only. Connections will be paused."
+            }
+            .into(),
+            "",
+            Action::Secondary.render(
+                "archive",
+                if archived {
+                    "Unarchive"
+                } else {
+                    "Archive Workspace"
                 },
-            );
-            t.save(
-                move |api| async move { reset_result(req.send(&api).await, skip) },
-                |t, data, _| {
-                    if data["copyFailed"] == true {
-                        t.work.set("confirm", "reset-anyway");
-                        t.work.error = string(&data, "error").to_owned();
-                    } else if let Some(id) = data["id"].as_str() {
-                        t.visit(format!("/workspaces/{id}"));
-                        t.toast = Some("Workspace ID reset. Start its agent again.".into());
+                p,
+                t.work.saving || (!archived && count > 0),
+                cx.listener(move |t, _, _, cx| {
+                    if archived {
+                        t.save(call!(r::post_workspaces_id_unarchive(&key)), saved, cx)
+                    } else {
+                        t.work.set("confirm", "archive");
+                        cx.notify()
                     }
-                },
-                cx,
-            )
-        },
-    ));
-    if question == "delete" {
-        body=body.child(hint(format!("Are you sure you want to permanently delete '{name}'? This will erase all tasks, messages, and configurations. This cannot be undone."),p));
+                }),
+            ),
+        ));
+        if t.work.get("confirm") == "archive" && count == 0 {
+            let key = id.to_owned();
+            body=body.child(warning(t,"archive","Archive",format!("Are you sure you want to archive {}? It will be hidden from the active workspaces list, but you can still access it via direct link. Event triggers and workflow steps that create tasks in it are deleted, and unarchiving does not restore them.",workspace_form::slug(name)),p,cx,move|t,cx|{
+                t.save(call!(r::post_workspaces_id_archive(&key)),|t,_,_|t.visit("/tasks".into()),cx)
+            }));
+        }
+        body = body.child(card(
+            "Purge Workspace".into(),
+            "Permanently delete this workspace and all its history. This action is irreversible."
+                .into(),
+            "",
+            Action::Danger.render(
+                "purge",
+                "Purge Permanent",
+                p,
+                t.work.saving || count > 0,
+                cx.listener(|t, _, _, cx| {
+                    t.work.set("confirm", "purge");
+                    cx.notify()
+                }),
+            ),
+        ));
+        if t.work.get("confirm") == "purge" && count == 0 {
+            let key = id.to_owned();
+            body=body.child(warning(t,"purge","Delete",format!("Are you sure you want to permanently delete '{name}'? This will erase all tasks, messages, and configurations. This cannot be undone."),p,cx,move|t,cx|{
+                let old=key.clone();
+                t.save(move|api|async move{ r::delete_workspaces_id(&old).send(&api).await?;Ok(json!({"clearWorkspace":old}))},|t,_,_|t.visit("/tasks".into()),cx)
+            }));
+        }
     }
+    body=body.child(card("Reset Workspace ID".into(),"Only needed if this workspace's MCP token has been compromised. The workspace gets a new ID, which revokes every token issued for the old one.".into(),"A running agent stops working until you start it again. Links to this workspace and its tasks change too.",
+        Action::Secondary.render("reset","Reset ID",p,t.work.saving,cx.listener(|t,_,_,cx|{t.work.set("confirm","reset");cx.notify()}))).mt(px(16.)));
     let key = id.to_owned();
-    body.child(confirm(
-        t,
-        "delete",
-        "Purge Workspace",
-        p,
-        cx,
-        move |t, cx| {
-            t.save(
-                call!(r::delete_workspaces_id(&key)),
-                |t, _, _| t.visit("/tasks".into()),
-                cx,
-            )
-        },
-    ))
+    match t.work.get("confirm") {
+        "reset"=>body.child(warning(t,"reset","Reset ID",format!("Give '{name}' a new ID? Do this only if its MCP token has been compromised. Every token issued for it is revoked: a running agent stops working until you start it again, and links to this workspace and its tasks change too."),p,cx,move|t,cx|reset(t,key.clone(),false,cx))),
+        "skip"=>body.child(caption("Some Files Could Not Be Copied",p)).child(warning(t,"skip","Reset anyway","Nothing was changed, so you can try again later. Resetting anyway revokes every MCP token and leaves those files out, along with any not yet tried if the storage stops answering: this workspace can no longer open them, though links copied earlier may still work.".into(),p,cx,move|t,cx|reset(t,key.clone(),true,cx))),
+        _=>body
+    }
 }
 fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
     if tab == "memories" {
@@ -798,7 +916,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         "git" => integrations::git(t, id, extra, p, cx),
         "slack" => integrations::slack(t, id, &data["workspace"]["slack"], p, cx),
         "sharing" => integrations::sharing(t, id, extra, p, cx),
-        "storage" => storage(t, &data["device"], p, cx),
+        "storage" => storage(t, id, &data["device"], p, cx),
         "danger" => danger(t, id, &data["workspace"], p, cx),
         _ => settings(t, id, tab, &data, p, cx),
     }

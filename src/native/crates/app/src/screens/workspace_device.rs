@@ -37,24 +37,39 @@ fn keep(stamp: i64, days: i64, now: i64) -> bool {
 pub(crate) fn update(local: &mut Local, values: Value) -> Result<Vec<String>> {
     let prefs = &mut local.settings.preferences;
     for (key, value) in values.as_object().into_iter().flatten() {
-        if let Some(v) = value.as_str() {
+        if key != "clearWorkspace"
+            && let Some(v) = value.as_str()
+        {
             prefs.insert(key.clone(), v.to_string());
         }
     }
-    let days = prefs
-        .get("retention")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    // Older profiles used one setting for the whole account. Preserve it as
+    // a fallback until a workspace has made its own choice.
     let now = chrono::Utc::now().timestamp();
-    let clear = values["clear"] == true || !prefs.get("cache").is_some_and(|v| v == "true");
-    prefs.retain(|k, v| {
-        !k.starts_with("task:")
-            || !clear
-                && serde_json::from_str::<Value>(v)
-                    .ok()
-                    .and_then(|v| v["time"].as_i64())
-                    .is_some_and(|s| keep(s, days, now))
-    });
+    let mut expired = Vec::new();
+    for (key, raw) in prefs.iter().filter(|(k, _)| k.starts_with("task:")) {
+        let entry = serde_json::from_str::<Value>(raw).unwrap_or_default();
+        let id = entry["workspaceId"].as_str().unwrap_or_default();
+        let setting = |name: &str| {
+            prefs
+                .get(&format!("{name}:{id}"))
+                .or_else(|| prefs.get(name))
+                .map(String::as_str)
+        };
+        let days = setting("retention")
+            .and_then(|s| s.parse().ok())
+            .filter(|n| matches!(n, 7 | 30 | 90))
+            .unwrap_or(0);
+        if values["clearWorkspace"].as_str() == Some(id)
+            || setting("cache") != Some("true")
+            || !entry["time"].as_i64().is_some_and(|s| keep(s, days, now))
+        {
+            expired.push(key.clone());
+        }
+    }
+    for key in expired {
+        prefs.remove(&key);
+    }
     let muted = prefs
         .iter()
         .filter_map(|(k, v)| {
@@ -68,7 +83,12 @@ pub(crate) fn update(local: &mut Local, values: Value) -> Result<Vec<String>> {
 }
 pub(crate) fn remember(local: &mut Local, task: &r::Task) -> Result<()> {
     let prefs = &mut local.settings.preferences;
-    if !prefs.get("cache").is_some_and(|v| v == "true") {
+    let workspace = task.workspace_id.as_deref().unwrap_or_default();
+    if !prefs
+        .get(&format!("cache:{workspace}"))
+        .or_else(|| prefs.get("cache"))
+        .is_some_and(|v| v == "true")
+    {
         return Ok(());
     }
     let Some(id) = &task.id else { return Ok(()) };
@@ -79,6 +99,7 @@ pub(crate) fn remember(local: &mut Local, task: &r::Task) -> Result<()> {
         .get(&key)
         .and_then(|v| serde_json::from_str::<Value>(v).ok())
         && previous["time"].as_i64().unwrap_or(0) > stamp - 60
+        && previous["workspaceId"] == entry["workspaceId"]
         && previous["body"] == entry["body"]
         && previous["title"] == entry["title"]
         && previous["status"] == entry["status"]
@@ -91,15 +112,18 @@ pub(crate) fn remember(local: &mut Local, task: &r::Task) -> Result<()> {
 pub(crate) fn snapshot(local: &Local) -> Value {
     let mut out = json!({});
     let mut tasks = Vec::new();
+    let mut bytes = 0;
     for (key, value) in &local.settings.preferences {
         if key.starts_with("task:") {
             if let Ok(v) = serde_json::from_str::<Value>(value) {
+                bytes += value.len();
                 tasks.push(v)
             }
         } else {
             out[key] = json!(value)
         }
     }
+    out["bytes"] = json!(bytes);
     out["tasks"] = json!(tasks);
     out
 }
@@ -121,6 +145,7 @@ fn task_cache_is_opt_in_and_scoped() {
     let mut local = store("alice");
     let task = r::Task {
         id: Some("test".into()),
+        workspace_id: Some("w".into()),
         title: Some("Draft".into()),
         ..Default::default()
     };
@@ -136,8 +161,23 @@ fn task_cache_is_opt_in_and_scoped() {
     remember(&mut local, &task).unwrap();
     assert_eq!(snapshot(&store("alice"))["tasks"][0]["title"], "Draft");
     assert_eq!(snapshot(&store("bob"))["tasks"], json!([]));
+    let mut other = task.clone();
+    other.id = Some("other".into());
+    other.workspace_id = Some("x".into());
+    remember(&mut local, &other).unwrap();
+    update(&mut local, json!({"clearWorkspace":"w"})).unwrap();
+    let snap = snapshot(&local);
+    assert_eq!(snap["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(snap["tasks"][0]["workspaceId"], "x");
+    assert!(snap["clearWorkspace"].is_null());
+    assert!(snap["bytes"].as_u64().unwrap() > 0);
+    remember(&mut local, &task).unwrap();
+    update(&mut local, json!({"cache:x":"false"})).unwrap();
+    remember(&mut local, &other).unwrap();
+    assert_eq!(snapshot(&local)["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot(&local)["tasks"][0]["workspaceId"], "w");
     assert!(
-        update(&mut local, json!({"alerts:w":"true","clear":true}))
+        update(&mut local, json!({"alerts:w":"true","clearWorkspace":"w"}))
             .unwrap()
             .is_empty()
     );
