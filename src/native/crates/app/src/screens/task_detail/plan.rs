@@ -349,7 +349,9 @@ impl Desktop {
                     let mut view = View::new(
                         p,
                         std::rc::Rc::new(|a, _, cx| {
-                            if let Action::Link(url) = a {
+                            if let Action::Link(url) = a
+                                && web_link(&url)
+                            {
                                 cx.open_url(&url)
                             }
                         }),

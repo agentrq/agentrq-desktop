@@ -106,6 +106,27 @@ fn bar_palette(p: Palette) -> Palette {
         ..p
     }
 }
+/// Agent-written text names any address it likes. The system is asked to open
+/// only a web one: never a file, or a link that starts another app.
+fn web_link(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+#[test]
+fn only_web_addresses_are_handed_to_the_system() {
+    assert!(web_link("https://example.org/a") && web_link("http://localhost:3000"));
+    for other in [
+        "file://host/share/tool.exe",
+        "mailto:a@example.org",
+        "tel:1",
+        "javascript:alert(1)",
+        "/pano/x",
+        "www.example.org",
+    ] {
+        assert!(!web_link(other), "{other}");
+    }
+}
+
 fn bar_title(
     toggle: Stateful<Div>,
     glyph: &str,
@@ -1112,10 +1133,7 @@ impl Desktop {
                 if m.metadata["mode"] == "form" {
                     block = block.child(m.text.clone());
                 }
-                if let Some(link) = m.metadata["url"]
-                    .as_str()
-                    .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
-                {
+                if let Some(link) = m.metadata["url"].as_str().filter(|u| web_link(u)) {
                     let url = link.to_owned();
                     block = block.child(
                         button(format!("url-{i}"), "Open link", p, cx, move |_, _, cx| {
@@ -1947,7 +1965,7 @@ impl Desktop {
             return;
         }
         match action {
-            Action::Link(url) if url.starts_with("https://") || url.starts_with("http://") => {
+            Action::Link(url) if web_link(&url) => {
                 cx.open_url(&url)
             }
             Action::Media(url) => {
