@@ -286,10 +286,7 @@ impl Render for Page {
                 }
                 (handle, prev)
             });
-            div()
-                .absolute()
-                .inset_0()
-                .size_full()
+            let overlay = div()
                 .bg(gpui::rgba(if billing_dialog {
                     0x10182899
                 } else {
@@ -307,8 +304,8 @@ impl Render for Page {
                         cx.notify()
                     }),
                 )
-                .child(ui::overlay::dialog(
-                    col()
+                .child({
+                    let card = col()
                         .id("account-confirm")
                         .role(Role::Dialog)
                         .when_some(team_title, |d, title| d.aria_label(title))
@@ -382,8 +379,26 @@ impl Render for Page {
                                     d.child(self.conflict_notice(cx))
                                 })
                         })
-                        .child(content),
-                ))
+                        .child(content);
+                    if billing_dialog && self.demo && self.query("demo") == "quote" {
+                        card.into_any_element()
+                    } else {
+                        ui::overlay::dialog(card).into_any_element()
+                    }
+                });
+            if team_title.is_some() {
+                overlay.absolute().inset_0().size_full().into_any_element()
+            } else {
+                // The confirmation covers the viewport even in a scrolled settings tab.
+                let size = window.viewport_size();
+                gpui::deferred(
+                    gpui::anchored()
+                        .position(gpui::point(px(0.), px(0.)))
+                        .child(overlay.w(size.width).h(size.height)),
+                )
+                .with_priority(2)
+                .into_any_element()
+            }
         });
         if overlay.is_none()
             && let Some((_, Some(prev))) = self.dialog_focus.take()

@@ -907,8 +907,9 @@ pub(super) fn dialog(p: &Page, cx: &Ctx<Page>) -> View {
         .child(
             row()
                 .flex_nowrap()
+                .mb(px(-4.))
                 .child(
-                    line(s(&p.data["changeTitle"]).to_owned(), 20., 28., p.p.ink)
+                    line(s(&p.data["changeTitle"]).to_owned(), 20., 32., p.p.ink)
                         .font_weight(FontWeight::BOLD)
                         .flex_1(),
                 )
@@ -922,7 +923,8 @@ pub(super) fn dialog(p: &Page, cx: &Ctx<Page>) -> View {
                             cx.notify()
                         }),
                     )
-                    .size(px(24.))
+                    .size(px(28.))
+                    .mr(px(if p.tight { -8. } else { -12. }))
                     .justify_center()
                     .child(ui::icons::icon(
                         r#"<path d="M6 18L18 6M6 6l12 12" stroke-width="2"/>"#,
@@ -932,10 +934,10 @@ pub(super) fn dialog(p: &Page, cx: &Ctx<Page>) -> View {
                 ),
         );
     if let Some(msg) = p.data["changeError"].as_str() {
-        body = body.child(line(msg.to_owned(), 14., 24., 0xe7000b))
+        body = body.child(line(msg.to_owned(), 14., 22.75, 0xe7000b))
     }
     if asking {
-        body = body.child(line("Asking Stripe what it costs…", 14., 24., p.p.quiet))
+        body = body.child(line("Asking Stripe what it costs…", 14., 22.75, p.p.quiet))
     }
     if q.is_object() {
         for text in change_says(
@@ -944,7 +946,7 @@ pub(super) fn dialog(p: &Page, cx: &Ctx<Page>) -> View {
             q,
             s(&p.data["payment"]["currency"]),
         ) {
-            body = body.child(line(text, 14., 24., p.p.quiet))
+            body = body.child(line(text, 14., 22.75, p.p.quiet).font_weight(FontWeight::MEDIUM))
         }
     }
     let available = q.is_object() || p.busy;

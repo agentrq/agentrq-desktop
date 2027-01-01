@@ -1487,6 +1487,9 @@ impl Render for Ops {
                 .items_center()
                 .justify_center()
                 .p(px(16.))
+                .when(self.panel == "Trigger" && self.narrow, |d| {
+                    d.items_start().pt(window.viewport_size().height * 0.08)
+                })
                 .bg(rgba(0x10182899))
                 .on_click(cx.listener(|o, _, _, cx| {
                     if !o.busy {
