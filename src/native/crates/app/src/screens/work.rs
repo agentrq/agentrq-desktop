@@ -356,6 +356,40 @@ fn caption(name: impl Into<SharedString>, p: Palette) -> Div {
 fn hint(name: impl Into<SharedString>, p: Palette) -> Div {
     ui::typography::Style::Help.text(name, p)
 }
+/// Keep inline filenames and examples in the same wrapping paragraph as their help text.
+fn code_help(parts: &[(&str, bool)], size: f32, line: f32, p: Palette) -> Div {
+    let mut words = String::new();
+    let mut runs = Vec::with_capacity(parts.len());
+    for &(part, code) in parts {
+        let mut font = gpui::font(if code {
+            ui::fonts::system_mono()
+        } else {
+            ui::fonts::SANS
+        });
+        font.weight = FontWeight::MEDIUM;
+        words.push_str(part);
+        runs.push(gpui::TextRun {
+            len: part.len(),
+            font,
+            color: rgb(if code { p.ink } else { p.quiet }).into(),
+            background_color: code.then(|| {
+                rgb(if p.stage == ui::theme::DARK.stage {
+                    p.line
+                } else {
+                    0xf3f4f6
+                })
+                .into()
+            }),
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    div()
+        .text_size(px(size))
+        .line_height(px(line))
+        .whitespace_normal()
+        .child(gpui::StyledText::new(words).with_runs(runs))
+}
 fn card(p: Palette) -> Div {
     column()
         .flex_shrink_0()

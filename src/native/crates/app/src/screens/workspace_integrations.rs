@@ -65,7 +65,7 @@ fn save_preset(t: &mut Desktop, ws: &str, cx: &mut Cx) {
 pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let mut d=column().gap(px(16.))
         .child(row().justify_between().child(section_title("Presets",p)).child(text(format!("{} SAVED",list(data,"presets").len()),9.,14.,p.quiet).font_weight(FontWeight::BOLD).px(px(8.)).py(px(2.)).border_1().border_color(rgb(p.line)).bg(rgb(p.hover)).rounded(px(4.))))
-        .child(text("Type # and a preset's name in a task or reply, and its message takes the name's place.",11.,18.,p.muted).font_weight(FontWeight::MEDIUM).ml(px(4.)).whitespace_normal());
+        .child(code_help(&[("Type ",false), ("\u{2009}#\u{2009}",true), (" and a preset's name in a task or reply, and its message takes the name's place.",false)],11.,18.,p).ml(px(4.)).whitespace_normal());
     if list(data, "presets").is_empty() {
         d = d.child(
             column()
@@ -387,7 +387,7 @@ fn repository_selection_wraps_even_after_filtering() {
 pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let enabled = data["enabled"] == true;
     let mut d=column().gap(px(24.)).child(column().gap(px(4.)).child(section_title("Git Sync",p))
-        .child(hint("Push this workspace's skills and memory to a branch of your own repository. Every change is committed to its .agentrq/ folder within seconds, with a plugin.json that skill import reads, so the history shows what changed and the branch can be imported again.",p).ml(px(4.)).line_height(px(18.))));
+        .child(code_help(&[("Push this workspace's skills and memory to a branch of your own repository. Every change is committed to its ",false), ("\u{2009}.agentrq/\u{2009}",true), (" folder within seconds, with a ",false), ("\u{2009}plugin.json\u{2009}",true), (" that skill import reads, so the history shows what changed and the branch can be imported again.",false)],11.,18.,p).ml(px(4.)).line_height(px(18.))));
     if !enabled {
         d=d.child(column().border_1().border_color(rgb(p.line)).rounded(px(4.)).gap(px(5.)).p(px(12.))
             .child(hint("1. Connect GitHub or GitLab below, so AgentRQ can push for you.",p))
@@ -874,7 +874,7 @@ pub(super) fn slack(t: &mut Desktop, id: &str, channel: &Value, p: Palette, cx: 
         return d.child(column().p(px(32.)).items_center().rounded(px(4.)).border_1().border_color(rgb(if dark{p.line}else{0xf3f4f6})).bg(rgb(p.hover))
             .child(row().size(px(56.)).rounded_full().justify_center().bg(rgb(if dark{0x3f3f46}else{0xf3f4f6})).child(icon(ui::icons::SLACK,32.,if dark{p.muted}else{p.rail})))
             .child(ui::rows::tracked("SLACK INTEGRATION DISABLED",12.,0.6,p.ink,FontWeight::BOLD).mt(px(16.)).line_height(px(16.)))
-            .child(text("To enable Slack integration for your environment, please set the environment variable AGENTRQ_SLACK_ENABLED=true in your backend environment configuration and restart the server.",12.,19.5,p.quiet).mt(px(8.)).max_w(px(448.)).font_weight(FontWeight::MEDIUM).text_center().whitespace_normal()));
+            .child(code_help(&[("To enable Slack integration for your environment, please set the environment variable ",false), ("\u{2009}AGENTRQ_SLACK_ENABLED=true\u{2009}",true), (" in your backend environment configuration and restart the server.",false)],12.,19.5,p).mt(px(8.)).max_w(px(448.)).font_weight(FontWeight::MEDIUM).text_center().whitespace_normal()));
     }
     d=d.child(caption("Dynamic Workspace Authorization",p)).child(hint("Authorizing AgentRQ securely connects the AI agent to your Slack workspace. It will automatically provision a secure, private discussion channel and join it to sync task logs and permission approvals.",p));
     if slack_url(channel, false).is_ok() {

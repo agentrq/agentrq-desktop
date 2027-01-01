@@ -73,6 +73,18 @@ fn stamp(raw: Option<&str>) -> i64 {
     raw.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map_or(0, |d| d.timestamp_millis())
 }
+fn compact_age(created: Option<i64>, now: i64, fallback: &str) -> String {
+    created
+        .map(|start| crate::records::relative(now - start))
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+#[test]
+fn compact_card_age_preserves_undated_labels() {
+    assert_eq!(compact_age(None, 9000, "Just now"), "Just now");
+    assert_eq!(compact_age(Some(1800), 9000, "2 hours ago"), "2h");
+}
+
 fn age(secs: i64) -> String {
     for (unit, n) in [
         ("year", 31536000),
@@ -553,6 +565,9 @@ impl Desktop {
             .gap(px(12.))
             .px(px(8.))
             .py(px(16.));
+        if !global && self.pages.hide_workspace_header {
+            lanes = lanes.pt(px(24.));
+        }
         let floating_menu = compact;
         for (i, (_, title, color)) in LANES.into_iter().enumerate() {
             if i == 0 && chat {
@@ -1436,9 +1451,17 @@ impl Desktop {
                 p.quiet,
             ));
         }
+        let short_age = self.pages.narrow_board
+            && self.path.contains("/chat/")
+            && !matches!(t.status.as_str(), "cron" | "paused");
         let age = match t.status.as_str() {
             "cron" => t.run_label(),
             "paused" => "Paused".into(),
+            _ if short_age => compact_age(
+                t.created.map(|created| created.timestamp()),
+                chrono::Utc::now().timestamp(),
+                &t.age,
+            ),
             _ => t.age.clone(),
         };
         let color = if t.status == "paused" {
@@ -1446,7 +1469,9 @@ impl Desktop {
         } else {
             p.quiet
         };
-        let stamp = ui::rows::tracked(&age.to_uppercase(), 10., 0.5, color, FontWeight::MEDIUM);
+        let stamp = ui::rows::tracked(&age.to_uppercase(), 10., 0.5, color, FontWeight::MEDIUM)
+            .id("card-age")
+            .when(short_age, |d| d.tooltip(ui::tooltip::title(t.age.clone())));
         if spin {
             let key = k.clone();
             let title = t.title.clone();
@@ -1644,16 +1669,20 @@ impl Desktop {
                             tone,
                         ))
                     })
-                    .child(text(
-                        state_label(&t.status, (now - c.since) / 1000),
-                        10.,
-                        if !active && !blocked && worked == 0 {
-                            7.
-                        } else {
-                            12.
-                        },
-                        tone,
-                    )),
+                    .child(
+                        text(
+                            state_label(&t.status, (now - c.since) / 1000),
+                            10.,
+                            if !active && !blocked && worked == 0 {
+                                7.
+                            } else {
+                                12.
+                            },
+                            tone,
+                        )
+                        .min_w_0()
+                        .whitespace_normal(),
+                    ),
             )
         }
         if known && space.is_some_and(|s| s.connected) && (c.proposed || t.permission.is_some()) {

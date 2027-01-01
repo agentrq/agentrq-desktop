@@ -194,7 +194,7 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
     }
     let mut body=column().ml(px(4.)).gap(px(12.)).child(column().gap(px(4.))
         .child(ui::rows::tracked("WORKSPACE MEMORY",10.,1.,p.muted,FontWeight::BOLD))
-        .child(hint("What agents working here have written down for the next one. They read MEMORY.md first, which indexes the rest. Every agent in this workspace shares them.",p).font_weight(FontWeight::MEDIUM)).mb(px(12.)));
+        .child(code_help(&[("What agents working here have written down for the next one. They read ",false), ("\u{2009}MEMORY.md\u{2009}",true), (" first, which indexes the rest. Every agent in this workspace shares them.",false)],11.,16.5,p)).mb(px(12.)));
     if !list(&data, "peers").is_empty() {
         let peers = list(&data, "peers");
         let mut sources = actions()

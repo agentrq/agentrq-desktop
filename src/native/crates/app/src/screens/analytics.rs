@@ -663,6 +663,7 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let tabs = stats_tabs(
         "aggregate",
         "Task latency",
+        false,
         [("p50", "P50"), ("min", "MIN"), ("max", "MAX")],
         t.work.or("aggregate", "p50"),
         p,
@@ -777,6 +778,7 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
 fn stats_tabs<const N: usize>(
     key: &'static str,
     label: &str,
+    stretch: bool,
     items: [(&'static str, &'static str); N],
     selected: &str,
     p: Palette,
@@ -791,7 +793,11 @@ fn stats_tabs<const N: usize>(
             .iter()
             .position(|(id, _)| *id == selected)
             .unwrap_or(0),
-        ui::forms::SegmentStyle::Default,
+        if stretch {
+            ui::forms::SegmentStyle::Stretch
+        } else {
+            ui::forms::SegmentStyle::Default
+        },
         p,
         move |index, _, cx| {
             let _ = weak.update(cx, |t, cx| {
@@ -1022,7 +1028,8 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     read: impl FnOnce(Api, Range) -> F + Send + 'static,
 ) -> Div {
     let selected = t.work.or("range", "7d").to_owned();
-    let tabs = stats_tabs("range", "Range", RANGES, &selected, p, cx);
+    let tabs =
+        stats_tabs("range", "Range", small, RANGES, &selected, p, cx).when(small, |d| d.w_full());
     let filters = actions()
         .gap(px(8.))
         .child(tabs)
