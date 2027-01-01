@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const REV: &str = "16f26547cf5632c44b71d32408c05424b9232bf1"; // v3
 const FILES: [(&str, u64, &str); 3] = [
     (
@@ -125,6 +125,47 @@ fn copy_verified(
     }
 
     Ok(())
+}
+
+/// ORT 1.22 accepts only eleven GroupQueryAttention inputs. The v3 export
+/// has an empty twelfth one. Re-tag only that final empty protobuf string
+/// as NodeProto.doc_string (field 6) so message lengths and weights stay
+/// unchanged. Require a known digest on the result as well as the download.
+#[cfg(any(test, all(target_os = "macos", target_arch = "x86_64")))]
+pub fn intel_graph(path: &Path) -> Result<tempfile::NamedTempFile> {
+    let mut graph = fs::read(path)?;
+    omit_unused_input(&mut graph);
+    let mut tmp = tempfile::Builder::new()
+        .suffix(".onnx")
+        .tempfile_in(path.parent().unwrap())?;
+    copy_verified(
+        &graph[..],
+        &mut tmp,
+        FILES[1].1,
+        "dc48f0fb401da32d6ad177396de1b65ef4f26610a4899df39e65bae4a6c3a78d",
+        |_| {},
+    )?;
+    Ok(tmp)
+}
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "x86_64")))]
+fn omit_unused_input(mut graph: &mut [u8]) {
+    const LAST_INPUTS: &[u8] = b"sin_cache\x0a\0\x0a\0\x0a\0\x12";
+    while let Some(i) = graph
+        .windows(LAST_INPUTS.len())
+        .position(|s| s == LAST_INPUTS)
+    {
+        let end = i + LAST_INPUTS.len();
+        graph[end - 3] = 0x32;
+        graph = &mut graph[end..];
+    }
+}
+
+#[test]
+fn only_the_trailing_empty_attention_input_changes() {
+    let mut graph = *b"sin_cache\n\0\n\0\n\0\x12sin_cache\n\0\n\0\x12";
+    omit_unused_input(&mut graph);
+    assert_eq!(&graph, b"sin_cache\n\0\n\0\x32\0\x12sin_cache\n\0\n\0\x12");
 }
 
 #[test]

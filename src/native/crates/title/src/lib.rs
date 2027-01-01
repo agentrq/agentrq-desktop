@@ -150,6 +150,9 @@ mod tests {
         loop {
             if let Event::Finished(result) = rx.recv_blocking().unwrap() {
                 let answer = result.unwrap();
+                let (events, _rx) = async_channel::unbounded();
+                let dir = cache::prepare("agentrq-native", &events).unwrap();
+                cache::intel_graph(&dir.join("onnx/model_q4.onnx")).unwrap();
                 println!("{answer}");
                 assert!(answer.to_lowercase().contains("login"));
                 break;

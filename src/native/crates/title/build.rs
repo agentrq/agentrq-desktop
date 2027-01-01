@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // ort-sys no longer distributes Intel Mac archives. Link the last static
-// Intel build with the matching C API. No runtime search path or dylib.
+// Intel build with its backwards-compatible C API. No runtime search path or dylib.
 use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

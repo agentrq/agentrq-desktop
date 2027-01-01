@@ -913,3 +913,17 @@ fn auto_title(t: &Desktop, id: &str, dev: &Value, p: Palette, cx: &Cx) -> Div {
             .child(text("A task you create here without a title is named from its description by the local AI model, in the background.",11.,17.875,if t.dark{0x9f9fa9}else{0x4a5565}).font_weight(FontWeight::MEDIUM).whitespace_normal()))
         .child(toggle)
 }
+
+#[gpui::test]
+fn local_title_switch_changes_immediately(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        Desktop::new("/workspaces/w0/settings?tab=input".into(), true, true)
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    for on in [false, true] {
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let toggle = cx.debug_bounds("Name untitled tasks").unwrap().center();
+        cx.simulate_click(toggle, Default::default());
+        cx.update(|_, cx| assert_eq!(app.read(cx).work.get("auto-title"), on.to_string()));
+    }
+}

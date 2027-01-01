@@ -18,9 +18,11 @@ sha2 = "0.11.3"
 tempfile = "3.27.0"
 tokenizers = { version = "1.0.1", default-features = false, features = ["bpe", "convert", "regex"] }
 
+# API 21 keeps the default CPU session. From API 22 ort sets an automatic
+# device policy, which requires providers missing in the Intel Mac runtime.
 [target.'cfg(not(all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-31"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-21"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-22"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-21"] }
 ort-sys = { version = "=2.0.0-rc.15", default-features = false, features = ["disable-linking"] }

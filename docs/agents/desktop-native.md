@@ -123,7 +123,8 @@ feed before enabling automatic tagging. See
 ## Local task titles
 
 The title crate links ONNX Runtime statically. The Intel Mac build uses the
-last Intel archive and its matching C API. Keep the model revision, three
+last Intel archive. It also omits the graph’s empty twelfth attention input
+which that runtime rejects. Both graphs have pinned checksums. Keep the model revision, three
 file hashes, Granite chat template and tensor shapes in sync. Run the real
 download and CPU test with `cargo test -p title real_title -- --ignored`.
 

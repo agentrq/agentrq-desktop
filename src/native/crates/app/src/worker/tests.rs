@@ -404,3 +404,18 @@ async fn local_titles_recheck_before_writing_and_ignore_old_sessions() {
         }
     }
 }
+
+#[tokio::test]
+async fn local_title_telemetry_contains_only_action_and_workspace() {
+    let server = TestServer::start(|_| reply("204 No Content", &[], "")).await;
+    titles::count(&Api::new(&server.url).unwrap(), "w".into())
+        .await
+        .unwrap();
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].target, "/api/v1/telemetry");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&requests[0].body).unwrap(),
+        serde_json::json!({"action":"local_ai_title_generate","workspaceId":"w"})
+    );
+}

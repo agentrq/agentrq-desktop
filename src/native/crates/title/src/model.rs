@@ -23,10 +23,13 @@ pub struct Model {
 impl Model {
     pub fn load(dir: &Path) -> Result<Self> {
         let tokenizer = tokenizers::from_file(dir.join("tokenizer.json"))?;
+        let graph = dir.join("onnx/model_q4.onnx");
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        let graph = crate::cache::intel_graph(&graph)?;
         let session = Session::builder(&ort::init().with_telemetry(false).build()?)?
             .with_intra_threads(4)
             .map_err(|e| e.to_string())?
-            .commit_from_file(dir.join("onnx/model_q4.onnx"))?;
+            .commit_from_file(&graph)?;
         Ok(Self { session, tokenizer })
     }
 
