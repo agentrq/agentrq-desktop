@@ -10,13 +10,29 @@ pub fn raster(language: &str, source: &str) -> Option<Vec<u8>> {
     if source.len() > crate::preview::LIMIT || source.trim().is_empty() {
         return None;
     }
-    let svg=match language{
-        "mermaid"|"mmd"=>oxmaid::render(&format!("%%{{init: {{\"htmlLabels\":false,\"flowchart\":{{\"htmlLabels\":false}}}}}}%%\n{source}")).ok()?,
-        "math"|"latex"|"tex"|"katex"=>{
-            let font=latex_rust::MathFont::stix_two_math().ok()?;
-            latex_rust::latex_to_svg(source.trim(),&font,&latex_rust::SvgOptions::new()).ok()?
+    let svg = match language {
+        "mermaid" | "mmd" => {
+            // The classic renderer emits concrete SVG paints. CSS custom
+            // properties and HTML labels need a browser and can silently
+            // produce black blocks or unlabeled shapes in a rasterizer.
+            let mut options = oxmaid::RenderOptions::mermaid12();
+            options.font_family = "Inter, Arial, DejaVu Sans, sans-serif".into();
+            options.font_size = 15.;
+            let init = r#"%%{init: {"look":"classic","htmlLabels":false,"flowchart":{"htmlLabels":false}}}%%"#;
+            let svg = oxmaid::render_with(&format!("{init}\n{source}"), &options).ok()?;
+            if svg.contains("<foreignObject")
+                || svg.contains("fill=\"var(")
+                || svg.contains("stroke=\"var(")
+            {
+                return None;
+            }
+            svg
         }
-        _=>return None
+        "math" | "latex" | "tex" | "katex" => {
+            let font = latex_rust::MathFont::stix_two_math().ok()?;
+            latex_rust::latex_to_svg(source.trim(), &font, &latex_rust::SvgOptions::new()).ok()?
+        }
+        _ => return None,
     };
     static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
     let resolvers = usvg::Resolvers {
@@ -55,4 +71,28 @@ fn diagrams_are_pixels_or_source() {
     assert!(raster("d2", "a -> b").is_none());
     assert!(raster("tex", &"x".repeat(65537)).is_none());
     assert!(raster("tex", "").is_none());
+}
+
+#[test]
+fn classic_nodes_have_paint_and_legible_labels() {
+    let png = raster("mermaid", "graph LR\nA[Observe] --> B[Compare]").unwrap();
+    let image = tiny_skia::Pixmap::decode_png(&png).unwrap();
+    let width = image.width() as usize;
+    // Inside the left node: exclude the outline and the connecting arrow.
+    let interior = image
+        .pixels()
+        .chunks(width)
+        .skip(34)
+        .take(64)
+        .flat_map(|row| &row[32..width / 3]);
+    assert!(
+        interior
+            .clone()
+            .any(|p| p.alpha() > 240 && p.red() > 200 && p.blue() > 245)
+    );
+    assert!(
+        interior
+            .clone()
+            .any(|p| p.alpha() > 240 && p.red() < 120 && p.blue() < 120)
+    );
 }

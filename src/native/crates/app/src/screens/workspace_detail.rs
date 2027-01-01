@@ -1030,9 +1030,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     if !connected && !question {
         page = page.children(terminal_text::last_screen(t, p, cx));
     }
+    let wide = !small && !split;
     let mut feed = scroll(&t.path)
         .track_scroll(t.scrolls.entry(t.path.clone()).or_default())
-        .gap(px(16.));
+        .gap(px(if wide { 24. } else { 16. }));
 
     let mut tasks: Vec<Task> = list(&data, "tasks")
         .iter()
@@ -1116,7 +1117,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             let mut section = column().flex_shrink_0().child(
                 row()
                     .gap(px(12.))
-                    .mb(px(6.))
+                    .mb(px(if wide { 12. } else { 6. }))
                     .child(caps(title, p.quiet).font_weight(FontWeight::SEMIBOLD))
                     .child(badge(group.len(), p)),
             );
@@ -1181,7 +1182,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                             })
                             .min_w_0()
                             .flex_1()
-                            .gap(px(10.))
+                            .gap(px(if wide { 12. } else { 10. }))
                             .child(div().size(px(6.)).rounded_full().bg(rgb(
                                 if task.status == "cron" {
                                     0x22d3ee
@@ -1266,7 +1267,27 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                     })
                                     .children(fork_label),
                             )
-                            .child(hint(task.age.to_lowercase(), p)),
+                            .child(if wide {
+                                let age = if task.age.is_empty() || task.age == "now" {
+                                    "JUST NOW".into()
+                                } else {
+                                    format!("{} AGO", task.age.to_uppercase())
+                                };
+                                row()
+                                    .min_w(px(56.))
+                                    .flex_none()
+                                    .justify_end()
+                                    .font(ui::theme::tabular(500))
+                                    .child(ui::rows::tracked(
+                                        &age,
+                                        10.,
+                                        0.5,
+                                        p.quiet,
+                                        FontWeight::MEDIUM,
+                                    ))
+                            } else {
+                                hint(task.age.to_lowercase(), p)
+                            }),
                         )
                         .when(!readonly, |d| {
                             d.child(

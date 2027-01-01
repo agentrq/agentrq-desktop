@@ -1202,7 +1202,12 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
     });
     let title = string(&c["label"]);
     let label = chart_summary(&title, &points);
-    let mut figure = div().flex().flex_col().w_full().min_w_0();
+    let mut figure = div()
+        .flex()
+        .flex_col()
+        .line_height(px(15.))
+        .w_full()
+        .min_w_0();
     if !title.is_empty() {
         figure = figure.child(
             div()
@@ -1288,6 +1293,7 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
                     .left_0()
                     .right_0()
                     .top(relative(y))
+                    .h(px(1.))
                     .border_t_1()
                     .border_dashed()
                     .border_color(rgb(p.line)),
@@ -1343,11 +1349,16 @@ fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
         .child(div().flex().pl(px(24.)).h(px(22.)).items_end().children(
             points.chunks(step).enumerate().map(|(j, group)| {
                 let name = group[0].0;
-                text(name.to_uppercase(), 9., 9., p.muted)
-                    .font_weight(FontWeight::BLACK)
+                div()
+                    .flex()
+                    .min_w_0()
                     .w(relative(group.len() as f32 / points.len() as f32))
-                    .when(group.len() == 1, |d| d.text_center())
-                    .truncate()
+                    .when(group.len() == 1, |d| d.justify_center())
+                    .child(
+                        text(name.to_uppercase(), 9., 9., p.muted)
+                            .font_weight(FontWeight::BLACK)
+                            .truncate(),
+                    )
                     .id(("tick", j))
                     .tooltip(ui::tooltip::title(name.to_owned()))
             }),

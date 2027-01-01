@@ -171,6 +171,7 @@ impl Page<'_> {
             .join("\n");
         let mut actions = div().flex();
         let mut drawing = None;
+        let mut expand = None;
         if matches!(
             lang,
             "mmd"
@@ -187,26 +188,29 @@ impl Page<'_> {
             if !show_raw {
                 drawing = cached_diagram(lang, &raw.text);
             }
-            for (name, code) in [("Preview", false), ("Code", true)] {
-                let state = modes.clone();
-                actions = actions.child(
-                    v.button((name, i), name, move |w, _| {
-                        if code {
-                            state.borrow_mut().insert(i);
-                        } else {
-                            state.borrow_mut().remove(&i);
-                        }
-                        w.refresh();
-                    })
-                    .when(code == show_raw, |d| d.bg(rgb(p.stage))),
-                );
-            }
+            let state = modes.clone();
+            actions = actions.child(ui::forms::segmented(
+                ("diagram-mode", i),
+                "Diagram view",
+                vec!["Preview".into(), "Code".into()],
+                usize::from(show_raw || drawing.is_none()),
+                ui::forms::SegmentStyle::Default,
+                p,
+                move |index, w, _| {
+                    if index == 1 {
+                        state.borrow_mut().insert(i);
+                    } else {
+                        state.borrow_mut().remove(&i);
+                    }
+                    w.refresh()
+                },
+            ));
             let send = v.send.clone();
             let language = lang.to_owned();
             let source = raw.text.clone();
-            actions = actions.child(v.button(
+            expand = Some(v.button(
                 ("preview", i),
-                if drawing.is_some() {
+                if drawing.is_some() || show_raw {
                     "Expand"
                 } else {
                     "Open in preview"
@@ -246,6 +250,7 @@ impl Page<'_> {
                 .line_height(px(16.))
                 .text_color(rgb(p.quiet)),
         );
+        let actions = actions.children(expand);
         div()
             .w_full()
             .rounded(px(12.))
@@ -290,14 +295,55 @@ impl Page<'_> {
                     .child(actions),
             )
             .when_some(drawing.clone(), |d, (image, width, height)| {
+                let zoom = *v.zoom.borrow().get(&i).unwrap_or(&0);
+                let scale = 1.25_f32.powi(i32::from(zoom));
+                let mut controls = div()
+                    .absolute()
+                    .right(px(22.))
+                    .bottom(px(18.))
+                    .flex()
+                    .gap(px(4.));
+                for (label, name, delta) in [("−", "Zoom out", -1), ("+", "Zoom in", 1)] {
+                    let amounts = v.zoom.clone();
+                    let target = (zoom + delta).clamp(0, 5);
+                    controls = controls.child(
+                        ui::rows::button((name, i), name, p, move |_, w, cx| {
+                            amounts.borrow_mut().insert(i, target);
+                            w.refresh();
+                            cx.stop_propagation();
+                        })
+                        .justify_center()
+                        .size(px(28.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(p.stage))
+                        .text_color(rgb(p.ink))
+                        .when(zoom == target, |b| b.opacity(0.4))
+                        .child(label),
+                    );
+                }
                 d.child(
                     div()
-                        .id(("drawing", i))
-                        .overflow_x_scroll()
-                        .flex()
-                        .p(px(12.))
-                        .bg(rgb(0xffffff))
-                        .child(img(image).w(px(width)).h(px(height)).flex_none()),
+                        .relative()
+                        .when(dark, |d| d.bg(rgb(0xffffff)))
+                        .child(
+                            div()
+                                .id(("drawing", i))
+                                .overflow_scroll()
+                                .max_h(px(560.))
+                                .flex()
+                                .px(px(16.))
+                                .py(px(12.))
+                                .child(
+                                    img(image)
+                                        .mx_auto()
+                                        .w(px(width * scale))
+                                        .h(px(height * scale))
+                                        .flex_none(),
+                                ),
+                        )
+                        .child(controls),
                 )
             })
             .when(drawing.is_none(), |d| {
@@ -309,15 +355,19 @@ impl Page<'_> {
                         .p(px(if v.conversation { 13. } else { 12. }))
                         .gap(px(14.))
                         .whitespace_nowrap()
-                        .when(!v.conversation, |d| {
-                            d.child(
-                                div()
-                                    .font_family(ui::fonts::system_mono())
-                                    .text_color(rgb(p.muted))
-                                    .text_right()
-                                    .child(numbers),
-                            )
-                        })
+                        .when(
+                            !v.conversation
+                                || show_raw && formatted.is_none() && line.text.lines().count() > 1,
+                            |d| {
+                                d.child(
+                                    div()
+                                        .font_family(ui::fonts::system_mono())
+                                        .text_color(rgb(p.muted))
+                                        .text_right()
+                                        .child(numbers),
+                                )
+                            },
+                        )
                         .child(self.text(line, 400, p.ink, "\n")),
                 )
             })
