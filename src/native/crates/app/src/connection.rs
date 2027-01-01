@@ -1205,8 +1205,6 @@ fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn moved_workspace_opens_only_in_the_destination_account(cx: &mut gpui::TestAppContext) {
-    let root = std::env::temp_dir().join(format!("move-{}", getrandom::u64().unwrap()));
-    let (events, _) = async_channel::unbounded();
     let (app, win) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
     for (profile, account, expected) in [
         ("other", "south", "/tasks/active"),
@@ -1218,8 +1216,6 @@ fn moved_workspace_opens_only_in_the_destination_account(cx: &mut gpui::TestAppC
                 t.connection.moved_workspace = Some(("home".into(), "south".into(), "w1".into()));
                 t.receive(Update::SignedOut(false), cx);
                 let server = "https://test.invalid";
-                let local =
-                    client::local::Local::open(&root, profile, server, "user", account).unwrap();
                 t.receive(
                     Update::Signed(
                         "user".into(),
@@ -1228,7 +1224,7 @@ fn moved_workspace_opens_only_in_the_destination_account(cx: &mut gpui::TestAppC
                             .unwrap()
                             .for_account(Some(account)),
                         profile.into(),
-                        crate::drafts::Drafts::start(local, events.clone()),
+                        Default::default(),
                         None,
                         vec![],
                         None,
@@ -1240,7 +1236,6 @@ fn moved_workspace_opens_only_in_the_destination_account(cx: &mut gpui::TestAppC
             })
         });
     }
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[gpui::test]
