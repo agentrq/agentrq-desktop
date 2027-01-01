@@ -121,6 +121,8 @@ pub enum Kind {
 /// A parsed block with its indentation and quote depth.
 #[derive(Debug, Default, PartialEq)]
 pub struct Block {
+    /// A complete, supported diagram fence that can be previewed inline.
+    pub diagram: bool,
     pub formatted: Option<Line>,
     pub kind: Kind,
     pub line: Line,
@@ -303,12 +305,23 @@ impl Document {
                 }
                 Event::End(TagEnd::CodeBlock) => {
                     style.mono = false;
-                    if let Kind::Code(lang) = &block.kind {
-                        let text = block
+                    if let Kind::Code(lang) = &mut block.kind {
+                        let mut text = block
                             .line
                             .text
                             .strip_suffix('\n')
                             .unwrap_or(&block.line.text);
+                        if lang.is_empty()
+                            && source[..start + r.start].ends_with('\t')
+                            && let Some((format, body)) = tab_diagram(text)
+                        {
+                            *lang = format;
+                            text = body;
+                            block.diagram = true;
+                        } else {
+                            block.diagram =
+                                diagram_fence(lang, &source[start + r.start..start + r.end], text);
+                        }
                         block.formatted = crate::code::pretty(lang, text);
                         block.line = crate::code::highlight(lang, text);
                     }
@@ -364,6 +377,60 @@ impl Document {
             .spawn(async move { old.update(&source) })
     }
 }
+
+// CommonMark strips a leading tab as code indentation. Recognize a diagram
+// when the resulting code is itself one complete backtick fence.
+fn tab_diagram(text: &str) -> Option<(String, &str)> {
+    let (open, rest) = text.split_once('\n')?;
+    let (body, _) = rest.rsplit_once('\n')?;
+    let format = open.trim_start_matches('`').trim().to_ascii_lowercase();
+    if !diagram_fence(&format, text, body)
+        || body.lines().any(|line| line.trim().starts_with("```"))
+    {
+        return None;
+    }
+    Some((format, body))
+}
+
+// The Markdown parser also ends code blocks at EOF. Wait for the closing
+// backticks before drawing a streamed message, and keep refused blocks copyable.
+fn diagram_fence(lang: &str, fence: &str, text: &str) -> bool {
+    if !matches!(lang, "mermaid" | "math") || text.trim().is_empty() {
+        return false;
+    }
+    let Some((open, rest)) = fence.split_once('\n') else {
+        return false;
+    };
+    let info = open.trim_start_matches('`');
+    let width = open.len() - info.len();
+    let close = rest.rsplit('\n').next().unwrap().trim_matches([' ', '\t']);
+    if width < 3
+        || !info.trim().eq_ignore_ascii_case(lang)
+        || close.len() < width
+        || !close.bytes().all(|b| b == b'`')
+        || text.encode_utf16().count() > 20_000
+    {
+        return false;
+    }
+    static INIT: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)%%\s*\{\s*init\s*:").unwrap());
+    lang == "math" || (text.split('\n').count() <= 400 && !INIT.is_match(text))
+}
+
+#[test]
+fn diagram_limits_match_the_web_reader() {
+    for lang in ["math", "mermaid"] {
+        let fence = format!("```{lang}\nx\n```");
+        assert!(diagram_fence(lang, &fence, &"😀".repeat(10_000)));
+        assert!(!diagram_fence(lang, &fence, &"😀".repeat(10_001)));
+        assert!(diagram_fence(lang, &fence, &"x\n".repeat(399)));
+        assert_eq!(
+            diagram_fence(lang, &fence, &"x\n".repeat(400)),
+            lang == "math"
+        );
+    }
+}
+
 /// Explicit task routes in Markdown are local to the active profile.
 /// Do not treat relative files, API paths or network paths as task links.
 pub fn task_path(path: &str) -> bool {

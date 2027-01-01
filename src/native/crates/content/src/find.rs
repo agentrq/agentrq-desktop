@@ -46,8 +46,8 @@ impl Text {
                                 scan(source, i, part, &cell.text);
                             }
                         }
-                        Kind::Code(lang) => {
-                            if !code::preview_language(lang, &b.line.text, false, false) {
+                        Kind::Code(_) => {
+                            if !b.diagram {
                                 scan(source, i, 0, &b.formatted.as_ref().unwrap_or(&b.line).text);
                             }
                         }
@@ -278,5 +278,18 @@ impl Page<'_> {
                 }
             }
         })
+    }
+}
+
+#[::core::prelude::v1::test]
+fn find_searches_visible_code_until_a_diagram_fence_closes() {
+    let query = Regex::new("needle").unwrap();
+    for (lang, closed_hits) in [("mermaid", 0), ("math", 0), ("dot", 1)] {
+        for (end, expected) in [("", 1), ("\n```", closed_hits)] {
+            let doc = Document::parse(&format!("```{lang}\nneedle{end}"));
+            let mut hits = Vec::new();
+            Text::Markdown(doc).matches(&query, &mut hits);
+            assert_eq!(hits.len(), expected, "{lang} {end:?}");
+        }
     }
 }

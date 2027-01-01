@@ -561,7 +561,7 @@ impl Document {
                     after = top;
                     row = match render(lang, &b.line.text) {
                         Some(card) => row.child(card.id(("embedded", i))),
-                        None => page.code(i, lang, &b.line, b.formatted.as_ref()),
+                        None => page.code(i, lang, b),
                     }
                 }
                 _ => {}
