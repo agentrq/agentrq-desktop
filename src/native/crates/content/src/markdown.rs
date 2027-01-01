@@ -132,6 +132,19 @@ impl Document {
         self.parse_with_breaks(source, true)
     }
     pub(crate) fn parse_with_breaks(&self, source: &str, breaks: bool) -> Self {
+        self.parse_links(source, breaks, &|_, _| None)
+    }
+    /// Allow a skill reader to resolve local links and known inline filenames.
+    /// The normal URI allowlist still applies to every resolved destination.
+    pub fn with_local_links(source: &str, resolve: impl Fn(&str, bool) -> Option<String>) -> Self {
+        Self::default().parse_links(source, true, &resolve)
+    }
+    fn parse_links(
+        &self,
+        source: &str,
+        breaks: bool,
+        resolve: &dyn Fn(&str, bool) -> Option<String>,
+    ) -> Self {
         if source == &*self.source {
             return self.clone();
         }
@@ -213,7 +226,10 @@ impl Document {
                 Event::End(TagEnd::Emphasis) => style.italic = false,
                 Event::Start(Tag::Strikethrough) => style.strike = true,
                 Event::End(TagEnd::Strikethrough) => style.strike = false,
-                Event::Start(Tag::Link { dest_url, .. }) => style.link = target(&dest_url),
+                Event::Start(Tag::Link { dest_url, .. }) => {
+                    style.link = target(&dest_url)
+                        .or_else(|| resolve(&dest_url, false).and_then(|v| target(&v)))
+                }
                 Event::End(TagEnd::Link) => style.link = None,
                 Event::Start(Tag::Image { dest_url, .. }) => {
                     if !matches!(block.kind, Kind::Table(_)) {
@@ -273,6 +289,10 @@ impl Document {
                     &Style {
                         mono: true,
                         inline: true,
+                        link: style
+                            .link
+                            .clone()
+                            .or_else(|| resolve(&s, true).and_then(|v| target(&v))),
                         ..style.clone()
                     },
                 ),
@@ -363,4 +383,31 @@ fn hanging_markers_preserve_styles_and_offsets() {
     assert_eq!(b.runs[0].0, 0..5);
     assert!(Line::plain("3 blind mice").list_item().is_none());
     assert!(Line::default().list_item().is_none());
+}
+
+#[test]
+fn local_links_are_opt_in_and_checked() {
+    let src = "[note](guide.md) and `guide.md`";
+    let count = |d: Document| {
+        d.blocks[0]
+            .1
+            .line
+            .runs
+            .iter()
+            .filter(|(_, s)| s.link.is_some())
+            .count()
+    };
+    assert_eq!(count(Document::parse(src)), 0);
+    assert_eq!(
+        count(Document::with_local_links(src, |_, _| Some(
+            "javascript:x".into()
+        ))),
+        0
+    );
+    assert_eq!(
+        count(Document::with_local_links(src, |_, _| Some(
+            "skill://demo/guide.md".into()
+        ))),
+        2
+    );
 }
