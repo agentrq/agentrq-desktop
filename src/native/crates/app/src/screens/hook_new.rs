@@ -101,6 +101,9 @@ impl Ops {
         editor.update(cx, |e, _| {
             e.palette = self.p;
             e.masked = !show;
+            if !agent_key {
+                e.on_field();
+            }
             e.placeholder = agent_key.then_some("Paste it here");
         });
         let handle = editor.focus_handle(cx);
@@ -123,7 +126,7 @@ impl Ops {
             let p = self.p;
             let dark = p.stage == ui::theme::DARK.stage;
             let mut body = col().gap(px(8.)).child(
-                field.flex_none().h(px(42.)).rounded(px(8.)).border_color(rgb(p.rail))
+                field.flex_none().bg(rgb(if dark {0x09090b} else {p.stage})).h(px(42.)).rounded(px(8.)).border_color(rgb(p.rail))
                     .child(self.action(format!("show-{k}"), "", cx, move |o,_| {
                         if let Some((_, reveal)) = o.secrets.get_mut(&k) { *reveal = !show }
                     }).aria_label(if show {"Hide"} else {"Show"}).aria_toggled(if show {Toggled::True} else {Toggled::False}).px_0()
@@ -151,6 +154,8 @@ impl Ops {
                         }),
                     )
                     .px(px(12.))
+                    .rounded(px(8.))
+                    .border_color(rgb(p.rail))
                     .when(self.narrow, |d| d.flex_1());
                 body = body.child(line().child(generate).when(filled, |d| {
                     d.child(
@@ -367,7 +372,7 @@ impl Ops {
                             name(&hook)
                         ),
                         11.,
-                        16.5,
+                        17.875,
                         p.quiet,
                     )),
             );
@@ -389,7 +394,7 @@ impl Ops {
                 let control = col().gap(px(6.)).child(heading);
                 if input["secret"] == true {
                     inputs = inputs.child(control.child(self.secret(field, label, input["fromProvider"] != true,cx))
-                        .child(text(if set {"Set. Leave blank to keep it."} else {"Give the provider the same value. It is stored encrypted, so you won't see it again after saving."},11.,16.5,p.quiet)));
+                        .child(text(if set {"Set. Leave blank to keep it."} else {"Give the provider the same value. It is stored encrypted, so you won't see it again after saving."},11.,17.875,p.quiet).font_weight(FontWeight::MEDIUM)));
                 } else if input["type"] == "boolean" {
                     if self.item[&field].is_null() {
                         self.item[&field] = json!(reg["inputs"][&key] == true)

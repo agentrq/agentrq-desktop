@@ -1088,7 +1088,10 @@ impl Ops {
                         e.inline = Some(ui::editor::Inline {size:12.,weight:FontWeight::NORMAL,line:16.,height:28.});
                     }
                     if key == "workflow-text" || (key=="body" && self.panel=="Step") {
-                        e.code_face = Some(ui::fonts::system_mono())
+                        e.code_face = Some(ui::fonts::system_mono());
+                        e.on_field();
+                        let (size, line) = if key == "workflow-text" { (12., 19.5) } else { (14., 20.) };
+                        e.inline = Some(ui::editor::Inline {size,weight:FontWeight::NORMAL,line,height:line*f32::from(lines)});
                     }
                     e.placeholder=match (self.panel.as_str(),key) {
                         (_, "name") if matches!(self.key,"V010"|"V011")=>Some("agentrq/agentrq CI"),
@@ -1920,7 +1923,10 @@ impl Render for Ops {
                 .items_center()
                 .justify_center()
                 .p(px(16.))
-                .when(!self.narrow && self.panel != "Sign in", |d| d.pt(px(40.)))
+                .when(
+                    (!self.narrow || self.panel == "Step") && self.panel != "Sign in",
+                    |d| d.pt(px(40.)),
+                )
                 .when(self.panel == "Sign in" && self.narrow, |d| {
                     d.items_start().pt(window.viewport_size().height * 0.08)
                 })

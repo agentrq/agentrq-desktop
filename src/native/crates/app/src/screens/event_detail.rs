@@ -504,7 +504,7 @@ impl Ops {
             let mut row = wrap()
                 .gap(px(6.))
                 .mt(px(2.))
-                .h(px(20.))
+                .min_h(px(20.))
                 .child(text("Insert:", 11., 16., p.muted));
             for &(token, what, tip) in tokens {
                 let editor = editor.clone();
@@ -583,7 +583,19 @@ impl Ops {
                     col()
                         .gap(px(6.))
                         .child(label("Instructions"))
-                        .child(div().mb(px(8.)).child(field.clone()))
+                        .child(
+                            div()
+                                .id("step-instructions")
+                                .mb(px(8.))
+                                .border_1()
+                                .border_color(rgb(p.rail))
+                                .in_focus(move |d| d.border_color(rgb(p.accent)))
+                                .bg(rgb(if dark { 0x09090b } else { p.stage }))
+                                .rounded(px(8.))
+                                .py(px(10.))
+                                .px(px(12.))
+                                .child(field.clone()),
+                        )
                         .child(insert(
                             field,
                             &[

@@ -126,7 +126,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(text("Agents and hooks fire it by name. Its triggers turn it into tasks.", 12.,16.,p.quiet).mb(px(14.)))
             .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
             .child(field("name", "Name", "deploy_done", 1)).children(error)
-            .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores as you type.").mb(px(17.)))
+            .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores as you type.").mb(px(15.)))
             .child(line().justify_between().child(label("Payload guidelines")).child(text("Optional",11.,16.,p.muted)))
             .child(field("guidelines", "Payload guidelines", "The commit SHA, the failing job's name and a link to its log.", 4))
             .child(hint("Agents read this before they fire the event, so the payload carries what its tasks need.").mt(px(6.)));

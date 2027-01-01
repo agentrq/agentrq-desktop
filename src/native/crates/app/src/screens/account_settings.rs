@@ -709,7 +709,7 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .py(px(10.))
                 .rounded(px(8.))
                 .truncate()
-                .bg(rgb(if p.dark { 0x09090b } else { p.p.hover })),
+                .bg(rgb(if p.dark { p.p.stage } else { p.p.hover })),
             )
     };
     let grid = || div().flex().gap(px(24.)).when(p.small, |d| d.flex_col());

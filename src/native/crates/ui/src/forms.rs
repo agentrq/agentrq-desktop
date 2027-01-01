@@ -1119,7 +1119,8 @@ impl Render for Select {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let view = cx.entity();
-        let wide_arrows = self.paired_arrows && w.viewport_size().width >= px(1100.);
+        let wide_arrows =
+            self.compact && self.paired_arrows && w.viewport_size().width >= px(1100.);
         let mut root = div()
             .id("select")
             .relative()
@@ -1156,6 +1157,13 @@ impl Render for Select {
                 })
                 .when(!self.compact, |d| {
                     d.h(px(42.))
+                        .when(self.paired_arrows, |d| {
+                            d.bg(rgb(if p.stage == DARK.stage {
+                                0x09090b
+                            } else {
+                                p.stage
+                            }))
+                        })
                         .px(px(12.))
                         .border_1()
                         .border_color(rgb(p.rail))
