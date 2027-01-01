@@ -5,7 +5,7 @@
 //! V030 · Workflows grouped by configuration status.
 use super::*;
 pub(super) fn demo(_: &str) -> Value {
-    json!({"events":events::demo("")["events"],"workflows":[{"id":"wf0","name":"nightly_review","description":"Review observations and publish notes","startEventId":"e0","stepCount":2,"workspaceCount":1,"workspaceCount":1},{"id":"wf1","name":"weather_watch","description":"Notify the next shift"}]})
+    json!({"events":events::demo("")["events"],"workflows":[{"id":"wf0","name":"nightly_review","description":"Review observations and publish notes","startEventId":"e0","stepCount":2,"workspaceCount":1},{"id":"wf1","name":"weather_watch","description":"Notify the next shift"}]})
 }
 pub(super) async fn load(api: Api, _: &str) -> Result<Value> {
     let (w, e) = tokio::try_join!(get_workflows().send(&api), get_events().send(&api))?;
@@ -21,17 +21,87 @@ pub(super) fn lookup(data: &Value, source: &str, key: &str) -> String {
 pub(super) fn editor(o: &mut Ops, cx: &mut Cx) -> Div {
     let w = o.item.clone();
     let edit = !id(&w).is_empty();
-    let body = col()
-        .gap(px(12.))
-        .child(o.input("name", "Workflow name", s(&w["name"]), 1, cx))
-        .child(o.input("description", "Description", s(&w["description"]), 3, cx))
-        .child(o.options("startEventId", "Start event", "events", true, cx));
-    o.form(if edit{"Edit workflow"}else{"New workflow"},body,if edit{"Save changes"}else{"Create workflow"},cx,move|o,cx|{
- let Some(name)=identifier(&o.val("name",cx))else{o.error="Start with a letter and use up to 129 characters.".into();return};
- let payload=json!({"name":name,"description":o.val("description",cx),"startEventId":s(&o.item["startEventId"])});
- if edit{save!(o,cx,patch_workflows_id(&o.id,&Default::default()).json(&payload),move|o,d,cx|{if o.demo{for(k,v) in payload.as_object().unwrap(){o.data["workflow"][k]=v.clone()}}o.saved(d,cx)})}
- else{save!(o,cx,post_workflows(&Default::default()).json(&payload),|o,d,cx|o.go(format!("/workflows/{}",d["workflow"]["id"].as_str().unwrap_or("wf0")),cx))}
- })
+    let body=col().gap(px(20.))
+        .child(o.input("name","Name",s(&w["name"]),1,cx).child(o.note("Lowercase letters, digits and underscores.")))
+        .child(o.input("description","Description",s(&w["description"]),3,cx))
+        .child(o.options("startEventId","Start event","events",true,cx)
+            .child(o.note(if edit {"The event that starts a run. Each step stays with the event it reacts to."}else{"The event that starts a run. It can wait, but no task can run the workflow until it has one."})));
+    o.form(
+        if edit {
+            "Edit workflow"
+        } else {
+            "New workflow"
+        },
+        body,
+        if edit {
+            "Save changes"
+        } else {
+            "Create workflow"
+        },
+        cx,
+        submit,
+    )
+}
+
+// Omit unchanged fields so a concurrent edit to another field survives.
+fn changes(opened: &Value, mut fields: Value) -> Value {
+    if let Some(map) = fields.as_object_mut() {
+        map.retain(|key, v| s(v) != s(&opened[key]).trim());
+    }
+    fields
+}
+pub(super) fn submit(o: &mut Ops, cx: &mut Cx) {
+    let Some(name) = identifier(&o.val("name", cx)) else {
+        o.error = "Start with a letter and use up to 129 characters.".into();
+        return;
+    };
+    let fields = json!({"name":name,"description":o.val("description",cx),"startEventId":s(&o.item["startEventId"])});
+    if !id(&o.item).is_empty() {
+        let payload = changes(&o.data["workflow"], fields);
+        if payload == json!({}) {
+            o.close();
+            return;
+        }
+        save!(
+            o,
+            cx,
+            patch_workflows_id(&o.id, &Default::default()).json(&payload),
+            move |o, d, cx| {
+                if o.demo {
+                    for (k, v) in payload.as_object().unwrap() {
+                        o.data["workflow"][k] = v.clone()
+                    }
+                }
+                o.saved(d, cx)
+            }
+        )
+    } else {
+        save!(
+            o,
+            cx,
+            post_workflows(&Default::default()).json(&fields),
+            |o, d, cx| o.go(
+                format!(
+                    "/workflows/{}",
+                    d["workflow"]["id"].as_str().unwrap_or("wf0")
+                ),
+                cx
+            )
+        )
+    }
+}
+#[std::prelude::v1::test]
+fn preserve_other_edits_and_allow_clearing_start() {
+    let opened = json!({"description":" d ","name":"w"});
+    let fields = json!({"name":"w","description":"d","startEventId":""});
+    assert_eq!(changes(&opened, fields.clone()), json!({}));
+    assert_eq!(
+        changes(
+            &json!({"name":"w","description":"other","startEventId":"e"}),
+            fields
+        ),
+        json!({"description":"d","startEventId":""})
+    );
 }
 pub(super) fn remove(o: &Ops, cx: &Cx) -> Div {
     o.form(
@@ -95,7 +165,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .gap(px(12.))
                 .py(px(64.))
                 .child("No workflows yet")
-                .child(o.note("Chain events and workspaces into a named pipeline."))
+                .child(o.note("A workflow chains events and workspaces: each step turns an event into a task in a workspace, and the event that task fires leads to the next. Your supervisor agent builds them with its workflows tool."))
                 .child(o.primary("+  New workflow", cx, new)),
         );
     }
@@ -165,11 +235,43 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     }),
             );
             if !o.narrow {
-                row = row
-                    .child(slot(start, 160.).text_left())
-                    .child(slot(count(&v["stepCount"]).to_string(), 56.))
-                    .child(slot(count(&v["workspaceCount"]).to_string(), 96.))
-                    .child(slot(age(&v["updatedAt"]), 64.))
+                let (label, tip) = if start.is_empty() {
+                    ("No start event".to_owned(), "No start event yet".to_owned())
+                } else if !list(&data["events"])
+                    .iter()
+                    .any(|e| e["id"] == v["startEventId"])
+                {
+                    ("—".into(), "Starts on an event you cannot see".into())
+                } else {
+                    (start.clone(), format!("Starts on {start}"))
+                };
+                row = row.child(tipped(
+                    slot(label, 160.).text_left(),
+                    format!("start-{}", id(v)),
+                    tip,
+                ));
+                for (k, width, empty, prefix, noun) in [
+                    ("stepCount", 56., "No steps yet", "", "step"),
+                    (
+                        "workspaceCount",
+                        96.,
+                        "Makes no task yet",
+                        "Makes tasks in ",
+                        "workspace",
+                    ),
+                ] {
+                    let n = count(&v[k]);
+                    row = row.child(tipped(
+                        slot(if n == 0 { String::new() } else { n.to_string() }, width),
+                        format!("{k}-{}", id(v)),
+                        count_tip(n, empty, prefix, noun),
+                    ));
+                }
+                row = row.child(tipped(
+                    slot(age(&v["updatedAt"]), 64.),
+                    format!("updated-{}", id(v)),
+                    updated(&v["updatedAt"]),
+                ))
             } else {
                 row = row
                     .child(o.compact_count(count(&v["stepCount"]), ui::icons::STEP))

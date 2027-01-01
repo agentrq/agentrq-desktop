@@ -817,7 +817,7 @@ impl Ops {
         let h = if self.narrow { 22.5 } else { 30. };
         col()
             .flex_1()
-            .gap(px(2.))
+            .gap(px(4.))
             .child(
                 line()
                     .gap(px(6.))
@@ -914,7 +914,7 @@ impl Ops {
                 } else if t == "Triggers" {
                     92.
                 } else if self.key == "V029" && t == "Graph" {
-                    79.
+                    77.
                 } else if self.key == "V029" && t == "Text" {
                     67.
                 } else {
@@ -923,8 +923,12 @@ impl Ops {
                 .text_size(px(if events { 11. } else { 10. }))
                 .text_color(rgb(if active { self.p.ink } else { self.p.quiet }))
                 .when(active, |d| {
-                    d.bg(rgb(if dark { self.p.line } else { self.p.stage }))
-                        .shadow(ui::theme::shadow_sm())
+                    d.when(matches!(self.key, "V006" | "V029"), |d| {
+                        d.border_1()
+                            .border_color(rgb(if dark { 0x3f3f46 } else { 0xe5e7eb }))
+                    })
+                    .bg(rgb(if dark { self.p.line } else { self.p.stage }))
+                    .shadow(ui::theme::shadow_sm())
                 }),
             )
         }
@@ -1152,12 +1156,16 @@ impl Ops {
                             .bg(rgb(if dark { 0x121215 } else { 0xfbfcfd }))
                             .py(px(12.))
                             .when(
-                                (event || matches!(self.panel.as_str(), "Trigger" | "Guidelines"))
+                                (event
+                                    || matches!(
+                                        self.panel.as_str(),
+                                        "Trigger" | "Guidelines" | "New workflow" | "Edit workflow"
+                                    ))
                                     && !self.narrow,
                                 |d| {
                                     d.child(
                                         text(
-                                            if event {
+                                            if event || self.panel == "New workflow" {
                                                 shortcut_hint!(
                                                     "",
                                                     enter,
@@ -1244,11 +1252,14 @@ impl Ops {
             if !self.navigation.has_dialog() {
                 w.focus(&self.focus, cx)
             }
-        } else if matches!(self.panel.as_str(), "New event" | "Trigger" | "Guidelines")
-            && key == "enter"
+        } else if matches!(
+            self.panel.as_str(),
+            "New event" | "Trigger" | "Guidelines" | "New workflow" | "Edit workflow"
+        ) && key == "enter"
             && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
         {
             match self.panel.as_str() {
+                "New workflow" | "Edit workflow" => workflows::submit(self, cx),
                 "Trigger" => event_detail::save_trigger(self, cx),
                 "Guidelines" => event_detail::save_guidelines(self, cx),
                 _ => events::create(self, cx),

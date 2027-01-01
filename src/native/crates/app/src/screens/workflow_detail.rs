@@ -13,6 +13,12 @@ pub(super) fn demo(key: &str) -> Value {
     d["workflow"] = d["workflows"][usize::from(key == "wf1")].clone();
     d["workspaces"] = json!([{"id":"w0","name":"Observatory"}]);
     d["steps"] = json!([{"id":"s0","workspaceId":"w0","eventId":"e0","emitEventId":"e1","title":"Review the observation","assignee":"agent"},{"id":"s1","workspaceId":"w0","eventId":"e1","title":"Publish notes","assignee":"human"}]);
+    if key == "wf1" {
+        d["steps"] = json!([]);
+        d["tasks"] = json!([]);
+        d["text"] = json!("");
+        return d;
+    }
     d["tasks"] = event_detail::demo("e0")["tasks"].take();
     d["text"] = json!(
         "nightly_review\n  observation_ready → Observatory → sky_clear\n  sky_clear → Observatory"
@@ -98,7 +104,7 @@ fn step_form(o: &mut Ops, cx: &mut Cx) -> Div {
     o.form(
         if editing { "Edit step" } else { "Add step" },
         body,
-        "Save step",
+        if editing { "Save" } else { "Add step" },
         cx,
         |o, cx| {
             let Some(mut payload) = o.task_input(cx) else {
@@ -237,6 +243,13 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
         let mut top = line().h(px(20.));
         let title = if let Some(task) = &node.task {
             top = top.child(o.note(node.label.clone()).truncate().flex_1());
+            if task["status"] == "paused" {
+                top = top.child(tipped(
+                    o.note("Paused"),
+                    format!("paused-{}", node.key),
+                    event_detail::PAUSED_SINCE_LEFT.into(),
+                ));
+            }
             if node.external {
                 top = top.child(
                     o.link("Global", format!("/events/{}", node.event), cx)
@@ -270,9 +283,12 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                 let event = node.event.clone();
                 top = top.child(
                     o.action(format!("add-{event}"), "", cx, move |o, _| {
-                        o.open("Step", json!({"eventId":event,"assignee":"agent"}))
+                        o.open(
+                            "Step",
+                            json!({"eventId":event,"assignee":"agent","body":"{{EVENT_PAYLOAD}}"}),
+                        )
                     })
-                    .aria_label("Add step")
+                    .aria_label(format!("Add a step to {}", node.label))
                     .px_0()
                     .size(px(16.))
                     .child(icon(
@@ -469,6 +485,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                     })),
             );
     }
+    let can_save = o.workflow_dirty(cx) && o.panel != "Conflict" && !o.busy;
     panel.child(
         wrap().child(grow().child(o.note("Two spaces per level. Every item is - agent:name or - event:name, alternating: an event is consumed by agents, and each agent may emit one event.")))
             .justify_end()
@@ -476,7 +493,8 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                 o.close();
                 o.reload(cx)
             }))
-            .child(o.primary("Save", cx, |o, cx| {
+            .child(o.primary("Save", cx, move |o, cx| {
+                if !can_save{return;}
                 if o.panel=="Conflict" {return;}
                 let written = o.fields["workflow-text"].read(cx).value().to_owned();
                 let key = o.id.clone();
@@ -534,7 +552,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                         }
                     },
                 )
-            })),
+            }).when(!can_save,|d|d.opacity(0.5).cursor_default())),
     ).child(field)
 }
 fn dead_ends(data: &Value) -> Vec<String> {
@@ -562,7 +580,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if w.is_null() {
         return col().child(o.link("Workflow not found · Workflows", "/workflows", cx));
     }
-    let mut header = line().items_start().child(o.detail_heading(
+    let mut header = line().gap(px(2.)).items_start().child(o.detail_heading(
         "Workflows",
         "/workflows",
         name(&w),
@@ -582,7 +600,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     }
     let tabs = o.tabs(&["Graph", "Text", "Runs"], cx);
     if !o.narrow {
-        header = header.child(tabs)
+        header = header.child(tabs.mr(px(14.)))
     }
     if !o.workflow_dirty(cx) {
         header = header
@@ -595,7 +613,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             )
             .child(o.delete(&w, cx));
     }
-    let mut page = col().flex_none().gap(px(32.)).child(
+    let mut page = col().flex_none().gap(px(34.)).child(
         col().gap(px(12.)).child(header).when(o.narrow, |d| {
             d.child(o.tabs(&["Graph", "Text", "Runs"], cx))
         }),
@@ -658,14 +676,61 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.tab == "Runs" {
         return page.child(o.runs(cx));
     }
-    if o.tab == "Text" {
-        return page.child(workflow_text(o, cx));
-    }
+
     if s(&w["startEventId"]).is_empty() {
+        let open = o.picker == "start";
+        let p = o.p;
+        let dark = p.stage == ui::theme::DARK.stage;
         let mut picker = o
             .card()
-            .child("Pick a start event")
-            .child(o.note("A run begins when this event fires."));
+            .p(px(20.))
+            .bg(rgb(if dark { 0x18181b } else { 0xffffff }))
+            .child(
+                col()
+                    .gap(px(2.))
+                    .child(
+                        text("Pick a start event", 14., 20., p.button)
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .child(
+                        text(
+                            "A run begins when this event fires. Everything else hangs off it.",
+                            11.,
+                            17.,
+                            p.muted,
+                        )
+                        .when(o.narrow, |d| d.pr(px(4.))),
+                    ),
+            )
+            .child(
+                o.action("choose-start", "Choose an event…", cx, move |o, _| {
+                    o.picker = if open { String::new() } else { "start".into() }
+                })
+                .aria_label("Start event")
+                .aria_expanded(open)
+                .w_full()
+                .justify_between()
+                .h(px(42.))
+                .px(px(12.))
+                .border_1()
+                .bg(rgb(p.stage))
+                .border_color(rgb(if dark { 0x3f3f46 } else { 0xd1d5dc }))
+                .rounded(px(8.))
+                .font_family(ui::fonts::system_mono())
+                .font_weight(FontWeight::NORMAL)
+                .text_size(px(14.))
+                .child(icon(
+                    r#"<path stroke-width="2" d="M6 9l6-6 6 6m0 6-6 6-6-6"/>"#,
+                    14.,
+                    p.quiet,
+                )),
+            );
+        if !open {
+            return page.child(picker);
+        }
+        if list(&o.data["events"]).is_empty() {
+            return page.child(picker.child(o.link("Manage events", "/events", cx)));
+        }
         for v in list(&o.data["events"]) {
             let key = id(v);
             picker = picker.child(o.action(key.clone(), name(v), cx, move |o, cx| {
@@ -680,7 +745,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 })
             }))
         }
-        return page.child(picker.child(o.link("Manage events", "/events", cx)));
+        return page.child(picker);
+    }
+    if o.tab == "Text" {
+        return page.child(workflow_text(o, cx));
     }
 
     if o.data["partial"] == true {
@@ -690,6 +758,22 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     }
     let graph = Graph::layout(&o.data);
     page = page.child(graph_view(o, &graph, cx));
+    if graph.nodes.len() == 1 {
+        page = page.child(o.note("Press + on the event to add the first step of this workflow."));
+    }
+    let unreachable = list(&o.data["steps"])
+        .iter()
+        .filter(|v| !graph.contains(&format!("step:{}", id(v))))
+        .count();
+    if unreachable > 0 {
+        let color = if o.p.stage == ui::theme::DARK.stage {
+            0xffb900
+        } else {
+            0xbb4d00
+        };
+        page=page.child(o.card().gap(px(4.)).child(text("Unreachable steps",11.,16.,color).font_weight(FontWeight::BOLD))
+            .child(text(format!("{unreachable} step(s) subscribe to an event no run can reach from the start event, so they will never fire."),12.,16.,color)));
+    }
     for v in list(&o.data["steps"]) {
         if !graph.contains(&format!("step:{}", id(v))) {
             page = page.child(

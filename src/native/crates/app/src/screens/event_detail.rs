@@ -467,6 +467,9 @@ impl Ops {
             ("body", "Event payload", "{{EVENT_PAYLOAD}}"),
             ("body", "Event FAQ", "{{EVENT_FAQ}}"),
         ] {
+            if step && key == "title" && item["eventId"] != self.data["workflow"]["startEventId"] {
+                continue;
+            }
             let editor = self.fields[key].clone();
             let tip = match key {
                 "title" => {
