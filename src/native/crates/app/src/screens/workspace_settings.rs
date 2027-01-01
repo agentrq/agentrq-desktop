@@ -7,6 +7,8 @@ use super::*;
 use ui::forms::Action;
 #[path = "workspace_integrations.rs"]
 mod integrations;
+#[path = "team_sharing.rs"]
+mod team_sharing;
 pub(super) const TABS: &[(&str, &str, &str)] = &[
     (
         "general",
@@ -998,7 +1000,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         "presets" => integrations::presets(t, id, extra, p, cx),
         "git" => integrations::git(t, id, extra, p, cx),
         "slack" => integrations::slack(t, id, &data["workspace"]["slack"], p, cx),
-        "sharing" => integrations::sharing(t, id, extra, p, cx),
+        "sharing" => team_sharing::render(id, &data["workspace"], extra, p, cx),
         "storage" => storage(t, id, &data["device"], p, cx),
         "danger" => danger(t, id, &data["workspace"], p, cx),
         _ => settings(t, id, tab, &data, p, cx),

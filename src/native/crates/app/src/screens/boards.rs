@@ -152,6 +152,38 @@ impl Desktop {
     }
 }
 impl Desktop {
+    /// A yes or no question, with what saying yes does spelled out.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ask(
+        &mut self,
+        title: &str,
+        message: String,
+        yes: &str,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        use ui::overlay::{Kind, Options, Outcome, Overlay};
+        let options = Options {
+            kind: Kind::Confirm,
+            title: title.into(),
+            description: message,
+            content: None,
+            actions: vec!["Cancel".into(), yes.into()],
+        };
+        let overlay = cx.new(|cx| Overlay::open(options, p, w, cx));
+        cx.subscribe(&overlay, move |t, _, evt, cx| {
+            t.commands = None;
+            if *evt == Outcome::Chosen(1) {
+                run(t, cx)
+            }
+            cx.notify()
+        })
+        .detach();
+        self.commands = Some(overlay);
+        cx.notify()
+    }
     fn choose(
         &mut self,
         title: &str,
