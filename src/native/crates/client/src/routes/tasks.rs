@@ -111,6 +111,7 @@ record!(TaskList {
     tasks: Vec<Task>,
 });
 record!(Message {
+    client_key: String,
     id: String,
     created_at: String,
     task_id: String,

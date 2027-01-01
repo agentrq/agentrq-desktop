@@ -7,6 +7,22 @@
 use super::*;
 use client::api::{Error, Result};
 
+fn preview_upload(file: Upload) -> std::io::Result<crate::attachment::Display> {
+    use base64::Engine;
+    let name = file.name();
+    let (mime, bytes) = match file {
+        Upload::File(path) => return crate::attachment::local(&path),
+        Upload::Pasted(image) => (image.format.mime_type().to_string(), image.bytes.clone()),
+        Upload::Stored { mime, data, .. } => (
+            mime,
+            base64::engine::general_purpose::STANDARD
+                .decode(data.as_bytes())
+                .map_err(std::io::Error::other)?,
+        ),
+    };
+    Ok(crate::attachment::open(name, &mime, bytes))
+}
+
 /// The server's words for a Stop that found no turn of this task running.
 const NOTHING_TO_STOP: &str = "the agent has nothing running for this task";
 
@@ -623,7 +639,7 @@ impl Desktop {
         let Some(t) = self.threads.get(key) else {
             return;
         };
-        let queued = t.chat.queue.items.iter().map(|p| Saved {
+        let queued = t.chat.queue.visible().iter().map(|p| Saved {
             key: p.key.clone(),
             text: p.text.clone(),
             files: p.files.clone(),
@@ -728,63 +744,85 @@ impl Desktop {
             self.dispatch(Command::Queued(key.clone(), text, files, id));
         }
     }
-    pub(super) fn queued(&self, key: &Key, p: Palette, cx: &Context<Self>) -> Div {
-        let q = &self.threads[key].chat.queue;
-        let mut area = column().flex_none();
-        if let Some(comment) = &self.threads[key].chat.delayed {
-            area = area.child(self.countdown(key, comment, p, cx));
-        }
-        if q.items.is_empty() {
-            return area;
-        }
-        let can_send = !self.connection.offline && self.board.replies(key, false).can_send;
-        let mut items = column()
-            .id("queued")
-            .overflow_y_scroll()
-            .max_h(px(180.))
-            .gap(px(6.))
-            .mx(px(16.));
-        let next = q.items.iter().position(|p| !p.held);
-        for (i, item) in q.items.iter().enumerate() {
-            let sending = i == 0 && q.sending;
-            let mut bubble = column()
-                .relative()
-                .flex_none()
-                .p(px(10.))
-                .gap(px(5.))
-                .child(ui::rows::dashed_outline(p.line, 12.))
-                .child(text(
-                    if sending {
-                        "Sending…"
-                    } else if item.held {
-                        "Not delivered · Send Now sends it"
-                    } else if next == Some(i) {
-                        "Queued · Next"
-                    } else {
-                        "Queued · Sends after the one before it"
-                    },
-                    10.,
-                    15.,
-                    p.quiet,
-                ));
-            if let Some(field) = &item.editor {
-                bubble = bubble.child(field.clone());
+    pub(super) fn outgoing(
+        &self,
+        key: &Key,
+        index: usize,
+        layout: TaskLayout,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let chat = &self.threads[key].chat;
+        let q = &chat.queue;
+        let pending = chat.delayed.as_ref().filter(|_| index == q.posted.len());
+        let mut actions = row()
+            .flex_wrap()
+            .gap(px(8.))
+            .justify_end()
+            .mt(px(12.))
+            .pt(px(12.))
+            .border_t_1()
+            .border_dashed()
+            .border_color(rgb(p.rail));
+        let (id, label, body, files, editor, sending) = if let Some(held) = pending {
+            for label in ["Cancel", "Send Now"] {
+                let k = key.clone();
+                let send = label == "Send Now";
+                actions = actions.child(
+                    ui::forms::chat_button(
+                        if send { "send-delay" } else { "cancel-delay" },
+                        label,
+                        None,
+                        send,
+                        p,
+                        cx.listener(move |d, _, _, cx| {
+                            if send {
+                                d.flush_delayed(&k)
+                            } else {
+                                d.take_back(&k, cx)
+                            }
+                            cx.notify()
+                        }),
+                    )
+                    .debug_selector(move || label.to_owned()),
+                );
+            }
+            (
+                format!("delay-{}", held.seconds.entity_id().as_u64()),
+                div().child(held.seconds.clone()),
+                &held.text,
+                &held.files,
+                None,
+                false,
+            )
+        } else {
+            let posted = q.posted.get(index);
+            // A head already shown in the feed still occupies its slot until POST returns.
+            let i = index.saturating_sub(q.posted.len() + usize::from(chat.delayed.is_some()))
+                + usize::from(q.echoed);
+            let item = posted.or_else(|| q.items.get(i))?;
+            let sending = posted.is_some() || (i == 0 && q.sending);
+            let label = if sending {
+                "Sending…"
+            } else if item.held {
+                "Not delivered · Send Now sends it"
+            } else if q.items[..i].iter().all(|p| p.held) {
+                "Queued · sends when the agent finishes"
             } else {
-                bubble = bubble.child(text(item.text.clone(), 13., 20., p.button));
-            }
-            for file in &item.files {
-                bubble = bubble.child(text(file.name(), 11., 16., p.quiet));
-            }
+                "Queued · sends after the one before it"
+            };
             if !sending {
-                let mut buttons = row().gap(px(8.)).justify_end();
-                let actions: &[&'static str] = if item.editor.is_some() {
+                let can_send = !self.connection.offline && self.board.replies(key, false).can_send;
+
+                let labels: &[&'static str] = if item.editor.is_some() {
                     &["Cancel", "Save"]
                 } else if !can_send {
                     &["Delete", "Edit"]
                 } else {
                     &["Delete", "Edit", "Send Now"]
                 };
-                for &label in actions {
+                for &label in labels {
                     let k = key.clone();
                     let drawing = match label {
                         "Delete" => Some(
@@ -823,7 +861,7 @@ impl Desktop {
                             "Edit" => {
                                 let editor = cx.new(|cx| {
                                     let mut e =
-                                        Editor::new(Mode::TextArea(60), "Queued message", p, cx);
+                                        Editor::new(Mode::TextArea(3), "Queued message", p, cx);
                                     e.set_value(&q.items[i].text, cx);
                                     e
                                 });
@@ -854,7 +892,7 @@ impl Desktop {
                         t.keep_queue(&k);
                         t.drain_reply(&k);
                     };
-                    buttons = buttons.child(
+                    actions = actions.child(
                         ui::forms::chat_button(
                             format!("queue-{label}-{name}"),
                             label,
@@ -873,11 +911,166 @@ impl Desktop {
                         }),
                     );
                 }
-                bubble = bubble.child(buttons);
             }
-            items = items.child(bubble);
+            (
+                item.key.clone(),
+                div().child(label),
+                &item.text,
+                &item.files,
+                item.editor.as_ref(),
+                sending,
+            )
+        };
+        let edge = if self.dark { 0x52525b } else { 0xd1d5dc };
+        let mut bubble = column()
+            .relative()
+            .min_w_0()
+            .rounded(px(16.))
+            .rounded_br(px(6.))
+            .px(px(15.))
+            .py(px(11.))
+            .bg(rgb(if self.dark { 0x19191c } else { 0xf9fafb }))
+            .child(ui::rows::dashed_corners(edge, 16., 6.))
+            .child(
+                row()
+                    .gap(px(6.))
+                    .mb(px(6.))
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(rgb(if pending.is_some() { p.ink } else { p.muted })),
+                    )
+                    .child(
+                        label
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(9.))
+                            .line_height(px(13.5))
+                            .text_color(rgb(p.quiet))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(icon(ui::icons::PERSON, 12., p.muted)),
+            );
+        let desktop = cx.weak_entity();
+        let state = w.use_keyed_state(format!("outgoing-{id}"), cx, |_, cx| {
+            let view = View::new(
+                p,
+                std::rc::Rc::new(move |action, w, cx| {
+                    if let Action::Link(url) = action {
+                        let _ = desktop.update(cx, |d, cx| d.message_link(url, w, cx));
+                    }
+                }),
+                cx,
+            );
+            (content::Document::parse(body), view, false)
+        });
+        let (doc, mut view, raw) = state.read(cx).clone();
+        view.conversation = true;
+        view.container_width = Some(layout.inner);
+        view.palette = p;
+        view.palette.ink = if self.dark { 0xe4e4e7 } else { 0x1e2939 };
+        bubble = if let Some(field) = editor {
+            bubble
+                .when(!layout.small, |d| d.min_w(px(370.)))
+                .child(field.clone())
+        } else if raw {
+            bubble.child(view.plain("body", body, p.ink))
+        } else {
+            bubble.child(doc.view(&view))
+        };
+        if !sending {
+            bubble = bubble.child(actions);
         }
-        area.child(items)
+        if !files.is_empty() {
+            bubble = bubble.child(
+                row()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .mt(px(12.))
+                    .pt(px(12.))
+                    .border_t_1()
+                    .border_color(rgb(edge))
+                    .justify_end()
+                    .children(files.iter().enumerate().map(|(n, file)| {
+                        let k = key.clone();
+                        let upload = file.clone();
+                        button(
+                            format!("outgoing-file-{id}-{n}"),
+                            file.name(),
+                            p,
+                            cx,
+                            move |d, _, cx| {
+                                let file = upload.clone();
+                                d.request += 1;
+                                d.local_preview(
+                                    k.clone(),
+                                    d.request,
+                                    move || preview_upload(file),
+                                    cx,
+                                );
+                            },
+                        )
+                        .tooltip(ui::tooltip::title(file.name()))
+                        .gap(px(6.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .border_1()
+                        .border_color(rgb(edge))
+                        .rounded(px(4.))
+                        .bg(rgb(if self.dark { 0x3f3f46 } else { 0xf3f4f6 }))
+                        .child(icon(CLIP, 12., p.quiet))
+                        .child(
+                            text(file.name(), 9., 13.5, p.button)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .max_w(px(140.))
+                                .truncate(),
+                        )
+                    })),
+            );
+        }
+        let mode = button(
+            format!("mode-{id}"),
+            "Toggle Markdown",
+            p,
+            cx,
+            move |_, _, cx| {
+                state.update(cx, |s, _| s.2 = !s.2);
+            },
+        )
+        .child(
+            text(if raw { "TXT" } else { "MD" }, 9., 14., p.button).font_weight(FontWeight::BOLD),
+        );
+        Some(
+            column()
+                .child(
+                    div()
+                        .absolute()
+                        .id(format!("outgoing-{id}"))
+                        .role(Role::ListItem)
+                        .aria_label(body.clone()),
+                )
+                .max_w(layout.bubble_width())
+                .opacity(0.8)
+                .child(bubble.debug_selector(move || format!("outgoing-{index}")))
+                .child(
+                    row()
+                        .justify_end()
+                        .h(px(36.))
+                        .gap(px(8.))
+                        .when(!layout.small, |d| {
+                            d.opacity(0.).group_hover("reply", |d| d.opacity(1.))
+                        })
+                        .child(mode)
+                        .child(
+                            ui::copy::button("copy", "Copy raw text", body.clone(), p)
+                                .ink(p.muted)
+                                .size(px(18.)),
+                        ),
+                ),
+        )
     }
 
     pub(super) fn send(&mut self, key: &Key, cx: &mut Context<Self>) {
@@ -994,4 +1187,210 @@ fn composer_notices_fill_the_box_and_clear_the_floating_menu(cx: &mut gpui::Test
             }
         }
     }
+}
+
+#[gpui::test]
+fn outgoing_replies_share_the_sent_column_until_the_feed_takes_over(cx: &mut gpui::TestAppContext) {
+    use crate::worker::Update;
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    for (width, panel, working) in [
+        (1440., false, false),
+        (1056., true, true),
+        (420., false, true),
+    ] {
+        let (app, view) = cx.add_window_view(|_, _| {
+            let mut d = Desktop::new(path.into(), true, false);
+            if !working {
+                d.board.tasks[0].status = "completed".into();
+            }
+            d.panel = panel;
+            d.board.spaces[0].send_delay = 2;
+            let mut t = Thread::default();
+            t.append(Message {
+                mine: true,
+                text: "Earlier".into(),
+                id: "earlier".into(),
+                ..Default::default()
+            });
+            t.chat.queue.working = working;
+            d.threads.insert(key.clone(), t);
+            d
+        });
+        view.simulate_resize(gpui::size(px(width), px(1080.)));
+        view.update(|w, cx| {
+            cx.set_reduce_motion(true);
+            w.activate_window();
+        });
+        let send = |view: &mut gpui::VisualTestContext| {
+            app.update(view, |d, cx| {
+                d.dispatch_reply(&key, "Check the **export**".into(), vec![], cx);
+                cx.notify();
+            });
+            view.run_until_parked();
+        };
+        let check = |view: &mut gpui::VisualTestContext, selector, i| {
+            let sent = view.debug_bounds("message-1").unwrap();
+            let bubble = view.debug_bounds(selector).unwrap();
+            assert_eq!(bubble.right(), sent.right());
+            view.update(|_, cx| {
+                let list = &app.read(cx).threads[&key].list;
+                let row = list.bounds_for_item(i).unwrap();
+                assert!(row.contains(&bubble.center()), "{row:?} {bubble:?}");
+                assert!(list.viewport_bounds().contains(&bubble.center()));
+            });
+            bubble
+        };
+        send(view);
+        let first = check(view, "outgoing-0", 2);
+        if working {
+            send(view);
+            assert!(check(view, "outgoing-1", 3).top() > check(view, "outgoing-0", 2).bottom());
+            // Identical text, distinct keys. Even a lost POST result must not
+            // requeue the one already echoed or consume its successor.
+            app.update(view, |d, cx| {
+                let q = &mut d.threads.get_mut(&key).unwrap().chat.queue;
+                q.working = false;
+                let (text, _, id) = q.next().unwrap();
+                let m = crate::records::message(client::routes::Message {
+                    id: Some("new".into()),
+                    text: Some(text),
+                    client_key: Some(id),
+                    ..Default::default()
+                });
+                d.stream_update(Update::Feed(key.clone(), 2, vec![m], vec![]), cx);
+            });
+            view.run_until_parked();
+            check(view, "message-2", 2);
+            check(view, "outgoing-0", 3);
+            assert!(view.debug_bounds("outgoing-1").is_none());
+            app.update(view, |d, cx| {
+                d.stream_update(Update::QueueResult(key.clone(), Some("timeout".into())), cx)
+            });
+            view.run_until_parked();
+            check(view, "outgoing-0", 3);
+            // POST first this time. Its row stays until the feed catches up.
+            let id = app.update(view, |d, cx| {
+                let q = &mut d.threads.get_mut(&key).unwrap().chat.queue;
+                q.working = false;
+                let (_, _, id) = q.next().unwrap();
+                d.stream_update(Update::QueueResult(key.clone(), None), cx);
+                id
+            });
+            view.run_until_parked();
+            let posted = check(view, "outgoing-0", 3);
+            app.update(view, |d, cx| {
+                let m = Message {
+                    mine: true,
+                    id: "last".into(),
+                    client_key: id,
+                    text: "Check the **export**".into(),
+                    ..Default::default()
+                };
+                d.stream_update(Update::Feed(key.clone(), 3, vec![m], vec![]), cx);
+            });
+            view.run_until_parked();
+            assert_eq!(posted.top(), check(view, "message-3", 3).top());
+            assert!(view.debug_bounds("outgoing-0").is_none());
+        } else {
+            for _ in 0..3 {
+                view.update(|w, cx| w.draw(cx).clear(cx));
+            }
+            view.run_until_parked();
+            REPLY_DRAWS.set(0);
+            let tick = |v: &mut gpui::VisualTestContext| {
+                v.executor()
+                    .advance_clock(std::time::Duration::from_secs(1));
+                v.run_until_parked();
+            };
+            tick(view);
+            assert_eq!(first, view.debug_bounds("outgoing-0").unwrap());
+            assert_eq!(REPLY_DRAWS.get(), 0);
+            tick(view);
+            assert!(view.debug_bounds("outgoing-0").is_none());
+            assert_eq!(first.top(), check(view, "message-2", 2).top());
+        }
+    }
+}
+
+#[gpui::test]
+fn submitting_follows_the_tail_but_ticking_does_not_move_a_reader(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, view) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new(path.into(), true, false);
+        d.board.spaces[0].send_delay = 5;
+        let mut t = Thread::default();
+        for i in 0..40 {
+            t.append(Message {
+                id: i.to_string(),
+                text: "Earlier".into(),
+                ..Default::default()
+            });
+        }
+        d.threads.insert(key.clone(), t);
+        d
+    });
+    view.simulate_resize(gpui::size(px(420.), px(800.)));
+    let read = |view: &mut gpui::VisualTestContext| {
+        app.update(view, |d, cx| {
+            let t = d.threads.get_mut(&key).unwrap();
+            t.chat.map.jump(&t.list, 5, true);
+            cx.notify();
+        });
+        view.run_until_parked();
+    };
+    read(view);
+    app.update(view, |d, cx| {
+        d.queue_reply(
+            &key,
+            "A **draft**".into(),
+            vec![Upload::Stored {
+                name: "results.csv".into(),
+                mime: "text/csv".into(),
+                data: "YSxiCjEsMgo=".into(),
+            }],
+            cx,
+        );
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("outgoing-0").is_some());
+    read(view);
+    view.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    view.run_until_parked();
+    app.update(view, |d, cx| {
+        let t = d.threads.get_mut(&key).unwrap();
+        assert_eq!(t.list.logical_scroll_top().item_ix, 5);
+        t.chat.map.pause(&t.list, false);
+        cx.notify();
+    });
+    let click = |view: &mut gpui::VisualTestContext, label| {
+        view.run_until_parked();
+        let center = view.debug_bounds(label).unwrap().center();
+        view.simulate_click(center, Default::default());
+    };
+    click(view, "Cancel");
+    app.update(view, |d, cx| {
+        let t = d.threads.get_mut(&key).unwrap();
+        assert_eq!(t.editor.as_ref().unwrap().read(cx).value(), "A **draft**");
+        assert_eq!(t.uploads[0].name(), "results.csv");
+        t.chat.queue.working = true;
+        d.send(&key, cx);
+    });
+    click(view, "results.csv");
+    view.run_until_parked();
+    app.update(view, |d, cx| {
+        assert!(d.preview.take().is_some());
+        cx.notify();
+    });
+    click(view, "Edit");
+    view.simulate_input("changed");
+    click(view, "Save");
+    app.update(view, |d, _| {
+        let item = &d.threads[&key].chat.queue.items[0];
+        assert!(item.text.contains("changed"));
+        assert_eq!(item.files[0].name(), "results.csv");
+        assert!(item.editor.is_none());
+    });
 }

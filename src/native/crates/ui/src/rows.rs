@@ -377,6 +377,10 @@ pub fn task_dot(tone: Tone, p: Palette) -> Div {
 
 /// The renderer's generic dashed border is almost continuous at a width of 1px.
 pub fn dashed_outline(color: u32, radius: f32) -> impl IntoElement {
+    dashed_corners(color, radius, radius)
+}
+
+pub fn dashed_corners(color: u32, radius: f32, bottom_right: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, w, _| {
@@ -389,14 +393,15 @@ pub fn dashed_outline(color: u32, radius: f32) -> impl IntoElement {
                 .min(bounds.size.height / 2.);
             let mut path = PathBuilder::stroke(px(1.)).dash_array(&[px(3.), px(3.)]);
             path.move_to(point(left + r, top));
-            for (end, corner) in [
-                (point(right - r, top), point(right, top + r)),
-                (point(right, bottom - r), point(right - r, bottom)),
-                (point(left + r, bottom), point(left, bottom - r)),
-                (point(left, top + r), point(left + r, top)),
+            let br = px(bottom_right - 0.5).max(px(0.)).min(r);
+            for (end, corner, radius) in [
+                (point(right - r, top), point(right, top + r), r),
+                (point(right, bottom - br), point(right - br, bottom), br),
+                (point(left + r, bottom), point(left, bottom - r), r),
+                (point(left, top + r), point(left + r, top), r),
             ] {
                 path.line_to(end);
-                path.arc_to(point(r, r), px(0.), false, true, corner);
+                path.arc_to(point(radius, radius), px(0.), false, true, corner);
             }
             if let Ok(path) = path.build() {
                 w.paint_path(path, rgb(color))
