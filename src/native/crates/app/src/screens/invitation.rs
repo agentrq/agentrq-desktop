@@ -12,11 +12,15 @@ pub(super) fn invitation(p: &Page, i: &Value, cx: &Ctx<Page>) -> View {
     let decline = id.clone();
     col()
         .gap(px(8.))
-        .child(p.heading(format!(
-            "{} invites you to join {}",
-            s(&i["invitedByName"]),
-            s(&i["organizationName"])
-        )))
+        .child(
+            p.heading(format!(
+                "{} invites you to join {}",
+                s(&i["invitedByName"]),
+                s(&i["organizationName"])
+            ))
+            .id(format!("inviting-organization-{id}"))
+            .tooltip(ui::tooltip::title(s(&i["organizationName"]).to_owned())),
+        )
         .child(p.help(format!(
             "{} · {} · Expires {}",
             s(&i["email"]),

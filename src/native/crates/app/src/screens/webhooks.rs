@@ -142,7 +142,11 @@ fn details(p: &mut Page, ws: &str, h: &Value, cx: &mut Ctx<Page>) -> View {
     let enabled = h["enabled"] == true;
     let mut b = col()
         .gap(px(12.))
-        .child(p.link("Back to webhooks", address(ws), cx))
+        .child(
+            p.link("Back to webhooks", address(ws), cx)
+                .id("webhook-back")
+                .tooltip(ui::tooltip::title("Back to webhooks")),
+        )
         .child(p.heading(url.clone()))
         .child(p.copy("Copy URL", url, cx))
         .child(p.help(notice(h)))
@@ -163,7 +167,11 @@ fn details(p: &mut Page, ws: &str, h: &Value, cx: &mut Ctx<Page>) -> View {
     b = b
         .child(
             row()
-                .child(p.choose("Edit", "edit", cx))
+                .child(
+                    p.choose("Edit", "edit", cx)
+                        .id("webhook-edit")
+                        .tooltip(ui::tooltip::title("Edit webhook")),
+                )
                 .child(p.confirm(
                     if enabled { "Disable" } else { "Enable" },
                     "toggle",
@@ -183,26 +191,45 @@ fn details(p: &mut Page, ws: &str, h: &Value, cx: &mut Ctx<Page>) -> View {
                         )
                     },
                 ))
-                .child(p.button("Test", cx, move |p, _, cx| {
-                    p.run(
-                        request!(r::post_workspaces_id_webhooks_hook_test(
-                            &p.segment(2),
-                            &test
-                        )),
-                        |p, v, _| {
-                            p.refresh();
-                            p.message = format!("Test delivery · {}", v["delivery"]["status"])
+                .child(
+                    p.action(
+                        ui::forms::Action::Primary,
+                        !enabled,
+                        "Test",
+                        cx,
+                        move |p, _, cx| {
+                            p.run(
+                                request!(r::post_workspaces_id_webhooks_hook_test(
+                                    &p.segment(2),
+                                    &test
+                                )),
+                                |p, v, _| {
+                                    p.refresh();
+                                    p.message =
+                                        format!("Test delivery · {}", v["delivery"]["status"])
+                                },
+                                cx,
+                            )
                         },
-                        cx,
                     )
-                }))
-                .child(p.confirm("Delete", "delete", cx, move |p, cx| {
-                    p.run(
-                        request!(r::delete_workspaces_id_webhooks_hook(&p.segment(2), &del)),
-                        |p, _, cx| p.go(&address(&p.segment(2)), cx),
-                        cx,
-                    )
-                })),
+                    .id("webhook-test")
+                    .tooltip(ui::tooltip::title(if enabled {
+                        "Send a webhook.tested event"
+                    } else {
+                        "Turn the webhook on to send a test event"
+                    })),
+                )
+                .child(
+                    p.confirm("Delete", "delete", cx, move |p, cx| {
+                        p.run(
+                            request!(r::delete_workspaces_id_webhooks_hook(&p.segment(2), &del)),
+                            |p, _, cx| p.go(&address(&p.segment(2)), cx),
+                            cx,
+                        )
+                    })
+                    .id("webhook-delete")
+                    .tooltip(ui::tooltip::title("Delete webhook")),
+                ),
         )
         .child(
             row()
@@ -331,9 +358,20 @@ pub(crate) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             return p.wait(cx);
         };
         let hooks = list(&data["webhooks"]);
-        if hooks.len() < 10 {
-            b = b.child(p.choose("Add a webhook", "add", cx))
-        }
+        let full = hooks.len() >= 10;
+        b = b.child(
+            p.action(
+                ui::forms::Action::Primary,
+                full,
+                "Add a webhook",
+                cx,
+                |p, _, _| p.set_mode("add"),
+            )
+            .id("webhook-add")
+            .when(full, |d| {
+                d.tooltip(ui::tooltip::title("A workspace has up to 10 webhooks"))
+            }),
+        );
         if hooks.is_empty() {
             b = b.child(p.help("No webhooks yet."))
         }

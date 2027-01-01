@@ -34,7 +34,11 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 }
             }))
     } else {
-        b = b.child(p.title(s(&org["name"]).to_owned()))
+        b = b.child(
+            p.title(s(&org["name"]).to_owned())
+                .id("organization-name")
+                .tooltip(ui::tooltip::title(s(&org["name"]).to_owned())),
+        )
     }
     if let Some(plan) = plan_name(org) {
         b = b.child(p.help(format!("Plan · {plan}")))
@@ -42,11 +46,26 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     b = b.child(p.heading("People"));
     for m in members {
         let id = s(&m["userId"]).to_owned();
+        let email = s(&m["email"]);
+        let name = m["name"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .unwrap_or(email);
         let mut person = row()
             .id(format!("org-person-{id}"))
             .child(p.avatar(m, 24., cx))
-            .child(p.heading(s(&m["name"]).to_owned()))
-            .child(p.help(format!("{} · {}", s(&m["email"]), s(&m["role"]))));
+            .child(
+                p.heading(name.to_owned())
+                    .id("person-name")
+                    .tooltip(ui::tooltip::title(name.to_owned())),
+            )
+            .child(
+                p.help(format!("{} · {}", email, s(&m["role"])))
+                    .id("person-email")
+                    .when(!email.is_empty(), |d| {
+                        d.tooltip(ui::tooltip::title(email.to_owned()))
+                    }),
+            );
         if admin && m["founder"] != true && m["userId"] != p.data["user"]["id"] {
             let role = if m["role"] == "admin" {
                 "member"
@@ -115,7 +134,11 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             let send = id.clone();
             b = b.child(
                 row()
-                    .child(p.help(s(&i["email"]).to_owned()))
+                    .child(
+                        p.help(s(&i["email"]).to_owned())
+                            .id(format!("invite-email-{id}"))
+                            .tooltip(ui::tooltip::title(s(&i["email"]).to_owned())),
+                    )
                     .child(p.button("Resend", cx, move |p, _, cx| {
                         p.run(
                             request!(r::post_organization_invitations_id_send(&send)),
