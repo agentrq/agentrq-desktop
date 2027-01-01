@@ -8,6 +8,7 @@ import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync,
 import { join, resolve } from 'node:path'
 import { collectArtifacts } from './scripts/collect-artifacts.mjs'
 import { cargoVersion } from './scripts/check-versions.mjs'
+import { notices, targetLicenses } from './scripts/licenses.mjs'
 
 const native = import.meta.dirname
 const resources = join(native, 'bundle')
@@ -72,8 +73,8 @@ export function packagePlan(os, cpu, manifest, signed = false, certificate = fal
   if (!platform || !['arm64', 'x64'].includes(cpu) || (os === 'win32' && cpu !== 'x64')) {
     throw Error('Unsupported release target')
   }
-  // null removes all shell resources from the merged configuration.
-  const bundle = { resources: null, createUpdaterArtifacts: signed }
+  // Both Preview and release ship the same notice file.
+  const bundle = { resources: [notices], createUpdaterArtifacts: signed }
   if (os === 'linux') {
     // The bundler adds GTK and WebKitGTK. GPUI also needs a Vulkan driver.
     bundle.linux = { deb: { depends: ['xwayland', 'libvulkan1', 'libxkbcommon-x11-0', 'libx11-xcb1', 'cups-client', 'libasound2t64 | libasound2'] } }
@@ -155,11 +156,16 @@ function build() {
     run('rc.exe', ['/fo', res, rc], { cwd: project })
     args.push('--', '-C', 'link-arg=' + res)
   }
-  if (compile) run('cargo', args)
+  const licenseFile = join(root, target, 'release', notices)
+  if (compile) {
+    run('cargo', args)
+    writeFileSync(licenseFile, targetLicenses(target))
+  }
   if (!makeBundle) {
     rmSync(stage, { recursive: true })
     return
   }
+  copyFileSync(licenseFile, join(project, notices))
   if (os === 'linux') {
     const debug = join(symbols, mainBinaryName + '.debug')
     run('objcopy', ['--only-keep-debug', source, debug])

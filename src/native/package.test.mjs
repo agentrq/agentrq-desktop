@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import test from 'node:test'
+import { licenses } from './scripts/licenses.mjs'
 import { packagePlan, phases, previewConfig, stageBundle, windowsResource } from './package.mjs'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -26,7 +27,7 @@ test('only native release targets, no shell resources or updater signatures', ()
     assert.equal(mac.formats, 'app,dmg')
     assert.equal(mac.bundle.macOS.signingIdentity, '-')
     for (const { bundle } of [linux, mac, packagePlan('win32', 'x64', manifest)]) {
-      assert.equal(bundle.resources, null)
+      assert.deepEqual(bundle.resources, ['THIRD-PARTY-LICENSES.txt'])
       assert.equal(bundle.createUpdaterArtifacts, false)
     }
   }
@@ -112,4 +113,14 @@ test('release staging keeps the installed identity, feed and signing settings', 
   } finally {
     rmSync(stage, { recursive: true })
   }
+})
+
+test('third-party notices include fonts, package identifiers and distributed license text', () => {
+  const pkg = { name: 'sample', version: '1.2.3', license: 'MIT', source: 'registry', manifest_path: join(import.meta.dirname, '../../Cargo.toml') }
+  const text = licenses([pkg, { name: 'private' }])
+  assert.match(text, /sample 1\.2\.3 — MIT/)
+  assert.ok(text.includes(read('../../LICENSE').trim()))
+  assert.ok(text.includes(read('crates/ui/fonts/Inter-LICENSE').trim()))
+  assert.ok(text.includes(read('crates/ui/fonts/Mono-LICENSE').trim()))
+  assert.ok(!text.includes('private undefined'))
 })

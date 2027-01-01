@@ -84,6 +84,7 @@ jobs:
           cd src/native/target/packages
           dpkg-deb -f *.deb Depends | grep -F libwebkit2gtk-4.1-0 | grep -F xwayland
           dpkg-deb -x *.deb "$RUNNER_TEMP/installed"
+          test -s "$(find "$RUNNER_TEMP/installed" -name THIRD-PARTY-LICENSES.txt -print -quit)"
           if [[ $PREVIEW == true ]]; then
             test "$(dpkg-deb -f *.deb Package)" = agent-rq-preview
             test -z "$(dpkg-deb -f *.deb Conflicts Replaces)"
@@ -106,6 +107,7 @@ jobs:
           tar -xzf src/native/target/packages/*.app.tar.gz -C "$RUNNER_TEMP"
           app="$RUNNER_TEMP/AgentRQ Preview.app"
           codesign --verify --deep --strict "$app"
+          test -s "$app/Contents/Resources/THIRD-PARTY-LICENSES.txt"
           plist="$app/Contents/Info.plist"
           test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$plist")"
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.agentrq.desktop.preview
@@ -121,7 +123,8 @@ jobs:
         shell: pwsh
         run: |
           $setup = Get-Item src/native/target/packages/*.exe
-          7z e $setup.FullName "-o$env:RUNNER_TEMP\preview" -r agentrq-preview.exe
+          7z e $setup.FullName "-o$env:RUNNER_TEMP\preview" -r agentrq-preview.exe THIRD-PARTY-LICENSES.txt
+          if (!(Get-Item "$env:RUNNER_TEMP\preview\THIRD-PARTY-LICENSES.txt").Length) { throw "Missing notices" }
           Get-Item "$env:RUNNER_TEMP\preview\agentrq-preview.exe"
       - name: Launch the packaged Windows application with software Vulkan
         if: runner.os == 'Windows' && env.PREVIEW == 'true'
