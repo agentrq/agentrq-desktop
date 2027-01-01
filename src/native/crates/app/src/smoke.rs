@@ -33,6 +33,15 @@ async fn frame(cx: &mut AsyncWindowContext) {
 
 async fn capture(name: &str, cx: &mut AsyncWindowContext) {
     frame(cx).await;
+    #[cfg(windows)]
+    cx.update(|w, _| {
+        let frame = system::frame_bounds(w).get_bounds();
+        assert!(
+            frame.top() >= px(0.),
+            "{name}: title bar off screen {frame:?}"
+        );
+    })
+    .unwrap();
     fs::write("capture", name).unwrap();
     while std::path::Path::new("capture").exists() {
         frame(cx).await;
@@ -205,7 +214,7 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                 view!(|_, w, _| w.resize(size(px(980.), px(620.))));
                 capture("closed", cx).await;
             }
-            let bounds = view!(|_, w, _| w.window_bounds().get_bounds());
+            let bounds = view!(|_, w, _| system::frame_bounds(w).get_bounds());
             fs::write(format!("{phase}.bounds"), format!("{bounds:?}")).unwrap();
         }
         fs::write(format!("{phase}.done"), "ok").unwrap();

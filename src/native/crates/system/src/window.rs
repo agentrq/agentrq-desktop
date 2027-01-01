@@ -75,7 +75,7 @@ pub fn restore(root: &Path, cx: &App) -> WindowBounds {
     let displays = cx
         .displays()
         .iter()
-        .map(|d| rect(d.bounds()))
+        .map(|d| rect(d.visible_bounds()))
         .collect::<Vec<_>>();
     let p = state::clamp_to_displays(
         Some(state::Bounds {
@@ -86,17 +86,105 @@ pub fn restore(root: &Path, cx: &App) -> WindowBounds {
         }),
         &displays,
     );
-    let size = size(px(p.width as f32), px(p.height as f32));
+    let dimensions = size(px(p.width as f32), px(p.height as f32));
     let b = match (p.x, p.y) {
-        (Some(x), Some(y)) => Bounds::new(point(px(x as f32), px(y as f32)), size),
-        _ => Bounds::centered(None, size, cx),
+        (Some(x), Some(y)) => Bounds::new(point(px(x as f32), px(y as f32)), dimensions),
+        _ => cx.primary_display().map_or_else(
+            || Bounds::centered(None, dimensions, cx),
+            |d| centered(d.visible_bounds(), dimensions),
+        ),
     };
+    #[cfg(windows)]
+    let b = win_frame::client(b);
     if s.maximized {
         WindowBounds::Maximized(b)
     } else {
         WindowBounds::Windowed(b)
     }
 }
+
+fn centered(work: Bounds<Pixels>, requested: gpui::Size<Pixels>) -> Bounds<Pixels> {
+    let width = work.size.width.min(requested.width);
+    let height = work.size.height.min(requested.height);
+    Bounds::new(
+        point(
+            work.left() + (work.size.width - width) / 2.,
+            work.top() + (work.size.height - height) / 2.,
+        ),
+        size(width, height),
+    )
+}
+
+#[test]
+fn first_launch_and_missing_display_fit_the_work_area() {
+    let work = Bounds::new(point(px(5.), px(31.)), size(px(1024.), px(680.)));
+    assert_eq!(centered(work, size(px(1400.), px(900.))), work);
+    assert_eq!(
+        centered(work, size(px(980.), px(620.))).origin,
+        point(px(27.), px(61.))
+    );
+}
+
+// GPUI uses half the non-client extent on each side when converting
+// WINDOWPLACEMENT to client bounds. Persist the native outer frame instead.
+#[cfg(windows)]
+mod win_frame {
+    use super::*;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
+        fn GetDpiForSystem() -> u32;
+        fn AdjustWindowRectExForDpi(
+            rect: *mut [i32; 4],
+            style: u32,
+            menu: i32,
+            ex: u32,
+            dpi: u32,
+        ) -> i32;
+    }
+    pub(super) fn client(mut frame: Bounds<Pixels>) -> Bounds<Pixels> {
+        let mut r = [0; 4];
+        // SAFETY: writable RECT, WS_OVERLAPPEDWINDOW, no native menu.
+        let dpi = unsafe { GetDpiForSystem() }.max(1);
+        if unsafe { AdjustWindowRectExForDpi(&mut r, 0x00cf0000, 0, 0, dpi) } != 0 {
+            let logical = |x: i32| px(x as f32 * 96. / dpi as f32);
+            let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
+            frame.origin = frame.origin + point(logical(dx / 2), logical(dy / 2));
+            frame.size.width -= logical(dx);
+            frame.size.height -= logical(dy);
+        }
+        frame
+    }
+    pub fn outer(w: &gpui::Window) -> Option<Bounds<Pixels>> {
+        let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(w).ok()?.as_raw()
+        else {
+            return None;
+        };
+        let mut r = [0; 4];
+        // SAFETY: borrowed live HWND and writable four-LONG RECT.
+        if unsafe { GetWindowRect(handle.hwnd.get(), &mut r) } == 0 || r[0] <= -32000 {
+            return None;
+        }
+        let logical = |x: i32| px(x as f32 / w.scale_factor());
+        Some(Bounds::new(
+            point(logical(r[0]), logical(r[1])),
+            size(logical(r[2] - r[0]), logical(r[3] - r[1])),
+        ))
+    }
+}
+
+pub fn frame_bounds(w: &gpui::Window) -> WindowBounds {
+    let bounds = w.window_bounds();
+    #[cfg(windows)]
+    if matches!(bounds, WindowBounds::Windowed(_))
+        && let Some(frame) = win_frame::outer(w)
+    {
+        return WindowBounds::Windowed(frame);
+    }
+    bounds
+}
+
 // AppKit reports the outer frame, but GPUI opens a Mac window at that
 // origin with a content size. Saving the frame adds a title bar on restart.
 #[cfg(any(target_os = "macos", test))]
@@ -108,7 +196,7 @@ fn mac_bounds(bounds: WindowBounds, content: gpui::Size<Pixels>) -> WindowBounds
 }
 
 pub(super) fn save_window(root: &Path, window: &gpui::Window) -> io::Result<()> {
-    let bounds = window.window_bounds();
+    let bounds = frame_bounds(window);
     #[cfg(target_os = "macos")]
     let bounds = mac_bounds(bounds, window.viewport_size());
     save(root, bounds)

@@ -14,6 +14,7 @@ preview = []
 distribution = []
 
 [dependencies]
+raw-window-handle = "0.6.2"
 async-channel = "2.5.0"
 agentrq-desktop-core = { path = "../core" }
 gpui.workspace = true
@@ -37,5 +38,4 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAp
 
 [target.'cfg(target_os="linux")'.dependencies]
 ash = "0.38.0"
-raw-window-handle = "0.6.2"
 x11rb = "0.14.0"
