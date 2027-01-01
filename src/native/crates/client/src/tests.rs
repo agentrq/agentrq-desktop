@@ -367,7 +367,7 @@ async fn pinned_guest_transfer() {
         get_auth_user().send(&reopened.api).await.unwrap().id,
         user.id
     );
-    reopened.sign_out().await.unwrap();
+    reopened.sign_out(false).await.unwrap();
 }
 
 #[macro_use]

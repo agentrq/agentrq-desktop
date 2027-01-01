@@ -1176,9 +1176,13 @@ impl Page {
             .update(cx, |d, cx| d.invitation_login(token, cx));
     }
     pub fn sign_out(&self, cx: &mut Context<Self>) {
+        let _ = self.desktop.update(cx, |d, _| d.ask_logout(true));
+    }
+    /// The account was deleted: whatever the server answers, nobody is left.
+    pub fn account_gone(&self, cx: &mut Context<Self>) {
         let _ = self
             .desktop
-            .update(cx, |d, _| d.leave(crate::worker::Command::Logout));
+            .update(cx, |d, _| d.leave(crate::worker::Command::AccountGone));
     }
     pub fn reload(&self, cx: &mut Context<Self>) {
         let _ = self.desktop.update(cx, |d, _| d.reload_account());

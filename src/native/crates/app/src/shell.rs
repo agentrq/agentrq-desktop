@@ -95,6 +95,9 @@ enum Popup {
     Application(usize),
     More,
     RemoveProfile,
+    /// How many messages it would delete, and whether a page without the app
+    /// around it asks.
+    Logout(usize, bool),
     Find,
     Workspaces,
     Machines,
@@ -1226,7 +1229,7 @@ impl Desktop {
         use system::ActionId::*;
         match action {
             ResetZoom | ZoomIn | ZoomOut => self.zoom.apply(action),
-            LogOut => self.leave(Command::Logout),
+            LogOut => self.ask_logout(false),
             NewTask => self.popup = Some(Popup::New),
             ToggleSidePanel => self.panel = !self.panel,
             SwitchServer => {

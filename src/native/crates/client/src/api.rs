@@ -257,10 +257,12 @@ impl Api {
         Ok(())
     }
     /// Send a sign-out, then `forget` the cookies, with refreshes held off:
-    /// one sent in between would set new ones after the clear.
+    /// one sent in between would set new ones after the clear. Unless the
+    /// account is `gone`, an answer that does not confirm it forgets nothing.
     pub(crate) async fn end_session<T>(
         &self,
         mut logout: Request<T>,
+        gone: bool,
         forget: impl FnOnce(),
     ) -> Result<()> {
         let _refresh = self.generation.lock().await;
@@ -268,8 +270,14 @@ impl Api {
             Ok(request) => self.once(&logout, request).await,
             Err(error) => Err(error),
         };
+        match sent {
+            // A session that had ended is no session to end.
+            Ok(_) | Err(Error::Expired | Error::Http(401, _)) => {}
+            Err(_) if gone => {}
+            Err(error) => return Err(error),
+        }
         forget();
-        sent.map(drop)
+        Ok(())
     }
     /// Hold refreshes off while another session takes the place of this one. A
     /// refresh under way ends first: its cookies would otherwise arrive later

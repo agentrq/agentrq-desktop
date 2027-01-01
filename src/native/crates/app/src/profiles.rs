@@ -336,7 +336,7 @@ impl Desktop {
                         t.visit("/settings".into())
                     } else {
                         t.dismiss();
-                        t.leave(Command::Logout)
+                        t.ask_logout(false)
                     }
                 })
                 .h(px(32.))
@@ -525,6 +525,29 @@ impl Desktop {
             .child(choices)
     }
 
+    pub(in crate::shell) fn logout_confirmation(
+        &self,
+        unsent: usize,
+        page: bool,
+        p: Palette,
+        narrow: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        use ui::confirmation::{Confirmation, Variant};
+        let [title, body, label] = logout_question(unsent, page);
+        Confirmation::new(Variant::Danger, &title, p, narrow).prompt(
+            body,
+            &label,
+            false,
+            cx,
+            |t, _| t.popup = None,
+            |t, _| {
+                t.dismiss();
+                t.leave(Command::Logout);
+            },
+        )
+    }
+
     pub(in crate::shell) fn remove_confirmation(
         &self,
         p: Palette,
@@ -542,6 +565,40 @@ impl Desktop {
                 t.dismiss();
             })
     }
+}
+
+/// The question's title, text and button.
+fn logout_question(unsent: usize, page: bool) -> [String; 3] {
+    let messages = if unsent == 1 { "message" } else { "messages" };
+    if page {
+        [
+            "Sign out?".into(),
+            format!("{unsent} {messages} not sent yet will be deleted."),
+            "Sign out".into(),
+        ]
+    } else {
+        [
+            "Log out".into(),
+            format!("Logging out deletes {unsent} unsent {messages} still queued for an agent."),
+            "Log out".into(),
+        ]
+    }
+}
+
+#[test]
+fn the_logout_question_counts_as_the_web_does() {
+    assert_eq!(
+        logout_question(1, false)[1],
+        "Logging out deletes 1 unsent message still queued for an agent."
+    );
+    assert_eq!(
+        logout_question(2, true),
+        [
+            "Sign out?",
+            "2 messages not sent yet will be deleted.",
+            "Sign out"
+        ]
+    );
 }
 
 #[test]

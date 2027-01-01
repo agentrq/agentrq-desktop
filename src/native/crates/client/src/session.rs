@@ -45,6 +45,10 @@ impl Profiles {
             sessions: HashMap::new(),
         })
     }
+    /// The folder everything of these profiles is kept in.
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
+    }
     // The core store owns a non-Send id factory. Keep it local to each
     // operation so Profiles may move between worker tasks.
     fn config(&self) -> ServerConfigStore<Config> {
@@ -236,11 +240,14 @@ impl Session {
     pub async fn refresh(&self) -> Result<()> {
         self.api.renew(self.api.generation().await).await
     }
-    /// Forget local credentials even if revocation cannot reach the server.
-    pub async fn sign_out(&self) -> Result<()> {
+    /// End the session at the server, then forget its credentials here. One
+    /// that could not be ended stays, as on the web: still signed in, the
+    /// person loses nothing. With the account `gone` there is none to keep.
+    pub async fn sign_out(&self, gone: bool) -> Result<()> {
         self.cancel_pending();
+        let logout = post_auth_logout().timeout(Duration::from_secs(10));
         self.api
-            .end_session(post_auth_logout(), || self.jar.clear())
+            .end_session(logout, gone, || self.jar.clear())
             .await
     }
 }
@@ -307,11 +314,40 @@ mod tests {
         let api = profile.api.clone();
         let request = tokio::spawn(async move { get_auth_user().send(&api).await });
         asked.notified().await;
-        profile.sign_out().await.unwrap();
+        profile.sign_out(false).await.unwrap();
         assert!(request.await.unwrap().is_err());
         let url = url::Url::parse(&server.url).unwrap();
         assert!(profile.jar.sent_to(&url).is_empty());
         assert!(session().jar.sent_to(&url).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_the_server_did_not_confirm_keeps_the_session() {
+        for (status, gone, kept) in [
+            ("502 Bad Gateway", false, true),
+            ("502 Bad Gateway", true, false),
+            ("401 Unauthorized", false, false),
+            ("204 No Content", false, false),
+        ] {
+            let server = TestServer::start(move |r| match r.target.as_str() {
+                "/api/v1/auth/logout" => reply(status, &[], ""),
+                _ => reply(
+                    "200 OK",
+                    &["set-cookie: at=mine; Path=/; Max-Age=3600"],
+                    "{}",
+                ),
+            })
+            .await;
+            let dir = tempfile::tempdir().unwrap();
+            let profile = Profiles::with_lock(dir.path().into(), Some(&server.url))
+                .unwrap()
+                .active()
+                .unwrap();
+            profile.password("secret").await.unwrap();
+            assert_eq!(profile.sign_out(gone).await.is_err(), kept, "{status}");
+            let url = url::Url::parse(&server.url).unwrap();
+            assert_eq!(!profile.jar.sent_to(&url).is_empty(), kept, "{status}");
+        }
     }
 
     /// The old session's refresh is on its way when somebody else signs in.
@@ -487,7 +523,7 @@ mod tests {
         let mut p = Profiles::with_lock(root, Some(&server.url)).unwrap();
         assert!(p.choose("other").await.is_err());
         assert_eq!(p.identify().await.unwrap().name.unwrap(), "Alice");
-        p.active().unwrap().sign_out().await.unwrap();
+        p.active().unwrap().sign_out(false).await.unwrap();
         assert!(matches!(p.identify().await, Err(Error::Expired)));
     }
 }

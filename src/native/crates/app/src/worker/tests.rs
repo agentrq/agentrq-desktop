@@ -179,3 +179,167 @@ async fn nothing_overtakes_a_message_on_its_way() {
     };
     assert!(at("/respond") < at("/status"));
 }
+
+/// The window's side of the worker: it holds the drafts, and writes one more
+/// as it is told that the session is over.
+struct Screen {
+    updates: Receiver<Update>,
+    commands: Sender<Command>,
+    drafts: Option<crate::drafts::Drafts>,
+    notices: Vec<String>,
+}
+impl Screen {
+    async fn until(&mut self, done: impl Fn(&Update) -> bool) {
+        loop {
+            let update = soon(self.updates.recv()).await.unwrap();
+            let found = done(&update);
+            match update {
+                Update::Signed(_, _, _, _, drafts, ..) => self.drafts = Some(drafts),
+                Update::SignedOut(_) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    if let Some(drafts) = self.drafts.take() {
+                        drafts.write(&key(), "secret, typed last");
+                    }
+                }
+                Update::Notice(text) => self.notices.push(text),
+                _ => {}
+            }
+            if found {
+                break;
+            }
+        }
+    }
+    async fn sign_in(&mut self, url: &str, who: &str) {
+        let login = Command::Login(url.into(), who.into());
+        self.commands.try_send(login).unwrap();
+        self.until(|u| matches!(u, Update::Signed(..))).await;
+    }
+    fn work(&self) {
+        let drafts = self.drafts.as_ref().unwrap();
+        drafts.write(&key(), "secret draft");
+        drafts.write_queue(
+            &key(),
+            vec![crate::drafts::Saved {
+                key: "k".into(),
+                text: "secret message".into(),
+                files: vec![],
+                held: true,
+            }],
+        );
+        self.commands.try_send(Command::ShowTools(false)).unwrap();
+    }
+    async fn ended(&mut self) {
+        self.until(|u| matches!(u, Update::Released(_))).await;
+        // The sign-in page is up again once the worker has done the rest.
+        self.until(|u| matches!(u, Update::CanCancel(_))).await;
+    }
+}
+fn kept(folder: &std::path::Path) -> String {
+    let mut text = String::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().unwrap().is_dir() {
+            text += &kept(&entry.path());
+        } else {
+            text += &String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap());
+        }
+    }
+    text
+}
+
+#[tokio::test]
+async fn each_way_a_session_ends_keeps_or_deletes_what_is_on_disk() {
+    use std::sync::Mutex;
+    let person = Arc::new(Mutex::new(None::<String>));
+    let down = Arc::new(Mutex::new(false));
+    let (here, off) = (person.clone(), down.clone());
+    let server = TestServer::start(move |r| {
+        let mut here = here.lock().unwrap();
+        match (r.target.as_str(), here.clone()) {
+            ("/api/v1/auth/config", _) => config(),
+            ("/api/v1/auth/root/login", _) => {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                *here = body["rootToken"].as_str().map(str::to_owned);
+                config()
+            }
+            ("/api/v1/auth/logout", _) if *off.lock().unwrap() => reply("502 Bad Gateway", &[], ""),
+            ("/api/v1/auth/logout", _) => {
+                *here = None;
+                reply("204 No Content", &[], "")
+            }
+            (_, None) => reply("401 Unauthorized", &[], ""),
+            ("/api/v1/auth/user", Some(id)) => reply("200 OK", &[], &format!(r#"{{"id":"{id}"}}"#)),
+            _ => reply("200 OK", &[], "{}"),
+        }
+    })
+    .await;
+    let folder = Folder::new();
+    let mut profiles = on(&server, &folder).await;
+    let mine = profiles.active().unwrap().id;
+    let [drafts, pages] =
+        ["", client::local::PAGES].map(|at| folder.0.join(at).join("local").join(&mine));
+    // Another profile of the same person's, on the same server.
+    let mut other = client::local::Local::open(&folder.0, "other", &server.url, "ada", "").unwrap();
+    other.settings.drafts.insert("w:t".into(), "other".into());
+    other.save().unwrap();
+    let (commands, rx) = async_channel::unbounded();
+    let (out, updates) = async_channel::bounded(16);
+    let mut screen = Screen {
+        updates,
+        commands: commands.clone(),
+        drafts: None,
+        notices: vec![],
+    };
+    let url = server.url.clone();
+    let story = async move {
+        // The server ends the session: all of it is there on signing back in.
+        screen.sign_in(&url, "ada").await;
+        screen.work();
+        screen.until(|u| matches!(u, Update::Board(_))).await;
+        *person.lock().unwrap() = None;
+        commands.try_send(Command::ReloadWorkspaces).unwrap();
+        screen.ended().await;
+        assert!(kept(&drafts).contains("secret message"));
+        assert!(kept(&drafts).contains("secret, typed last"));
+        screen.sign_in(&url, "ada").await;
+        let mut found = screen.drafts.take().unwrap();
+        assert_eq!(found.take(&key()).as_deref(), Some("secret, typed last"));
+        assert_eq!(found.waiting(), 1);
+        screen.drafts = Some(found);
+
+        // A sign-out the server does not confirm changes nothing.
+        *down.lock().unwrap() = true;
+        commands.try_send(Command::Logout).unwrap();
+        screen.until(|u| matches!(u, Update::StillSigned)).await;
+        assert!(screen.drafts.is_some() && kept(&drafts).contains("secret message"));
+
+        // Signing out deletes it, with what was written at the last moment.
+        *down.lock().unwrap() = false;
+        commands.try_send(Command::Logout).unwrap();
+        screen.ended().await;
+        assert!(!kept(&drafts).contains("secret"), "{}", kept(&drafts));
+        assert!(kept(&pages).contains(r#""toolsShown":"off""#));
+
+        // So does somebody else, after one who never signed out.
+        screen.sign_in(&url, "ada").await;
+        screen.work();
+        *person.lock().unwrap() = None;
+        commands.try_send(Command::ReloadWorkspaces).unwrap();
+        screen.ended().await;
+        assert!(kept(&drafts).contains("secret message"));
+        screen.sign_in(&url, "bob").await;
+        assert!(!kept(&drafts).contains("secret"), "{}", kept(&drafts));
+        assert_eq!(screen.drafts.as_ref().unwrap().waiting(), 0);
+        screen.drafts = None;
+        assert!(screen.notices.iter().all(|n| !n.contains("delete")));
+        commands.close();
+        while screen.updates.recv().await.is_ok() {}
+    };
+    let work = async {
+        let end = run(profiles, rx, out.clone(), None).await;
+        out.close();
+        end
+    };
+    let (end, ()) = soon(async { tokio::join!(work, story) }).await;
+    end.unwrap();
+    assert!(kept(&folder.0.join("local/other")).contains("other"));
+}

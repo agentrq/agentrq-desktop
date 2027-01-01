@@ -88,6 +88,7 @@ pub(super) async fn run(
     notifications: Option<system::Events>,
 ) -> Result<()> {
     let mut restore = true;
+    let mut last: Option<Left> = None;
     let list = profiles_store.list();
     let mut adding = (client::profiles::can_discard_active_profile(Some(&list.state()))
         && list.active().account.is_none())
@@ -173,6 +174,13 @@ pub(super) async fn run(
                         restore = true;
                         continue;
                     }
+                    // Asked for as the server ended the session by itself.
+                    Command::Logout | Command::AccountGone => {
+                        if let Some(left) = last.take() {
+                            left.forget(&profiles_store, &out).await;
+                        }
+                        continue;
+                    }
                     Command::Login(url, secret) => (url, SignIn::Password(secret)),
                     Command::Browser(url, provider) => (url, SignIn::Provider(provider)),
                     _ => continue,
@@ -208,7 +216,20 @@ pub(super) async fn run(
                 .and_then(serde_json::Value::as_str),
         );
         let _ = out.send(profiles(&profiles_store)).await;
-        let drafts = match crate::drafts::Drafts::open(&session, &user, out.clone()) {
+        if let Some(left) = last.take() {
+            left.released().await;
+        }
+        // Before anything of this person's is read: whoever was here last may
+        // have gone without signing out.
+        let root = profiles_store.root().to_owned();
+        let (owner, _) = client::local::person(&user);
+        if !owner.is_empty()
+            && let Err(e) =
+                client::local::forget_others(&root, &session.id, session.api.server(), owner)
+        {
+            not_deleted(e, &out).await;
+        }
+        let drafts = match crate::drafts::Drafts::open(&root, &session, &user, out.clone()) {
             Ok(drafts) => drafts,
             Err(e) => {
                 let _ = out
@@ -217,7 +238,7 @@ pub(super) async fn run(
                 Default::default()
             }
         };
-        let local = device::open(&session.id, &session.api, &user)
+        let local = device::open(&root, &session.id, &session.api, &user)
             .inspect_err(|_| eprintln!("Could not open local device settings"))
             .ok();
         crate::screens::account_notifications::restore(&session.id, local.as_ref());
@@ -270,6 +291,9 @@ pub(super) async fn run(
             .await?
         };
         let _ = out.send(Update::SignedOut(next.is_none())).await;
+        let (held, gone) = async_channel::bounded(1);
+        let _ = out.send(Update::Released(held)).await;
+        let left = Left { session, gone };
         match next {
             Some(Command::Activate(id)) => {
                 if let Err(e) = profiles_store.activate(&id) {
@@ -284,17 +308,50 @@ pub(super) async fn run(
                     restore = true
                 }
             },
-            Some(Command::Logout) => {
-                // Local credentials are forgotten even if remote logout fails.
-                if session.sign_out().await.is_err() {
-                    eprintln!("Could not confirm sign-out with the server");
-                }
+            Some(Command::Logout | Command::AccountGone) => {
+                left.forget(&profiles_store, &out).await;
+                continue;
             }
             None if rx.is_closed() => break,
             _ => {}
         }
+        last = Some(left);
     }
     Ok(())
+}
+/// A session that is over, and whose window may still be writing.
+struct Left {
+    session: Session,
+    gone: Receiver<()>,
+}
+impl Left {
+    /// Wait until the window has let go of this person's drafts: written
+    /// later, they would come back. A window that hangs is not waited for.
+    async fn released(&self) {
+        let wait = std::time::Duration::from_secs(10);
+        let _ = tokio::time::timeout(wait, self.gone.recv()).await;
+    }
+    /// The person asked to go, so what is theirs in this profile goes too.
+    async fn forget(self, profiles: &Profiles, out: &Sender<Update>) {
+        self.released().await;
+        let Session { id, api, .. } = &self.session;
+        if let Err(e) = client::local::forget_person(profiles.root(), id, api.server()) {
+            not_deleted(e, out).await;
+        }
+    }
+}
+async fn not_deleted(error: Error, out: &Sender<Update>) {
+    let notice = format!("Could not delete everything the last person left here: {error}");
+    let _ = out.send(Update::Notice(notice)).await;
+}
+/// End the session as the web does: one the server did not confirm is still
+/// there, and nothing of it is lost. True once it is over.
+pub(super) async fn sign_out(session: &Session, cmd: &Command, out: &Sender<Update>) -> bool {
+    let ended = session.sign_out(matches!(cmd, Command::AccountGone)).await;
+    if ended.is_err() {
+        let _ = out.send(Update::StillSigned).await;
+    }
+    ended.is_ok()
 }
 /// Shown until the server answers.
 pub(crate) const UNREACHABLE: &str = "Could not reach the server. Trying again…";

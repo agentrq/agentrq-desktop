@@ -664,7 +664,12 @@ impl Desktop {
                     ));
             }
             Popup::Profile => return self.profile_popover(scope, p, w, cx, None),
-            Popup::RemoveProfile => {
+            Popup::RemoveProfile | Popup::Logout(..) => {
+                let narrow = ui::scale::units(w.viewport_size().width) < 640.;
+                let question = match popup {
+                    Popup::Logout(n, page) => self.logout_confirmation(n, page, p, narrow, cx),
+                    _ => self.remove_confirmation(p, narrow, cx),
+                };
                 return column()
                     .absolute()
                     .inset_0()
@@ -674,13 +679,7 @@ impl Desktop {
                     .occlude()
                     .bg(rgba(0x10182899))
                     .child(ui::overlay::dialog(
-                        panel.p_0().rounded(px(4.)).max_w(px(448.)).child(
-                            self.remove_confirmation(
-                                p,
-                                ui::scale::units(w.viewport_size().width) < 640.,
-                                cx,
-                            ),
-                        ),
+                        panel.p_0().rounded(px(4.)).max_w(px(448.)).child(question),
                     ));
             }
             Popup::More => return self.team_switcher(panel, chrome, p, cx),

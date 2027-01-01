@@ -423,7 +423,7 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
                             confirmation: Some(name.clone()),
                             ..Default::default()
                         })),
-                        |p, _, cx| p.sign_out(cx),
+                        |p, _, cx| p.account_gone(cx),
                         cx,
                     )
                 } else {

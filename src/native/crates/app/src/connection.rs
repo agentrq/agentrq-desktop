@@ -16,6 +16,10 @@ mod profiles;
 #[path = "screens/connection.rs"]
 mod server;
 
+/// The server did not confirm a sign-out.
+const STILL_SIGNED: &str =
+    "The server could not be reached, so you are still signed in. Try logging out again.";
+
 #[derive(Default)]
 pub(super) struct Connection {
     pictures: pictures::Pictures,
@@ -181,12 +185,25 @@ impl Desktop {
     }
     /// Send `cmd`, which leaves this account. A comment still counting down
     /// goes first, as it does when its task is left.
-    pub(crate) fn leave(&mut self, cmd: Command) {
-        self.connection.invitation_origin = (matches!(&cmd, Command::Logout)
-            && router::resolve(&self.path).main == "AV001"
-            && self.path.contains('#')
-            && !self.profile_server().is_empty())
-        .then(|| self.profile_server().to_owned());
+    /// Messages a sign-out deletes: what is queued, on screen or not.
+    fn unsent(&self) -> usize {
+        let queued = self.threads.values().map(|t| t.chat.queue.items.len());
+        queued.sum::<usize>() + self.connection.drafts.waiting()
+    }
+    /// Sign out, asking first where that deletes messages. `page` is one that
+    /// has no app around it, which words the question its own way.
+    pub(crate) fn ask_logout(&mut self, page: bool) {
+        self.flush_all();
+        self.popup = match self.unsent() {
+            0 => None,
+            n => Some(Popup::Logout(n, page)),
+        };
+        if self.popup.is_none() {
+            self.leave(Command::Logout);
+        }
+    }
+    /// Let go what is still counting down.
+    fn flush_all(&mut self) {
         let held: Vec<_> = self
             .threads
             .iter()
@@ -194,6 +211,14 @@ impl Desktop {
             .map(|(k, _)| k.clone())
             .collect();
         held.iter().for_each(|k| self.flush_delayed(k));
+    }
+    pub(crate) fn leave(&mut self, cmd: Command) {
+        self.connection.invitation_origin = (matches!(&cmd, Command::Logout)
+            && router::resolve(&self.path).main == "AV001"
+            && self.path.contains('#')
+            && !self.profile_server().is_empty())
+        .then(|| self.profile_server().to_owned());
+        self.flush_all();
         self.dispatch(cmd);
         self.connection.leaving = true;
     }
@@ -436,6 +461,21 @@ impl Desktop {
             }
             Update::StreamToast(toast) => self.add_toast(toast, cx),
             Update::Presence(id, old, new, muted) => self.presence(id, old, new, muted, cx),
+            Update::Released(held) => drop(held),
+            Update::StillSigned => {
+                self.connection.leaving = false;
+                // What was asked for meanwhile went nowhere.
+                let keys: Vec<_> = self.threads.keys().cloned().collect();
+                for key in keys {
+                    if let Some(t) = self.threads.get_mut(&key) {
+                        t.chat.queue.finish(false);
+                    }
+                    self.drain_reply(&key);
+                }
+                self.dispatch(Command::Team(self.connection.team_id.clone()));
+                self.route_changed();
+                self.toast = Some(STILL_SIGNED.into());
+            }
             Update::SignedOut(expired) => {
                 self.connection.leaving = false;
                 self.banners = Default::default();
@@ -1218,6 +1258,31 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
             assert!(rx.try_recv().is_err());
             d.dispatch(Command::Activate("other".into()));
             assert!(matches!(rx.try_recv(), Ok(Command::Activate(_))));
+            // A second sign-out would be the next account's.
+            d.dispatch(Command::Logout);
+            assert!(rx.try_recv().is_err());
+
+            // The server could not be reached: what was dropped goes again.
+            d.queue_reply(&key, "meanwhile".into(), vec![], cx);
+            assert!(rx.try_recv().is_err());
+            let before = d.threads[&key].chat.queue.items.len();
+            d.receive(Update::StillSigned, cx);
+            assert_eq!(d.threads[&key].chat.queue.items.len(), before);
+            assert_eq!(d.toast.as_deref(), Some(STILL_SIGNED));
+            let again: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+                .filter_map(|c| match c {
+                    Command::Queued(_, text, ..) => Some(text),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(again, ["leaving"]);
+            d.threads
+                .get_mut(&key)
+                .unwrap()
+                .chat
+                .queue
+                .items
+                .truncate(1);
 
             // What never got there is still queued after the session ends.
             d.queue_reply(&key, "behind".into(), vec![], cx);
@@ -1253,6 +1318,68 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
                 })
                 .unwrap();
             assert_eq!((&*sent.0, &*sent.1), ("leaving", name.as_str().unwrap()));
+        });
+    });
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn signing_out_asks_first_when_it_deletes_messages(cx: &mut gpui::TestAppContext) {
+    use crate::drafts::{Drafts, Saved};
+    use client::local::Local;
+    let root = std::env::temp_dir().join(format!("ask-{}", getrandom::u64().unwrap()));
+    let open = |account| {
+        let local = Local::open(&root, "default", "https://test.invalid", "user", account);
+        Drafts::start(local.unwrap(), async_channel::unbounded().0)
+    };
+    let saved = |text: &str| Saved {
+        key: text.into(),
+        text: text.into(),
+        files: vec![],
+        held: true,
+    };
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let other = Key {
+        id: "elsewhere".into(),
+        ..key.clone()
+    };
+    // One for a task not opened yet, and one in another account of theirs.
+    for account in ["", "studio"] {
+        open(account).write_queue(&other, vec![saved("waiting")]);
+    }
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            let rx = d.connection.record_commands();
+            d.connection.drafts = open("");
+            d.threads
+                .get_mut(&key)
+                .unwrap()
+                .chat
+                .queue
+                .restore(vec![saved("on screen")]);
+            d.ask_logout(false);
+            assert!(matches!(d.popup, Some(Popup::Logout(3, false))));
+            assert!(rx.try_recv().is_err() && !d.connection.leaving);
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+    });
+    let submit = cx.debug_bounds("confirmation-submit").unwrap();
+    cx.simulate_click(submit.center(), Default::default());
+    cx.update(|_, cx| {
+        app.update(cx, |d, _| {
+            assert!(d.popup.is_none() && d.connection.leaving);
+            // Nothing waiting: nothing to ask.
+            d.connection.leaving = false;
+            d.threads.clear();
+            d.connection.drafts = Default::default();
+            let rx = d.connection.record_commands();
+            d.ask_logout(true);
+            assert!(d.popup.is_none());
+            assert!(matches!(rx.try_recv(), Ok(Command::Logout)));
         });
     });
     std::fs::remove_dir_all(root).unwrap();

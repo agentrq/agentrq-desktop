@@ -1025,7 +1025,7 @@ async fn pinned_account() -> client::api::Result<()> {
         assert!(attempt < 49, "import still pending");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    session.sign_out().await?;
+    session.sign_out(false).await?;
     drop(profiles);
     std::fs::remove_dir_all(dir)?;
     Ok(())

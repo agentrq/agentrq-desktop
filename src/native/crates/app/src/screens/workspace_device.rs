@@ -11,20 +11,15 @@ use client::{
 };
 use serde_json::{Value, json};
 
-pub(crate) fn open(profile: &str, api: &Api, user: &r::AuthenticatedUser) -> Result<Local> {
-    let owner = user
-        .cache_key
-        .as_deref()
-        .filter(|v| !v.is_empty())
-        .or(user.id.as_deref())
-        .unwrap_or_default();
-    let account = user
-        .additional
-        .get("accountId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+pub(crate) fn open(
+    root: &std::path::Path,
+    profile: &str,
+    api: &Api,
+    user: &r::AuthenticatedUser,
+) -> Result<Local> {
+    let (owner, account) = client::local::person(user);
     Local::open(
-        &system::directory()?.join(client::local::PAGES),
+        &root.join(client::local::PAGES),
         profile,
         api.server(),
         owner,

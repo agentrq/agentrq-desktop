@@ -121,6 +121,8 @@ pub struct Drafts {
     pub browser: Browser,
     initial: BTreeMap<String, String>,
     queues: BTreeMap<String, Vec<Value>>,
+    /// Messages waiting in this person's other accounts.
+    elsewhere: usize,
     writer: Option<std::sync::Arc<mpsc::Sender<Write>>>,
     join: Option<thread::JoinHandle<()>>,
 }
@@ -134,28 +136,14 @@ impl Drop for Drafts {
 }
 impl Drafts {
     pub fn open(
+        root: &std::path::Path,
         session: &Session,
         user: &AuthenticatedUser,
         events: async_channel::Sender<Update>,
     ) -> Result<Self> {
-        let owner = user
-            .cache_key
-            .as_deref()
-            .filter(|id| !id.is_empty())
-            .or(user.id.as_deref())
-            .unwrap_or_default();
-        let account = user
-            .additional
-            .get("accountId")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        let local = Local::open(
-            &system::directory()?,
-            &session.id,
-            session.api.server(),
-            owner,
-            account,
-        )?;
+        let (owner, account) = client::local::person(user);
+        let server = session.api.server();
+        let local = Local::open(root, &session.id, server, owner, account)?;
         Ok(Self::start(local, events))
     }
     pub(crate) fn start(mut local: Local, events: async_channel::Sender<Update>) -> Self {
@@ -167,6 +155,7 @@ impl Drafts {
             .unwrap_or_default();
         let initial = local.settings.drafts.clone();
         let queues = local.settings.queues.clone();
+        let elsewhere = local.queued_elsewhere();
         let (writer, rx) = mpsc::channel::<Write>();
         let join = thread::spawn(move || {
             while let Ok(first) = rx.recv() {
@@ -204,6 +193,7 @@ impl Drafts {
             browser,
             initial,
             queues,
+            elsewhere,
             writer: Some(writer.into()),
             join: Some(join),
         }
@@ -254,6 +244,10 @@ impl Drafts {
         if let Some(writer) = &self.writer {
             let _ = writer.send(Write::Draft(format!("{}:{}", k.space, k.id), value.into()));
         }
+    }
+    /// How many queued messages no task on screen has taken yet.
+    pub fn waiting(&self) -> usize {
+        self.elsewhere + self.queues.values().map(Vec::len).sum::<usize>()
     }
     /// What was still queued for a task when the app last ran, once.
     pub fn take_queue(&mut self, k: &Key) -> Vec<Saved> {

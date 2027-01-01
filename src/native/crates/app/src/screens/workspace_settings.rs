@@ -636,7 +636,12 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
             data["extra"] = integrations::load(&api, &key, &name).await?;
             if matches!(name.as_str(), "storage" | "input" | "notifications") {
                 let user = r::get_auth_user().send(&api).await?;
-                let local = crate::screens::workspace_device::open(&profile, &api, &user)?;
+                let local = crate::screens::workspace_device::open(
+                    &system::directory()?,
+                    &profile,
+                    &api,
+                    &user,
+                )?;
                 data["device"] = crate::screens::workspace_device::snapshot(&local);
             }
             Ok(data)

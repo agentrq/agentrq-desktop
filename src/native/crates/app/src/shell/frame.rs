@@ -568,6 +568,7 @@ impl Desktop {
             } else if matches!(
                 popup,
                 Popup::RemoveProfile
+                    | Popup::Logout(..)
                     | Popup::Merge
                     | Popup::Fork
                     | Popup::Report
@@ -578,12 +579,14 @@ impl Desktop {
                     | Popup::CloneTask
                     | Popup::Move
             ) {
-                let surface =
-                    if matches!(popup, Popup::RemoveProfile | Popup::Merge | Popup::Delete) {
-                        ui::Layer::Confirmation
-                    } else {
-                        ui::Layer::Dialog
-                    };
+                let surface = if matches!(
+                    popup,
+                    Popup::RemoveProfile | Popup::Logout(..) | Popup::Merge | Popup::Delete
+                ) {
+                    ui::Layer::Confirmation
+                } else {
+                    ui::Layer::Dialog
+                };
                 frame.child(surface.wrap(ui::overlay::fade(layer)))
             } else {
                 frame.child(ui::Layer::Popup.wrap(layer))

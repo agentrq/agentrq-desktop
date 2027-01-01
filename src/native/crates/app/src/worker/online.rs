@@ -482,7 +482,12 @@ pub(super) async fn online(
                         }
                     }
                 }
-                Command::Activate(_) | Command::Add | Command::Logout => return Ok(Some(cmd)),
+                Command::Logout | Command::AccountGone => {
+                    if session::sign_out(session, &cmd, out).await {
+                        return Ok(Some(cmd));
+                    }
+                }
+                Command::Activate(_) | Command::Add => return Ok(Some(cmd)),
                 Command::Machines => {
                     let machines = r::get_machines()
                         .send(api)

@@ -161,6 +161,7 @@ impl Popup {
             Self::Application(_) => "Application menu",
             Self::More => "Your teams",
             Self::RemoveProfile => "Remove profile",
+            Self::Logout(..) => "Log out",
             Self::Find => "Find task",
             Self::Workspaces => "Workspaces",
             Self::Machines => "Machines",

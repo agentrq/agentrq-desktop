@@ -61,6 +61,8 @@ pub enum Command {
     CancelAdd,
     Remove(String),
     Logout,
+    /// The account was deleted, so there is nobody left to be signed in.
+    AccountGone,
     Page(String, usize),
     Open(Option<Key>),
     /// With the client key the server takes once.
@@ -97,6 +99,7 @@ impl Command {
                 | Self::Activate(..)
                 | Self::Add
                 | Self::Logout
+                | Self::AccountGone
         )
     }
     /// Whether this means the same whoever is signed in. Anything else is
@@ -112,7 +115,6 @@ impl Command {
                 | Self::Add
                 | Self::CancelAdd
                 | Self::Remove(..)
-                | Self::Logout
         )
     }
 }
@@ -154,6 +156,11 @@ pub enum Update {
         Option<Vec<String>>,
     ),
     SignedOut(bool),
+    /// Follows [Self::SignedOut]. Dropped once that was handled, so the worker
+    /// knows that the window writes nothing more of that person's.
+    Released(Sender<()>),
+    /// The server did not end the session, so the person is still signed in.
+    StillSigned,
     Clock(String),
     TaskRead(Key, Option<client::live::DetailRead>),
     AgentSession(String, bool),
@@ -679,7 +686,12 @@ async fn restricted(
             cmd = rx.recv() => cmd.ok()?,
         };
         match cmd {
-            Command::Activate(_) | Command::Logout | Command::Add => return Some(cmd),
+            Command::Logout | Command::AccountGone => {
+                if session::sign_out(session, &cmd, out).await {
+                    return Some(cmd);
+                }
+            }
+            Command::Activate(_) | Command::Add => return Some(cmd),
             Command::Open(_) => match r::get_auth_user().send(&session.api).await {
                 Ok(user) => {
                     let banners = crate::shell::Banners::from_user(&user);
@@ -979,7 +991,7 @@ async fn pinned_reauthentication() -> Result<()> {
         r::post_auth_logout().send(&session.api).await?;
         assert!(matches!(profiles.identify().await, Err(Error::Expired)));
         assert_eq!(session.password(&password).await?.id, user.id);
-        session.sign_out().await?;
+        session.sign_out(false).await?;
     }
     std::fs::remove_dir_all(root)?;
     Ok(())

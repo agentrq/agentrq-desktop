@@ -8,6 +8,7 @@
 use crate::server_config::{self, CONFIG_FILENAME};
 use crate::{
     api::{Error, Result},
+    routes::AuthenticatedUser,
     session::digest,
     vault::write_private,
 };
@@ -32,6 +33,120 @@ pub const PAGES: &str = "workspace-pages";
 /// messages, cached tasks and attachments. Removing the profile deletes it.
 pub(crate) fn profile_dirs(root: &Path, profile: &str) -> [PathBuf; 2] {
     [root.to_owned(), root.join(PAGES)].map(|root| root.join("local").join(profile))
+}
+/// The names a person's stores are kept under: their own, and the account's
+/// they are on, empty for their own.
+pub fn person(user: &AuthenticatedUser) -> (&str, &str) {
+    let owner = user.cache_key.as_deref().filter(|id| !id.is_empty());
+    (
+        owner.or(user.id.as_deref()).unwrap_or_default(),
+        user.additional
+            .get("accountId")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    )
+}
+/// Whose a store is, kept in it: the name of its folder is only a digest.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+struct Scope {
+    server: String,
+    owner: String,
+    account: String,
+}
+const SCOPE: &str = "scope.json";
+const STATE: &str = "state.json";
+/// Where the device's own settings wait for whoever signs in next.
+fn device_file(mine: &Path, server: &str) -> PathBuf {
+    mine.join(format!("device-{}.json", digest(server)))
+}
+fn read_settings(path: &Path) -> Result<Option<Settings>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+/// The stores in a profile's folder, each with its scope where it has one.
+fn stores(mine: &Path) -> Result<Vec<(PathBuf, Option<Scope>)>> {
+    let entries = match fs::read_dir(mine) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.into()),
+    };
+    let mut found = vec![];
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            let scope = fs::read(entry.path().join(SCOPE))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            found.push((entry.path(), scope));
+        }
+    }
+    Ok(found)
+}
+/// Delete these stores, and keep what of their settings is the device's. One
+/// that cannot be deleted does not keep the others: the first error is given
+/// once all were tried.
+fn forget(mine: &Path, server: &str, gone: Vec<PathBuf>) -> Result<()> {
+    let latest = gone
+        .iter()
+        .filter_map(|dir| {
+            let path = dir.join(STATE);
+            let at = path.metadata().and_then(|m| m.modified()).ok()?;
+            let state = read_settings(&path).ok()??;
+            (state.version == VERSION).then_some((at, state))
+        })
+        .max_by_key(|(at, _)| *at);
+    let mut result = match latest {
+        Some((_, state)) => serde_json::to_vec(&state.device())
+            .map_err(Error::from)
+            .and_then(|json| Ok(write_private(&device_file(mine, server), &json)?)),
+        None => Ok(()),
+    };
+    for dir in gone {
+        if let Err(e) = fs::remove_dir_all(dir)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            result = result.and(Err(e.into()));
+        }
+    }
+    result
+}
+/// Somebody signed out of this profile: delete what is theirs, on each of
+/// their accounts, also what was not sent. What was kept on another server
+/// stays. Call once nothing writes to their stores any more.
+pub fn forget_person(root: &Path, profile: &str, server: &str) -> Result<()> {
+    forget_where(root, profile, server, |scope| {
+        // One from before stores had a scope is theirs as far as anyone knows.
+        scope.is_none_or(|s| s.server == server)
+    })
+}
+/// `owner` signed in to this profile: delete what somebody else left here,
+/// who may never have signed out. Call before opening their own stores.
+pub fn forget_others(root: &Path, profile: &str, server: &str, owner: &str) -> Result<()> {
+    forget_where(root, profile, server, |scope| {
+        scope.is_some_and(|s| s.server == server && s.owner != owner)
+    })
+}
+fn forget_where(
+    root: &Path,
+    profile: &str,
+    server: &str,
+    gone: impl Fn(Option<&Scope>) -> bool,
+) -> Result<()> {
+    if !crate::profiles::is_valid_profile_id(profile) {
+        return Err(Error::Invalid("missing owner or profile"));
+    }
+    let mut result = Ok(());
+    for mine in profile_dirs(root, profile) {
+        let done = stores(&mine).and_then(|all| {
+            let all = all.into_iter().filter(|(_, scope)| gone(scope.as_ref()));
+            forget(&mine, server, all.map(|(dir, _)| dir).collect())
+        });
+        result = result.and(done);
+    }
+    result
 }
 /// Saved task layout for this account.
 #[derive(Default, Serialize, Deserialize, Debug, PartialEq)]
@@ -64,6 +179,16 @@ impl Default for Settings {
             preferences: Default::default(),
         }
     }
+}
+
+/// Whether a preference is the device's, and so stays when its person goes, as
+/// the browser's own keys do on the web. Any other is the person's.
+fn is_device_preference(key: &str) -> bool {
+    matches!(key, "side-panel" | "toolsShown" | "cache" | "retention")
+        || ["cache:", "retention:", "alerts:"]
+            .iter()
+            .any(|p| key.starts_with(p))
+        || is_legacy_preference(key, false)
 }
 
 fn is_legacy_preference(key: &str, mine: bool) -> bool {
@@ -103,6 +228,25 @@ impl Settings {
         Ok(state)
     }
 
+    /// What of these settings is the device's and not the person's.
+    fn device(mut self) -> Self {
+        self.preferences.retain(|key, _| is_device_preference(key));
+        // The side panel's width is the device's; the page open in it is not.
+        if let Some(panel) = self.preferences.get_mut("side-panel") {
+            let mut value = serde_json::from_str::<Value>(panel).unwrap_or_default();
+            if let Some(value) = value.as_object_mut() {
+                value.remove("page");
+            }
+            *panel = value.to_string();
+        }
+        Self {
+            zoom: self.zoom,
+            view: self.view,
+            preferences: self.preferences,
+            ..Default::default()
+        }
+    }
+
     /// Count unsent messages scoped to this workspace and task.
     pub fn queued(&self, workspace: &str, task: &str) -> usize {
         self.queues
@@ -117,8 +261,7 @@ impl Settings {
 /// Storage for one profile, server, owner and account.
 pub struct Local {
     dir: PathBuf,
-    owner: String,
-    account: String,
+    scope: Scope,
     pub settings: Settings,
     cache: AttachmentStore<DiskFs>,
 }
@@ -141,13 +284,27 @@ impl Local {
         // A store from before they were kept by profile.
         let flat = root.join("local").join(&name);
         if !dir.try_exists()? && flat.try_exists()? {
-            fs::create_dir_all(mine)?;
+            fs::create_dir_all(&mine)?;
             fs::rename(flat, &dir)?;
         }
-        let settings: Settings = match fs::read(dir.join("state.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
-            Err(e) => return Err(e.into()),
+        let scope = Scope {
+            server: server.into(),
+            owner: owner.into(),
+            account: account.into(),
+        };
+        // One made before stores had a scope gets it now.
+        if dir.try_exists()? && !dir.join(SCOPE).try_exists()? {
+            write_private(&dir.join(SCOPE), &serde_json::to_vec(&scope)?)?;
+        }
+        let settings = match read_settings(&dir.join(STATE))? {
+            Some(settings) => settings,
+            // The device's own, if they cannot be read, are no reason to keep
+            // somebody from their drafts.
+            None => read_settings(&device_file(&mine, server))
+                .ok()
+                .flatten()
+                .filter(|s| s.version == VERSION)
+                .unwrap_or_default(),
         };
         if settings.version != VERSION {
             return Err(Error::Invalid("unknown local state version"));
@@ -160,8 +317,7 @@ impl Local {
         );
         Ok(Self {
             dir,
-            owner: owner.into(),
-            account: account.into(),
+            scope,
             settings,
             cache,
         })
@@ -177,10 +333,33 @@ impl Local {
         if s.version != VERSION || !(25..=500).contains(&s.zoom) {
             return Err(Error::Invalid("invalid settings"));
         }
+        // First, so that there is never a state nobody is known to own.
+        let scope = self.dir.join(SCOPE);
+        if !scope.try_exists()? {
+            write_private(&scope, &serde_json::to_vec(&self.scope)?)?;
+        }
         Ok(write_private(
-            &self.dir.join("state.json"),
+            &self.dir.join(STATE),
             &serde_json::to_vec(s)?,
         )?)
+    }
+    /// How many messages wait in the same person's other accounts. Signing out
+    /// deletes those too.
+    pub fn queued_elsewhere(&self) -> usize {
+        let Some(mine) = self.dir.parent() else {
+            return 0;
+        };
+        let stores = stores(mine).unwrap_or_default();
+        let others = stores.iter().filter(|(dir, scope)| {
+            *dir != self.dir
+                && scope
+                    .as_ref()
+                    .is_none_or(|s| s.server == self.scope.server && s.owner == self.scope.owner)
+        });
+        others
+            .filter_map(|(dir, _)| read_settings(&dir.join(STATE)).ok()?)
+            .map(|state| state.queues.values().map(Vec::len).sum::<usize>())
+            .sum()
     }
     /// Read a cached attachment and refresh its eviction timestamp.
     pub fn attachment(&self, path: &str) -> Option<StoredAttachment> {
@@ -231,7 +410,7 @@ impl Local {
     /// its origin-specific WebKit .localstorage file, or a JSON string map.
     /// The origin filters unrelated sites in a shared partition.
     pub fn import(&mut self, source: &Path, origin: &str) -> Result<bool> {
-        if self.dir.join("state.json").try_exists()? {
+        if self.dir.join(STATE).try_exists()? {
             return Ok(false);
         }
         let backup = backup(source, &self.dir)?;
@@ -245,11 +424,11 @@ impl Local {
         } else {
             sqlite(&copy)?
         };
-        let mine = values.get("agentrq:owner") == Some(&self.owner)
+        let mine = values.get("agentrq:owner") == Some(&self.scope.owner)
             && values
                 .get("agentrq:ownerAccount")
                 .map_or("", String::as_str)
-                == self.account;
+                == self.scope.account;
         let state = Settings::from_legacy(values, mine)?;
         if mine {
             write_private(&self.dir.join("owner-verified-v1"), b"1")?;
@@ -472,6 +651,154 @@ mod tests {
         assert_eq!(open(root, "me").settings.drafts["w:t"], "kept");
         assert!(local.dir.exists() && !flat.exists());
     }
+    /// Fill a store with everything a person and a device leave in one.
+    fn fill(root: &Path, profile: &str, server: &str, owner: &str, account: &str) -> PathBuf {
+        let mut local = Local::open(root, profile, server, owner, account).unwrap();
+        let s = &mut local.settings;
+        s.zoom = 120;
+        s.view = View::Board;
+        s.folded.insert("w".into());
+        s.drafts.insert("w:t".into(), "secret draft".into());
+        s.queues
+            .insert("w:t".into(), vec![serde_json::json!({"text":"secret"}); 2]);
+        for (key, value) in [
+            (
+                "side-panel",
+                r#"{"width":472.0,"page":"https://secret.test"}"#,
+            ),
+            ("toolsShown", "off"),
+            ("cache:w", "false"),
+            ("retention", "30"),
+            ("stt_lang_w", "de"),
+            ("theme", "dark"),
+            ("accountSilence", "secret"),
+            ("silence:w", "secret"),
+            ("alerts:w", "false"),
+            ("unknown", "secret"),
+            ("task:t", r#"{"title":"secret"}"#),
+        ] {
+            s.preferences.insert(key.into(), value.into());
+        }
+        local.save().unwrap();
+        assert!(local.cache(
+            "/api/v1/workspaces/w/tasks/t/attachments/a",
+            b"secret",
+            "text/plain",
+            ""
+        ));
+        local.dir
+    }
+    /// All a profile's folder holds, as one text.
+    fn all(dir: &Path) -> String {
+        let mut text = String::new();
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                text += &all(&entry.path());
+            } else {
+                text += &String::from_utf8_lossy(&fs::read(entry.path()).unwrap());
+            }
+        }
+        text
+    }
+    const A: &str = "https://a.test";
+    const B: &str = "https://b.test";
+
+    #[test]
+    fn signing_out_deletes_the_person_and_keeps_the_device() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let roots = [root.to_owned(), root.join(PAGES)];
+        let (mut gone, mut kept) = (vec![], vec![]);
+        for root in &roots {
+            gone.push(fill(root, "one", A, "me", ""));
+            gone.push(fill(root, "one", A, "me", "studio"));
+            kept.push(fill(root, "one", B, "me", ""));
+            kept.push(fill(root, "two", A, "me", ""));
+            // From before stores had a scope.
+            let old = fill(root, "one", A, "me", "old");
+            fs::remove_file(old.join(SCOPE)).unwrap();
+            gone.push(old);
+        }
+        let before: Vec<_> = kept.iter().map(|dir| all(dir)).collect();
+        let local = Local::open(root, "one", A, "me", "").unwrap();
+        assert_eq!(local.queued_elsewhere(), 4);
+        forget_person(root, "one", A).unwrap();
+        assert!(gone.iter().all(|dir| !dir.exists()));
+        assert_eq!(kept.iter().map(|dir| all(dir)).collect::<Vec<_>>(), before);
+        for root in &roots {
+            forget_person(root, "one", B).unwrap();
+            let [mine, _] = profile_dirs(root, "one");
+            assert!(!all(&mine).contains("secret"), "{}", all(&mine));
+            // The next person finds the device as it was, and nothing else.
+            let next = Local::open(root, "one", A, "you", "").unwrap().settings;
+            assert_eq!((next.zoom, &next.view), (120, &View::Board));
+            assert!(next.folded.is_empty() && next.drafts.is_empty() && next.queues.is_empty());
+            let keys: Vec<_> = next.preferences.keys().map(String::as_str).collect();
+            let device = [
+                "alerts:w",
+                "cache:w",
+                "retention",
+                "side-panel",
+                "stt_lang_w",
+                "theme",
+                "toolsShown",
+            ];
+            assert_eq!(keys, device);
+            assert_eq!(next.preferences["side-panel"], r#"{"width":472.0}"#);
+        }
+        // Nothing there, and a name that is no profile's.
+        forget_person(root, "three", A).unwrap();
+        assert!(forget_person(root, "../one", A).is_err());
+    }
+
+    #[test]
+    fn another_person_deletes_what_the_last_one_left() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let me = fill(root, "one", A, "me", "");
+        let studio = fill(root, "one", A, "me", "studio");
+        let elsewhere = fill(root, "one", B, "me", "");
+        let pages = fill(&root.join(PAGES), "one", A, "me", "");
+        // The same person again, whose session the server had ended.
+        forget_others(root, "one", A, "me").unwrap();
+        assert!(
+            [&me, &studio, &elsewhere, &pages]
+                .iter()
+                .all(|d| d.exists())
+        );
+        assert_eq!(
+            Local::open(root, "one", A, "me", "")
+                .unwrap()
+                .settings
+                .queued("w", "t"),
+            2
+        );
+        forget_others(root, "one", A, "you").unwrap();
+        assert!([&me, &studio, &pages].iter().all(|d| !d.exists()));
+        assert!(elsewhere.exists());
+        let you = Local::open(root, "one", A, "you", "").unwrap();
+        assert_eq!(you.settings.zoom, 120);
+        assert_eq!(you.queued_elsewhere(), 0);
+    }
+
+    #[test]
+    fn a_damaged_store_is_forgotten_too() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = fill(root, "one", A, "me", "");
+        fs::write(dir.join(STATE), "secret, and no settings").unwrap();
+        assert!(Local::open(root, "one", A, "me", "").is_err());
+        forget_person(root, "one", A).unwrap();
+        assert!(!dir.exists());
+        // Nor do unreadable device settings keep anybody out.
+        let [mine, _] = profile_dirs(root, "one");
+        fs::write(device_file(&mine, A), "{").unwrap();
+        assert_eq!(
+            Local::open(root, "one", A, "me", "").unwrap().settings.zoom,
+            100
+        );
+    }
+
     #[test]
     fn import_database_on_copy_and_scope_cache() {
         let temp = tempfile::tempdir().unwrap();
