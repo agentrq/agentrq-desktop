@@ -99,11 +99,15 @@ pub fn eviction_plan(entries: &[EvictionEntry], budget: u64) -> Vec<String> {
 
 /// Whether a path is an attachment's: `…/tasks/:id/attachments/:id`.
 pub fn is_attachment_request(pathname: &str) -> bool {
-    let segments: Vec<&str> = pathname.split('/').collect();
-    matches!(
-        segments.as_slice(),
-        [_, .., "tasks", task, "attachments", attachment] if !task.is_empty() && !attachment.is_empty()
-    )
+    attachment_parts(pathname).is_some()
+}
+
+// Split from the end so additional prefixes cannot change the matched IDs.
+fn attachment_parts(pathname: &str) -> Option<(&str, &str, &str)> {
+    let (prefix, attachment) = pathname.rsplit_once('/')?;
+    let (prefix, task) = prefix.strip_suffix("/attachments")?.rsplit_once('/')?;
+    let prefix = prefix.strip_suffix("/tasks")?;
+    (!task.is_empty() && !attachment.is_empty()).then_some((prefix, task, attachment))
 }
 
 /// Whether a proxied request goes through the store at all: a GET for an
@@ -137,14 +141,9 @@ fn is_safe_id(id: &str) -> bool {
 /// something that must not become a filename", because the caller does the same
 /// thing for each: forward without caching.
 pub fn parse_attachment_path(pathname: &str) -> Option<AttachmentId> {
-    let segments: Vec<&str> = pathname.split('/').collect();
-    // `/workspaces/:w/tasks/:t/attachments/:a` at the end, with something
-    // before the first slash of it.
-    let [_, .., "workspaces", workspace_id, "tasks", task_id, "attachments", attachment_id] =
-        segments.as_slice()
-    else {
-        return None;
-    };
+    let (prefix, task_id, attachment_id) = attachment_parts(pathname)?;
+    let (prefix, workspace_id) = prefix.rsplit_once('/')?;
+    prefix.strip_suffix("/workspaces")?;
     // Every one of these becomes a path segment, so every one is checked.
     if ![workspace_id, task_id, attachment_id]
         .iter()

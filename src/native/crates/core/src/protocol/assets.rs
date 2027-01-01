@@ -59,14 +59,8 @@ pub fn is_safe_asset_path(pathname: &str) -> bool {
     if pathname.split('/').any(is_windows_unsafe_name) {
         return false;
     }
-    let mut segments = pathname.split('/');
-    // The leading `/` leaves one empty segment first.
-    segments.next();
-    let rest: Vec<&str> = segments.collect();
-    match rest.split_last() {
-        Some((_, inner)) => inner.iter().all(|segment| !segment.is_empty()),
-        None => true,
-    }
+    // Empty leading and trailing segments are fine. Interior ones are not.
+    !pathname.contains("//")
 }
 
 fn is_windows_unsafe_name(segment: &str) -> bool {

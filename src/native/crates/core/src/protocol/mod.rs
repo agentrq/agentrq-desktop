@@ -107,17 +107,19 @@ pub fn traverses(pathname: &str) -> bool {
 /// the path as given is refused. A path that was already decoded once may hold
 /// a literal `%` (`100%.js`), which is not an escape and must not be.
 fn traverses_with(pathname: &str, refuse_malformed: bool) -> bool {
-    let mut current = pathname.to_string();
+    let mut current = std::borrow::Cow::Borrowed(pathname);
     let mut first = refuse_malformed;
     loop {
         if current.chars().any(char::is_control) || current.split(['/', '\\']).any(is_dot_segment) {
             return true;
         }
-        match decode_uri_component(&current) {
-            None => return first,
-            Some(next) if next != current => current = next,
-            Some(_) => return false,
+        if !current.contains('%') {
+            return false;
         }
+        let Some(next) = decode_uri_component(&current) else {
+            return first;
+        };
+        current = std::borrow::Cow::Owned(next);
         first = false;
     }
 }
@@ -130,13 +132,9 @@ fn is_dot_segment(segment: &str) -> bool {
 /// True when a path should be forwarded to the AgentRQ server rather than
 /// served from the bundled renderer assets.
 pub fn is_proxy_path(pathname: &str) -> bool {
-    PROXY_PREFIXES.iter().any(|prefix| {
-        if prefix.ends_with('/') {
-            pathname.starts_with(prefix)
-        } else {
-            pathname == *prefix || pathname.starts_with(prefix)
-        }
-    })
+    PROXY_PREFIXES
+        .iter()
+        .any(|prefix| pathname.starts_with(prefix))
 }
 
 /// Whether a request with this method carries a body that must be streamed on.

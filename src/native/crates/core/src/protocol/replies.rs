@@ -140,14 +140,9 @@ fn json_string(value: &str) -> String {
 /// reaches the store only inside its proxy branch. Anything else is forwarded
 /// untouched.
 pub fn serve_from_store(method: &str, pathname: &str) -> bool {
-    method == "GET" && is_proxy_path(pathname) && !traverses(pathname) && {
-        let segments: Vec<&str> = pathname.split('/').collect();
-        matches!(
-            segments.as_slice(),
-            [_, .., "tasks", task, "attachments", attachment]
-                if !task.is_empty() && !attachment.is_empty()
-        )
-    }
+    is_proxy_path(pathname)
+        && crate::attachment_store::should_serve_from_store(method, pathname)
+        && !traverses(pathname)
 }
 
 /// A response whose body is bytes.
