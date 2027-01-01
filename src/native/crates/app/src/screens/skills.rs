@@ -1744,10 +1744,21 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         watch_list(
             t,
             cx,
-            move |api| async move { Ok(r::get_workspaces_id_skills(&id).send(&api).await?.skills) },
-            |work, skills| {
+            move |api| async move {
+                let own = r::get_workspaces_id_skills(&id).send(&api).await?;
+                let team = match r::get_workspaces_id_team_skills(&id).send(&api).await {
+                    Ok(reply) => Some(json!(reply)),
+                    Err(client::api::Error::Http(403 | 404, _)) => Some(Value::Null),
+                    Err(_) => None,
+                };
+                Ok((own.skills, team))
+            },
+            |work, (skills, team)| {
                 if let Some(data) = &mut work.data {
                     data["skills"] = json!(skills);
+                    if let Some(team) = team {
+                        data["team"] = team
+                    }
                 }
             },
         );

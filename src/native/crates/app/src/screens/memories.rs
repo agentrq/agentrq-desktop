@@ -113,6 +113,51 @@ async fn load(api: Api, id: String, source: String, name: String) -> ApiResult<V
     let doc = doc.ok().flatten();
     Ok(json!({"names":names,"memory":doc,"peers":peers,"failed":failed}))
 }
+// The workspace itself need not change when a teammate leaves. Discard
+// the file and the index together as soon as the source is no longer shared.
+async fn sources(api: Api, ws: String) -> ApiResult<Value> {
+    match r::get_workspaces_id_teammate_memories(&ws).send(&api).await {
+        Ok(reply) => Ok(json!(reply.teammates.unwrap_or_default())),
+        Err(client::api::Error::Http(403 | 404, _)) => Ok(json!([])),
+        Err(e) => Err(e),
+    }
+}
+fn refresh_sources(work: &mut Pages, source: &str, peers: Value) {
+    let Some(data) = &mut work.data else { return };
+    data["peers"] = peers;
+    if !source.is_empty()
+        && !list(data, "peers")
+            .iter()
+            .any(|p| string(p, "workspaceId") == source)
+    {
+        *data = json!({"peers":data["peers"],"revoked":true});
+    } else if data["revoked"] == true {
+        work.refresh()
+    }
+}
+
+#[tokio::test]
+async fn revoked_memory_drops_both_the_document_and_file_names() {
+    use test_server::{TestServer, reply};
+    for status in ["200 OK", "403 Forbidden", "404 Not Found"] {
+        let server = TestServer::start(move |req| {
+            assert_eq!(req.target, "/api/v1/workspaces/w/teammate-memories");
+            reply(status, &[], r#"{"teammates":[]}"#)
+        })
+        .await;
+        let mut work = Pages {
+            data: Some(json!({"memory":{"content":"text"},"names":[{"name":"private.md"}]})),
+            ..Default::default()
+        };
+        refresh_sources(&mut work, "peer", json!([{"workspaceId":"peer"}]));
+        assert_eq!(work.data.as_ref().unwrap()["memory"]["content"], "text");
+        let peers = sources(Api::new(&server.url).unwrap(), "w".into())
+            .await
+            .unwrap();
+        refresh_sources(&mut work, "peer", peers);
+        assert_eq!(work.data, Some(json!({"peers":[],"revoked":true})));
+    }
+}
 pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div {
     let src = decode(query(&t.path, "source"));
     let name = match query(&t.path, "memory") {
@@ -128,6 +173,25 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
             retry("Could not load this workspace's memories.", p, cx)
         };
     };
+    if !src.is_empty() || !list(&data, "peers").is_empty() {
+        let ws = ws.to_owned();
+        let active = src.clone();
+        watch_list(
+            t,
+            cx,
+            move |api| sources(api, ws),
+            move |work, peers| refresh_sources(work, &active, peers),
+        );
+    }
+    if data["revoked"] == true {
+        return column()
+            .gap(px(12.))
+            .child(hint(
+                "This teammate’s memory is no longer shared with you.",
+                p,
+            ))
+            .child(link("Your memory", url(ws, "", "memory.md"), p, cx));
+    }
     let mut body=column().ml(px(4.)).gap(px(12.)).child(column().gap(px(4.))
         .child(ui::rows::tracked("WORKSPACE MEMORY",10.,1.,p.muted,FontWeight::BOLD))
         .child(hint("What agents working here have written down for the next one. They read MEMORY.md first, which indexes the rest. Every agent in this workspace shares them.",p).font_weight(FontWeight::MEDIUM)).mb(px(12.)));
