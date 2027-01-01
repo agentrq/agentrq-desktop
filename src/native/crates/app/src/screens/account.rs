@@ -30,6 +30,7 @@ impl gpui::EventEmitter<TeamChanged> for Desktop {}
 type SubmitProject = std::rc::Rc<dyn Fn(&mut Page, &mut Context<Page>)>;
 pub(crate) struct Page {
     project_submit: Option<SubmitProject>,
+    pub(super) issue_handles: std::collections::HashMap<String, gpui::FocusHandle>,
     pub(super) property_fields:
         std::collections::HashMap<&'static str, super::team_project::PropertyField>,
     scroll: gpui::ScrollHandle,
@@ -159,6 +160,7 @@ impl Page {
             tight: false,
             team_dialog: Default::default(),
             project_submit: None,
+            issue_handles: Default::default(),
             property_fields: Default::default(),
             dialog_focus: None,
             narrow_filters: false,

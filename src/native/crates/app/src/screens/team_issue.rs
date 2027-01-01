@@ -687,7 +687,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
 }
 use gpui::{FontWeight, div, rgb};
 
-fn moment(raw: &str, clock24: bool) -> String {
+pub(super) fn moment(raw: &str, clock24: bool) -> String {
     chrono::DateTime::parse_from_rfc3339(raw)
         .map(|t| {
             t.with_timezone(&chrono::Local)

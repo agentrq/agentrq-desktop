@@ -592,6 +592,8 @@ fn drop_issue(
         pos.checked_sub(1).map(|n| order(others[n])),
         others.get(pos).map(|i| order(i)),
     );
+    p.choices
+        .insert(format!("filter:board:{status}"), "yes".into());
     let patch = json!({"status":status,"sortOrder":next,"version":drag.version});
     if p.demo {
         if let Some(items) = p.data[page]["issues"].as_array_mut()
@@ -616,7 +618,205 @@ fn drop_issue(
 fn order(i: &Value) -> f64 {
     i["sortOrder"].as_f64().unwrap_or(0.)
 }
-fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
+fn nested<'a>(rows: &[&'a Value], by_status: bool) -> Vec<(&'a Value, bool)> {
+    let parents: std::collections::HashMap<_, _> = rows
+        .iter()
+        .map(|i| (s(&i["id"]), s(&i["parentId"])))
+        .collect();
+    let mut children = std::collections::HashMap::<&str, Vec<&Value>>::new();
+    let mut roots = vec![];
+    for &issue in rows {
+        let parent = s(&issue["parentId"]);
+        if !parent.is_empty()
+            && parents
+                .get(parent)
+                .is_some_and(|&grand| !parents.contains_key(grand))
+        {
+            children.entry(parent).or_default().push(issue);
+        } else {
+            roots.push(issue)
+        }
+    }
+    if by_status {
+        roots.sort_by_key(|i| {
+            STATUS
+                .iter()
+                .position(|k| i["status"] == *k)
+                .unwrap_or(STATUS.len())
+        })
+    }
+    let mut result = Vec::with_capacity(rows.len());
+    for issue in roots {
+        result.push((issue, false));
+        if let Some(subs) = children.remove(s(&issue["id"])) {
+            result.extend(subs.into_iter().map(|i| (i, true)))
+        }
+    }
+    result
+}
+fn milestone_group<'a>(issue: &'a Value, points: &[&Value]) -> &'a str {
+    let id = s(&issue["milestoneId"]);
+    if points.iter().any(|m| m["id"] == id) {
+        id
+    } else {
+        ""
+    }
+}
+fn visible_issues(count: usize, board: bool, closed: bool, expanded: Option<&str>) -> usize {
+    if board {
+        if closed && count > 5 && expanded != Some("yes") {
+            4
+        } else {
+            count
+        }
+    } else if expanded.map_or(closed, |v| v == "no") {
+        0
+    } else {
+        count
+    }
+}
+fn issue_age(date: &str, now: i64) -> String {
+    let Ok(at) = chrono::DateTime::parse_from_rfc3339(date) else {
+        return String::new();
+    };
+    let minutes = (now - at.timestamp()).max(0) / 60;
+    match minutes {
+        0 => "now".into(),
+        1..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        1440..43200 => format!("{}d", minutes / 1440),
+        _ => at
+            .with_timezone(&chrono::Local)
+            .format("%b %-d")
+            .to_string(),
+    }
+}
+fn person_info(i: &Value) -> (&Value, String) {
+    let assigned = &i["assignee"];
+    let worker = &i["worker"];
+    let name = |v: &Value| {
+        v["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or(v["email"].as_str())
+            .unwrap_or("Someone")
+            .to_owned()
+    };
+    if !worker.is_object() {
+        return (
+            assigned,
+            if assigned.is_object() {
+                format!("Assigned to {}", name(assigned))
+            } else {
+                "Unassigned".into()
+            },
+        );
+    }
+    let mut label = name(worker);
+    for text in [s(&i["workspace"]["name"]), s(&i["agent"])] {
+        if !text.is_empty() {
+            label.push_str(" · ");
+            label.push_str(text)
+        }
+    }
+    if assigned.is_object()
+        && (s(&worker["userId"]).is_empty() || worker["userId"] != assigned["userId"])
+    {
+        label.push_str(&format!(". Assigned to {}", name(assigned)))
+    }
+    (worker, label)
+}
+fn blocker_tip(i: &Value) -> String {
+    let named = list(&i["openBlockers"])
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    let count = i["blockedByOpen"].as_u64().unwrap_or(0) as usize;
+    if named.is_empty() {
+        return format!("{count} open blocker{}", if count == 1 { "" } else { "s" });
+    }
+    let mut tip = format!("Blocked by {}", named.join(", "));
+    if count > named.len() {
+        tip.push_str(&format!(" +{}", count - named.len()))
+    }
+    tip
+}
+fn milestone_icon(p: &Page, m: &Value) -> gpui::Svg {
+    let done = m["done"].as_u64().unwrap_or_default() > 0 && m["done"] == m["total"];
+    ui::icons::icon(
+        if done {
+            r#"<path fill="currentColor" d="M12 2L22 12L12 22L2 12Z"/>"#
+        } else {
+            r#"<path stroke-width="2" d="M12 2L22 12L12 22L2 12Z"/>"#
+        },
+        14.,
+        if !done {
+            p.p.muted
+        } else if p.dark {
+            0xaec477
+        } else {
+            p.p.quiet
+        },
+    )
+}
+#[test]
+fn team_issue_groups_keep_orphans_and_limit_nesting_to_one_level() {
+    let items = json!([{"id":"c","parentId":"p","status":"backlog"},{"id":"deep","parentId":"c","status":"blocked"},{"id":"p","status":"ongoing","milestoneId":"m"},{"id":"orphan","parentId":"z","status":"backlog","milestoneId":"removed"}]);
+    let rows = list(&items).iter().collect::<Vec<_>>();
+    let order = nested(&rows, true)
+        .into_iter()
+        .map(|(i, nested)| (s(&i["id"]), nested))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        order,
+        [
+            ("orphan", false),
+            ("p", false),
+            ("c", true),
+            ("deep", false)
+        ]
+    );
+    assert!(!nested(&rows[..1], false)[0].1);
+    let m = json!({"id":"m"});
+    assert_eq!(milestone_group(rows[2], &[&m]), "m");
+    assert_eq!(milestone_group(rows[3], &[&m]), "");
+    for (n, board, closed, opt, want) in [
+        (6, true, true, None, 4),
+        (5, true, true, None, 5),
+        (6, true, true, Some("yes"), 6),
+        (6, false, true, None, 0),
+        (6, false, false, Some("no"), 0),
+        (6, false, false, None, 6),
+    ] {
+        assert_eq!(visible_issues(n, board, closed, opt), want)
+    }
+}
+#[test]
+fn team_issue_labels_include_the_last_worker_and_assignment() {
+    let i = json!({"worker":{"name":"Kai","userId":"1"},"workspace":{"name":"Lab"},"assignee":{"name":"Lee","userId":"2"},"blockedByOpen":3,"openBlockers":["SKY-1","SKY-2"]});
+    assert_eq!(person_info(&i).1, "Kai · Lab. Assigned to Lee");
+    assert_eq!(person_info(&json!({})).1, "Unassigned");
+    assert_eq!(
+        person_info(&json!({"assignee":{"email":"team@example.org"}})).1,
+        "Assigned to team@example.org"
+    );
+    assert_eq!(blocker_tip(&i), "Blocked by SKY-1, SKY-2 +1");
+    assert_eq!(blocker_tip(&json!({"blockedByOpen":1})), "1 open blocker");
+    for (seconds, expected) in [(-5, "now"), (120, "2m"), (3600, "1h"), (86400, "1d")] {
+        assert_eq!(issue_age("1970-01-01T00:00:00Z", seconds), expected);
+    }
+    assert!(issue_age("", 0).is_empty());
+}
+
+fn issue_row(
+    p: &Page,
+    i: &Value,
+    board: bool,
+    milestones: bool,
+    nested: bool,
+    focus: &gpui::FocusHandle,
+    cx: &Ctx<Page>,
+) -> View {
     let key = s(&i["identifier"]);
     let id = s(&i["id"]).to_owned();
     let url = format!(
@@ -627,17 +827,22 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
     let title = s(&i["title"]).to_owned();
     let status = s(&i["status"]).to_owned();
     let muted = matches!(status.as_str(), "completed" | "rejected");
-    let who = s(&i["assignee"]["name"]);
+    let (who, tip) = person_info(i);
     let mut meta = row()
         .flex_nowrap()
         .child(priority_mark(p, s(&i["priority"])))
         .child(line(key.to_owned(), 11., 16., p.p.muted));
     if i["blockedByOpen"].as_u64().unwrap_or(0) > 0 {
-        meta = meta.child(ui::icons::icon(
-            r#"<path stroke-width="2" d="M3 7L12 2L21 7V17L12 22L3 17ZM9 9V15M15 9V15"/>"#,
-            12.,
-            0xfe9a00,
-        ))
+        meta = meta.child(
+            div()
+                .id("blocked")
+                .tooltip(ui::tooltip::title(blocker_tip(i)))
+                .child(ui::icons::icon(
+                    r#"<path stroke-width="2" d="M3 7L12 2L21 7V17L12 22L3 17ZM9 9V15M15 9V15"/>"#,
+                    12.,
+                    0xfe9a00,
+                )),
+        )
     }
     let mut end = row().flex_nowrap().justify_end();
     let subs = &i["subIssues"];
@@ -651,28 +856,78 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
             .or_else(|| i["subIssuesCompleted"].as_u64())
             .unwrap_or_default();
         end = end.child(
-            p.help(format!("{done} / {total}"))
+            row()
+                .gap(px(4.))
+                .child(ui::icons::icon(
+                    r#"<path stroke-width="2" d="M4 4v9q0 4 4 4h10m-4-4 4 4-4 4"/>"#,
+                    12.,
+                    p.p.muted,
+                ))
+                .child(p.help(format!("{done}/{total}")))
                 .id("sub-issues")
                 .tooltip(ui::tooltip::title(format!(
                     "{done} of {total} sub-issues completed"
                 ))),
         )
     }
-    if i["tasks"].as_u64().unwrap_or(0) > 1 {
-        let total = i["tasks"].as_u64().unwrap_or(0);
-        let done = i["tasksCompleted"].as_u64().unwrap_or(0);
+    if !board && !p.compact && !milestones && !s(&i["milestoneName"]).is_empty() {
+        let title = s(&i["milestoneName"]);
         end = end.child(
             row()
-                .w(px(84.))
-                .child(meter(p, done, total))
-                .child(p.help(format!("{done}/{total}"))),
+                .id("milestone")
+                .gap(px(4.))
+                .max_w(px(148.))
+                .tooltip(ui::tooltip::title(format!("Milestone: {title}")))
+                .child(milestone_icon(p, &Value::Null))
+                .child(p.help(title.to_owned()).truncate()),
         );
     }
-    if !board && !s(&i["dueDate"]).is_empty() {
-        end = end.child(p.help(display_day(s(&i["dueDate"]))))
+    let tasks = i["tasks"].as_u64().unwrap_or_default();
+    let done = i["tasksCompleted"].as_u64().unwrap_or_default();
+    let rejected = i["tasksRejected"].as_u64().unwrap_or_default();
+    let task_label = if rejected > 0 {
+        format!("{done} of {tasks} tasks completed, {rejected} rejected")
+    } else {
+        format!("{done} of {tasks} tasks")
+    };
+    if !board && tasks > 1 {
+        end = end.child(
+            row()
+                .id("task-count")
+                .tooltip(ui::tooltip::title(task_label.clone()))
+                .w(px(if p.small { 48. } else { 100. }))
+                .child(meter(p, done, tasks))
+                .when(!p.small, |d| d.child(p.help(format!("{done}/{tasks}")))),
+        );
     }
-    if !who.is_empty() {
-        end = end.child(p.avatar(&i["assignee"], 16., cx))
+    let agent = s(&i["agent"]);
+    end = end.child(
+        row()
+            .id("issue-person")
+            .gap(px(4.))
+            .tooltip(ui::tooltip::title(tip))
+            .when_else(
+                who.is_object(),
+                |d| d.child(p.avatar(who, 16., cx)),
+                |d| d.child(ui::icons::icon(ui::icons::PERSON, 16., p.p.muted)),
+            )
+            .when(i["worker"].is_object() && !agent.is_empty(), |d| {
+                d.child(ui::agent_logo(agent, 14., p.p, false, false, p.p.stage))
+            }),
+    );
+    if !board && !p.small {
+        let updated = s(&i["updatedAt"]);
+        end = end.child(
+            p.help(issue_age(updated, chrono::Utc::now().timestamp()))
+                .id("issue-age")
+                .w(px(46.))
+                .text_right()
+                .tooltip(ui::tooltip::title(super::team_issue::moment(
+                    updated,
+                    cx.try_global::<crate::shell::AccountClock>()
+                        .is_some_and(|c| c.0),
+                ))),
+        );
     }
     let card = control(
         p,
@@ -680,7 +935,8 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
         format!("{key} {title}"),
         cx,
         move |p, cx| p.go(&url, cx),
-    );
+    )
+    .track_focus(focus);
     let title_line = line(
         title.clone(),
         13.,
@@ -694,6 +950,7 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
                 .h(px(36.))
                 .px(px(6.))
                 .gap(px(12.))
+                .when(nested, |d| d.pl(px(26.)))
                 .child(meta)
                 .child(status_mark(p, &status))
                 .child(title_line.flex_1().truncate())
@@ -718,6 +975,15 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
             .bg(rgb(if p.dark { 0x27272a } else { 0xf4f4f5 }))
             .child(meta.min_h(px(16.)).mb(px(2.)))
             .child(title_line)
+            .when(tasks > 1, |d| {
+                d.child(
+                    col()
+                        .w_full()
+                        .gap(px(4.))
+                        .child(row().child(meter(p, done, tasks)))
+                        .child(p.help(task_label)),
+                )
+            })
             .child(end.w_full().min_h(px(16.)))
             .cursor_grab()
             .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
@@ -1074,27 +1340,89 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             .mt(px(64.)),
         );
     }
-    let groups = if milestones {
-        points[0].1 = "No milestone".into();
+    let mut points = list(&data["milestones"]).iter().collect::<Vec<_>>();
+    points.sort_by(|a, b| order(a).total_cmp(&order(b)));
+    let mut groups: Vec<(String, String)> = if milestones {
         points
+            .iter()
+            .map(|m| (s(&m["id"]).to_owned(), s(&m["name"]).to_owned()))
+            .chain([(String::new(), "No milestone".into())])
+            .collect()
     } else {
         STATUS[..6]
             .iter()
             .map(|k| (k.to_string(), label(k)))
             .collect()
     };
+    if !milestones {
+        for i in &entries {
+            let status = s(&i["status"]);
+            if !groups.iter().any(|(key, _)| key == status) {
+                groups.push((status.to_owned(), label(status)))
+            }
+        }
+    }
     let mut lanes = div().flex().gap(px(16.)).when(!board, |d| d.flex_col());
-    let field = if milestones { "milestoneId" } else { "status" };
-    let lengths = std::rc::Rc::new(
-        groups
+    let mut sets = vec![];
+    let mut handles = vec![];
+    for (key, name) in groups {
+        let items = entries
             .iter()
-            .map(|(key, _)| entries.iter().filter(|i| s(&i[field]) == key).count())
+            .copied()
+            .filter(|i| {
+                if milestones {
+                    milestone_group(i, &points) == key
+                } else {
+                    s(&i["status"]) == key
+                }
+            })
+            .collect::<Vec<_>>();
+        let state = format!(
+            "filter:{}:{key}",
+            if board {
+                "board"
+            } else if milestones {
+                "points"
+            } else {
+                "list"
+            }
+        );
+        let count = items.len();
+        let visible = visible_issues(
+            count,
+            board,
+            !milestones && matches!(key.as_str(), "completed" | "rejected"),
+            p.choices.get(&state).map(String::as_str),
+        );
+        let mut rows = if board {
+            items.into_iter().map(|i| (i, false)).collect()
+        } else {
+            nested(&items, milestones)
+        };
+        rows.truncate(visible);
+        for (issue, _) in &rows {
+            handles.push(
+                p.issue_handles
+                    .entry(s(&issue["id"]).into())
+                    .or_insert_with(|| cx.focus_handle().tab_stop(true))
+                    .clone(),
+            );
+        }
+        sets.push((key, name, state, count, rows))
+    }
+    let handles = std::rc::Rc::new(handles);
+    let lengths = std::rc::Rc::new(
+        sets.iter()
+            .map(|(_, _, _, _, rows)| rows.len())
             .collect::<Vec<_>>(),
     );
     let mut offset = 0;
-    for (column, (key, name)) in groups.into_iter().enumerate() {
-        let rows: Vec<_> = entries.iter().filter(|i| s(&i[field]) == key).collect();
-        if rows.is_empty() && !board {
+    for (column, (key, name, state, count, rows)) in sets.into_iter().enumerate() {
+        let hidden = count - rows.len();
+        let folded = hidden > 0;
+        let toggle = state.clone();
+        let point = points.iter().find(|m| m["id"] == key);
+        if count == 0 && !board {
             continue;
         }
         let mut lane = col()
@@ -1103,13 +1431,45 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             .min_h(px(104.))
             .when(board, |d| d.w(px(172.)))
             .child(
-                row()
-                    .h(px(36.))
-                    .pl(px(6.))
-                    .when(!milestones, |d| d.child(status_mark(p, &key)))
-                    .child(section_title(p, &name, rows.len())),
+                control(p, format!("group-{key}"), name.clone(), cx, move |p, _| {
+                    if !board {
+                        p.choices
+                            .insert(toggle.clone(), if folded { "yes" } else { "no" }.into());
+                    }
+                })
+                .w_full()
+                .h(px(36.))
+                .pl(px(6.))
+                .tab_stop(!board)
+                .aria_expanded(!folded)
+                .when(!milestones, |d| d.child(status_mark(p, &key)))
+                .when_some(point, |d, m| d.child(milestone_icon(p, m)))
+                .child(section_title(p, &name, count))
+                .when(!board, |d| {
+                    d.child(ui::icons::icon(
+                        if folded {
+                            r#"<path stroke-width="2" d="m9 6 6 6-6 6"/>"#
+                        } else {
+                            r#"<path stroke-width="2" d="m6 9 6 6 6-6"/>"#
+                        },
+                        12.,
+                        p.p.muted,
+                    ))
+                })
+                .when_some(point, |d, m| {
+                    d.child(
+                        row()
+                            .ml_auto()
+                            .w(px(if p.compact { 112. } else { 176. }))
+                            .child(meter(
+                                p,
+                                m["done"].as_u64().unwrap_or(0),
+                                m["total"].as_u64().unwrap_or(0),
+                            )),
+                    )
+                }),
             );
-        if rows.is_empty() {
+        if count == 0 {
             lane = lane.child(
                 p.help("No issues")
                     .text_center()
@@ -1120,11 +1480,12 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                     .rounded(px(12.)),
             )
         }
-        for (index, i) in rows.into_iter().enumerate() {
+        for (index, (i, child)) in rows.into_iter().enumerate() {
+            let handles = handles.clone();
             let lengths = lengths.clone();
             let current = offset + index;
             lane = lane.child(
-                issue_row(p, i, board, cx)
+                issue_row(p, i, board, milestones, child, &handles[current], cx)
                     .when(board, |d| d.mb(px(8.)))
                     .on_key_down(move |e, w, cx| {
                         if e.keystroke.modifiers != gpui::Modifiers::default() {
@@ -1133,13 +1494,7 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                         if let Some(target) =
                             neighbor(&lengths, column, index, board, &e.keystroke.key)
                         {
-                            for _ in 0..current.abs_diff(target) {
-                                if target < current {
-                                    w.focus_prev(cx)
-                                } else {
-                                    w.focus_next(cx)
-                                }
-                            }
+                            w.focus(&handles[target], cx);
                             cx.stop_propagation();
                         }
                     }),
@@ -1147,6 +1502,23 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         }
         offset += lengths[column];
         if board {
+            if hidden > 0 {
+                lane = lane.child(
+                    control(
+                        p,
+                        format!("show-{key}"),
+                        format!("Show {hidden} more"),
+                        cx,
+                        move |p, _| {
+                            p.choices.insert(state.clone(), "yes".into());
+                        },
+                    )
+                    .w_full()
+                    .justify_center()
+                    .h(px(28.))
+                    .child(p.help(format!("Show {hidden} more"))),
+                );
+            }
             let bg = p.p.hover;
             lane = lane
                 .drag_over::<DragIssue>(move |d, _, _, _| d.bg(rgb(bg)))
@@ -1711,12 +2083,13 @@ fn neighbor(lengths: &[usize], lane: usize, row: usize, board: bool, key: &str) 
         "down" | "j" if !board || row + 1 < lengths[lane] => {
             (here + 1 < lengths.iter().sum()).then_some(here + 1)
         }
-        "left" if board && lane > 0 => {
-            let prev = lengths[lane - 1];
-            Some(offset - prev + row.min(prev.checked_sub(1)?))
+        "left" if board => {
+            let prev = lengths[..lane].iter().rfind(|n| **n > 0)?;
+            Some(offset - prev + row.min(prev - 1))
         }
         "right" if board => {
-            Some(offset + lengths[lane] + row.min(lengths.get(lane + 1)?.checked_sub(1)?))
+            let next = lengths[lane + 1..].iter().find(|n| **n > 0)?;
+            Some(offset + lengths[lane] + row.min(next - 1))
         }
         "home" => Some(if board { offset } else { 0 }),
         "end" => Some(if board {
@@ -1733,7 +2106,8 @@ fn issue_navigation_clamps_short_columns_and_crosses_list_groups() {
     for (lane, row, board, key, target) in [
         (0, 2, true, "right", Some(3)),
         (1, 0, true, "left", Some(0)),
-        (1, 0, true, "right", None),
+        (1, 0, true, "right", Some(4)),
+        (3, 1, true, "left", Some(3)),
         (1, 0, false, "j", Some(4)),
         (3, 0, false, "k", Some(3)),
         (0, 0, true, "up", None),
