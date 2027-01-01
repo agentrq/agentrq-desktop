@@ -57,6 +57,7 @@ pub(crate) struct Page {
     pub mode: String,
     pub agent_panel: Option<gpui::Entity<crate::agent_picker::Picker>>,
     pub fields: std::collections::HashMap<String, gpui::Entity<ui::editor::Editor>>,
+    pub(super) selects: std::collections::HashMap<String, gpui::Entity<ui::forms::Select>>,
     pub choices: std::collections::HashMap<String, String>,
     // Base values allow a fresh read to update untouched controls while
     // retaining a local edit and showing the remote value alongside it.
@@ -172,6 +173,7 @@ impl Page {
             mode: String::new(),
             fields: Default::default(),
             agent_panel: None,
+            selects: Default::default(),
             choices: Default::default(),
             originals: Default::default(),
             serial: Default::default(),
@@ -234,6 +236,11 @@ impl Render for Page {
             Some((
                 super::billing::dialog(self, cx),
                 super::billing::close as fn(&mut Page, &mut Context<Page>),
+            ))
+        } else if self.mode == "person-confirm" {
+            Some((
+                super::account_organization::question(self, cx),
+                super::account_organization::cancel as fn(&mut Page, &mut Context<Page>),
             ))
         } else {
             None
@@ -1167,6 +1174,7 @@ impl Page {
         self.choices.retain(|k, _| {
             k.starts_with("filter:") || matches!(k.as_str(), "q" | "period" | "skill" | "path")
         });
+        self.selects.clear();
         self.originals.clear();
         self.fields.clear()
     }

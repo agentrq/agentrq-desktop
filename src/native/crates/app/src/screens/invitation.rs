@@ -180,13 +180,13 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let token = link_token(&p.path).to_owned();
     let public = p.data["public"] == true;
     let mut body = col().gap(px(20.));
-    let go = |label| {
+    let go = |p: &Page, cx: &Ctx<Page>, label: &str| {
         p.action(Action::Secondary, false, label, cx, |p, _, cx| {
             onward(p, cx)
         })
     };
     if p.mode == "gone" {
-        return card(p,body.child(title(p,"This invitation is no longer valid")).child(paragraph(p,"It expired, was taken back or was already answered. Ask whoever invited you for a new one.")).child(go("Go to AgentRQ")));
+        return card(p,body.child(title(p,"This invitation is no longer valid")).child(paragraph(p,"It expired, was taken back or was already answered. Ask whoever invited you for a new one.")).child(go(p,cx,"Go to AgentRQ")));
     }
     if p.mode == "load-error" {
         return card(
@@ -199,7 +199,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 p.mode.clear()
                             }),
                         )
-                        .when(!public, |d| d.child(go("Go to AgentRQ"))),
+                        .when(!public, |d| d.child(go(p, cx, "Go to AgentRQ"))),
                 ),
         );
     }
@@ -273,7 +273,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let declined = p.mode == "declined";
     body = body.child(title(p, invited_title(i, declined)));
     if declined {
-        return card(p, body.child(go("Continue")));
+        return card(p, body.child(go(p, cx, "Continue")));
     }
     let email = s(&i["email"]);
     let role = if i["role"] == "admin" {
@@ -347,7 +347,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             .child(actions(p, i, cx));
         if !problem.is_empty() {
             body = body
-                .child(go("Not now"))
+                .child(go(p, cx, "Not now"))
                 .child(line(problem, 14., 20., 0xe7000b))
         }
     }
