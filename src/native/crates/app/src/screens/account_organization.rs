@@ -243,9 +243,8 @@ fn roles(p: &mut Page, m: Option<&Value>, cx: &mut Ctx<Page>) -> View {
             name: if id == "admin" { "Admin" } else { "Member" }.into(),
             detail: String::new(),
         });
-        let chooser = cx.new(|cx| {
-            Select::new(SelectKind::Select, &label, items.into(), current, p.p, cx).compact()
-        });
+        let chooser =
+            cx.new(|cx| Select::new(SelectKind::Select, &label, items.into(), current, p.p, cx));
         let member = m.cloned();
         cx.subscribe(&chooser, move |p, _, Picked(role), cx| {
             if p.busy {
@@ -563,6 +562,11 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                             }
                         }),
                     )
+                    .when(!me && !p.tight, |d| {
+                        d.opacity(0.)
+                            .group_hover("org-person", |d| d.opacity(1.))
+                            .focus(|d| d.opacity(1.))
+                    })
                     .child(
                         line(
                             label.to_uppercase(),
@@ -584,6 +588,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .py(px(10.))
                 .when(index > 0, |d| d.border_t_1().border_color(rgb(p.p.line)))
                 .id(format!("org-person-{id}"))
+                .group("org-person")
                 .child(p.avatar(m, 24., cx))
                 .child(labels)
                 .child(controls),
@@ -662,14 +667,12 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         )
     }
     let mut out = col().gap(px(32.)).child(grid).child(people);
-    let Some(waiting) = invitation::incoming(p, cx) else {
-        return p.wait(cx);
-    };
-    for i in list(&waiting["invitations"]) {
-        out = out.child(invitation::invitation(p, i, cx))
+    // Incoming answers are in the profile menu and on Billing.
+    if !p.demo {
+        let _ = invitation::incoming(p, cx);
     }
     if org["deletable"] == true {
-        out=out.child(div().flex().when(p.small,|d|d.flex_col()).when(!p.small,|d|d.items_center()).gap(px(24.)).border_1().rounded(px(4.)).border_color(rgb(if p.dark{0x5b292e}else{0xffc9c9})).p(px(24.)).bg(rgb(if p.dark{0x311e21}else{0xfef2f2})).child(col().when(!p.small,|d|d.flex_1()).child(line("Delete Organization",14.,20.,0xe7000b).font_weight(FontWeight::BOLD)).child(line("Permanently delete this organization and all of its data. This action is irreversible. Your account, your sign-in and your other organizations stay. If you want a copy, export your data from Profile first.",11.,16.5,p.p.quiet).mt(px(4.)))).child(p.action(Action::Danger,false,"Delete organization",cx,|p,_,_|p.set_mode("delete"))))
+        out=out.child(div().flex().when(p.small,|d|d.flex_col()).when(!p.small,|d|d.items_center()).gap(px(24.)).border_1().rounded(px(4.)).border_color(rgb(if p.dark{0x5b292e}else{0xffc9c9})).p(px(24.)).bg(rgb(if p.dark{0x311e21}else{0xfef2f2})).child(col().min_w_0().when(!p.small,|d|d.flex_1()).child(line("Delete Organization",14.,20.,0xe7000b).font_weight(FontWeight::BOLD)).child(line("Permanently delete this organization and all of its data. This action is irreversible. Your account, your sign-in and your other organizations stay. If you want a copy, export your data from Profile first.",11.,16.5,p.p.quiet).mt(px(4.)))).child(p.action(Action::Danger,false,"Delete organization",cx,|p,_,_|p.set_mode("delete"))))
     }
     out
 }

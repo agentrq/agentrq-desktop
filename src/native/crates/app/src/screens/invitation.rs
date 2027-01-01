@@ -236,7 +236,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         return card(
             p,
             body.child(rows).child(
-                div().flex().child(
+                div().flex().pt(px(8.)).child(
                     ui::rows::button(
                         "later",
                         label,
@@ -311,6 +311,40 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     cx,
                     move |p, _, cx| p.invitation_login(&t, cx),
                 ))
+            }
+            if let Some(terms) = cfg["termsUrl"]
+                .as_str()
+                .filter(|t| t.starts_with("https://"))
+            {
+                let link = |label: &'static str, url: &str| {
+                    let url = url.to_owned();
+                    line(label, 11., 16.5, p.p.quiet)
+                        .underline()
+                        .id(label)
+                        .focusable()
+                        .tab_stop(true)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                };
+                let mut note = row()
+                    .justify_center()
+                    .gap(px(3.))
+                    .child(line(
+                        "By continuing, you agree to the",
+                        11.,
+                        16.5,
+                        p.p.quiet,
+                    ))
+                    .child(link("Terms of Service", terms));
+                if let Some(privacy) = cfg["privacyUrl"]
+                    .as_str()
+                    .filter(|t| t.starts_with("https://"))
+                {
+                    note = note
+                        .child(line("and the", 11., 16.5, p.p.quiet))
+                        .child(link("Privacy Policy", privacy))
+                }
+                buttons = buttons.child(note)
             }
             body = body.child(buttons)
         }
@@ -403,5 +437,10 @@ pub(super) fn summary(p: &Page, i: &Value) -> View {
                 .id(format!("inviting-organization-{}", s(&i["id"])))
                 .tooltip(ui::tooltip::title(name.to_owned())),
         )
-        .child(p.help(format!("{from} · until {}", day(&i["expiresAt"]))))
+        .child(line(
+            format!("{from} · until {}", day(&i["expiresAt"])),
+            11.,
+            16.5,
+            p.p.quiet,
+        ))
 }
