@@ -65,7 +65,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         cx,
     ) else {
         if p.error.is_empty() {
-            return p.center(panel.child(p.help("Reading the invitation…")));
+            return p.center(panel.child(p.wait(cx)));
         }
         return p.center(panel.child(p.button("Try again", cx, |p, _, _| p.error.clear())));
     };

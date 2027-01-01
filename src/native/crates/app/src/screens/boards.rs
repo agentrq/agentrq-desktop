@@ -67,6 +67,12 @@ impl Pages {
             || self.shared.values().any(|v| v.loading)
             || self.articles.values().any(|v| v.loading)
     }
+    pub(super) fn forget_team(&mut self, id: &str) {
+        self.board.forget_team(id);
+        self.shared.remove(id);
+        self.articles
+            .retain(|path, _| !path.starts_with(&format!("/teams/{id}/")));
+    }
     pub(super) fn refresh_board(&mut self) {
         self.board_revision += 1;
     }

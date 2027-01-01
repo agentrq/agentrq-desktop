@@ -1354,7 +1354,7 @@ impl Desktop {
             return body;
         }
         let message = match &self.archive.rows {
-            None => "Loading…",
+            None => return body.child(ui::loading::pending("archive", p).flex_none()),
             Some(Err(())) => "Could not load them.",
             Some(Ok(rows)) if rows.is_empty() => "None.",
             Some(Ok(rows)) => {

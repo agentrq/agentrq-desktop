@@ -425,12 +425,9 @@ fn deliveries(p: &mut Page, ro: bool, cx: &mut Ctx<Page>) -> View {
         request!(r::get_workspaces_id_webhooks_hook_deliveries(&ws, &id).query("limit", 25)),
         cx,
     ) else {
-        return b.child(caption(p, "Deliveries")).child(line(
-            "Loading deliveries…",
-            12.,
-            18.,
-            p.p.quiet,
-        ));
+        return b
+            .child(caption(p, "Deliveries"))
+            .child(ui::loading::pending(&p.path, p.p));
     };
     follow(p, cx);
     let items = list(&log["deliveries"]);

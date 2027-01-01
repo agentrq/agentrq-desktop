@@ -1259,7 +1259,7 @@ impl Desktop {
                 );
             }
             if !self.connection.team_loaded {
-                return header.child(notice.child(text("Loading tasks…", 12., 18., p.quiet)));
+                return header.child(ui::loading::pending(&self.path, p));
             }
             if self.team_shares().is_empty() && self.search_tasks().is_empty() {
                 return header.child(

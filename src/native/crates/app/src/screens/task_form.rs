@@ -759,11 +759,7 @@ pub(super) fn render(
         Ok(data)
     };
     let Some(data) = t.load(demo, load, cx) else {
-        return if t.work.loading {
-            hint("Loading task…", p)
-        } else {
-            t.pending(p)
-        };
+        return t.pending(p);
     };
     let form = base(&t.path).to_owned();
     let original=t.work.originals.entry(form.clone()).or_insert_with(||if editing{data["task"].clone()}else{json!({"allowAllCommands":data["workspace"]["allowAllCommands"],"clearContext":data["workspace"]["clearContextDefault"]})}).clone();

@@ -46,28 +46,24 @@ fn rank(task: &r::Task, q: &str, local: bool) -> Option<u8> {
     None
 }
 impl Finder {
-    fn empty(&self) -> String {
+    fn empty(&self) -> Option<String> {
         let count = self.tasks.len();
         if !self.loaded {
-            return "Loading recent tasks…".into();
+            return None;
         }
         if let Some(error) = &self.error {
-            return error.clone();
+            return Some(error.clone());
         }
         if full_id(&self.query) {
-            return if matches!(self.looked_up.get(&self.query), Some(Some(None))) {
-                "No task with that ID in any of your workspaces."
-            } else {
-                "Looking that ID up across your workspaces…"
-            }
-            .into();
+            return matches!(self.looked_up.get(&self.query), Some(Some(None)))
+                .then(|| "No task with that ID in any of your workspaces.".into());
         }
-        match(self.local,self.query.is_empty()){
+        Some(match(self.local,self.query.is_empty()){
             (true,true)=>"Search the titles and descriptions of every task saved on this device, offline. To reach a task that is not here, paste its ID.".into(),
             (false,true)=>format!("Search the titles of your {count} most recent tasks. To reach a task that is not here, paste its ID."),
             (true,false)=>"No match in the tasks saved on this device. A task you have never opened here was never saved — paste its ID to search every workspace.".into(),
             (false,false)=>format!("No match in your {count} most recent tasks. Title search only covers those — paste a full task ID to search every workspace."),
-        }
+        })
     }
 
     fn refresh(
@@ -249,7 +245,7 @@ impl Desktop {
             ..Default::default()
         }));
         overlay.update(cx, |m, cx| {
-            m.search_results(vec![], state.borrow().empty(), String::new(), cx)
+            m.search_results(vec![], None, String::new(), cx)
         });
         let picker = overlay.downgrade();
         let typing = state.clone();
@@ -355,12 +351,12 @@ fn search_limits_and_id_gate() {
     assert_eq!(rank(&task, "night stars", true), Some(3));
     assert_eq!(rank(&task, "stars", false), None);
     let mut state = Finder::default();
-    assert!(state.empty().contains("Loading"));
+    assert!(state.empty().is_none());
     state.loaded = true;
     state.query = "0oXoxiHerTZ".into();
-    assert!(state.empty().contains("Looking"));
+    assert!(state.empty().is_none());
     state.looked_up.insert(state.query.clone(), Some(None));
-    assert!(state.empty().contains("No task"));
+    assert!(state.empty().unwrap().contains("No task"));
 }
 
 #[tokio::test]

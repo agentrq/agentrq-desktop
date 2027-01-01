@@ -585,37 +585,49 @@ impl Render for Panel {
             let bounds = self.bounds.clone();
             let page = cx.weak_entity();
             panel = panel.child(
-                canvas(
-                    move |b, w, _| {
-                        let s = w.scale_factor();
-                        let unit = |v: Pixels| (f32::from(v) * s).round();
-                        bounds.set(Some(Rect {
-                            position: PhysicalPosition::new(unit(b.origin.x), unit(b.origin.y))
-                                .into(),
-                            size: PhysicalSize::new(
-                                unit(b.size.width).max(1.),
-                                unit(b.size.height).max(1.),
-                            )
-                            .into(),
-                        }))
-                    },
-                    move |_, _, w, _| {
-                        // A click that arrives here missed the page, which still
-                        // holds the keyboard. Take it back before any control
-                        // consumes the click.
-                        w.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
-                            if phase.capture() {
-                                let _ = page.update(cx, |this, _| {
-                                    if let Some(c) = &this.child {
-                                        c.return_focus()
+                div()
+                    .relative()
+                    .w_full()
+                    .flex_1()
+                    .when(
+                        (self.loading && !self.presented) || self.child.is_none(),
+                        |d| d.child(ui::loading::pending("guest", p).absolute().inset_0()),
+                    )
+                    .child(
+                        canvas(
+                            move |b, w, _| {
+                                let s = w.scale_factor();
+                                let unit = |v: Pixels| (f32::from(v) * s).round();
+                                bounds.set(Some(Rect {
+                                    position: PhysicalPosition::new(
+                                        unit(b.origin.x),
+                                        unit(b.origin.y),
+                                    )
+                                    .into(),
+                                    size: PhysicalSize::new(
+                                        unit(b.size.width).max(1.),
+                                        unit(b.size.height).max(1.),
+                                    )
+                                    .into(),
+                                }))
+                            },
+                            move |_, _, w, _| {
+                                // A click that arrives here missed the page, which still
+                                // holds the keyboard. Take it back before any control
+                                // consumes the click.
+                                w.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                                    if phase.capture() {
+                                        let _ = page.update(cx, |this, _| {
+                                            if let Some(c) = &this.child {
+                                                c.return_focus()
+                                            }
+                                        });
                                     }
                                 });
-                            }
-                        });
-                    },
-                )
-                .w_full()
-                .flex_1(),
+                            },
+                        )
+                        .size_full(),
+                    ),
             )
         }
         let right = ui::scale::units(w.viewport_size().width);

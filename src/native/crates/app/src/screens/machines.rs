@@ -300,6 +300,12 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(title)
             .child(o.primary("+   Add machine", cx, code)),
     );
+    if o.data.is_null() {
+        return page
+            .flex_1()
+            .gap_0()
+            .child(ui::loading::pending(&o.route, p));
+    }
     if o.data["enrol"]["code"].is_string() {
         page = page.child(guide(o, cx).mb(px(12.)))
     }

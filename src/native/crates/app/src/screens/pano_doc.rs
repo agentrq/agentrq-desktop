@@ -1352,7 +1352,11 @@ impl Desktop {
                 self.note_reader(doc, false, p, w, cx)
             })
         } else if self.article().loading {
-            page = page.child("Loading the note…")
+            page = page
+                .flex_1()
+                .pb_0()
+                .gap_0()
+                .child(ui::loading::pending(&self.path, p))
         }
         let handle = self.scrolls.entry(format!("{key}/{editing}")).or_default();
         column().h_full().flex_1().min_w_0().child(

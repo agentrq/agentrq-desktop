@@ -33,6 +33,8 @@ impl gpui::EventEmitter<TeamChanged> for Desktop {}
 
 type SubmitProject = std::rc::Rc<dyn Fn(&mut Page, &mut Context<Page>)>;
 pub(crate) struct Page {
+    reads: crate::navigation::Reads,
+    writes: usize,
     project_submit: Option<SubmitProject>,
     pub(super) issue_handles: std::collections::HashMap<String, gpui::FocusHandle>,
     pub(super) project_menu: Option<super::team_project::ProjectMenu>,
@@ -74,6 +76,7 @@ pub(crate) struct Page {
     serial: std::cell::Cell<usize>,
 }
 pub(crate) fn mount(
+    reads: &crate::navigation::Reads,
     draw: Draw,
     path: &str,
     profile: &str,
@@ -128,6 +131,7 @@ pub(crate) fn mount(
             })
             .detach();
         }
+        page.reads = reads.clone();
         page.dark = dark;
         page.p = theme::palette(dark);
         page.compact = window.viewport_size().width < px(1024.);
@@ -135,7 +139,11 @@ pub(crate) fn mount(
         page.small = window.viewport_size().width < px(768.);
     });
     div()
-        .when_else(webhook, |d| d.w_full().flex_none(), |d| d.size_full())
+        .when_else(
+            webhook,
+            |d| d.flex().flex_col().w_full().flex_grow(1.),
+            |d| d.size_full(),
+        )
         .child(view)
 }
 impl Page {
@@ -165,6 +173,8 @@ impl Page {
         dark: bool,
     ) -> Self {
         Page {
+            reads: Default::default(),
+            writes: 0,
             sections: Default::default(),
             scroll: Default::default(),
             team_changed: false,
@@ -246,7 +256,11 @@ impl Render for Page {
                 demo_user()
             };
             let Some(user) = self.read("user", demo, request!(r::get_auth_user()), cx) else {
-                return self.wait(cx);
+                return if id == "V005" {
+                    super::account_settings::pending(self, cx)
+                } else {
+                    self.wait(cx).h_full()
+                };
             };
             if user["license"]["locked"] == true {
                 return super::license_locked::render(self, cx);
@@ -534,7 +548,7 @@ impl Render for Page {
         }
         let webhook = id == "V034" && super::webhooks::selected(&self.path);
         col()
-            .when_else(webhook, |d| d.w_full().flex_none(), |d| d.size_full())
+            .when_else(webhook, |d| d.w_full().flex_grow(1.), |d| d.size_full())
             .when(
                 !webhook
                     && !self.error.is_empty()
@@ -880,6 +894,9 @@ impl Page {
             return;
         };
         let account = s(&self.data["user"]["accountId"]).to_owned();
+        if write {
+            self.writes += 1;
+        }
         self.busy = true;
         let route = self.path.clone();
         let owner = self.desktop.clone();
@@ -950,12 +967,25 @@ impl Page {
             }))
     }
     pub(super) fn invalidate(&mut self, key: &str) {
+        if let Some(path) = self.read_scope(key) {
+            self.reads.remove(&path, key);
+        }
         if let Some(data) = self.data.as_object_mut() {
             data.remove(key);
         }
     }
 
     fn invalidate_reads(&mut self) {
+        // A save or explicit reload must not seed new controls with pre-save values.
+        if let Some(data) = self.data.as_object() {
+            for key in data.keys() {
+                if !matches!(key.as_str(), "user" | "accounts" | "github" | "gitlab")
+                    && let Some(path) = self.read_scope(key)
+                {
+                    self.reads.remove(&path, key);
+                }
+            }
+        }
         if let Some(data) = self.data.as_object_mut() {
             data.retain(|key, _| key == "user");
         }
@@ -1037,49 +1067,145 @@ impl Page {
         }
         if self.error.is_empty() {
             let key = key.to_owned();
-            // A read is not an action of the person's: "Saved" stays up while
-            // the page it saved loads again.
+            let scope = self.read_scope(&key);
+            if let Some(path) = scope.as_ref()
+                && let Some(value) = self.reads.get(path, &key)
+            {
+                self.data[&key] = value.clone();
+                self.recheck(path.clone(), key, value.clone(), work, cx);
+                return Some(value);
+            }
             let said = self.message.clone();
             self.execute(
                 false,
                 work,
                 |_, _, _| {},
-                move |page, value, _| page.data[key] = value,
+                move |page, value, _| {
+                    page.remember(&key, &value);
+                    page.data[key] = value;
+                },
                 cx,
             );
             self.message = said;
         }
         None
     }
+    pub(super) fn remember(&self, key: &str, value: &Value) {
+        if value["waiting"] != true
+            && let Some(path) = self.read_scope(key)
+        {
+            self.reads.put(&path, key, value);
+        }
+    }
+
+    fn read_scope(&self, field: &str) -> Option<String> {
+        // Never replay invitation tokens, callback results or newly issued secrets.
+        let id = crate::router::resolve(&self.path).main;
+        if self.demo
+            || !matches!(
+                id,
+                "V005" | "V034" | "AV004" | "AV005" | "AV006" | "AV016" | "AV017"
+            )
+        {
+            return None;
+        }
+        let shared = matches!(
+            field,
+            "user"
+                | "github"
+                | "gitlab"
+                | "accounts"
+                | "settings"
+                | "team"
+                | "roster"
+                | "members"
+                | "pending"
+                | "issue-key"
+                | "detail"
+        );
+        Some(if shared {
+            self.path
+                .split(['?', '#'])
+                .next()
+                .unwrap_or_default()
+                .into()
+        } else {
+            self.path.clone()
+        })
+    }
+
+    fn recheck<F: Future<Output = client::api::Result<Value>> + Send + 'static>(
+        &self,
+        path: String,
+        key: String,
+        before: Value,
+        work: impl FnOnce(Api, String) -> F + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = cx.try_global::<terminal::SessionClient>() else {
+            return;
+        };
+        let api = session.0.clone();
+        let account = s(&self.data["user"]["accountId"]).to_owned();
+        let writes = self.writes;
+        cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?
+                        .block_on(work(api, account))
+                })
+                .await;
+            let _ = weak.update(cx, |page, cx| {
+                if page.writes != writes || page.data.get(&key) != Some(&before) {
+                    return;
+                }
+                match result {
+                    Ok(fresh) => {
+                        if fresh["waiting"] == true {
+                            return;
+                        }
+                        page.reads.put(&path, &key, &fresh);
+                        if fresh != before {
+                            if key == "org" {
+                                page.selects.retain(|k, _| !k.starts_with("role-"));
+                            }
+                            page.data[key] = fresh;
+                            cx.notify();
+                        }
+                    }
+                    Err(client::api::Error::Network(_) | client::api::Error::Timeout) => {}
+                    Err(e) => {
+                        page.invalidate(&key);
+                        page.failed(e);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn wait(&self, cx: &Context<Self>) -> Div {
+        if self.error.is_empty() {
+            return ui::loading::pending(&self.path, self.p).px(px(16.));
+        }
         col()
             .size_full()
             .items_center()
             .justify_center()
             .gap(px(16.))
-            .when(self.error.is_empty(), |d| {
-                d.child(
-                    line("Loading…", 14., 20., self.p.quiet)
-                        .flex()
-                        .id("account-loading")
-                        .role(Role::Status)
-                        .aria_label("Loading…")
-                        .items_center()
-                        .gap(px(8.))
-                        .child(ui::motion::spinner(self.p.quiet)),
-                )
-            })
-            .when(!self.error.is_empty(), |d| {
-                d.child(
-                    line(self.error.clone(), 14., 20., 0xef4444)
-                        .id("load-error")
-                        .role(Role::Alert)
-                        .aria_label(self.error.clone())
-                        .a11y_synthetic_children(ui::rows::alert),
-                )
-                .child(self.button("Try again", cx, |page, _, _| page.error.clear()))
-                .child(self.link("Go to Tasks", "/", cx))
-            })
+            .child(
+                line(self.error.clone(), 14., 20., 0xef4444)
+                    .id("load-error")
+                    .role(Role::Alert)
+                    .aria_label(self.error.clone())
+                    .a11y_synthetic_children(ui::rows::alert),
+            )
+            .child(self.button("Try again", cx, |page, _, _| page.error.clear()))
+            .child(self.link("Go to Tasks", "/", cx))
     }
     pub fn center(&self, body: Div) -> Div {
         col().size_full().child(
