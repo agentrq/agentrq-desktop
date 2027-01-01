@@ -218,12 +218,11 @@ fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
             cx,
         );
     });
-    let confirming = t.work.get("confirm") == "delete-skill";
+
     let mut body = column()
         .gap(px(8.))
         .child(
             row()
-                .when(confirming, |d| d.flex_col())
                 .items_start()
                 .gap(px(8.))
                 .child(
@@ -232,12 +231,12 @@ fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
                         .font_family(ui::fonts::system_mono())
                         .min_w_0()
                         .truncate()
-                        .when(!confirming, |d| d.flex_1()),
+                        .flex_1(),
                 )
                 .when(skill["locallyModified"] == true, |d| {
                     d.child(caption("Modified locally", p))
                 })
-                .child(delete.min_w_0().when(confirming, |d| d.w_full())),
+                .child(delete.min_w_0()),
         )
         .when(!string(skill, "description").is_empty(), |d| {
             d.child(text(

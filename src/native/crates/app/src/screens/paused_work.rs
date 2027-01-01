@@ -337,56 +337,39 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 let label = if rotate { "New secret" } else { "Disconnect" };
                 let confirm = format!("{group}-{id}");
                 if t.work.get("confirm") == confirm {
-                    let (question, message) = if rotate {
-                        (
-                            "Give the address a new secret?",
-                            format!(
-                                "The address of {title} stops working at once. Until the service has the new one, its requests are not saved."
-                            ),
+                    let message = if rotate {
+                        format!(
+                            "The address of {title} stops working at once. Until the service has the new one, its requests are not saved."
                         )
                     } else {
-                        (
-                            "Disconnect Slack?",
-                            format!(
-                                "#{title} stops reaching {name}. You can connect it again in the workspace's settings."
-                            ),
+                        format!(
+                            "#{title} stops reaching {name}. You can connect it again in the workspace's settings."
                         )
                     };
-                    line = line
-                        .flex_col()
-                        .items_start()
-                        .child(caption(question, p))
-                        .child(hint(message, p));
-                    line = line
-                        .child(chip("Cancel", false, p, cx, |t, _, _| {
-                            t.work.set("confirm", "")
-                        }))
-                        .child(chip(label, true, p, cx, move |t, _, cx| {
-                            t.work.set("confirm", "");
-                            if rotate {
-                                let hook = id.clone();
-                                t.save(
-                                    call!(r::post_hooks_registrations_id_rotate_token(&id)),
-                                    move |t, v, _| {
-                                        t.visit(format!("/events/hooks/{hook}"));
-                                        t.new_hook_url = v["urlWithToken"]
-                                            .as_str()
-                                            .map(|url| (hook.clone(), url.to_owned()));
-                                        t.toast = Some(
-                                            "New secret made. The old address no longer works."
-                                                .into(),
-                                        );
-                                    },
-                                    cx,
-                                )
-                            } else {
-                                t.save(
-                                    call!(r::delete_workspaces_id_slack(&id)),
-                                    |t, _, _| t.toast = Some("Disconnected".into()),
-                                    cx,
-                                )
-                            }
-                        }))
+                    line = line.child(warning(t, confirm, label, message, p, cx, move |t, cx| {
+                        if rotate {
+                            let hook = id.clone();
+                            t.save(
+                                call!(r::post_hooks_registrations_id_rotate_token(&id)),
+                                move |t, v, _| {
+                                    t.visit(format!("/events/hooks/{hook}"));
+                                    t.new_hook_url = v["urlWithToken"]
+                                        .as_str()
+                                        .map(|url| (hook.clone(), url.to_owned()));
+                                    t.toast = Some(
+                                        "New secret made. The old address no longer works.".into(),
+                                    );
+                                },
+                                cx,
+                            )
+                        } else {
+                            t.save(
+                                call!(r::delete_workspaces_id_slack(&id)),
+                                |t, _, _| t.toast = Some("Disconnected".into()),
+                                cx,
+                            )
+                        }
+                    }))
                 } else {
                     line = line.child(chip(label, false, p, cx, move |t, _, _| {
                         t.work.set("confirm", &confirm)

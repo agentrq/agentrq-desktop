@@ -58,6 +58,7 @@ pub(crate) use workspace_settings::{
 
 #[derive(Default)]
 pub(super) struct Pages {
+    pub(super) confirmation: std::cell::Cell<Option<Div>>,
     terminals: [terminal_text::TerminalText; 2],
     reader: skills::Reader,
     list_poll: Option<u64>,
@@ -942,7 +943,10 @@ fn warning(
     cx: &Cx,
     run: impl Fn(&mut Desktop, &mut Cx) + 'static,
 ) -> Div {
-    use ui::forms::Action;
+    use ui::{
+        confirmation::{Confirmation, Variant},
+        forms::Action,
+    };
     let key = key.into();
     if t.work.get("confirm") != key {
         return div().child(Action::QuietDanger.render(
@@ -956,115 +960,83 @@ fn warning(
             }),
         ));
     }
-    column()
-        .gap(px(12.))
-        .child(text(message, 13., 20., p.ink).whitespace_normal())
-        .child(
-            actions()
-                .justify_end()
-                .child(Action::Cancel.render(
-                    "cancel-confirm",
-                    "Cancel",
-                    p,
-                    false,
-                    cx.listener(|t, _, _, cx| {
-                        t.work.set("confirm", "");
-                        cx.notify()
-                    }),
-                ))
-                .child(Action::Danger.render(
-                    "proceed",
-                    label,
-                    p,
-                    t.work.saving,
-                    cx.listener(move |t, _, _, cx| {
-                        if t.work.get("confirm") != key {
-                            return;
-                        }
-                        t.work.set("confirm", "");
-                        run(t, cx);
-                        cx.notify()
-                    }),
-                )),
-        )
+    let (title, submit) = match key.as_str() {
+        "archive" => ("Archive Workspace", label),
+        "purge" => ("Purge Workspace", label),
+        "reset" => ("Reset Workspace ID", label),
+        "skip" => ("Some Files Could Not Be Copied", label),
+        "stop-sync" => ("Stop syncing", "Stop"),
+        "delete-skill" => ("Delete Skill", label),
+        "disconnect-gitlab" => ("Disconnect GitLab", label),
+        _ if key.starts_with("disconnect-github-") => ("Disconnect GitHub", label),
+        _ if key.starts_with("hooks-") => ("Give the address a new secret?", label),
+        _ if key.starts_with("slackChannels-") => ("Disconnect Slack?", label),
+        _ => (label, label),
+    };
+    let variant = if key == "archive" {
+        Variant::Warning
+    } else {
+        Variant::Danger
+    };
+    let content = Confirmation::new(variant, title, p, t.work.compact).prompt(
+        message,
+        submit,
+        t.work.saving,
+        cx,
+        |t, _| t.work.set("confirm", ""),
+        move |t, cx| {
+            if t.work.get("confirm") != key || t.work.saving {
+                return;
+            }
+            t.work.set("confirm", "");
+            run(t, cx)
+        },
+    );
+    t.work.confirmation.set(Some(
+        div()
+            .flex()
+            .justify_center()
+            .w_full()
+            .max_h_full()
+            .child(ui::overlay::dialog(
+                div()
+                    .id("workspace-confirmation")
+                    .role(Role::Dialog)
+                    .aria_label(title)
+                    .occlude()
+                    .overflow_y_scroll()
+                    .max_w(px(448.))
+                    .max_h_full()
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(p.stage))
+                    .rounded(px(4.))
+                    .shadow(ui::theme::shadow_2xl())
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(content),
+            )),
+    ));
+    div()
 }
-
+impl Desktop {
+    pub(super) fn cancel_work_confirmation(&mut self) {
+        self.work.set("confirm", "")
+    }
+}
 fn confirm(
     t: &Desktop,
     id: &str,
-    label: &str,
+    label: &'static str,
     p: Palette,
     cx: &Cx,
     run: impl Fn(&mut Desktop, &mut Cx) + 'static,
 ) -> Div {
-    let key = id.to_owned();
-    let mut line = actions().id(format!("confirm-{id}"));
-    if matches!(id, "delete" | "archive" | "reset" | "reset-anyway") {
-        use ui::forms::Action;
-        let action = match id {
-            "archive" => "Archive",
-            "reset" => "Reset ID",
-            "reset-anyway" => "Reset anyway",
-            _ => "Delete",
-        };
-        if t.work.get("confirm") == id {
-            line = line
-                .child(Action::Cancel.render(
-                    "cancel-delete",
-                    "Cancel",
-                    p,
-                    false,
-                    cx.listener(|t, _, _, cx| {
-                        t.work.set("confirm", "");
-                        cx.notify()
-                    }),
-                ))
-                .child(Action::Danger.render(
-                    format!("confirm-{id}-action"),
-                    action,
-                    p,
-                    false,
-                    cx.listener(move |t, _, _, cx| {
-                        t.work.set("confirm", "");
-                        run(t, cx);
-                        cx.notify()
-                    }),
-                ));
-        } else {
-            line = line.child(Action::QuietDanger.render(
-                format!("ask-{id}"),
-                label,
-                p,
-                false,
-                cx.listener(move |t, _, _, cx| {
-                    t.work.set("confirm", &key);
-                    cx.notify()
-                }),
-            ))
-        }
-        return div().child(line);
-    }
-    if t.work.get("confirm") == id {
-        line = line
-            .child(chip("Cancel", false, p, cx, |t, _, _| {
-                t.work.set("confirm", "")
-            }))
-            .child(chip(
-                format!("Confirm {label}"),
-                true,
-                p,
-                cx,
-                move |t, _, cx| {
-                    t.work.set("confirm", "");
-                    run(t, cx)
-                },
-            ))
-    } else {
-        line = line.child(chip(label, false, p, cx, move |t, _, _| {
-            t.work.set("confirm", &key)
-        }))
-    }
-    div().child(line)
+    let message = match id {
+        "remove-skill" => "Delete this skill and all its files?".to_owned(),
+        "remove-file" => "Delete this file from the skill?".to_owned(),
+        _ => format!("Remove the preset '{id}'?"),
+    };
+    warning(t, format!("confirm-{id}"), label, message, p, cx, run)
 }
 fn saved(t: &mut Desktop, _: Value, _: &mut Cx) {
     t.toast = Some("Saved".into())

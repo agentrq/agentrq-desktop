@@ -2183,9 +2183,40 @@ impl Render for Desktop {
         if let Some(popup) = self.popup {
             self.picker(popup, p, w, cx)
         }
-        let scope = self
-            .navigation
-            .layer(self.popup, self.preview.is_some(), w, cx);
+        let work_confirmation = self.work.confirmation.take();
+        let scope = self.navigation.layer(
+            self.popup,
+            self.preview.is_some() || work_confirmation.is_some(),
+            w,
+            cx,
+        );
+        if let (Some(card), Some(focus)) = (work_confirmation, scope.as_ref()) {
+            frame = frame.child(
+                column()
+                    .id("work-confirmation-layer")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .track_focus(focus)
+                    .items_center()
+                    .justify_center()
+                    .p(px(16.))
+                    .bg(rgba(0x10182899))
+                    .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
+                        if e.keystroke.key == "escape" {
+                            t.cancel_work_confirmation();
+                            cx.notify()
+                        }
+                        cx.stop_propagation()
+                    }))
+                    .on_click(cx.listener(|t, _, _, cx| {
+                        t.cancel_work_confirmation();
+                        cx.stop_propagation();
+                        cx.notify()
+                    }))
+                    .child(card),
+            );
+        }
         if let Some(crate::attachment::Document {
             name,
             preview,
