@@ -452,6 +452,7 @@ impl Desktop {
                 self.board.spaces.iter().find(|w| {
                     !name.is_empty()
                         && w.parent.is_empty()
+                        && !self.board.archived.contains(&w.id)
                         && w.name.trim().to_lowercase() == name.trim().to_lowercase()
                 })
             }) {
@@ -517,7 +518,14 @@ impl Desktop {
             let mut avatars = row();
             for share in &shares {
                 let owner = share.owner.as_ref();
-                let label = owner.and_then(|o| o.name.as_deref()).unwrap_or_default();
+                let label = owner
+                    .and_then(|o| {
+                        o.name
+                            .as_deref()
+                            .filter(|n| !n.is_empty())
+                            .or(o.additional.get("email").and_then(|v| v.as_str()))
+                    })
+                    .unwrap_or_default();
                 if let Some(o) = owner
                     && owners.insert(&o.user_id)
                     && owners.len() <= 3
@@ -762,8 +770,12 @@ impl Desktop {
                 .overflow_y_scroll();
             if !closed && team_mode {
                 nav = nav
-                    .child(link("Tasks", &format!("{}/tasks/active", self.team()), TASKS).mt_0())
-                    .child(link("Pano", &format!("{}/pano", self.team()), PANO))
+                    .child(link("Pano", &format!("{}/pano", self.team()), PANO).mt_0())
+                    .child(link(
+                        "Tasks",
+                        &format!("{}/tasks/active", self.team()),
+                        TASKS,
+                    ))
                     .when(team_projects, |d| d.child(project_link()));
             } else if !closed {
                 nav = nav

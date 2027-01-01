@@ -100,6 +100,7 @@ impl Desktop {
         }
         self.announcements.clear();
         self.navigation = Default::default();
+        self.team_extra = 0;
         self.cancel_voice();
         self.request += 1;
         self.work.leave();

@@ -143,7 +143,7 @@ pub struct Desktop {
     navigation: keyboard::Navigation,
     popup: Option<Popup>,
     workspace_menu: workspace_menu::State,
-    team_filter: task_list::Selection,
+    team_extra: usize,
     cloning: task_detail::CloneTask,
     selected: Key,
     // The record a menu was opened on. A task list reads its own tasks, and
@@ -538,7 +538,7 @@ impl Desktop {
             navigation: Default::default(),
             popup: None,
             workspace_menu: Default::default(),
-            team_filter: Default::default(),
+            team_extra: 0,
             cloning: Default::default(),
             selected: Default::default(),
             picked: None,

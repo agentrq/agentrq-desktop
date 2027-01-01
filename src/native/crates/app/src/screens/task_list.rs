@@ -114,138 +114,204 @@ impl Dimension {
             Workspace => "All workspaces",
         }
     }
-    fn key(self, task: &Task) -> &str {
+    fn query(self) -> &'static str {
         match self {
-            Member => &task.owner,
-            Workspace => &task.key.space,
+            Member => "member",
+            Workspace => "workspace",
         }
     }
 }
-#[derive(Default)]
-pub(super) struct Selection {
-    team: String,
-    member: String,
-    workspace: String,
-}
-impl Selection {
-    pub(super) fn selected(&self, by: Dimension) -> &str {
-        match by {
-            Member => &self.member,
-            Workspace => &self.workspace,
+
+fn with_filter(path: &str, by: Dimension, value: &str) -> String {
+    let (page, hash) = path.split_at(path.find('#').unwrap_or(path.len()));
+    let (page, query) = page.split_once('?').unwrap_or((page, ""));
+    let mut fields = url::form_urlencoded::Serializer::new(String::new());
+    for (name, val) in url::form_urlencoded::parse(query.as_bytes()) {
+        if name != by.query() {
+            fields.append_pair(&name, &val);
         }
     }
-    fn set(&mut self, by: Dimension, value: String) {
-        match by {
-            Member => self.member = value,
-            Workspace => self.workspace = value,
-        }
+    if !value.is_empty() {
+        fields.append_pair(by.query(), value);
     }
-    fn accepts(&self, task: &Task) -> bool {
-        [Member, Workspace]
-            .into_iter()
-            .all(|by| self.selected(by).is_empty() || self.selected(by) == by.key(task))
-    }
-    pub(super) fn enter(&mut self, team: &str) {
-        if self.team != team {
-            *self = Self {
-                team: team.to_owned(),
-                ..Default::default()
-            };
-        }
+    let query = fields.finish();
+    if query.is_empty() {
+        format!("{page}{hash}")
+    } else {
+        format!("{page}?{query}{hash}")
     }
 }
+
+const TEAM_PAGE: usize = 10;
+fn page_rows(rows: &mut Vec<usize>, left: &mut usize) -> bool {
+    let more = rows.len() > *left;
+    rows.truncate(*left);
+    *left -= rows.len();
+    more
+}
+
 #[test]
-fn member_and_workspace_are_scoped_to_one_team() {
-    let mut selection = Selection::default();
-    selection.enter("sky");
-    let task = Task {
-        owner: "Kai".into(),
-        key: Key {
-            space: "w".into(),
-            id: "t".into(),
-        },
-        ..Default::default()
-    };
-    assert!(selection.accepts(&task));
-    selection.set(Member, "Kai".into());
-    selection.set(Workspace, "other".into());
-    selection.enter("sky");
-    assert!(!selection.accepts(&task));
-    selection.set(Workspace, "w".into());
-    assert!(selection.accepts(&task));
-    selection.set(Member, "Ola".into());
-    assert!(!selection.accepts(&task));
-    selection.enter("sea");
-    assert!(selection.accepts(&task));
+fn team_filters_preserve_each_other_and_the_current_view() {
+    let path = "/teams/a/kanban?member=42&workspace=Lab#card";
+    let edit = with_filter(path, Workspace, "A & B");
+    assert_eq!(edit, "/teams/a/kanban?member=42&workspace=A+%26+B#card");
+    assert_eq!(
+        with_filter(&edit, Member, ""),
+        "/teams/a/kanban?workspace=A+%26+B#card"
+    );
+    assert_eq!(
+        with_filter("/teams/a/tasks/active?member=42", Member, ""),
+        "/teams/a/tasks/active"
+    );
+    let mut left = TEAM_PAGE;
+    assert!(!page_rows(&mut vec![0; 7], &mut left));
+    let mut rows = vec![1, 2, 3, 4];
+    assert!(page_rows(&mut rows, &mut left));
+    assert_eq!(rows, [1, 2, 3]);
+    assert_eq!(left, 0);
+}
+fn owner_label(owner: &client::routes::TeamOwner) -> &str {
+    owner
+        .name
+        .as_deref()
+        .filter(|v| !v.is_empty())
+        .or(owner.additional.get("email").and_then(|v| v.as_str()))
+        .or(owner.user_id.as_deref())
+        .unwrap_or_default()
 }
 #[gpui::test]
-fn team_filter_images_only_identify_specific_choices(_cx: &mut gpui::TestAppContext) {
-    let app = Desktop::new("/teams/red/tasks/active".into(), true, false);
-    let task = &app.search_tasks()[0];
+fn team_filters_distinguish_namesakes_and_include_idle_owners(_cx: &mut gpui::TestAppContext) {
+    let mut app = Desktop::new("/teams/red/tasks/active".into(), true, false);
+    let spaces = app.connection.shares.get_mut("red").unwrap();
+    spaces[1].owner.as_mut().unwrap().name = Some("Kai Patel".into());
+    spaces[1].shared_name = Some(" observatory ".into());
+    let mut empty = spaces[1].clone();
+    empty.id = Some("idle".into());
+    empty.name = Some("Studio".into());
+    empty.shared_name = None;
+    spaces.push(empty);
+    assert_eq!(app.team_choices(Member).len(), 3);
+    assert_eq!(app.team_choices(Workspace), ["", "Observatory", "Studio"]);
+    assert_eq!(app.team_label(Member, "u1"), "Kai Patel");
+    assert!(app.team_matches(&app.search_tasks()[0], "u0", "OBSERVATORY"));
+    assert!(!app.team_matches(&app.search_tasks()[1], "u0", ""));
+    assert!(!app.team_matches(&app.search_tasks()[0], "", "Studio"));
     for by in [Member, Workspace] {
         assert!(app.filter_avatar(by, "", theme::LIGHT).is_none());
         assert!(app.filter_avatar(by, "missing", theme::LIGHT).is_none());
-        assert!(app.filter_avatar(by, by.key(task), theme::LIGHT).is_some());
+        assert!(
+            app.filter_avatar(by, app.team_choices(by)[1], theme::LIGHT)
+                .is_some()
+        );
     }
 }
+
 impl Desktop {
+    fn team_matches(&self, task: &Task, member: &str, workspace: &str) -> bool {
+        if member.is_empty() && workspace.is_empty() {
+            return true;
+        }
+        let share = self
+            .team_shares()
+            .iter()
+            .find(|s| s.id.as_ref() == Some(&task.key.space));
+        let owner = if task.owner_id.is_empty() {
+            share
+                .and_then(|s| s.owner.as_ref()?.user_id.as_deref())
+                .unwrap_or_default()
+        } else {
+            &task.owner_id
+        };
+        (member.is_empty() || member == owner)
+            && (workspace.is_empty()
+                || share.is_some_and(|s| {
+                    sidebar::shared_name(s).to_lowercase() == workspace.trim().to_lowercase()
+                }))
+    }
+    fn team_choices(&self, by: Dimension) -> Vec<&str> {
+        let mut seen = std::collections::HashSet::new();
+        let mut choices: Vec<_> = self
+            .team_shares()
+            .iter()
+            .filter_map(|s| match by {
+                Member => s.owner.as_ref()?.user_id.as_deref(),
+                Workspace => Some(sidebar::shared_name(s)),
+            })
+            .filter(|key| {
+                !key.is_empty()
+                    && seen.insert(if by == Workspace {
+                        key.to_lowercase()
+                    } else {
+                        key.to_string()
+                    })
+            })
+            .collect();
+        choices.sort_by_cached_key(|key| self.team_label(by, key).to_lowercase());
+        choices.insert(0, "");
+        choices
+    }
     pub(super) fn team_label<'a>(&'a self, by: Dimension, key: &'a str) -> &'a str {
         if key.is_empty() {
             by.all()
-        } else if by == Workspace {
+        } else if by == Member {
             self.team_shares()
                 .iter()
-                .find(|w| w.id.as_deref() == Some(key))
-                .map(sidebar::shared_name)
-                .or_else(|| self.board.space(key).map(|s| s.name.as_str()))
+                .filter_map(|s| s.owner.as_ref())
+                .find(|o| o.user_id.as_deref() == Some(key))
+                .map(owner_label)
                 .unwrap_or(key)
         } else {
             key
         }
     }
-    fn filter_avatar(&self, by: Dimension, key: &str, p: Palette) -> Option<Stateful<Div>> {
+    pub(super) fn filter_avatar(&self, by: Dimension, key: &str, p: Palette) -> Option<Div> {
         if key.is_empty() {
             return None;
         }
-        let task = self.search_tasks().iter().find(|t| by.key(t) == key)?;
-        Some(ui::rows::avatar(
-            &task.owner,
-            p,
-            16.,
-            self.picture(&task.owner_picture),
-        ))
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = row();
+        for share in self.team_shares() {
+            let Some(owner) = &share.owner else { continue };
+            if match by {
+                Member => owner.user_id.as_deref() != Some(key),
+                Workspace => sidebar::shared_name(share).to_lowercase() != key.to_lowercase(),
+            } || !seen.insert(&owner.user_id)
+            {
+                continue;
+            }
+            if seen.len() <= 3 {
+                stack = stack.child(
+                    div()
+                        .id(("filter-person", seen.len()))
+                        .when(seen.len() > 1, |d| d.ml(px(-4.)))
+                        .child(ui::rows::avatar(
+                            owner_label(owner),
+                            p,
+                            16.,
+                            owner.picture.as_deref().and_then(|url| self.picture(url)),
+                        )),
+                );
+            }
+        }
+        if seen.len() > 3 {
+            stack = stack.child(text(format!("+{}", seen.len() - 3), 10., 14., p.quiet))
+        }
+        (!seen.is_empty()).then_some(stack)
     }
     pub(super) fn team_options(&self, by: Dimension, p: Palette, cx: &Context<Self>) -> Div {
-        let keys = self
-            .search_tasks()
-            .iter()
-            .filter(|task| !self.demo || matches!(task.key.id.as_str(), "t0" | "t1"))
-            .map(|t| {
-                if by == Workspace && !self.demo {
-                    self.team_label(by, &t.key.space)
-                } else {
-                    by.key(t)
-                }
-            })
-            .chain([""])
-            .collect::<std::collections::BTreeSet<_>>();
+        let selected = screens::account::query(&self.path, by.query());
         let mut options = column();
-        for (i, key) in keys.into_iter().enumerate() {
+        for (i, key) in self.team_choices(by).into_iter().enumerate() {
             let name = self.team_label(by, key).to_owned();
-            let value = key.to_owned();
+            let path = with_filter(&self.path, by, key);
             options = options.child(
                 button(("team-filter", i), name.clone(), p, cx, move |t, _, _| {
-                    if by == Workspace && !t.demo {
-                        let path = t.path.split('?').next().unwrap_or_default();
-                        t.visit(format!("{path}{}", sidebar::workspace_query(&value)));
-                    } else {
-                        t.team_filter.set(by, value.clone());
-                    }
+                    t.visit(path.clone());
                     t.dismiss();
                 })
                 .min_h(px(32.))
                 .px(px(8.))
-                .when(key == self.team_filter.selected(by), |d| d.bg(rgb(p.hover)))
+                .when(key == selected, |d| d.bg(rgb(p.hover)))
                 .when_some(self.filter_avatar(by, key, p), |d, photo| {
                     d.gap(px(6.)).child(photo)
                 })
@@ -257,14 +323,17 @@ impl Desktop {
 
     pub(super) fn tasks(&mut self, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
         let team = !self.team().is_empty();
-        self.team_filter
-            .enter(screens::account::team_path(&self.path));
+        let member = screens::account::query(&self.path, "member");
         let shared = if team {
             screens::account::query(&self.path, "workspace")
         } else {
             String::new()
         };
-        let suffix = sidebar::workspace_query(&shared);
+        let suffix = if team {
+            with_filter(&sidebar::workspace_query(&shared), Member, &member)
+        } else {
+            String::new()
+        };
         let filter = filter(&self.path);
         let heading = match filter {
             _ if !shared.is_empty() => shared.clone(),
@@ -378,10 +447,10 @@ impl Desktop {
                 })
                 .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)));
             for by in [Member, Workspace] {
-                let selected = if by == Workspace && !shared.is_empty() {
+                let selected = if by == Workspace {
                     shared.as_str()
                 } else {
-                    self.team_filter.selected(by)
+                    member.as_str()
                 };
                 let label = self.team_label(by, selected);
                 toolbar = toolbar.child(
@@ -462,6 +531,8 @@ impl Desktop {
         let mut items = Vec::new();
         let mut position = 0;
         let tasks = self.search_tasks();
+        let mut left = TEAM_PAGE + self.team_extra;
+        let mut more = false;
         for &status in groups(filter) {
             let mut rows: Vec<_> = tasks
                 .iter()
@@ -475,18 +546,16 @@ impl Desktop {
                 })
                 .filter(|(_, t)| {
                     !team
-                        || ((shared.is_empty()
-                            || self.team_shares().iter().any(|w| {
-                                w.id.as_ref() == Some(&t.key.space)
-                                    && sidebar::shared_name(w) == shared
-                            }))
-                            && self.team_filter.accepts(t)
+                        || (self.team_matches(t, &member, &shared)
                             && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1")))
                 })
                 .map(|(i, _)| i)
                 .collect();
             if matches!(status, "notstarted" | "ongoing" | "blocked") {
                 rows.sort_by(|a, b| tasks[*a].order.total_cmp(&tasks[*b].order));
+            }
+            if team {
+                more |= page_rows(&mut rows, &mut left);
             }
             if rows.is_empty()
                 && (matches!(status, "blocked" | "rejected")
@@ -504,7 +573,8 @@ impl Desktop {
             .team()
             .is_empty()
             .then(|| self.board.pages.get(filter).copied().flatten())
-            .flatten();
+            .flatten()
+            .or_else(|| more.then_some(0));
         let count = items.len() + usize::from(next.is_some());
         let base = format!("{}/tasks/{}", self.team(), crate::model::filter(&self.path));
         let mut stops: Vec<_> = items
@@ -568,7 +638,11 @@ impl Desktop {
                         .when(narrow, |d| d.pb(px(80.)))
                         .child(
                             button("next-page", "Load More", p, cx, move |t, _, _| {
-                                t.dispatch(Command::Page(name.clone(), next.unwrap()))
+                                if team {
+                                    t.team_extra += TEAM_PAGE;
+                                } else {
+                                    t.dispatch(Command::Page(name.clone(), next.unwrap()))
+                                }
                             })
                             .when_some(this.navigation.target("next-page"), |d, h| d.track_focus(h))
                             .on_key_down(navigate)
@@ -602,7 +676,12 @@ impl Desktop {
                         this.board.space(&task.key.space)
                     };
                     let name = if team {
-                        this.team_label(Workspace, &task.key.space)
+                        this.team_shares()
+                            .iter()
+                            .find(|w| w.id.as_ref() == Some(&task.key.space))
+                            .map(sidebar::shared_name)
+                            .or_else(|| space.map(|s| s.name.as_str()))
+                            .unwrap_or("Workspace")
                     } else {
                         space.map_or(task.key.space.as_str(), |s| &s.name)
                     };

@@ -41,6 +41,7 @@ impl Scope {
             ["", "teams", id, "kanban"] => Self {
                 team: id.to_string(),
                 shared: screens::account::query(path, "workspace"),
+                member: screens::account::query(path, "member"),
                 ..Default::default()
             },
             _ => Self::default(),
@@ -480,21 +481,7 @@ impl Desktop {
         }
     }
     pub(super) fn kanban_page(&mut self, p: Palette, compact: bool, cx: &mut Context<Self>) -> Div {
-        let mut scope = Scope::resolve(&self.path, &self.board);
-        if !scope.team.is_empty() {
-            self.team_filter
-                .enter(screens::account::team_path(&self.path));
-            let name = self.team_filter.selected(task_list::Dimension::Member);
-            if !name.is_empty() {
-                scope.member = self
-                    .team_shares()
-                    .iter()
-                    .filter_map(|w| w.owner.as_ref())
-                    .find(|o| o.name.as_deref() == Some(name))
-                    .and_then(|o| o.user_id.clone())
-                    .unwrap_or_default();
-            }
-        }
+        let scope = Scope::resolve(&self.path, &self.board);
         let chat = self.path.contains("/chat/");
         if compact && chat {
             return div();
@@ -2186,11 +2173,12 @@ impl Desktop {
         if global && !self.team().is_empty() {
             use task_list::Dimension::*;
             let shared = screens::account::query(&self.path, "workspace");
+            let member = screens::account::query(&self.path, "member");
             for by in [Member, Workspace] {
                 let value = if by == Workspace {
                     shared.as_str()
                 } else {
-                    self.team_filter.selected(by)
+                    member.as_str()
                 };
                 let name = self.team_label(by, value).to_owned();
                 head = head.child(
@@ -2203,6 +2191,8 @@ impl Desktop {
                     .border_1()
                     .border_color(rgb(p.line))
                     .rounded(px(8.))
+                    .gap(px(6.))
+                    .children(self.filter_avatar(by, value, p))
                     .child(text(name, 12., 16., p.button).truncate()),
                 );
             }
