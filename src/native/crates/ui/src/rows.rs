@@ -42,11 +42,17 @@ pub fn status_message(
         .a11y_synthetic_children(if urgent { alert } else { announce })
 }
 
-/// An opaque ring leaves both the fill and the layout of the button intact.
+/// Ring a button inside its edge, so its fill and its layout stay as they are.
+/// An outer shadow is painted beneath the whole button, which turns one without
+/// a fill into a solid block. Later layers cover earlier ones.
 pub fn focus_ring(s: StyleRefinement) -> StyleRefinement {
     s.shadow(vec![
-        BoxShadow::new(px(0.), px(0.), rgb(0xffffff).into()).spread_radius(px(1.)),
-        BoxShadow::new(px(0.), px(0.), rgb(0x1463d6).into()).spread_radius(px(3.)),
+        BoxShadow::new(px(0.), px(0.), rgb(0xffffff).into())
+            .spread_radius(px(3.))
+            .inset(),
+        BoxShadow::new(px(0.), px(0.), rgb(0x1463d6).into())
+            .spread_radius(px(2.))
+            .inset(),
     ])
 }
 
@@ -848,8 +854,15 @@ impl Feedback {
 
 #[cfg(test)]
 mod tests {
-    use super::once;
+    use super::{focus_ring, once};
     use gpui::{ClickEvent, MouseClickEvent, MouseDownEvent, MouseUpEvent};
+    #[test]
+    fn a_focus_ring_stays_inside_the_button() {
+        let ring = focus_ring(Default::default()).box_shadow.unwrap();
+        assert!(!ring.is_empty() && ring.iter().all(|layer| layer.inset));
+        // The last layer is on top, so the contrast line must come first.
+        assert!(ring[0].spread_radius > ring[1].spread_radius);
+    }
     #[gpui::test]
     fn a_double_click_answers_once(cx: &mut gpui::TestAppContext) {
         let count = std::rc::Rc::new(std::cell::Cell::new(0));
