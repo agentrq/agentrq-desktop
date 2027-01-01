@@ -28,6 +28,7 @@ pub enum ToolState {
     Complete,
 }
 pub struct Tool {
+    pub created_ms: i64,
     pub id: String,
     pub name: String,
     pub input: String,

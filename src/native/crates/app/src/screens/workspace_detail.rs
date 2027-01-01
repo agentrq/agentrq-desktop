@@ -531,6 +531,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     if question {
         page = page.child(
             t.question_row("Claude Code", None, small, p, cx)
+                .mx(px(if small { -24. } else { -16. }))
+                .mb(px(-16.))
                 .px(px(12.))
                 .py(px(8.))
                 .border_b_1()

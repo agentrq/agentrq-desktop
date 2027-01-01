@@ -598,6 +598,11 @@ impl Stream {
             .iter()
             .filter_map(|((_, id), _)| thread.calls.get(id))
             .map(|c| Tool {
+                created_ms: c
+                    .created_at
+                    .as_deref()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                    .map_or(0, |v| v.timestamp_millis()),
                 id: c.id.clone().unwrap_or_default(),
                 name: c.tool_name.clone().unwrap_or_default(),
                 input: c.input_preview.clone().unwrap_or_default(),

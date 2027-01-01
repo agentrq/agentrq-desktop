@@ -11,6 +11,8 @@ mod links;
 mod minimap;
 #[path = "task_detail/plan.rs"]
 mod plan;
+#[path = "task_detail/trajectory.rs"]
+mod trajectory;
 
 fn waiting_for_terminal(board: &Board, key: &Key, thread: &Thread) -> bool {
     board.space(&key.space).is_some_and(|s| {
@@ -495,58 +497,10 @@ impl Desktop {
             div().p(px(16.)).child("Team conversation")
         };
         if self.trajectory {
-            let target = key.clone();
-            let v = View::new(
-                p,
-                std::rc::Rc::new(cx.processor(move |t, action, _, cx| {
-                    if let Action::Inspect(id) = action {
-                        if let Some(thread) = t.threads.get_mut(&target) {
-                            thread.inspected =
-                                (thread.inspected.as_ref() != Some(&id)).then_some(id);
-                        }
-                        cx.notify()
-                    }
-                })),
-                cx,
-            );
-            let mut body = self.threads[&key]
-                .activity
-                .as_ref()
-                .map_or_else(|| div().child("No tool calls yet"), |a| a.view(&v));
-            let thread = &self.threads[&key];
-            if let Some(content::activity::Activity::Trajectory(steps)) = &thread.activity {
-                if steps.is_empty() {
-                    body = body.child("No tool calls yet")
-                }
-                if let Some(tool) = steps
-                    .iter()
-                    .find(|tool| Some(&tool.id) == thread.inspected.as_ref())
-                {
-                    body = body.child(
-                        column()
-                            .p(px(10.))
-                            .bg(rgb(p.hover))
-                            .child(
-                                text(tool.name.clone(), 13., 20., p.button)
-                                    .font_weight(FontWeight::BOLD),
-                            )
-                            .child(tool.input.clone())
-                            .child(tool.result.clone().unwrap_or_default()),
-                    )
-                }
-            }
             return column()
                 .size_full()
                 .child(header)
-                .child(
-                    div()
-                        .id("tools")
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .p(px(16.))
-                        .child(body),
-                )
-                .child(composer);
+                .child(self.trajectory_view(&key, p, cx));
         }
         let thread = self.threads.get_mut(&key).unwrap();
         if thread.chat.map.advance(&list_state) {
@@ -570,7 +524,7 @@ impl Desktop {
         let map = self
             .minimap(&key, pos, small, p, w, cx)
             .map(|d| d.mr(px(inset)));
-        let blockers=self.task_blockers(&key,p,cx);
+        let blockers = self.task_blockers(&key, p, cx);
         let links = self.links_panel(&key, p, wide, pos.shown, w, cx);
         let (inline, overlay) = if wide { (None, links) } else { (links, None) };
         let plan = self.plan_panel(&key, p, w, cx).map(|d| {
@@ -771,16 +725,13 @@ impl Desktop {
                             .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
                     }
                 });
-                let elapsed = if self.demo {
-                    0
-                } else {
-                    since.map_or(0, |start| {
-                        chrono::Utc::now().timestamp() - start.timestamp()
-                    })
-                };
+                let elapsed = since.map_or(0, |start| {
+                    chrono::Utc::now().timestamp() - start.timestamp()
+                });
                 let agent = agent.to_owned();
                 return body.child(
                     self.question_row(&agent, Some(duration(elapsed)), narrow, p, cx)
+                        .mb(px(24.))
                         .mt(px(4.)),
                 );
             }
