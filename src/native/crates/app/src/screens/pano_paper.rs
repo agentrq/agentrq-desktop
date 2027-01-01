@@ -70,7 +70,7 @@ fn shadows(dark: bool, t: f32) -> Vec<BoxShadow> {
     ]
 }
 
-fn paper_shape(color: u32, angle: f32, radius: f32) -> impl IntoElement {
+pub(super) fn paper_shape(color: u32, angle: f32, radius: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), w, _| {

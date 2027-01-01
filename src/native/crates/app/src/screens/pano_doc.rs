@@ -1399,10 +1399,10 @@ impl Desktop {
                 row()
                     .size(px(36.))
                     .justify_center()
-                    .bg(rgb(p.hover))
+                    .bg(rgb(if self.dark {0x27272a} else {0xf3f4f6}))
                     .rounded(px(8.))
                     .child(icon(
-                        r#"<path stroke-width="1.75" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Z"/>"#,
+                        r#"<path stroke-width="1.75" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"/>"#,
                         20.,
                         p.quiet,
                     )),
@@ -1436,17 +1436,17 @@ impl Desktop {
                 button("close-note", "Cancel", p, cx, |t, _, _| t.cancel_edit()).tooltip(ui::tooltip::title("Cancel (Esc)"))
                     .size(px(36.))
                     .justify_center()
-                    .child(text("×", 22., 24., p.quiet)),
+                    .child(icon(r#"<path stroke-width="1.75" d="M6 18 18 6M6 6l12 12"/>"#,20.,p.quiet)),
             );
         let mut choices = row()
-            .w(px(160.))
+            .w(px(154.))
             .h(px(39.))
             .p(px(4.))
             .gap(px(4.))
             .border_1()
             .border_color(rgb(p.line))
             .rounded(px(8.))
-            .bg(rgb(if self.dark { p.hover } else { 0xf3f4f6 }));
+            .bg(rgb(if self.dark { 0x09090b } else { 0xf3f4f6 }));
         for (label, on) in [("Write", false), ("Preview", true)] {
             choices = choices.child(
                 button(label, label, p, cx, move |t, _, _| t.article().preview = on)
@@ -1463,7 +1463,10 @@ impl Desktop {
                         .font_weight(FontWeight::BOLD),
                     )
                     .when(on == preview, |d| {
-                        d.shadow(ui::theme::shadow_sm()).bg(rgb(p.stage))
+                        d.shadow(ui::theme::shadow_sm())
+                            .bg(rgb(if self.dark { 0x27272a } else { p.stage }))
+                            .border_1()
+                            .border_color(rgb(if self.dark { 0x3f3f46 } else { p.line }))
                     }),
             )
         }
@@ -1471,7 +1474,7 @@ impl Desktop {
             .child(caps("Note surface", p.muted).font_weight(FontWeight::BOLD))
             .child(fill())
             .child(choices);
-        let mut surface = sheet(color)
+        let mut surface = sheet(color, self.dark)
             .flex_none()
             .gap(px(12.))
             .px(px(if width >= 640. { 20. } else { 12. }))
@@ -1717,11 +1720,12 @@ impl Desktop {
             .when(wide, |s| s.flex_1())
             .p(px(if width >= 640. { 32. } else { 20. }))
             .gap(px(24.))
-            .bg(rgb(p.hover))
+            .bg(rgb(if self.dark { 0x121214 } else { 0xfbfcfd }))
             .child(tabs)
             .child(row().justify_center().child(surface));
         column()
             .rounded(px(12.))
+            .bg(rgb(if self.dark { 0x18181b } else { p.stage }))
             .border_1()
             .border_color(rgb(p.line))
             .child(head)
@@ -1905,7 +1909,7 @@ impl Desktop {
                 }
             });
         let author = owner(&self.board, &d);
-        let mut sheet = sheet(color)
+        let mut sheet = sheet(color, self.dark)
             .px(px(inset))
             .pt(px(40.))
             .pb(px(32.))
@@ -2082,15 +2086,10 @@ impl Desktop {
             )
         }
         if start < lines.len() {
-            sheet = sheet.child(markdown(
-                &lines[start..].join("\n"),
-                color,
-                p,
-                Some(&d),
-                start,
-                w,
-                cx,
-            ))
+            sheet = sheet.child(
+                markdown(&lines[start..].join("\n"), color, p, Some(&d), start, w, cx)
+                    .when(start > 0, |d| d.mt(px(6.5)).mb(px(10.5))),
+            )
         }
         let mut side = column()
             .gap(px(8.))
@@ -2101,6 +2100,8 @@ impl Desktop {
                 row().child(text("Id", 12., 16., p.muted).w(px(58.))).child(
                     ui::copy::button("copy-id", "Copy note ID", id.clone(), p)
                         .caption(id.clone())
+                        .icon_size(0.)
+                        .gap_0()
                         .text_size(px(12.))
                         .text_color(rgb(p.button)),
                 ),
@@ -2287,13 +2288,23 @@ impl Desktop {
                         .h(px(24.))
                         .px(px(4.))
                         .rounded_full()
-                        .bg(rgb(if remove { p.accent } else { p.line }))
+                        .bg(rgb(if remove {
+                            p.accent
+                        } else if self.dark {
+                            0x3f3f46
+                        } else {
+                            p.line
+                        }))
                         .when(remove, |s| s.justify_end())
                         .child(
                             div()
                                 .size(px(16.))
                                 .rounded_full()
-                                .bg(rgb(0xffffff))
+                                .bg(rgb(if self.dark {
+                                    if remove { 0x18181b } else { 0x9f9fa9 }
+                                } else {
+                                    0xffffff
+                                }))
                                 .shadow(ui::theme::shadow_sm()),
                         ),
                 ),

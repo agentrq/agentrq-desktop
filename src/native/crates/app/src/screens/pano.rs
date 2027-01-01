@@ -313,6 +313,17 @@ impl Paper {
         Palette {
             stage: self.bg,
             ink: self.body,
+            // Page theme still controls the table rules on light paper.
+            line: if shell.stage == ui::theme::DARK.stage {
+                self.bg
+            } else {
+                ui::motion::tint(self.bg, 0x18181b, 0.08)
+            },
+            hover: if shell.stage == ui::theme::DARK.stage {
+                self.bg
+            } else {
+                ui::motion::tint(self.bg, 0x18181b, 0.03)
+            },
             ..base
         }
     }
@@ -404,7 +415,17 @@ pub(super) fn stamp(d: &Doc) -> String {
         _ => format!("{}d ago", secs / 86400),
     }
 }
-pub(super) fn sheet(paper: Paper) -> Div {
+pub(super) fn sheet(paper: Paper, dark: bool) -> Div {
+    let layer = |y, blur, spread, opacity| {
+        gpui::BoxShadow::new(px(0.), px(y), rgb(0).alpha(opacity).into())
+            .blur_radius(px(blur))
+            .spread_radius(px(spread))
+    };
+    let shadows = if dark {
+        vec![layer(2., 2., 0., 0.3), layer(20., 20., -16., 0.45)]
+    } else {
+        vec![layer(1., 1., 0., 0.06), layer(16., 16., -16., 0.3)]
+    };
     column()
         .relative()
         .flex_1()
@@ -413,18 +434,17 @@ pub(super) fn sheet(paper: Paper) -> Div {
         .bg(rgb(paper.bg))
         .border_1()
         .border_color(rgba(0x0000000f))
-        .shadow(ui::theme::shadow_md())
+        .shadow(shadows)
         .child(
             div()
                 .absolute()
-                .top(px(-10.))
+                .top(px(-12.))
                 .left(gpui::relative(0.5))
-                .ml(px(-40.))
-                .w(px(80.))
-                .h(px(20.))
-                .rounded(px(2.))
-                .bg(rgb(paper_card::tape(paper)))
-                .opacity(0.8),
+                .ml(px(-48.))
+                .w(px(96.))
+                .h(px(24.))
+                .opacity(0.8)
+                .child(paper_card::paper_shape(paper_card::tape(paper), -2., 2.)),
         )
 }
 pub(super) fn missing() -> Error {

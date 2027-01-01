@@ -181,9 +181,11 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             card(p)
                 .bg(rgba(0))
                 .shadow_none()
-                .border_dashed()
-                .p(px(16.))
-                .child(hint("Nothing is paused.", p)),
+                .relative()
+                .border_0()
+                .child(ui::rows::dashed_outline(p.line, 12.))
+                .p(px(17.))
+                .child(text("Nothing is paused.", 11., 16.5, p.muted)),
         )
     }
     for (group, title, help) in [

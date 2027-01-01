@@ -274,9 +274,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     ) else {
         return t.pending(p);
     };
+    let inset = px(if small { 24. } else { 16. });
     let mut page = scroll("instances")
-        .px(px(16.))
-        .pt(px(16.))
+        .px(inset)
+        .pt(inset)
         .pb(px(32.))
         .gap(px(4.));
     let back_button = button("back", "Back to tasks", p, cx, move |t, _, _| {
@@ -309,10 +310,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .unwrap_or_default();
         format!("Next run: {when}")
     };
-    let mut meta = actions().gap(px(12.)).child(icon(
+    let mut meta = actions().gap(px(8.)).child(icon(
         r#"<path stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>"#,
         14.,
-        p.muted,
+        if t.dark {p.muted} else {p.quiet},
     ));
     if task["status"] == "paused" {
         meta = meta.child(link(
@@ -322,15 +323,31 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             cx,
         ))
     } else {
-        meta = meta.child(text(next.to_uppercase(), 9., 14., p.muted).font_weight(FontWeight::BOLD))
+        meta = meta.child(
+            text(
+                next.to_uppercase(),
+                9.,
+                14.,
+                if t.dark { p.muted } else { p.quiet },
+            )
+            .font_weight(FontWeight::BOLD),
+        )
     }
     meta = meta
-        .child(icon(
+        .child(div().ml(px(8.)).child(icon(
             r#"<path stroke-width="2" d="M7 20l4-16m2 16l4-16"/>"#,
             14.,
-            p.muted,
-        ))
-        .child(text(name.to_uppercase(), 9., 14., p.muted).font_weight(FontWeight::BOLD));
+            if t.dark { p.muted } else { p.quiet },
+        )))
+        .child(
+            text(
+                name.to_uppercase(),
+                9.,
+                14.,
+                if t.dark { p.muted } else { p.quiet },
+            )
+            .font_weight(FontWeight::BOLD),
+        );
     page = page
         .child(
             row()
@@ -354,7 +371,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                         .px(px(16.))
                         .gap(px(8.))
                         .rounded(px(4.))
-                        .bg(rgb(p.line))
+                        .bg(rgb(if t.dark { 0x27272a } else { 0xf3f4f6 }))
+                        .border_1()
+                        .border_color(rgb(if t.dark { 0x3f3f46 } else { 0xf3f4f6 }))
+                        .flex_none()
                         .child(icon(clock, 14., p.button))
                         .child(
                             text(
@@ -446,16 +466,18 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 } else {
                     rgba(0xf9fafb99)
                 })
-                .border_dashed()
+                .relative()
+                .border_0()
+                .child(ui::rows::dashed_outline(p.line,24.))
                 .rounded(px(24.))
                 .h(px(263.))
                 .items_center()
                 .justify_center()
-                .gap(px(10.))
+                .gap(px(8.))
                 .opacity(0.8)
-                .child(icon(clock, 40., p.rail))
-                .child(caption("No instances yet", p))
-                .child(hint("This scheduled task hasn't run yet.", p)),
+                .child(icon(r#"<path stroke-width="1.5" d="M12 6v6h4m6 0a9 9 0 11-18 0 9 9 0 0118 0z"/>"#, 40., if t.dark {0x52525c} else {p.rail}).mb(px(8.)))
+                .child(text("No instances yet",14.,20.,if t.dark {p.muted} else {p.quiet}).font_weight(FontWeight::BOLD))
+                .child(text("This scheduled task hasn't run yet.",11.,16.5,if t.dark {p.muted} else {p.quiet})),
         )
     }
     let columns = if t.work.compact {

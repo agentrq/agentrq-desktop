@@ -424,6 +424,7 @@ impl Page<'_> {
         let p = self.view.palette;
         let n = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
         let chat = self.view.conversation;
+        let paper = self.view.pano && p.stage != ui::theme::DARK.stage;
         let dark = p.stage == ui::theme::DARK.stage;
         let edge = if !chat {
             p.line
@@ -433,6 +434,13 @@ impl Page<'_> {
             0xe0e0e0
         };
         let mut table = div()
+            .when(paper, |d| {
+                d.rounded(px(12.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(rgba(0x0000001a))
+                    .bg(rgba(0xffffff73))
+            })
             .when(chat, |d| {
                 d.rounded(px(12.))
                     .overflow_hidden()
