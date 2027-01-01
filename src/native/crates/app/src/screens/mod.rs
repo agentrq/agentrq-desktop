@@ -219,6 +219,75 @@ pub(crate) fn field_clash(
         .child(pair)
 }
 
+/// The same command starts an offline daemon from either launch surface.
+pub(crate) fn serve_command(p: ui::theme::Palette) -> Div {
+    use gpui::{rgb, rgba};
+    let command = "agentrqd serve";
+    div()
+        .flex()
+        .items_center()
+        .h(px(42.))
+        .w_full()
+        .pl(px(12.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(if p.stage == ui::theme::DARK.stage {
+            p.rail
+        } else {
+            p.line
+        }))
+        .bg(if p.stage == ui::theme::DARK.stage {
+            rgba(0x27272a80)
+        } else {
+            rgb(p.hover)
+        })
+        .child(
+            ui::rows::text(command, 12., 20., p.button)
+                .font_family(ui::fonts::MONO)
+                .flex_1(),
+        )
+        .child(
+            ui::copy::button("serve-command", "Copy command", command.to_owned(), p)
+                .icon_size(16.)
+                .ink(p.muted)
+                .size(px(40.)),
+        )
+}
+
+#[gpui::test]
+fn serve_command_copies_at_the_right_edge(cx: &mut gpui::TestAppContext) {
+    struct Field;
+    impl gpui::Render for Field {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            serve_command(ui::theme::LIGHT).debug_selector(|| "serve".into())
+        }
+    }
+    let (_, view) = cx.add_window_view(|_, _| Field);
+    for width in [320., 928.] {
+        view.simulate_resize(gpui::size(px(width), px(90.)));
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            ui::copy::write(String::new(), cx);
+        });
+        let field = view.debug_bounds("serve").unwrap();
+        assert_eq!(field.size, gpui::size(px(width), px(42.)));
+        view.simulate_click(
+            gpui::point(field.right() - px(21.), field.center().y),
+            Default::default(),
+        );
+        view.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some("agentrqd serve")
+            )
+        });
+    }
+}
+
 pub(crate) fn install_warning(agent: &str) -> String {
     format!(
         "Install {} without a checksum. The ACP registry publishes none for it on this machine, so its download cannot be verified.",

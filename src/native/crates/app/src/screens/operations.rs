@@ -503,7 +503,10 @@ pub(crate) fn page(
     if view.read(cx).item["workspaceLaunch"] == true {
         col().max_h_full().child(view)
     } else {
-        grow().h_full().child(view)
+        grow()
+            .h_full()
+            .when(key == "V017", |d| d.flex().flex_col())
+            .child(view)
     }
 }
 fn hook_url(handoff: Option<(String, String)>, key: &str, id: &str) -> Option<String> {
@@ -1795,9 +1798,14 @@ impl Render for Ops {
             .pt(px(if self.narrow { 24. } else { 16. }))
             .pb(px(if self.narrow { 80. } else { 32. }))
             .when(self.key == "V017", |d| {
-                d.mb(px(if self.narrow { 24. } else { 16. }))
-                    .flex_1()
-                    .min_h_0()
+                // The machine page reserves a 6 px scrollbar when its contents overflow.
+                d.when(
+                    self.scroll.max_offset().y > px(0.) && self.item["workspaceLaunch"] != true,
+                    |d| d.pr(px(if self.narrow { 30. } else { 22. })),
+                )
+                .mb(px(if self.narrow { 24. } else { 16. }))
+                .flex_1()
+                .min_h_0()
             });
         if self.item["workspaceLaunch"] == true {
             page = page

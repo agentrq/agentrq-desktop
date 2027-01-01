@@ -1315,6 +1315,7 @@ impl Render for Picker {
                                 cx,
                             )
                             .compact()
+                            .paired_arrows()
                         });
                         cx.subscribe(&menu, |t, _, event: &ui::forms::Picked, cx| {
                             t.set("compact", event.0.clone(), cx)

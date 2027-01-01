@@ -598,6 +598,7 @@ pub struct Picked(pub String);
 impl EventEmitter<Picked> for Select {}
 pub struct Select {
     compact: bool,
+    paired_arrows: bool,
     /// The text size of a select drawn as its value alone.
     bare: Option<f32>,
     kind: SelectKind,
@@ -637,6 +638,7 @@ impl Select {
             .unwrap_or(items.len());
         Self {
             compact: false,
+            paired_arrows: false,
             bare: None,
             kind,
             label: label.into(),
@@ -651,6 +653,10 @@ impl Select {
     }
     pub fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+    pub fn paired_arrows(mut self) -> Self {
+        self.paired_arrows = true;
         self
     }
     /// The value alone, as text of this size in a box its owner draws. Typing
@@ -749,6 +755,7 @@ impl Render for Select {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let view = cx.entity();
+        let wide_arrows = self.paired_arrows && w.viewport_size().width >= px(1100.);
         let mut root = div()
             .id("select")
             .relative()
@@ -778,7 +785,10 @@ impl Render for Select {
                 .when(self.bare.is_none(), |d| d.w_full())
                 .when(self.bare.is_some(), |d| d.h(px(15.)).rounded(px(2.)))
                 .when(self.compact && self.bare.is_none(), |d| {
-                    d.h(px(28.)).px(px(6.)).rounded(px(6.)).gap(px(2.))
+                    d.h(px(28.))
+                        .px(px(if wide_arrows { 8. } else { 6. }))
+                        .rounded(px(6.))
+                        .gap(px(2.))
                 })
                 .when(!self.compact, |d| {
                     d.h(px(42.))
@@ -798,7 +808,13 @@ impl Render for Select {
                         } else {
                             self.picker.label()
                         },
-                        self.bare.unwrap_or(if self.compact { 10. } else { 14. }),
+                        self.bare.unwrap_or(if wide_arrows {
+                            11.
+                        } else if self.compact {
+                            10.
+                        } else {
+                            14.
+                        }),
                         if self.bare.is_some() { 15. } else { 20. },
                         p.ink,
                     )
@@ -806,7 +822,12 @@ impl Render for Select {
                     .when(self.bare.is_none(), |d| d.flex_1().truncate()),
                 )
                 .when(self.bare.is_none(), |d| {
-                    d.child(icon(r#"<path d="M6 9l6 6 6-6"/>"#, 14., p.quiet))
+                    let path = if self.paired_arrows {
+                        r#"<path stroke-width="2" d="m6 9 6-6 6 6m-12 6 6 6 6-6"/>"#
+                    } else {
+                        r#"<path d="M6 9l6 6 6-6"/>"#
+                    };
+                    d.child(icon(path, 14., p.quiet).when(self.paired_arrows, |d| d.flex_none()))
                 }),
             )
             .child(

@@ -316,7 +316,6 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .unwrap_or(string(m, "hostname"));
-            let command = "agentrqd serve";
             return panel
                 .child(
                     text(
@@ -330,38 +329,7 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                     .whitespace_normal()
                     .font_weight(FontWeight::MEDIUM),
                 )
-                .child(
-                    row()
-                        .mt(px(24.))
-                        .h(px(42.))
-                        .w_full()
-                        .max_w(px(420.))
-                        .pl(px(12.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(rgb(if t.dark { p.rail } else { p.line }))
-                        .bg(if t.dark {
-                            rgba(0x27272a80)
-                        } else {
-                            rgb(p.hover)
-                        })
-                        .child(
-                            text(command, 12., 20., p.button)
-                                .font_family(ui::fonts::MONO)
-                                .flex_1(),
-                        )
-                        .child(
-                            ui::copy::button(
-                                "serve-command",
-                                "Copy command",
-                                command.to_owned(),
-                                p,
-                            )
-                            .icon_size(16.)
-                            .ink(p.muted)
-                            .size(px(40.)),
-                        ),
-                );
+                .child(screens::serve_command(p).mt(px(24.)).max_w(px(420.)));
         }
         return panel.child(link("Set up a machine", "/machines", p, cx));
     }

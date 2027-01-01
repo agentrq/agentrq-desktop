@@ -2110,7 +2110,7 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
     );
     form.child(
         line()
-            .mt(px(22.))
+            .mt(px(23.))
             .gap(px(12.))
             .when(o.narrow, |d| d.flex_col().items_stretch())
             .child(reasons)
@@ -2894,8 +2894,9 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
         machine["version"].as_str().unwrap_or("—"),
         if online { "online" } else { "offline" }
     );
-    let mut page = col().flex_none().gap(px(33.)).child(
+    let mut page = col().flex_none().gap(px(24.)).child(
         col()
+            .mb(px(9.))
             .child(
                 o.link("", "/machines", cx)
                     .aria_label("Machines")
@@ -2982,7 +2983,22 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
         page=page.child(o.note(if machine["needsUpdate"]==true{"This agentrqd is too old to get a new login. Update it now, or it asks again: with Update daemon here when it is offered, or with agentrqd update on that machine."}else{"Somebody left this account and this machine still has its old token. It gets a new one at its next report; if this stays, update agentrqd there."}))
     }
     if machines::needs_serve(&machine) {
-        page=page.child(o.card().child(machines::offline_label(&machine)).child(o.note("agentrqd is not running there, or cannot reach this server. On the machine, run this to start it again:")).child(wrap().child("agentrqd serve").child(o.copy("Start agentrqd","agentrqd serve".to_owned(),cx))))
+        let dark = o.p.stage == ui::theme::DARK.stage;
+        let heading = text(machines::offline_label(&machine), 14., 20., o.p.ink)
+            .font_weight(FontWeight::BOLD);
+        let hint=text(
+            "agentrqd is not running there, or cannot reach this server. On the machine, run this to start it again:",
+            11.,16.5,o.p.quiet,
+        ).mt(px(4.)).whitespace_normal();
+        page = page.child(
+            o.card()
+                .gap_0()
+                .bg(rgb(o.p.stage))
+                .border_color(rgb(if dark { o.p.line } else { 0xf3f4f6 }))
+                .child(heading)
+                .child(hint)
+                .child(crate::screens::serve_command(o.p).mt(px(8.))),
+        );
     }
     if supports_control(s(&machine["version"])) == Some(false) {
         page = page.child(o.note("Update to 0.9.3+ for forks and more."))
