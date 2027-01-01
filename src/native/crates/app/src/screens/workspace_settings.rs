@@ -1027,7 +1027,6 @@ pub(super) fn search_hint(p: Palette) -> Div {
 }
 pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool, cx: &Cx) -> Div {
     let space = t.board.space(id).cloned().unwrap_or_default();
-    use gpui::{Animation, AnimationExt};
     let activity = space
         .overview
         .as_ref()
@@ -1038,7 +1037,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
     let dot = div()
         .size(px(if small { 8. } else { 10. }))
         .rounded_full()
-        .bg(rgb(color))
+        .when(!moving, |d| d.bg(rgb(color)))
         .when(
             space.connected || activity != Tone::Idle || space.asking,
             |d| {
@@ -1051,14 +1050,8 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
         .id("settings-agent-status")
         .tooltip(ui::tooltip::title(status));
     let dot = if moving {
-        dot.with_animation(
-            "settings-activity",
-            Animation::new(std::time::Duration::from_secs(2))
-                .repeat()
-                .with_max_fps(24.),
-            |d, t| d.opacity(Tone::Stalled.frame((t * 2000.) as u32, false).1),
-        )
-        .into_any_element()
+        dot.child(ui::motion::pulse_dot(if small { 8. } else { 10. }, color))
+            .into_any_element()
     } else {
         dot.into_any_element()
     };

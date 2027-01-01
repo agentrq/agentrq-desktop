@@ -675,7 +675,7 @@ impl Desktop {
             div()
         };
         let thread = self.threads.get_mut(&key).unwrap();
-        if thread.chat.map.advance(&list_state) {
+        if thread.chat.map.advance(&list_state, cx.reduce_motion()) {
             w.request_animation_frame();
         }
         let pos = thread.chat.map.position(&list_state);
@@ -995,10 +995,8 @@ impl Desktop {
                         .id("working")
                         .role(Role::Status)
                         .aria_label(label.clone())
-                        .child(
-                            text(format!("•••   {label}"), 11., 17., p.quiet)
-                                .font_weight(FontWeight::MEDIUM),
-                        )
+                        .child(ui::motion::typing(p.quiet))
+                        .child(text(label, 11., 17., p.quiet).font_weight(FontWeight::MEDIUM))
                         .child(clock),
                 );
             }

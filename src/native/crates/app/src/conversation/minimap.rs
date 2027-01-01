@@ -101,9 +101,13 @@ impl Minimap {
     pub fn cancel_jump(&mut self) {
         self.jump = None;
     }
-    pub fn advance(&mut self, list: &ListState) -> bool {
+    pub fn advance(&mut self, list: &ListState, reduced: bool) -> bool {
         let Some(jump) = &self.jump else { return false };
-        let progress = (jump.start.elapsed().as_secs_f32() / 0.24).min(1.);
+        let progress = if reduced {
+            1.
+        } else {
+            (jump.start.elapsed().as_secs_f32() / 0.24).min(1.)
+        };
         let offset = jump.offset(list, progress);
         list.scroll_to(offset);
         if progress >= 1. {
@@ -156,7 +160,11 @@ fn jumping_pauses_until_explicit_resume() {
     assert_eq!(jump.offset(&list, 0.5).item_ix, 550);
     assert_eq!(jump.offset(&list, 1.).item_ix, 600);
     m.jump.as_mut().unwrap().start -= std::time::Duration::from_secs(1);
-    assert!(!m.advance(&list));
+    assert!(!m.advance(&list, false));
+    m.jump(&list, 800, false);
+    assert!(!m.advance(&list, true));
+    assert_eq!(list.logical_scroll_top().item_ix, 800);
+    m.jump(&list, 600, true);
     list.splice(3000..3000, 1);
     assert_eq!(list.logical_scroll_top().item_ix, 600);
     m.pause(&list, false);

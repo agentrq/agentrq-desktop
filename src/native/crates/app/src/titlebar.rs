@@ -4,7 +4,7 @@
 
 //! The macOS overlay. Other platforms keep their native window frame.
 use super::*;
-use gpui::{Animation, AnimationExt, MouseButton};
+use gpui::MouseButton;
 
 #[derive(Default)]
 pub(super) struct TitleBar {
@@ -129,7 +129,9 @@ fn dot(tab: &Tab, p: Palette) -> gpui::AnyElement {
         .flex_none()
         .rounded_full()
         .size(px(6.))
-        .bg(rgb(color))
+        .when(!matches!(tab.tone, Tone::Ongoing | Tone::Stalled), |d| {
+            d.bg(rgb(color))
+        })
         .when(glow != 0, |d| {
             d.shadow(vec![
                 gpui::BoxShadow::new(px(0.), px(0.), rgba(glow).into())
@@ -137,14 +139,8 @@ fn dot(tab: &Tab, p: Palette) -> gpui::AnyElement {
             ])
         });
     if matches!(tab.tone, Tone::Ongoing | Tone::Stalled) {
-        mark.with_animation(
-            format!("activity-{}", tab.id),
-            Animation::new(std::time::Duration::from_secs(2))
-                .repeat()
-                .with_max_fps(24.),
-            |mark, t| mark.opacity(Tone::Stalled.frame((t * 2000.) as u32, false).1),
-        )
-        .into_any_element()
+        mark.child(ui::motion::pulse_dot(6., color))
+            .into_any_element()
     } else {
         mark.into_any_element()
     }
@@ -797,7 +793,7 @@ impl Desktop {
             .inset_0()
             .pt(menu_height())
             .pl(left)
-            .child(panel)
+            .child(ui::overlay::menu(panel, gpui::px(236.)))
     }
 }
 

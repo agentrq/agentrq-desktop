@@ -403,6 +403,10 @@ impl Desktop {
         }
         if self.work.loading {
             hint(label, p)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(ui::motion::spinner(p.muted))
         } else {
             self.pending(p)
         }
@@ -417,6 +421,12 @@ impl Desktop {
             p,
         )
         .p(px(24.))
+        .when(self.work.loading, |d| {
+            d.flex()
+                .items_center()
+                .gap(px(8.))
+                .child(ui::motion::spinner(p.muted))
+        })
     }
     fn save<F: Future<Output = ApiResult<Value>> + Send + 'static>(
         &mut self,

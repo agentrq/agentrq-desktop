@@ -448,13 +448,11 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
                             .h(px(4.))
                             .bg(rgb(p.p.line))
                             .rounded_full()
-                            .child(
-                                div()
-                                    .w(gpui::relative(fraction))
-                                    .h_full()
-                                    .rounded_full()
-                                    .bg(rgb(p.p.quiet)),
-                            ),
+                            .child(ui::motion::Progress(
+                                "project-progress".into(),
+                                fraction,
+                                p.p.quiet,
+                            )),
                     )
                     .child(
                         line(format!("{done} / {total}"), 11., 16., p.p.quiet)

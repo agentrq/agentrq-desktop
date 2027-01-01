@@ -484,7 +484,13 @@ impl Page {
             .justify_center()
             .gap(px(16.))
             .when(self.error.is_empty(), |d| {
-                d.child(line("Loading…", 14., 20., self.p.quiet))
+                d.child(
+                    line("Loading…", 14., 20., self.p.quiet)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(ui::motion::spinner(self.p.quiet)),
+                )
             })
             .when(!self.error.is_empty(), |d| {
                 d.child(

@@ -311,13 +311,11 @@ pub(super) fn progress(doc: &Doc, paper: Paper) -> Div {
                 .rounded_full()
                 .h(px(6.))
                 .bg(rgb(paper.track))
-                .child(
-                    div()
-                        .rounded_full()
-                        .h_full()
-                        .w(gpui::relative(percent / 100.))
-                        .bg(rgb(paper.accent)),
-                ),
+                .child(ui::motion::Progress(
+                    format!("pano-progress-{}", doc.id.as_deref().unwrap_or_default()).into(),
+                    percent / 100.,
+                    paper.accent,
+                )),
         )
         .child(
             row()

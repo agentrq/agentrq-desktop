@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::conversation::plan::{Block, quote};
-use gpui::{Animation, AnimationExt};
 
 const PLAN: &str = r#"<path stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>"#;
 const HINT: &str = "Comment on this step — the agent gets it as a message";
@@ -310,7 +309,7 @@ impl Desktop {
         &self,
         key: &Key,
         p: Palette,
-        w: &Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let chat = &self.threads[key].chat;
@@ -332,15 +331,18 @@ impl Desktop {
             plan.count,
             p,
         ));
-        if !open {
+        let amount = ui::motion::transition("plan-open", f32::from(open), ui::motion::FADE, w, cx);
+        if !open && amount == 0. {
             return Some(panel);
         }
         let disabled = !self.team().is_empty() || !self.board.replies(key, false).can_send;
         let mut body = column()
             .id("task-plan-body")
-            .max_h(w.viewport_size().height * 0.45)
+            .max_h(ui::motion::height(w.viewport_size().height * 0.45, amount))
+            .opacity(amount)
             .overflow_y_scroll()
-            .p(px(12.))
+            .px(px(12.))
+            .py(px(12. * amount))
             .gap(px(6.));
         let comment = |value: &str| {
             text(value.to_owned(), 11., 16.5, secondary(p))
@@ -393,25 +395,7 @@ impl Desktop {
                                 if self.dark { 0 } else { 0xffffff },
                             ))
                         })
-                        .when(current, |d| {
-                            d.child(
-                                div()
-                                    .size(px(6.))
-                                    .rounded_full()
-                                    .bg(rgb(ink))
-                                    .with_animation(
-                                        ("current-step", i),
-                                        Animation::new(std::time::Duration::from_secs(2))
-                                            .repeat()
-                                            .with_max_fps(24.),
-                                        |dot, t| {
-                                            dot.opacity(
-                                                0.75 + 0.25 * (std::f32::consts::TAU * t).cos(),
-                                            )
-                                        },
-                                    ),
-                            )
-                        });
+                        .when(current, |d| d.child(ui::motion::pulse_dot(6., ink)));
                     let k = key.clone();
                     let s = step.clone();
                     let list = &plan.comments[step];
