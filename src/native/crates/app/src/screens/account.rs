@@ -1577,25 +1577,8 @@ impl Page {
         cx: &Context<Self>,
         act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Div {
-        let (title, message) = match label {
-            "Revoke" => (
-                "Revoke invitation",
-                "This invitation will no longer let anyone join the team.".into(),
-            ),
-            "Remove link" => ("Remove link", "Remove this link from the project?".into()),
-            "Unlink task" => (
-                "Unlink the task",
-                "The task itself stays and stops working on this issue.".into(),
-            ),
-            "Remove" => (
-                "Remove dependency",
-                "Remove this dependency between the two issues?".into(),
-            ),
-            _ => (
-                "Copy workspace text",
-                format!("{label}? This replaces the mission and self-learning loop note."),
-            ),
-        };
+        let title = "Copy workspace text";
+        let message = format!("{label}? This replaces the mission and self-learning loop note.");
         self.confirm_with(label, id, title, message, cx, act)
     }
     pub fn confirm_with(

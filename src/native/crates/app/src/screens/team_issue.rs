@@ -306,9 +306,18 @@ fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> V
                     )
                     .child(p.help(s(&i["title"]).to_owned()))
                     .when(key != "subIssues", |d| {
-                        d.child(p.confirm(
-                            "Remove",
-                            &format!("remove-{a}-{z}"),
+                        d.child(remove_relation(
+                            p,
+                            format!("remove-{a}-{z}"),
+                            format!(
+                                "Remove {} from {}",
+                                s(&i["identifier"]),
+                                if key == "blocks" {
+                                    "blocks"
+                                } else {
+                                    "blocked by"
+                                }
+                            ),
                             cx,
                             move |p, cx| {
                                 p.run(
@@ -889,9 +898,7 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             .truncate(),
         );
         out = out.child(row.child(item));
-        if dependency
-            && (!list(&data[key]).is_empty() || p.mode == key || p.mode.starts_with("remove-"))
-        {
+        if dependency && (!list(&data[key]).is_empty() || p.mode == key) {
             out = out.child(dependencies(p, data, key, cx));
         }
         if p.mode == key && key == "dueDate" {

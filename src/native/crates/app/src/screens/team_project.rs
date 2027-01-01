@@ -103,6 +103,7 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
                 }
             })
             .to_owned();
+        let remove_label = format!("Remove {label}");
         b=b.child(div().id(format!("link-{key}")).child(row().flex_nowrap()
             .child(control(p,"open-link",label.clone(),cx,move|p,cx|{
                 if !doc.is_empty(){p.go(&format!("/teams/{}/pano/{doc}",p.segment(2)),cx)}
@@ -111,7 +112,7 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
             .child(line(label,12.,16.,p.p.ink).truncate()))
             .when(link["addedBy"].is_object(),|d|d.child(p.avatar(&link["addedBy"],16.,cx)))
                 .child(
-                    p.confirm("Remove link", &format!("unlink-{key}"), cx, move |p, cx| {
+                    remove_relation(p, format!("unlink-{key}"),remove_label, cx, move |p, cx| {
                         let team = p.segment(2);
                         let id = p.segment(4);
                         if issue {
@@ -138,6 +139,26 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
     }
     b.child(secondary(p, "+ Add a link", "link", cx))
 }
+// These actions only detach a link or dependency. The linked records stay.
+pub(super) fn remove_relation(
+    p: &Page,
+    id: String,
+    title: String,
+    cx: &Ctx<Page>,
+    act: impl Fn(&mut Page, &mut Ctx<Page>) + 'static,
+) -> gpui::Stateful<View> {
+    control(p, id, title, cx, act)
+        .flex_none()
+        .size(px(24.))
+        .justify_center()
+        .tooltip(ui::tooltip::title("Remove"))
+        .child(ui::icons::icon(
+            r#"<path stroke-width="2" stroke-linecap="round" d="M6 18L18 6M6 6L18 18"/>"#,
+            14.,
+            p.p.muted,
+        ))
+}
+
 fn doc_id(link: &Value) -> &str {
     link["docId"]
         .as_str()
@@ -1724,6 +1745,33 @@ fn issue_filters_and_drop_positions() {
     assert_eq!(order_between(Some(3.), None), 4.);
     assert_eq!(order_between(Some(3.), Some(4.)), 3.5);
 }
+fn archive_patch(archived: bool, version: i64) -> Value {
+    json!({"status": if archived {"notstarted"} else {"archived"}, "version":version})
+}
+
+fn toggle_archive(p: &mut Page, archived: bool, version: i64, cx: &mut Ctx<Page>) {
+    p.run(
+        request!(
+            r::patch_teams_team_projects_id(&p.segment(2), &p.segment(4), &Default::default())
+                .json(&archive_patch(archived, version))
+        ),
+        Page::saved,
+        cx,
+    )
+}
+
+#[test]
+fn archive_instead_uses_the_displayed_version() {
+    assert_eq!(
+        archive_patch(false, 3),
+        json!({"status":"archived","version":3})
+    );
+    assert_eq!(
+        archive_patch(true, 4),
+        json!({"status":"notstarted","version":4})
+    );
+}
+
 fn delete_message(project: &Value) -> String {
     let (_, total, rejected) = totals(project);
     let goes = match total + rejected {
@@ -1899,8 +1947,9 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
         }
     };
     let archived = project["status"] == "archived";
-    let version = project["version"].clone();
-    let heading = col().group("project-head")
+    let version = project["version"].as_i64().unwrap_or_default();
+    let heading = col()
+        .group("project-head")
         .gap(px(2.))
         .child(
             control(p, "all-projects", "Projects", cx, move |p, cx| {
@@ -1911,13 +1960,40 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
         .child(
             row()
                 .flex_nowrap()
-                .child(project_icon(p, project, if phone {16.} else {20.}))
-                .child(ui::typography::page_title(s(&project["name"]).to_owned(),phone,false,p.p).min_w_0().truncate())
-                .child(header_action(p,"Edit project",PENCIL,"project-head",cx,|p,_|p.set_mode("edit")))
-                .child(header_action(p,if archived{"Unarchive project"}else{"Archive project"},r#"<path stroke-width="1.8" d="M3 4H21V8H3ZM5 8V20H19V8M9 12H15"/>"#,"project-head",cx,move|p,cx|{
-                    p.run(request!(r::patch_teams_team_projects_id(&p.segment(2),&p.segment(4),&Default::default()).json(&json!({"status":if archived{"notstarted"}else{"archived"},"version":version}))),Page::saved,cx)
-                }))
-                .child(header_action(p,"Delete project",TRASH,"project-head",cx,|p,_|p.set_mode("delete"))),
+                .child(project_icon(p, project, if phone { 16. } else { 20. }))
+                .child(
+                    ui::typography::page_title(s(&project["name"]).to_owned(), phone, false, p.p)
+                        .min_w_0()
+                        .truncate(),
+                )
+                .child(header_action(
+                    p,
+                    "Edit project",
+                    PENCIL,
+                    "project-head",
+                    cx,
+                    |p, _| p.set_mode("edit"),
+                ))
+                .child(header_action(
+                    p,
+                    if archived {
+                        "Unarchive project"
+                    } else {
+                        "Archive project"
+                    },
+                    r#"<path stroke-width="1.8" d="M3 4H21V8H3ZM5 8V20H19V8M9 12H15"/>"#,
+                    "project-head",
+                    cx,
+                    move |p, cx| toggle_archive(p, archived, version, cx),
+                ))
+                .child(header_action(
+                    p,
+                    "Delete project",
+                    TRASH,
+                    "project-head",
+                    cx,
+                    |p, _| p.set_mode("delete"),
+                )),
         )
         .child(
             control(p, "edit-properties", "Edit project", cx, |p, _| {
@@ -2070,28 +2146,50 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let header = project_header(p, project, tab, cx);
     let mut b = col().gap(px(16.));
     if p.mode == "delete" {
-        return dialog(
-            p,
-            "Delete project",
-            col().gap(px(12.)).child(p.confirm_with(
+        use ui::confirmation::{Confirmation, Variant};
+        use ui::forms::Action;
+        let prompt = Confirmation::new(Variant::Danger, "Delete project", p.p, p.tight);
+        let footer = prompt
+            .footer()
+            .child(p.choose("Cancel", "", cx))
+            .when(project["status"] != "archived", |d| {
+                d.child(p.action(
+                    Action::Cancel,
+                    false,
+                    "Archive instead",
+                    cx,
+                    move |p, _, cx| {
+                        p.set_mode("");
+                        toggle_archive(p, false, version, cx)
+                    },
+                ))
+            })
+            .child(p.action(
+                Action::Danger,
+                false,
                 "Delete project",
-                "delete",
-                "Delete project",
-                delete_message(project),
                 cx,
-                move |p, cx| {
-                    p.run(
-                        request!(
-                            r::delete_teams_team_projects_id(&p.segment(2), &p.segment(4))
-                                .query("version", version)
-                        ),
-                        |p, _, cx| p.go(&format!("/teams/{}/projects", p.segment(2)), cx),
-                        cx,
-                    )
+                move |p, _, cx| {
+                    if p.mode == "delete" {
+                        p.run(
+                            request!(
+                                r::delete_teams_team_projects_id(&p.segment(2), &p.segment(4))
+                                    .query("version", version)
+                            ),
+                            |p, _, cx| p.go(&format!("/teams/{}/projects", p.segment(2)), cx),
+                            cx,
+                        )
+                    }
                 },
-            )),
-            cx,
-        );
+            ));
+        p.question.set(Some((
+            "Delete project",
+            prompt.render(
+                delete_message(project),
+                footer,
+                cx.listener(|p, _, _, cx| super::account_delete::dismiss(p, cx)),
+            ),
+        )));
     }
     if p.mode == "link" {
         let body = links(p, &data, false, cx);
