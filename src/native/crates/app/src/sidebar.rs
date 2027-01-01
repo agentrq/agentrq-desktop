@@ -1475,7 +1475,7 @@ impl Desktop {
         column().absolute().inset_0().pl(px(x)).pt(px(y)).child(
       column().id("pro-note").role(Role::Dialog).aria_label(popup.title()).track_focus(scope).occlude()
         .w(px(width)).rounded(px(12.)).p(px(4.)).bg(rgb(p.stage)).border_1().border_color(rgb(if self.dark{0x343438}else{0xeaecf0}))
-        .shadow(vec![gpui::BoxShadow::new(px(0.),px(12.),rgba(if self.dark{0x00000099}else{0x0000002e}).into()).blur_radius(px(32.)).spread_radius(px(-8.))])
+        .shadow(vec![gpui::BoxShadow::new(px(0.),px(12.),rgba(if self.dark{0x00000099}else{0x0000002e}).into()).blur_radius(px(16.)).spread_radius(px(-8.))])
         .on_mouse_down_out(cx.listener(move |t,e:&gpui::MouseDownEvent,_,cx|{
             if !team && t.pro_row.get().contains(&e.position){return;}
             t.popup=None;cx.notify();

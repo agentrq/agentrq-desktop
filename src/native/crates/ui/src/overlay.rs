@@ -533,6 +533,7 @@ impl Toast {
             "completed" | "success" => (pick(0x86efac, 0x166534), pick(0x16a34a, 0x4ade80), "✓"),
             "created" => (live, green, "→"),
             "scheduled" | "cron" => (live, green, "↻"),
+            "reply" => (dim, green, "↩"),
             "connected" => (live, green, ""),
             "disconnected" => (dim, dim, ""),
             "ongoing" => (pick(0x737971, 0x71717a), 0xca8a04, ""),
@@ -597,6 +598,7 @@ impl Toast {
             "failed" => ("Failed", "blocked"),
             "connected" => ("Live", "new"),
             "disconnected" => ("Offline", "neutral"),
+            "reply" => ("Reply", "neutral"),
             "notice" => ("Notice", "neutral"),
             "notstarted" => ("Not started", ""),
             "completed" => ("Done", "completed"),
@@ -672,6 +674,8 @@ impl Toast {
                 line = line.child(
                     text(self.title.clone(), 14., 20., ink)
                         .id(("toast-title", id))
+                        // Leave a word space clear before the trailing pills.
+                        .when(!self.kind.is_empty(), |d| d.pr(px(3.)))
                         .font_weight(FontWeight::BOLD)
                         .flex_1()
                         .min_w_0()
@@ -752,7 +756,7 @@ impl Toast {
             .shadow(vec![
                 BoxShadow::new(px(4.), px(4.), rgba(pick(0xe8e6dcb3, 0x00000059)).into()),
                 BoxShadow::new(px(0.), px(10.), rgba(pick(0x1313142e, 0x000000b3)).into())
-                    .blur_radius(px(28.))
+                    .blur_radius(px(14.))
                     .spread_radius(px(-12.)),
             ])
             .px(px(14.))

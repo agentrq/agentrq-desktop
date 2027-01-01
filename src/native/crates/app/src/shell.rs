@@ -2732,6 +2732,44 @@ fn toast_bursts_expire_independently_and_reconnect_cancels(cx: &mut gpui::TestAp
     app.update(cx, |t, _| assert_eq!(t.toasts.len(), 1));
 }
 
+#[gpui::test]
+fn maintenance_keeps_the_open_sheet_and_its_scroll_position(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    cx.simulate_resize(gpui::size(px(420.), px(530.)));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let focus = app.read(cx).focus.clone().unwrap();
+        w.focus(&focus, cx);
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("shift-/");
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        assert!(app.read(cx).popup == Some(Popup::Help));
+    });
+    cx.simulate_keystrokes("end");
+    let offset = cx.update(|w, cx| {
+        let offset = app.read(cx).help_scroll.offset().y;
+        assert!(offset < px(0.));
+        app.update(cx, |d, _| d.maintenance = Some(Default::default()));
+        w.draw(cx).clear(cx);
+        offset
+    });
+    cx.simulate_keystrokes("home escape");
+    cx.update(|w, cx| {
+        assert!(app.read(cx).popup == Some(Popup::Help));
+        assert_eq!(app.read(cx).help_scroll.offset().y, offset);
+        app.update(cx, |d, _| d.maintenance = None);
+        w.draw(cx).clear(cx);
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("home escape");
+    cx.update(|_, cx| {
+        assert!(app.read(cx).popup.is_none());
+        assert_eq!(app.read(cx).help_scroll.offset().y, px(0.));
+    });
+}
+
 type Shortcut = (&'static str, &'static str, &'static str);
 const SEARCH_HINT: &str = "Then ↑ ↓ to move through the rows, Enter to open one, Esc to leave";
 const SHORTCUTS: &[(&str, &[Shortcut])] = &[
@@ -2869,13 +2907,10 @@ impl Desktop {
                     .border_b_1()
                     .border_color(rgb(line))
                     .justify_between()
-                    .child(ui::rows::tracked(
-                        "KEYBOARD SHORTCUTS",
-                        11.,
-                        1.1,
-                        ink,
-                        FontWeight::BLACK,
-                    ))
+                    .child(
+                        ui::rows::tracked("KEYBOARD SHORTCUTS", 11., 1.1, ink, FontWeight::BLACK)
+                            .h(px(16.)),
+                    )
                     .child(
                         button("close-help", "Close", p, cx, |t, _, _| t.popup = None)
                             .debug_selector(|| "close-help".into())
@@ -2898,8 +2933,11 @@ impl Desktop {
                 .gap(px(10.))
                 .child(
                     ui::rows::tracked(&title.to_uppercase(), 9., 0.9, p.muted, FontWeight::BLACK)
+                        .h(px(14.))
                         .mb(px(2.)),
                 );
+            // Native text layout floors fractional line heights. Round the
+            // label up when it shares a 36px row with a 16px hint.
             for &(combo, label, hint) in items {
                 section = section.child(
                     row()
@@ -2910,7 +2948,10 @@ impl Desktop {
                                 .min_w_0()
                                 .flex_1()
                                 .whitespace_normal()
-                                .child(text(label, 13., 19.5, ink).font_weight(FontWeight::MEDIUM))
+                                .child(
+                                    text(label, 13., if hint.is_empty() { 19. } else { 20. }, ink)
+                                        .font_weight(FontWeight::MEDIUM),
+                                )
                                 .when(!hint.is_empty(), |d| {
                                     d.child(text(hint, 11., 16.5, p.muted))
                                 }),
@@ -3108,15 +3149,47 @@ fn maintenance_page(
             chrono::Local::now(),
         )
     });
-    column().absolute().inset_0().id("maintenance").track_focus(scope).occlude().overflow_y_scroll().p(px(16.))
-        .bg(rgb(if dark{0x09090b}else{0xfafafa})).items_center().child(
-            column().id("maintenance-card").role(Role::Alert).aria_label(title).flex_none().my_auto().w_full().max_w(px(448.))
-                .bg(rgb(p.stage)).border_1().border_color(rgb(p.line)).rounded(px(12.)).shadow(theme::shadow_sm())
-                .text_center().p(px(32.)).whitespace_normal()
-                .child(text(title,18.,28.,if dark{p.button}else{p.ink}).font_weight(FontWeight::BLACK))
-                .when_some(notice.message.clone().filter(|m|!m.is_empty()),|d,message|d.child(text(message,14.,20.,ink).mt(px(8.))))
-                .when_some(end,|d,end|d.child(text(format!("Expected to end: {end}"),14.,20.,ink).mt(px(8.))))
-                .child(text("Nothing is lost, and you stay signed in. This page goes on by itself once it is over.",12.,16.,p.quiet).mt(px(16.))))
+    let reassurance =
+        "Nothing is lost, and you stay signed in. This page goes on by itself once it is over.";
+    let card = column()
+        .id("maintenance-card")
+        .role(Role::Alert)
+        .aria_label(title)
+        .flex_none()
+        .my_auto()
+        .w_full()
+        .max_w(px(448.))
+        .bg(rgb(p.stage))
+        .border_1()
+        .border_color(rgb(p.line))
+        .rounded(px(12.))
+        .shadow(theme::shadow_sm())
+        .text_center()
+        .p(px(32.))
+        .whitespace_normal()
+        .child(
+            text(title, 18., 28., if dark { p.button } else { p.ink })
+                .font_weight(FontWeight::BLACK),
+        )
+        .when_some(
+            notice.message.clone().filter(|m| !m.is_empty()),
+            |d, message| d.child(text(message, 14., 20., ink).mt(px(8.))),
+        )
+        .when_some(end, |d, end| {
+            d.child(text(format!("Expected to end: {end}"), 14., 20., ink).mt(px(8.)))
+        })
+        .child(text(reassurance, 12., 16., p.quiet).mx(px(-5.)).mt(px(16.)));
+    column()
+        .absolute()
+        .inset_0()
+        .id("maintenance")
+        .track_focus(scope)
+        .occlude()
+        .overflow_y_scroll()
+        .p(px(16.))
+        .bg(rgb(if dark { 0x09090b } else { 0xfafafa }))
+        .items_center()
+        .child(card)
 }
 #[test]
 fn server_notices_respect_boundaries_and_deadlines() {
