@@ -401,6 +401,86 @@ fn command_scope_preserves_colons_and_marks_unrestricted_tools() {
     assert_eq!(allowed_tool("shell:echo x:y"), ("shell", "echo x:y"));
 }
 
+/// This workspace's pop-ups held back on this device for a while.
+fn silence_toasts(t: &mut Desktop, id: &str, p: Palette, cx: &mut Cx) -> Div {
+    use crate::screens::account_notifications as notices;
+    let mut card = column()
+        .gap(px(8.))
+        .child(caption("Silence Toasts On This Device", p));
+    let workspace = id.to_owned();
+    if let Some(text) = notices::silenced(&t.profile, id, cx) {
+        return card.child(hint(text, p)).child(chip(
+            "Turn back on",
+            false,
+            p,
+            cx,
+            move |t, _, _| {
+                t.dispatch(Command::Device(notices::silence(&t.profile, &workspace, None)))
+            },
+        ));
+    }
+    for (kind, label) in notices::kinds() {
+        let key = format!("silence-{kind}");
+        let on = t.work.enabled(&key, true);
+        card = card.child(ui::forms::Toggle::Switch.render(
+            kind,
+            label,
+            on,
+            p,
+            cx.processor(move |t, next: bool, _, cx| {
+                t.work.set(&key, next.to_string());
+                cx.notify()
+            }),
+        ));
+    }
+    let minutes = t
+        .work
+        .get("silence-minutes")
+        .parse::<i64>()
+        .unwrap_or(30);
+    let picked = notices::DURATIONS
+        .iter()
+        .position(|(n, _)| *n == minutes)
+        .unwrap_or(1);
+    let choices = notices::DURATIONS
+        .iter()
+        .map(|(_, label)| ui::forms::Segment::from(*label))
+        .collect();
+    let choose = cx.processor(|t: &mut Desktop, i: usize, _, cx| {
+        t.work
+            .set("silence-minutes", notices::DURATIONS[i].0.to_string());
+        cx.notify()
+    });
+    card.child(ui::forms::segmented(
+        "silence-for",
+        "Silence for",
+        choices,
+        picked,
+        ui::forms::SegmentStyle::Default,
+        p,
+        choose,
+    ))
+    .child(actions().child(chip("Silence", false, p, cx, move |t, _, _| {
+        let kinds = notices::kinds()
+            .map(|k| k.0)
+            .filter(|kind| t.work.enabled(&format!("silence-{kind}"), true))
+            .collect::<Vec<_>>();
+        if kinds.is_empty() {
+            t.work.error = "Select at least one notification type.".into();
+            return;
+        }
+        t.dispatch(Command::Device(notices::silence(
+            &t.profile,
+            &workspace,
+            Some((minutes, kinds)),
+        )))
+    })))
+    .child(hint(
+        "Holds back this workspace's pop-ups on this device for the time picked. Email, push and Slack are not affected.",
+        p,
+    ))
+}
+
 fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let base = t
         .work
@@ -634,7 +714,8 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 }
                 events["channels"] = json!(channels)
             }
-            draft["notificationSettings"] = events
+            draft["notificationSettings"] = events;
+            body = body.child(silence_toasts(t, id, p, cx));
         }
         "input" => {
             let delay = base["inputSendDelaySeconds"]

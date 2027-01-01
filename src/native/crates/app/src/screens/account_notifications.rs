@@ -5,7 +5,7 @@
 //! Device-local timed notification rules, scoped to a profile.
 use crate::shell::AccountClock;
 use super::account::*;
-use gpui::{FontWeight, Role, Toggled, div, rgb};
+use gpui::{App, FontWeight, Role, Toggled, div, rgb};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
@@ -48,16 +48,23 @@ fn silence_end_follows_the_account_clock() {
     assert_eq!(until_label(end, before, false), "Wed 03:00 PM");
 }
 static RULES: LazyLock<Mutex<HashMap<String, Rule>>> = LazyLock::new(Default::default);
-pub(crate) fn muted(profile: &str, kind: &str) -> bool {
-    RULES
-        .lock()
-        .ok()
-        .and_then(|rules| {
-            rules
-                .get(profile)
-                .map(|rule| rule.active(kind, chrono::Utc::now().timestamp()))
-        })
-        .unwrap_or_default()
+/// Where a rule is kept: one for the whole account, one per workspace.
+fn scope(profile: &str, workspace: &str) -> String {
+    if workspace.is_empty() {
+        profile.to_owned()
+    } else {
+        format!("{profile}\u{1}{workspace}")
+    }
+}
+/// A toast is held back while the account's rule or its workspace's holds
+/// back its kind.
+pub(crate) fn muted(profile: &str, workspace: &str, kind: &str) -> bool {
+    let now = chrono::Utc::now().timestamp();
+    RULES.lock().ok().is_some_and(|rules| {
+        [scope(profile, ""), scope(profile, workspace)]
+            .iter()
+            .any(|key| rules.get(key).is_some_and(|r| r.active(kind, now)))
+    })
 }
 fn decode(raw: &str, now: i64) -> Option<Rule> {
     let value: Value = serde_json::from_str(raw).ok()?;
@@ -69,29 +76,115 @@ fn decode(raw: &str, now: i64) -> Option<Rule> {
         .collect();
     (until > now && !kinds.is_empty()).then_some(Rule { until, kinds })
 }
+const ACCOUNT_PREF: &str = "accountSilence";
+const WORKSPACE_PREF: &str = "silence:";
 pub(crate) fn restore(profile: &str, local: Option<&client::local::Local>) {
-    let raw = local
-        .and_then(|l| l.settings.preferences.get("accountSilence"))
-        .map_or("", String::as_str);
-    if let Ok(mut rules) = RULES.lock() {
-        rules.remove(profile);
-        if let Some(rule) = decode(raw, chrono::Utc::now().timestamp()) {
-            rules.insert(profile.into(), rule);
+    let now = chrono::Utc::now().timestamp();
+    let Ok(mut rules) = RULES.lock() else {
+        return;
+    };
+    let own = format!("{profile}\u{1}");
+    rules.retain(|key, _| key != profile && !key.starts_with(&own));
+    for (key, raw) in local.iter().flat_map(|l| &l.settings.preferences) {
+        let workspace = match key.strip_prefix(WORKSPACE_PREF) {
+            Some(id) => id,
+            None if key == ACCOUNT_PREF => "",
+            None => continue,
+        };
+        if let Some(rule) = decode(raw, now) {
+            rules.insert(scope(profile, workspace), rule);
         }
     }
 }
-fn save(p: &Page, rule: Option<Rule>, cx: &mut Ctx<Page>) {
+/// Starts or ends a silence and answers the device preference that keeps it.
+fn set(profile: &str, workspace: &str, rule: Option<Rule>) -> Value {
     let raw = rule
         .as_ref()
         .map(|r| json!({"until":r.until,"kinds":r.kinds}).to_string())
         .unwrap_or_default();
     if let Ok(mut rules) = RULES.lock() {
-        rules.remove(&p.profile);
+        let key = scope(profile, workspace);
+        rules.remove(&key);
         if let Some(rule) = rule {
-            rules.insert(p.profile.clone(), rule);
+            rules.insert(key, rule);
         }
     }
-    p.save_device(json!({"accountSilence":raw}), cx);
+    let name = if workspace.is_empty() {
+        ACCOUNT_PREF.to_owned()
+    } else {
+        format!("{WORKSPACE_PREF}{workspace}")
+    };
+    json!({ name: raw })
+}
+/// "All toasts silenced until 15:00.", or None when nothing is silenced.
+pub(crate) fn silenced(profile: &str, workspace: &str, cx: &App) -> Option<String> {
+    let rule = RULES
+        .lock()
+        .ok()
+        .and_then(|rules| rules.get(&scope(profile, workspace)).cloned())
+        .filter(|r| r.until > chrono::Utc::now().timestamp())?;
+    let labels = TYPES
+        .iter()
+        .filter(|t| rule.kinds.contains(&t.0))
+        .map(|t| t.1)
+        .collect::<Vec<_>>();
+    let label = if labels.len() == TYPES.len() {
+        "All toasts".to_owned()
+    } else {
+        labels.join(", ")
+    };
+    let h24 = cx
+        .try_global::<AccountClock>()
+        .map_or_else(|| AccountClock::new("").0, |c| c.0);
+    let until = chrono::DateTime::from_timestamp(rule.until, 0)
+        .map(|t| {
+            until_label(
+                t.with_timezone(&chrono::Local).naive_local(),
+                chrono::Local::now().date_naive(),
+                h24,
+            )
+        })
+        .unwrap_or_default();
+    Some(format!("{label} silenced until {until}."))
+}
+/// The names of what can be silenced, and the times to silence it for.
+pub(crate) fn kinds() -> impl Iterator<Item = (&'static str, &'static str)> {
+    TYPES.into_iter()
+}
+pub(crate) const DURATIONS: [(i64, &str); 6] = [
+    (15, "15m"),
+    (30, "30m"),
+    (60, "1h"),
+    (120, "2h"),
+    (240, "4h"),
+    (480, "8h"),
+];
+/// Silences the picked kinds for some minutes, or with none ends the silence.
+pub(crate) fn silence(
+    profile: &str,
+    workspace: &str,
+    picked: Option<(i64, Vec<&'static str>)>,
+) -> Value {
+    let rule = picked.map(|(minutes, kinds)| Rule {
+        until: chrono::Utc::now().timestamp() + minutes * 60,
+        kinds,
+    });
+    set(profile, workspace, rule)
+}
+#[test]
+fn workspace_silence_holds_only_that_workspace() {
+    let profile = "silence-scope-test";
+    let pref = silence(profile, "w1", Some((15, vec!["task.status"])));
+    assert!(pref["silence:w1"].as_str().unwrap().contains("task.status"));
+    assert!(muted(profile, "w1", "task.status"));
+    assert!(!muted(profile, "w2", "task.status"));
+    assert!(!muted(profile, "w1", "reply.received"));
+    silence(profile, "", Some((15, vec!["reply.received"])));
+    assert!(muted(profile, "w2", "reply.received"));
+    assert_eq!(silence(profile, "w1", None)["silence:w1"], "");
+    assert!(!muted(profile, "w1", "task.status"));
+    assert_eq!(silence(profile, "", None)["accountSilence"], "");
+    assert!(!muted(profile, "w2", "reply.received"));
 }
 fn switch(
     p: &Page,
@@ -196,34 +289,10 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
             .font_weight(FontWeight::BOLD)
             .mb(px(8.)),
     );
-    let id = p.profile.clone();
-    let existing = RULES.lock().ok().and_then(|rules| rules.get(&id).cloned());
-    if let Some(rule) = existing.filter(|r| r.until > chrono::Utc::now().timestamp()) {
-        let labels = TYPES
-            .iter()
-            .filter(|t| rule.kinds.contains(&t.0))
-            .map(|t| t.1)
-            .collect::<Vec<_>>();
-        let label = if labels.len() == TYPES.len() {
-            "All toasts".to_owned()
-        } else {
-            labels.join(", ")
-        };
-        let h24 = cx
-            .try_global::<AccountClock>()
-            .map_or_else(|| AccountClock::new("").0, |c| c.0);
-        let until = chrono::DateTime::from_timestamp(rule.until, 0)
-            .map(|t| {
-                until_label(
-                    t.with_timezone(&chrono::Local).naive_local(),
-                    chrono::Local::now().date_naive(),
-                    h24,
-                )
-            })
-            .unwrap_or_default();
-        return b
-            .child(p.help(format!("{label} silenced until {until}.")))
-            .child(p.button("Turn back on", cx, |p, _, cx| save(p, None, cx)));
+    if let Some(text) = silenced(&p.profile, "", cx) {
+        return b.child(p.help(text)).child(p.button("Turn back on", cx, |p, _, cx| {
+            p.save_device(silence(&p.profile, "", None), cx)
+        }));
     }
     let icons = [
         "M12 4v16m8-8H4",
@@ -241,14 +310,7 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(30);
     let mut durations = row();
-    for (n, label) in [
-        (15, "15m"),
-        (30, "30m"),
-        (60, "1h"),
-        (120, "2h"),
-        (240, "4h"),
-        (480, "8h"),
-    ] {
+    for (n, label) in DURATIONS {
         durations = durations.child(p.button(
             &format!("{}{label}", if n == minutes { "✓ " } else { "" }),
             cx,
@@ -268,7 +330,7 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
                 p.error = "Select at least one notification type.".into();
                 return;
             }
-            save(p,Some(Rule{until:chrono::Utc::now().timestamp()+minutes*60,kinds}),cx);
+            p.save_device(silence(&p.profile, "", Some((minutes, kinds))), cx);
         }))
         .child(p.help("Holds back pop-ups on this device for the time picked. Email, push and Slack are not affected."))
 }

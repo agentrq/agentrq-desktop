@@ -2637,7 +2637,7 @@ impl Desktop {
             return;
         }
         let notify = move |t: &mut Desktop, ws: &str, cx: &mut Context<Self>| {
-            if muted || screens::account_notifications::muted(&t.profile, "agent.connection") {
+            if muted || screens::account_notifications::muted(&t.profile, ws, "agent.connection") {
                 return;
             }
             let (tone, kind, title, message) = if connected {

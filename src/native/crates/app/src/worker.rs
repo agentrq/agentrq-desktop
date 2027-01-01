@@ -1177,7 +1177,7 @@ async fn online(
                             "failed" => "agent.connection",
                             _ => &event.kind,
                         };
-                        if !crate::screens::account_notifications::muted(&session.id, rule)
+                        if !crate::screens::account_notifications::muted(&session.id, space, rule)
                             && (toast.kind == "failed" || !muted.iter().any(|m| m == space))
                         {
                             if toast.kind != "failed" {
@@ -1228,7 +1228,12 @@ async fn online(
                 }
                 if let Some(sender) = notifications {
                     for event in &frame.events {
-                        if crate::screens::account_notifications::muted(&session.id, &event.kind) {
+                        let space = event.payload["workspaceId"].as_str().unwrap_or_default();
+                        if crate::screens::account_notifications::muted(
+                            &session.id,
+                            space,
+                            &event.kind,
+                        ) {
                             continue;
                         }
                         sender.task_event(
