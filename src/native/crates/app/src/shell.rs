@@ -1280,7 +1280,11 @@ impl Desktop {
             Popup::Workspace => return self.workspace_context(scope, p, w, cx),
             Popup::Fork | Popup::Merge => return self.workspace_dialog(scope, p, w, cx),
             Popup::Task | Popup::Move | Popup::Delete | Popup::Rename => {
-                panel = panel.child(self.task_menu(p, cx))
+                panel = panel.child(self.task_menu(
+                    p,
+                    ui::scale::units(w.viewport_size().width) < 640.,
+                    cx,
+                ))
             }
             Popup::Agent => return self.agent_menu(panel, w, cx),
             Popup::Emoji | Popup::React => {
@@ -1524,18 +1528,24 @@ impl Desktop {
             Popup::Report => return self.report_dialog(scope, p, w, cx),
             Popup::Help => return self.shortcuts_help(scope, p, w, cx),
         }
+        let moving = popup == Popup::Move;
+        let width = if moving { 448. } else { 400. };
+        if moving {
+            panel = panel.p_0().rounded(px(4.));
+        }
         column()
             .absolute()
             .inset_0()
             .items_center()
-            .pt(px(70.))
+            .pt(px(if moving { 16. } else { 70. }))
+            .when(moving, |d| d.justify_center())
             .pb(px(16.))
             .px(px(12.))
-            .bg(rgba(0x00000044))
+            .bg(rgba(if moving { 0x10182899 } else { 0x00000044 }))
             .occlude()
             .child(
                 if matches!(popup, Popup::Delete | Popup::Rename | Popup::Move) {
-                    ui::overlay::dialog(panel.max_w(px(400.))).into_any_element()
+                    ui::overlay::dialog(panel.max_w(px(width))).into_any_element()
                 } else {
                     ui::overlay::menu(panel, px(400.)).into_any_element()
                 },

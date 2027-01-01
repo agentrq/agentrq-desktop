@@ -167,30 +167,33 @@ pub(super) fn card(
         .child(header);
     let mut body = column().p(px(12.)).gap(px(12.)).min_w_0();
     let field = |name: &'static str, shown: String, copy: Option<String>| {
-        column().gap(px(2.)).child(small(name.into())).child(
-            text(shown, 10., 15., p.ink)
-                .font_family(ui::fonts::system_mono())
-                .relative()
-                .p(px(12.))
-                .pr(px(32.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(rgb(p.line))
-                .bg(rgb(if p.stage == theme::DARK.stage {
-                    0x09090b
-                } else {
-                    0xf9fafb
-                }))
-                .when_some(copy, |d, s| {
-                    d.child(
-                        ui::copy::button(format!("copy-{i}-{name}"), "Copy", s, p)
-                            .absolute()
-                            .right(px(6.))
-                            .top(px(6.))
-                            .size(px(18.)),
-                    )
-                }),
-        )
+        column()
+            .gap(px(2.))
+            .child(small(name.into()).line_height(px(24.)))
+            .child(
+                text(shown, 10., 15., p.ink)
+                    .font_family(ui::fonts::system_mono())
+                    .relative()
+                    .p(px(12.))
+                    .pr(px(32.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(if p.stage == theme::DARK.stage {
+                        0x09090b
+                    } else {
+                        0xf9fafb
+                    }))
+                    .when_some(copy, |d, s| {
+                        d.child(
+                            ui::copy::button(format!("copy-{i}-{name}"), "Copy", s, p)
+                                .absolute()
+                                .right(px(6.))
+                                .top(px(6.))
+                                .size(px(18.)),
+                        )
+                    }),
+            )
     };
     if !pending {
         let verdict = match status {
@@ -297,17 +300,27 @@ pub(super) fn card(
             let id = m.id.clone();
             let req = m.request.clone();
             let disabled = !offered(label, req.is_empty(), *complete, folded && opened.is_none());
-            let (bg, fg) = match label {
-                "Deny" => (0xb42318, 0xffffff),
-                "Allow Once" => (p.ink, p.stage),
-                _ => (p.hover, p.button),
+            use ui::forms::Action;
+            let colors = match label {
+                "Deny" => Action::QuietDanger,
+                "Allow Once" => Action::Primary,
+                _ => Action::Secondary,
+            }
+            .colors(p);
+            let caption = if label == "Always Allow" {
+                text(label, 10., 15., colors.ink).font_weight(FontWeight::SEMIBOLD)
+            } else {
+                ui::rows::tracked(&label.to_uppercase(), 10., 1., colors.ink, FontWeight::BOLD)
             };
-            let item = text(label, 10., 15., fg)
-                .font_weight(FontWeight::SEMIBOLD)
-                .px(px(12.))
-                .py(px(6.))
-                .bg(rgb(bg))
-                .rounded(px(4.));
+            let item = row()
+                .h(px(29.))
+                .justify_center()
+                .px(px(if label == "Always Allow" { 12. } else { 10. }))
+                .bg(rgb(colors.fill))
+                .border_1()
+                .border_color(rgb(colors.edge))
+                .rounded(px(4.))
+                .child(caption);
             if disabled {
                 actions = actions.child(item.opacity(0.5));
                 continue;

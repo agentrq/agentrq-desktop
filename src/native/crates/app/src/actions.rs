@@ -317,7 +317,7 @@ impl Desktop {
         };
         self.popup = Some(Popup::Move);
     }
-    pub(super) fn task_menu(&self, p: Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn task_menu(&self, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
         let key = &self.selected;
         let Some(task) = self.record(key) else {
             return div().child("Task unavailable");
@@ -363,18 +363,49 @@ impl Desktop {
                 let [family, others] = destinations(&self.board, &key.space, query);
                 let has_other = !others.is_empty() || !query.is_empty();
                 let show = !family.is_empty() && (!has_other || moving.family);
-                menu = column()
-                    .gap(px(12.))
-                    .child(text("Move Task", 16., 24., p.ink).font_weight(FontWeight::BOLD))
+                let heading = column()
+                    .gap(px(8.))
+                    .child(text("Move Task", 20., 28., p.ink).font_weight(FontWeight::BOLD))
                     .child(text(
                         format!(
                             "Move {} to another workspace you own.",
                             sidebar::sidebar_name(&task.title)
                         ),
-                        12.,
-                        18.,
+                        14.,
+                        23.,
                         p.quiet,
                     ));
+                menu = column()
+                    .relative()
+                    .gap(px(16.))
+                    .pl(px(if narrow { 24. } else { 88. }))
+                    .pr(px(if narrow { 24. } else { 32. }))
+                    .pt(px(32.))
+                    .pb(px(28.))
+                    .when(!narrow, |d| {
+                        d.child(
+                            row()
+                                .absolute()
+                                .left(px(32.))
+                                .top(px(32.))
+                                .size(px(40.))
+                                .justify_center()
+                                .rounded(px(8.))
+                                .bg(rgb(p.hover))
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .child(icon(r#"<path d="M4 12h16m-5-5 5 5-5 5"/>"#, 20., p.button)),
+                        )
+                    })
+                    .child(
+                        button("close-move", "Close", p, cx, |t, _, _| t.dismiss())
+                            .absolute()
+                            .right(px(16.))
+                            .top(px(16.))
+                            .p(px(8.))
+                            .child(icon(r#"<path d="M6 6l12 12m0-12L6 18"/>"#, 20., p.muted)),
+                    )
+                    .child(heading);
                 if !family.is_empty() && has_other {
                     let desktop = cx.weak_entity();
                     menu = menu.child(ui::forms::segmented(
@@ -403,7 +434,7 @@ impl Desktop {
                 let rows = if show { family } else { others };
                 let mut list = column()
                     .id("move-list")
-                    .max_h(px(288.))
+                    .max_h(px(224.))
                     .overflow_y_scroll()
                     .border_1()
                     .border_color(rgb(p.line))
@@ -464,7 +495,7 @@ impl Desktop {
                             .when(selected, |d| d.bg(rgb(p.ink)))
                             .when(row.fork, |d| d.child(icon(ui::icons::FORK, 14., ink)))
                             .child(
-                                text(row.label, 12., 18., ink)
+                                text(row.label, 12., 20., ink)
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate(),
                             ),
@@ -498,15 +529,22 @@ impl Desktop {
                     Change::Move(moving.destination.clone())
                 };
                 let k = key.clone();
-                menu = menu.child(
+                menu = column().child(menu).child(
                     row()
+                        .border_t_1()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(p.hover))
+                        .px(px(20.))
+                        .py(px(12.))
                         .justify_end()
                         .gap(px(8.))
-                        .child(
-                            button("cancel-move", "Cancel", p, cx, |t, _, _| t.dismiss())
-                                .p(px(8.))
-                                .child("Cancel"),
-                        )
+                        .child(ui::forms::Action::Cancel.render(
+                            "cancel-move",
+                            "Cancel",
+                            p,
+                            false,
+                            cx.listener(|t, _, _, _| t.dismiss()),
+                        ))
                         .child(ui::forms::Action::Primary.render(
                             "move-confirm",
                             title,
