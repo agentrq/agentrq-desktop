@@ -99,6 +99,89 @@ fn rendered_words_in_reading_order() {
     assert!(Results::scan(&rows, ".*").order.is_empty());
 }
 
+fn settle(cx: &mut gpui::VisualTestContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+}
+
+#[gpui::test]
+fn find_floats_below_the_plan_without_moving_the_task(cx: &mut gpui::TestAppContext) {
+    let key = Key::from_path(PATH).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(PATH.into(), true, false));
+    for width in [1120., 700., 390.] {
+        cx.simulate_resize(gpui::size(px(width), px(820.)));
+        settle(cx);
+        let list = cx.update(|_, cx| app.read(cx).threads[&key].list.clone());
+        let viewport = list.viewport_bounds();
+        let first = (1..list.item_count())
+            .find(|&i| {
+                list.bounds_for_item(i).is_some_and(|b| {
+                    b.size.height > px(0.)
+                        && b.bottom() > viewport.top()
+                        && b.top() < viewport.bottom()
+                })
+            })
+            .expect("a visible message");
+        let geometry = |cx: &mut gpui::VisualTestContext| {
+            let controls = [
+                "task-title",
+                "Change Task Status",
+                "plan-bar",
+                "task-composer",
+            ]
+            .map(|id| cx.debug_bounds(id).expect(id));
+            (controls, list.bounds_for_item(first).unwrap())
+        };
+        let before = geometry(cx);
+        cx.simulate_keystrokes(OPEN);
+        settle(cx);
+        assert_eq!(geometry(cx), before);
+        let bar = cx.debug_bounds("task-find-bar").unwrap();
+        assert_eq!(bar.top(), viewport.top());
+        assert!(bar.top() >= before.0[2].bottom());
+        assert_eq!(bar.right(), before.0[2].right());
+        if width < 768. {
+            assert_eq!(bar.left(), before.0[2].left());
+        } else {
+            assert_eq!(bar.size.width, px(370.));
+        }
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(cx.debug_bounds("task-find-bar").is_none());
+        assert_eq!(geometry(cx), before);
+    }
+}
+
+#[gpui::test]
+fn first_match_has_room_below_find_even_in_a_short_thread(cx: &mut gpui::TestAppContext) {
+    let key = Key::from_path(PATH).unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new(PATH.into(), true, false);
+        let mut t = Thread::default();
+        t.append(message(1, "quartz"));
+        d.threads.insert(key, t);
+        d
+    });
+    cx.simulate_resize(gpui::size(px(390.), px(740.)));
+    settle(cx);
+    cx.simulate_keystrokes(OPEN);
+    settle(cx);
+    let bar = cx.debug_bounds("task-find-bar").unwrap();
+    let first = cx.debug_bounds("message-1").unwrap();
+    assert!(first.top() < bar.bottom());
+    cx.simulate_keystrokes("q u a r t z");
+    settle(cx);
+    let found = cx.debug_bounds("message-1").unwrap();
+    assert!(found.top() > first.top());
+    assert!(
+        found.bottom() >= bar.bottom() + px(20.),
+        "{found:?} {bar:?}"
+    );
+    assert!(found.bottom() <= cx.debug_bounds("task-composer").unwrap().top());
+}
+
 #[gpui::test]
 fn draft_selection_wrap_focus_and_route(cx: &mut gpui::TestAppContext) {
     let key = Key::from_path(PATH).unwrap();
@@ -267,12 +350,6 @@ fn navigation_reveals_a_line_inside_long_code_and_a_folded_card(cx: &mut gpui::T
     cx.update(|w, cx| w.draw(cx).clear(cx));
     cx.simulate_keystrokes(OPEN);
     cx.simulate_keystrokes("q u a r t z");
-    let settle = |cx: &mut gpui::VisualTestContext| {
-        for _ in 0..3 {
-            cx.run_until_parked();
-            cx.update(|w, cx| w.draw(cx).clear(cx));
-        }
-    };
     settle(cx);
     cx.update(|_, cx| {
         let f = app.read(cx).find.as_ref().unwrap();

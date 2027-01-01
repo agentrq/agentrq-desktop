@@ -14,6 +14,7 @@ use ui::{
 };
 
 pub(super) const TITLE: usize = usize::MAX;
+const BAR_HEIGHT: f32 = 41.;
 
 #[derive(PartialEq)]
 struct Revision {
@@ -216,6 +217,7 @@ pub(super) struct Find {
     queued_steps: isize,
     first_jump: bool,
     pub(super) description: ScrollHandle,
+    pub(super) headroom: Rc<Cell<gpui::Pixels>>,
 }
 
 impl Find {
@@ -298,12 +300,19 @@ impl Find {
             let list = thread.list.clone();
             let description = self.description.clone();
             let pending = self.reveal.clone();
+            let headroom = self.headroom.clone();
+            let clearance = if index == 0 {
+                px(0.)
+            } else {
+                px(BAR_HEIGHT + 6.)
+            };
             h.reveal = Some(Rc::new(move |at, height, w, cx| {
                 if !pending.replace(false) {
                     return;
                 }
                 let list = list.clone();
                 let description = description.clone();
+                let headroom = headroom.clone();
                 // ListState is borrowed during layout. Adjust to the actual text
                 // line afterwards, including lines far down inside a tall row.
                 w.defer(cx, move |w, _| {
@@ -312,13 +321,22 @@ impl Find {
                     } else {
                         list.viewport_bounds()
                     };
-                    if at.y < bounds.top() || at.y + height > bounds.bottom() {
-                        let dy = at.y - bounds.top() - (bounds.size.height - height) * 0.4;
+                    let top = bounds.top() + clearance;
+                    if at.y < top || at.y + height > bounds.bottom() {
+                        let spare = (bounds.bottom() - top - height).max(px(0.));
+                        let dy = at.y - top - spare * 0.4;
                         if index == 0 {
                             let mut offset = description.offset();
                             offset.y -= dy;
                             description.set_offset(offset);
                         } else {
+                            // The first reply may have no earlier rows to scroll into.
+                            // Add only the missing space, and only on navigation.
+                            let before = -list.scroll_px_offset_for_scrollbar().y;
+                            let missing = top - at.y - before;
+                            if missing > px(0.) {
+                                headroom.set((headroom.get() + missing).min(clearance));
+                            }
                             list.scroll_by(dy);
                         }
                         w.refresh();
@@ -456,6 +474,7 @@ impl Desktop {
                 queued_steps: 0,
                 first_jump: false,
                 description: ScrollHandle::new(),
+                headroom: Default::default(),
             });
             self.update_find(cx);
         }
@@ -560,13 +579,24 @@ impl Desktop {
         }
     }
 
-    pub(super) fn find_bar(&self, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn find_bar(
+        &self,
+        p: Palette,
+        narrow: bool,
+        pad: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let f = self.find.as_ref()?;
         let enabled = f.job.is_none() && !f.results.order.is_empty();
         let bar = row()
-            .h(px(41.))
-            .w(px(370.))
-            .max_w_full()
+            .debug_selector(|| "task-find-bar".into())
+            .absolute()
+            .top_0()
+            .right(px(pad))
+            .when_else(narrow, |d| d.left(px(pad)), |d| d.w(px(370.)))
+            .h(px(BAR_HEIGHT))
+            .shadow(theme::shadow_md())
+            .occlude()
             .gap(px(4.))
             .px(px(8.))
             .border_1()
@@ -607,14 +637,7 @@ impl Desktop {
                 cx,
                 Self::close_find,
             ));
-        Some(
-            row()
-                .justify_end()
-                .flex_none()
-                .px(px(8.))
-                .pt(px(6.))
-                .child(bar),
-        )
+        Some(bar)
     }
 }
 

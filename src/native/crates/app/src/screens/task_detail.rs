@@ -562,15 +562,6 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         let view = self.conversation_body(p, pane_width, w, cx);
-        let view = if let Some(bar) = self.find_bar(p, cx) {
-            column()
-                .size_full()
-                .min_w_0()
-                .child(bar)
-                .child(div().flex_1().min_h_0().child(view))
-        } else {
-            view
-        };
         self.accept_files(view, p, cx)
     }
     /// Files dropped anywhere on a task join its next message, as in the web.
@@ -1524,7 +1515,8 @@ impl Desktop {
         )
         .flex_1()
         .min_h_0()
-        .min_w_0();
+        .min_w_0()
+        .when_some(self.find.as_ref(), |d, f| d.pt(f.headroom.get()));
 
         column()
             .size_full()
@@ -1556,7 +1548,9 @@ impl Desktop {
                     .relative()
                     .child(feed)
                     .children(map)
-                    .children(overlay),
+                    .children(overlay)
+                    // The message viewport starts below the title and any pinned panels.
+                    .children(self.find_bar(p, narrow, pad, cx)),
             )
             .child(composer)
     }
