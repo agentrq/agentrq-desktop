@@ -25,6 +25,7 @@ fn button(
         .id(label)
         .role(Role::Button)
         .aria_label(label)
+        .tooltip(ui::tooltip::title(label))
         .flex_shrink_0()
         .size(px(28.))
         .justify_center()
@@ -40,7 +41,11 @@ fn button(
                 .tab_stop(true)
                 .focus_visible(move |s| s.bg(rgb(p.line)).border_2().border_color(rgb(p.ink)))
                 .cursor_pointer()
-                .hover(move |el| el.bg(rgb(p.line)))
+                .hover(|el| el)
+                .child(ui::motion::control(
+                    p.on(ui::theme::Interaction::Navigation),
+                    6.,
+                ))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     action(this, w, cx);
                     cx.notify()

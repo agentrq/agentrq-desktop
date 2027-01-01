@@ -48,30 +48,45 @@ pub(super) fn doc_action(
         }
         _ => PANO_DELETE,
     };
-    button(id, label, p, cx, act)
-        .size(px(36.))
-        .justify_center()
-        .border_1()
-        .bg(rgb(if p.stage == ui::theme::DARK.stage {
-            p.line
+    button(
+        id,
+        label,
+        p.on(if label == "Delete" {
+            ui::theme::Interaction::Danger
         } else {
-            p.stage
-        }))
-        .border_color(rgb(if p.stage == ui::theme::DARK.stage {
-            p.rail
+            ui::theme::Interaction::Menu
+        }),
+        cx,
+        act,
+    )
+    .tooltip(ui::tooltip::title(if label == "Reduce" {
+        "Shrink"
+    } else {
+        label
+    }))
+    .size(px(36.))
+    .justify_center()
+    .border_1()
+    .bg(rgb(if p.stage == ui::theme::DARK.stage {
+        p.line
+    } else {
+        p.stage
+    }))
+    .border_color(rgb(if p.stage == ui::theme::DARK.stage {
+        p.rail
+    } else {
+        p.line
+    }))
+    .rounded(px(8.))
+    .child(icon(
+        path,
+        16.,
+        if p.stage == ui::theme::DARK.stage {
+            0xd4d4d8
         } else {
-            p.line
-        }))
-        .rounded(px(8.))
-        .child(icon(
-            path,
-            16.,
-            if p.stage == ui::theme::DARK.stage {
-                0xd4d4d8
-            } else {
-                0x4a5565
-            },
-        ))
+            0x4a5565
+        },
+    ))
 }
 fn classify(e: &Error) -> (bool, String) {
     match e{
@@ -1295,7 +1310,7 @@ impl Desktop {
                     ),
             )
             .child(
-                button("close-note", "Cancel", p, cx, |t, _, _| t.cancel_edit())
+                button("close-note", "Cancel", p, cx, |t, _, _| t.cancel_edit()).tooltip(ui::tooltip::title("Cancel (Esc)"))
                     .size(px(36.))
                     .justify_center()
                     .child(text("×", 22., 24., p.quiet)),
@@ -1439,6 +1454,7 @@ impl Desktop {
                         format_field(&f, label, w, cx)
                     }
                 })
+                .tooltip(ui::tooltip::title(label))
                 .size(px(36.))
                 .justify_center()
                 .child(icon(&path, 16., p.quiet)),
@@ -1463,11 +1479,18 @@ impl Desktop {
         let mut colors = row().gap(px(8.));
         for s in PAPERS {
             colors = colors.child(
-                button(s.name, s.label, p, cx, move |t, _, _| {
-                    if !t.article().busy {
-                        t.article().color = s.name.into()
-                    }
-                })
+                button(
+                    s.name,
+                    s.label,
+                    p.on(ui::theme::Interaction::Selected),
+                    cx,
+                    move |t, _, _| {
+                        if !t.article().busy {
+                            t.article().color = s.name.into()
+                        }
+                    },
+                )
+                .tooltip(ui::tooltip::title(s.label))
                 .flex_1()
                 .h(px(44.))
                 .justify_center()
@@ -2231,7 +2254,7 @@ impl Desktop {
             cx.notify();
         })).child(input)
         .when(raw.is_empty(),|s|s.child(text(shortcut_hint!("Comment, @ a workspace to ping its agent, # after it for one of its tasks (", enter, " to send)"),13.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))
-        .child(button("comment", "Comment", p, cx, move |t, _, cx|t.post_comment(d.clone(),cx))
+        .child(button("comment", "Comment", p, cx, move |t, _, cx|t.post_comment(d.clone(),cx)).tooltip(ui::tooltip::title("Comment"))
             .absolute().bottom(px(10.)).right(px(12.)).rounded_full().size(px(24.)).justify_center().bg(rgb(p.accent)).when(disabled,|d|d.opacity(0.3)).child(icon(r#"<path stroke-width="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18"/>"#,16.,p.stage))))
     }
 }

@@ -626,6 +626,7 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         .min_w_0()
         .flex_1()
         .h(px(28.))
+        .tooltip(ui::tooltip::title(value.clone()))
         .when(key == "assignee" || key == "created", |d| {
             d.child(p.avatar(
                 &i[if key == "created" {

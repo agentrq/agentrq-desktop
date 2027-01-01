@@ -246,6 +246,8 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                         div()
                             .flex_none()
                             .mt(px(6.))
+                            .id(format!("session-dot-{k}"))
+                            .tooltip(ui::tooltip::title(s(&session["status"]).to_owned()))
                             .size(px(8.))
                             .rounded_full()
                             .bg(rgb(color)),
@@ -258,6 +260,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                             .child(
                                 o.link("", format!("/workspaces/{space}"), cx)
                                     .aria_label(format!("Open this workspace, {title}"))
+                                    .tooltip(ui::tooltip::title("Open this workspace"))
                                     .min_w_0()
                                     .child(
                                         text(title.to_owned(), 12., 16., p.ink)
@@ -297,6 +300,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                             }
                         })
                         .aria_label("Open the terminal")
+                        .tooltip(ui::tooltip::title("Open the terminal"))
                         .size(px(28.))
                         .px_0()
                         .rounded(px(6.))
@@ -321,6 +325,7 @@ fn sessions(o: &Ops, cx: &Cx) -> Div {
                                 }
                             })
                             .aria_label(format!("{action} this session"))
+                            .tooltip(ui::tooltip::title(format!("{action} this session")))
                             .size(px(28.))
                             .px_0()
                             .rounded(px(6.))

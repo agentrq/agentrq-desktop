@@ -383,17 +383,23 @@ impl Desktop {
                 .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
         };
         let item = |label: &'static str, svg, cmd| {
-            button(label, label, p, cx, move |t, w, cx| {
-                t.dismiss();
-                match cmd {
-                    Cmd::CopyUrl | Cmd::OpenInBrowser => t.page_command(cmd, cx),
-                    _ => w.on_next_frame(move |_, cx| {
-                        if let Some(events) = cx.try_global::<system::Events>() {
-                            events.send(system::Event::Menu(cmd));
-                        }
-                    }),
-                }
-            })
+            button(
+                label,
+                label,
+                p.on(theme::Interaction::Menu),
+                cx,
+                move |t, w, cx| {
+                    t.dismiss();
+                    match cmd {
+                        Cmd::CopyUrl | Cmd::OpenInBrowser => t.page_command(cmd, cx),
+                        _ => w.on_next_frame(move |_, cx| {
+                            if let Some(events) = cx.try_global::<system::Events>() {
+                                events.send(system::Event::Menu(cmd));
+                            }
+                        }),
+                    }
+                },
+            )
             .h(px(32.))
             .gap(px(12.))
             .px(px(12.))

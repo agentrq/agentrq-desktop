@@ -547,7 +547,7 @@ impl Desktop {
         for item in items {
             let action = item.action;
             let label = item.label;
-            let detail = item.detail;
+            let detail = item.detail.clone();
             let mut entry = column()
                 .id(format!("workspace-{action:?}"))
                 .role(Role::MenuItem)
@@ -569,6 +569,9 @@ impl Desktop {
             }
             menu = menu.child(if item.disabled {
                 entry
+                    .when(!item.detail.is_empty(), |d| {
+                        d.tooltip(ui::tooltip::title(item.detail))
+                    })
                     .a11y_synthetic_children(ui::rows::disabled)
                     .opacity(0.5)
             } else {
