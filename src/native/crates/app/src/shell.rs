@@ -532,6 +532,7 @@ fn team_landing_preserves_query_and_fragment() {
 }
 impl Desktop {
     pub fn new(path: String, demo: bool, dark: bool) -> Self {
+        let signup = path == "/signup";
         Self {
             trajectory: demo && path.ends_with("?view=trajectory"),
             path: landing(path),
@@ -618,7 +619,9 @@ impl Desktop {
             connection: if demo {
                 connection::Connection::demo()
             } else {
-                Default::default()
+                let mut conn = connection::Connection::default();
+                conn.signup = signup;
+                conn
             },
             work: Default::default(),
             profile: "demo".into(),

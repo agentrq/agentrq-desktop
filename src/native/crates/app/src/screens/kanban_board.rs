@@ -303,6 +303,40 @@ enum Change {
     Move(String),
     Proposal(bool),
 }
+async fn start_in_fork(
+    api: Api,
+    k: Key,
+    name: String,
+    launch: r::LaunchAgent,
+    tx: async_channel::Sender<&'static str>,
+) -> Result<(
+    String,
+    std::result::Result<Option<String>, (&'static str, Error)>,
+)> {
+    let fork = r::post_workspaces_id_forks(
+        &k.space,
+        &r::PostWorkspacesIdForksBody {
+            name: Some(name),
+            ..Default::default()
+        },
+    )
+    .send(&api)
+    .await?
+    .workspace
+    .and_then(|w| w.id)
+    .ok_or(Error::Invalid("Missing fork id"))?;
+    let _ = tx.send("Moving…").await;
+    if let Err(e) = move_to(&api, &k, &fork).await {
+        return Ok((fork, Err(("move the task into the fork", e))));
+    }
+    let _ = tx.send("Starting…").await;
+    let result = r::post_workspaces_id_agent(&fork, &launch)
+        .send(&api)
+        .await
+        .map(|r| r.session.and_then(|s| s.id))
+        .map_err(|e| ("start the agent in the fork", e));
+    Ok((fork, result))
+}
 async fn move_to(api: &Api, k: &Key, dest: &str) -> Result<()> {
     r::patch_workspaces_id_tasks_task_id_workspace(&k.space, &k.id, &Default::default())
         .json(&json!({"workspace":{"value":dest}}))
@@ -1259,31 +1293,7 @@ impl Desktop {
         run(
             self.profile.clone(),
             cx,
-            move |api| async move {
-                let fork = r::post_workspaces_id_forks(
-                    &k.space,
-                    &r::PostWorkspacesIdForksBody {
-                        name: Some(name),
-                        ..Default::default()
-                    },
-                )
-                .send(&api)
-                .await?
-                .workspace
-                .and_then(|w| w.id)
-                .ok_or(Error::Invalid("Missing fork id"))?;
-                let _ = tx.send("Moving…").await;
-                if let Err(e) = move_to(&api, &k, &fork).await {
-                    return Ok((fork, Err(("move the task into the fork", e))));
-                }
-                let _ = tx.send("Starting…").await;
-                let result = r::post_workspaces_id_agent(&fork, &launch)
-                    .send(&api)
-                    .await
-                    .map(|r| r.session.and_then(|s| s.id))
-                    .map_err(|e| ("start the agent in the fork", e));
-                Ok((fork, result))
-            },
+            move |api| start_in_fork(api, k, name, launch, tx),
             move |t, result, cx| {
                 t.pages.board.busy = false;
                 t.pages.refresh();
@@ -2296,5 +2306,59 @@ async fn board_drop_keeps_fork_ownership_and_stops_after_a_refusal() {
             serde_json::from_slice::<serde_json::Value>(&req[idx].body).unwrap(),
             body
         );
+    }
+}
+
+#[tokio::test]
+async fn partial_fork_returns_the_recovery_link_and_stops_at_the_failed_step() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    for refuse_move in [true, false] {
+        let server = TestServer::start(move |req| {
+            if req.target.ends_with("/forks") {
+                reply("200 OK", &[], r#"{"workspace":{"id":"new"}}"#)
+            } else if !refuse_move && req.method == "PATCH" {
+                reply("200 OK", &[], "{}")
+            } else {
+                reply("403 Forbidden", &[], r#"{"error":{"message":"Denied"}}"#)
+            }
+        })
+        .await;
+        let key = Key {
+            space: "old".into(),
+            id: "task".into(),
+        };
+        let (tx, rx) = async_channel::unbounded();
+        let (fork, result) = start_in_fork(
+            Api::new(&server.url).unwrap(),
+            key,
+            "Branch".into(),
+            Default::default(),
+            tx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fork, "new");
+        assert_eq!(
+            result.unwrap_err().0,
+            if refuse_move {
+                "move the task into the fork"
+            } else {
+                "start the agent in the fork"
+            }
+        );
+        assert_eq!(rx.recv().await.unwrap(), "Moving…");
+        let calls = server.requests();
+        assert_eq!(calls.len(), if refuse_move { 2 } else { 3 });
+        assert!(calls[0].target.ends_with("/old/forks"));
+        assert!(calls[1].target.ends_with("/old/tasks/task/workspace"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&calls[1].body).unwrap()["workspace"]["value"],
+            "new"
+        );
+        if !refuse_move {
+            assert_eq!(rx.recv().await.unwrap(), "Starting…");
+            assert!(calls[2].target.ends_with("/new/agent"));
+        }
+        assert!(rx.try_recv().is_err());
     }
 }

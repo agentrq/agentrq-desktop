@@ -23,7 +23,7 @@ pub const DEEP_LINK_SCHEME_TAURI: &str = "agentrq-tauri";
 
 /// Top-level sections a link may address. These mirror the route table in
 /// `frontend/src/app.js`; a link outside them has no destination.
-pub const LINKABLE_SECTIONS: [&str; 10] = [
+pub const LINKABLE_SECTIONS: [&str; 12] = [
     "workspaces",
     "tasks",
     "kanban",
@@ -34,6 +34,8 @@ pub const LINKABLE_SECTIONS: [&str; 10] = [
     "machines",
     "sessions",
     "settings",
+    "login",
+    "signup",
 ];
 
 fn is_identifier(segment: &str) -> bool {
@@ -82,6 +84,11 @@ pub fn parse_deep_link(url: &str, scheme: &str) -> Option<String> {
 
     let rest = &segments[1..];
     match section.as_str() {
+        "login" | "signup"
+            if !rest.is_empty() || parsed.query().is_some() || parsed.fragment().is_some() =>
+        {
+            return None
+        }
         "analytics" | "settings" if !rest.is_empty() => return None,
         "sessions" if rest.len() != 1 => return None,
         "machines" if rest.len() > 1 => return None,
@@ -296,6 +303,9 @@ mod tests {
             "machines/m%2Fs",
             "sessions",
             "sessions/s/restart",
+            "login/secret",
+            "signup?server=example.com",
+            "login#token",
             "settings/delete",
         ] {
             assert_eq!(parse(&format!("agentrq://{path}")), None);

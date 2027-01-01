@@ -28,7 +28,7 @@ pub(super) struct Connection {
     /// A mismatched invitation may survive logout only on the originating server.
     invitation_origin: Option<String>,
     locked: bool,
-    signup: bool,
+    pub(super) signup: bool,
     invited: bool,
     pub(super) config: Option<client::routes::GetAuthConfigReply>,
     secret: Option<Entity<Editor>>,
@@ -104,6 +104,13 @@ impl Desktop {
         }));
     }
     pub(super) fn route_changed(&mut self) {
+        if router::resolve(&self.path).main == "V016" {
+            if self.connection.signed {
+                self.path = "/tasks/active".into();
+            } else {
+                self.connection.signup = self.path == "/signup";
+            }
+        }
         if self.banners.show_closed(&self.path)
             && self.path.split(['?', '#']).next() != Some("/settings")
         {
@@ -225,7 +232,7 @@ impl Desktop {
                 {
                     self.connection.config = None;
                     self.connection.secret = None;
-                    self.connection.signup = false;
+                    self.connection.signup = self.path == "/signup";
                     self.connection.invited = false;
                 }
                 self.connection.live.clear();
@@ -1394,5 +1401,23 @@ fn sidebar_reuses_groups_and_refreshes_fallbacks_on_live_changes(cx: &mut gpui::
             ..Default::default()
         });
         assert_eq!(d.families.groups(&d.board).len(), 2);
+    });
+}
+
+#[gpui::test]
+fn authentication_links_select_the_right_form_cold_and_warm(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let app = cx.new(|_| Desktop::new("/signup".into(), false, false));
+    app.update(cx, |d, cx| {
+        assert!(d.connection.signup);
+        d.receive(Update::Profiles("https://a.test".into(), vec![], false), cx);
+        assert!(d.connection.signup);
+        d.visit("/login".into());
+        assert!(!d.connection.signup);
+        d.visit("/signup".into());
+        assert!(d.connection.signup);
+        d.connection.signed = true;
+        d.route_changed();
+        assert_eq!(d.path, "/tasks/active");
     });
 }
