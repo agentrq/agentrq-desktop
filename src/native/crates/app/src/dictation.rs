@@ -35,6 +35,32 @@ pub(super) fn model() -> Result<Model, String> {
     Model::cached(app).map_err(|e| e.to_string())
 }
 
+fn voice_hint(event: Option<&Event>, form: bool) -> String {
+    match event {
+        Some(Event::Recording(_)) => "Stop recording".into(),
+        Some(Event::Downloading(percent)) if form => format!("Loading STT model… {percent}%"),
+        Some(Event::Downloading(percent)) => format!("Loading model… {percent}%"),
+        Some(_) => "Transcribing...".into(),
+        None => "Voice input".into(),
+    }
+}
+
+#[test]
+fn voice_hint_follows_the_active_control() {
+    assert_eq!(voice_hint(None, false), "Voice input");
+    assert_eq!(
+        voice_hint(Some(&Event::Recording(1)), true),
+        "Stop recording"
+    );
+    let loading = Event::Downloading(37);
+    assert_eq!(voice_hint(Some(&loading), false), "Loading model… 37%");
+    assert_eq!(voice_hint(Some(&loading), true), "Loading STT model… 37%");
+    assert_eq!(
+        voice_hint(Some(&Event::Transcribing), false),
+        "Transcribing..."
+    );
+}
+
 impl Desktop {
     fn begin_voice(
         &mut self,
@@ -180,10 +206,14 @@ impl Desktop {
                 },
             )
         };
+        let event = match &self.voice {
+            Some(State::Active { event, .. }) => Some(event),
+            _ => None,
+        };
         control
             .flex_none()
             .justify_center()
-            .hint(label, Side::Top, p)
+            .hint(voice_hint(event, form), Side::Top, p)
             .w(px(if form && !small { 28. } else { 24. }))
             .h(px(if form { 28. } else { 24. }))
             .rounded(px(if form { 6. } else { 4. }))
