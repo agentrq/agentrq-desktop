@@ -666,6 +666,7 @@ impl Desktop {
                 }
             }
             Update::Machines(machines) => self.machines = Some(machines),
+            Update::MachineChanged(machine) => self.refresh_launch_machine(&machine, cx),
             Update::Registry(agents) => {
                 self.registry = agents;
                 for t in self.threads.values_mut() {

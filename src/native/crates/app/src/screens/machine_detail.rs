@@ -1208,7 +1208,14 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
         "close-login",
         if done { "Close" } else { "Cancel" },
         cx,
-        |o, _| close_login(o),
+        |o, cx| {
+            close_login(o);
+            if o.item["workspaceLaunch"] == true {
+                let _ = o.owner.update(cx, |t, cx| t.close_workspace_login(cx));
+            } else if let Some(panel) = &o.agent_panel {
+                panel.update(cx, |p, cx| p.recheck(cx))
+            }
+        },
     ))
 }
 fn close_login(o: &mut Ops) {
@@ -1404,14 +1411,34 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
                 o.picker = "workspaceId".into()
             }
         })
-        .h(px(38.))
+        .h(px(42.))
+        .justify_start()
+        .px(px(12.))
         .border_1()
-        .border_color(rgb(o.p.line))
+        .border_color(rgb(if o.p.stage == ui::theme::DARK.stage {
+            0x3f3f46
+        } else {
+            o.p.line
+        }))
+        .bg(rgb(o.p.stage))
         .rounded(px(8.))
         .gap(px(8.))
         .aria_label("Search workspaces")
         .child(icon(ui::icons::WORKSPACE_ICON, 16., o.p.muted))
-        .child(text(selected, 14., 20., o.p.ink).truncate()),
+        .child(
+            text(
+                selected,
+                14.,
+                20.,
+                if s(&o.item["workspaceId"]).is_empty() {
+                    o.p.muted
+                } else {
+                    o.p.ink
+                },
+            )
+            .font_weight(FontWeight::NORMAL)
+            .truncate(),
+        ),
     );
     if o.picker != "workspaceId" {
         return form;
@@ -1494,7 +1521,7 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
     {
         let initial = Default::default();
         let launch = cx.new(|cx| {
-            Picker::new(
+            let mut picker = Picker::new(
                 ws,
                 o.id.clone(),
                 Purpose::Launch,
@@ -1504,7 +1531,9 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
                 Default::default(),
                 o.p,
                 cx,
-            )
+            );
+            picker.machine_form = true;
+            picker
         });
         o.item["agent"] = json!(launch.read(cx).draft.agent);
         attach_picker(o, launch, cx);
@@ -2163,7 +2192,7 @@ fn resources(o: &Ops, m: &Value) -> Div {
     info
 }
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
-    if o.item["spin"] == true {
+    if o.item["spin"] == true || o.item["workspaceLaunch"] == true {
         if o.item["openSignIn"] == true && !o.busy {
             o.item["openSignIn"] = json!(false);
             sign_in(o, cx)

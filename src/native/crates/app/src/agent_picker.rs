@@ -404,6 +404,7 @@ pub struct Picker {
     pub palette: Palette,
     pub unverified: HashSet<String>,
     pub checking: bool,
+    pub machine_form: bool,
     registry: Items,
     picked: Vec<String>,
     machine_name: String,
@@ -488,6 +489,7 @@ impl Picker {
             attached,
             registry,
             checking: false,
+            machine_form: false,
             unverified: HashSet::new(),
             picked: vec![live.agent.clone(), draft.agent.clone()],
             live,
@@ -1042,7 +1044,7 @@ impl Picker {
     fn searchable(&self, a: &Agent) -> bool {
         a.models.len() > 8 || self.purpose == Purpose::Launch && a.id != TERMINAL
     }
-    fn model_column(&self, a: &Agent, cx: &Context<Self>) -> Div {
+    fn model_column(&self, a: &Agent, wide: bool, cx: &Context<Self>) -> Div {
         let p = self.palette;
         let terminal = a.id == TERMINAL;
         let search = self.searchable(a);
@@ -1168,7 +1170,7 @@ impl Picker {
         }
         col()
             .flex_1()
-            .child(head.when(a.efforts.is_empty(), |head| {
+            .child(head.when(a.efforts.is_empty() || wide, |head| {
                 head.child(small(if terminal { "TERMINAL" } else { "ACP" }, p.muted))
             }))
             .child(list)
@@ -1185,7 +1187,12 @@ impl Render for Picker {
             .max(52 + 29 * a.efforts.len() + if compact { 56 } else { 0 })
             .max(44 + 40 * agents.len())
             .min(296);
-        let height = if self.purpose == Purpose::Launch {
+        let height = if self.machine_form {
+            (52. + 29. * n as f32)
+                .min(ui::scale::units(w.viewport_size().height) - 480.)
+                .clamp(296., 640.) as usize
+                - 2
+        } else if self.purpose == Purpose::Launch {
             296
         } else {
             height
@@ -1200,7 +1207,11 @@ impl Render for Picker {
         if self.adding {
             main = main.child(self.add(&agents, cx))
         } else {
-            main = main.child(self.model_column(&a, cx));
+            main = main.child(self.model_column(
+                &a,
+                self.machine_form && w.viewport_size().width >= px(1100.),
+                cx,
+            ));
             if !a.efforts.is_empty() {
                 let mut items = scroll("efforts-list")
                     .role(Role::RadioGroup)
@@ -1216,11 +1227,15 @@ impl Render for Picker {
                     ))
                 }
                 let mut side = col()
-                    .w(px(if w.viewport_size().width < px(420.) {
-                        108.
-                    } else {
-                        128.
-                    }))
+                    .w(px(
+                        if self.machine_form && w.viewport_size().width >= px(1100.) {
+                            144.
+                        } else if w.viewport_size().width < px(420.) {
+                            108.
+                        } else {
+                            128.
+                        },
+                    ))
                     .max_w(relative(0.37))
                     .flex_none()
                     .bg(rgb(if p.stage == DARK.stage {

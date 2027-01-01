@@ -56,6 +56,7 @@ pub(super) struct Pages {
     terminals: [terminal_text::TerminalText; 2],
     reader: skills::Reader,
     launch_panel: Option<Entity<crate::agent_picker::Picker>>,
+    machine_read: Rc<()>,
     pub(super) signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
     form_size: task_form::FormSize,
     stack: bool,
@@ -295,6 +296,55 @@ fn list<'a>(data: &'a Value, k: &str) -> &'a [Value] {
 }
 
 impl Desktop {
+    pub(super) fn refresh_launch_machine(&mut self, m: &Value, cx: &mut Cx) {
+        if router::resolve(&self.path).main != "V032" || !self.team().is_empty() {
+            return;
+        }
+        let Some(data) = self.work.data.as_ref().filter(|d| d["machines"].is_array()) else {
+            return;
+        };
+        let old = list(data, "machines").iter().find(|v| v["id"] == m["id"]);
+        if old.is_some_and(|old| {
+            ["name", "online", "enabled", "needsConfirmation"]
+                .iter()
+                .all(|&k| m[k].is_null() || m[k] == old[k])
+        }) {
+            return;
+        }
+        let read = Rc::new(());
+        self.work.machine_read = read.clone();
+        let route = self.path.clone();
+        boards::run(
+            self.profile.clone(),
+            cx,
+            move |api| async move { r::get_machines().send(&api).await },
+            move |t, result, _| {
+                if t.path == route
+                    && Rc::ptr_eq(&read, &t.work.machine_read)
+                    && let Ok(response) = result
+                    && let Some(data) = t.work.data.as_mut()
+                {
+                    data["machines"] = json!(response.machines);
+                    let chosen = t.work.get("machine");
+                    if !chosen.is_empty()
+                        && !list(t.work.data.as_ref().unwrap(), "machines")
+                            .iter()
+                            .any(|v| {
+                                v["id"] == chosen
+                                    && v["online"] == true
+                                    && v["enabled"] == true
+                                    && v["needsConfirmation"] != true
+                            })
+                    {
+                        t.work.launch_panel = None;
+                        t.work.signing_in = None;
+                        t.work.set("allow-install", "");
+                        t.work.set("machine", "");
+                    }
+                }
+            },
+        )
+    }
     pub(super) fn workspace_page(
         &mut self,
         id: &str,

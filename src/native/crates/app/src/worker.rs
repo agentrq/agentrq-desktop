@@ -108,6 +108,7 @@ pub enum Update {
     Registry(Vec<(String, String)>),
     Configured(Key, Option<String>),
     Machines(std::result::Result<Vec<r::MachineView>, String>),
+    MachineChanged(serde_json::Value),
     Yolo(Key, bool),
     Terminal(u64, String),
     Failed(Option<Key>, String),
@@ -1144,6 +1145,11 @@ async fn online(
                 let mut changes = HashMap::new();
                 for event in &frame.events {
                     let space = event.payload["workspaceId"].as_str().unwrap_or_default();
+                    if event.kind == "machine.updated" {
+                        let _ = out
+                            .send(Update::MachineChanged(event.payload.clone()))
+                            .await;
+                    }
                     if event.kind == "agent.connected"
                         && let Some(on) = event.payload["connected"].as_bool()
                     {

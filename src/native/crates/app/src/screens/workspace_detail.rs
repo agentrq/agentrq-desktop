@@ -373,7 +373,8 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                     || "a folder will be made for this fork".into(),
                     |s| format!("a folder will be made from {}", s.directory),
                 );
-            form = form.child(hint(format!("Runs in a folder of its own — {note}"), p));
+            form =
+                form.child(hint(format!("Runs in a folder of its own — {note}"), p).mt(px(-12.)));
         }
 
         if t.work
@@ -495,8 +496,8 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                     return;
                 }
                 if sign {
-                    t.visit(format!("/machines/{machine}#new-session"));
                     t.work.signing_in = Some((panel, unverified && allowed));
+                    cx.notify();
                     return;
                 }
                 let Ok(payload) = &payload else { return };
@@ -729,7 +730,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     }
     let limit = t.work.get("limit").parse::<usize>().unwrap_or(10);
     let (i, s, f) = (id.clone(), team.clone(), filter.clone());
-    let demo = json!({"machines":[{"id":"m0","name":"Observatory","online":true,"enabled":true}]});
+    let demo = json!({"machines":[{"id":"m0","name":"Station","online":true,"enabled":true}]});
     let demo = t
         .work
         .data

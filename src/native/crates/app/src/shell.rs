@@ -585,6 +585,12 @@ impl Desktop {
         self.route_changed();
         self.dismiss();
     }
+    pub(crate) fn close_workspace_login(&mut self, cx: &mut Context<Self>) {
+        if let Some((picker, _)) = self.work.signing_in.take() {
+            picker.update(cx, |p, cx| p.recheck(cx));
+            cx.notify()
+        }
+    }
     fn dismiss(&mut self) {
         self.dismiss_spin();
         self.agent_panel = None;
@@ -1906,7 +1912,7 @@ impl Render for Desktop {
                         Outlet::Operations(key) => screens::operations::page(
                             key,
                             self.new_hook_url.take(),
-                            self.work.signing_in.take(),
+                            None,
                             &self.path,
                             &self.profile,
                             self.demo,
@@ -2334,6 +2340,53 @@ impl Render for Desktop {
                 ));
             }
             frame = frame.child(stack);
+        }
+        if let Some((picker, consent)) = self.work.signing_in.clone() {
+            let route = format!("/machines/{}?launch#new-session", picker.read(cx).machine);
+            let view = screens::operations::page(
+                "V017",
+                None,
+                Some((picker, consent)),
+                &route,
+                &self.profile,
+                self.demo,
+                p,
+                narrow,
+                w,
+                cx,
+            );
+            frame = frame.child(
+                column()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .items_center()
+                    .justify_center()
+                    .p(px(16.))
+                    .bg(rgba(if self.dark { 0x00000066 } else { 0x00000033 }))
+                    .capture_key_down(cx.listener(|t, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "escape" {
+                            t.close_workspace_login(cx);
+                            cx.stop_propagation()
+                        }
+                    }))
+                    .child(
+                        column()
+                            .id("workspace-login")
+                            .role(Role::Dialog)
+                            .aria_label("Sign in")
+                            .bg(rgb(p.stage))
+                            .rounded(px(12.))
+                            .w(px(480.))
+                            .max_w_full()
+                            .h(px(520.))
+                            .max_h_full()
+                            .on_mouse_down_out(
+                                cx.listener(|t, _, _, cx| t.close_workspace_login(cx)),
+                            )
+                            .child(view),
+                    ),
+            );
         }
         if let Some(layer) = self.spin_layer(p, w, cx) {
             frame = frame.child(layer)

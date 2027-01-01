@@ -362,7 +362,7 @@ pub(crate) fn page(
         if key=="V017" && page.tab=="New Session" && let Some((picker,consent))=signing_in
             && picker.read(cx).machine==page.id {
             let choice=picker.read(cx);
-            page.item=json!({"workspaceId":choice.workspace,"agent":choice.draft.agent,"consentFor":choice.draft.agent,"consent":consent,"openSignIn":true,"spin":path.contains("?spin#")});
+            page.item=json!({"workspaceId":choice.workspace,"agent":choice.draft.agent,"consentFor":choice.draft.agent,"consent":consent,"openSignIn":true,"spin":path.contains("?spin#"),"workspaceLaunch":path.contains("?launch#")});
             machine_detail::attach_picker(&mut page,picker,cx);
         }
         page.reload(cx);
@@ -1346,6 +1346,7 @@ impl Render for Ops {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         self.stacked_graph = window.viewport_size().width < px(1024.);
         self.columns = match ui::scale::units(window.viewport_size().width) {
+            w if self.key == "V017" && w < 1356. => 2,
             w if w >= 1280. => 3,
             w if w >= 960. => 2,
             _ => 1,
