@@ -763,6 +763,18 @@ pub struct History {
     future: Vec<String>,
 }
 impl History {
+    pub(crate) fn forget_team(&mut self, id: &str) {
+        let keep = |route: &String| {
+            let mut path = route
+                .split(['?', '#'])
+                .next()
+                .unwrap_or_default()
+                .split('/');
+            !matches!((path.next(),path.next(),path.next()),(Some(""),Some("teams"),Some(team)) if team==id)
+        };
+        self.past.retain(keep);
+        self.future.retain(keep);
+    }
     pub(crate) fn previous(&self) -> Option<&str> {
         self.past.last().map(String::as_str)
     }

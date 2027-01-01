@@ -56,6 +56,15 @@ pub(super) struct Connection {
     pub last_pages: HashMap<String, String>,
     pub shares: HashMap<String, Vec<client::routes::TeamWorkspace>>,
 }
+#[cfg(test)]
+impl Connection {
+    pub(super) fn record_commands(&mut self) -> async_channel::Receiver<Command> {
+        let (tx, rx) = async_channel::unbounded();
+        self.tx = Some(tx);
+        rx
+    }
+}
+
 impl Desktop {
     pub(crate) fn dispatch(&self, cmd: Command) {
         if let Some(tx) = &self.connection.tx {
@@ -530,6 +539,7 @@ impl Desktop {
                 }
             }
             Update::TeamLost(id) => {
+                self.history.forget_team(&id);
                 let notice = self
                     .connection
                     .teams
@@ -544,6 +554,9 @@ impl Desktop {
                     self.connection.last_team.clear()
                 }
                 if self.connection.team_id == id {
+                    // A finder or context menu may still own a snapshot of shared tasks.
+                    self.commands = None;
+                    self.picked = None;
                     // Avoid putting a revoked route back into the tab's history.
                     self.path = "/tasks/active".into();
                     self.dismiss();
@@ -881,8 +894,16 @@ fn losing_team_access_drops_only_that_teams_pages(cx: &mut gpui::TestAppContext)
     let app = cx.new(|_| Desktop::new("/settings".into(), true, false));
     app.update(cx, |t, cx| {
         t.visit("/teams/red/projects".into());
+        t.visit("/teams/blue/tasks/completed".into());
         t.visit("/teams/blue/tasks/active".into());
+        t.visit("/teams/blue/kanban".into());
+        t.back(false);
+        let rows = t.board.tasks.clone();
+        t.receive(Update::Team("blue".into(), rows.clone()), cx);
+        t.picked = rows.first().cloned();
+        t.popup = Some(Popup::Task);
         t.receive(Update::TeamLost("red".into()), cx);
+        assert!(!t.connection.team_tasks.is_empty());
         assert_eq!(t.team(), "/teams/blue");
         assert!(!t.connection.shares.contains_key("red"));
         assert!(!t.connection.last_pages.contains_key("red"));
@@ -893,6 +914,12 @@ fn losing_team_access_drops_only_that_teams_pages(cx: &mut gpui::TestAppContext)
         assert!(t.connection.last_team.is_empty());
         assert_eq!(t.toast.as_deref(), Some("You're no longer in Observatory"));
         assert!(t.connection.teams.is_empty());
+        t.receive(Update::Team("blue".into(), rows), cx);
+        assert!(t.connection.team_tasks.is_empty() && t.connection.team_spaces.is_empty());
+        assert!(t.popup.is_none() && t.picked.is_none());
+        assert!(!t.history.travel(&mut t.path, true));
+        assert!(t.history.travel(&mut t.path, false));
+        assert_eq!(t.path, "/settings");
     })
 }
 

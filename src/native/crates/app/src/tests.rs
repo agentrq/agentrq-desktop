@@ -405,7 +405,7 @@ fn focused_label(cx: &mut gpui::VisualTestContext) -> String {
 fn keyboard_can_reach_the_last_task_and_return_from_its_menu(cx: &mut TestAppContext) {
     let (app, cx) = cx.add_window_view(|_, _| {
         let mut desktop = Desktop::new("/tasks/active".into(), true, false);
-        desktop.board.tasks = (0..120)
+        desktop.board.tasks = (0..5_000)
             .map(|i| Task {
                 title: format!("Task {i}"),
                 status: "ongoing".into(),
@@ -425,9 +425,9 @@ fn keyboard_can_reach_the_last_task_and_return_from_its_menu(cx: &mut TestAppCon
     cx.simulate_keystrokes("tab tab tab tab");
     assert_eq!(focused_label(cx), "Task 0");
     cx.simulate_keystrokes("end");
-    assert_eq!(focused_label(cx), "Task 119");
+    assert_eq!(focused_label(cx), "Task 4999");
     cx.simulate_keystrokes("up");
-    assert_eq!(focused_label(cx), "Task 118");
+    assert_eq!(focused_label(cx), "Task 4998");
     cx.simulate_keystrokes("shift-f10");
     tree(cx);
     cx.update(|w, cx| {
@@ -438,7 +438,7 @@ fn keyboard_can_reach_the_last_task_and_return_from_its_menu(cx: &mut TestAppCon
         assert!(w.focused(cx).unwrap().is_rendered(w));
     });
     cx.simulate_keystrokes("down tab shift-tab escape");
-    assert_eq!(focused_label(cx), "Task 118");
+    assert_eq!(focused_label(cx), "Task 4998");
     cx.simulate_keystrokes("home");
     assert_eq!(focused_label(cx), "Task 0");
 }
@@ -904,5 +904,98 @@ fn folded_sidebar_keeps_navigation_and_expands(cx: &mut TestAppContext) {
         let bounds = cx.debug_bounds(name).unwrap();
         cx.simulate_click(bounds.center(), Default::default());
         cx.update(|_, cx| assert_eq!(app.read(cx).collapsed, folded));
+    }
+}
+
+#[track_caller]
+fn click_task_button(cx: &mut gpui::VisualTestContext, label: &'static str) {
+    cx.update(|w, cx| {
+        w.simulate_next_frame(cx);
+        w.draw(cx).clear(cx)
+    });
+    let pos = cx
+        .debug_bounds(label)
+        .unwrap_or_else(|| panic!("missing {label}"))
+        .center();
+    cx.simulate_click(pos, Default::default());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+}
+
+#[gpui::test]
+fn each_task_menu_item_is_bound_to_the_right_row(cx: &mut TestAppContext) {
+    use actions::Change;
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    cx.simulate_resize(size(px(1280.), px(860.)));
+    let rx = cx.update(|_, cx| app.update(cx, |d, _| d.connection.record_commands()));
+    for (label, status, change) in [
+        ("Open task", "notstarted", None),
+        ("Edit", "notstarted", None),
+        ("Rename", "notstarted", None),
+        ("Runs", "cron", None),
+        ("Open terminal", "ongoing", None),
+        ("Move to workspace", "notstarted", None),
+        ("Delete…", "notstarted", None),
+        ("Move up", "notstarted", Some(Change::Order(-1.))),
+        ("Move down", "notstarted", Some(Change::Order(3.))),
+        ("Allow", "ongoing", Some(Change::Proposal(true))),
+        ("Deny", "ongoing", Some(Change::Proposal(false))),
+        ("Stop agent", "ongoing", Some(Change::Stop)),
+        ("End turn", "ongoing", Some(Change::EndTurn)),
+    ] {
+        let key = cx.update(|w, cx| {
+            let key = app.update(cx, |d, cx| {
+                d.visit("/tasks/active".into());
+                d.board.tasks = (0..3)
+                    .map(|i| {
+                        let mut t = ongoing(&format!("Item {i}"), i as f64);
+                        t.status = if i == 1 { status } else { "notstarted" }.to_owned();
+                        t.proposal = matches!(label, "Allow" | "Deny") && i == 1;
+                        t
+                    })
+                    .collect();
+                cx.notify();
+                d.board.tasks[1].key.clone()
+            });
+            w.draw(cx).clear(cx);
+            key
+        });
+        let pos = cx.debug_bounds("Item 1").expect("task row").center();
+        cx.simulate_mouse_down(pos, gpui::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(pos, gpui::MouseButton::Right, Default::default());
+        cx.update(|_, cx| {
+            let d = app.read(cx);
+            assert!(d.popup == Some(Popup::Task), "{label}");
+            assert_eq!(d.selected, key);
+        });
+        while rx.try_recv().is_ok() {}
+        click_task_button(cx, label);
+        cx.update(|_, cx| {
+            let d = app.read(cx);
+            let path = format!("/workspaces/{}/tasks/{}", key.space, key.id);
+            match label {
+                "Open task" => assert_eq!(d.path, path),
+                "Edit" => assert_eq!(d.path, format!("{path}/edit")),
+                "Runs" => assert_eq!(d.path, format!("{path}/instances")),
+                "Open terminal" => assert_eq!(d.path, "/sessions/demo"),
+                "Rename" => assert!(d.popup == Some(Popup::Rename)),
+                "Move to workspace" => assert!(d.popup == Some(Popup::Move)),
+                "Delete…" => assert!(d.popup == Some(Popup::Delete)),
+                _ => assert!(d.popup.is_none(), "{label}"),
+            }
+            let changed = std::iter::from_fn(|| rx.try_recv().ok())
+                .filter_map(|c| {
+                    if let Command::Change(k, v) = c {
+                        Some((k, v))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                changed,
+                change.map(|c| (key, c)).into_iter().collect::<Vec<_>>(),
+                "{label}"
+            );
+        });
     }
 }

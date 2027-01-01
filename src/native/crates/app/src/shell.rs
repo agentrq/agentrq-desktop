@@ -446,7 +446,14 @@ fn button(
     cx: &Context<Desktop>,
     act: impl Fn(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
 ) -> Stateful<Div> {
-    pressable(id, label, p).on_click(cx.listener(move |this, _, window, cx| {
+    #[cfg(test)]
+    let label = label.into();
+    #[cfg(test)]
+    let selector = label.to_string();
+    let control = pressable(id, label, p);
+    #[cfg(test)]
+    let control = control.debug_selector(|| selector);
+    control.on_click(cx.listener(move |this, _, window, cx| {
         act(this, window, cx);
         cx.notify()
     }))

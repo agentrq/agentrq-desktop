@@ -2139,6 +2139,56 @@ async fn reply(
     .await?;
     Ok(())
 }
+#[tokio::test]
+async fn retry_after_the_server_took_the_reply_but_the_connection_broke() {
+    use crate::conversation::{Pending, Queue};
+    use crate::shell::actions::test_server::{TestServer, reply as response, send};
+    let received = Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+    let recorded = received.clone();
+    let server = TestServer::start(move |r| {
+        assert_eq!(r.target, "/api/v1/workspaces/w/tasks/t/respond");
+        let payload: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+        let key = payload["response"]["clientKey"].as_str().unwrap();
+        assert!(!key.is_empty());
+        if recorded.lock().unwrap().insert(key.to_owned()) {
+            return vec![send(
+                "HTTP/1.1 200 OK\r\nContent-Length: 128\r\nConnection: close\r\n\r\n{",
+            )];
+        }
+        response("200 OK", &[], "{}")
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    let key = Key {
+        space: "w".into(),
+        id: "t".into(),
+    };
+    let mut q = Queue::default();
+    q.items.push(Pending::new(
+        "Keep me".into(),
+        vec![Upload::Stored {
+            name: "note.txt".into(),
+            mime: "text/plain".into(),
+            data: "YWJj".into(),
+        }],
+        true,
+    ));
+    for success in [false, true] {
+        let (text, files, id) = q.next().unwrap();
+        assert_eq!(text, "Keep me");
+        assert_eq!(files.len(), 1);
+        assert!(q.next().is_none());
+        let result = reply(&api, &key, text, files, Some(id)).await;
+        assert_eq!(result.is_ok(), success);
+        assert!(!q.finish(success));
+    }
+    assert!(q.items.is_empty());
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].body, requests[1].body);
+    assert_eq!(received.lock().unwrap().len(), 1);
+}
+
 pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
     let behavior = match &cmd {
         Command::Permission(_, _, _, true) => "allow",

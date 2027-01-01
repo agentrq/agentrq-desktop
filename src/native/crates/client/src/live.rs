@@ -1237,6 +1237,44 @@ mod tests {
         assert_eq!(s.state.tasks["u"].unread, 1);
     }
     #[tokio::test]
+    async fn five_thousand_tasks_then_an_empty_list_and_a_refusal() {
+        use crate::test_server::{TestServer, reply};
+        let server=TestServer::start(|r|{
+            if r.target.contains("status=cron") {return reply("403 Forbidden",&[],r#"{"error":{"message":"Read only"}}"#)}
+            let offset:usize=r.target.split("offset=").nth(1).unwrap().split('&').next().unwrap().parse().unwrap();
+            let mut rows=Vec::new();
+            if r.target.contains("status=notstarted") {
+                for i in offset..(offset+50).min(5000) {
+                    rows.push(json!({"id":format!("r{i}"),"workspaceId":"w","status":"notstarted","title":format!("Row {i}")}));
+                }
+            }
+            reply("200 OK",&[],&json!({"tasks":rows}).to_string())
+        }).await;
+        let api = Api::new(&server.url).unwrap();
+        let all = window(&api, "notstarted".into(), 5050).await.unwrap();
+        assert_eq!(all.tasks.len(), 5000);
+        assert!(
+            all.tasks
+                .iter()
+                .enumerate()
+                .all(|(i, t)| t.id.as_ref() == Some(&format!("r{i}")))
+        );
+        assert_eq!(server.requests().len(), 101);
+        let mut store = Store::default();
+        store.refresh(0, vec![all]);
+        assert_eq!(store.state.tasks.len(), 5000);
+        assert_eq!(store.state.pages["notstarted"], None);
+        assert!(matches!(
+            window(&api, "scheduled".into(), 50).await,
+            Err(Error::Http(403, _))
+        ));
+        let empty = window(&api, "completed".into(), 50).await.unwrap();
+        assert!(empty.tasks.is_empty());
+        store.refresh(0, vec![empty]);
+        assert!(store.state.tasks.is_empty());
+    }
+
+    #[tokio::test]
     async fn a_failed_sync_is_retried_soon() {
         use crate::test_server::{TestServer, reply};
         let failed = std::sync::atomic::AtomicBool::new(false);
