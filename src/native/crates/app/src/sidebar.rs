@@ -9,7 +9,7 @@ const DOWN: &str = r#"<path stroke-width="2" d="M6 9l6 6 6-6"/>"#;
 const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
 const FLOW: &str = ui::icons::WORKFLOW;
 use ui::icons::MACHINE_ICON as MACHINE;
-fn sidebar_name(raw: &str) -> String {
+pub(super) fn sidebar_name(raw: &str) -> String {
     raw.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -106,23 +106,27 @@ impl Desktop {
                 .font_weight(FontWeight::MEDIUM)
                 .child(s)
         };
+        let compact = window.viewport_size().width < px(1024.);
+        let phone = window.viewport_size().width < px(768.);
         let brand = row()
+            .when(compact, |d| d.justify_center().pl(px(4.)))
             .h(px(40.))
             .gap(px(14.))
             .text_color(rgb(p.button))
             .child(icon(LOGO, 24., p.button))
             .child(text("AgentRQ", 14., 20., p.button).font_weight(FontWeight::BOLD))
-            .child(fill())
-            .child(
-                button("collapse", "Collapse sidebar", p, cx, |t, w, _| {
-                    if w.viewport_size().width < px(1024.) {
-                        t.menu = false
-                    } else {
-                        t.collapsed = true
-                    }
-                })
-                .child(icon(BACK, 16., p.quiet)),
-            );
+            .when(!compact, |d| {
+                d.child(fill()).child(
+                    button("collapse", "Collapse sidebar", p, cx, |t, w, _| {
+                        if w.viewport_size().width < px(1024.) {
+                            t.menu = false
+                        } else {
+                            t.collapsed = true
+                        }
+                    })
+                    .child(icon(BACK, 16., p.quiet)),
+                )
+            });
         let selected = if self.dark { p.rail } else { p.stage };
         let account = bar(p)
             .mt(px(17.))
@@ -272,7 +276,7 @@ impl Desktop {
                     name: &name,
                     working: children.iter().filter(|r| r.2 == Tone::Ongoing).count(),
                     total: children.len(),
-                    queued: parent.queued,
+                    queued: 0,
                     open: section(&self.path, &path) && !nested_task,
                 }
                 .render(
@@ -284,6 +288,15 @@ impl Desktop {
                         cx.notify()
                     }),
                 )
+                .when(parent.queued > 0, |d| {
+                    d.child(
+                        ui::rows::badge(parent.queued, p)
+                            .when(phone && !team_mode, |d| d.mr(px(20.)))
+                            .when(!phone && !team_mode, |d| {
+                                d.group_hover("workspace-row", |s| s.opacity(0.))
+                            }),
+                    )
+                })
                 .when(children.len() > 1, |d| {
                     d.child(
                         button(
@@ -314,7 +327,18 @@ impl Desktop {
                 });
                 nav = nav
                     .when(skipped > 0., |d| d.child(div().h(px(skipped)).flex_none()))
-                    .child(header);
+                    .child(if team_mode {
+                        div().child(header)
+                    } else {
+                        Self::workspace_row(
+                            header,
+                            parent,
+                            Some(if children.len() > 1 { 26. } else { 4. }),
+                            phone,
+                            p,
+                            cx,
+                        )
+                    });
                 skipped = 0.;
             }
 
@@ -339,35 +363,45 @@ impl Desktop {
                 let path = member_path(w, *task);
                 let fork = w.id != parent.id;
                 let label = sidebar_name(&w.name);
-                nav = nav.child(
-                    MemberRow {
-                        name: label
-                            .strip_prefix(&format!("{name}-"))
-                            .filter(|v| !v.is_empty())
-                            .unwrap_or(&label),
-                        task: task.map_or("", |t| &t.title),
-                        tone: *tone,
-                        queued: if fork { w.queued } else { 0 },
-                        first: i == 0,
-                        last: i + 1 == children.len(),
-                        open: if fork {
-                            section(&self.path, &format!("/workspaces/{}", w.id))
-                        } else {
-                            nested_task
-                        },
-                    }
-                    .render(
-                        format!("member-{}", w.id),
-                        p,
-                        icon(if fork { icons::FORK } else { VIEWS_ICON }, 10., p.muted),
-                        icons::mark(*tone, p, 0, false),
-                        cx.listener(move |t, _, _, cx| {
-                            t.visit(path.clone());
-                            cx.notify()
-                        }),
-                    )
-                    .mt(px(if i == 0 { 2. } else { 1. })),
+                let member = MemberRow {
+                    name: label
+                        .strip_prefix(&format!("{name}-"))
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or(&label),
+                    task: task.map_or("", |t| &t.title),
+                    tone: *tone,
+                    queued: if fork { w.queued } else { 0 },
+                    first: i == 0,
+                    last: i + 1 == children.len(),
+                    open: if fork {
+                        section(&self.path, &format!("/workspaces/{}", w.id))
+                    } else {
+                        nested_task
+                    },
+                }
+                .render(
+                    format!("member-{}", w.id),
+                    p,
+                    icon(if fork { icons::FORK } else { VIEWS_ICON }, 10., p.muted),
+                    div()
+                        .flex_none()
+                        .when(fork && phone && !team_mode, |d| d.mr(px(20.)))
+                        .when(fork && !phone && !team_mode, |d| {
+                            d.group_hover("workspace-row", |s| s.opacity(0.))
+                        })
+                        .child(icons::mark(*tone, p, 0, false)),
+                    cx.listener(move |t, _, _, cx| {
+                        t.visit(path.clone());
+                        cx.notify()
+                    }),
                 )
+                .mt(px(0.));
+                let member = if team_mode {
+                    member
+                } else {
+                    Self::workspace_row(member, w, fork.then_some(4.), phone, p, cx)
+                };
+                nav = nav.child(member.mt(px(if i == 0 { 2. } else { 1. })))
             }
             skipped += 6.;
             y += 6.;
@@ -455,7 +489,11 @@ impl Desktop {
                     ),
             );
         column()
-            .w(px(256.))
+            .w(px(if compact { 280. } else { 256. }))
+            .when(compact, |d| {
+                d.bg(rgb(if self.dark { 0x09090b } else { 0xffffff }))
+                    .shadow(theme::shadow_2xl())
+            })
             .h_full()
             .flex_none()
             .p(px(16.))

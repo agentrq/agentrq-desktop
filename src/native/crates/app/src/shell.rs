@@ -48,12 +48,17 @@ mod task_detail;
 mod task_list;
 #[path = "screens/work.rs"]
 mod work;
+#[path = "workspace_menu.rs"]
+pub(crate) mod workspace_menu;
 
 const BACK: &str = r#"<path stroke-width="2" d="M15 19l-7-7 7-7"/>"#;
 const PLUS: &str = r#"<path stroke-width="2" d="M5 12h14m-7-7v14"/>"#;
 use ui::icons::SEARCH;
 #[derive(Clone, Copy, PartialEq)]
 enum Popup {
+    Workspace,
+    Fork,
+    Merge,
     Task,
     Move,
     Delete,
@@ -98,6 +103,7 @@ pub struct Desktop {
     focus: Option<FocusHandle>,
     navigation: keyboard::Navigation,
     popup: Option<Popup>,
+    workspace_menu: workspace_menu::State,
     team_filter: task_list::Selection,
     selected: Key,
     // The record a menu was opened on. A task list reads its own tasks, and
@@ -344,6 +350,7 @@ impl Desktop {
             focus: None,
             navigation: Default::default(),
             popup: None,
+            workspace_menu: Default::default(),
             team_filter: Default::default(),
             selected: Default::default(),
             picked: None,
@@ -769,7 +776,14 @@ impl Desktop {
             },
         );
     }
-    fn overlay(&self, popup: Popup, scope: &FocusHandle, p: Palette, cx: &Context<Self>) -> Div {
+    fn overlay(
+        &self,
+        popup: Popup,
+        scope: &FocusHandle,
+        p: Palette,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let mut panel = column()
             .id("popup")
             .role(Role::Dialog)
@@ -804,6 +818,8 @@ impl Desktop {
             .child(text(s, 13., 18., p.button).truncate())
         };
         match popup {
+            Popup::Workspace => return self.workspace_context(scope, p, w, cx),
+            Popup::Fork | Popup::Merge => return self.workspace_dialog(scope, p, w, cx),
             Popup::Task | Popup::Move | Popup::Delete | Popup::Rename => {
                 panel = panel.child(self.task_menu(p, cx))
             }
@@ -1122,6 +1138,12 @@ impl Render for Desktop {
             .overflow_hidden()
             .track_focus(&focus)
             .on_key_down(cx.listener(Self::key))
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                if this.popup == Some(Popup::Workspace) {
+                    this.popup = None;
+                    cx.notify()
+                }
+            }))
             .font_family(ui::fonts::SANS)
             .text_size(px(12.))
             .line_height(px(16.))
@@ -1270,7 +1292,15 @@ impl Render for Desktop {
             });
             frame = frame.child(panel.clone());
         }
-        if compact || self.collapsed {
+        if compact && self.menu {
+            frame = frame.child(div().flex_1().h_full().bg(rgba(0x000000b3)).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.menu = false;
+                    cx.notify();
+                }),
+            ));
+        } else if compact || self.collapsed {
             frame = frame.child(
                 row()
                     .absolute()
@@ -1349,6 +1379,9 @@ impl Render for Desktop {
                     .child(preview.view(*raw, &v)),
             );
         }
+        if let (Some(popup), Some(scope)) = (self.popup, scope) {
+            frame = frame.child(self.overlay(popup, &scope, p, w, cx))
+        }
         if let Some(s) = &self.toast {
             frame = frame.child(
                 button("toast", format!("Dismiss, {s}"), p, cx, |this, _, _| {
@@ -1363,9 +1396,6 @@ impl Render for Desktop {
                 .shadow(ui::theme::shadow_md())
                 .child(s.clone()),
             )
-        }
-        if let (Some(popup), Some(scope)) = (self.popup, scope) {
-            frame = frame.child(self.overlay(popup, &scope, p, cx))
         }
         frame.children(self.commands.clone())
     }

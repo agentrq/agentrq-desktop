@@ -21,7 +21,10 @@ use content::{
 };
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
+use crate::shell::workspace_menu::{Reply as WorkspaceReply, Request as WorkspaceRequest};
+
 pub enum Command {
+    Workspace(u64, String, WorkspaceRequest),
     Change(Key, crate::shell::actions::Change),
     Device(serde_json::Value),
     Login(String, String),
@@ -47,6 +50,7 @@ pub enum Command {
     Terminal(Key, String, u64),
 }
 pub enum Update {
+    Workspace(u64, Result<WorkspaceReply>),
     #[cfg(feature = "voice")]
     VoiceLanguages(HashMap<String, String>),
     QueueResult(Key, Option<String>),
@@ -869,6 +873,18 @@ async fn online(
                                 .await;
                         }
                     }
+                }
+                Command::Workspace(serial, id, request) => {
+                    if matches!(request, WorkspaceRequest::Open(_)) {
+                        live.reload();
+                    }
+                    let reply = request.send(api, &id).await;
+                    match reply {
+                        Err(Error::Expired) => break,
+                        Ok(WorkspaceReply::Forked(_) | WorkspaceReply::Merged(..)) => live.reload(),
+                        _ => {}
+                    }
+                    let _ = out.send(Update::Workspace(serial, reply)).await;
                 }
                 Command::Change(key, change) => {
                     match crate::shell::actions::submit(api, &key, change).await {

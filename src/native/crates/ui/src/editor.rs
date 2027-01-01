@@ -105,6 +105,11 @@ impl Editor {
     pub fn value(&self) -> &str {
         &self.buffer.current.text
     }
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.buffer.current.anchor = 0;
+        self.buffer.current.cursor = self.value().len();
+        cx.notify();
+    }
     pub fn set_value(&mut self, value: &str, cx: &mut Context<Self>) {
         self.buffer = Buffer::default();
         self.buffer.current.text = self.normalize(value);
@@ -232,10 +237,7 @@ impl Editor {
         let shift = k.modifiers.shift;
         if k.modifiers.control || k.modifiers.platform {
             match key {
-                "a" => {
-                    self.buffer.current.anchor = 0;
-                    self.buffer.current.cursor = self.value().len();
-                }
+                "a" => self.select_all(cx),
                 "x" | "c" if !range.is_empty() => {
                     cx.write_to_clipboard(ClipboardItem::new_string(self.value()[range].into()));
                     if key == "x" {

@@ -1,0 +1,1002 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Actions are bound to the workspace that opened the menu, even when the
+//! row's ordinary link points at a task or at another workspace.
+use super::*;
+use client::{
+    api::{Api, Error, Result},
+    routes as r,
+};
+use gpui::{MouseButton, MouseDownEvent, Pixels, Point};
+use ui::editor::{Editor, EditorEvent, Mode};
+
+pub(crate) enum Request {
+    Open(bool),
+    Count,
+    Fork(String),
+    Merge(bool),
+}
+pub(crate) enum Reply {
+    Session(Option<String>),
+    Count(Option<i64>),
+    Forked(Option<String>),
+    Merged(Option<String>, i64),
+}
+
+fn total(c: r::GetWorkspacesIdTasksCountsReply) -> i64 {
+    [c.ongoing, c.notstarted, c.scheduled, c.completed]
+        .into_iter()
+        .flatten()
+        .sum()
+}
+
+impl Request {
+    pub(crate) async fn send(self, api: &Api, id: &str) -> Result<Reply> {
+        Ok(match self {
+            Self::Open(false) => Reply::Session(None),
+            Self::Open(true) => {
+                let session = r::get_workspaces_id_session(id)
+                    .send(api)
+                    .await
+                    .ok()
+                    .and_then(|r| r.session?.id)
+                    .filter(|id| !id.is_empty());
+                Reply::Session(session)
+            }
+            Self::Count => Reply::Count(
+                r::get_workspaces_id_tasks_counts(id)
+                    .send(api)
+                    .await
+                    .ok()
+                    .map(total),
+            ),
+            Self::Fork(name) => {
+                let body = r::PostWorkspacesIdForksBody {
+                    name: Some(name),
+                    ..Default::default()
+                };
+                Reply::Forked(
+                    r::post_workspaces_id_forks(id, &body)
+                        .send(api)
+                        .await?
+                        .workspace
+                        .and_then(|s| s.id),
+                )
+            }
+            Self::Merge(delete) => {
+                let body = r::PostWorkspacesIdMergeBody {
+                    delete_folder: Some(delete),
+                    ..Default::default()
+                };
+                let reply = r::post_workspaces_id_merge(id, &body).send(api).await?;
+                Reply::Merged(reply.parent_id, reply.moved_tasks.unwrap_or_default())
+            }
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Action {
+    Fork,
+    NewTask,
+    Terminal,
+    Start,
+    Merge,
+}
+
+struct Item {
+    action: Action,
+    label: String,
+    disabled: bool,
+    detail: String,
+}
+
+impl Item {
+    fn new(action: Action, label: impl Into<String>) -> Self {
+        Self {
+            action,
+            label: label.into(),
+            disabled: false,
+            detail: String::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    pub(super) id: String,
+    name: String,
+    parent: String,
+    parent_name: String,
+    directory: String,
+    anchor: Point<Pixels>,
+    keyboard: bool,
+    session: Option<String>,
+    loading: bool,
+    count: Option<i64>,
+    delete: bool,
+    busy: bool,
+    field: Option<Entity<Editor>>,
+}
+
+fn parent_name(space: &Space, board: &Board) -> String {
+    if !space.parent_name.is_empty() {
+        return space.parent_name.clone();
+    }
+    board
+        .space(&space.parent)
+        .map_or_else(|| "its parent".into(), |s| s.name.clone())
+}
+
+impl State {
+    fn items(&self, board: &Board) -> Vec<Item> {
+        use Action::*;
+        let Some(space) = board.space(&self.id) else {
+            return vec![];
+        };
+        if space.parent.is_empty() {
+            return vec![Item::new(Fork, "Fork workspace")];
+        }
+        let agent = if self.session.is_some() || space.connected {
+            let mut item = Item::new(Terminal, "Open terminal");
+            item.disabled = self.session.is_none();
+            if item.disabled && !self.loading {
+                item.detail = "No agent terminal is running".into()
+            }
+            item
+        } else {
+            let mut item = Item::new(Start, "Start agent");
+            item.disabled = self.loading;
+            item
+        };
+        let mut merge = Item::new(Merge, format!("Merge into {}", parent_name(space, board)));
+        let n = space.unfinished;
+        if n > 0 {
+            merge.disabled = true;
+            merge.detail = if n == 1 {
+                "1 task is not finished".into()
+            } else {
+                format!("{n} tasks are not finished")
+            };
+        }
+        vec![Item::new(NewTask, "New task"), agent, merge]
+    }
+
+    fn message(&self) -> String {
+        let tasks = match self.count {
+            None => "its tasks move".into(),
+            Some(1) => "1 task moves".into(),
+            Some(n) => format!("{n} tasks move"),
+        };
+        let folder = if self.directory.is_empty() {
+            "It has no folder on a machine yet.".to_owned()
+        } else if self.delete {
+            format!(
+                "Its folder on the machine is deleted, and its git branch is kept: {}",
+                self.directory
+            )
+        } else {
+            format!(
+                "Its folder on the machine is left as it is: {}",
+                self.directory
+            )
+        };
+        format!(
+            "The fork's agent is stopped, {tasks} back to {}, and the fork is removed. {folder}",
+            self.parent_name
+        )
+    }
+}
+
+fn live_name(raw: &str) -> String {
+    let mut gap = false;
+    raw.chars()
+        .take(128)
+        .filter_map(|c| {
+            let space = c.is_whitespace() || c == '_';
+            let was = std::mem::replace(&mut gap, space);
+            if space {
+                (!was).then_some('-')
+            } else {
+                (c.is_ascii_alphanumeric() || c == '-').then(|| c.to_ascii_lowercase())
+            }
+        })
+        .collect()
+}
+
+fn reason(error: Error) -> String {
+    if let Error::Http(_, body) = &error
+        && let Some(s) = body["error"]["message"]
+            .as_str()
+            .or_else(|| body["error"].as_str())
+            .or_else(|| body["message"].as_str())
+    {
+        return s.to_owned();
+    }
+    error.to_string()
+}
+
+impl Desktop {
+    fn request_workspace(&mut self, request: Request) {
+        self.request += 1;
+        self.dispatch(Command::Workspace(
+            self.request,
+            self.workspace_menu.id.clone(),
+            request,
+        ));
+    }
+
+    fn open_workspace_menu(&mut self, id: &str, anchor: Point<Pixels>, keyboard: bool) {
+        let Some(space) = self.board.space(id) else {
+            return;
+        };
+        let fork = !space.parent.is_empty();
+        self.workspace_menu = State {
+            id: id.to_owned(),
+            name: space.name.clone(),
+            parent: space.parent.clone(),
+            parent_name: parent_name(space, &self.board),
+            directory: space.directory.clone(),
+            anchor,
+            keyboard,
+            loading: fork && !self.demo,
+            ..Default::default()
+        };
+        self.popup = Some(Popup::Workspace);
+        self.request_workspace(Request::Open(fork));
+    }
+
+    fn choose_workspace(&mut self, action: Action, cx: &mut Context<Self>) {
+        if self.popup != Some(Popup::Workspace)
+            || !self
+                .workspace_menu
+                .items(&self.board)
+                .iter()
+                .any(|i| i.action == action && !i.disabled)
+        {
+            return;
+        }
+        let menu = &mut self.workspace_menu;
+        let Some(space) = self.board.space(&menu.id) else {
+            return;
+        };
+        match action {
+            Action::NewTask => self.visit(work::new_task(&space.id, &space.parent)),
+            Action::Start => self.visit(format!("/workspaces/{}", space.id)),
+            Action::Terminal => {
+                if let Some(id) = &menu.session {
+                    let path = format!("/sessions/{id}");
+                    self.visit(path);
+                }
+            }
+            Action::Fork => {
+                let name = work::fork_name(&space.name, &self.board);
+                let field = cx.new(|cx| {
+                    let mut field = Editor::new(Mode::Field, "Name", theme::palette(self.dark), cx);
+                    field.set_value(&name, cx);
+                    field.select_all(cx);
+                    field
+                });
+                cx.subscribe(&field, |this, field, event, cx| {
+                    match event {
+                        EditorEvent::Changed => {
+                            let value = live_name(field.read(cx).value());
+                            if value != field.read(cx).value() {
+                                field.update(cx, |e, cx| e.set_value(&value, cx));
+                            }
+                        }
+                        EditorEvent::Submit(_) => this.confirm_workspace(cx),
+                        _ => return,
+                    }
+                    cx.notify()
+                })
+                .detach();
+                menu.field = Some(field);
+                self.popup = Some(Popup::Fork);
+            }
+            Action::Merge => {
+                menu.parent_name = parent_name(space, &self.board);
+                menu.directory = space.directory.clone();
+                menu.loading = !self.demo;
+                self.popup = Some(Popup::Merge);
+                self.request_workspace(Request::Count);
+            }
+        }
+    }
+
+    fn confirm_workspace(&mut self, cx: &mut Context<Self>) {
+        let m = &mut self.workspace_menu;
+        if m.busy || m.loading {
+            return;
+        }
+        let request = match self.popup {
+            Some(Popup::Fork) => {
+                let Some(field) = &m.field else { return };
+                let name = sidebar::sidebar_name(field.read(cx).value());
+                if name.is_empty() {
+                    return;
+                }
+                Request::Fork(name)
+            }
+            Some(Popup::Merge) => Request::Merge(m.delete && !m.directory.is_empty()),
+            _ => return,
+        };
+        if self.demo {
+            self.popup = None;
+            self.toast = Some("Sign in to change workspaces.".into());
+            return;
+        }
+        m.busy = true;
+        self.request_workspace(request)
+    }
+
+    pub(super) fn workspace_reply(&mut self, serial: u64, reply: Result<Reply>) {
+        if serial != self.request {
+            return;
+        }
+        let m = &mut self.workspace_menu;
+        m.busy = false;
+        m.loading = false;
+        match reply {
+            Ok(Reply::Session(id)) => m.session = id,
+            Ok(Reply::Count(n)) => m.count = n,
+            Ok(Reply::Forked(id)) => {
+                let msg = format!("Forked {}", m.name);
+                if self.popup == Some(Popup::Fork) {
+                    self.popup = None;
+                    if let Some(id) = id {
+                        self.visit(format!("/workspaces/{id}"))
+                    }
+                }
+                self.toast = Some(msg);
+            }
+            Ok(Reply::Merged(id, n)) => {
+                let msg = format!(
+                    "Merged into {}: {n} {} moved back",
+                    m.parent_name,
+                    if n == 1 { "task" } else { "tasks" }
+                );
+                if self.popup == Some(Popup::Merge) {
+                    let id = id.unwrap_or_else(|| m.parent.clone());
+                    self.visit(format!("/workspaces/{id}"));
+                }
+                self.toast = Some(msg);
+            }
+            Err(e) => {
+                if self.popup == Some(Popup::Merge) {
+                    self.popup = None;
+                }
+                self.toast = Some(reason(e));
+            }
+        }
+    }
+}
+
+fn context_key(k: &gpui::Keystroke) -> bool {
+    matches!(k.key.as_str(), "menu" | "contextmenu" | "context-menu")
+        || k.key == "f10" && k.modifiers.shift
+}
+
+impl Desktop {
+    pub(super) fn workspace_row(
+        content: impl IntoElement,
+        space: &Space,
+        right: Option<f32>,
+        phone: bool,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        use std::{cell::Cell, rc::Rc};
+        let bounds = Rc::new(Cell::new((Point::default(), Point::default())));
+        let measure = bounds.clone();
+        let key_bounds = bounds.clone();
+        let id = space.id.clone();
+        let key_id = id.clone();
+        let click_id = id.clone();
+        let label = format!("{} actions", space.name);
+        let dark = p.stage == theme::DARK.stage;
+        const DOTS: &str = r#"<g fill="black" stroke="none"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></g>"#;
+        div()
+            .relative()
+            .group("workspace-row")
+            .flex_none()
+            .on_children_prepainted(move |children, _, _| {
+                if let Some(first) = children.first() {
+                    measure.set((first.bottom_left(), children.last().unwrap().bottom_left()));
+                }
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.open_workspace_menu(&id, e.position, false);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                if context_key(&e.keystroke) {
+                    this.open_workspace_menu(&key_id, key_bounds.get().0, true);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .child(content)
+            .when_some(right, |d, right| {
+                let color = if dark { 0x71717b } else { 0x99a1af };
+                d.child(
+                    button(
+                        format!("workspace-actions-{}", space.id),
+                        label,
+                        p,
+                        cx,
+                        move |t, _, cx| {
+                            t.open_workspace_menu(&click_id, bounds.get().1, true);
+                            cx.stop_propagation();
+                        },
+                    )
+                    .absolute()
+                    .right(px(right))
+                    .top(gpui::relative(0.5))
+                    .mt(px(-9.))
+                    .size(px(18.))
+                    .justify_center()
+                    .rounded(px(4.))
+                    .when(!phone, |d| {
+                        d.opacity(0.)
+                            .group_hover("workspace-row", |s| s.opacity(1.))
+                            .focus(|s| s.opacity(1.))
+                            .bg(rgb(p.line))
+                    })
+                    .child(icon(DOTS, 14., color)),
+                )
+            })
+    }
+
+    pub(super) fn workspace_context(
+        &self,
+        scope: &FocusHandle,
+        p: Palette,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let state = &self.workspace_menu;
+        let items = state.items(&self.board);
+        let viewport = w.viewport_size();
+        let width = px(if items.len() > 1 { 280. } else { 160. }).min(viewport.width - px(16.));
+        let height = px(10.
+            + items
+                .iter()
+                .map(|item| if item.detail.is_empty() { 32.5 } else { 49.5 })
+                .sum::<f32>());
+        let left = state
+            .anchor
+            .x
+            .min(viewport.width - width - px(8.))
+            .max(px(8.));
+        let top = if state.anchor.y + height > viewport.height - px(8.) {
+            (state.anchor.y - height).max(px(8.))
+        } else {
+            state.anchor.y
+        };
+        let color = if self.dark { 0xd4d4d8 } else { 0x364153 };
+        let line = if self.dark { p.line } else { 0xf3f4f6 };
+        let mut menu = column()
+            .id("workspace-menu")
+            .role(Role::Menu)
+            .aria_label("Workspace actions")
+            .track_focus(scope)
+            .occlude()
+            .bg(rgb(p.stage))
+            .border_1()
+            .border_color(rgb(line))
+            .rounded(px(8.))
+            .pt(px(4.))
+            .pb(px(5.))
+            .w(width)
+            .max_h(viewport.height - px(16.))
+            .overflow_y_scroll()
+            .shadow(theme::shadow_2xl())
+            .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                t.popup = None;
+                cx.notify()
+            }));
+        for item in items {
+            let action = item.action;
+            let label = item.label;
+            let detail = item.detail;
+            let mut entry = column()
+                .id(format!("workspace-{action:?}"))
+                .role(Role::MenuItem)
+                .aria_label(label.clone())
+                .flex_none()
+                .px(px(12.))
+                .py(px(8.))
+                .text_color(rgb(color))
+                .text_size(px(11.))
+                .line_height(px(16.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(label);
+            if !detail.is_empty() {
+                entry = entry.aria_description(detail.clone()).child(
+                    text(detail, 10., 15., p.quiet)
+                        .font_weight(FontWeight::MEDIUM)
+                        .mt(px(2.)),
+                );
+            }
+            menu = menu.child(if item.disabled {
+                entry
+                    .a11y_synthetic_children(ui::rows::disabled)
+                    .opacity(0.5)
+            } else {
+                entry
+                    .focusable()
+                    .tab_stop(true)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(p.hover)).text_color(rgb(p.accent)))
+                    .when(state.keyboard, |d| d.focus(move |s| s.bg(rgb(p.hover))))
+                    .focus_visible(move |s| s.bg(rgb(p.hover)))
+                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                        if matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                            w.prevent_default();
+                            cx.stop_propagation();
+                            this.choose_workspace(action, cx);
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_workspace(action, cx);
+                        cx.stop_propagation();
+                        cx.notify()
+                    }))
+            });
+        }
+        div().absolute().left(left).top(top).child(menu)
+    }
+}
+
+impl Desktop {
+    pub(super) fn workspace_dialog(
+        &self,
+        scope: &FocusHandle,
+        p: Palette,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        use ui::forms::Action as Button;
+        let m = &self.workspace_menu;
+        let narrow = w.viewport_size().width < px(640.);
+        let fork = self.popup == Some(Popup::Fork);
+        let title = if fork {
+            "Fork workspace".to_owned()
+        } else {
+            format!("Merge into {}", m.parent_name)
+        };
+        let color = if self.dark { 0xd4d4d8 } else { 0x364153 };
+        let line = if self.dark { p.line } else { 0xf3f4f6 };
+        let mark = if fork {
+            icons::FORK.to_owned()
+        } else {
+            format!(r#"<g transform="rotate(180 12 12)">{}</g>"#, icons::FORK)
+        };
+        let leading = row()
+            .size(px(40.))
+            .flex_none()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(if self.dark { p.rail } else { line }))
+            .bg(rgb(p.hover))
+            .justify_center()
+            .child(icon(&mark, 20., color));
+        let mut body = column()
+            .flex_1()
+            .min_w_0()
+            .when(narrow, |d| d.flex_none().w_full())
+            .child(
+                text(title.clone(), 20., 32., p.ink)
+                    .font_weight(FontWeight::BOLD)
+                    .pr(px(24.)),
+            )
+            .text_size(px(14.))
+            .line_height(px(22.75))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(p.quiet));
+        let mut disabled = m.busy || m.loading;
+        if let Some(field) = &m.field {
+            disabled |= sidebar::sidebar_name(field.read(cx).value()).is_empty();
+            let intro = "A workspace of its own, with its own queue and agent. Settings, memory and skills stay ";
+            let message = format!(
+                "{intro}{}'s, and it is merged back when its tasks are done.",
+                m.name
+            );
+            body = body
+                .child(
+                    div()
+                        .mt(px(8.))
+                        .child(gpui::StyledText::new(message).with_highlights([(
+                            intro.len()..intro.len() + m.name.len(),
+                            gpui::HighlightStyle {
+                                font_weight: Some(FontWeight::SEMIBOLD),
+                                color: Some(rgb(p.accent).into()),
+                                ..Default::default()
+                            },
+                        )])),
+                )
+                .child(
+                    text("Name", 12., 16., p.button)
+                        .mt(px(16.))
+                        .mb(px(6.))
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(field.clone());
+        } else {
+            body = body.child(div().mt(px(8.)).child(m.message()));
+            if !m.directory.is_empty() {
+                let label = "Delete the fork's folder on the machine";
+                body = body.child(
+                    button("delete-folder", label, p, cx, |this, _, _| {
+                        let m = &mut this.workspace_menu;
+                        if !m.busy {
+                            m.delete = !m.delete
+                        }
+                    })
+                    .role(Role::CheckBox)
+                    .aria_toggled(if m.delete {
+                        gpui::Toggled::True
+                    } else {
+                        gpui::Toggled::False
+                    })
+                    .mt(px(16.))
+                    .items_start()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .size(px(13.))
+                            .flex_none()
+                            .mt(px(2.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rgb(p.rail))
+                            .when(m.delete, |d| {
+                                d.bg(rgb(p.accent)).child(icon(
+                                    r#"<path stroke-width="3" d="M5 13l4 4L19 7"/>"#,
+                                    11.,
+                                    p.stage,
+                                ))
+                            }),
+                    )
+                    .child(text(label, 13., 18., color).font_weight(FontWeight::SEMIBOLD)),
+                );
+            }
+        }
+        let confirm = match (fork, m.busy) {
+            (true, false) => "Fork",
+            (true, true) => "Forking…",
+            (false, false) => "Merge",
+            (false, true) => "Merging…",
+        };
+        let footer = row()
+            .justify_end()
+            .gap(px(12.))
+            .px(px(20.))
+            .py(px(12.))
+            .border_t_1()
+            .border_color(rgb(line))
+            .bg(rgba(if self.dark { 0x09090b66 } else { 0xf9fafb99 }))
+            .when(narrow, |d| {
+                d.flex_col_reverse().items_stretch().gap(px(8.)).px(px(16.))
+            })
+            .child(Button::Cancel.render(
+                "cancel-workspace",
+                "Cancel",
+                p,
+                false,
+                cx.listener(|t, _, _, cx| {
+                    t.popup = None;
+                    cx.notify()
+                }),
+            ))
+            .child(Button::Primary.render(
+                "confirm-workspace",
+                confirm,
+                p,
+                disabled,
+                cx.listener(|t, _, _, cx| {
+                    t.confirm_workspace(cx);
+                    cx.notify()
+                }),
+            ));
+        let card = column()
+            .id("workspace-dialog")
+            .track_focus(scope)
+            .role(Role::Dialog)
+            .aria_label(title)
+            .occlude()
+            .w_full()
+            .max_w(px(448.))
+            .max_h_full()
+            .overflow_y_scroll()
+            .bg(rgb(p.stage))
+            .rounded(px(4.))
+            .shadow(theme::shadow_2xl())
+            .border_1()
+            .border_color(rgb(p.line))
+            .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                t.popup = None;
+                cx.notify()
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(16.))
+                    .p(px(32.))
+                    .pb(px(28.))
+                    .flex_none()
+                    .when(narrow, |d| d.flex_col().px(px(24.)).pt(px(28.)).pb(px(24.)))
+                    .child(leading)
+                    .child(body),
+            )
+            .child(footer.flex_none())
+            .child(
+                button("close-workspace", "Close", p, cx, |t, _, _| t.popup = None)
+                    .absolute()
+                    .top(px(if narrow { 30. } else { 34. }))
+                    .right(px(if narrow { 16. } else { 20. }))
+                    .p(px(6.))
+                    .child(icon(
+                        r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#,
+                        16.,
+                        p.muted,
+                    )),
+            );
+        column()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .p(px(16.))
+            .bg(rgba(0x10182899))
+            .items_center()
+            .justify_center()
+            .child(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn menu_follows_connection_session_and_live_counts() {
+        let mut board = Board::demo();
+        let mut m = State::default();
+        assert!(m.items(&board).is_empty());
+        m.id = "w0".into();
+        assert_eq!(m.items(&board).len(), 1);
+        assert_eq!(m.items(&board)[0].label, "Fork workspace");
+        m.id = "w2".into();
+        m.loading = true;
+        let list = m.items(&board);
+        assert_eq!(
+            list.iter().map(|i| i.action).collect::<Vec<_>>(),
+            [Action::NewTask, Action::Start, Action::Merge]
+        );
+        assert!(list[1].disabled);
+        assert_eq!(list[2].label, "Merge into Observatory");
+        m.loading = false;
+        assert!(!m.items(&board)[1].disabled);
+        m.session = Some("starting".into());
+        assert_eq!(m.items(&board)[1].action, Action::Terminal);
+        assert!(!m.items(&board)[1].disabled);
+        m.session = None;
+        board.spaces[2].connected = true;
+        m.loading = true;
+        assert!(m.items(&board)[1].detail.is_empty());
+        m.loading = false;
+        assert_eq!(m.items(&board)[1].detail, "No agent terminal is running");
+        for (n, msg) in [
+            (2, "2 tasks are not finished"),
+            (1, "1 task is not finished"),
+            (0, ""),
+        ] {
+            board.spaces[2].unfinished = n;
+            assert_eq!(m.items(&board)[2].disabled, n > 0);
+            assert_eq!(m.items(&board)[2].detail, msg);
+        }
+        board.spaces[2].parent = "missing".into();
+        assert_eq!(m.items(&board)[2].label, "Merge into its parent");
+        board.spaces[2].parent_name = "Archived parent".into();
+        assert_eq!(m.items(&board)[2].label, "Merge into Archived parent");
+        assert!(
+            crate::records::workspace(
+                serde_json::from_value(json!({"id":"old","name":"Old","archivedAt":"yesterday"}))
+                    .unwrap()
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn prompt_text_and_folder_choice() {
+        let mut m = State {
+            parent_name: "Observatory".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            m.message(),
+            "The fork's agent is stopped, its tasks move back to Observatory, and the fork is removed. It has no folder on a machine yet."
+        );
+        m.count = Some(1);
+        m.directory = "/work".into();
+        assert!(m.message().contains("1 task moves back"));
+        assert!(m.message().ends_with("left as it is: /work"));
+        m.count = Some(2);
+        m.delete = true;
+        assert!(m.message().contains("2 tasks move back"));
+        assert!(
+            m.message()
+                .ends_with("is deleted, and its git branch is kept: /work")
+        );
+        assert_eq!(live_name("A __ B#Z--"), "a-bz--");
+        assert_eq!(live_name(&"A".repeat(140)).len(), 128);
+        let mut b = Board::demo();
+        b.spaces[1].name = "a-b-fork999".into();
+        assert_eq!(work::fork_name("A / B", &b), "a-b-fork1000");
+        assert_eq!(work::fork_name("..", &b), "fork001");
+    }
+
+    #[gpui::test]
+    fn late_session_and_disabled_items_cannot_navigate(cx: &mut gpui::TestAppContext) {
+        let app = cx.new(|_| Desktop::new("/".into(), true, false));
+        app.update(cx, |d, cx| {
+            d.open_workspace_menu("w1", Point::default(), false);
+            let serial = d.request;
+            d.open_workspace_menu("w2", Point::default(), true);
+            d.workspace_reply(serial, Ok(Reply::Session(Some("wrong".into()))));
+            assert!(d.workspace_menu.session.is_none());
+            d.choose_workspace(Action::Terminal, cx);
+            assert_eq!(d.path, "/");
+            d.choose_workspace(Action::Start, cx);
+            assert_eq!(d.path, "/workspaces/w2");
+            d.open_workspace_menu("w1", Point::default(), true);
+            d.workspace_reply(d.request, Ok(Reply::Session(Some("right".into()))));
+            d.choose_workspace(Action::Terminal, cx);
+            assert_eq!(d.path, "/sessions/right");
+            d.open_workspace_menu("w2", Point::default(), true);
+            d.choose_workspace(Action::NewTask, cx);
+            assert_eq!(d.path, "/workspaces/w0/tasks/new?fork=w2");
+        });
+    }
+
+    #[gpui::test]
+    fn confirmation_resets_delete_and_refusal_is_shown(cx: &mut gpui::TestAppContext) {
+        let app = cx.new(|_| Desktop::new("/".into(), true, false));
+        app.update(cx, |d, cx| {
+            d.demo = false;
+            d.open_workspace_menu("w0", Point::default(), true);
+            d.choose_workspace(Action::Fork, cx);
+            let field = d.workspace_menu.field.clone().unwrap();
+            assert_eq!(field.read(cx).value(), "observatory-fork001");
+            d.confirm_workspace(cx);
+            let serial = d.request;
+            d.confirm_workspace(cx);
+            assert_eq!(serial, d.request);
+            d.workspace_reply(serial, Err(Error::Timeout));
+            assert!(d.popup == Some(Popup::Fork));
+            d.confirm_workspace(cx);
+            d.workspace_reply(d.request, Ok(Reply::Forked(Some("w3".into()))));
+            assert_eq!(d.path, "/workspaces/w3");
+            assert_eq!(d.toast.as_deref(), Some("Forked Observatory"));
+            d.board.spaces[3].directory = "/work".into();
+            for refused in [true, false] {
+                d.open_workspace_menu("w3", Point::default(), true);
+                d.choose_workspace(Action::Merge, cx);
+                assert!(!d.workspace_menu.delete);
+                d.workspace_reply(d.request, Ok(Reply::Count(Some(3))));
+                d.workspace_menu.delete = true;
+                d.confirm_workspace(cx);
+                if refused {
+                    d.workspace_reply(
+                        d.request,
+                        Err(Error::Http(
+                            409,
+                            json!({"error":{"message":"Still running"}}),
+                        )),
+                    );
+                    assert_eq!(d.toast.as_deref(), Some("Still running"));
+                    assert_eq!(d.path, "/workspaces/w3");
+                } else {
+                    d.workspace_reply(d.request, Ok(Reply::Merged(None, 1)));
+                    assert_eq!(d.path, "/workspaces/w0");
+                    assert_eq!(
+                        d.toast.as_deref(),
+                        Some("Merged into Observatory: 1 task moved back")
+                    );
+                }
+                assert!(d.popup.is_none());
+            }
+        });
+    }
+}
+
+#[tokio::test]
+async fn menu_uses_the_workspace_session_and_sends_the_confirmed_fields() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let api = Api::new(&format!("http://{}", server.local_addr().unwrap())).unwrap();
+    let requests = std::thread::spawn(move || {
+        for (method, tail, expected, response) in [
+            (
+                "GET",
+                "session",
+                "",
+                r#"{"session":{"id":"running","kind":"gateway"},"sessions":[{"id":"other"}]}"#,
+            ),
+            (
+                "GET",
+                "tasks/counts",
+                "",
+                r#"{"ongoing":1,"notstarted":2,"scheduled":3,"completed":4,"blocked":1}"#,
+            ),
+            (
+                "POST",
+                "forks",
+                r#"{"name":"sky-fork001"}"#,
+                r#"{"workspace":{"id":"new"}}"#,
+            ),
+            (
+                "POST",
+                "merge",
+                r#"{"deleteFolder":false}"#,
+                r#"{"parentId":"sky","movedTasks":10}"#,
+            ),
+        ] {
+            let (stream, _) = server.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            assert!(
+                first.starts_with(&format!("{method} /api/v1/workspaces/w/{tail} ")),
+                "{first}"
+            );
+            for line in reader.by_ref().lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; expected.len()];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(body, expected.as_bytes());
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{response}",response.len()).unwrap();
+        }
+    });
+    assert!(matches!(
+        Request::Open(false).send(&api, "w").await,
+        Ok(Reply::Session(None))
+    ));
+    assert!(
+        matches!(Request::Open(true).send(&api,"w").await,Ok(Reply::Session(Some(id))) if id=="running")
+    );
+    assert!(matches!(
+        Request::Count.send(&api, "w").await,
+        Ok(Reply::Count(Some(10)))
+    ));
+    assert!(
+        matches!(Request::Fork("sky-fork001".into()).send(&api,"w").await, Ok(Reply::Forked(Some(id))) if id=="new")
+    );
+    assert!(
+        matches!(Request::Merge(false).send(&api,"w").await,Ok(Reply::Merged(Some(id),10)) if id=="sky")
+    );
+    requests.join().unwrap();
+    assert!(matches!(
+        Request::Count.send(&api, "w").await,
+        Ok(Reply::Count(None))
+    ));
+    assert!(matches!(
+        Request::Open(true).send(&api, "w").await,
+        Ok(Reply::Session(None))
+    ));
+}

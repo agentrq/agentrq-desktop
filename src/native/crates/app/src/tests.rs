@@ -623,3 +623,35 @@ fn alt_arrows_keep_moving_the_card_that_was_moved(cx: &mut TestAppContext) {
     let tree = tree(cx).to_string();
     assert!(tree.contains("Ongoing, 1"), "the other card stayed");
 }
+
+#[gpui::test]
+fn workspace_menu_focus_and_keyboard_selection(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    cx.simulate_resize(size(px(1152.), px(800.)));
+    cx.simulate_accessibility_activation();
+    tree(cx);
+    for _ in 0..30 {
+        cx.simulate_keystrokes("tab");
+        if focused_label(cx) == "Observatory-north actions" {
+            break;
+        }
+    }
+    assert_eq!(focused_label(cx), "Observatory-north actions");
+    for key in ["shift-f10", "menu"] {
+        cx.simulate_keystrokes(key);
+        tree(cx);
+        cx.update(|w, cx| w.simulate_next_frame(cx));
+        assert_eq!(focused_label(cx), "New task");
+        cx.simulate_keystrokes("down");
+        assert_eq!(focused_label(cx), "Merge into Observatory");
+        cx.simulate_keystrokes("down");
+        assert_eq!(focused_label(cx), "New task");
+        if key == "menu" {
+            cx.simulate_keystrokes("enter");
+            cx.update(|_, cx| assert_eq!(app.read(cx).path, "/workspaces/w0/tasks/new?fork=w1"));
+        } else {
+            cx.simulate_keystrokes("escape");
+            assert_eq!(focused_label(cx), "Observatory-north actions");
+        }
+    }
+}

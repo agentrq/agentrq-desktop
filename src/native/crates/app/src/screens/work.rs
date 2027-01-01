@@ -527,19 +527,22 @@ fn segment(path: &str, after: &str) -> String {
         .unwrap_or("")
         .into()
 }
-fn new_task(space: &str, parent: &str) -> String {
+pub(super) fn new_task(space: &str, parent: &str) -> String {
     if parent.is_empty() {
         format!("/workspaces/{space}/tasks/new")
     } else {
         format!("/workspaces/{parent}/tasks/new?fork={space}")
     }
 }
-fn fork_name(parent: &str, board: &Board) -> String {
-    let short = workspace_form::slug(parent);
+pub(super) fn fork_name(parent: &str, board: &Board) -> String {
+    let short = sidebar::sidebar_name(parent);
     let head = if short.is_empty() {
         "fork".into()
     } else {
-        format!("{}-fork", short.chars().take(119).collect::<String>())
+        format!(
+            "{}-fork",
+            short[..short.len().min(119)].trim_end_matches('-')
+        )
     };
     let next = board
         .spaces

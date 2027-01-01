@@ -139,6 +139,9 @@ impl Desktop {
 impl Popup {
     pub(super) fn title(self) -> &'static str {
         match self {
+            Self::Workspace => "Workspace actions",
+            Self::Fork => "Fork workspace",
+            Self::Merge => "Merge fork",
             Self::Task => "Task actions",
             Self::Move => "Move task",
             Self::Delete => "Delete task",

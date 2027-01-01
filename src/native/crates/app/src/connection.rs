@@ -102,6 +102,7 @@ impl Desktop {
     }
     fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
         match event {
+            Update::Workspace(serial, reply) => self.workspace_reply(serial, reply),
             Update::Profiles(url, profiles, locked) => {
                 if self
                     .connection
@@ -271,7 +272,12 @@ impl Desktop {
                         cx.notify()
                     });
                 }
-                self.board = board
+                self.board = board;
+                if self.popup == Some(Popup::Workspace)
+                    && self.board.space(&self.workspace_menu.id).is_none()
+                {
+                    self.popup = None;
+                }
             }
             Update::Team(id, tasks) => {
                 if self.connection.team_id == id {
