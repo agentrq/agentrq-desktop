@@ -9,6 +9,7 @@ use gpui::MouseButton;
 #[derive(Default)]
 pub(super) struct TitleBar {
     pub mac: bool,
+    pub backdrop: Option<gpui::Rgba>,
     pub active: Option<(String, usize, gpui::Pixels)>,
     pub scroll: ScrollHandle,
     pub lights: Option<gpui::Pixels>,
@@ -205,6 +206,8 @@ impl Desktop {
         w: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let covered = self.titlebar.backdrop.is_some();
+        let p = if covered { theme::palette(true) } else { p };
         let current = route.workspace.as_deref().filter(|_| !public);
         let family = current
             .map(|id| {
@@ -268,6 +271,8 @@ impl Desktop {
                 let selected = index == active;
                 let ink = if selected {
                     if self.dark { 0xffffff } else { p.ink }
+                } else if covered {
+                    0xd4d4d8
                 } else {
                     p.quiet
                 };
@@ -297,7 +302,7 @@ impl Desktop {
                 .px(px(12.))
                 .gap(px(6.))
                 .text_color(rgb(ink))
-                .when(selected, |d| {
+                .when(selected && !covered, |d| {
                     d.h(px(32.))
                         .rounded_b_none()
                         .border_1()
@@ -306,7 +311,8 @@ impl Desktop {
                         .bg(rgb(surface))
                         .font_weight(FontWeight::SEMIBOLD)
                 })
-                .when(!selected, |d| d.h(px(28.)).mb(px(2.)))
+                .when(!selected || covered, |d| d.h(px(28.)).mb(px(2.)))
+                .when(selected && covered, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .child(mark)
                 .when(tab.fork, |d| {
                     d.child(div().ml(px(-2.)).flex_none().opacity(0.7).child(icon(
@@ -352,7 +358,11 @@ impl Desktop {
                 title.clone(),
                 12.,
                 16.,
-                if self.dark { 0xd4d4d8 } else { 0x4a5565 },
+                if self.dark || covered {
+                    0xd4d4d8
+                } else {
+                    0x4a5565
+                },
             )
             .id("window-title")
             .tooltip(ui::tooltip::title(title))
@@ -370,6 +380,7 @@ impl Desktop {
         };
         row()
             .id("desktop-title-bar")
+            .when_some(self.titlebar.backdrop, |d, color| d.bg(color))
             .absolute()
             .top_0()
             .left_0()
@@ -401,7 +412,10 @@ impl Desktop {
                         ),
                         self.account.clone(),
                     )
-                    .child(self.title_avatar(28., p)),
+                    .child(
+                        self.title_avatar(28., p)
+                            .when(covered, |d| d.text_color(rgb(p.ink))),
+                    ),
                 )
             })
             .child(
@@ -795,6 +809,11 @@ impl Desktop {
     }
 
     pub(super) fn application_bar(&self, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let p = if self.titlebar.backdrop.is_some() {
+            theme::palette(true)
+        } else {
+            p
+        };
         let mut bar = row()
             .id("app-menu")
             .role(Role::MenuBar)
@@ -805,9 +824,11 @@ impl Desktop {
             .w_full()
             .h(menu_height())
             .occlude()
-            .bg(rgb(p.stage))
-            .border_b_1()
-            .border_color(rgb(p.line))
+            .bg(self.titlebar.backdrop.unwrap_or(rgb(p.stage)))
+            .when(self.titlebar.backdrop.is_none(), |d| {
+                d.border_b_1().border_color(rgb(p.line))
+            })
+            .text_color(rgb(p.button))
             .text_size(gpui::px(12.));
         for (i, group) in system::menu_groups(false).into_iter().enumerate() {
             let open = self.popup == Some(Popup::Application(i));
@@ -957,4 +978,81 @@ fn frame_menu_accepts_mouse_mnemonics_and_arrow_keys(cx: &mut gpui::TestAppConte
                 }))
         );
     });
+}
+
+#[gpui::test]
+fn backdrop_reaches_the_top_and_leaves_with_its_owner(cx: &mut gpui::TestAppContext) {
+    let (events, _inbox) = system::channel();
+    cx.update(|cx| cx.set_global(events));
+    for mac in [true, false] {
+        let (app, view) = cx.add_window_view(|_, _| {
+            let mut d = Desktop::new("/workspaces/w0".into(), true, false);
+            d.titlebar.mac = mac;
+            d
+        });
+        view.simulate_resize(gpui::size(px(1050.), px(720.)));
+        // Composite the actual painted backgrounds in an empty column. Check
+        // both edges of the bar and the row through the selected tab.
+        let pixels = |view: &mut gpui::VisualTestContext| {
+            view.update(|w, cx| {
+                cx.set_reduce_motion(true);
+                w.draw(cx).clear(cx);
+                let mut quads = w.painted_quads();
+                quads.sort_by_key(|q| q.order);
+                let at = |x, y| {
+                    let point = gpui::point(gpui::px(x), gpui::px(y)).scale(w.scale_factor());
+                    quads
+                        .iter()
+                        .filter(|q| {
+                            q.bounds.contains(&point) && q.content_mask.bounds.contains(&point)
+                        })
+                        .filter_map(|q| q.background.as_solid())
+                        .fold(gpui::transparent_black(), |under, over| under.blend(over))
+                };
+                let h = f32::from(app.read(cx).content_top(w, cx));
+                [at(870., 0.5), at(870., h - 0.5), at(290., 19.)]
+            })
+        };
+        let normal = pixels(view);
+        for file in ["note.txt", "photo.png", "page.html"] {
+            view.update(|_, cx| {
+                app.update(cx, |d, cx| {
+                    d.present_file(crate::attachment::open(file.into(), "", b"test".to_vec()));
+                    cx.notify();
+                })
+            });
+            assert_eq!(pixels(view), [gpui::Hsla::from(rgb(0)); 3], "{file}");
+            match file {
+                "note.txt" => view.simulate_keystrokes("escape"),
+                "photo.png" => {
+                    let close = view.debug_bounds("Close").unwrap().center();
+                    view.simulate_click(close, Default::default());
+                }
+                _ => view.update(|_, cx| {
+                    app.update(cx, |d, cx| {
+                        d.visit("/tasks/active".into());
+                        cx.notify();
+                    })
+                }),
+            }
+            assert_eq!(pixels(view)[..2], normal[..2], "{file}");
+        }
+        for key in ["f1", "f10"] {
+            view.simulate_keystrokes(key);
+            let dim = pixels(view);
+            assert!(dim[0].l < 0.6 && dim[1].l < 0.6, "{key}: {dim:?}");
+            view.simulate_keystrokes("escape");
+            assert_eq!(pixels(view)[..2], normal[..2], "{key}");
+        }
+        view.simulate_resize(gpui::size(px(420.), px(720.)));
+        view.update(|_, cx| {
+            app.update(cx, |d, cx| {
+                d.menu = true;
+                cx.notify()
+            })
+        });
+        assert!(pixels(view)[2].l < 0.4);
+        view.simulate_keystrokes("escape");
+        assert!(pixels(view)[2].l > 0.9);
+    }
 }
