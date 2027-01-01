@@ -112,8 +112,10 @@ The draft must contain all five signed updater targets before publication.
 
 Before the first release, verify the paired pins, review the reference tests
 and confirm that the version exceeds the last published one. Record its tag
-for rollback. Check the updater key and password, Mac certificate and password,
-Apple account, app-specific password and team ID in the existing release
-secrets. Check that branch protection requires the native Test jobs. Exercise
-upgrade and rollback on a copy of each installed platform with real signing
-before enabling automatic tagging. See [upgrade behavior](../../README.md#upgrading-and-going-back).
+for rollback. Check the required updater signing key and its password.
+The Mac build uses an ad-hoc signature unless a certificate is configured.
+Notarization also needs an Apple account, app-specific password and team ID.
+Check that branch protection requires the native Test jobs. Exercise upgrade
+and rollback on a copy of each installed platform with the signed updater
+feed before enabling automatic tagging. See
+[upgrade behavior](../../README.md#upgrading-and-going-back).

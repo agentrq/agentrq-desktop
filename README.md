@@ -37,6 +37,16 @@ The script installs `AgentRQ.app` in `/Applications` or `~/Applications`.
 Quit AgentRQ first or pass `-s -- --quit`. For a manual install, open the
 matching disk image and drag AgentRQ into Applications.
 
+The Mac build is not notarized by Apple. If macOS blocks the copy you
+downloaded in a browser, check that it came from the official release,
+then clear its quarantine flag.
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/AgentRQ.app"
+```
+
+The install script needs no such step.
+
 ### Linux (x64 and arm64)
 
 ```sh

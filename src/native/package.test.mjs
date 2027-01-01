@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import test from 'node:test'
@@ -96,6 +96,36 @@ test('both macOS variants describe microphone use and allow audio input', () => 
   assert.match(info, /NSMicrophoneUsageDescription<\/key>\s*<string>[^<]*microphone/)
   assert.match(entitlements, /com.apple.security.device.audio-input<\/key>\s*<true\/>/)
   assert.equal(previewConfig().bundle.macOS.entitlements, app.bundle.macOS.entitlements)
+})
+
+test('Mac updater signing is independent of Apple signing and notarization', { skip: process.platform === 'win32' }, () => {
+  const { bundle } = packagePlan('darwin', 'arm64', manifest, true, false)
+  assert.equal(bundle.createUpdaterArtifacts, true)
+  assert.equal(bundle.macOS.signingIdentity, '-')
+
+  // Exercise the workflow's shell with fake credentials and no packaging tools.
+  const workflow = read('../../.github/workflows/release.yml')
+  const step = workflow.split('- name: Sign and bundle')[1].split('run: |')[1].split(/\n      \S/)[0]
+  const run = env => spawnSync('bash', ['-ec', `
+    node() { echo "bundle $TAURI_SIGNING_PRIVATE_KEY $APPLE_CERTIFICATE $APPLE_ID $APPLE_PASSWORD $APPLE_TEAM_ID"; }
+    tar() { :; }
+    codesign() { echo "$*"; }
+    xcrun() { echo "$*"; }
+    ${step}
+  `], { encoding: 'utf8', env: { RUNNER_OS: 'macOS', IS_TAG: 'true', UPDATER_KEY: 'key', ...env } })
+  const apple = { MAC_CERT: 'cert', NOTARY_ID: 'id', NOTARY_PASSWORD: 'pass', NOTARY_TEAM_ID: 'team' }
+  for (const missing of ['MAC_CERT', 'NOTARY_ID', 'NOTARY_PASSWORD', 'NOTARY_TEAM_ID', null]) {
+    const result = run(missing ? { ...apple, [missing]: '' } : apple)
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /--verify --deep --strict/)
+    assert.equal(result.stdout.includes('::warning::'), Boolean(missing))
+    assert.equal(result.stdout.includes('stapler validate'), !missing)
+    const signing = missing === 'MAC_CERT' ? '' : missing ? 'cert' : 'cert id pass team'
+    assert.equal(result.stdout.split('\n').find(line => line.startsWith('bundle')).trim(), ('bundle key ' + signing).trim())
+  }
+  const failed = run({ UPDATER_KEY: '' })
+  assert.notEqual(failed.status, 0)
+  assert.match(failed.stderr, /Missing updater signing key/)
 })
 
 test('release staging keeps the installed identity, feed and signing settings', () => {

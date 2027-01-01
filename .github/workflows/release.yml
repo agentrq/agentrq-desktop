@@ -196,18 +196,27 @@ jobs:
           : "${UPDATER_KEY:?Missing updater signing key}"
           export TAURI_SIGNING_PRIVATE_KEY="$UPDATER_KEY"
           export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$UPDATER_KEY_PASSWORD"
-          if [[ "$RUNNER_OS" == macOS && "$IS_TAG" == true ]]; then
-            export APPLE_CERTIFICATE="${MAC_CERT:?Missing certificate}"
-            export APPLE_CERTIFICATE_PASSWORD="$MAC_CERT_PASSWORD"
-            export APPLE_ID="${NOTARY_ID:?Missing notary account}"
-            export APPLE_PASSWORD="${NOTARY_PASSWORD:?Missing notary password}"
-            export APPLE_TEAM_ID="${NOTARY_TEAM_ID:?Missing team}"
+          notarized=false
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            if [[ -n "$MAC_CERT" ]]; then
+              export APPLE_CERTIFICATE="$MAC_CERT" APPLE_CERTIFICATE_PASSWORD="$MAC_CERT_PASSWORD"
+              if [[ -n "$NOTARY_ID" && -n "$NOTARY_PASSWORD" && -n "$NOTARY_TEAM_ID" ]]; then
+                export APPLE_ID="$NOTARY_ID" APPLE_PASSWORD="$NOTARY_PASSWORD" APPLE_TEAM_ID="$NOTARY_TEAM_ID"
+                notarized=true
+              else
+                echo "::warning::Incomplete Apple credentials. Signing without notarization."
+              fi
+            else
+              echo "::warning::No Apple certificate. Using an ad-hoc signature without notarization."
+            fi
           fi
           node package.mjs "$ARCH" --bundle
-          if [[ "$RUNNER_OS" == macOS && "$IS_TAG" == true ]]; then
+          if [[ "$RUNNER_OS" == macOS ]]; then
             tar -xzf target/packages/*.app.tar.gz -C "$RUNNER_TEMP"
             codesign --verify --deep --strict "$RUNNER_TEMP/AgentRQ.app"
-            xcrun stapler validate "$RUNNER_TEMP/AgentRQ.app"
+            if [[ "$notarized" == true ]]; then
+              xcrun stapler validate "$RUNNER_TEMP/AgentRQ.app"
+            fi
           fi
 
       # Proves on every build that this leg's signatures make a feed. The real
