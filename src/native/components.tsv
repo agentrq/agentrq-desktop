@@ -298,6 +298,7 @@ C158	sidebar_task_row	agentrq/frontend/src/components/SidebarTaskRow.vue
 C159	sidebar_workspace_row	agentrq/frontend/src/components/SidebarWorkspaceRow.vue
 C160	task_row	agentrq/frontend/src/components/TaskRow.vue
 C161	text_file	agentrq/frontend/src/components/TextFile.vue
+C162	merge_forks_modal	agentrq/frontend/src/components/MergeForksModal.vue
 B005	deletion_dialog	agentrq-pro/stripe/frontend/components/DeletionDialog.vue
 B006	free_list	agentrq-pro/stripe/frontend/components/FreeList.vue
 B007	team_exports	agentrq-pro/stripe/frontend/components/TeamExports.vue

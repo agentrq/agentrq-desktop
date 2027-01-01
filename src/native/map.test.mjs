@@ -18,7 +18,7 @@ const byId = new Map(fixtures.map(row => [row[0], row]))
 // The capture tables describe Step 01. Keep retired IDs there, never
 // attribute their observations to replacements introduced in v0.39.2.
 const retired = new Set(['C138', 'V035'])
-const added = new Set(['C154','C155','C156','C157','C158','C159','C160','C161','B005','B006','B007','V036'])
+const added = new Set(['C154','C155','C156','C157','C158','C159','C160','C161','C162','B005','B006','B007','V036'])
 
 test('each checklist ID has a distinct fixture, a source, consuming screens and cases', () => {
   assert.equal(byId.size, 575)

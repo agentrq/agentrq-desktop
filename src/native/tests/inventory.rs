@@ -62,8 +62,8 @@ fn every_source_is_mapped_or_explicitly_excluded() {
 
     let mut actual = BTreeSet::new();
     for (name, reference) in [
-        ("agentrq", "cea939b277057dfffc9f1479d9501aa949795541"),
-        ("agentrq-pro", "2ba55a7507b1f3672eeb4c8c951c8a1419ec3958"),
+        ("agentrq", "68b60e6398482846795eae27fcb8e704e8f6ccd0"),
+        ("agentrq-pro", "8dc80b7c223793898de7261bc49102f65edfa753"),
     ] {
         let repo = src.join(name);
         let pin = git(src, &["rev-parse", &format!("HEAD:src/{name}")]);
