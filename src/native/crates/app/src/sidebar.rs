@@ -488,15 +488,15 @@ impl Desktop {
                     && owners.insert(&o.user_id)
                     && owners.len() <= 3
                 {
-                    avatars = avatars.child(
-                        ui::rows::avatar(
-                            label,
-                            p,
-                            16.,
-                            o.picture.as_deref().and_then(|url| self.picture(url)),
-                        )
-                        .ml(px(-4.)),
-                    );
+                    avatars =
+                        avatars.child(div().id(("group-owner", owners.len())).ml(px(-4.)).child(
+                            ui::rows::avatar(
+                                label,
+                                p,
+                                16.,
+                                o.picture.as_deref().and_then(|url| self.picture(url)),
+                            ),
+                        ));
                 }
                 if let Some(task) = self
                     .search_tasks()

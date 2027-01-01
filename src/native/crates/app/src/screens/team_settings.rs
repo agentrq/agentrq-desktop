@@ -261,6 +261,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 let id = s(&person["userId"]).to_owned();
                 b = b.child(
                     row()
+                        .id(format!("team-person-{id}"))
                         .gap(px(12.))
                         .py(px(10.))
                         .border_b_1()
@@ -420,9 +421,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             if items.is_empty() {
                 b = b.child(p.help("Nothing yet."))
             }
-            for i in items {
+            for (index, i) in items.iter().enumerate() {
                 b = b.child(
                     row()
+                        .id(("team-activity", index))
                         .gap(px(6.))
                         .child(p.avatar(&i["actor"], 16., cx))
                         .child(p.help(format!(

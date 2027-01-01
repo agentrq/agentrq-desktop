@@ -43,6 +43,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     for m in members {
         let id = s(&m["userId"]).to_owned();
         let mut person = row()
+            .id(format!("org-person-{id}"))
             .child(p.avatar(m, 24., cx))
             .child(p.heading(s(&m["name"]).to_owned()))
             .child(p.help(format!("{} · {}", s(&m["email"]), s(&m["role"]))));
