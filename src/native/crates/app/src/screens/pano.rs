@@ -644,6 +644,10 @@ impl Desktop {
     }
     pub(super) fn make_task(&mut self, doc: Doc, p: Palette, w: &mut Window, cx: &mut Cx) {
         let spaces = self.board.spaces.clone();
+        if spaces.is_empty() {
+            self.toast = Some("No workspaces yet.".into());
+            return;
+        }
         self.choose("Create task in",spaces.iter().map(|s|s.name.clone()).collect(),None,p,w,cx,move|t,i,_,cx|{
  let workspace=spaces[i].id.clone();let id=doc.id.clone().unwrap_or_default();
  if t.demo{t.visit("/workspaces/w0/tasks/t0".into());return}
@@ -660,6 +664,8 @@ impl Desktop {
         let edit = format!("{path}?edit=1");
         let color = paper(doc.color.as_deref().unwrap_or_default());
         let author = owner(&self.board, doc);
+        let by = author.clone();
+        let expiry = pano_doc::expiry(doc);
         let mut foot = row()
             .flex_none()
             .gap(px(8.))
@@ -669,6 +675,8 @@ impl Desktop {
             .border_color(rgba(0x00000019))
             .child(
                 row()
+                    .id(format!("author-{id}"))
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip(by.clone(), p)).into())
                     .flex_none()
                     .size(px(24.))
                     .rounded_full()
@@ -701,7 +709,9 @@ impl Desktop {
                     color.muted(),
                 )
                 .flex_1()
-                .truncate(),
+                .truncate()
+                .id(format!("expiry-{id}"))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(expiry.clone(), p)).into()),
             );
         for (label, svg) in [
             (
@@ -845,7 +855,7 @@ impl Desktop {
             return area.child(column().relative()
                 .child(field)
                 .when(notes.value("board","Message supervisor",cx).is_empty(), |d| d.child(
-                    text("Connect your supervisor agent to start chatting.",14.,20.,p.muted)
+                    text("Connect your supervisor agent to start chatting",14.,20.,p.muted)
                     .absolute().top(px(12.)).left(px(14.)))))
                 .child(row().gap(px(12.)).h(px(34.)).px(px(12.)).rounded(px(6.)).border_1()
                     .border_color(rgb(if dark {0x82181a} else {0xffc9c9}))
@@ -884,13 +894,22 @@ impl Desktop {
             }
         }
         if let Some(doc) = notes.docs.iter().find(|d| d.id == notes.tag) {
-            area = area.child(chip(
-                "untag",
-                format!("#{} ×", doc.title.as_deref().unwrap_or_default()),
-                p,
-                cx,
-                |t, _, _| t.pages.notes.tag = None,
-            ))
+            let note = format!(
+                "The task is linked to {}",
+                doc.title.as_deref().unwrap_or_default()
+            );
+            area = area.child(
+                chip(
+                    "untag",
+                    format!("#{} ×", doc.title.as_deref().unwrap_or_default()),
+                    p,
+                    cx,
+                    |t, _, _| t.pages.notes.tag = None,
+                )
+                .aria_label("Untag the doc")
+                .aria_description(note.clone())
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(note.clone(), p)).into()),
+            )
         }
         for (i, f) in notes.uploads.iter().enumerate() {
             area = area.child(chip(
@@ -948,7 +967,8 @@ impl Desktop {
                 cx,
                 |t, _, cx| t.send_note_chat(cx),
             ));
-        area.child(field).child(controls)
+        let supervisor = ws.map_or("supervisor", |s| s.name.as_str());
+        area.child(column().relative().child(field).when(input.is_empty(),|d|d.child(text(format!("Ask {supervisor} about the Pano, # to tag a doc... (Cmd ⌘ + Enter to send)"),14.,20.,p.muted).absolute().top(px(12.)).left(px(14.)).right(px(14.))))).child(controls)
     }
     pub(super) fn notes_page(&mut self, p: Palette, w: &Window, cx: &mut Cx) -> Div {
         let size = width(self, w);
@@ -987,7 +1007,12 @@ impl Desktop {
         let field = n.field("board", "Filter by title", "", Mode::Field, p, cx);
         let query = field.read(cx).value().to_owned();
         let color = n.color.clone();
-        let mut pills = row().flex_wrap().gap(px(6.));
+        let mut pills = row()
+            .id("pano-colors")
+            .role(Role::Group)
+            .aria_label("Filter by color")
+            .flex_wrap()
+            .gap(px(6.));
         for i in 0..=PAPERS.len() {
             let (id, label, dot) = if i == 0 {
                 ("", "All", None)

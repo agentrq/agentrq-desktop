@@ -444,9 +444,7 @@ impl Desktop {
             .mt(px(16.)).gap(px(2.))
             .text_color(rgb(p.muted))
             .child(
-                button("report", "Report an issue", p, cx, |_, _, cx| {
-                    cx.open_url("https://github.com/agentrq/agentrq-desktop/issues")
-                })
+                button("report", "Report an issue", p, cx, move |t,w,cx|t.open_report(p,w,cx))
                 .px(px(8.))
                 .gap(px(10.))
                 .h(px(28.))

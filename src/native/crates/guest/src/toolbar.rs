@@ -106,8 +106,19 @@ impl Panel {
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 );
         }
-        let close = button("Close", CLOSE, true, p, cx, |this, _, cx| this.close(cx))
-            .track_focus(&self.close_focus);
+        let close = button(
+            if matches!(self.guest, Guest::Attachment(_)) {
+                "Close"
+            } else {
+                "Close side panel"
+            },
+            CLOSE,
+            true,
+            p,
+            cx,
+            |this, _, cx| this.close(cx),
+        )
+        .track_focus(&self.close_focus);
         if let Guest::Attachment(file) = &self.guest {
             return bar
                 .child(div().flex_1().truncate().child(file.name.clone()))
@@ -176,7 +187,16 @@ impl Panel {
                 .child(self.address.clone()),
         )
         .child(button(
-            "Site permissions",
+            if self
+                .store
+                .list()
+                .iter()
+                .any(|site| site.origin == origin_of(&self.url) && !site.permissions.is_empty())
+            {
+                "Site permissions · this site has some"
+            } else {
+                "Site permissions"
+            },
             PERMISSIONS_TOGGLE,
             true,
             p,
@@ -520,7 +540,8 @@ impl Render for Panel {
                     row()
                         .id("resize")
                         .role(Role::Slider)
-                        .aria_label("Panel width")
+                        .aria_label("Resize side panel")
+                        .aria_description("Drag to resize · double-click to reset")
                         .aria_numeric_value(width as f64)
                         .focusable()
                         .tab_stop(true)

@@ -31,6 +31,8 @@ mod dictation;
 pub(crate) mod keyboard;
 #[path = "preferences.rs"]
 mod preferences;
+#[path = "report_issue.rs"]
+mod report_issue;
 use actions::Change;
 pub(crate) use preferences::AccountClock;
 #[path = "connection.rs"]
@@ -78,6 +80,7 @@ enum Popup {
     TeamFilter(task_list::Dimension),
     Status,
     Help,
+    Report,
     New,
 }
 #[cfg(feature = "preview")]
@@ -115,6 +118,7 @@ pub struct Desktop {
     // The record a menu was opened on. A task list reads its own tasks, and
     // some of them are on none of the board's loaded pages.
     picked: Option<Task>,
+    report: Option<report_issue::Report>,
     rename: Option<Entity<ui::editor::Editor>>,
     pick: Pick,
     registry: Vec<(String, String)>,
@@ -443,6 +447,7 @@ impl Desktop {
             team_filter: Default::default(),
             selected: Default::default(),
             picked: None,
+            report: None,
             rename: None,
             pick: Default::default(),
             registry: vec![],
@@ -485,6 +490,7 @@ impl Desktop {
         self.preview = None;
         self.popup = None;
         self.rename = None;
+        self.report = None;
         self.machines = None;
         self.toast = None;
     }
@@ -605,6 +611,7 @@ impl Desktop {
                 "escape" => {
                     if self.popup.take().is_some() {
                         self.rename = None;
+                        self.report = None;
                         self.machines = None;
                     } else {
                         self.preview = None;
@@ -1038,6 +1045,7 @@ impl Desktop {
             Popup::Find | Popup::New | Popup::Workspaces | Popup::Machines => {
                 panel = panel.child("Loading…")
             }
+            Popup::Report => return self.report_dialog(scope, p, w, cx),
             Popup::Help => {
                 for line in [
                     shortcut_hint!("", "K", "    Find a task"),

@@ -1780,6 +1780,10 @@ impl Desktop {
                         cx,
                         move |t, w, cx| {
                             let spaces = t.board.spaces.clone();
+                            if spaces.is_empty() {
+                                t.toast = Some("No workspaces yet.".into());
+                                return;
+                            }
                             let d = other.clone();
                             let i = assign.clone();
                             t.choose(
@@ -2064,6 +2068,8 @@ impl Desktop {
                     },
                     |task| task.title.clone(),
                 );
+                let status = related_status(task.status.as_deref().unwrap_or_default());
+                let tooltip = title.clone();
                 let tone = found.map_or_else(
                     || {
                         Task {
@@ -2077,16 +2083,24 @@ impl Desktop {
                 side = side.child(
                     row()
                         .gap(px(8.))
-                        .child(ui::icons::mark(tone, p, 0, true))
+                        .child(
+                            div()
+                                .id(format!("status-{}-{}", ws, key.id))
+                                .role(Role::Image)
+                                .aria_label(status)
+                                .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into(), p)).into())
+                                .child(ui::icons::mark(tone, p, 0, true)),
+                        )
                         .child(
                             button(
-                                format!("task-{}", key.id),
+                                format!("task-{}-{}", ws, key.id),
                                 title.clone(),
                                 p,
                                 cx,
                                 move |t, _, _| t.visit(path.clone()),
                             )
                             .min_w_0()
+                            .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone(), p)).into())
                             .child(
                                 text(title, 12., 16., p.button)
                                     .font_weight(FontWeight::BOLD)
@@ -2350,7 +2364,7 @@ fn a_longer_workspace_name_is_not_also_its_prefix() {
     assert_eq!(named("@Ops, @Ops north"), ["Ops", "Ops north"]);
 }
 
-fn expiry(doc: &Doc) -> String {
+pub(super) fn expiry(doc: &Doc) -> String {
     let Some(end) = doc
         .expires_at
         .as_deref()
@@ -2483,4 +2497,29 @@ fn check_mark(done: bool, color: Paper, em: f32) -> Div {
                 0xffffff,
             ))
         })
+}
+
+fn related_status(s: &str) -> &'static str {
+    match s {
+        "notstarted" => "Not started",
+        "ongoing" => "Ongoing",
+        "blocked" => "Blocked",
+        "completed" | "done" => "Completed",
+        "rejected" => "Rejected",
+        _ => "",
+    }
+}
+#[test]
+fn related_task_labels() {
+    for (status, label) in [
+        ("notstarted", "Not started"),
+        ("ongoing", "Ongoing"),
+        ("blocked", "Blocked"),
+        ("done", "Completed"),
+        ("completed", "Completed"),
+        ("rejected", "Rejected"),
+        ("", ""),
+    ] {
+        assert_eq!(related_status(status), label)
+    }
 }
