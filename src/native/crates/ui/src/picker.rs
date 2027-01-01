@@ -72,6 +72,8 @@ pub struct Picker {
     pub secondary: Option<usize>,
     pub query: String,
     pub active: Option<usize>,
+    /// Items listed that cannot be picked.
+    pub disabled: Vec<usize>,
     pub open: bool,
     typed: String,
     last: Option<Instant>,
@@ -120,7 +122,18 @@ impl Picker {
             None => main.into(),
         }
     }
+    /// The row after or before `from` that can be picked, wrapping round.
+    fn next(&self, from: usize, forward: bool) -> Option<usize> {
+        let rows = self.rows();
+        let n = rows.len();
+        (1..=n)
+            .map(|d| (from + if forward { d } else { n - d % n }) % n)
+            .find(|row| !self.disabled.contains(&rows[*row].0))
+    }
     pub fn pick(&mut self, index: usize) {
+        if self.disabled.contains(&index) {
+            return;
+        }
         if index < self.items.len() {
             self.selected = index
         } else {
@@ -137,10 +150,10 @@ impl Picker {
                     self.pick(index)
                 }
             }
-            "up" if n > 0 => self.active = Some((self.active.unwrap_or(0) + n - 1) % n),
-            "down" if n > 0 => self.active = Some((self.active.unwrap_or(n - 1) + 1) % n),
-            "home" if !self.searchable() && n > 0 => self.active = Some(0),
-            "end" if !self.searchable() => self.active = n.checked_sub(1),
+            "up" if n > 0 => self.active = self.next(self.active.unwrap_or(0), false),
+            "down" if n > 0 => self.active = self.next(self.active.unwrap_or(n - 1), true),
+            "home" if !self.searchable() && n > 0 => self.active = self.next(n - 1, true),
+            "end" if !self.searchable() && n > 0 => self.active = self.next(0, false),
             _ if self.searchable() => {
                 match key {
                     "backspace" => {
@@ -177,6 +190,25 @@ impl Picker {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn a_disabled_item_is_stepped_over_and_never_picked() {
+    let mut picker = Picker {
+        items: ["a", "b", "c"].map(String::from).into(),
+        disabled: vec![1, 2],
+        ..Default::default()
+    };
+    picker.show();
+    for (key, row) in [("down", 0), ("up", 0), ("end", 0), ("home", 0)] {
+        picker.key(key, Instant::now());
+        assert_eq!(picker.active, Some(row), "{key}");
+    }
+    picker.pick(1);
+    assert_eq!((picker.selected, picker.open), (0, true));
+    picker.disabled = vec![1];
+    picker.key("down", Instant::now());
+    assert_eq!(picker.active, Some(2));
+}
 #[cfg(test)]
 mod tests {
     use super::*;

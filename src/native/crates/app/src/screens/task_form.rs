@@ -8,7 +8,8 @@ use crate::shell::preferences::AccountClock;
 use chrono::Datelike;
 use chrono::{Local, TimeZone, Timelike};
 use ui::forms::{
-    Choice, ClockInput, Clocked, Schedule, SegmentStyle, Select, SelectKind, segmented,
+    Choice, ClockInput, Clocked, DateInput, Dated, Schedule, SegmentStyle, Select, SelectKind,
+    segmented,
 };
 use ui::tooltip::{Hint, Side};
 pub(super) const CHOICE: [(&str, &str); 4] = [
@@ -716,6 +717,34 @@ fn clock_input(
     t.work.clocks.insert(key, clock.clone());
     clock
 }
+/// The calendar over the typed value of a date field.
+fn date_input(
+    t: &mut Desktop,
+    name: &'static str,
+    initial: &str,
+    size: f32,
+    p: Palette,
+    cx: &mut Cx,
+) -> Entity<DateInput> {
+    let field = t.field(name, initial, 1, p, cx);
+    let date = field.read(cx).value().parse().ok();
+    let key = t.work.key(name);
+    if let Some(input) = t.work.dates.get(&key) {
+        let input = input.clone();
+        input.update(cx, |input, cx| input.follow(date, p, cx));
+        return input;
+    }
+    let input = cx.new(|cx| DateInput::new(date, size, p, cx));
+    cx.subscribe(&input, move |t, _, picked: &Dated, cx| {
+        field.update(cx, |field, cx| field.set_value(&picked.0.to_string(), cx));
+        // The pick was outside the popover, which closed it.
+        t.work.set("option", "Schedule");
+        cx.notify()
+    })
+    .detach();
+    t.work.dates.insert(key, input.clone());
+    input
+}
 fn options(
     t: &mut Desktop,
     root: &str,
@@ -786,16 +815,7 @@ fn options(
                     String::new()
                 };
                 let (date, time) = initial.split_once('T').unwrap_or(("", ""));
-                let date = t.field("Launch date", date, 1, p, cx);
-                date.update(cx, |d, _| {
-                    d.placeholder = Some("YYYY-MM-DD");
-                    d.inline = Some(ui::editor::Inline {
-                        size: 12.,
-                        weight: FontWeight::SEMIBOLD,
-                        line: 16.,
-                        height: 16.,
-                    })
-                });
+                let date = date_input(t, "Launch date", date, 12., p, cx);
                 let clock = clock_input(t, "Launch time", time, 12., p, cx);
                 fields = fields
                     .child(ui::rows::tracked(
@@ -1072,21 +1092,21 @@ fn options(
                 name: "None".into(),
                 detail: String::new(),
             }];
+            // A workflow with no start event cannot run: it is listed as
+            // such, or its absence would look like a fault.
+            let mut idle = vec![];
             for v in list(data, if workflow { "workflows" } else { "events" }) {
+                let id = format!("{kind}:{}", string(v, "id"));
+                let mut name = string(v, "name").to_owned();
                 if workflow && string(v, "startEventId").is_empty() {
-                    row = row.child(text(
-                        format!("{} (no start event)", string(v, "name")),
-                        10.,
-                        14.,
-                        p.muted,
-                    ));
-                } else {
-                    items.push(Choice {
-                        id: format!("{kind}:{}", string(v, "id")),
-                        name: string(v, "name").into(),
-                        detail: String::new(),
-                    });
+                    name.push_str(" (no start event)");
+                    idle.push(id.clone());
                 }
+                items.push(Choice {
+                    id,
+                    name,
+                    detail: String::new(),
+                });
             }
             let selected = t.work.or("trigger", "none").to_owned();
             let select = t
@@ -1104,6 +1124,7 @@ fn options(
                             cx,
                         )
                         .compact()
+                        .disabling(&idle)
                     });
                     cx.subscribe(&e, |t, _, picked, cx| {
                         t.work.set("option", "On completion");
@@ -1538,7 +1559,8 @@ fn task_tools(
             .rounded(px(6.))
             .bg(rgb(if on { p.ink } else { p.hover }))
             .child(icon(
-                r#"<path stroke-width="2" d="M3 12a9 9 0 119 9m-9-9V5m0 7h7"/>"#,
+                // An eraser: a broom at this size reads as a pen, which is "edit".
+                r#"<path stroke-width="2.5" d="M8 20H20M14.5 4.5l5 5a1.5 1.5 0 010 2.12l-7.4 7.4a1.5 1.5 0 01-2.12 0l-5-5a1.5 1.5 0 010-2.12l7.4-7.4a1.5 1.5 0 012.12 0zM8 9l7 7"/>"#,
                 14.,
                 if on { p.stage } else { p.quiet },
             )),
@@ -1741,7 +1763,9 @@ fn task_tools(
                 .bg(rgb(p.stage))
                 .shadow(ui::theme::shadow_2xl())
                 .on_mouse_down_out(cx.listener(move |t, _, _, cx| {
-                    if t.work.get("option") == opt {
+                    // A click in the calendar is not one outside its field.
+                    let picking = t.work.dates.values().any(|d| d.read(cx).is_open());
+                    if t.work.get("option") == opt && !picking {
                         t.work.set("option", "");
                         cx.notify();
                     }

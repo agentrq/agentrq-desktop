@@ -83,6 +83,7 @@ pub(super) struct Pages {
     languages: HashMap<String, Entity<ui::forms::Select>>,
     completions: HashMap<String, Entity<ui::forms::Select>>,
     clocks: HashMap<(String, String), Entity<ui::forms::ClockInput>>,
+    dates: HashMap<(String, String), Entity<ui::forms::DateInput>>,
     originals: HashMap<String, Value>,
     conflicts: HashMap<String, serde_json::Map<String, Value>>,
     session: Rc<()>,
@@ -241,6 +242,7 @@ impl Pages {
                     for field in ["Launch date", "Launch time", "Repeat time"] {
                         self.fields.remove(&(scope.clone(), field.into()));
                         self.clocks.remove(&(scope.clone(), field.into()));
+                        self.dates.remove(&(scope.clone(), field.into()));
                     }
                     "Cron (UTC)"
                 }
@@ -280,6 +282,7 @@ impl Pages {
         #[cfg(feature = "voice")]
         self.languages.remove(path);
         self.clocks.retain(|(k, _), _| k != path);
+        self.dates.retain(|(k, _), _| k != path);
         self.originals.remove(path);
         self.conflicts.remove(path);
         self.fields.retain(|(k, _), _| k != path);

@@ -12,7 +12,7 @@ use crate::{
     rows::{button, text},
     theme::{DARK, Interaction, Palette},
 };
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use gpui::{prelude::*, *};
 use std::{rc::Rc, time::Instant};
 
@@ -1053,6 +1053,13 @@ impl Select {
             p,
         }
     }
+    /// Lists these choices but never picks them.
+    pub fn disabling(mut self, ids: &[String]) -> Self {
+        self.picker.disabled = (0..self.items.len())
+            .filter(|i| ids.contains(&self.items[*i].id))
+            .collect();
+        self
+    }
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
@@ -1102,6 +1109,9 @@ impl Select {
         cx.notify()
     }
     fn pick(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.disabled.contains(&i) {
+            return;
+        }
         self.picker.pick(i);
         w.focus(&self.handle, cx);
         cx.emit(Picked(self.items[i].id.clone()));
@@ -1308,6 +1318,11 @@ impl Render for Select {
                     .role(Role::ListBoxOption)
                     .aria_selected(self.picker.selected == i)
                     .tab_stop(false)
+                    .when(self.picker.disabled.contains(&i), |d| {
+                        d.opacity(0.5)
+                            .cursor_default()
+                            .a11y_synthetic_children(crate::rows::disabled)
+                    })
                     .when(Some(pos) == self.picker.active, |d| {
                         d.bg(p.wash_on(rgb(p.stage)))
                     })
@@ -1513,6 +1528,261 @@ impl Render for ClockInput {
             clock = clock.child(div().when(i == 2, |d| d.ml(px(4.))).child(part.clone()));
         }
         clock
+    }
+}
+
+/// A month's days by week, Sunday first, with the blanks before its first.
+fn month_days(month: NaiveDate) -> Vec<Option<NaiveDate>> {
+    let first = month.with_day(1).unwrap_or(month);
+    let mut days = vec![None; first.weekday().num_days_from_sunday() as usize];
+    days.extend(
+        first
+            .iter_days()
+            .take_while(|day| day.month() == first.month())
+            .map(Some),
+    );
+    days
+}
+/// Where a key moves the day the calendar is on.
+fn day_key(key: &str, day: NaiveDate) -> Option<NaiveDate> {
+    let months = |forward: bool| {
+        let one = chrono::Months::new(1);
+        if forward {
+            day.checked_add_months(one)
+        } else {
+            day.checked_sub_months(one)
+        }
+    };
+    let days = |n: i64| day.checked_add_signed(chrono::Duration::days(n));
+    match key {
+        "left" => days(-1),
+        "right" => days(1),
+        "up" => days(-7),
+        "down" => days(7),
+        "pageup" => months(false),
+        "pagedown" => months(true),
+        _ => None,
+    }
+}
+#[::core::prelude::v1::test]
+fn a_calendar_lays_out_and_walks_a_month() {
+    let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    let days = month_days(day(2027, 1, 20));
+    // January 2027 starts on a Friday.
+    assert_eq!(days.len(), 5 + 31);
+    assert_eq!((days[4], days[5]), (None, Some(day(2027, 1, 1))));
+    assert_eq!(day_key("left", day(2027, 1, 1)), Some(day(2026, 12, 31)));
+    assert_eq!(day_key("down", day(2027, 1, 1)), Some(day(2027, 1, 8)));
+    assert_eq!(
+        day_key("pagedown", day(2027, 1, 31)),
+        Some(day(2027, 2, 28))
+    );
+    assert_eq!(day_key("pageup", day(2027, 1, 1)), Some(day(2026, 12, 1)));
+    assert_eq!(day_key("a", day(2027, 1, 1)), None);
+}
+/// A date picked from a month's calendar, shown as month/day/year.
+pub struct DateInput {
+    date: Option<NaiveDate>,
+    /// The day the open calendar is on.
+    on: NaiveDate,
+    open: bool,
+    anchor: Bounds<Pixels>,
+    size: f32,
+    p: Palette,
+    trigger: FocusHandle,
+    calendar: FocusHandle,
+}
+#[derive(Debug, PartialEq)]
+pub struct Dated(pub NaiveDate);
+impl EventEmitter<Dated> for DateInput {}
+impl DateInput {
+    pub fn new(date: Option<NaiveDate>, size: f32, p: Palette, cx: &mut Context<Self>) -> Self {
+        Self {
+            date,
+            on: date.unwrap_or_else(|| chrono::Local::now().date_naive()),
+            open: false,
+            anchor: Default::default(),
+            size,
+            p,
+            trigger: cx.focus_handle().tab_stop(true),
+            calendar: cx.focus_handle(),
+        }
+    }
+    /// A click in the calendar is outside whatever holds the field.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    pub fn follow(&mut self, date: Option<NaiveDate>, p: Palette, cx: &mut Context<Self>) {
+        if self.date != date || self.p.stage != p.stage {
+            self.date = date;
+            self.p = p;
+            cx.notify()
+        }
+    }
+    fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.open = !self.open;
+        if self.open {
+            if let Some(date) = self.date {
+                self.on = date;
+            }
+            w.focus(&self.calendar, cx)
+        } else {
+            w.focus(&self.trigger, cx)
+        }
+        cx.notify()
+    }
+    fn pick(&mut self, day: NaiveDate, w: &mut Window, cx: &mut Context<Self>) {
+        self.date = Some(day);
+        self.on = day;
+        self.toggle(w, cx);
+        cx.emit(Dated(day))
+    }
+    fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if e.keystroke.modifiers != Modifiers::default() {
+            return;
+        }
+        match e.keystroke.key.as_str() {
+            "escape" | "tab" => self.toggle(w, cx),
+            "enter" | "space" => self.pick(self.on, w, cx),
+            key => {
+                let Some(day) = day_key(key, self.on) else {
+                    return;
+                };
+                self.on = day;
+                cx.notify()
+            }
+        }
+        w.prevent_default();
+        cx.stop_propagation()
+    }
+    fn panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        let mut header = div().flex().items_center().justify_between();
+        for (id, label, sign, key) in [
+            ("previous-month", "Previous month", "‹", "pageup"),
+            ("next-month", "Next month", "›", "pagedown"),
+        ] {
+            let turn = button(
+                id,
+                label,
+                p,
+                cx.listener(move |v, _, _, cx| {
+                    if let Some(day) = day_key(key, v.on) {
+                        v.on = day;
+                        cx.notify()
+                    }
+                }),
+            )
+            .tab_stop(false)
+            .size(px(28.))
+            .justify_center()
+            .rounded(px(6.))
+            .child(text(sign, 14., 20., p.ink));
+            if key == "pageup" {
+                header = header.child(turn).child(
+                    text(self.on.format("%B %Y").to_string(), 12., 16., p.ink)
+                        .font_weight(FontWeight::BOLD),
+                );
+            } else {
+                header = header.child(turn);
+            }
+        }
+        let cell = || div().w(px(28.)).h(px(28.)).flex().items_center();
+        let mut grid = div().flex().flex_wrap().w(px(196.));
+        for name in ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] {
+            grid = grid.child(cell().justify_center().child(text(name, 10., 15., p.muted)));
+        }
+        for (i, day) in month_days(self.on).into_iter().enumerate() {
+            let Some(day) = day else {
+                grid = grid.child(cell());
+                continue;
+            };
+            let chosen = self.date == Some(day);
+            grid = grid.child(
+                button(
+                    ("day", i),
+                    day.to_string(),
+                    p,
+                    cx.listener(move |v, _, w, cx| v.pick(day, w, cx)),
+                )
+                .tab_stop(false)
+                .aria_selected(chosen)
+                .size(px(28.))
+                .justify_center()
+                .rounded(px(6.))
+                .when(day == self.on, |d| d.bg(rgb(p.hover)))
+                .when(chosen, |d| d.bg(rgb(p.accent)))
+                .child(text(
+                    day.day().to_string(),
+                    11.,
+                    16.,
+                    if chosen { p.stage } else { p.ink },
+                )),
+            );
+        }
+        div()
+            .id("calendar")
+            .role(Role::Dialog)
+            .aria_label("Choose date")
+            .track_focus(&self.calendar)
+            .on_key_down(cx.listener(Self::key))
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .p(px(8.))
+            .bg(rgb(p.stage))
+            .border_1()
+            .border_color(rgb(p.line))
+            .rounded(px(8.))
+            .shadow(crate::theme::shadow_lg())
+            .on_mouse_down_out(cx.listener(|v, e: &MouseDownEvent, _, cx| {
+                if !v.anchor.contains(&e.position) {
+                    v.open = false;
+                    cx.notify()
+                }
+            }))
+            .child(header)
+            .child(grid)
+    }
+}
+impl Render for DateInput {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        let (shown, ink) = match self.date {
+            Some(date) => (date.format("%m/%d/%Y").to_string(), p.ink),
+            None => ("mm/dd/yyyy".to_owned(), p.muted),
+        };
+        let view = cx.entity().downgrade();
+        let trigger = button(
+            "date",
+            "Choose date",
+            p,
+            cx.listener(|v, _, w, cx| v.toggle(w, cx)),
+        )
+        .track_focus(&self.trigger)
+        .aria_expanded(self.open)
+        .aria_value(shown.clone())
+        .justify_start()
+        .w_full()
+        .child(text(shown, self.size, self.size + 4., ink).font_weight(FontWeight::SEMIBOLD));
+        div()
+            .relative()
+            .on_children_prepainted(move |children, _, cx| {
+                if let Some(bounds) = children.first() {
+                    let _ = view.update(cx, |v, _| v.anchor = *bounds);
+                }
+            })
+            .child(trigger)
+            .when(self.open, |d| {
+                let below = point(self.anchor.left(), self.anchor.bottom() + px(4.));
+                d.child(deferred(
+                    anchored()
+                        .position(below)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(self.panel(cx)),
+                ))
+            })
     }
 }
 
