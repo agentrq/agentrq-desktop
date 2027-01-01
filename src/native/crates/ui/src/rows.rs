@@ -471,13 +471,7 @@ impl TaskRow<'_> {
                 .items_center()
                 .w_full()
                 .gap(px(if wide { 12. } else { 10. }))
-                .child(
-                    div()
-                        .size(px(6.))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(rgb(self.tone.color(p))),
-                )
+                .child(task_dot(self.tone, p))
                 .when(wide && !self.workspace.is_empty(), |d| {
                     d.child(
                         text(self.workspace.to_uppercase(), 10., 15., p.quiet)
@@ -821,7 +815,7 @@ impl Feedback {
                 d.relative().child(dashed_outline(p.line, 12.))
             })
             .when(matches!(self, Self::Loading), |d| {
-                d.child(status(Tone::Ongoing, p, 0, true))
+                d.child(crate::motion::spinner(p.quiet))
             })
             .child(text(
                 label.to_owned(),

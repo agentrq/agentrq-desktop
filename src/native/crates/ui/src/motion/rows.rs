@@ -23,7 +23,35 @@ pub struct Rows(Rc<RefCell<History>>);
 #[derive(Default)]
 struct History {
     labels: HashMap<usize, String>,
+    buffers: Vec<String>,
     edit: Option<Edit>,
+}
+
+impl History {
+    // Recycle the short exit labels between draws. A fast scroll should not
+    // allocate a fresh string for each visible item on every frame.
+    fn begin_frame(&mut self) {
+        self.buffers.clear();
+        self.buffers.extend(self.labels.drain().map(|(_, mut s)| {
+            s.clear();
+            s
+        }));
+    }
+
+    fn record(&mut self, index: usize, label: &str) {
+        if label.is_empty() {
+            return;
+        }
+        self.labels.entry(index).or_insert_with(|| {
+            let mut text = self.buffers.pop().unwrap_or_default();
+            if label.len() <= 96 {
+                text.push_str(label);
+            } else {
+                text.extend(label.chars().take(96));
+            }
+            text
+        });
+    }
 }
 
 struct Edit {
@@ -65,7 +93,7 @@ impl Rows {
     /// Called once per list render. Never retain a view, message body, or handler.
     pub fn frame(&self, cx: &App, p: Palette, pad: f32) -> Option<Div> {
         let mut history = self.0.borrow_mut();
-        history.labels.clear();
+        history.begin_frame();
         let edit = history.edit.as_ref()?;
         let elapsed = edit.when.elapsed();
         if cx.reduce_motion() || PANEL.progress(elapsed) >= 1. {
@@ -103,12 +131,7 @@ impl Rows {
             return row.into_any_element();
         }
         let mut history = self.0.borrow_mut();
-        if !label.is_empty() {
-            history
-                .labels
-                .entry(index)
-                .or_insert_with(|| label.chars().take(96).collect());
-        }
+        history.record(index, label);
         let Some(edit) = &mut history.edit else {
             return row.into_any_element();
         };
@@ -238,6 +261,25 @@ fn diff<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reuse_only_visible_label_buffers_and_limit_unicode_by_character() {
+        let mut history = History::default();
+        history.record(1, &"α".repeat(140));
+        history.record(1, "duplicate");
+        history.record(2, "");
+        assert_eq!(history.labels.len(), 1);
+        assert_eq!(history.labels[&1], "α".repeat(96));
+        let first = history.labels[&1].as_ptr();
+        history.begin_frame();
+        assert!(history.labels.is_empty());
+        history.record(5, "new");
+        assert_eq!(history.labels[&5], "new");
+        assert_eq!(history.labels[&5].as_ptr(), first);
+        history.begin_frame();
+        history.begin_frame();
+        assert!(history.buffers.is_empty());
+    }
+
     #[test]
     fn edits_use_keys_and_only_departing_visible_labels() {
         let labels = HashMap::from([(4, "old".into()), (6, "below".into())]);
