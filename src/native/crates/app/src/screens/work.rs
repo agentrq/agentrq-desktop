@@ -78,6 +78,17 @@ fn base(path: &str) -> &str {
         .trim_end_matches('/')
 }
 impl Pages {
+    pub(super) fn set_task_pick(&mut self, pick: Pick, cx: &mut Cx) {
+        for (k, v) in [
+            ("Agent", pick.agent),
+            ("Model", pick.model),
+            ("Effort", pick.effort),
+            ("Mode", pick.mode),
+        ] {
+            self.replace(k, &v, cx)
+        }
+    }
+
     pub(super) fn question_session(&self) -> Option<String> {
         self.terminals[1].session.clone()
     }

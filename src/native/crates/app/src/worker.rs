@@ -93,6 +93,7 @@ pub enum Update {
     Suggestions(Key, Vec<String>),
     Sent(Key, bool),
     Registry(Vec<(String, String)>),
+    Configured(Key, Option<String>),
     Machines(Vec<r::MachineView>),
     Yolo(Key, bool),
     Terminal(u64, String),
@@ -1286,6 +1287,7 @@ async fn online(
                 | Command::Permission(ref key, ..)
                 | Command::Card(ref key, ..) => {
                     let k = key.clone();
+                    let configure = matches!(cmd, Command::Configure(..));
                     let handoff = matches!(cmd, Command::Handoff(..));
                     let verdict = matches!(cmd, Command::AlwaysAllow(..) | Command::Permission(..));
                     let sent = handoff || matches!(cmd, Command::Reply(..));
@@ -1299,6 +1301,9 @@ async fn online(
                     };
                     match post(api, cmd).await {
                         Ok(()) => {
+                            if configure {
+                                let _ = out.send(Update::Configured(k.clone(), None)).await;
+                            }
                             if !sent || handoff {
                                 live.reload();
                             }
@@ -1326,6 +1331,9 @@ async fn online(
                             }
                         }
                         Err(Error::Expired) => break,
+                        Err(e) if configure => {
+                            let _ = out.send(Update::Configured(k, Some(e.to_string()))).await;
+                        }
                         Err(e) => {
                             let _ = out
                                 .send(Update::Failed(sent.then_some(k), if verdict {"Not sent: the server could not take your answer. Please answer again.".into()}else{e.to_string()}))
@@ -1460,7 +1468,7 @@ fn terminal_follows_the_selected_task_agent() {
 pub(crate) fn launchable(m: &r::MachineView) -> bool {
     m.enabled == Some(true) && m.online == Some(true) && m.needs_confirmation != Some(true)
 }
-fn machine(sessions: &[r::SessionView], machines: &[r::MachineView]) -> Option<String> {
+pub(crate) fn machine(sessions: &[r::SessionView], machines: &[r::MachineView]) -> Option<String> {
     let available: Vec<_> = machines
         .iter()
         .filter(|m| launchable(m))
@@ -1922,6 +1930,7 @@ async fn pinned_turn() -> Result<()> {
                 agent: "observatory".into(),
                 model: "small".into(),
                 effort: "low".into(),
+                ..Default::default()
             },
         ),
     )

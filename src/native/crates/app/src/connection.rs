@@ -412,6 +412,16 @@ impl Desktop {
                     });
                 }
                 let waiting = self.waiting_replies();
+                for (key, thread) in &mut self.threads {
+                    if let Some(pending) = &thread.pending_pick {
+                        let current = board
+                            .space(&key.space)
+                            .and_then(|s| s.current(&pending.change.agent));
+                        if current.is_none_or(|a| pending.confirmed(a)) {
+                            thread.pending_pick = None
+                        }
+                    }
+                }
                 self.board = board;
                 waiting.iter().for_each(|k| self.drain_reply(k));
                 if self.popup == Some(Popup::Workspace)
@@ -562,6 +572,16 @@ impl Desktop {
                 self.registry = agents;
                 for t in self.threads.values_mut() {
                     t.trace.dirty = true;
+                }
+            }
+            Update::Configured(key, error) => {
+                if let Some(thread) = self.threads.get_mut(&key) {
+                    if let Some(message) = error {
+                        thread.pending_pick = None;
+                        self.toast = Some(message)
+                    } else if let Some(pending) = &mut thread.pending_pick {
+                        pending.sending = false;
+                    }
                 }
             }
             Update::Yolo(k, value) => {

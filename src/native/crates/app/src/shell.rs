@@ -135,8 +135,8 @@ pub struct Desktop {
     report: Option<report_issue::Report>,
     rename: Option<Entity<ui::editor::Editor>>,
     move_fork: bool,
-    pick: Pick,
-    agent_search: Option<Entity<ui::editor::Editor>>,
+    agent_panel: Option<Entity<crate::agent_picker::Picker>>,
+    agent_anchor: std::rc::Rc<std::cell::Cell<(gpui::Pixels, gpui::Pixels)>>,
     registry: Vec<(String, String)>,
     commands: Option<Entity<ui::overlay::Overlay>>,
     machines: Option<Vec<client::routes::MachineView>>,
@@ -522,8 +522,8 @@ impl Desktop {
             report: None,
             rename: None,
             move_fork: false,
-            pick: Default::default(),
-            agent_search: None,
+            agent_panel: None,
+            agent_anchor: Default::default(),
             registry: vec![],
             commands: None,
             machines: None,
@@ -560,7 +560,7 @@ impl Desktop {
         self.dismiss();
     }
     fn dismiss(&mut self) {
-        self.agent_search = None;
+        self.agent_panel = None;
         self.new_hook_url = None;
         self.menu = false;
         self.preview = None;
@@ -683,10 +683,9 @@ impl Desktop {
         if (cmd || k.modifiers.alt) && matches!(k.key.as_str(), "escape" | "tab" | "f10") {
             return;
         }
-        if k.key == "escape"
-            && self.popup == Some(Popup::Agent)
-            && self.agent_search.take().is_some()
-        {
+        if k.key == "escape" && self.popup == Some(Popup::Agent) {
+            self.agent_panel = None;
+            self.popup = None;
             cx.stop_propagation();
             cx.notify();
             return;
@@ -990,7 +989,7 @@ impl Desktop {
             Popup::Task | Popup::Move | Popup::Delete | Popup::Rename => {
                 panel = panel.child(self.task_menu(p, cx))
             }
-            Popup::Agent => panel = panel.child(self.agent_menu(p, cx)),
+            Popup::Agent => return self.agent_menu(panel, w, cx),
             Popup::Emoji | Popup::React => {
                 let mut options = row().flex_wrap().gap(px(2.));
                 for emoji in ["👍", "❤️", "😂", "😮", "🙏", "✅", "👀", "🎉"] {

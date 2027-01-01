@@ -441,6 +441,21 @@ fn waiting_offers_open_tasks_beyond_the_loaded_ones() {
         .collect();
     assert_eq!(ids, ["a", "c", "d"]);
 }
+fn task_choice(t: &Desktop, space: &str, cx: &Cx) -> Pick {
+    let agent = t.work.value("Agent", cx);
+    if agent.is_empty()
+        && let Some(a) = t.board.space(space).and_then(|s| s.current(""))
+    {
+        return crate::agent_picker::reported(a);
+    }
+    Pick {
+        agent,
+        model: t.work.value("Model", cx),
+        effort: t.work.value("Effort", cx),
+        mode: t.work.value("Mode", cx),
+        ..Default::default()
+    }
+}
 fn options(
     t: &mut Desktop,
     root: &str,
@@ -564,44 +579,6 @@ fn options(
         "Default" => {
             for (name, k) in CHOICE {
                 panel = panel.child(field_row(t, name, string(original, k), 1, p, cx))
-            }
-            let mut seen = std::collections::HashSet::new();
-            let current = t.work.value("Agent", cx);
-            for (id, label) in t
-                .board
-                .space(target)
-                .into_iter()
-                .flat_map(|space| space.agents.iter().map(|a| (&a.id, &a.name)))
-                .chain(t.registry.iter().map(|(k, v)| (k, v)))
-            {
-                if !seen.insert(id) {
-                    continue;
-                }
-                let id = id.clone();
-                row = row.child(chip(label, id == current, p, cx, move |t, _, cx| {
-                    t.work.replace("Agent", &id, cx);
-                    for k in ["Model", "Effort", "Mode"] {
-                        t.work.replace(k, "", cx)
-                    }
-                }))
-            }
-            if let Some(agent) = t
-                .board
-                .space(target)
-                .and_then(|w| w.agents.iter().find(|a| a.id == current))
-            {
-                for (key, items) in [("Model", &agent.models), ("Effort", &agent.efforts)] {
-                    for (value, label) in items {
-                        let value = value.clone();
-                        row = row.child(chip(
-                            format!("{key} · {label}"),
-                            t.work.value(key, cx) == value,
-                            p,
-                            cx,
-                            move |t, _, cx| t.work.replace(key, &value, cx),
-                        ))
-                    }
-                }
             }
             row = row.child(toggle(
                 t,
@@ -930,6 +907,9 @@ pub(super) fn render(
     let voice_workspace = if target == "new" { &home } else { &target };
     let assigned = original["assignee"].as_str().unwrap_or("agent");
     let agent = t.work.or("assignee", assigned) == "agent";
+    for (key, field) in CHOICE {
+        t.field(key, string(&original, field), 1, p, cx);
+    }
     let mut toolbar = row()
         .flex_wrap()
         .gap(px(if compact { 2. } else { 8. }))
@@ -1043,12 +1023,21 @@ pub(super) fn render(
             || opt == "On completion" && t.work.get("trigger").contains(':')
             || opt == "Schedule" && matches!(t.work.get("schedule-mode"), "custom" | "picker");
         let color = if active { p.stage } else { p.quiet };
-        let mut item = button(opt, opt, p, cx, move |t, _, _| {
+        let space = target.clone();
+        let mut item = button(opt, opt, p, cx, move |t, _, cx| {
             if opt == "YOLO" {
                 t.work.set(opt, (!on).to_string())
             } else {
-                if opt == "Default" && !on && t.registry.is_empty() && !t.demo {
-                    t.dispatch(Command::Registry)
+                if opt == "Default" {
+                    let draft = task_choice(t, &space, cx);
+                    t.open_agent_panel(
+                        space.clone(),
+                        crate::agent_picker::Purpose::Task,
+                        draft.clone(),
+                        draft,
+                        p,
+                        cx,
+                    );
                 }
                 t.work.set("option", if on { "" } else { opt })
             }
@@ -1067,26 +1056,42 @@ pub(super) fn render(
             0xf3f4f6
         }));
         if opt == "Default" {
-            let name = t.work.value("Agent", cx);
-            let label = if name.is_empty() { "Default" } else { &name };
-            item = item.child(
-                text(
-                    if name.is_empty() {
-                        "A".into()
+            let selection = task_choice(t, &target, cx);
+            let live = t
+                .board
+                .space(&target)
+                .and_then(|s| s.current(&selection.agent));
+            let label = live.map_or_else(
+                || {
+                    if selection.model.is_empty() {
+                        "Default".into()
                     } else {
-                        label.chars().take(1).collect::<String>().to_uppercase()
-                    },
-                    9.,
-                    14.,
-                    color,
-                )
-                .font_weight(FontWeight::BOLD)
-                .font_family(ui::fonts::system_mono())
-                .rounded(px(4.))
-                .bg(rgb(p.line))
-                .size(px(14.))
-                .text_center(),
+                        selection.model.clone()
+                    }
+                },
+                |a| crate::agent_picker::title(a, &selection, true),
             );
+            let name = live.map_or(selection.agent.as_str(), |a| a.name.as_str());
+            let anchor = t.agent_anchor.clone();
+            item = item
+                .aria_label(format!("Agent: {name} · {label}"))
+                .aria_expanded(t.popup == Some(Popup::Agent))
+                .child(
+                    div()
+                        .on_children_prepainted(move |children, _, _| {
+                            if let Some(b) = children.first() {
+                                anchor.set((b.left(), b.top()))
+                            }
+                        })
+                        .child(ui::agent_logo(
+                            &format!("{} {name}", selection.agent),
+                            14.,
+                            p,
+                            false,
+                            false,
+                            p.stage,
+                        )),
+                );
             if !compact {
                 item = item
                     .px(px(6.))

@@ -193,7 +193,7 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         commands,
     })
 }
-fn agent(v: &Value) -> Option<Agent> {
+pub(crate) fn agent(v: &Value) -> Option<Agent> {
     let alias = v["name"].as_str().unwrap_or_default();
     let id = v["agent"]
         .as_str()
@@ -224,6 +224,10 @@ fn agent(v: &Value) -> Option<Agent> {
             .filter(|s| !s.is_empty())
             .unwrap_or(id)
             .into(),
+        groups: crate::agent_picker::properties(&v["models"]["models"], "group"),
+        modes: crate::agent_picker::options(&v["mode"]["modes"]),
+        mode_notes: crate::agent_picker::properties(&v["mode"]["modes"], "description"),
+        mode: v["mode"]["currentMode"].as_str().unwrap_or_default().into(),
         models: options(&v["models"], "models"),
         efforts: options(&v["effort"], "efforts"),
         effort_help: v["effort"]["efforts"]

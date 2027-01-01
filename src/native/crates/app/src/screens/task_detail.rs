@@ -1754,22 +1754,25 @@ impl Desktop {
             })
             .unwrap_or(if agent.is_empty() { "Agent" } else { agent });
         let live = self.board.space(&key.space).and_then(|s| s.current(agent));
-        let model = staged
-            .map(|s| s.model.as_str())
-            .or_else(|| live.map(|a| a.model.as_str()))
+        let pending = self.threads.get(&key).and_then(|t| t.pending_pick.as_ref());
+        let waiting = live.and_then(|a| pending.and_then(|pending| pending.shown(a)));
+        let sending = pending.is_some_and(|p| p.sending);
+        let selection = staged
+            .cloned()
+            .or_else(|| waiting.clone())
+            .or_else(|| live.map(crate::agent_picker::reported))
             .unwrap_or_default();
-        let effort = staged
-            .map(|s| s.effort.as_str())
-            .or_else(|| live.map(|a| a.effort.as_str()))
-            .unwrap_or_default();
-        let model_name = live
-            .and_then(|a| a.models.iter().find(|(id, _)| id == model))
-            .map_or(model, |(_, s)| s.as_str());
-        let chip_label = [if model.is_empty() { name } else { model_name }, effort]
-            .into_iter()
-            .filter(|v| !v.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let chip_label = if let Some(a) = live {
+            crate::agent_picker::title(a, &selection, staged.is_some())
+        } else if staged.is_some() {
+            if selection.model.is_empty() {
+                "Default".to_string()
+            } else {
+                selection.model.clone()
+            }
+        } else {
+            name.to_string()
+        };
         let yolo = task.is_some_and(|t| t.yolo);
         let paused = task.is_some_and(|t| t.status == "paused");
         let human = task.is_some_and(|t| t.human);
@@ -1835,16 +1838,42 @@ impl Desktop {
             chip,
         );
         let tip = format!("{name} · {chip_label}");
-        let picker = button("pick-agent", "Model and effort", p, cx, |t, _, _| {
-            t.pick_agent()
-        })
+        let anchor = self.agent_anchor.clone();
+        let picker = button(
+            "pick-agent",
+            format!("Agent: {tip}"),
+            p,
+            cx,
+            move |t, _, cx| {
+                if !sending {
+                    t.pick_agent(p, cx)
+                }
+            },
+        )
+        .aria_expanded(self.popup == Some(Popup::Agent))
+        .when(sending, |d| d.opacity(0.4))
         .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone(), p)).into())
         .rounded(px(4.))
         .h(px(24.))
         .px(px(5.))
         .gap(px(6.))
         .bg(rgb(chip))
-        .child(avatar)
+        .child(
+            div()
+                .on_children_prepainted(move |children, _, _| {
+                    if let Some(b) = children.first() {
+                        anchor.set((b.left(), b.top()))
+                    }
+                })
+                .child(avatar),
+        )
+        .when(waiting.is_some(), |d| {
+            d.child(
+                text("…", 10., 15., p.muted)
+                    .id("agent-pending")
+                    .aria_label("waiting for the agent"),
+            )
+        })
         .when(!narrow || split, |d| {
             let color = if self.dark { 0xd4d4d8 } else { 0x4a5565 };
             d.child(

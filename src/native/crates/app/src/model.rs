@@ -37,12 +37,18 @@ impl Key {
 
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Pick {
+    pub mode: String,
+    pub compact: String,
     pub agent: String,
     pub model: String,
     pub effort: String,
 }
 #[derive(Default, Clone)]
 pub struct Agent {
+    pub groups: std::collections::HashMap<String, String>,
+    pub modes: Vec<(String, String)>,
+    pub mode: String,
+    pub mode_notes: std::collections::HashMap<String, String>,
     pub id: String,
     pub name: String,
     pub alias: String,
@@ -213,6 +219,7 @@ pub struct Thread {
     pub list: ListState,
     pub editor: Option<gpui::Entity<ui::editor::Editor>>,
     pub staged: Option<Pick>,
+    pub pending_pick: Option<crate::agent_picker::Pending>,
     pub uploads: Vec<Upload>,
 }
 impl Default for Thread {
@@ -245,6 +252,7 @@ impl Default for Thread {
             editor: None,
             uploads: vec![],
             staged: None,
+            pending_pick: None,
         }
     }
 }
@@ -299,6 +307,41 @@ impl Board {
             parent: if i == 0 { "" } else { "w0" }.into(),
             queued: if i == 4 { 0 } else { 2 },
             connected: i != 2,
+            agent_client: [
+                "codex-acp",
+                "claude-code",
+                "gemini-cli",
+                "Observatory Bot",
+                "",
+            ][i]
+                .into(),
+            agents: if i == 0 {
+                vec![Agent {
+                    id: "codex-acp".into(),
+                    name: "Codex".into(),
+                    alias: "codex".into(),
+                    model: "gpt-5".into(),
+                    effort: "high".into(),
+                    models: [
+                        ("gpt-5", "GPT-5"),
+                        ("gpt-5-mini", "GPT-5 mini"),
+                        ("gpt-5-nano", "GPT-5 nano"),
+                    ]
+                    .map(|(k, v)| (k.into(), v.into()))
+                    .to_vec(),
+                    efforts: [("low", "Low"), ("medium", "Medium"), ("high", "High")]
+                        .map(|(k, v)| (k.into(), v.into()))
+                        .to_vec(),
+                    modes: vec![
+                        ("read".into(), "Read".into()),
+                        ("write".into(), "Write".into()),
+                    ],
+                    mode: "read".into(),
+                    ..Default::default()
+                }]
+            } else {
+                vec![]
+            },
             asking: i == 3,
             commands: vec!["/review".into(), "/help".into()],
             ..Default::default()

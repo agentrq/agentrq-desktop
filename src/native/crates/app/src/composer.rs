@@ -4,292 +4,181 @@
 
 //! Composer selections are local until dismissal. Only Send transfers a task.
 use super::*;
+
+use crate::agent_picker::{self, Commit, Pending, Picker, Purpose};
 impl Desktop {
-    pub(super) fn pick_agent(&mut self) {
+    pub(super) fn pick_agent(&mut self, p: Palette, cx: &mut Context<Self>) {
         let Some(key) = Key::from_path(&self.path) else {
             return;
         };
-        let chosen = self.board.task(&key).map_or("", |t| &t.chosen);
-        self.pick = self
-            .threads
-            .get(&key)
-            .and_then(|t| t.staged.clone())
+        let Some(space) = self.board.space(&key.space) else {
+            return;
+        };
+        let current = self.board.task(&key).map_or("", |t| &t.chosen);
+        let thread = self.threads.get(&key);
+        let live = space
+            .current(current)
+            .map(|a| {
+                thread
+                    .and_then(|t| t.pending_pick.as_ref())
+                    .and_then(|pending| pending.shown(a))
+                    .unwrap_or_else(|| agent_picker::reported(a))
+            })
             .unwrap_or_else(|| Pick {
-                agent: self
-                    .board
-                    .space(&key.space)
-                    .and_then(|s| s.current(chosen))
-                    .map_or_else(|| chosen.to_string(), |a| a.id.clone()),
+                agent: current.into(),
                 ..Default::default()
             });
-        self.agent_search = None;
-        self.popup = Some(Popup::Agent);
-        if self.registry.is_empty() {
-            self.dispatch(Command::Registry)
-        }
+        let draft = thread
+            .and_then(|t| t.staged.clone())
+            .unwrap_or_else(|| live.clone());
+        self.open_agent_panel(key.space, Purpose::Reply, draft, live, p, cx)
     }
-    pub(super) fn apply_pick(&mut self, cx: &mut Context<Self>) {
-        let Some(k) = Key::from_path(&self.path) else {
-            return;
-        };
-        let Some(s) = self.board.space(&k.space) else {
-            return;
-        };
-        let chosen = self.board.task(&k).map_or("", |t| &t.chosen);
-        let current = s.current(chosen).map_or(chosen, |a| &a.id);
-        let handoff = self.pick.agent != current;
-        if let Some(thread) = self.threads.get_mut(&k) {
-            if thread.sending {
+    pub(super) fn open_agent_panel(
+        &mut self,
+        space: String,
+        purpose: Purpose,
+        draft: Pick,
+        live: Pick,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) {
+        let agents = self
+            .board
+            .space(&space)
+            .map(|s| s.agents.clone())
+            .unwrap_or_default();
+        let picker = cx.new(|cx| {
+            Picker::new(
+                space,
+                String::new(),
+                purpose,
+                agents,
+                self.registry.clone(),
+                draft,
+                live,
+                p,
+                cx,
+            )
+        });
+        cx.subscribe(&picker, |t, source, ev, cx| {
+            if t.agent_panel.as_ref() != Some(&source) {
                 return;
             }
-            thread.staged = handoff.then(|| self.pick.clone());
-            if let Some(e) = &thread.editor {
-                e.update(cx, |v, cx| {
-                    v.allow_empty = handoff;
-                    cx.notify()
-                });
+            if matches!(ev, agent_picker::Event::Terminal)
+                && let Some(k) = Key::from_path(&t.path)
+            {
+                t.dismiss();
+                t.open_terminal(&k);
             }
-        }
-        if !handoff && (!self.pick.model.is_empty() || !self.pick.effort.is_empty()) {
-            self.dispatch(Command::Configure(k, self.pick.clone()))
-        }
+            cx.notify()
+        })
+        .detach();
+        self.agent_panel = Some(picker);
+        self.popup = Some(Popup::Agent);
+        cx.notify()
     }
-    pub(super) fn agent_menu(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let Some(k) = Key::from_path(&self.path) else {
-            return div();
+    pub(super) fn apply_pick(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.agent_panel.take() else {
+            return;
         };
-        let Some(s) = self.board.space(&k.space) else {
-            return div();
+        let picker = panel.read(cx);
+        let result =
+            agent_picker::commit(picker.purpose, &picker.opened, &picker.draft, &picker.live);
+        let workspace = picker.workspace.clone();
+        if let Commit::Form(pick) = result {
+            self.work.set_task_pick(pick, cx);
+            return;
+        }
+        if result == Commit::Nothing {
+            return;
+        }
+        let Some(key) = Key::from_path(&self.path).filter(|k| k.space == workspace) else {
+            return;
         };
-        let chosen = self.board.task(&k).map_or("", |t| &t.chosen);
-        let current = s.current(chosen).map_or(chosen, |a| &a.id);
-        let mut choices: Vec<_> = s
-            .agents
-            .iter()
-            .map(|a| (a.id.clone(), a.name.clone()))
-            .collect();
-        if !choices.iter().any(|(id, _)| id == current) {
-            choices.push((
-                current.to_owned(),
-                if current.is_empty() {
-                    "Agent".into()
-                } else {
-                    current.into()
-                },
-            ));
+        let Some(thread) = self.threads.get_mut(&key) else {
+            return;
+        };
+        if thread.sending {
+            return;
         }
-        let mut rail = row().flex_wrap().gap(px(4.));
-        let mut seen = HashSet::new();
-        choices.push(("claude-code".into(), "Claude Code".into()));
-        if !self.pick.agent.is_empty() && !choices.iter().any(|(id, _)| id == &self.pick.agent) {
-            choices.push((
-                self.pick.agent.clone(),
-                self.registry
-                    .iter()
-                    .find(|(id, _)| id == &self.pick.agent)
-                    .map_or_else(|| self.pick.agent.clone(), |(_, name)| name.clone()),
-            ));
+        thread.staged = match &result {
+            Commit::Stage(v) => Some(v.clone()),
+            _ => None,
+        };
+        if let Some(editor) = &thread.editor {
+            editor.update(cx, |e, cx| {
+                e.allow_empty = thread.staged.is_some();
+                cx.notify()
+            })
         }
-        for (id, title) in &choices {
-            if !seen.insert(id) {
-                continue;
-            }
-            let active = *id == self.pick.agent;
-            let target = id.clone();
-            rail = rail.child(
-                button(
-                    format!("agent-{id}"),
-                    title.clone(),
-                    p,
-                    cx,
-                    move |t, _, _| {
-                        t.agent_search = None;
-                        if !active {
-                            t.pick = Pick {
-                                agent: target.clone(),
-                                ..Default::default()
-                            }
-                        }
-                    },
-                )
-                .p(px(7.))
-                .when(active, |d| d.bg(rgb(p.line)))
-                .gap(px(6.))
-                .child(ui::agent_logo(
-                    &format!("{id} {title}"),
-                    20.,
-                    p,
-                    id == "claude-code",
-                    false,
-                    p.stage,
-                ))
-                .child(text(title.clone(), 13., 18., p.button)),
-            )
-        }
-        rail = rail.child(
-            button("add-agent", "Add an agent", p, cx, move |t, w, cx| {
-                if t.agent_search.take().is_some() {
-                    return;
-                }
-                let search = cx.new(|cx| {
-                    let mut e =
-                        ui::editor::Editor::new(ui::editor::Mode::Field, "Search agents", p, cx);
-                    e.placeholder = Some("Search agents");
-                    e
-                });
-                cx.subscribe(&search, |t, e, event, cx| {
-                    if t.agent_search.as_ref() != Some(&e) {
-                        return;
-                    }
-                    if let ui::editor::EditorEvent::Submit(q) = event
-                        && let Some((id, _)) = agent_options(&t.registry, q).into_iter().next()
+        if let Commit::Configure(pick) = result {
+            let pending = Pending::new(pick.clone());
+            let started = pending.started;
+            thread.pending_pick = Some(pending);
+            self.dispatch(Command::Configure(key.clone(), pick));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(30))
+                    .await;
+                let _ = this.update(cx, |t, cx| {
+                    if let Some(thread) = t.threads.get_mut(&key)
+                        && thread
+                            .pending_pick
+                            .as_ref()
+                            .is_some_and(|p| p.started == started)
                     {
-                        t.choose_agent(id)
+                        thread.pending_pick = None;
+                        if Key::from_path(&t.path).as_ref() == Some(&key) {
+                            t.toast = Some("The agent did not confirm the change".into())
+                        }
+                        cx.notify()
                     }
-                    cx.notify()
-                })
-                .detach();
-                search.read(cx).focus_handle(cx).focus(w, cx);
-                t.agent_search = Some(search)
+                });
             })
-            .p(px(7.))
-            .child(icon(PLUS, 16., p.button)),
-        );
-        let mut menu = column().gap(px(8.)).child(rail);
-        if let Some(search) = &self.agent_search {
-            let matches = agent_options(&self.registry, search.read(cx).value());
-            let mut rows = column().id("catalogue").max_h(px(280.)).overflow_y_scroll();
-            if matches.is_empty() {
-                rows = rows.child(text("No match", 11., 16.5, p.quiet))
-            }
-            for (id, name) in matches {
-                let added = choices.iter().any(|(key, _)| key == &id);
-                let key = id.clone();
-                rows = rows.child(
-                    button(format!("add-{id}"), name.clone(), p, cx, move |t, _, _| {
-                        t.choose_agent(key.clone())
-                    })
-                    .p(px(6.))
-                    .gap(px(8.))
-                    .child(ui::agent_logo(
-                        &format!("{id} {name}"),
-                        16.,
-                        p,
-                        false,
-                        false,
-                        p.stage,
-                    ))
-                    .child(text(name, 12., 16., p.button).truncate())
-                    .when(added, |d| d.child(text("Added", 10., 14., p.quiet)))
-                    .child(fill())
-                    .child(text(id, 10., 14., p.muted).font_family(ui::fonts::system_mono())),
-                )
-            }
-            return menu.child(search.clone()).child(rows);
+            .detach();
         }
-        if let Some(a) = s
-            .current(&self.pick.agent)
-            .filter(|a| a.id == self.pick.agent)
-        {
-            for (label, options, selected, live) in [
-                ("Model", &a.models, &self.pick.model, &a.model),
-                ("Effort", &a.efforts, &self.pick.effort, &a.effort),
-            ] {
-                if options.is_empty() {
-                    continue;
-                }
-                menu = menu.child(caps(label, p.quiet));
-                for (id, name) in options {
-                    let tip = if label == "Effort" {
-                        a.effort_help.get(id).cloned()
-                    } else {
-                        Some(name.clone())
-                    };
-                    let active = if selected.is_empty() {
-                        live == id
-                    } else {
-                        selected == id
-                    };
-                    let target = id.clone();
-                    menu = menu.child(
-                        button(
-                            format!("{label}-{id}"),
-                            name.clone(),
-                            p,
-                            cx,
-                            move |t, _, _| {
-                                if label == "Model" {
-                                    t.pick.model = target.clone()
-                                } else {
-                                    t.pick.effort = target.clone()
-                                }
-                            },
-                        )
-                        .when_some(tip, |d, tip| {
-                            d.tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone(), p)).into())
-                        })
-                        .p(px(6.))
-                        .when(active, |d| d.bg(rgb(p.line)))
-                        .child(text(name.clone(), 13., 18., p.ink)),
-                    );
-                }
-            }
-        }
-        if current == "claude-code" && self.pick.agent == current {
-            menu=menu.child(text("Typed into Claude Code's terminal as /model or /effort, which it also saves as its default. Mid-turn it may ask you to confirm there:",11.,16.5,p.quiet))
-                .child(button("agent-terminal","open its terminal",p,cx,move|t,_,cx|{t.apply_pick(cx);t.open_terminal(&k)}).child(text("open its terminal",11.,16.5,p.button).underline()));
-        }
-        if current != self.pick.agent {
-            menu = menu.child(text(
-                "Send hands this task to the selected agent. It starts over and reads the thread.",
-                12.,
-                18.,
-                p.quiet,
-            ))
-        }
-        menu.child(
-            button("apply-agent", "Done", p, cx, |t, _, cx| {
-                t.apply_pick(cx);
-                t.dismiss()
-            })
-            .p(px(8.))
-            .justify_center()
-            .bg(rgb(p.hover))
-            .child("Done"),
-        )
     }
-}
-
-impl Desktop {
-    fn choose_agent(&mut self, id: String) {
-        self.agent_search = None;
-        if self.pick.agent != id {
-            self.pick = Pick {
-                agent: id,
-                effort: self.pick.effort.clone(),
-                ..Default::default()
-            };
-        }
+    pub(super) fn agent_menu(&self, panel: Stateful<Div>, w: &Window, cx: &Context<Self>) -> Div {
+        let Some(picker) = &self.agent_panel else {
+            return div();
+        };
+        let mode = picker.read(cx).modes();
+        let size = w.viewport_size();
+        let (x, y) = self.agent_anchor.get();
+        let width = px(420.).min((size.width - px(32.)).max(px(80.)));
+        let left = (x - px(6.)).max(px(8.)).min(size.width - width - px(8.));
+        let panel = panel
+            .aria_label(if mode {
+                "Model, effort and mode"
+            } else {
+                "Model and effort"
+            })
+            .p_0()
+            .gap_0()
+            .w(width)
+            .rounded(px(12.))
+            .overflow_hidden()
+            .child(picker.clone());
+        let below = y < px(380.) && size.height - y > y;
+        let edge = if below {
+            (y + px(32.)).max(px(8.))
+        } else {
+            (size.height - y + px(13.)).max(px(8.))
+        };
+        column()
+            .absolute()
+            .inset_0()
+            .pl(left)
+            .when_else(
+                below,
+                |d| d.pt(edge).pb(px(8.)),
+                |d| d.pb(edge).pt(px(8.)).justify_end(),
+            )
+            .child(panel)
     }
 }
 pub(super) fn agent_options(registry: &[(String, String)], query: &str) -> Vec<(String, String)> {
-    let q = query.trim();
-    let needle = q.to_lowercase();
-    let mut seen = HashSet::new();
-    let mut choices = registry
-        .iter()
-        .filter(|(id, name)| {
-            !id.is_empty()
-                && seen.insert(id.as_str())
-                && (id.to_lowercase().contains(&needle) || name.to_lowercase().contains(&needle))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    if !q.is_empty() && q != "claude-code" && !seen.contains(q) && screens::launch_value("agent", q)
-    {
-        choices.push((q.into(), format!("Use {q}")));
-    }
-    choices
+    crate::agent_picker::catalogue(registry, query)
 }
 #[std::prelude::v1::test]
 fn catalogue_filters_and_accepts_only_safe_custom_ids() {

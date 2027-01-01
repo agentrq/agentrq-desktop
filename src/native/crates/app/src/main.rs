@@ -36,6 +36,7 @@ fn hints_match_platform_in_prose_and_keycaps() {
     assert_eq!(labels, ["(Ctrl+Enter to send)", "Ctrl+K", "Ctrl+S"]);
 }
 
+mod agent_picker;
 mod attachment;
 mod conversation;
 mod drafts;

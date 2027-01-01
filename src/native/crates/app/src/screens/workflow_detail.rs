@@ -242,7 +242,7 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
         let is_event = node.task.is_none();
         let mut top = line().h(px(20.));
         let title = if let Some(task) = &node.task {
-            if task["assignee"] != "human"
+            if s(&task["targetKind"]).is_empty()
                 && let Some(agent) = list(&o.data["workspaces"])
                     .iter()
                     .find(|v| v["id"] == task["workspaceId"])
