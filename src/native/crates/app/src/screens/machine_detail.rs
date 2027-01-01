@@ -2797,11 +2797,23 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
                         version: Some(s(&o.item["availableVersion"]).into()),
                         ..Default::default()
                     };
-                    save!(o,cx,post_machines_id_restart(&o.id,&req),|o,d,cx|{
- let doing=if s(&o.item["availableVersion"]).is_empty(){"restarting"}else{"updating"};
- let _=o.owner.update(cx,|t,cx|{t.toast=Some(format!("The machine is {doing}; its sessions will come back as new terminals"));cx.notify()});
- o.saved(d,cx)
- })
+                    save!(o, cx, post_machines_id_restart(&o.id, &req), |o, _, cx| {
+                        let doing = if s(&o.item["availableVersion"]).is_empty() {
+                            "restarting"
+                        } else {
+                            "updating"
+                        };
+                        let _ = o.owner.update(cx, |t, cx| {
+                            t.toast = Some(format!("The machine is {doing}; its sessions will come back as new terminals"));
+                            cx.notify()
+                        });
+                        // A full reload waits for agent discovery on the very
+                        // daemon we just stopped. Refresh the server rows only.
+                        o.close();
+                        if !o.demo {
+                            o.refresh(cx);
+                        }
+                    })
                 },
             );
         }
