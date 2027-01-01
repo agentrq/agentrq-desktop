@@ -19,7 +19,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 unicode-segmentation = "1.14.0"
 icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 unicode-bidi = "0.3.18"
-chrono = {version = "0.4.46", default-features = false, features = ["std"]}
+chrono = {version = "0.4.46", default-features = false, features = ["std", "clock"]}
 
 # GPUI's platform factory has no Windows headless renderer in 0.3.
 [target.'cfg(target_os = "windows")'.dependencies]
