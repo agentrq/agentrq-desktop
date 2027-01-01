@@ -1113,6 +1113,11 @@ impl Desktop {
                                 cx.stop_propagation()
                             },
                         )
+                        .tooltip(ui::tooltip::title(if folded {
+                            "Show forks"
+                        } else {
+                            "Hide forks"
+                        }))
                         .size(px(18.))
                         .justify_center()
                         .flex_none()

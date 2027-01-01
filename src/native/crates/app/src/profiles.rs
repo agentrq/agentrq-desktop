@@ -188,6 +188,8 @@ impl Desktop {
             {
                 card = card.child(
                     text(user.email.clone(), 12., 16., p.quiet)
+                        .id("profile-email")
+                        .tooltip(ui::tooltip::title(user.email.clone()))
                         .w_full()
                         .truncate()
                         .font_weight(FontWeight::MEDIUM),
@@ -196,6 +198,8 @@ impl Desktop {
             if !profile.server_url.is_empty() {
                 card = card.child(
                     text(profile.server_url.clone(), 10., 15., p.muted)
+                        .id("profile-server")
+                        .tooltip(ui::tooltip::title(profile.server_url.clone()))
                         .w_full()
                         .truncate()
                         .font_weight(FontWeight::MEDIUM),
@@ -203,10 +207,17 @@ impl Desktop {
             }
             if let Some(note) = duplicate(profile, &self.connection.profiles) {
                 card = card.child(
-                    text(note, 10., 15., if self.dark { 0xfe9a00 } else { 0xe17100 })
-                        .font_weight(FontWeight::BOLD)
-                        .w_full()
-                        .truncate(),
+                    text(
+                        note.clone(),
+                        10.,
+                        15.,
+                        if self.dark { 0xfe9a00 } else { 0xe17100 },
+                    )
+                    .id(format!("duplicate-{}", profile.id))
+                    .tooltip(ui::tooltip::title(note))
+                    .font_weight(FontWeight::BOLD)
+                    .w_full()
+                    .truncate(),
                 );
             }
         }
@@ -242,7 +253,12 @@ impl Desktop {
                 && !user.email.is_empty()
                 && !user.name.is_empty()
             {
-                labels = labels.child(text(user.email.clone(), 12., 16., p.quiet).truncate());
+                labels = labels.child(
+                    text(user.email.clone(), 12., 16., p.quiet)
+                        .id("active-profile-email")
+                        .tooltip(ui::tooltip::title(user.email.clone()))
+                        .truncate(),
+                );
             }
             let server = if active.server_url.is_empty()
                 || active.label.starts_with(&format!("{} · ", title(active)))
@@ -251,12 +267,24 @@ impl Desktop {
             } else {
                 format!("{} · {}", active.label, active.server_url)
             };
-            labels = labels.child(text(server, 11., 16.5, p.muted).truncate());
+            labels = labels.child(
+                text(server, 11., 16.5, p.muted)
+                    .id("active-profile-server")
+                    .tooltip(ui::tooltip::title(active.server_url.clone()))
+                    .truncate(),
+            );
             if let Some(note) = duplicate(active, &self.connection.profiles) {
                 labels = labels.child(
-                    text(note, 11., 16.5, if self.dark { 0xfe9a00 } else { 0xe17100 })
-                        .font_weight(FontWeight::MEDIUM)
-                        .truncate(),
+                    text(
+                        note.clone(),
+                        11.,
+                        16.5,
+                        if self.dark { 0xfe9a00 } else { 0xe17100 },
+                    )
+                    .id(format!("duplicate-{}", active.id))
+                    .tooltip(ui::tooltip::title(note))
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate(),
                 );
             }
             menu = menu.child(
@@ -335,9 +363,16 @@ impl Desktop {
                 );
             if let Some(note) = duplicate(person, &self.connection.profiles) {
                 labels = labels.child(
-                    text(note, 10., 15., if self.dark { 0xfe9a00 } else { 0xe17100 })
-                        .font_weight(FontWeight::BOLD)
-                        .truncate(),
+                    text(
+                        note.clone(),
+                        10.,
+                        15.,
+                        if self.dark { 0xfe9a00 } else { 0xe17100 },
+                    )
+                    .id(format!("duplicate-{}", person.id))
+                    .tooltip(ui::tooltip::title(note))
+                    .font_weight(FontWeight::BOLD)
+                    .truncate(),
                 )
             }
             let switch = button(

@@ -478,6 +478,7 @@ impl Desktop {
                             cx.stop_propagation();
                         },
                     )
+                    .tooltip(ui::tooltip::title("Actions"))
                     .absolute()
                     .right(px(right))
                     .top(gpui::relative(0.5))

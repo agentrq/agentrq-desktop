@@ -606,6 +606,11 @@ impl MemberRow<'_> {
         mark: impl IntoElement,
         click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Div {
+        let label = if self.task.is_empty() {
+            self.name
+        } else {
+            self.task
+        };
         let top = if self.first { 5. } else { 1. };
         let color = if self.task.is_empty() || self.tone == Tone::Completed && !self.open {
             p.muted
@@ -657,15 +662,16 @@ impl MemberRow<'_> {
                 .when(self.open, |d| {
                     d.bg(rgb(p.line)).font_weight(FontWeight::MEDIUM)
                 })
-                .child(circle(18., p, leading))
-                .child(title(
-                    if self.task.is_empty() {
-                        self.name
-                    } else {
-                        self.task
-                    },
-                    color,
-                ))
+                .child(
+                    circle(18., p, leading)
+                        .id("workspace-name")
+                        .tooltip(crate::tooltip::title(self.name.to_owned())),
+                )
+                .child(
+                    title(label, color)
+                        .id("task-name")
+                        .tooltip(crate::tooltip::title(label.to_owned())),
+                )
                 .when(self.queued > 0, |d| {
                     let label = format!("{} queued for the agent", self.queued);
                     d.child(
