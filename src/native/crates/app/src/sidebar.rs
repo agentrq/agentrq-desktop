@@ -628,6 +628,33 @@ impl Desktop {
         (nav, y - start_y)
     }
 
+    fn workspace_list(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let desktop = cx.weak_entity();
+        let view = window.use_keyed_state("workspace-list", cx, |_, _| WorkspaceList {
+            desktop,
+            layout: None,
+        });
+        let cached = view.read(cx).layout.as_ref().and_then(|(key, height)| {
+            // Rebuild the accessibility tree when assistive technology is active.
+            (!window.is_a11y_active()
+                && self.folding.is_empty()
+                && self.families.is_current(&self.board)
+                && *key == self.workspace_style(window))
+            .then_some(*height)
+        });
+        if let Some(height) = cached {
+            view.cached(
+                gpui::StyleRefinement::default()
+                    .w_full()
+                    .h(px(height))
+                    .flex_none(),
+            )
+            .into_any_element()
+        } else {
+            view.into_any_element()
+        }
+    }
+
     pub(super) fn sidebar(
         &mut self,
         p: Palette,
@@ -643,33 +670,8 @@ impl Desktop {
         let pro_team =
             !self.has_addon("teams") && linked.is_some_and(|l| !l.iter().any(|a| a == "teams"));
         let tips = folded && window.viewport_size().width >= px(1024.);
-        let workspaces =
-            (!closed && !folded && !team_mode && !self.board.spaces.is_empty()).then(|| {
-                let desktop = cx.weak_entity();
-                let view = window.use_keyed_state("workspace-list", cx, |_, _| WorkspaceList {
-                    desktop,
-                    layout: None,
-                });
-                let cached = view.read(cx).layout.as_ref().and_then(|(key, height)| {
-                    // Rebuild the accessibility tree when assistive technology is active.
-                    (!window.is_a11y_active()
-                        && self.folding.is_empty()
-                        && self.families.is_current(&self.board)
-                        && *key == self.workspace_style(window))
-                    .then_some(*height)
-                });
-                if let Some(height) = cached {
-                    view.cached(
-                        gpui::StyleRefinement::default()
-                            .w_full()
-                            .h(px(height))
-                            .flex_none(),
-                    )
-                    .into_any_element()
-                } else {
-                    view.into_any_element()
-                }
-            });
+        let workspaces = (!closed && !folded && !team_mode && !self.board.spaces.is_empty())
+            .then(|| self.workspace_list(window, cx));
         let projects = || {
             let active = self.popup == Some(Popup::Projects);
             let bounds = self.pro_row.clone();

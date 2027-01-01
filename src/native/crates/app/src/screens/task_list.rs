@@ -458,25 +458,16 @@ impl Desktop {
         switch
     }
 
-    pub(super) fn tasks(&mut self, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
+    fn task_toolbar(
+        &self,
+        shared: &str,
+        member: &str,
+        suffix: &str,
+        narrow: bool,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
         let team = !self.team().is_empty();
-        let member = screens::account::query(&self.path, "member");
-        let shared = if team {
-            screens::account::query(&self.path, "workspace")
-        } else {
-            String::new()
-        };
-        let suffix = if team {
-            with_filter(&sidebar::workspace_query(&shared), Member, &member)
-        } else {
-            String::new()
-        };
-        let filter = filter(&self.path);
-        let heading = match filter {
-            _ if !shared.is_empty() => shared.clone(),
-            "active" | "completed" | "ongoing" => format!("{} Tasks", label(filter)),
-            _ => label(filter).into(),
-        };
         let mut toolbar = row().gap(px(8.));
         if team && !shared.is_empty() && !narrow {
             toolbar = toolbar.child(work::search_hint(p));
@@ -515,7 +506,7 @@ impl Desktop {
                 );
             }
         } else {
-            let switch = self.task_switcher(&suffix, true, p, cx);
+            let switch = self.task_switcher(suffix, true, p, cx);
             toolbar = toolbar.child(switch)
         }
         if team {
@@ -552,7 +543,7 @@ impl Desktop {
                     .when_some(
                         self.team_shares()
                             .iter()
-                            .filter(|w| sidebar::shared_name(w).eq_ignore_ascii_case(&shared))
+                            .filter(|w| sidebar::shared_name(w).eq_ignore_ascii_case(shared))
                             .find_map(|w| w.team_workspace_id.as_ref()),
                         |d, id| {
                             let dest = format!("{}/team-workspaces/{id}/settings", self.team());
@@ -582,11 +573,7 @@ impl Desktop {
                 })
                 .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)));
             for by in [Member, Workspace] {
-                let selected = if by == Workspace {
-                    shared.as_str()
-                } else {
-                    member.as_str()
-                };
+                let selected = if by == Workspace { shared } else { member };
                 let label = self.team_label(by, selected);
                 toolbar = toolbar.child(
                     self.team_filter_button(by,if selected.is_empty(){label.to_owned()}else{format!("{}, {label}",by.all())},p,cx)
@@ -666,6 +653,29 @@ impl Desktop {
                     }),
                 );
         }
+        toolbar
+    }
+
+    pub(super) fn tasks(&mut self, p: Palette, narrow: bool, cx: &Context<Self>) -> Div {
+        let team = !self.team().is_empty();
+        let member = screens::account::query(&self.path, "member");
+        let shared = if team {
+            screens::account::query(&self.path, "workspace")
+        } else {
+            String::new()
+        };
+        let suffix = if team {
+            with_filter(&sidebar::workspace_query(&shared), Member, &member)
+        } else {
+            String::new()
+        };
+        let filter = filter(&self.path);
+        let heading = match filter {
+            _ if !shared.is_empty() => shared.clone(),
+            "active" | "completed" | "ongoing" => format!("{} Tasks", label(filter)),
+            _ => label(filter).into(),
+        };
+        let toolbar = self.task_toolbar(&shared, &member, &suffix, narrow, p, cx);
         let pad = if narrow { 24. } else { 16. };
         let mut items = Vec::new();
         let mut position = 0;

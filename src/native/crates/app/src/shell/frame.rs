@@ -547,6 +547,44 @@ impl Render for Desktop {
                     .child(card),
             );
         }
+        frame = self.show_preview(frame, scope.as_ref(), width, height, p, cx);
+        if let (Some(popup), Some(scope)) = (self.popup, scope) {
+            let layer = self.overlay(popup, height, &scope, p, w, cx);
+            frame = if matches!(
+                popup,
+                Popup::Machines
+                    | Popup::RemoveProfile
+                    | Popup::Merge
+                    | Popup::Fork
+                    | Popup::Report
+                    | Popup::Help
+                    | Popup::Delete
+                    | Popup::Rename
+                    | Popup::Move
+            ) {
+                frame.child(ui::overlay::fade(layer))
+            } else {
+                frame.child(layer)
+            }
+        }
+        if let Some((path, _)) = &self.saved {
+            frame = frame.child(Self::download_notice(path, height, p, cx));
+        }
+        frame = self.show_toasts(frame, inline_error, p, w, cx);
+        self.show_dialogs(frame, height, narrow, p, w, cx)
+    }
+}
+
+impl Desktop {
+    fn show_preview(
+        &self,
+        mut frame: Div,
+        scope: Option<&FocusHandle>,
+        width: f32,
+        height: gpui::Pixels,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         if let Some(crate::attachment::Document {
             name,
             mime,
@@ -619,10 +657,9 @@ impl Render for Desktop {
                     .id("preview-dialog")
                     .role(Role::Dialog)
                     .aria_label(name.clone())
-                    .when_some(
-                        scope.as_ref().filter(|_| self.popup.is_none()),
-                        |d, focus| d.track_focus(focus),
-                    )
+                    .when_some(scope.filter(|_| self.popup.is_none()), |d, focus| {
+                        d.track_focus(focus)
+                    })
                     .absolute()
                     .inset_0()
                     .top(height)
@@ -639,101 +676,18 @@ impl Render for Desktop {
                     .child(footer),
             );
         }
-        if let (Some(popup), Some(scope)) = (self.popup, scope) {
-            let layer = self.overlay(popup, height, &scope, p, w, cx);
-            frame = if matches!(
-                popup,
-                Popup::Machines
-                    | Popup::RemoveProfile
-                    | Popup::Merge
-                    | Popup::Fork
-                    | Popup::Report
-                    | Popup::Help
-                    | Popup::Delete
-                    | Popup::Rename
-                    | Popup::Move
-            ) {
-                frame.child(ui::overlay::fade(layer))
-            } else {
-                frame.child(layer)
-            }
-        }
-        if let Some((path, _)) = &self.saved {
-            frame = frame.child(Self::download_notice(path, height, p, cx));
-        }
-        // The server and sign-in forms already announce the error inline.
-        if let Some(message) = self.toast.as_ref().filter(|_| !inline_error) {
-            if !self
-                .toasts
-                .iter()
-                .any(|(id, t, _)| Some(*id) == self.plain_toast && &t.message == message)
-            {
-                let tone = if !self.connection.signed && !self.demo
-                    || message.starts_with("Not saved:")
-                    || message.starts_with("Download failed")
-                {
-                    "error"
-                } else {
-                    "info"
-                };
-                self.add_toast(
-                    Toast {
-                        message: message.clone(),
-                        tone,
-                        ..Default::default()
-                    },
-                    cx,
-                );
-                self.plain_toast = Some(self.toast_serial);
-            }
-        } else {
-            self.plain_toast = None;
-        }
-        if !self.toasts.is_empty() {
-            let mut stack = ui::overlay::toast_stack(w);
-            for (id, toast, _) in &self.toasts {
-                let id = *id;
-                let card = toast
-                    .card(
-                        id,
-                        p,
-                        cx.listener(move |t, _, _, cx| {
-                            t.remove_toast(id);
-                            cx.notify()
-                        }),
-                    )
-                    .when_some(toast.path.clone(), |d, path| {
-                        d.on_click(cx.listener(move |t, _, _, cx| {
-                            t.remove_toast(id);
-                            t.visit(path.clone());
-                            cx.notify()
-                        }))
-                    })
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .h(px(2.))
-                            .bg(rgb(if self.dark { 0x9cc3a2 } else { 0x3d5a42 }))
-                            .opacity(0.35)
-                            .with_animation(
-                                ("countdown", id),
-                                gpui::Animation::new(std::time::Duration::from_millis(
-                                    toast.duration(),
-                                ))
-                                .with_max_fps(24.),
-                                |d, t| d.w(gpui::relative(1. - t)),
-                            ),
-                    );
-                stack = stack.child(card.with_animation(
-                    ("toast-in", id),
-                    ui::motion::PANEL.animation(),
-                    |d, t| d.opacity(t).top(ui::motion::slide(12., t)),
-                ));
-            }
-            frame = frame.child(stack);
-        }
+        frame
+    }
+
+    fn show_dialogs(
+        &mut self,
+        mut frame: Div,
+        height: gpui::Pixels,
+        narrow: bool,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         if let Some((picker, consent)) = self.work.signing_in.clone() {
             let route = format!("/machines/{}?launch#new-session", picker.read(cx).machine);
             let view = screens::operations::page(
