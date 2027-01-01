@@ -411,13 +411,76 @@ pub(super) fn status_mark(p: &Page, status: &str) -> gpui::Svg {
     icon(&format!("{frame}{shape}"), 14., ink)
 }
 
+pub(super) fn totals(project: &Value) -> (u64, u64, u64) {
+    let counts = &project["counts"];
+    let progress = &project["progress"];
+    let done = progress["completed"]
+        .as_u64()
+        .or_else(|| counts["completed"].as_u64())
+        .unwrap_or(0);
+    let total = progress["total"].as_u64().unwrap_or_else(|| {
+        counts
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, _)| *key != "rejected")
+            .filter_map(|(_, n)| n.as_u64())
+            .sum()
+    });
+    let rejected = progress["rejected"]
+        .as_u64()
+        .or_else(|| counts["rejected"].as_u64())
+        .unwrap_or(0);
+    (done, total, rejected)
+}
+#[test]
+fn progress_excludes_rejected_and_respects_server_summary() {
+    assert_eq!(totals(&Value::Null), (0, 0, 0));
+    let mut project = json!({"counts":{"completed":3,"blocked":1,"backlog":1,"rejected":2}});
+    assert_eq!(totals(&project), (3, 5, 2));
+    project["progress"] = json!({"completed":6,"total":7,"rejected":3});
+    assert_eq!(totals(&project), (6, 7, 3));
+}
+pub(super) fn meter(p: &Page, done: u64, total: u64) -> View {
+    div()
+        .flex_1()
+        .h(px(4.))
+        .bg(rgb(if p.dark { 0x3f3f46 } else { p.p.line }))
+        .rounded_full()
+        .child(
+            div()
+                .w(gpui::relative(done.min(total) as f32 / total.max(1) as f32))
+                .h_full()
+                .bg(rgb(if p.dark { 0xaec477 } else { p.p.quiet }))
+                .rounded_full(),
+        )
+}
+pub(super) const PENCIL: &str =
+    r#"<path stroke-width="1.8" d="M3 21L4 16L17 3L21 7L8 20ZM14 6L18 10"/>"#;
+pub(super) const TRASH: &str =
+    r#"<path stroke-width="1.8" d="M3 6H21M9 6V3H15V6M6 6L7 21H17L18 6M10 10V17M14 10V17"/>"#;
+pub(super) fn header_action(
+    p: &Page,
+    title: &str,
+    svg: &str,
+    group: &'static str,
+    cx: &Ctx<Page>,
+    act: impl Fn(&mut Page, &mut Ctx<Page>) + 'static,
+) -> gpui::Stateful<View> {
+    control(p, title.to_string(), title, cx, act)
+        .tooltip(ui::tooltip::title(title.to_string()))
+        .size(px(24.))
+        .justify_center()
+        .opacity(if p.small { 1. } else { 0. })
+        .group_hover(group, |d| d.opacity(1.))
+        .focus_visible(|d| d.opacity(1.))
+        .child(icon(svg, 16., p.p.quiet))
+}
 fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
     let name = s(&project["name"]);
     let path = format!("/teams/{}/projects/{}", p.segment(2), s(&project["id"]));
     let open = path.clone();
-    let progress = &project["progress"];
-    let total = progress["total"].as_u64().unwrap_or_default();
-    let done = progress["completed"].as_u64().unwrap_or_default();
+    let (done, total, rejected) = totals(project);
     let fraction = done.min(total) as f32 / total.max(1) as f32;
     let hover = p.p.hover;
     let lead = s(&project["lead"]["name"]);
@@ -491,17 +554,19 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
                             .flex_1()
                             .id("completion")
                             .role(Role::ProgressIndicator)
-                            .aria_label("Completed issues")
+                            .aria_label(format!(
+                                "{done} of {total} issues completed, {rejected} rejected"
+                            ))
                             .aria_min_numeric_value(0.)
                             .aria_max_numeric_value(total as f64)
                             .aria_numeric_value(done as f64)
                             .h(px(4.))
-                            .bg(rgb(p.p.line))
+                            .bg(rgb(if p.dark { 0x3f3f46 } else { p.p.line }))
                             .rounded_full()
                             .child(ui::motion::Progress(
                                 "project-progress".into(),
                                 fraction,
-                                p.p.quiet,
+                                if p.dark { 0xaec477 } else { p.p.quiet },
                             )),
                     )
                     .child(
@@ -559,7 +624,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .gap(px(6.))
                 .px(px(if p.small { 8. } else { 10. }))
                 .rounded(px(4.))
-                .bg(rgb(p.p.ink))
+                .bg(rgb(if p.dark { 0xffffff } else { 0x101828 }))
                 .shadow(ui::theme::shadow_sm())
                 .child(icon(ui::icons::ADD, 16., p.p.stage))
                 .when(!p.small, |d| {
@@ -917,6 +982,7 @@ pub(super) fn secondary(p: &Page, title: &str, mode: &str, cx: &Ctx<Page>) -> Vi
 }
 pub(super) fn section_title(p: &Page, title: &str, count: usize) -> View {
     row()
+        .gap(px(4.))
         .child(line(title.to_owned(), 12., 16., p.p.ink).font_weight(FontWeight::SEMIBOLD))
         .child(line(count.to_string(), 12., 16., p.p.muted))
 }
@@ -929,7 +995,7 @@ pub(super) fn primary(p: &Page, title: &str, mode: &'static str, cx: &Ctx<Page>)
         .flex_none()
         .px(px(12.))
         .rounded(px(4.))
-        .bg(rgb(p.p.accent))
+        .bg(rgb(if p.dark { 0xffffff } else { 0x101828 }))
         .child(icon(ui::icons::ADD, 16., p.p.stage))
         .child(ui::rows::tracked(
             &title.to_uppercase(),

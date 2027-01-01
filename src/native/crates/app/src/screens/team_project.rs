@@ -139,6 +139,13 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         );
         b = b.child(
             row()
+                .group("milestone-row")
+                .flex_nowrap()
+                .child(ui::icons::icon(
+                    r#"<path stroke-width="1.7" d="M5 21V3H18L15 8L18 13H5"/>"#,
+                    14.,
+                    p.p.muted,
+                ))
                 .child(
                     control(
                         p,
@@ -148,17 +155,40 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                         move |p, cx| p.go(&url, cx),
                     )
                     .flex_1()
-                    .child(line(s(&m["name"]).to_owned(), 13., 18., p.p.ink)),
+                    .min_w_0()
+                    .child(line(s(&m["name"]).to_owned(), 13., 18., p.p.ink).truncate())
+                    .tooltip(ui::tooltip::title(s(&m["description"]).to_owned())),
                 )
                 .child(p.help(display_day(s(&m["targetDate"]))))
+                .when(!p.small, |d| {
+                    d.child(row().w(px(116.)).child(meter(
+                        p,
+                        m["done"].as_u64().unwrap_or(0),
+                        m["total"].as_u64().unwrap_or(0),
+                    )))
+                })
                 .child(p.help(format!(
                     "{} / {}",
                     m["done"].as_u64().unwrap_or_default(),
                     m["total"].as_u64().unwrap_or_default()
                 )))
-                .child(secondary(p, "Edit", &mode, cx))
+                .child(header_action(
+                    p,
+                    &format!("Edit milestone {key}"),
+                    PENCIL,
+                    "milestone-row",
+                    cx,
+                    move |p, _| p.set_mode(&mode),
+                ))
                 .child(if p.mode != format!("delete-{key}") {
-                    secondary(p, "Delete", &format!("delete-{key}"), cx)
+                    div().child(header_action(
+                        p,
+                        &format!("Delete milestone {key}"),
+                        TRASH,
+                        "milestone-row",
+                        cx,
+                        move |p, _| p.set_mode(&format!("delete-{key}")),
+                    ))
                 } else {
                     p.confirm("Delete", &format!("delete-{key}"), cx, move |p, cx| {
                         p.run(
@@ -400,7 +430,11 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
         .child(priority_mark(p, s(&i["priority"])))
         .child(line(key.to_owned(), 11., 16., p.p.muted));
     if i["blockedByOpen"].as_u64().unwrap_or(0) > 0 {
-        meta = meta.child(line("!", 12., 16., 0xfe9a00))
+        meta = meta.child(ui::icons::icon(
+            r#"<path stroke-width="2" d="M3 7L12 2L21 7V17L12 22L3 17ZM9 9V15M15 9V15"/>"#,
+            12.,
+            0xfe9a00,
+        ))
     }
     let mut end = row().flex_nowrap().justify_end();
     if i["subIssues"].as_u64().unwrap_or(0) > 0 {
@@ -409,6 +443,19 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
             i["subIssuesCompleted"].as_u64().unwrap_or(0),
             i["subIssues"]
         )))
+    }
+    if i["tasks"].as_u64().unwrap_or(0) > 1 {
+        let total = i["tasks"].as_u64().unwrap_or(0);
+        let done = i["tasksCompleted"].as_u64().unwrap_or(0);
+        end = end.child(
+            row()
+                .w(px(84.))
+                .child(meter(p, done, total))
+                .child(p.help(format!("{done}/{total}"))),
+        );
+    }
+    if !board && !s(&i["dueDate"]).is_empty() {
+        end = end.child(p.help(display_day(s(&i["dueDate"]))))
     }
     if !who.is_empty() {
         end = end.child(p.avatar(&i["assignee"], 16., cx))
@@ -455,9 +502,9 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
             .p(px(12.))
             .rounded(px(12.))
             .bg(rgb(if p.dark { 0x27272a } else { 0xf4f4f5 }))
-            .child(meta)
+            .child(meta.min_h(px(16.)))
             .child(title_line)
-            .child(end.w_full())
+            .child(end.w_full().min_h(px(16.)))
             .cursor_grab()
             .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
             .on_drop(
@@ -732,7 +779,7 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             .mt(px(64.)),
         );
     }
-    let mut groups = if milestones {
+    let groups = if milestones {
         points[0].1 = "No milestone".into();
         points
     } else {
@@ -742,8 +789,15 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             .collect()
     };
     let mut lanes = div().flex().gap(px(16.)).when(!board, |d| d.flex_col());
-    for (key, name) in groups.drain(..) {
-        let field = if milestones { "milestoneId" } else { "status" };
+    let field = if milestones { "milestoneId" } else { "status" };
+    let lengths = std::rc::Rc::new(
+        groups
+            .iter()
+            .map(|(key, _)| entries.iter().filter(|i| s(&i[field]) == key).count())
+            .collect::<Vec<_>>(),
+    );
+    let mut offset = 0;
+    for (column, (key, name)) in groups.into_iter().enumerate() {
         let rows: Vec<_> = entries.iter().filter(|i| s(&i[field]) == key).collect();
         if rows.is_empty() && !board {
             continue;
@@ -761,11 +815,42 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                     .child(section_title(p, &name, rows.len())),
             );
         if rows.is_empty() {
-            lane = lane.child(p.help("No issues").text_center().pt(px(24.)))
+            lane = lane.child(
+                p.help("No issues")
+                    .text_center()
+                    .py(px(24.))
+                    .border_1()
+                    .border_color(rgb(p.p.line))
+                    .border_dashed()
+                    .rounded(px(12.)),
+            )
         }
-        for i in rows {
-            lane = lane.child(issue_row(p, i, board, cx).when(board, |d| d.mb(px(8.))))
+        for (index, i) in rows.into_iter().enumerate() {
+            let lengths = lengths.clone();
+            let current = offset + index;
+            lane = lane.child(
+                issue_row(p, i, board, cx)
+                    .when(board, |d| d.mb(px(8.)))
+                    .on_key_down(move |e, w, cx| {
+                        if e.keystroke.modifiers != gpui::Modifiers::default() {
+                            return;
+                        }
+                        if let Some(target) =
+                            neighbor(&lengths, column, index, board, &e.keystroke.key)
+                        {
+                            for _ in 0..current.abs_diff(target) {
+                                if target < current {
+                                    w.focus_prev(cx)
+                                } else {
+                                    w.focus_next(cx)
+                                }
+                            }
+                            cx.stop_propagation();
+                        }
+                    }),
+            );
         }
+        offset += lengths[column];
         if board {
             let bg = p.p.hover;
             lane = lane
@@ -805,14 +890,12 @@ fn issue_filters_and_drop_positions() {
 }
 fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
     let counts = &project["counts"];
-    let total = counts
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(k, _)| *k != "rejected")
-        .filter_map(|(_, n)| n.as_u64())
-        .sum::<u64>();
-    let done = counts["completed"].as_u64().unwrap_or(0);
+    let (done, total, rejected) = totals(project);
+    let summary = if rejected == 0 {
+        format!("{done} of {total} issues completed")
+    } else {
+        format!("{done} of {total} issues completed · {rejected} rejected")
+    };
     let ratio = done as f32 / total.max(1) as f32;
     let mut out = col()
         .gap(px(8.))
@@ -820,7 +903,8 @@ fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
         .child(
             row()
                 .child(p.page_title(&format!("{:.0}%", ratio * 100.)))
-                .child(p.help(format!("{done} of {total} issues completed"))),
+                .items_end()
+                .child(p.help(summary)),
         )
         .child(
             div()
@@ -832,13 +916,15 @@ fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
                     div()
                         .w(gpui::relative(ratio.min(1.)))
                         .h_full()
-                        .bg(rgb(p.p.quiet))
+                        .bg(rgb(if p.dark { 0xaec477 } else { p.p.quiet }))
                         .rounded_full(),
                 ),
         )
         .when(!list(&project["working"]["people"]).is_empty(), |d| {
             d.child(
                 row()
+                    .mt(px(4.))
+                    .mb(px(6.))
                     .child(avatars(p, &project["working"], cx))
                     .child(p.help("working on it now")),
             )
@@ -904,7 +990,9 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
             line(display_day(s(&project[k])), 12., 16., p.p.ink)
         }
     };
-    let heading = col()
+    let archived = project["status"] == "archived";
+    let version = project["version"].clone();
+    let heading = col().group("project-head")
         .gap(px(2.))
         .child(
             control(p, "all-projects", "Projects", cx, move |p, cx| {
@@ -916,7 +1004,12 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
             row()
                 .flex_nowrap()
                 .child(project_icon(p, project, 20.))
-                .child(p.page_title(s(&project["name"]))),
+                .child(p.page_title(s(&project["name"])).min_w_0().truncate())
+                .child(header_action(p,"Edit project",PENCIL,"project-head",cx,|p,_|p.set_mode("edit")))
+                .child(header_action(p,if archived{"Unarchive project"}else{"Archive project"},r#"<path stroke-width="1.8" d="M3 4H21V8H3ZM5 8V20H19V8M9 12H15"/>"#,"project-head",cx,move|p,cx|{
+                    p.run(request!(r::patch_teams_team_projects_id(&p.segment(2),&p.segment(4),&Default::default()).json(&json!({"status":if archived{"backlog"}else{"archived"},"version":version}))),Page::saved,cx)
+                }))
+                .child(header_action(p,"Delete project",TRASH,"project-head",cx,|p,_|p.set_mode("delete"))),
         )
         .child(
             control(p, "edit-properties", "Edit project", cx, |p, _| {
@@ -966,6 +1059,26 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let tab = p.query("tab") == "issues";
     let header = project_header(p, project, tab, cx);
     let mut b = col().gap(px(16.));
+    if p.mode == "delete" {
+        return dialog(
+            p,
+            "Delete project",
+            col()
+                .gap(px(12.))
+                .child(p.help("This deletes the project and its issues for everyone."))
+                .child(p.confirm("Delete project", "delete", cx, move |p, cx| {
+                    p.run(
+                        request!(
+                            r::delete_teams_team_projects_id(&p.segment(2), &p.segment(4))
+                                .query("version", version)
+                        ),
+                        |p, _, cx| p.go(&format!("/teams/{}/projects", p.segment(2)), cx),
+                        cx,
+                    )
+                })),
+            cx,
+        );
+    }
     if p.mode == "link" {
         let body = links(p, &data, false, cx);
         return dialog(p, "Add a link", body, cx);
@@ -1009,14 +1122,19 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     } else if tab {
         b = issues(p, &data, cx);
     } else {
-        let archived = project["status"] == "archived";
-        let actions=row().child(secondary(p,"Edit project","edit",cx)).child(p.button(if archived{"Unarchive"}else{"Archive"},cx,move|p,_,cx|p.run(request!(r::patch_teams_team_projects_id(&p.segment(2),&p.segment(4),&Default::default()).json(&json!({"status":if archived{"backlog"}else{"archived"},"version":version}))),Page::saved,cx)))
-      .child(p.confirm("Delete project","delete",cx,move|p,cx|p.run(request!(r::delete_teams_team_projects_id(&p.segment(2),&p.segment(4)).query("version",version)),|p,_,cx|p.go(&format!("/teams/{}/projects",p.segment(2)),cx),cx)));
         let left = col()
             .gap(px(16.))
             .min_w_0()
-            .child(line(s(&project["summary"]).to_owned(), 16., 24., p.p.ink))
-            .child(document(p, &project["description"], cx))
+            .when(!s(&project["summary"]).is_empty(), |d| {
+                d.child(line(s(&project["summary"]).to_owned(), 16., 24., p.p.ink))
+            })
+            .when(!s(&project["description"]).is_empty(), |d| {
+                d.child(document(p, &project["description"], cx))
+            })
+            .when(
+                s(&project["summary"]).is_empty() && s(&project["description"]).is_empty(),
+                |d| d.child(secondary(p, "+ Add a description", "edit", cx)),
+            )
             .child(milestones(p, &data, cx).mt(px(16.)));
         b = b
             .child(progress(p, project, cx))
@@ -1076,24 +1194,21 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             b = b.child(secondary(p, "+ Add my workspace", "workspace", cx))
         }
         b = b.child(links(p, &data, false, cx).mt(px(16.)));
-        b = col()
-            .gap(px(36.))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(40.))
-                    .when(p.compact, |d| d.flex_col())
-                    .child(
-                        left.when(!p.compact, |d| d.flex_1())
-                            .when(p.compact, |d| d.w_full()),
-                    )
-                    .child(
-                        b.when(!p.compact, |d| d.w(px(320.)))
-                            .when(p.compact, |d| d.w_full()),
-                    ),
-            )
-            .child(actions);
+        b = col().gap(px(36.)).child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(40.))
+                .when(p.compact, |d| d.flex_col())
+                .child(
+                    left.when(!p.compact, |d| d.flex_1())
+                        .when(p.compact, |d| d.w_full()),
+                )
+                .child(
+                    b.when(!p.compact, |d| d.w(px(320.)))
+                        .when(p.compact, |d| d.w_full()),
+                ),
+        );
     }
     p.with_header(header, b)
 }
@@ -1252,4 +1367,48 @@ fn workspaces_offer_only_my_shared_roots_with_task_access() {
     let choices = candidates(&spaces, &project, "kai", true);
     assert_eq!(choices.len(), 2);
     assert_eq!(choices[0]["id"], "e");
+}
+
+fn neighbor(lengths: &[usize], lane: usize, row: usize, board: bool, key: &str) -> Option<usize> {
+    let offset = lengths[..lane].iter().sum::<usize>();
+    let here = offset + row;
+    match key {
+        "up" | "k" if !board || row > 0 => here.checked_sub(1),
+        "down" | "j" if !board || row + 1 < lengths[lane] => {
+            (here + 1 < lengths.iter().sum()).then_some(here + 1)
+        }
+        "left" if board && lane > 0 => {
+            let prev = lengths[lane - 1];
+            Some(offset - prev + row.min(prev.checked_sub(1)?))
+        }
+        "right" if board => {
+            Some(offset + lengths[lane] + row.min(lengths.get(lane + 1)?.checked_sub(1)?))
+        }
+        "home" => Some(if board { offset } else { 0 }),
+        "end" => Some(if board {
+            offset + lengths[lane] - 1
+        } else {
+            lengths.iter().sum::<usize>() - 1
+        }),
+        _ => None,
+    }
+}
+#[test]
+fn issue_navigation_clamps_short_columns_and_crosses_list_groups() {
+    let grid = [3, 1, 0, 2];
+    for (lane, row, board, key, target) in [
+        (0, 2, true, "right", Some(3)),
+        (1, 0, true, "left", Some(0)),
+        (1, 0, true, "right", None),
+        (1, 0, false, "j", Some(4)),
+        (3, 0, false, "k", Some(3)),
+        (0, 0, true, "up", None),
+        (0, 2, true, "down", None),
+        (3, 1, true, "home", Some(4)),
+        (0, 2, false, "end", Some(5)),
+        (3, 1, true, "right", None),
+        (0, 0, false, "enter", None),
+    ] {
+        assert_eq!(neighbor(&grid, lane, row, board, key), target);
+    }
 }
