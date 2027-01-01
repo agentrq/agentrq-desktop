@@ -9,17 +9,14 @@
 //! checked against the routes that actually exist. Anything unrecognised is
 //! `None`, and the caller opens the app at its default view.
 //!
-//! The scheme is a parameter: the Tauri build uses `agentrq-tauri` while it is
-//! in preview, so it never competes with the Electron app for `agentrq://`.
+//! Use `agentrq://` for new links. Earlier releases registered only the
+//! second spelling, so saved links must pass the same checks.
 
 use crate::uri::decode_uri_component;
 use url::Url;
 
-/// The scheme the Electron app registers.
-pub const DEEP_LINK_SCHEME: &str = "agentrq";
-
-/// The scheme the Tauri build registers during the preview.
-pub const DEEP_LINK_SCHEME_TAURI: &str = "agentrq-tauri";
+/// Canonical scheme first, followed by the compatibility alias.
+pub const DEEP_LINK_SCHEMES: [&str; 2] = ["agentrq", "agentrq-tauri"];
 
 /// Top-level sections a link may address. These mirror the route table in
 /// `frontend/src/app.js`; a link outside them has no destination.
@@ -49,10 +46,10 @@ fn is_identifier(segment: &str) -> bool {
 }
 
 /// Turn a deep-link URL into an in-app route, or `None` when the link is not
-/// one we serve. `scheme` is given without the colon.
-pub fn parse_deep_link(url: &str, scheme: &str) -> Option<String> {
+/// one we serve.
+pub fn parse_deep_link(url: &str) -> Option<String> {
     let parsed = Url::parse(url).ok()?;
-    if parsed.scheme() != scheme {
+    if !DEEP_LINK_SCHEMES.contains(&parsed.scheme()) {
         return None;
     }
 
@@ -146,11 +143,13 @@ pub fn parse_deep_link(url: &str, scheme: &str) -> Option<String> {
 /// Find the deep link in a set of process arguments. Windows and Linux deliver
 /// the link as an argv entry on the second launch, rather than through the
 /// `open-url` event macOS uses.
-pub fn deep_link_from_argv<S: AsRef<str>>(argv: &[S], scheme: &str) -> Option<String> {
-    let prefix = format!("{scheme}://");
+pub fn deep_link_from_argv<S: AsRef<str>>(argv: &[S]) -> Option<String> {
     argv.iter()
         .map(AsRef::as_ref)
-        .find(|arg| arg.starts_with(&prefix))
+        .find(|arg| {
+            arg.split_once("://")
+                .is_some_and(|(scheme, _)| DEEP_LINK_SCHEMES.contains(&scheme))
+        })
         .map(str::to_string)
 }
 
@@ -229,7 +228,15 @@ mod tests {
     use super::*;
 
     fn parse(url: &str) -> Option<String> {
-        parse_deep_link(url, DEEP_LINK_SCHEME)
+        let route = parse_deep_link(url);
+        if let Some(rest) = url.strip_prefix("agentrq:") {
+            assert_eq!(
+                parse_deep_link(&format!("agentrq-tauri:{rest}")),
+                route,
+                "{url}"
+            );
+        }
+        route
     }
 
     #[test]
@@ -318,9 +325,9 @@ mod tests {
             "settings?tab=billing",
             "settings?tab=profile",
         ] {
-            for scheme in [DEEP_LINK_SCHEME, DEEP_LINK_SCHEME_TAURI] {
+            for scheme in DEEP_LINK_SCHEMES {
                 assert_eq!(
-                    parse_deep_link(&format!("{scheme}://{path}"), scheme),
+                    parse_deep_link(&format!("{scheme}://{path}")),
                     Some(format!("/{path}"))
                 );
             }
@@ -367,9 +374,9 @@ mod tests {
             "teams/t/pano",
             "teams/t/pano/d",
         ] {
-            for scheme in [DEEP_LINK_SCHEME, DEEP_LINK_SCHEME_TAURI] {
+            for scheme in DEEP_LINK_SCHEMES {
                 assert_eq!(
-                    parse_deep_link(&format!("{scheme}://{path}"), scheme),
+                    parse_deep_link(&format!("{scheme}://{path}")),
                     Some(format!("/{path}"))
                 );
             }
@@ -402,9 +409,9 @@ mod tests {
             "pano/d/chat/w/t",
             "analytics",
         ] {
-            for scheme in [DEEP_LINK_SCHEME, DEEP_LINK_SCHEME_TAURI] {
+            for scheme in DEEP_LINK_SCHEMES {
                 assert_eq!(
-                    parse_deep_link(&format!("{scheme}://{path}"), scheme),
+                    parse_deep_link(&format!("{scheme}://{path}")),
                     Some(format!("/{path}"))
                 );
             }
@@ -482,41 +489,25 @@ mod tests {
     }
 
     #[test]
-    fn names_its_scheme() {
-        assert_eq!(DEEP_LINK_SCHEME, "agentrq");
-    }
-
-    #[test]
-    fn takes_the_scheme_as_a_parameter() {
-        // Not in the vitest file: the Tauri build's preview scheme.
-        assert_eq!(DEEP_LINK_SCHEME_TAURI, "agentrq-tauri");
-        assert_eq!(
-            parse_deep_link("agentrq-tauri://workspaces/abc", DEEP_LINK_SCHEME_TAURI).as_deref(),
-            Some("/workspaces/abc")
-        );
-        assert_eq!(
-            parse_deep_link("agentrq://workspaces/abc", DEEP_LINK_SCHEME_TAURI),
-            None
-        );
-        assert_eq!(parse("agentrq-tauri://workspaces/abc"), None);
+    fn accepts_only_the_two_registered_schemes() {
+        assert_eq!(DEEP_LINK_SCHEMES, ["agentrq", "agentrq-tauri"]);
+        assert_eq!(parse("agentrq-preview://workspaces/abc"), None);
+        assert_eq!(parse("agentrq-tauri-extra://workspaces/abc"), None);
     }
 
     #[test]
     fn finds_the_link_windows_and_linux_pass_as_an_argument() {
-        let argv = ["/path/to/AgentRQ", "--flag", "agentrq://workspaces/abc"];
-        assert_eq!(
-            deep_link_from_argv(&argv, DEEP_LINK_SCHEME).as_deref(),
-            Some("agentrq://workspaces/abc")
-        );
+        for scheme in DEEP_LINK_SCHEMES {
+            let url = format!("{scheme}://workspaces/abc");
+            let argv = ["/path/to/AgentRQ", "--flag", &url];
+            assert_eq!(deep_link_from_argv(&argv), Some(url));
+        }
     }
 
     #[test]
     fn returns_nothing_when_there_is_no_link() {
-        assert_eq!(
-            deep_link_from_argv(&["/path/to/AgentRQ", "--flag"], DEEP_LINK_SCHEME),
-            None
-        );
-        assert_eq!(deep_link_from_argv::<&str>(&[], DEEP_LINK_SCHEME), None);
+        assert_eq!(deep_link_from_argv(&["/path/to/AgentRQ", "--flag"]), None);
+        assert_eq!(deep_link_from_argv::<&str>(&[]), None);
     }
 
     #[test]
@@ -525,7 +516,7 @@ mod tests {
         // stand-ins are arguments that are not links.
         let argv = ["", "42", "agentrq://events"];
         assert_eq!(
-            deep_link_from_argv(&argv, DEEP_LINK_SCHEME).as_deref(),
+            deep_link_from_argv(&argv).as_deref(),
             Some("agentrq://events")
         );
     }

@@ -102,11 +102,23 @@ The first microphone click asks before downloading multilingual Whisper Base
 language and can remove the shared model. Leaving the screen or closing the
 window drops the session, including when macOS hides the window.
 
+## Deep links
+
+Use `agentrq://` for new links. Keep `agentrq-tauri://` registered for
+saved links. Both go through `core::deep_link` on first launch, single-instance
+forwarding and macOS URL events. Sign-in uses the side panel cookies.
+
+Check both names on upgrade from 1.2.0. Windows runs NSIS again, macOS
+reopens the replacement bundle and Debian replaces its launcher on upgrade.
+An AppImage replaces only itself, so `system::links` refreshes its per-user
+handler on launch. Test with a temporary home and an existing default too.
+Preview must continue to register neither scheme.
+
 ## Release compatibility
 
 The Release workflow runs `src/native/package.mjs` on five targets. The
 installer CLI runs only at build time in a temporary project. Keep
-`bundle/tauri.conf.json` for the installed identifier, executable, URL scheme,
+`bundle/tauri.conf.json` for the installed identifier, executable, URL schemes,
 feed endpoints and public key. Keep the signed archive byte-for-byte.
 The draft must contain all five signed updater targets before publication.
 

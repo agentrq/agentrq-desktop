@@ -106,13 +106,38 @@ jobs:
             binary=agentrq-preview
           else
             grep -Fx "Exec=agentrq-tauri %u" "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
-            grep -F x-scheme-handler/agentrq-tauri "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
+            grep -Fx 'MimeType=x-scheme-handler/agentrq;x-scheme-handler/agentrq-tauri;' "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
             binary=agentrq-tauri
           fi
           mkdir "$RUNNER_TEMP/screens"
           "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /tasks/active "$RUNNER_TEMP/screens/tasks.png"
           "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /tasks/active/w2/t2 "$RUNNER_TEMP/screens/conversation.png"
           "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /login "$RUNNER_TEMP/screens/login.png"
+      - name: Check the archived macOS URL schemes
+        if: runner.os == 'macOS' && env.PREVIEW != 'true'
+        run: |
+          tar -xzf src/native/target/packages/*.app.tar.gz -C "$RUNNER_TEMP"
+          plist="$RUNNER_TEMP/AgentRQ.app/Contents/Info.plist"
+          plutil -extract CFBundleURLTypes json -o - "$plist" | jq -e \
+            '[.[].CFBundleURLSchemes[]] | sort == ["agentrq", "agentrq-tauri"]'
+      - name: Check Windows URL registration and removal
+        if: runner.os == 'Windows' && env.PREVIEW != 'true'
+        shell: pwsh
+        run: |
+          $setup = Get-Item src/native/target/packages/*.exe
+          $dir = "$env:RUNNER_TEMP\AgentRQ"
+          $keys = 'agentrq', 'agentrq-tauri' | ForEach-Object { "HKCU:\Software\Classes\$_" }
+          $install = Start-Process $setup.FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
+          if ($install.ExitCode) { throw "Install failed" }
+          foreach ($key in $keys) {
+            $command = (Get-Item "$key\shell\open\command").GetValue('')
+            if ($command -ne ('"{0}\agentrq-tauri.exe" "%1"' -f $dir)) { throw "Unexpected handler for $key" }
+          }
+          $remove = Start-Process "$dir\uninstall.exe" -ArgumentList "/S _?=$dir" -Wait -PassThru
+          if ($remove.ExitCode) { throw "Uninstall failed" }
+          foreach ($key in $keys) {
+            if (Test-Path $key) { throw "Handler remains at $key" }
+          }
       - name: Launch the archived macOS application
         if: runner.os == 'macOS' && env.PREVIEW == 'true'
         run: |

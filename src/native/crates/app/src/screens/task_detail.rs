@@ -2653,9 +2653,20 @@ impl Desktop {
         notice
     }
     pub(super) fn file(&mut self, key: Key, file: Attachment, cx: &mut Context<Self>) {
+        if matches!(&self.preview, Some(FilePreview::Fetch {key:k, file:f, error:None, ..}) if *k == key && f.id == file.id)
+        {
+            return;
+        }
         self.request += 1;
         let request = self.request;
         if !self.demo {
+            self.preview = Some(FilePreview::Fetch {
+                key: key.clone(),
+                file: file.clone(),
+                request,
+                error: None,
+            });
+            cx.notify();
             self.dispatch(Command::File(key, request, file));
             return;
         }
