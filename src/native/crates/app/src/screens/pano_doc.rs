@@ -1817,6 +1817,22 @@ fn pano_cards_are_read_only_and_unsupported_blocks_keep_their_source() {
     assert!(note_surface("invalid").is_none());
 }
 
+// The reader's side column, title and paper use independent container widths.
+fn paper_metrics(width: f32) -> (f32, f32, f32) {
+    let inset = if width >= 640. { 40. } else { 24. };
+    let size = if width >= 768. { 30. } else { 24. };
+    (inset, size, size * 1.25)
+}
+
+#[test]
+fn reader_typography_does_not_depend_on_a_side_column() {
+    assert_eq!(paper_metrics(639.), (24., 24., 30.));
+    assert_eq!(paper_metrics(640.), (40., 24., 30.));
+    assert_eq!(paper_metrics(767.), (40., 24., 30.));
+    assert_eq!(paper_metrics(768.), (40., 30., 37.5));
+    assert_eq!(paper_metrics(1006.), (40., 30., 37.5));
+}
+
 impl Desktop {
     pub(super) fn note_reader(
         &mut self,
@@ -1828,14 +1844,17 @@ impl Desktop {
     ) -> Div {
         let color = paper(d.color.as_deref().unwrap_or_default());
         let id = d.id.clone().unwrap_or_default();
-        let wide = width(self, w) >= 1024. && !self.article().enlarged;
+        let available = width(self, w);
+        let wide = available >= 1024. && !self.article().enlarged;
+        let (inset, size, line) = paper_metrics(available);
+        let clock = AccountClock::current(cx);
         let updated = d
             .updated_at
             .as_deref()
             .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
             .map(|v| {
                 v.with_timezone(&chrono::Local)
-                    .format("%b %-d, %-I:%M %p")
+                    .format(clock.stamp_format())
                     .to_string()
             })
             .unwrap_or_else(|| {
@@ -1847,19 +1866,14 @@ impl Desktop {
             });
         let author = owner(&self.board, &d);
         let mut sheet = sheet(color)
-            .px(px(if wide { 40. } else { 24. }))
+            .px(px(inset))
             .pt(px(40.))
             .pb(px(32.))
             .mt(px(12.))
             .gap(px(4.))
             .child(
-                text(
-                    d.title.clone().unwrap_or_default(),
-                    if wide { 30. } else { 24. },
-                    if wide { 37.5 } else { 30. },
-                    color.ink,
-                )
-                .font_weight(FontWeight::BLACK),
+                text(d.title.clone().unwrap_or_default(), size, line, color.ink)
+                    .font_weight(FontWeight::BLACK),
             )
             .child(if team {
                 row()
@@ -2355,6 +2369,7 @@ impl Desktop {
         if comments.is_empty() {
             side = side.child(text("No comments yet.", 12., 16., p.quiet))
         }
+        let clock = AccountClock::current(cx);
         for (index, c) in comments.into_iter().enumerate() {
             let name = c
                 .workspace_id
@@ -2366,9 +2381,10 @@ impl Desktop {
                 .as_deref()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
                 .map(|t| {
-                    t.with_timezone(&chrono::Local)
-                        .format(" · %b %-d, %-I:%M %p")
-                        .to_string()
+                    format!(
+                        " · {}",
+                        t.with_timezone(&chrono::Local).format(clock.stamp_format())
+                    )
                 })
                 .unwrap_or_default();
             side = side.child(

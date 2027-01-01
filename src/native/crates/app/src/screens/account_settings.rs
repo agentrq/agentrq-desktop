@@ -130,11 +130,7 @@ fn general(p: &Page, cx: &Ctx<Page>) -> View {
         },
     );
     let clock = chrono::Local::now()
-        .format(if AccountClock::new(format).0 {
-            "%H:%M"
-        } else {
-            "%I:%M %p"
-        })
+        .format(AccountClock::new(format).time_format())
         .to_string();
     col()
         .gap(px(8.))

@@ -215,6 +215,24 @@ fn follows_native_appearance() {
 pub(crate) struct AccountClock(pub bool);
 impl gpui::Global for AccountClock {}
 impl AccountClock {
+    pub fn current(cx: &gpui::App) -> Self {
+        cx.try_global::<Self>()
+            .copied()
+            .unwrap_or_else(|| Self::new(""))
+    }
+
+    pub fn time_format(self) -> &'static str {
+        if self.0 { "%H:%M" } else { "%I:%M %p" }
+    }
+
+    pub fn stamp_format(self) -> &'static str {
+        if self.0 {
+            "%b %-d, %H:%M"
+        } else {
+            "%b %-d, %I:%M %p"
+        }
+    }
+
     pub fn new(format: &str) -> Self {
         static DEFAULT: std::sync::LazyLock<bool> =
             std::sync::LazyLock::new(|| locale_24(&sys_locale::get_locale().unwrap_or_default()));
@@ -257,5 +275,18 @@ fn clock_precedence() {
     }
     for locale in ["en_CA", "en-US", "zh-Hant-TW", "en", ""] {
         assert!(!locale_24(locale))
+    }
+}
+
+#[test]
+fn account_clock_pads_single_digit_hours() {
+    let date = chrono::DateTime::parse_from_rfc3339("2027-01-01T03:59:00Z").unwrap();
+    for (format, expected) in [("12h", "03:59 AM"), ("24h", "03:59")] {
+        let clock = AccountClock::new(format);
+        assert_eq!(date.format(clock.time_format()).to_string(), expected);
+        assert_eq!(
+            date.format(clock.stamp_format()).to_string(),
+            format!("Jan 1, {expected}")
+        );
     }
 }

@@ -3041,13 +3041,7 @@ fn message_age(at: Stamp, now: Stamp, clock: AccountClock) -> String {
         -59999..=59999 => "JUST NOW".into(),
         ms @ 60000..=3599999 => format!("{}M AGO", ms / 60000),
         ms @ 3600000..=86399999 => format!("{}H AGO", ms / 3600000),
-        _ => at
-            .format(if clock.0 {
-                "%b %-d, %H:%M"
-            } else {
-                "%b %-d, %I:%M %p"
-            })
-            .to_string(),
+        _ => at.format(clock.stamp_format()).to_string(),
     }
 }
 
@@ -3080,11 +3074,10 @@ fn message_dates_keep_the_rolling_day() {
 
 fn transition_time(at: Stamp, now: Stamp, clock: AccountClock) -> String {
     let today = at.date_naive() == now.date_naive();
-    at.format(match (today, clock.0) {
-        (true, true) => "%H:%M",
-        (true, false) => "%I:%M %p",
-        (false, true) => "%b %-d, %H:%M",
-        (false, false) => "%b %-d, %I:%M %p",
+    at.format(if today {
+        clock.time_format()
+    } else {
+        clock.stamp_format()
     })
     .to_string()
 }

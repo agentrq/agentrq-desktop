@@ -216,11 +216,7 @@ pub(super) fn last_screen(t: &Desktop, p: Palette, cx: &Cx) -> Option<Div> {
     }
     let mut label = "Last screen of the stopped agent".to_owned();
     if let Ok(at) = chrono::DateTime::parse_from_rfc3339(&state.when) {
-        let fmt = if cx.try_global::<AccountClock>().is_some_and(|c| c.0) {
-            "%H:%M"
-        } else {
-            "%-I:%M %p"
-        };
+        let fmt = AccountClock::current(cx).time_format();
         label.push_str(&format!(
             " · {}",
             at.with_timezone(&chrono::Local).format(fmt)

@@ -386,12 +386,15 @@ fn scale(max: f64) -> (f64, usize) {
         .unwrap_or(base * 10.);
     (step, (max / step - 1e-9).ceil() as usize)
 }
-fn bucket(point: &Value, granularity: &str) -> String {
+fn bucket(point: &Value, granularity: &str, clock: AccountClock) -> String {
     let Some(d) = chrono::DateTime::from_timestamp(number(point, "periodStart") as i64, 0) else {
         return String::new();
     };
     match granularity {
-        "hour" => d.with_timezone(&Local).format("%H:%M").to_string(),
+        "hour" => d
+            .with_timezone(&Local)
+            .format(clock.time_format())
+            .to_string(),
         "month" => d.format("%b %Y").to_string(),
         _ => d.format("%b %-d").to_string(),
     }
@@ -560,7 +563,7 @@ fn plot(t: &Desktop, latency: &Value, colors: [u32; 4], p: Palette, cx: &Cx) -> 
     }
     let mut labels = div().relative().h(px(16.)).mt(px(4.));
     for (i, v) in points.iter().enumerate() {
-        let date = bucket(v, string(latency, "granularity"));
+        let date = bucket(v, string(latency, "granularity"), AccountClock::current(cx));
         if (n - 1 - i) % n.div_ceil(6) == 0 {
             labels = labels.child(
                 text(date.to_uppercase(), 9., 14., p.muted)
@@ -1012,8 +1015,15 @@ fn dashboard_display() {
     assert_eq!(duration(Some(0.)), "0");
     assert_eq!(scale(0.), (0.25, 4));
     assert_eq!(scale(19.), (5., 4));
-    assert_eq!(bucket(&json!({}), "day"), "Jan 1");
-    assert_eq!(bucket(&json!({}), "month"), "Jan 1970");
+    let local = chrono::DateTime::from_timestamp(0, 0)
+        .unwrap()
+        .with_timezone(&Local);
+    assert_eq!(
+        bucket(&json!({}), "hour", AccountClock(false)),
+        local.format("%I:%M %p").to_string()
+    );
+    assert_eq!(bucket(&json!({}), "day", AccountClock(true)), "Jan 1");
+    assert_eq!(bucket(&json!({}), "month", AccountClock(true)), "Jan 1970");
     let mut labels = [
         (1., String::new()),
         (1., String::new()),
