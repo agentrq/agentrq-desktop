@@ -565,6 +565,11 @@ pub(super) fn slack(t: &mut Desktop, id: &str, channel: &Value, p: Palette, cx: 
                 continue;
             }
             let id = ws.clone();
+            let name = if !files && t.work.saving {
+                "Unlinking..."
+            } else {
+                name
+            };
             let (border, ink) = match (files, dark) {
                 (true, true) => (0x3f3f46, 0xf4f4f5),
                 (true, false) => (0xe5e7eb, 0x1f2937),
@@ -709,6 +714,17 @@ pub(super) fn slack(t: &mut Desktop, id: &str, channel: &Value, p: Palette, cx: 
             cx,
             move |t, _, _| t.work.set("manual", (!manual).to_string()),
         )
+        .aria_expanded(manual)
+        .gap(px(6.))
+        .child(icon(
+            if manual {
+                r#"<path stroke-width="2" d="M5 9l7 7 7-7"/>"#
+            } else {
+                r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#
+            },
+            14.,
+            p.quiet,
+        ))
         .child(
             text(
                 "Advanced Option: Link Slack Channel Manually",

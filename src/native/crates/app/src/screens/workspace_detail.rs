@@ -740,68 +740,6 @@ fn stamp(board: &Board, id: &str) -> u64 {
     }
     h.finish()
 }
-fn menu(task: &Task, p: Palette, cx: &Cx) -> Div {
-    let key = &task.key;
-    let path = format!("/workspaces/{}/tasks/{}", key.space, key.id);
-    let mut d = actions().child(link("Open", &path, p, cx)).child(
-        ui::copy::button(
-            "copy-link",
-            "Copy link",
-            format!("agentrq://{}", path.trim_start_matches('/')),
-            p,
-        )
-        .caption("Copy link")
-        .h(px(27.))
-        .px(px(10.))
-        .text_size(px(11.)),
-    );
-    let picked = task.clone();
-    d = d.child(chip("More actions", false, p, cx, move |t, _, _| {
-        t.selected = picked.key.clone();
-        t.picked = Some(picked.clone());
-        t.popup = Some(Popup::Task);
-        t.work.set("row", "");
-    }));
-    let path = format!("/workspaces/{}/tasks/{}", key.space, key.id);
-    if task.status == "cron" {
-        d = d
-            .child(link("Edit", format!("{path}/edit"), p, cx))
-            .child(link("Instances", format!("{path}/instances"), p, cx));
-    } else {
-        for (status, name) in [
-            ("notstarted", "Reopen"),
-            ("ongoing", "Start"),
-            ("completed", "Complete"),
-            ("rejected", "Reject"),
-        ] {
-            if task.status == status {
-                continue;
-            }
-            let k = key.clone();
-            d = d.child(chip(name, false, p, cx, move |t, _, cx| {
-                t.save(
-                    call!(
-                        r::patch_workspaces_id_tasks_task_id_status(
-                            &k.space,
-                            &k.id,
-                            &Default::default()
-                        )
-                        .json(&json!({"status":{"value":status}}))
-                    ),
-                    |t, _, _| t.work.set("row", ""),
-                    cx,
-                )
-            }));
-        }
-    }
-    let picked = task.clone();
-    d.child(chip("Delete", false, p, cx, move |t, _, _| {
-        t.selected = picked.key.clone();
-        t.picked = Some(picked.clone());
-        t.popup = Some(Popup::Delete);
-        t.work.set("row", "");
-    }))
-}
 fn task_path(team: &str, key: &Key, status: &str, path: &str) -> String {
     let mut to = if status == "cron" && !team.is_empty() {
         format!("{team}/tasks/scheduled/{}/{}", key.space, key.id)
@@ -917,13 +855,17 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
     if !parent.is_empty() {
         title = title.child(link("Parent", &home, p, cx))
     }
-    let mut tabs = bar(p);
-    for (view, svg) in task_list::VIEWS {
-        if view == "kanban" && (t.work.stack || !team.is_empty())
-            || view == "pending" && !team.is_empty()
-        {
-            continue;
-        }
+    let mut tabs = bar(p)
+        .id("workspace-tabs")
+        .role(Role::TabList)
+        .aria_label("Task views");
+    let board = !t.work.stack && team.is_empty();
+    let count = task_list::VIEWS.len() - usize::from(!board) - usize::from(!team.is_empty());
+    for (index, (view, svg)) in task_list::VIEWS
+        .into_iter()
+        .filter(|(v, _)| (*v != "kanban" || board) && (*v != "pending" || team.is_empty()))
+        .enumerate()
+    {
         let to = if view == "kanban" {
             format!("{home}/board")
         } else {
@@ -937,8 +879,11 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
         tabs = tabs.child(
             button(view, tip, p, cx, move |t, _, _| {
                 t.work.set("filters", "false");
-                t.visit(to.clone())
+                t.pick_task_view(view, to.clone())
             })
+            .role(Role::Tab)
+            .aria_selected(view == filter)
+            .on_key_down(ui::rows::tab_arrows(index, count))
             .hint(tip, Side::Bottom, p)
             .w(px(30.))
             .h(px(28.))
@@ -1334,11 +1279,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                     listed_as(&task.status, &task.schedule),
                     &t.path,
                 );
-                let open = t.work.get("row") == key.id;
+                let open = small && t.work.get("row") == key.id;
                 let review = path.clone();
                 let info = task.waiting_on > 0 || matches!(task.status.as_str(), "cron" | "paused");
                 let two_lines = !wide && (info || fork.is_some());
                 let more = key.id.clone();
+                let swipe_id = more.clone();
                 let picked = (*task).clone();
                 let fork_label = fork.map(|w| {
                     row()
@@ -1368,6 +1314,19 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                                 cx,
                                 move |t, _, _| t.visit(path.clone()),
                             )
+                            .when(small && !readonly, |d| {
+                                d.on_scroll(cx.listener(move |t, e: &gpui::ScrollEvent, _, cx| {
+                                    let delta = e.delta.pixel_delta(px(16.));
+                                    if delta.x.abs() > px(8.) && delta.x.abs() > delta.y.abs() {
+                                        t.work.set(
+                                            "row",
+                                            if delta.x < px(0.) { &swipe_id } else { "" },
+                                        );
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                }))
+                            })
                             .when(!readonly, |d| {
                                 d.on_mouse_down(
                                     gpui::MouseButton::Right,
@@ -1427,7 +1386,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                                     .min_w_0()
                                     .truncate(),
                             )
-                            .when(!readonly && !small, |d| {
+                            .when(!readonly && (!small || open), |d| {
                                 let queue = if status == "notstarted" && task.status == "notstarted"
                                 {
                                     group
@@ -1446,6 +1405,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                                     task,
                                     &queue,
                                     spin,
+                                    open,
                                     "workspace-task",
                                     p,
                                     cx,
@@ -1506,7 +1466,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                                 .right_0()
                                 .bg(rgb(p.stage))
                                 .p(px(5.))
-                                .opacity(0.)
+                                .aria_expanded(open)
+                                .opacity(if open { 1. } else { 0. })
+                                .group_hover("workspace-task", |d| d.opacity(1.))
                                 .focus_visible(|d| d.opacity(1.))
                                 .child("⋯"),
                             )
@@ -1519,9 +1481,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                 {
                     section = section.child(task_list::answer_row(task, review, p, cx));
                 }
-                if open && !readonly {
-                    section = section.child(menu(task, p, cx))
-                }
+
                 section.into_any_element()
             }));
             if number == last && status != "recent" && total >= limit && team.is_empty() {

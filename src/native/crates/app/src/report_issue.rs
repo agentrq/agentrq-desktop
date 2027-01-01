@@ -57,7 +57,40 @@ pub(super) struct Report {
     kind: usize,
     invalid: bool,
 }
+fn next_kind(index: usize, key: &str) -> Option<usize> {
+    Some(match key {
+        "home" => 0,
+        "end" => KINDS.len() - 1,
+        "up" | "left" => (index + KINDS.len() - 1) % KINDS.len(),
+        "down" | "right" => (index + 1) % KINDS.len(),
+        _ => return None,
+    })
+}
+
+#[test]
+fn issue_radios_wrap() {
+    assert_eq!(next_kind(0, "left"), Some(3));
+    assert_eq!(next_kind(3, "down"), Some(0));
+    assert_eq!(next_kind(1, "home"), Some(0));
+    assert_eq!(next_kind(1, "end"), Some(3));
+    assert_eq!(next_kind(2, "tab"), None);
+}
+
 impl Desktop {
+    fn select_report_kind(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some(r) = &mut self.report {
+            let (_, _, placeholder, template) = KINDS[i];
+            if untouched(r.description.read(cx).value(), r.kind) && r.kind != i {
+                r.description.update(cx, |e, cx| e.set_value(template, cx));
+            }
+            r.kind = i;
+            r.title.update(cx, |e, cx| {
+                e.placeholder = Some(placeholder);
+                cx.notify()
+            });
+            cx.notify();
+        }
+    }
     pub(super) fn open_report(&mut self, p: Palette, w: &mut Window, cx: &mut Context<Self>) {
         self.dismiss();
         let title = cx.new(|cx| {
@@ -155,31 +188,40 @@ impl Desktop {
         };
         let help = |s: &'static str| text(s, 11., 16.5, p.quiet).font_weight(FontWeight::MEDIUM);
         let mut kinds = row()
+            .id("report-kind")
+            .role(Role::RadioGroup)
+            .aria_label("Kind")
             .h(px(40.))
             .p(px(4.))
             .bg(rgb(if dark { 0x09090b } else { 0xf3f4f6 }))
             .rounded(px(8.))
             .border_1()
             .border_color(rgb(p.line));
-        for (i, &(_, name, placeholder, template)) in KINDS.iter().enumerate() {
+        for (i, &(_, name, _, _)) in KINDS.iter().enumerate() {
             let active = r.kind == i;
             kinds = kinds.child(
                 button(name, name, p, cx, move |t, _, cx| {
-                    if let Some(r) = &mut t.report {
-                        if untouched(r.description.read(cx).value(), r.kind) && r.kind != i {
-                            r.description.update(cx, |e, cx| e.set_value(template, cx));
-                        }
-                        r.kind = i;
-                        r.title.update(cx, |e, cx| {
-                            e.placeholder = Some(placeholder);
-                            cx.notify()
-                        })
-                    }
+                    t.select_report_kind(i, cx)
                 })
+                .role(Role::RadioButton)
+                .aria_toggled(if active {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .on_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
+                    if e.keystroke.modifiers != gpui::Modifiers::default() {
+                        return;
+                    }
+                    let Some(next) = next_kind(i, &e.keystroke.key) else {
+                        return;
+                    };
+                    ui::rows::tab_arrows(i, KINDS.len())(e, w, cx);
+                    t.select_report_kind(next, cx);
+                }))
                 .flex_1()
                 .h_full()
                 .justify_center()
-                .aria_selected(active)
                 .rounded(px(6.))
                 .when(active, |d| {
                     d.bg(rgb(if dark { p.line } else { p.stage }))

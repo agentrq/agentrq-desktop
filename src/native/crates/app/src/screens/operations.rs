@@ -1157,7 +1157,7 @@ impl Ops {
         let dark = self.p.stage == ui::theme::DARK.stage;
         let mut bar = line()
             .id("page-tabs")
-            .role(Role::TabList)
+            .role(Role::RadioGroup)
             .aria_label(if events {
                 "Events or hooks"
             } else {
@@ -1206,8 +1206,12 @@ impl Ops {
                         o.tab = t.into()
                     }
                 })
-                .role(Role::Tab)
-                .aria_selected(active)
+                .role(Role::RadioButton)
+                .aria_toggled(if active {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
                 .on_key_down(ui::rows::tab_arrows(i, tabs.len()))
                 .h(px(if events { 24. } else { 29. }))
                 .min_w(px(if events {
@@ -1638,6 +1642,17 @@ impl Ops {
             hook_new::submit_registration(self, self.key == "V011", cx);
             cx.stop_propagation();
         } else if key == "escape" {
+            if let Some(field) = self.fields.iter().find_map(|(name, field)| {
+                (name.ends_with("search")
+                    && field.focus_handle(cx).is_focused(w)
+                    && !field.read(cx).value().is_empty())
+                .then(|| field.clone())
+            }) {
+                field.update(cx, |e, cx| e.set_value("", cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if self.key == "V010" && self.picker.is_empty() {
                 self.go("/events/hooks".into(), cx);
                 cx.stop_propagation();

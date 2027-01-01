@@ -65,21 +65,31 @@ fn submit(t: &mut Desktop, cx: &mut Cx) {
     )
 }
 fn choose(t: &mut Desktop, _: &mut Window, cx: &mut Cx) {
+    if t.work.choosing_directory {
+        return;
+    }
+    let Some(field) = t.work.fields.get(&t.work.key("Working directory")).cloned() else {
+        return;
+    };
+    t.work.choosing_directory = true;
     let select = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
         multiple: false,
         prompt: None,
     });
-    let Some(field) = t.work.fields.get(&t.work.key("Working directory")).cloned() else {
-        return;
-    };
-    cx.spawn(async move |_, cx| {
-        if let Ok(Ok(Some(paths))) = select.await
-            && let Some(path) = paths.first()
-        {
-            let _ = field.update(cx, |e, cx| e.set_value(&path.to_string_lossy(), cx));
-        }
+    cx.spawn(async move |view, cx| {
+        let paths = select.await;
+        let _ = view.update(cx, |t, cx| {
+            t.work.choosing_directory = false;
+            if let Ok(Ok(Some(paths))) = paths
+                && let Some(path) = paths.first()
+                && t.work.fields.get(&t.work.key("Working directory")) == Some(&field)
+            {
+                field.update(cx, |e, cx| e.set_value(&path.to_string_lossy(), cx));
+            }
+            cx.notify();
+        });
     })
     .detach();
 }
@@ -114,7 +124,18 @@ pub(super) fn directory(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
             row()
                 .gap(px(8.))
                 .child(placeholder(input, hint_path, p, cx))
-                .child(chip("BROWSE", false, p, cx, choose).h(px(42.)).px(px(16.))),
+                .child(if t.work.choosing_directory {
+                    text("CHOOSING…", 11., 42., p.quiet)
+                        .px(px(16.))
+                        .border_1()
+                        .border_color(rgb(p.rail))
+                        .rounded(px(8.))
+                        .id("choosing")
+                        .role(Role::Status)
+                        .aria_label("Choosing directory")
+                } else {
+                    chip("BROWSE", false, p, cx, choose).h(px(42.)).px(px(16.))
+                }),
         )
         .child(hint(
             if settings {

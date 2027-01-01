@@ -86,6 +86,7 @@ pub(super) struct Pages {
     loading: bool,
     retry_seconds: u64,
     saving: bool,
+    choosing_directory: bool,
     error: String,
     revision: u64,
 }

@@ -1236,9 +1236,14 @@ impl Desktop {
                     .when(tips, |d| d.hint("Projects", Side::Right, p)),
                 )
         };
+        let tasks_home = self.tasks_home(window.viewport_size().width >= px(1024.));
         let link = |name: &'static str, path: &str, svg: &'static str| {
             let active = section(&self.path, path);
-            let path = path.to_owned();
+            let path = if path == "/tasks/active" && name == "Tasks" {
+                tasks_home.to_owned()
+            } else {
+                path.to_owned()
+            };
             button(
                 format!("nav{path}"),
                 name,

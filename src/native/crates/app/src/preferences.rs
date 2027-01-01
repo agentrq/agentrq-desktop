@@ -144,7 +144,40 @@ fn dark(appearance: WindowAppearance) -> bool {
 }
 
 impl Desktop {
+    pub(super) fn pick_task_view(&mut self, view: &str, path: String) {
+        let board = view == "kanban";
+        if board != self.prefer_board {
+            self.prefer_board = board;
+            if !self.demo
+                && let Ok(root) = system::directory()
+            {
+                // Keep the in-memory choice even when device storage is unavailable.
+                let _ = std::fs::create_dir_all(&root).and_then(|_| {
+                    std::fs::write(
+                        root.join("task-view"),
+                        if board { "kanban" } else { "list" },
+                    )
+                });
+            }
+        }
+        self.visit(path)
+    }
+
+    pub(super) fn tasks_home(&self, wide: bool) -> &'static str {
+        if wide && self.prefer_board {
+            "/kanban"
+        } else {
+            "/tasks/active"
+        }
+    }
+
     pub(crate) fn follow_system(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.demo
+            && let Ok(root) = system::directory()
+        {
+            self.prefer_board =
+                std::fs::read_to_string(root.join("task-view")).is_ok_and(|s| s == "kanban");
+        }
         if !std::env::args().any(|arg| arg == "--theme") {
             if !self.demo
                 && let Ok(root) = system::directory()
@@ -292,4 +325,16 @@ fn account_clock_pads_single_digit_hours() {
             format!("Jan 1, {expected}")
         );
     }
+}
+
+#[test]
+fn tasks_home_remembers_explicit_picks_across_navigation_and_narrow_windows() {
+    let mut d = Desktop::new("/tasks/active".into(), true, false);
+    assert_eq!(d.tasks_home(true), "/tasks/active");
+    d.pick_task_view("kanban", "/workspaces/w0/board".into());
+    d.visit("/pano".into());
+    assert_eq!(d.tasks_home(false), "/tasks/active");
+    assert_eq!(d.tasks_home(true), "/kanban");
+    d.pick_task_view("completed", "/tasks/completed".into());
+    assert_eq!(d.tasks_home(true), "/tasks/active");
 }

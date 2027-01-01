@@ -198,6 +198,7 @@ pub(super) fn row_actions(
     task: &Task,
     queue: &[&Task],
     spin: bool,
+    revealed: bool,
     group: &'static str,
     p: Palette,
     cx: &Context<Desktop>,
@@ -242,8 +243,9 @@ pub(super) fn row_actions(
             })
             .size(px(22.))
             .justify_center()
-            .opacity(0.)
-            .group_hover(group, |d| d.opacity(1.))
+            .when(!revealed, |d| {
+                d.opacity(0.).group_hover(group, |d| d.opacity(1.))
+            })
             .focus_visible(|d| d.opacity(1.))
             .tooltip(ui::tooltip::title(title))
             .child(icon(&svg, 14., p.quiet)),
@@ -640,7 +642,7 @@ impl Desktop {
                         theme::Interaction::Tab
                     }),
                     cx,
-                    move |t, _, _| t.visit(path.clone()),
+                    move |t, _, _| t.pick_task_view(id, path.clone()),
                 )
                 .role(Role::Tab)
                 .aria_selected(id == filter)
@@ -1092,7 +1094,7 @@ impl Desktop {
                             } else {
                                 Vec::new()
                             };
-                            d.child(row_actions(task, &queue, false, "task-row", p, cx))
+                            d.child(row_actions(task, &queue, false, false, "task-row", p, cx))
                         })
                         .when(
                             !narrow

@@ -464,17 +464,43 @@ impl Desktop {
                 let id = string(task, "id").to_owned();
                 let title = string(task, "title");
                 let space = string(task, "workspaceId");
+                let state = string(task, "status");
+                let dot = match state {
+                    "completed" | "ongoing" => 0x00c950,
+                    "rejected" | "blocked" => 0xfb2c36,
+                    "cron" => 0x53eafd,
+                    _ => p.muted,
+                };
+                let path = format!("/workspaces/{space}/tasks/{id}");
                 let mut chip = row()
+                    .min_w_0()
+                    .max_w(px(256.))
                     .gap(px(6.))
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(rgb(if self.dark { p.rail } else { p.line }))
                     .rounded(px(4.))
                     .px(px(6.))
                     .py(px(2.))
                     .child(
-                        link(title, format!("/workspaces/{space}/tasks/{id}"), p, cx)
-                            .max_w(px(256.))
-                            .truncate(),
+                        button(path.clone(), title.to_owned(), p, cx, move |t, _, _| {
+                            t.visit(path.clone())
+                        })
+                        .gap(px(6.))
+                        .min_w_0()
+                        .child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot)))
+                        .child(
+                            text(
+                                title.to_owned(),
+                                11.,
+                                16.5,
+                                if self.dark { 0xd4d4d8 } else { 0x364153 },
+                            )
+                            .min_w_0()
+                            .truncate()
+                            .when(waiting && state == "completed", |d| {
+                                d.line_through().text_color(rgb(p.muted))
+                            }),
+                        ),
                     );
                 if edit && waiting && !thread.saving_blockers {
                     let key = key.clone();
@@ -504,6 +530,7 @@ impl Desktop {
                     .as_ref()
                     .filter(|(owner, _)| owner.as_ref() == Some(&key))
                     .map(|(_, list)| list.clone());
+                let expanded = open.is_some();
                 let menu = open.map(|list| {
                     let popup = column()
                         .id("blocker-menu")
@@ -533,7 +560,10 @@ impl Desktop {
                     }
                     cx.notify()
                 })
-                .child(text(label, 11., 16.5, p.quiet));
+                .aria_expanded(expanded)
+                .gap(px(4.)).px(px(6.)).py(px(2.)).when(deps.is_empty(), |d|d.ml(px(-6.)))
+                .child(icon(if deps.is_empty() {r#"<path stroke-width="2" d="M5 5l14 14M22 12a10 10 0 11-20 0 10 10 0 0120 0z"/>"#}else{ui::icons::ADD},12.,p.quiet))
+                .child(text(label, 11., 16.5, p.quiet).font_weight(FontWeight::MEDIUM));
                 line = line.child(div().relative().children(menu).child(toggle));
             }
             if !tasks.is_empty() || waiting && edit {

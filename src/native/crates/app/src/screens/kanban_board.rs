@@ -2062,11 +2062,16 @@ impl Desktop {
             .h(px(if global { 72. } else { 80. }));
         let narrow = self.pages.narrow_board && !global;
         let mut menu = vec![];
-        let mut group = bar(p);
-        for (key, svg) in task_list::VIEWS {
-            if key == "pending" && !self.team().is_empty() {
-                continue;
-            }
+        let mut group = bar(p)
+            .id("board-tabs")
+            .role(Role::TabList)
+            .aria_label("Task views");
+        let team = !self.team().is_empty();
+        for (index, (key, svg)) in task_list::VIEWS
+            .into_iter()
+            .filter(|(key, _)| !team || *key != "pending")
+            .enumerate()
+        {
             let path = if global {
                 if key == "kanban" {
                     format!("{}/kanban{}", self.team(), suffix(&self.path))
@@ -2085,23 +2090,39 @@ impl Desktop {
                 continue;
             }
             group = group.child(
-                button(key, key, p, cx, move |t, _, _| t.visit(path.clone()))
-                    .w(px(30.))
-                    .h(px(28.))
-                    .justify_center()
-                    .when(key == "kanban", |d| {
-                        d.bg(rgb(if self.dark { p.rail } else { p.stage }))
-                            .shadow(ui::theme::shadow_sm())
-                    })
-                    .child(icon(
-                        svg,
-                        14.,
-                        if key == "kanban" { p.accent } else { p.quiet },
-                    )),
+                button(
+                    key,
+                    if key == "kanban" {
+                        "Kanban board"
+                    } else {
+                        label(key)
+                    },
+                    p,
+                    cx,
+                    move |t, _, _| t.pick_task_view(key, path.clone()),
+                )
+                .role(Role::Tab)
+                .aria_selected(key == "kanban")
+                .on_key_down(ui::rows::tab_arrows(
+                    index,
+                    task_list::VIEWS.len() - usize::from(team),
+                ))
+                .w(px(30.))
+                .h(px(28.))
+                .justify_center()
+                .when(key == "kanban", |d| {
+                    d.bg(rgb(if self.dark { p.rail } else { p.stage }))
+                        .shadow(ui::theme::shadow_sm())
+                })
+                .child(icon(
+                    svg,
+                    14.,
+                    if key == "kanban" { p.accent } else { p.quiet },
+                )),
             )
         }
         if narrow {
-            group = row().child(
+            group = row().id("board-tabs-compact").child(
                 button("board-switch", "Task views", p, cx, move |t, w, cx| {
                     let paths = menu.iter().map(|v| v.1.clone()).collect::<Vec<_>>();
                     t.choose(
@@ -2111,7 +2132,7 @@ impl Desktop {
                         p,
                         w,
                         cx,
-                        move |t, i, _, _| t.visit(paths[i].clone()),
+                        move |t, i, _, _| t.pick_task_view("list", paths[i].clone()),
                     )
                 })
                 .size(px(32.))
