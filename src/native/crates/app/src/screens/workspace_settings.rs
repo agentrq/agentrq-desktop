@@ -80,6 +80,36 @@ pub(super) const EVENTS: [(&str, &str); 4] = [
     ("agentNeedsInput", "Agent Needs You"),
 ];
 
+// With no recorded choice, the first event offers email. Existing events
+// without channels must stay silent, as must an explicitly empty list.
+fn notification_form(stored: &Value) -> Value {
+    let mut events = if stored.is_object() {
+        stored.clone()
+    } else {
+        json!({})
+    };
+    if events["channels"].is_null() {
+        let active = events.as_object().unwrap().values().any(|v| v == true);
+        events["channels"] = if active { json!([]) } else { json!(["email"]) };
+    }
+    events
+}
+#[test]
+fn channel_defaults_respect_explicit_choices_and_silent_events() {
+    for stored in [Value::Null, json!({}), json!({"taskCreated":false})] {
+        assert_eq!(notification_form(&stored)["channels"], json!(["email"]));
+    }
+    for stored in [
+        json!({"channels":[]}),
+        json!({"taskCreated":true}),
+        json!({"workspaceArchived":true}),
+    ] {
+        assert_eq!(notification_form(&stored)["channels"], json!([]));
+    }
+    let sms = json!({"channels":["sms"]});
+    assert_eq!(notification_form(&sms), sms);
+}
+
 pub(super) fn patch(
     base: &Value,
     current: &Value,
@@ -110,29 +140,67 @@ pub(super) fn patch(
     }
     Ok(out)
 }
+async fn save_settings(api: Api, id: String, base: Value, draft: Value) -> ApiResult<Value> {
+    let latest = r::get_workspaces_id(&id).send(&api).await?;
+    let current = json!(latest.workspace);
+    match patch(
+        &base,
+        &current,
+        &draft,
+        latest.updates_keep_omitted == Some(true),
+    ) {
+        Err(k) => Ok(json!({"conflict":k,"current":current})),
+        Ok(body) => {
+            if body != json!({}) {
+                r::patch_workspaces_id(&id, &Default::default())
+                    .json(&json!({"workspace":body}))
+                    .send(&api)
+                    .await?;
+            }
+            Ok(Value::Null)
+        }
+    }
+}
+
+#[tokio::test]
+async fn each_workspace_form_sends_just_its_changes_and_never_replays_a_refusal() {
+    use super::test_server::{TestServer, reply};
+    let initial = json!({"id":"w","description":"original","name":"shop"});
+    for draft in [
+        json!({"description":"Mission","workingDirectory":"/work","selfLearningLoopNote":"Learn","name":"store"}),
+        json!({"autoAllowedTools":[],"allowAllCommands":true,"clearContextDefault":false}),
+        json!({"notificationSettings":{"taskCreated":true,"taskStatusUpdated":false,"agentNeedsInput":true,"taskReceivedMessage":false,"channels":["email"]}}),
+        json!({"inputSendDelaySeconds":0}),
+    ] {
+        for refuse in [false, true] {
+            let server=TestServer::start(move|req|match req.method.as_str(){
+                "GET"=>reply("200 OK",&[],r#"{"workspace":{"id":"w","description":"original","name":"shop","icon":"updated"},"updatesKeepOmitted":true}"#),
+                _ if refuse=>reply("403 Forbidden",&[],r#"{"error":{"message":"access revoked"}}"#),
+                _=>reply("200 OK",&[],r#"{"workspace":{"id":"w"}}"#)
+            }).await;
+            let result = save_settings(
+                Api::new(&server.url).unwrap(),
+                "w".into(),
+                initial.clone(),
+                draft.clone(),
+            )
+            .await;
+            assert_eq!(result.is_err(), refuse, "{result:?}");
+            let seen = server.seen.lock().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert!(seen.iter().all(|r| r.target == "/api/v1/workspaces/w"));
+            assert_eq!(seen[1].method, "PATCH");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&seen[1].body).unwrap(),
+                json!({"workspace":draft})
+            );
+        }
+    }
+}
+
 fn commit(t: &mut Desktop, id: String, base: Value, draft: Value, cx: &mut Cx) {
     t.save(
-        move |api| async move {
-            let latest = r::get_workspaces_id(&id).send(&api).await?;
-            let current = json!(latest.workspace);
-            match patch(
-                &base,
-                &current,
-                &draft,
-                latest.updates_keep_omitted == Some(true),
-            ) {
-                Err(k) => Ok(json!({"conflict":k,"current":current})),
-                Ok(body) => {
-                    if body != json!({}) {
-                        r::patch_workspaces_id(&id, &Default::default())
-                            .json(&json!({"workspace":body}))
-                            .send(&api)
-                            .await?;
-                    }
-                    Ok(Value::Null)
-                }
-            }
-        },
+        move |api| save_settings(api, id, base, draft),
         |t, data, cx| {
             if let Some(k) = data["conflict"].as_str() {
                 t.work.set("conflict", k);
@@ -401,12 +469,164 @@ fn command_scope_preserves_colons_and_marks_unrestricted_tools() {
     assert_eq!(allowed_tool("shell:echo x:y"), ("shell", "echo x:y"));
 }
 
+fn section_title(label: &str, p: Palette) -> Div {
+    ui::rows::tracked(&label.to_uppercase(), 10., 1., p.quiet, FontWeight::BOLD).ml(px(4.))
+}
+fn section(p: Palette) -> Div {
+    column()
+        .mt(px(16.))
+        .border_t_1()
+        .border_color(rgb(if p.stage == 0xffffff {
+            0xf3f4f6
+        } else {
+            p.line
+        }))
+        .pt(px(32.))
+}
+fn switch_track(on: bool, p: Palette) -> Div {
+    let dark = p.stage == ui::theme::DARK.stage;
+    let (fill, line, knob) = match (dark, on) {
+        (true, true) => (p.accent, p.accent, p.stage),
+        (false, true) => (p.ink, p.ink, p.stage),
+        (true, false) => (p.rail, p.idle, p.quiet),
+        _ => (p.line, p.rail, p.stage),
+    };
+    div()
+        .relative()
+        .flex_none()
+        .w(px(44.))
+        .h(px(24.))
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(line))
+        .bg(rgb(fill))
+        .child(ui::motion::Thumb(on, knob))
+}
+fn preference_row(
+    key: &'static str,
+    label: &'static str,
+    field: String,
+    on: bool,
+    disabled: bool,
+    p: Palette,
+    cx: &Cx,
+) -> Div {
+    let dark = p.stage == ui::theme::DARK.stage;
+    let warning = key == "allowAllCommands";
+    let automation = warning || key == "clearContextDefault";
+    let path = match label {
+        "Task Created" => "M12 4v16m8-8H4",
+        "Status Update" => "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z",
+        "New Message" => {
+            "M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"
+        }
+        "Agent Needs You" => {
+            "M12 8v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
+        }
+        "Agent Connection" => "M8 10H5a4 4 0 000 8h4m6-12h4a4 4 0 010 8h-3M8 14l8-4",
+        "Clear context before each task" => {
+            "M8 20H20 M14.5 4.5l5 5a1.5 1.5 0 010 2.12l-7.4 7.4a1.5 1.5 0 01-2.12 0l-5-5a1.5 1.5 0 010-2.12l7.4-7.4a1.5 1.5 0 012.12 0z M8 9l7 7"
+        }
+        _ => "M13 10V3L4 14h7v7l9-11h-7z",
+    };
+    let mut words = column().flex_1().min_w_0().gap(px(2.)).child(
+        text(
+            label,
+            12.,
+            16.,
+            if automation {
+                p.ink
+            } else if dark {
+                0xe4e4e7
+            } else {
+                0x364153
+            },
+        )
+        .font_weight(FontWeight::BOLD),
+    );
+    if warning {
+        words = words.child(
+            text(
+                "WARNING: AGENT WILL NOT ASK FOR PERMISSION",
+                10.,
+                15.,
+                if dark { 0xff6467 } else { 0xe7000b },
+            )
+            .font_weight(FontWeight::BOLD)
+            .whitespace_normal(),
+        )
+    } else if automation {
+        words=words.child(text("New tasks start with this on. Before handing a task over, AgentRQ sends /clear to the agent's terminal, so it reads the task without the previous one still in its context. Ignored when this workspace has no running Claude Code session.",10.,16.25,p.muted).whitespace_normal())
+    }
+    let border = match (dark, warning) {
+        (true, true) => 0x402226,
+        (false, true) => 0xffe2e2,
+        (true, false) => 0x3f3f46,
+        _ => 0xf3f4f6,
+    };
+    let fill = match (dark, warning) {
+        (true, true) => 0x23191c,
+        (false, true) => 0xfffbfb,
+        (true, false) => 0x202023,
+        _ => 0xf9fafb,
+    };
+    let content = row()
+        .flex_1()
+        .min_w_0()
+        .gap(px(16.))
+        .p(px(if automation { 24. } else { 16. }))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(border))
+        .bg(rgb(fill))
+        .child(
+            row()
+                .flex_none()
+                .justify_center()
+                .size(px(if automation { 42. } else { 34. }))
+                .rounded(px(4.))
+                .bg(rgb(p.stage))
+                .border_1()
+                .border_color(rgb(border))
+                .shadow(ui::theme::shadow_sm())
+                .child(icon(
+                    &format!(r#"<path stroke-width="2" d="{path}"/>"#),
+                    if automation { 20. } else { 16. },
+                    if warning { 0xfb2c36 } else { p.ink },
+                )),
+        )
+        .child(words)
+        .child(switch_track(on, p));
+    if disabled {
+        return div().flex().opacity(0.6).child(content);
+    }
+    div().child(
+        button(key, label, p, cx, move |t, _, _| {
+            t.work.set(&field, (!on).to_string())
+        })
+        .role(gpui::Role::Switch)
+        .aria_toggled(if on {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .w_full()
+        .child(content.hover(move |d| {
+            d.bg(rgb(if warning {
+                if dark { 0x301e20 } else { 0xfff5f5 }
+            } else {
+                p.hover
+            }))
+        })),
+    )
+}
+
 /// This workspace's pop-ups held back on this device for a while.
 fn silence_toasts(t: &mut Desktop, id: &str, p: Palette, cx: &mut Cx) -> Div {
     use crate::screens::account_notifications as notices;
-    let mut card = column()
+    let mut card = section(p)
         .gap(px(8.))
-        .child(caption("Silence Toasts On This Device", p));
+        .child(section_title("Silence Toasts On This Device", p).mb(px(8.)));
     let workspace = id.to_owned();
     if let Some(text) = notices::silenced(&t.profile, id, cx) {
         return card.child(hint(text, p)).child(chip(
@@ -424,16 +644,7 @@ fn silence_toasts(t: &mut Desktop, id: &str, p: Palette, cx: &mut Cx) -> Div {
     for (kind, label) in notices::kinds() {
         let key = format!("silence-{kind}");
         let on = t.work.enabled(&key, true);
-        card = card.child(ui::forms::Toggle::Switch.render(
-            kind,
-            label,
-            on,
-            p,
-            cx.processor(move |t, next: bool, _, cx| {
-                t.work.set(&key, next.to_string());
-                cx.notify()
-            }),
-        ));
+        card = card.child(preference_row(kind, label, key, on, false, p, cx));
     }
     let minutes = t.work.get("silence-minutes").parse::<i64>().unwrap_or(30);
     let picked = notices::DURATIONS
@@ -567,12 +778,13 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
         .clone();
     let fork = !string(&base, "forkOfId").is_empty();
     let mut body = column().gap(px(16.));
+    let mut delivery = actions().gap(px(12.));
     let mut draft = json!({});
     let dev = &data["device"];
     if tab == "notifications" {
         let key = format!("alerts:{id}");
         let on = t.work.enabled("desktop", string(dev, &key) != "false");
-        body = body.child(chip(
+        delivery = delivery.child(chip(
             if on {
                 "Desktop Alerts On"
             } else {
@@ -602,7 +814,7 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
         let open = t.work.enabled("voice-menu", false);
         let mut selector = column()
             .gap(px(8.))
-            .child(caps("Voice Input Language", p.quiet))
+            .child(caption("Voice Input Language", p))
             .child(
                 button(
                     "voice-language",
@@ -614,13 +826,13 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                     },
                 )
                 .max_w(px(320.))
-                .h(px(40.))
+                .h(px(42.))
                 .px(px(12.))
                 .border_1()
                 .border_color(rgb(p.line))
-                .child(text(name.clone(), 13., 20., p.ink).flex_1())
+                .child(text(name.clone(), 14., 20., p.ink).flex_1())
                 .child(icon(
-                    r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                    r#"<path stroke-width="2" d="M6 9l6-6 6 6M6 15l6 6 6-6"/>"#,
                     14.,
                     p.quiet,
                 )),
@@ -679,30 +891,19 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
         }
     }
     // Forks inherit server settings. Device controls above remain independent.
-    let setting = |key: &'static str, label: &'static str, initial: bool| {
-        if fork {
-            return row()
-                .justify_between()
-                .opacity(0.6)
-                .child(caption(label, p))
-                .child(hint(if initial { "On" } else { "Off" }, p));
-        }
-        let on = t.work.enabled(label, initial);
-        row().child(ui::forms::Toggle::Switch.render(
-            key,
-            label,
-            on,
-            p,
-            cx.processor(move |t, value: bool, _, cx| {
-                t.work.set(label, value.to_string());
-                cx.notify()
-            }),
-        ))
-    };
     match tab {
         "automations" => {
-            body = body.child(actions().justify_between().child(caption("Auto-Allow List", p)))
-                .child(hint("These tools will execute autonomously without requiring manual confirmation. Trusted tools speed up execution significantly.",p));
+            let count = list(&base, "autoAllowedTools")
+                .iter()
+                .filter(|v| {
+                    fork || !t
+                        .work
+                        .enabled(&format!("remove:{}", v.as_str().unwrap_or_default()), false)
+                })
+                .count();
+            body=body.child(row().justify_between().child(section_title("Auto-Allow List",p))
+                .child(text(format!("{count} ACTIVE"),9.,14.,p.quiet).font_weight(FontWeight::BOLD).px(px(8.)).py(px(2.)).border_1().border_color(rgb(p.line)).bg(rgb(p.hover)).rounded(px(4.))))
+                .child(text("These tools will execute autonomously without requiring manual confirmation. Trusted tools speed up execution significantly.",11.,17.875,p.muted).font_weight(FontWeight::MEDIUM).px(px(4.)).whitespace_normal());
             let mut tools = vec![];
             for tool in list(&base, "autoAllowedTools") {
                 let name = tool.as_str().unwrap_or_default();
@@ -731,11 +932,12 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 }
                 body = body.child(item.when(fork, |d| d.opacity(0.6)));
             }
-            body = body.child(caption(format!("{} Active", tools.len()), p));
             if tools.is_empty() {
-                body=body.child(column().items_center().p(px(32.)).gap(px(8.)).rounded(px(4.)).border_1().border_dashed().border_color(rgb(p.rail))
-                    .child(caption("No tools auto-approved",p))
-                    .child(hint("Tools appear here when you select 'Allow All' during a task execution.",p)))
+                body=body.child(column().items_center().py(px(64.)).px(px(32.)).rounded(px(4.)).border_2().border_dashed().border_color(rgb(if t.dark{0x27272a}else{0xf3f4f6})).bg(rgb(if t.dark{0x19191c}else{0xfdfdfe}))
+                    .child(row().justify_center().size(px(48.)).rounded_full().bg(rgb(p.stage)).border_1().border_color(rgb(p.line)).shadow(ui::theme::shadow_sm()).mb(px(16.))
+                    .child(icon(r#"<path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>"#,24.,p.line)))
+                    .child(section_title("No tools auto-approved",p))
+                    .child(text("Tools appear here when you select 'Allow All' during a task execution.",11.,16.5,p.muted).font_weight(FontWeight::MEDIUM).mt(px(8.)).whitespace_normal().text_center()))
             }
             if tools.len() != list(&base, "autoAllowedTools").len() {
                 draft["autoAllowedTools"] = json!(tools)
@@ -744,54 +946,89 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 ("allowAllCommands", "YOLO Mode (Execute All)"),
                 ("clearContextDefault", "Clear context before each task"),
             ] {
-                let yolo = k == "allowAllCommands";
-                body=body.child(column().p(px(24.)).gap(px(4.)).border_1().border_color(rgb(p.line)).rounded(px(4.))
-                    .child(setting(k, label, base[k] == true))
-                    .child(if yolo {text("Warning: Agent will not ask for permission",10.,15.,if t.dark{0xff6467}else{0xe7000b}).font_weight(FontWeight::BOLD)}
-                        else {hint("New tasks start with this on. Before handing a task over, AgentRQ sends /clear to the agent's terminal, so it reads the task without the previous one still in its context. Ignored when this workspace has no running Claude Code session.",p)}));
+                body = body.child(section(p).child(preference_row(
+                    k,
+                    label,
+                    label.into(),
+                    t.work.enabled(label, base[k] == true),
+                    fork,
+                    p,
+                    cx,
+                )));
                 if !t.work.get(label).is_empty() {
                     draft[k] = json!(t.work.enabled(label, false))
                 }
             }
         }
         "notifications" => {
-            body = body.child(link(
-                if base["slack"]["installed"] == true {
-                    "Slack Active"
-                } else {
-                    "Setup Slack"
-                },
-                format!("/workspaces/{id}/settings?tab=slack"),
-                p,
-                cx,
-            ));
-            body = body.child(caption("Event Triggers", p));
-            let mut events = base["notificationSettings"].clone();
-            if !events.is_object() {
-                events = json!({})
-            }
+            body = body.child(section_title("Event Triggers", p).mt(px(1.)));
+            let mut triggers = column().gap(px(8.));
+            let initial = notification_form(&base["notificationSettings"]);
+            let mut events = initial.clone();
             for (k, label) in EVENTS {
-                body = body.child(setting(k, label, events[k] == true));
-                if !t.work.get(label).is_empty() {
+                triggers = triggers.child(preference_row(
+                    k,
+                    label,
+                    label.into(),
+                    t.work.enabled(label, events[k] == true),
+                    fork,
+                    p,
+                    cx,
+                ));
+                if t.work.enabled(label, initial[k] == true) != (initial[k] == true) {
                     events[k] = json!(t.work.enabled(label, false))
                 }
             }
             let mut channels = list(&events, "channels").to_vec();
             let email = channels.contains(&json!("email"));
-            body = body.child(caption("Delivery Channels", p)).child(setting(
-                "email",
-                "Email Delivery",
-                email,
-            ));
+            let enabled = t.work.enabled("Email Delivery", email);
+            let email_choice = if fork {
+                div().child(hint(
+                    if enabled {
+                        "Email Delivery On"
+                    } else {
+                        "Email Delivery Off"
+                    },
+                    p,
+                ))
+            } else {
+                div().child(chip("Email Delivery", enabled, p, cx, move |t, _, _| {
+                    t.work.set("Email Delivery", (!enabled).to_string())
+                }))
+            };
+            body = body.child(triggers).child(
+                section(p)
+                    .gap(px(16.))
+                    .child(section_title("Delivery Channels", p))
+                    .child(
+                        actions()
+                            .gap(px(12.))
+                            .child(email_choice)
+                            .child(link(
+                                if base["slack"]["installed"] == true {
+                                    "Slack Active"
+                                } else {
+                                    "Setup Slack"
+                                },
+                                format!("/workspaces/{id}/settings?tab=slack"),
+                                p,
+                                cx,
+                            ))
+                            .child(delivery),
+                    ),
+            );
             if t.work.enabled("Email Delivery", email) != email {
                 if email {
                     channels.retain(|c| c != "email")
                 } else {
                     channels.push(json!("email"))
                 }
-                events["channels"] = json!(channels)
+                events["channels"] = json!(channels);
+                events["channelSwitches"] = json!({"email":enabled});
             }
-            draft["notificationSettings"] = events;
+            if events != initial {
+                draft["notificationSettings"] = events;
+            }
             body = body.child(silence_toasts(t, id, p, cx));
         }
         "input" => {
@@ -806,28 +1043,60 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 } else {
                     format!("{n}s")
                 };
-                if fork {
-                    let selected = n.to_string() == delay;
-                    options = options.child(
-                        caption(label, p)
-                            .px(px(10.))
-                            .py(px(6.))
+                let selected = t.work.or("delay", &delay) == n.to_string();
+                let option = row()
+                    .gap(px(6.))
+                    .px(px(10.))
+                    .h(px(31.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(if selected { p.ink } else { p.line }))
+                    .when(selected, |d| d.bg(rgb(p.hover)))
+                    .child(
+                        row()
+                            .size(px(12.))
+                            .justify_center()
+                            .rounded_full()
                             .border_1()
-                            .border_color(rgb(if selected { p.ink } else { p.line }))
-                            .opacity(if selected { 0.6 } else { 0.3 }),
+                            .border_color(rgb(if selected { p.ink } else { p.rail }))
+                            .when(selected, |d| {
+                                d.child(div().size(px(6.)).rounded_full().bg(rgb(p.ink)))
+                            }),
+                    )
+                    .child(
+                        text(
+                            label.clone(),
+                            11.,
+                            16.5,
+                            if selected { p.ink } else { p.button },
+                        )
+                        .font_weight(if selected {
+                            FontWeight::BOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        }),
                     );
+                if fork {
+                    options = options.child(option.opacity(0.6));
                 } else {
-                    options =
-                        options.child(choice(t, "delay", label, n.to_string(), &delay, p, cx));
+                    options = options.child(
+                        button(format!("delay-{n}"), label, p, cx, move |t, _, _| {
+                            t.work.set("delay", n.to_string())
+                        })
+                        .role(gpui::Role::RadioButton)
+                        .aria_toggled(if selected {
+                            gpui::Toggled::True
+                        } else {
+                            gpui::Toggled::False
+                        })
+                        .child(option),
+                    );
                 }
             }
-            body = body
-                .child(caption("Message Send Delay", p))
+            body=body.child(column().gap(px(8.)).my(px(16.))
+                .child(row().mb(px(20.)).child(caption("Message Send Delay",p)).child(div().flex_1().h(px(1.)).bg(rgb(p.line))))
                 .child(options)
-                .child(hint(
-                    "Hold sent messages for a countdown before delivery, with a chance to cancel.",
-                    p,
-                ));
+                .child(hint("Hold sent messages for a countdown before delivery, with a chance to cancel.",p)));
             if let Ok(n) = t.work.get("delay").parse::<i64>() {
                 draft["inputSendDelaySeconds"] = json!(n)
             }
@@ -855,41 +1124,45 @@ fn storage(t: &mut Desktop, id: &str, dev: &Value, p: Palette, cx: &mut Cx) -> D
         .and_then(Value::as_str)
         .or_else(|| dev["retention"].as_str())
         .unwrap_or("0");
-    let mut body = column().p(px(24.)).gap(px(16.)).border_1().border_color(rgb(p.rail)).rounded(px(4.))
-        .child(caption("This device only",p))
-        .child(ui::forms::Toggle::Switch.render("cache","Keep a copy on this device",on,p,cx.processor(move |t, next:bool, _, cx|{
-            t.work.set("cache",next.to_string());
-            t.dispatch(Command::Device(json!({(cache.clone()):next.to_string()})));
-            t.work.refresh();cx.notify()
-        })))
-        .child(hint("Tasks you open are kept locally so lists appear instantly and you can search their titles and descriptions without a connection.",p))
-        .child(hint("This choice is not shared with your other devices, and the server is always what an open task shows.",p));
+    let label = "Keep a copy on this device";
+    let mut body=column().p(px(24.)).gap(px(16.)).border_1().border_dashed().border_color(rgb(p.rail)).rounded(px(4.))
+        .bg(rgb(if t.dark{0x1d1d20}else{0xfdfdfe}))
+        .child(row().items_start().gap(px(16.))
+            .child(column().flex_1().min_w_0().gap(px(6.))
+                .child(actions().gap(px(8.)).child(text(label,14.,20.,p.ink).font_weight(FontWeight::BOLD).whitespace_normal())
+                .child(ui::rows::tracked("THIS DEVICE ONLY",9.,0.45,p.muted,FontWeight::BLACK).py(px(2.)).px(px(6.)).border_1().border_color(rgb(p.rail)).rounded(px(3.))))
+                .child(text("Tasks you open are kept locally so lists appear instantly and you can search their titles and descriptions without a connection.",11.,18.,p.button).font_weight(FontWeight::MEDIUM).whitespace_normal())
+                .child(hint("This choice is not shared with your other devices, and the server is always what an open task shows.",p)))
+            .child(button("cache",label,p,cx,move|t,_,_|{
+                t.work.set("cache",(!on).to_string());
+                t.dispatch(Command::Device(json!({(cache.clone()):(!on).to_string()})));
+                t.work.refresh()
+            }).mt(px(4.)).role(gpui::Role::Switch).aria_toggled(if on{gpui::Toggled::True}else{gpui::Toggled::False}).child(switch_track(on,p))));
     if on {
-        let mut line = actions();
-        for n in [0, 7, 30, 90] {
-            let key = retention.clone();
-            line = line.child(chip(
-                if n == 0 {
-                    "Until I clear it".into()
-                } else {
-                    format!("{n} days")
-                },
-                t.work.or("retention", days) == n.to_string(),
-                p,
-                cx,
-                move |t, _, _| {
-                    t.work.set("retention", n.to_string());
-                    t.dispatch(Command::Device(json!({(key.clone()):n.to_string()})));
-                    t.work.refresh()
-                },
-            ));
-        }
-        body=body.child(caption("Keep tasks for",p)).child(line)
-            .child(hint("Counted from the last time you opened a task, not from when it was written — so anything you keep coming back to stays.",p));
+        let choices = ["Until I clear it", "7 days", "30 days", "90 days"];
+        let current = t.work.or("retention", days);
+        let selected = ["0", "7", "30", "90"]
+            .iter()
+            .position(|v| *v == current)
+            .unwrap_or(0);
+        let change = cx.processor(move |t: &mut Desktop, i: usize, _, cx| {
+            let days = ["0", "7", "30", "90"][i];
+            t.work.set("retention", days);
+            t.dispatch(Command::Device(json!({(retention.clone()):days})));
+            t.work.refresh();
+            cx.notify()
+        });
+        body=body.child(column().gap(px(8.)).border_t_1().border_color(rgb(p.line)).pt(px(12.))
+            .child(caption("Keep tasks for",p))
+            .child(ui::forms::segmented("retention","Keep tasks for",choices.into_iter().map(ui::forms::Segment::from).collect(),selected,ui::forms::SegmentStyle::Default,p,change))
+            .child(hint("Counted from the last time you opened a task, not from when it was written — so anything you keep coming back to stays.",p)));
     }
     let ws = id.to_owned();
     body = body.child(
         actions()
+            .pt(px(12.))
+            .border_t_1()
+            .border_color(rgb(p.line))
             .justify_between()
             .child(hint(
                 format!(
@@ -910,7 +1183,11 @@ fn storage(t: &mut Desktop, id: &str, dev: &Value, p: Palette, cx: &mut Cx) -> D
                 }),
             )),
     );
-    if !on {
+    if !on
+        || !list(dev, "tasks")
+            .iter()
+            .any(|task| task["workspaceId"] == id)
+    {
         return body;
     }
     body = body.child(field_row(t, "Search cached tasks", "", 1, p, cx));
