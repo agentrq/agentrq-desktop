@@ -2104,6 +2104,7 @@ impl Desktop {
                 row().child(text("Id", 12., 16., p.muted).w(px(58.))).child(
                     ui::copy::button("copy-id", "Copy note ID", id.clone(), p)
                         .caption(id.clone())
+                        .font_family(ui::fonts::system_mono())
                         .icon_size(0.)
                         .gap_0()
                         .text_size(px(12.))

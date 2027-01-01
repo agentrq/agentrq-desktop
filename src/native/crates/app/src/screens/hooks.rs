@@ -112,6 +112,34 @@ fn upload(_o: &mut Ops, key: String, cx: &mut Cx) {
     })
     .detach()
 }
+fn outcome(status: &str, muted: u32) -> (String, u32) {
+    let color = match status {
+        "published" => 0x00bc7d,
+        "failed" => 0xfb2c36,
+        "rejected" => 0xfe9a00,
+        _ => muted,
+    };
+    let mut chars = status.chars();
+    let mut label = chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().collect());
+    label.push_str(chars.as_str());
+    (label, color)
+}
+
+#[std::prelude::v1::test]
+fn request_outcomes_distinguish_failure_from_rejection() {
+    for (status, label, color) in [
+        ("published", "Published", 0x00bc7d),
+        ("failed", "Failed", 0xfb2c36),
+        ("rejected", "Rejected", 0xfe9a00),
+        ("waiting", "Waiting", 42),
+        ("", "", 42),
+    ] {
+        assert_eq!(outcome(status, 42), (label.to_owned(), color));
+    }
+}
+
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let data = o.data.clone();
     let p = o.p;
@@ -124,7 +152,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .mb(px(24.))
                 .child(o.title(
                     "Events",
-                    "Outside services call a hook’s URL to turn requests into events.",
+                    "Outside services call a hook's URL; the hook turns the request into events.",
                 ))
                 .child(
                     o.primary(if o.narrow { "+" } else { "+  New registration" }, cx, new)
@@ -203,7 +231,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         grow()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(p.quiet))
+                            .text_color(rgb(if on {
+                                p.ink
+                            } else if p.stage == ui::theme::DARK.stage {
+                                p.muted
+                            } else {
+                                p.quiet
+                            }))
                             .child(name(v)),
                     )
                     // Kept when empty, so a mark arriving moves nothing.
@@ -240,27 +274,18 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .child(
                         line()
                             .w(px(if o.narrow { 96. } else { 144. }))
+                            .gap(px(6.))
                             .when(!o.narrow, |r| r.pl(px(12.)))
+                            .when(o.narrow, |r| r.justify_end())
                             .when(last.is_null(), |r| {
                                 r.child(text("No request yet", 11., 16., p.muted))
                             })
                             .when(!last.is_null(), |r| {
-                                r.child(div().size(px(6.)).rounded_full().bg(rgb(
-                                    if last["status"] == "published" {
-                                        0x00bc7d
-                                    } else {
-                                        p.muted
-                                    },
-                                )))
-                                .when(!o.narrow, |r| {
-                                    r.child(o.note(s(&last["status"]).to_owned()).truncate())
-                                })
-                                .child(text(
-                                    age(&last["receivedAt"]),
-                                    11.,
-                                    16.,
-                                    p.muted,
-                                ))
+                                let (label, color) = outcome(s(&last["status"]), p.muted);
+                                r.child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+                                    .when(!o.narrow, |r| r.child(o.note(label).truncate()))
+                                    .when(o.narrow, |r| r.justify_between())
+                                    .child(text(age(&last["receivedAt"]), 11., 16., p.muted))
                             }),
                     ),
             )

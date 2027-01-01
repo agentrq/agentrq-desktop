@@ -694,7 +694,7 @@ fn draft(tree: &Value) -> Option<String> {
             (a["role"] == "MultilineTextInput"
                 && matches!(
                     a["label"].as_str(),
-                    Some("Mission" | "Comment" | "Guidelines")
+                    Some("Mission" | "Mission Description" | "Comment" | "Guidelines")
                 ))
                 || a["role"] == "TextInput"
                     && a["label"].as_str().is_some_and(|s| {

@@ -214,6 +214,8 @@ impl Ops {
                 for &h in chunk {
                     let k = id(h);
                     let selected = self.item["hookId"] == k;
+                    let dark = p.stage == ui::theme::DARK.stage;
+                    let mark = if dark { 0xe4e4e7 } else { p.ink };
                     cards = cards.child(
                         self.action(format!("hook-{k}"), "", cx, move |o, _| {
                             if selected {
@@ -234,7 +236,13 @@ impl Ops {
                         .h_auto()
                         .font_weight(FontWeight::NORMAL)
                         .border_1()
-                        .border_color(rgb(if selected { self.p.ink } else { self.p.line }))
+                        .border_color(rgb(if selected {
+                            mark
+                        } else if dark {
+                            p.rail
+                        } else {
+                            p.line
+                        }))
                         .rounded(px(8.))
                         .child(
                             div()
@@ -244,7 +252,7 @@ impl Ops {
                                 .rounded_full()
                                 .border_1()
                                 .border_color(rgb(self.p.rail))
-                                .when(selected, |d| d.bg(rgb(self.p.ink))),
+                                .when(selected, |d| d.border_4().border_color(rgb(mark))),
                         )
                         .child(hooks::tile(h, s(&h["name"]), false, self.p))
                         .child(
@@ -284,7 +292,9 @@ impl Ops {
                                     .mt(px(2.)),
                                 ),
                         )
-                        .when(selected, |d| d.bg(rgb(self.p.hover))),
+                        .when(selected, |d| {
+                            d.bg(rgba(if dark { 0x27272a99 } else { 0xf9fafbff }))
+                        }),
                     )
                 }
                 for _ in chunk.len()..self.columns {
