@@ -569,7 +569,8 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
     let open = path.clone();
     let (done, total, rejected) = totals(project);
     let fraction = done.min(total) as f32 / total.max(1) as f32;
-    let hover = p.p.hover;
+    let palette = p.p.on(ui::theme::Interaction::ProjectRow);
+    let (fill, alpha) = palette.hover_layer();
     let lead = s(&project["lead"]["name"]);
     div().child(
         div()
@@ -587,8 +588,9 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
             .gap(px(12.))
             .rounded(px(6.))
             .cursor_pointer()
-            .hover(move |d| d.bg(rgb(hover)))
-            .focus_visible(move |d| d.bg(rgb(hover)))
+            .hover(|s| s)
+            .child(ui::motion::control(palette, 6.))
+            .focus_visible(move |d| d.bg(rgb(fill).alpha(alpha)))
             .child(
                 div()
                     .flex()

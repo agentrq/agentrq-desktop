@@ -730,7 +730,7 @@ impl Desktop {
                     button(
                         "projects-pro",
                         "Projects",
-                        p.on(theme::Interaction::Navigation),
+                        p.selectable(active, theme::Interaction::Navigation),
                         cx,
                         |t, w, _| {
                             t.pro_size = w.viewport_size();

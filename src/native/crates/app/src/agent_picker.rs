@@ -12,7 +12,7 @@ use ui::{
     icons::icon,
     rows::text,
     scale::px,
-    theme::{DARK, Palette},
+    theme::{DARK, Interaction, Palette},
 };
 
 const TERMINAL: &str = "claude-code";
@@ -803,16 +803,7 @@ fn row() -> Div {
     div().flex().items_center().min_w_0()
 }
 fn button(id: String, label: String, p: Palette) -> Stateful<Div> {
-    ui::scale::target(row(), id)
-        .role(Role::Button)
-        .aria_label(label)
-        .cursor_pointer()
-        .focusable()
-        .tab_stop(true)
-        .flex_none()
-        .rounded(px(6.))
-        .hover(move |s| s.bg(rgb(p.hover)))
-        .focus_visible(ui::rows::focus_ring)
+    ui::rows::pressable(id, label, p).flex_none()
 }
 fn header(p: Palette) -> Div {
     row()
@@ -884,8 +875,9 @@ impl Picker {
             .join(" · ");
             let key = id.clone();
             let tile = if dark { 0x27272a } else { 0xffffff };
+            let palette = p.selectable(active || disabled.is_some(), Interaction::AgentRail);
             rail = rail.child(
-                button(format!("agent-{id}"), tip.clone(), p)
+                button(format!("agent-{id}"), tip.clone(), palette)
                     .role(Role::RadioButton)
                     .aria_selected(active)
                     .tooltip(ui::tooltip::title(tip.clone()))
@@ -939,8 +931,9 @@ impl Picker {
             );
         }
         if self.disabled("acp").is_none() {
+            let palette = p.selectable(self.adding, Interaction::AgentRail);
             rail = rail.child(
-                button("add-agent".into(), "Add an agent".into(), p)
+                button("add-agent".into(), "Add an agent".into(), palette)
                     .aria_expanded(self.adding)
                     .size(px(35.))
                     .justify_center()
@@ -975,7 +968,8 @@ impl Picker {
     ) -> Stateful<Div> {
         let p = self.palette;
         let value = id.to_owned();
-        button(format!("{key}-{id}"), label.to_owned(), p)
+        let palette = p.selectable(active, Interaction::Row);
+        button(format!("{key}-{id}"), label.to_owned(), palette)
             .role(Role::RadioButton)
             .aria_selected(active)
             .h(px(28.))
@@ -1012,8 +1006,9 @@ impl Picker {
         }
         for (id, name) in options {
             let key = id.clone();
+            let palette = p.on(Interaction::Row);
             list = list.child(
-                button(format!("catalogue-{id}"), name.clone(), p)
+                button(format!("catalogue-{id}"), name.clone(), palette)
                     .h(px(28.))
                     .px(px(8.))
                     .gap(px(10.))

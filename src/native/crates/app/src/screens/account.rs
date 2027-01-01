@@ -1316,7 +1316,11 @@ impl Page {
             } else {
                 self.p.quiet
             };
-            let hover = self.p.hover;
+            let palette = self.p.on(if danger {
+                ui::theme::Interaction::Danger
+            } else {
+                ui::theme::Interaction::Menu
+            });
             let svg = super::account_icons::path(id);
             menu = menu.child(
                 div()
@@ -1335,7 +1339,9 @@ impl Page {
                     .gap(px(12.))
                     .px(px(16.))
                     .rounded(px(4.))
-                    .when(!active, |d| d.hover(move |d| d.bg(rgb(hover))))
+                    .when(!active, |d| {
+                        d.hover(|s| s).child(ui::motion::control(palette, 4.))
+                    })
                     .when(active, |d| {
                         d.bg(rgb(if danger {
                             0xe7000b
@@ -1344,7 +1350,7 @@ impl Page {
                         } else {
                             self.p.ink
                         }))
-                        .shadow(ui::theme::shadow_sm())
+                        .shadow(palette.settings_shadow())
                     })
                     .child(ui::icons::icon(
                         &format!("<path stroke-width=\"2\" d=\"{svg}\"/>"),
