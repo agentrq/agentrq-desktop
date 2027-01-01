@@ -446,6 +446,7 @@ pub(crate) fn page(
             }
             .into(),
             picker: String::new(),
+            workspace_trigger: cx.focus_handle().tab_stop(true),
             selects: HashMap::new(),
             target: None,
             panel: String::new(),
@@ -592,6 +593,7 @@ struct Ops {
     error: String,
     tab: String,
     picker: String,
+    workspace_trigger: FocusHandle,
     selects: HashMap<String, Entity<ui::forms::Select>>,
     target: Option<Entity<event_detail::TargetPicker>>,
     panel: String,

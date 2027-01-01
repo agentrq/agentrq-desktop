@@ -2469,6 +2469,7 @@ impl Desktop {
             chip,
         );
         let tip = format!("{name} · {chip_label}");
+        let picking = self.popup == Some(Popup::Agent);
         let anchor = self.agent_anchor.clone();
         let picker = button(
             "pick-agent",
@@ -2481,17 +2482,23 @@ impl Desktop {
                 }
             },
         )
+        .debug_selector(|| "agent-chip".into())
         .opener(
             self.popup == Some(Popup::Agent),
             cx.listener(Desktop::close_menu),
         )
         .when(sending, |d| d.opacity(0.4))
-        .tooltip(ui::tooltip::title(tip.clone()))
+        .when(!picking, |d| d.tooltip(ui::tooltip::title(tip.clone())))
         .rounded(px(4.))
         .h(px(24.))
-        .px(px(5.))
+        .pl(px(if layout.phone { 5. } else { 6. }))
+        .pr(px(if layout.phone { 5. } else { 4. }))
         .gap(px(6.))
-        .bg(rgb(chip))
+        .bg(rgb(if picking {
+            if self.dark { 0x3f3f46 } else { 0xe5e7eb }
+        } else {
+            chip
+        }))
         .child(
             div()
                 .on_children_prepainted(move |children, _, _| {
@@ -2509,7 +2516,13 @@ impl Desktop {
             )
         })
         .when(!layout.phone, |d| {
-            let color = if self.dark { 0xd4d4d8 } else { 0x4a5565 };
+            let color = if picking {
+                p.ink
+            } else if self.dark {
+                0xd4d4d8
+            } else {
+                0x4a5565
+            };
             d.child(
                 text(chip_label, 10., 15., color)
                     .font_weight(FontWeight::SEMIBOLD)
@@ -2517,7 +2530,11 @@ impl Desktop {
                     .truncate(),
             )
             .child(icon(
-                r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                if picking {
+                    r#"<path stroke-width="2.5" d="M5 15l7-7 7 7"/>"#
+                } else {
+                    r#"<path stroke-width="2.5" d="M19 9l-7 7-7-7"/>"#
+                },
                 12.,
                 p.muted,
             ))
@@ -2563,6 +2580,9 @@ impl Desktop {
             .rounded(px(4.))
             .bg(rgb(if self.dark { p.line } else { p.stage }))
             .shadow(ui::theme::shadow_sm())
+            .when(picking, |d| {
+                d.shadow(ui::theme::ring((p.ink << 8) | 255, 1.))
+            })
             .child(field)
             .when(empty, |d| {
                 d.child(

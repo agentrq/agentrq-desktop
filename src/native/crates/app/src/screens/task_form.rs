@@ -1735,7 +1735,11 @@ fn task_tools(
                             .truncate(),
                     )
                     .child(icon(
-                        r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                        if on {
+                            r#"<path stroke-width="2.5" d="M5 15l7-7 7 7"/>"#
+                        } else {
+                            r#"<path stroke-width="2.5" d="M19 9l-7 7-7-7"/>"#
+                        },
                         12.,
                         p.muted,
                     ));
@@ -2150,7 +2154,14 @@ pub(super) fn render(
     box_ = box_
         .child(toolbar)
         .when(t.work.get("option") == "Fork", |d| {
-            d.child(options(t, &home, &target, &data, &original, p, cx))
+            d.child(
+                options(t, &home, &target, &data, &original, p, cx).on_mouse_down_out(cx.listener(
+                    |t, _, _, cx| {
+                        t.work.set("option", "");
+                        cx.notify()
+                    },
+                )),
+            )
         })
         .when(!small, |d| {
             d.child(grip(Edge::Left, width, room, p, cx)).child(grip(

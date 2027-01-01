@@ -5,6 +5,7 @@
 //! Workspace selection, launch checks and agent startup.
 use super::*;
 use crate::screens::launch_value;
+use ui::popover::Opener;
 
 pub(super) fn consented(o: &Ops) -> bool {
     o.item["consent"] == true && o.item["consentFor"] == o.item["agent"]
@@ -259,8 +260,14 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
             frame
                 .id("pick-workspace")
                 .role(Role::ComboBox)
-                .focusable()
-                .tab_stop(true)
+                .track_focus(&o.workspace_trigger)
+                .opener(
+                    false,
+                    cx.listener(|o, _, _, cx| {
+                        finish_workspace_search(o, None);
+                        cx.notify()
+                    }),
+                )
                 .focus_visible(ui::rows::focus_ring)
                 .on_key_down(cx.listener(|o, e: &KeyDownEvent, _, cx| {
                     if matches!(e.keystroke.key.as_str(), "down" | "up" | "enter" | "space") {
@@ -448,8 +455,20 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
     form.child(
         frame
             .relative()
-            .child(grow().child(field))
-            .capture_key_down(cx.listener(move |o, event: &KeyDownEvent, _, cx| {
+            .child(
+                grow()
+                    .id("workspace-query")
+                    .editable_opener(
+                        true,
+                        cx.listener(|o, _, w, cx| {
+                            finish_workspace_search(o, None);
+                            w.focus(&o.workspace_trigger, cx);
+                            cx.notify()
+                        }),
+                    )
+                    .child(field),
+            )
+            .capture_key_down(cx.listener(move |o, event: &KeyDownEvent, w, cx| {
                 match event.keystroke.key.as_str() {
                     "up" | "down" => {
                         o.selected = next_target(o.selected, count, event.keystroke.key == "down");
@@ -458,7 +477,10 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
                         }
                     }
                     "enter" if active.is_some() => finish_workspace_search(o, active.as_deref()),
-                    "escape" => finish_workspace_search(o, None),
+                    "escape" => {
+                        finish_workspace_search(o, None);
+                        w.focus(&o.workspace_trigger, cx)
+                    }
                     "tab" => {
                         finish_workspace_search(o, None);
                         cx.notify();

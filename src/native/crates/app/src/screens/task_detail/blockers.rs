@@ -246,6 +246,7 @@ impl Desktop {
             exclude.push(k.id.clone())
         }
         let demo = self.demo;
+        let opener = w.focused(cx);
         let list = cx.new(|cx| BlockerList::new(p, !demo, w, cx));
         // Search the open board immediately, including when the network is unavailable.
         let open = task_form::waitable(&self.board.tasks, &Value::Null);
@@ -256,7 +257,12 @@ impl Desktop {
             }
         });
         let owner = key.clone();
-        cx.subscribe(&list, move |t, _, event, cx| {
+        cx.subscribe_in(&list, w, move |t, _, event, w, cx| {
+            if matches!(event, Picking::Dismissed)
+                && let Some(handle) = &opener
+            {
+                w.focus(handle, cx);
+            }
             match (event, &owner) {
                 (Picking::Picked(task), Some(k)) => {
                     t.change_blocker(k.clone(), task.key.id.clone(), true, cx)

@@ -12,31 +12,46 @@ pub trait Opener: Sized {
     /// tear it down and arm a fresh click on the now-closed button. This also
     /// handles the second press of a double click on a single-shot button.
     fn opener(self, expanded: bool, close: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self;
+
+    /// Search fields keep Space for text and Enter for the highlighted result.
+    fn editable_opener(
+        self,
+        expanded: bool,
+        close: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self;
 }
 
 impl Opener for Stateful<Div> {
     fn opener(self, expanded: bool, close: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
-        let button = self.focusable().tab_stop(true).aria_expanded(expanded);
+        let close = Rc::new(close);
+        let press = close.clone();
+        self.focusable()
+            .tab_stop(true)
+            .editable_opener(expanded, move |_, w, cx| press(&(), w, cx))
+            .capture_key_down(move |e: &KeyDownEvent, w, cx| {
+                if expanded
+                    && !e.keystroke.modifiers.modified()
+                    && matches!(e.keystroke.key.as_str(), "enter" | "space" | "escape")
+                {
+                    w.prevent_default();
+                    close(&(), w, cx);
+                    cx.stop_propagation();
+                }
+            })
+    }
+
+    fn editable_opener(
+        self,
+        expanded: bool,
+        close: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self {
         // Both clicks can be dispatched against one frame. Mirror activation
         // until the next render supplies the owner's authoritative state.
         let active = Rc::new(Cell::new(expanded));
         let pointer = active.clone();
-        let keyboard = active.clone();
-        let close = Rc::new(close);
-        let press = close.clone();
-        button
+        self.aria_expanded(expanded)
             .capture_any_mouse_down(move |e, w, cx| {
                 if e.button == MouseButton::Left && pointer.replace(false) {
-                    press(&(), w, cx);
-                    cx.stop_propagation();
-                }
-            })
-            .capture_key_down(move |e: &KeyDownEvent, w, cx| {
-                if !e.keystroke.modifiers.modified()
-                    && matches!(e.keystroke.key.as_str(), "enter" | "space" | "escape")
-                    && keyboard.replace(false)
-                {
-                    w.prevent_default();
                     close(&(), w, cx);
                     cx.stop_propagation();
                 }

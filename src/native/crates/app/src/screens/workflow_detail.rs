@@ -4,6 +4,7 @@
 
 //! V029 · Editable native graph, versioned workflow text and run history.
 use super::*;
+use ui::popover::Opener;
 use ui::tooltip::{Hint, Side};
 #[path = "workflow_graph.rs"]
 pub(super) mod graph;
@@ -900,7 +901,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     o.picker = if open { String::new() } else { "start".into() }
                 })
                 .aria_label("Start event")
-                .aria_expanded(open)
+                .opener(
+                    open,
+                    cx.listener(|o, _, _, cx| {
+                        o.picker.clear();
+                        cx.notify()
+                    }),
+                )
                 .w_full()
                 .justify_between()
                 .h(px(42.))
@@ -921,6 +928,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         if !open {
             return page.child(picker);
         }
+        picker = picker.on_mouse_down_out(cx.listener(|o, _, _, cx| {
+            o.picker.clear();
+            cx.notify()
+        }));
         if list(&o.data["events"]).is_empty() {
             return page.child(picker.child(o.link("Manage events", "/events", cx)));
         }
