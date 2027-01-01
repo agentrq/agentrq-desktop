@@ -4,7 +4,7 @@
 
 //! V036 · Account totals are supplied by the server, including forks exactly once.
 use super::*;
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Datelike, Days, Local, Months, NaiveDate};
 use gpui::{PathBuilder, canvas, point, relative};
 use ui::charts::{Chart, ChartSvg, Granularity, HeatmapChart, Plot, Sample, Scale};
 pub(super) const RANGES: [(&str, &str); 6] = [
@@ -649,31 +649,15 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let summary = &data["latency"]["summary"];
     let green = if t.dark { 0xaec477 } else { 0x27272a };
     let violet = if t.dark { 0xa8a3d9 } else { 0x71717a };
-    let mut tabs = bar(p).h(px(39.)).p(px(4.)).flex_none();
-    for key in ["p50", "min", "max"] {
-        let on = t.work.or("aggregate", "p50") == key;
-        tabs = tabs.child(
-            button(key, key.to_uppercase(), p, cx, move |t, _, _| {
-                t.work.set("aggregate", key);
-                t.work.refresh()
-            })
-            .w(px(62.))
-            .h(px(28.))
-            .justify_center()
-            .when(on, |d| {
-                d.bg(rgb(p.stage)).border_1().border_color(rgb(p.rail))
-            })
-            .child(
-                text(
-                    key.to_uppercase(),
-                    10.,
-                    16.,
-                    if on { p.ink } else { p.muted },
-                )
-                .font_weight(FontWeight::BOLD),
-            ),
-        )
-    }
+    let tabs = stats_tabs(
+        "aggregate",
+        "Task latency",
+        [("p50", "P50"), ("min", "MIN"), ("max", "MAX")],
+        t.work.or("aggregate", "p50"),
+        204.,
+        p,
+        cx,
+    );
     let body = card(p)
         .rounded(px(4.))
         .shadow(ui::theme::shadow_sm())
@@ -780,6 +764,225 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
             .child(graph.when(!stack, |d| d.flex_1().flex_grow(2.2))),
     )
 }
+fn stats_tabs<const N: usize>(
+    key: &'static str,
+    label: &str,
+    items: [(&'static str, &'static str); N],
+    selected: &str,
+    width: f32,
+    p: Palette,
+    cx: &Cx,
+) -> gpui::Stateful<Div> {
+    let weak = cx.weak_entity();
+    ui::forms::segmented(
+        key,
+        label,
+        items.iter().map(|(_, label)| (*label).into()).collect(),
+        items
+            .iter()
+            .position(|(id, _)| *id == selected)
+            .unwrap_or(0),
+        ui::forms::SegmentStyle::Stretch,
+        p,
+        move |index, _, cx| {
+            let _ = weak.update(cx, |t, cx| {
+                t.work.set(key, items[index].0);
+                t.work.set("calendar", "");
+                t.work.refresh();
+                cx.notify();
+            });
+        },
+    )
+    .w(px(width))
+    .max_w_full()
+    .h(px(39.))
+}
+
+fn calendar_step(date: NaiveDate, key: &str) -> Option<NaiveDate> {
+    match key {
+        "left" => date.pred_opt(),
+        "right" => date.succ_opt(),
+        "up" => date.checked_sub_days(Days::new(7)),
+        "down" => date.checked_add_days(Days::new(7)),
+        "pageup" => date.checked_sub_months(Months::new(1)),
+        "pagedown" => date.checked_add_months(Months::new(1)),
+        _ => None,
+    }
+}
+#[test]
+fn calendar_handles_short_months_and_year_boundaries() {
+    for (start, key, end) in [
+        ("2024-01-31", "pagedown", "2024-02-29"),
+        ("2024-03-31", "pageup", "2024-02-29"),
+        ("2024-01-01", "left", "2023-12-31"),
+        ("2023-12-31", "right", "2024-01-01"),
+        ("2024-03-01", "up", "2024-02-23"),
+        ("2024-02-23", "down", "2024-03-01"),
+    ] {
+        assert_eq!(
+            calendar_step(start.parse().unwrap(), key)
+                .unwrap()
+                .to_string(),
+            end
+        );
+    }
+    assert_eq!(calendar_step(NaiveDate::MIN, "left"), None);
+    assert_eq!(calendar_step(NaiveDate::MAX, "tab"), None);
+}
+
+fn pick_day(t: &mut Desktop, field: &str, day: Option<NaiveDate>) {
+    t.work.set("calendar", "");
+    t.work
+        .set(field, day.map(|d| d.to_string()).unwrap_or_default());
+    t.work.refresh()
+}
+fn date_input(t: &Desktop, field: &'static str, p: Palette, cx: &Cx) -> Div {
+    let value = t.work.get(field);
+    let today = Local::now().date_naive();
+    let active = t.work.get("calendar") == field;
+    let date = value.parse().unwrap_or(today);
+    let label = if value.is_empty() {
+        "mm/dd/yyyy".into()
+    } else {
+        date.format("%m/%d/%Y").to_string()
+    };
+    let mut body=div().relative().w(px(96.)).child(
+        button(field,format!("{field} {label}"),p,cx,move|t,_,_|{
+            t.work.set("calendar",if active {""} else {field});
+            t.work.set("cursor-date",date.to_string());
+        }).w_full().h(px(26.)).justify_between()
+        .child(text(label,10.,15.,p.ink).font_weight(FontWeight::BLACK))
+        .child(ui::icons::icon(r#"<g stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M7 3v4m10-4v4"/></g>"#,13.,p.quiet)));
+    if !active {
+        return body;
+    }
+    let cursor = t
+        .work
+        .get("cursor-date")
+        .parse::<NaiveDate>()
+        .unwrap_or(date);
+    let first = cursor.with_day(1).unwrap();
+    let mut header = row().justify_between();
+    for (key, arrow) in [("pageup", "‹"), ("pagedown", "›")] {
+        if key == "pagedown" {
+            header = header.child(
+                text(cursor.format("%B %Y").to_string(), 13., 20., p.ink)
+                    .font_weight(FontWeight::BOLD),
+            );
+        }
+        header = header.child(
+            button(
+                key,
+                if key == "pageup" {
+                    "Previous month"
+                } else {
+                    "Next month"
+                },
+                p,
+                cx,
+                move |t, _, _| {
+                    if let Some(day) = calendar_step(cursor, key) {
+                        t.work.set("cursor-date", day.to_string());
+                    }
+                },
+            )
+            .size(px(28.))
+            .justify_center()
+            .child(arrow),
+        );
+    }
+    let mut popup = column()
+        .id("analytics-calendar")
+        .gap(px(4.))
+        .p(px(12.))
+        .mt(px(28.))
+        .bg(rgb(p.stage))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(p.line))
+        .shadow_lg()
+        .occlude()
+        .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+            t.work.set("calendar", "");
+            cx.notify()
+        }))
+        .child(header)
+        .child(
+            row().children(
+                ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+                    .map(|s| text(s, 11., 18., p.muted).w(px(32.)).text_center()),
+            ),
+        );
+    let offset = first.weekday().num_days_from_monday() as usize;
+    for week in 0..6 {
+        let mut days = row();
+        let mut any = false;
+        for i in week * 7..week * 7 + 7 {
+            let Some(day) = first.with_day((i + 1usize).saturating_sub(offset) as u32) else {
+                days = days.child(div().w(px(32.)));
+                continue;
+            };
+            any = true;
+            days = days.child(
+                button(("day", i), day.to_string(), p, cx, move |t, _, _| {
+                    pick_day(t, field, Some(day))
+                })
+                .size(px(32.))
+                .justify_center()
+                .when(cursor == day, |d| d.bg(rgb(p.ink)))
+                .child(text(
+                    day.day().to_string(),
+                    12.,
+                    16.,
+                    if day == cursor { p.stage } else { p.ink },
+                )),
+            );
+        }
+        if any {
+            popup = popup.child(days);
+        }
+    }
+    popup = popup.child(
+        row()
+            .justify_between()
+            .child(
+                button("today", "Today", p, cx, move |t, _, _| {
+                    pick_day(t, field, Some(today))
+                })
+                .child(text("Today", 12., 20., p.button)),
+            )
+            .child(
+                button("clear", "Clear", p, cx, move |t, _, _| {
+                    pick_day(t, field, None)
+                })
+                .child(text("Clear", 12., 20., p.button)),
+            ),
+    );
+    body = body.child(gpui::deferred(
+        gpui::anchored().snap_to_window().child(popup),
+    ));
+    body.capture_key_down(cx.listener(move |t, e: &gpui::KeyDownEvent, _, cx| {
+        match e.keystroke.key.as_str() {
+            "escape" => t.work.set("calendar", ""),
+            "tab" => {
+                t.work.set("calendar", "");
+                cx.notify();
+                return;
+            }
+            "enter" | "space" => pick_day(t, field, Some(cursor)),
+            "delete" | "backspace" => pick_day(t, field, None),
+            key => {
+                if let Some(day) = calendar_step(cursor, key) {
+                    t.work.set("cursor-date", day.to_string())
+                } else {
+                    return;
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }))
+}
 pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     t: &mut Desktop,
     p: Palette,
@@ -791,66 +994,31 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     read: impl FnOnce(Api, Range) -> F + Send + 'static,
 ) -> Div {
     let selected = t.work.or("range", "7d").to_owned();
-    let mut tabs = row()
-        .bg(rgb(if t.dark { 0x09090b } else { 0xf3f4f6 }))
-        .border_1()
-        .border_color(rgb(p.line))
-        .rounded(px(8.))
-        .p(px(4.))
-        .h(px(39.))
-        .gap(px(3.))
-        .flex_shrink_0();
-    for (id, label) in RANGES {
-        tabs = tabs.child(
-            button(id, label, p, cx, move |t, _, _| {
-                t.work.set("range", id);
-                t.work.refresh()
-            })
-            .h(px(29.))
-            .justify_center()
-            .flex_1()
-            .when(id == selected, |d| {
-                d.bg(rgb(if t.dark { p.line } else { p.stage }))
-                    .border_1()
-                    .border_color(rgb(p.rail))
-                    .shadow(ui::theme::shadow_sm())
-            })
-            .child(
-                text(
-                    label,
-                    10.,
-                    14.,
-                    if id == selected { p.ink } else { p.muted },
-                )
-                .font_weight(FontWeight::SEMIBOLD),
-            ),
-        )
-    }
-    let mut page = scroll("analytics")
-        .gap(px(32.))
-        .child(row().child(tabs.w(px(368.)).max_w_full()));
-    let custom = selected == "custom";
-    if custom {
-        let a = t.field("From", "", 1, p, cx);
-        let b = t.field("To", "", 1, p, cx);
-        page = page.child(
-            column()
-                .gap(px(4.))
-                .child(hint("From and to · YYYY-MM-DD", p))
-                .child(
-                    row()
-                        .gap(px(6.))
-                        .child(fill().child(a))
-                        .child(fill().child(b))
-                        .child(chip("Apply", true, p, cx, |t, _, cx| {
-                            for key in ["From", "To"] {
-                                t.work.set(key, t.work.value(key, cx))
-                            }
-                            t.work.refresh()
-                        })),
-                ),
-        )
-    }
+    let tabs = stats_tabs("range", "Range", RANGES, &selected, 368., p, cx);
+    let filters = actions()
+        .gap(px(8.))
+        .child(tabs)
+        .when(selected == "custom", |d| {
+            d.child(
+                row()
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .child(date_input(t, "From", p, cx))
+                    .child(text("–", 10., 16., p.quiet))
+                    .child(date_input(t, "To", p, cx))
+                    .child(
+                        button("apply", "Apply", p, cx, |t, _, _| t.work.refresh())
+                            .size(px(24.))
+                            .justify_center()
+                            .child(ui::icons::icon(
+                                r#"<path stroke-width="3" d="m5 13 4 4L19 7"/>"#,
+                                16.,
+                                p.quiet,
+                            )),
+                    ),
+            )
+        });
+    let mut page = scroll("analytics").gap(px(32.)).child(filters);
     let shell = column()
         .size_full()
         .px(px(if small { 24. } else { 16. }))
