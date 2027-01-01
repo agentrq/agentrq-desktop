@@ -69,6 +69,31 @@ fn refusal(code: u16, body: &Value) -> String {
     message
 }
 
+// Refusing the confirmation must not discard the reviewed bytes or
+// collapse the user's open previews. A new file starts a new review.
+fn keep_review(previous: &mut Value, response: &Value) -> bool {
+    if previous["import"]["status"] == "checked" && response["refusal"].is_string() {
+        previous["refusal"] = response["refusal"].clone();
+        return true;
+    }
+    false
+}
+
+#[std::prelude::v1::test]
+fn rejected_confirm_keeps_preview_and_approval() {
+    let mut checked = json!({"import":{"status":"checked","approval":"a","counts":{"tasks":3}}});
+    let refusal = json!({"refusal":"Permission denied"});
+    assert!(keep_review(&mut checked, &refusal));
+    assert_eq!(checked["refusal"], "Permission denied");
+    assert_eq!(checked["import"]["approval"], "a");
+    assert_eq!(checked["import"]["counts"]["tasks"], 3);
+    assert!(!keep_review(
+        &mut checked,
+        &json!({"import":{"status":"started"}})
+    ));
+    assert!(!keep_review(&mut Value::Null, &refusal));
+}
+
 fn local_time(iso: &str, format: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(iso)
         .map(|d| d.with_timezone(&chrono::Local).format(format).to_string())
@@ -361,6 +386,9 @@ impl Page {
                 Ok(response)
             },
             move |p, mut v, _| {
+                if p.upload_bytes.is_some() && keep_review(&mut p.data["import"], &v) {
+                    return;
+                }
                 if v["maxBytes"].is_null() {
                     v["maxBytes"] = p.data["import"]["maxBytes"].clone();
                 }
