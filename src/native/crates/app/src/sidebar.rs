@@ -34,7 +34,7 @@ const STATUS_LINKS: [(&str, &str, &str); 5] = [
     ),
 ];
 const TEAM: &str = r#"<path d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z"/>"#;
-const LOCK: &str = r#"<path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>"#;
+pub(super) const LOCK: &str = r#"<path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>"#;
 const TEAM_TIP: &str = "Teams is only available in the AgentRQ Pro edition";
 const DOWN: &str = r#"<path stroke-width="2" d="M6 9l6 6 6-6"/>"#;
 const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
@@ -1839,9 +1839,9 @@ impl Desktop {
                 row()
                     .w(px(20.))
                     .justify_center()
-                    .child(icon(arrow, 12., p.muted)),
+                    .child(icon(arrow, 12., p.quiet)),
             )
-            .child(text("Archived", 12., 16., p.muted)),
+            .child(text("Archived", 12., 16., p.quiet)),
         );
         if !open {
             return body;
@@ -1856,14 +1856,15 @@ impl Desktop {
                     let selected = section(&self.path, &path);
                     let key = id.clone();
                     let busy = self.archive.restoring.is_some();
-                    body=body.child(row().h(px(28.)).gap(px(4.)).pr(px(4.))
+                    body=body.child(row().group("archive-row").h(px(28.)).gap(px(4.)).pr(px(4.))
                         .child(button(format!("archive-{id}"),name.clone(),p,cx,move|t,_,_|t.visit(path.clone()))
-                            .flex_1().min_w_0().gap(px(12.)).pl(px(10.)).h_full().aria_selected(selected)
+                            .flex_1().min_w_0().gap(px(8.)).pl(px(6.)).h_full().aria_selected(selected)
                             .when(selected,|d|d.bg(rgb(p.selected_fill())))
-                            .child(icon(ui::icons::WORKSPACE_ICON,12.,p.muted))
+                            .child(row().size(px(20.)).justify_center().rounded_full().border_1().border_color(rgb(p.line)).bg(rgb(p.stage)).child(icon(ui::icons::WORKSPACE_ICON,12.,p.muted)))
                             .child(text(sidebar_name(name),12.,16.,p.quiet).truncate()))
                         .child(button(format!("restore-{id}"),format!("Restore {name}"),p,cx,move|t,_,_|t.restore_workspace(&key))
                             .size(px(20.)).justify_center().tooltip(ui::tooltip::title("Restore"))
+                            .opacity(0.).group_hover("archive-row",|d|d.opacity(1.)).focus_visible(|d|d.opacity(1.))
                             .when(busy,|d|d.opacity(0.5).cursor_default())
                             .child(icon(r#"<path stroke-width="2" d="M3 10h10a5 5 0 015 5v2M3 10l5-5M3 10l5 5"/>"#,14.,p.muted))));
                 }

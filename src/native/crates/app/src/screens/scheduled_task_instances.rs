@@ -323,15 +323,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             cx,
         ))
     } else {
-        meta = meta.child(
-            text(
-                next.to_uppercase(),
-                9.,
-                14.,
-                if t.dark { p.muted } else { p.quiet },
-            )
-            .font_weight(FontWeight::BOLD),
-        )
+        meta = meta.child(ui::rows::tracked(
+            &next.to_uppercase(),
+            9.,
+            0.45,
+            if t.dark { p.muted } else { p.quiet },
+            FontWeight::BOLD,
+        ))
     }
     meta = meta
         .child(div().ml(px(8.)).child(icon(
@@ -339,19 +337,17 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             14.,
             if t.dark { p.muted } else { p.quiet },
         )))
-        .child(
-            text(
-                name.to_uppercase(),
-                9.,
-                14.,
-                if t.dark { p.muted } else { p.quiet },
-            )
-            .font_weight(FontWeight::BOLD),
-        );
+        .child(ui::rows::tracked(
+            &name.to_uppercase(),
+            9.,
+            0.45,
+            if t.dark { p.muted } else { p.quiet },
+            FontWeight::BOLD,
+        ));
     page = page
         .child(
             row()
-                .gap(px(12.))
+                .gap(px(16.))
                 .child(back_button)
                 .child(
                     text(

@@ -1428,43 +1428,25 @@ impl Desktop {
         }
         top = top.child(identity);
         let surface = if self.dark { p.hover } else { 0xf3f4f6 };
-        let mut details = row().relative().min_w_0().flex_shrink(1.);
+        let mut details = row().relative().gap(px(4.)).flex_none();
+        if t.status == "cron" {
+            details = details.child(icon(
+                r#"<path stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
+                12.,
+                p.quiet,
+            ));
+        }
         let age = match t.status.as_str() {
             "cron" => t.run_label(),
             "paused" => "Paused".into(),
             _ => t.age.clone(),
         };
-        details = details.child(
-            text(
-                age.to_uppercase(),
-                10.,
-                15.,
-                if t.status == "paused" {
-                    0xf54900
-                } else {
-                    p.quiet
-                },
-            )
-            .font_weight(FontWeight::MEDIUM)
-            .min_w_0()
-            .truncate(),
-        );
-        if let Some(tip) = task_list::blocker_hint(t) {
-            details = details.child(
-                row()
-                    .id("waiting-on")
-                    .ml(px(8.))
-                    .gap(px(4.))
-                    .tooltip(ui::tooltip::title(tip))
-                    .child(icon(icons::WAITING_ICON, 12., p.quiet))
-                    .child(text(
-                        format!("Waiting on {}", t.waiting_on),
-                        10.,
-                        15.,
-                        p.quiet,
-                    )),
-            );
-        }
+        let color = if t.status == "paused" {
+            if self.dark { 0xff8904 } else { 0xf54900 }
+        } else {
+            p.quiet
+        };
+        let stamp = ui::rows::tracked(&age.to_uppercase(), 10., 0.5, color, FontWeight::MEDIUM);
         if spin {
             let key = k.clone();
             let title = t.title.clone();
@@ -1480,12 +1462,8 @@ impl Desktop {
                     },
                 )
                 .tooltip(ui::tooltip::title("Spin up in a fork"))
-                // The hover action must not take space from the clock or agent dot.
-                .absolute()
-                .left_0()
-                .top_0()
-                .bg(rgb(surface))
-                .w(px(22.))
+                // Reserve the hover target so the timestamp stays in place.
+                .w(px(14.))
                 .justify_center()
                 .flex_none()
                 .opacity(0.)
@@ -1498,7 +1476,7 @@ impl Desktop {
                 )),
             )
         }
-        top = top.child(details);
+        top = top.child(details.child(stamp));
         let accent = match t.status.as_str() {
             "paused" => 0xff8904,
             "rejected" => 0xfb2c36,
@@ -1577,6 +1555,7 @@ impl Desktop {
                 },
             )
             .w_full()
+            .when(c.lane()!=4, |d|d.group_hover("card",move |d|d.text_color(rgb(p.accent))))
             .truncate(),
         );
         if !c.agent.is_empty() {
@@ -1585,6 +1564,22 @@ impl Desktop {
                     .mt(px(6.))
                     .truncate(),
             )
+        }
+        if let Some(tip) = task_list::blocker_hint(t) {
+            item = item.child(
+                row()
+                    .id("waiting-on")
+                    .mt(px(6.))
+                    .gap(px(4.))
+                    .tooltip(ui::tooltip::title(tip))
+                    .child(icon(icons::WAITING_ICON, 12., p.quiet))
+                    .child(text(
+                        format!("Waiting on {}", t.waiting_on),
+                        10.,
+                        15.,
+                        p.quiet,
+                    )),
+            );
         }
         if c.since > 0
             && matches!(
@@ -1615,7 +1610,11 @@ impl Desktop {
                     .pt(px(6.))
                     .gap(px(4.))
                     .border_t_1()
-                    .border_color(rgb(p.line))
+                    .border_color(if self.dark {
+                        rgba(0x3f3f4699)
+                    } else {
+                        rgba(0xe5e7ebb3)
+                    })
                     .when(active || worked > 0, |d| {
                         d.child(icon(
                             r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
@@ -1648,7 +1647,11 @@ impl Desktop {
                     .child(text(
                         state_label(&t.status, (now - c.since) / 1000),
                         10.,
-                        12.,
+                        if !active && !blocked && worked == 0 {
+                            7.
+                        } else {
+                            12.
+                        },
                         tone,
                     )),
             )
@@ -2174,31 +2177,33 @@ impl Desktop {
                         .truncate(),
                     ),
                 )
-                .child(
-                    button("board-search", "Search tasks", p, cx, |t, _, _| {
-                        t.popup = Some(Popup::Find)
-                    })
-                    .h(px(32.))
-                    .when(narrow, |s| {
-                        s.w(px(32.))
-                            .justify_center()
-                            .border_1()
-                            .border_color(rgb(p.line))
-                            .child(icon(SEARCH, 14., p.quiet))
-                    })
-                    .when(!narrow, |s| {
-                        s.gap(px(6.))
-                            .child(
-                                text(shortcut_hint!("", "K", ""), 10., 16., p.quiet)
-                                    .border_1()
-                                    .border_color(rgb(p.rail))
-                                    .rounded(px(4.))
-                                    .px(px(6.)),
-                            )
-                            .child(text("Search tasks", 10., 15., p.quiet))
-                    }),
-                )
-                .child(group);
+                .when(narrow || self.pages.board_hint, |d| {
+                    d.child(
+                        button("board-search", "Search tasks", p, cx, |t, _, _| {
+                            t.popup = Some(Popup::Find)
+                        })
+                        .h(px(32.))
+                        .when(narrow, |s| {
+                            s.w(px(32.))
+                                .justify_center()
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .child(icon(SEARCH, 14., p.quiet))
+                        })
+                        .when(!narrow, |s| {
+                            s.gap(px(6.))
+                                .child(
+                                    text(shortcut_hint!("", "K", ""), 10., 16., p.quiet)
+                                        .border_1()
+                                        .border_color(rgb(p.rail))
+                                        .rounded(px(4.))
+                                        .px(px(6.)),
+                                )
+                                .child(text("Search tasks", 10., 15., p.quiet))
+                        }),
+                    )
+                })
+                .child(group.mr(px(8.)));
             for (label, part, svg) in [
                 ("Analytics", "analytics", ui::icons::ANALYTICS),
                 ("Skills", "settings?tab=skills", ui::icons::SKILLS),
@@ -2209,7 +2214,10 @@ impl Desktop {
                     button(label, label, p, cx, move |t, _, _| t.visit(path.clone()))
                         .size(px(32.))
                         .border_1()
-                        .border_color(rgb(p.line))
+                        .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                        .rounded(px(8.))
+                        .shadow(theme::shadow_sm())
+                        .tooltip(ui::tooltip::title(label))
                         .justify_center()
                         .child(icon(svg, 14., p.quiet)),
                 )
@@ -2253,14 +2261,23 @@ impl Desktop {
                         t.visit(format!("{ws}/tasks/new"))
                     }
                 })
-                .w(px(107.))
+                .w(px(if self.pages.narrow_board { 38. } else { 107. }))
+                .shadow(theme::shadow_sm())
                 .h(px(32.))
                 .gap(px(8.))
                 .justify_center()
                 .bg(rgb(p.ink))
                 .rounded(px(4.))
                 .child(icon(ui::icons::ADD, 14., ink))
-                .child(caps("New task", ink).font_weight(FontWeight::BOLD)),
+                .when(!self.pages.narrow_board, |d| {
+                    d.child(ui::rows::tracked(
+                        "NEW TASK",
+                        10.,
+                        1.,
+                        ink,
+                        FontWeight::BOLD,
+                    ))
+                }),
             )
     }
 }

@@ -229,7 +229,11 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 .bg(rgb(p.stage))
                 .shadow(ui::theme::shadow_sm())
                 .mb(px(12.))
-                .child(icon(workspace_settings::TABS[1].2, 32., p.muted)),
+                .child(icon(
+                    r#"<path stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z"/>"#,
+                    32.,
+                    p.muted,
+                )),
         )
         .child(
             text(
@@ -276,10 +280,6 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 .child(caps("Set up a machine", p.stage)),
             );
     }
-    panel = panel.child(hint(
-        "No agent is running here. Start one on your machine.",
-        p,
-    ));
     if let Some(held) = held_machine(machines, &data["session"]) {
         let name = held["name"]
             .as_str()
@@ -312,15 +312,70 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
             .filter(|m| m["enabled"] != false && m["online"] != true)
             .max_by_key(|m| string(m, "lastSeenAt"))
         {
-            return panel.child(link(
-                format!("Start {} again", string(m, "name")),
-                format!("/machines/{}", string(m, "id")),
-                p,
-                cx,
-            ));
+            let name = m["name"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .unwrap_or(string(m, "hostname"));
+            let command = "agentrqd serve";
+            return panel
+                .child(
+                    text(
+                        format!("{name} is offline. On it, run this to start agentrqd again:"),
+                        14.,
+                        22.75,
+                        p.quiet,
+                    )
+                    .max_w(px(420.))
+                    .text_center()
+                    .whitespace_normal()
+                    .font_weight(FontWeight::MEDIUM),
+                )
+                .child(
+                    row()
+                        .mt(px(24.))
+                        .h(px(42.))
+                        .w_full()
+                        .max_w(px(420.))
+                        .pl(px(12.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(if t.dark { p.rail } else { p.line }))
+                        .bg(if t.dark {
+                            rgba(0x27272a80)
+                        } else {
+                            rgb(p.hover)
+                        })
+                        .child(
+                            text(command, 12., 20., p.button)
+                                .font_family(ui::fonts::MONO)
+                                .flex_1(),
+                        )
+                        .child(
+                            ui::copy::button(
+                                "serve-command",
+                                "Copy command",
+                                command.to_owned(),
+                                p,
+                            )
+                            .icon_size(16.)
+                            .ink(p.muted)
+                            .size(px(40.)),
+                        ),
+                );
         }
         return panel.child(link("Set up a machine", "/machines", p, cx));
     }
+    panel = panel.child(
+        text(
+            "No agent is running here. Start one on your machine.",
+            14.,
+            22.75,
+            p.quiet,
+        )
+        .text_center()
+        .whitespace_normal()
+        .font_weight(FontWeight::MEDIUM),
+    );
     let previous = agent_picker::last_machine(id, cx);
     let machine = [t.work.get("machine"), previous]
         .into_iter()
@@ -762,7 +817,7 @@ fn task_path(team: &str, key: &Key, status: &str, path: &str) -> String {
     }
     to
 }
-pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> Div {
+pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &mut Cx) -> Div {
     let id = segment(&t.path, "workspaces");
     let team = segment(&t.path, "teams");
     let filter = active(&t.path).to_owned();
@@ -816,7 +871,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     let name = ws["name"]
         .as_str()
         .unwrap_or_else(|| space.map_or(id.as_str(), |s| s.name.as_str()));
-    let readonly = !team.is_empty() || ws["archivedAt"].is_string();
+    let archived = ws["archivedAt"].is_string();
+    let readonly = !team.is_empty() || archived;
     let prefix = if team.is_empty() {
         String::new()
     } else {
@@ -843,15 +899,21 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .flex_1()
         .child(
             div()
-                .size(px(10.))
+                .size(px(if small { 8. } else { 10. }))
                 .rounded_full()
+                .when(dot_color == 0xfdc700, |d| {
+                    d.shadow(vec![
+                        gpui::BoxShadow::new(px(0.), px(0.), rgba(0xfacc1566).into())
+                            .blur_radius(px(4.)),
+                    ])
+                })
                 .id("workspace-status")
                 .role(Role::Status)
                 .aria_label(status)
                 .hint(status, Side::Bottom, p)
                 .bg(rgb(dot_color)),
         )
-        .child(heading(name.to_lowercase(), small, p));
+        .child(heading(sidebar::sidebar_name(name), small, p));
     if !parent.is_empty() {
         title = title.child(link("Parent", &home, p, cx))
     }
@@ -873,26 +935,33 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             label(view)
         };
         tabs = tabs.child(
-            button(view, tip, p, cx, move |t, _, _| t.visit(to.clone()))
-                .hint(tip, Side::Bottom, p)
-                .w(px(30.))
-                .h(px(28.))
-                .justify_center()
-                .when(view == filter, |d| {
-                    d.bg(rgb(p.stage)).shadow(ui::theme::shadow_sm())
-                })
-                .child(icon(svg, 14., if view == filter { p.ink } else { p.quiet })),
+            button(view, tip, p, cx, move |t, _, _| {
+                t.work.set("filters", "false");
+                t.visit(to.clone())
+            })
+            .hint(tip, Side::Bottom, p)
+            .w(px(30.))
+            .h(px(28.))
+            .justify_center()
+            .when(view == filter, |d| {
+                d.bg(rgb(if t.dark { p.rail } else { p.stage }))
+                    .shadow(ui::theme::shadow_sm())
+            })
+            .child(icon(svg, 14., if view == filter { p.ink } else { p.quiet })),
         );
     }
-    let mut tools = row().gap(px(8.)).when(!t.work.stack, |d| {
-        d.child(workspace_settings::search_hint(p))
-    });
-    let mut show_filters = None;
+    let mut tools = row()
+        .gap(px(8.))
+        .when(width - if t.collapsed { 82. } else { 274. } >= 1024., |d| {
+            d.child(workspace_settings::search_hint(p))
+        });
     if !small {
         tools = tools.child(tabs.mr(px(8.)))
     } else {
+        let mut mobile = row().gap(px(4.)).relative();
+        let expanded = t.work.enabled("filters", false);
         for (label, svg) in [("Search tasks", SEARCH), ("Filters", ui::icons::FILTERS)] {
-            tools = tools.child(
+            mobile = mobile.child(
                 button(label, label, p, cx, move |t, _, _| {
                     if label == "Filters" {
                         t.work
@@ -905,14 +974,38 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .justify_center()
                 .rounded(px(8.))
                 .border_1()
-                .border_color(rgb(p.line))
+                .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
                 .bg(rgb(p.stage))
-                .child(icon(svg, 14., p.quiet)),
+                .shadow(theme::shadow_sm())
+                .when(!expanded, |d| d.tooltip(ui::tooltip::title(label)))
+                .when(label == "Filters", |d| d.aria_expanded(expanded))
+                .when(label == "Filters" && expanded, |d| {
+                    d.border_color(rgb(p.accent))
+                        .bg(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
+                })
+                .child(icon(
+                    svg,
+                    14.,
+                    if label == "Filters" && expanded {
+                        p.accent
+                    } else {
+                        p.quiet
+                    },
+                )),
             );
         }
-        if t.work.enabled("filters", false) {
-            show_filters = Some(tabs)
+        if expanded {
+            mobile = mobile.child(gpui::deferred(
+                tabs.id("workspace-filters")
+                    .absolute()
+                    .top(px(40.))
+                    .left_0()
+                    .occlude()
+                    .shadow(theme::shadow_2xl())
+                    .border_color(rgb(if t.dark { p.rail } else { p.ink })),
+            ));
         }
+        tools = tools.child(mobile);
     }
     if team.is_empty() {
         for (label, svg, to) in [
@@ -938,8 +1031,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 button(label, label, p, cx, move |t, _, _| t.visit(to.clone()))
                     .size(px(32.))
                     .justify_center()
+                    .rounded(px(8.))
+                    .tooltip(ui::tooltip::title(label))
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
                     .bg(rgb(p.stage))
                     .shadow(ui::theme::shadow_sm())
                     .child(icon(svg, 14., p.quiet)),
@@ -960,11 +1055,20 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .tooltip(ui::tooltip::title("New Task"))
             .gap(px(8.))
             .h(px(32.))
-            .px(px(12.))
+            .w(px(if small { 38. } else { 107. }))
+            .rounded(px(4.))
+            .shadow(theme::shadow_sm())
+            .justify_center()
             .bg(rgb(p.ink))
             .child(icon(ui::icons::ADD, 14., p.stage))
             .when(!small, |d| {
-                d.child(caps("New Task", p.stage).font_weight(FontWeight::BOLD))
+                d.child(ui::rows::tracked(
+                    "NEW TASK",
+                    10.,
+                    1.,
+                    p.stage,
+                    FontWeight::BOLD,
+                ))
             }),
         );
     }
@@ -981,15 +1085,40 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .child(title)
                 .child(tools),
         );
-    page = page
-        .children(show_filters)
-        .when(ws["archivedAt"].is_string(), |d| {
-            d.child(hint("Archived Workspace • Read Only", p))
-        });
+    let dark = t.dark;
+    let archive_banner = move || {
+        row()
+            .h(px(40.))
+            .flex_none()
+            .mx(px(-16.))
+            .justify_center()
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(rgb(if dark { 0x543800 } else { 0xfee685 }))
+            .bg(rgb(if dark { 0x22190a } else { 0xfffbeb }))
+            .child(icon(
+                sidebar::LOCK,
+                14.,
+                if dark { 0xfe9a00 } else { 0xe17100 },
+            ))
+            .child(
+                text(
+                    "Archived Workspace • Read Only",
+                    10.,
+                    15.,
+                    if dark { 0xfe9a00 } else { 0x7b3306 },
+                )
+                .font_weight(FontWeight::SEMIBOLD),
+            )
+    };
+    if archived && small {
+        page = page.child(archive_banner().mb(px(-16.)));
+    }
     let offline = !readonly && !connected;
     let start = small && offline && query(&t.path, "start") == "agent";
     let fork_page = !parent.is_empty() && !readonly;
-    let split = fork_page
+    let split = archived && !small
+        || fork_page
         || !small && !readonly && (!connected || list(&data, "tasks").is_empty() && !t.demo);
     if start {
         let to = home.clone();
@@ -1075,7 +1204,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     let wide = !small && !split;
     let mut feed = scroll(&t.path)
         .track_scroll(t.scrolls.entry(t.path.clone()).or_default())
-        .gap(px(if wide { 24. } else { 16. }));
+        .gap(px(16.));
 
     let mut tasks: Vec<Task> = list(&data, "tasks")
         .iter()
@@ -1160,7 +1289,16 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 row()
                     .gap(px(12.))
                     .mb(px(if wide { 12. } else { 6. }))
-                    .child(caps(title, p.quiet).font_weight(FontWeight::SEMIBOLD))
+                    .h(px(15.))
+                    .relative()
+                    .top(px(1.))
+                    .child(ui::rows::tracked(
+                        &title.to_uppercase(),
+                        10.,
+                        1.,
+                        p.quiet,
+                        FontWeight::SEMIBOLD,
+                    ))
                     .child(badge(
                         feed_count(&data["counts"], status, &filter, group.len()),
                         p,
@@ -1168,12 +1306,18 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             );
             if group.is_empty() {
                 section = section.child(
-                    card(p)
-                        .bg(rgba(0))
-                        .shadow_none()
-                        .border_dashed()
-                        .p(px(16.))
-                        .child(hint(format!("No {} tasks found.", title.to_lowercase()), p)),
+                    text(
+                        format!("No {} tasks found.", title.to_lowercase()),
+                        11.,
+                        17.,
+                        if t.dark { p.muted } else { p.quiet },
+                    )
+                    .font_weight(FontWeight::MEDIUM)
+                    .relative()
+                    .px(px(17.))
+                    .pt(px(16.))
+                    .pb(px(18.))
+                    .child(ui::rows::dashed_outline(p.line, 12.)),
                 )
             }
             let visible =
@@ -1192,7 +1336,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 );
                 let open = t.work.get("row") == key.id;
                 let review = path.clone();
-                let wait = task_list::blocker_hint(task);
+                let info = task.waiting_on > 0 || matches!(task.status.as_str(), "cron" | "paused");
+                let two_lines = !wide && (info || fork.is_some());
                 let more = key.id.clone();
                 let picked = (*task).clone();
                 let fork_label = fork.map(|w| {
@@ -1209,16 +1354,20 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                         .id(format!("task-{more}"))
                         .relative()
                         .group("workspace-task")
-                        .h(px(if task.status == "cron" || small && fork.is_some() {
-                            48.
+                        .h(px(if two_lines {
+                            if small { 48. } else { 50. }
                         } else {
                             40.
                         }))
                         .gap(px(8.))
                         .child(
-                            button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
-                                t.visit(path.clone())
-                            })
+                            button(
+                                path.clone(),
+                                task.title.clone(),
+                                p.on(theme::Interaction::TaskRow),
+                                cx,
+                                move |t, _, _| t.visit(path.clone()),
+                            )
                             .when(!readonly, |d| {
                                 d.on_mouse_down(
                                     gpui::MouseButton::Right,
@@ -1232,6 +1381,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                             })
                             .min_w_0()
                             .flex_1()
+                            .h_full()
+                            .when(two_lines, |d| d.relative().pb(px(16.)))
                             .gap(px(if wide { 12. } else { 10. }))
                             .child(task_list::status_dot(
                                 task,
@@ -1262,61 +1413,19 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                 )
                             })
                             .child(
-                                div()
-                                    .flex()
-                                    .when(small || task.status == "cron", |d| d.flex_col())
-                                    .when(!small && task.status != "cron", |d| {
-                                        d.items_center().gap(px(12.))
+                                ui::typography::Style::Task
+                                    .text(task.title.clone(), p)
+                                    .when(task.status == "completed", |d| {
+                                        d.text_color(rgb(if t.dark { p.muted } else { p.quiet }))
+                                    })
+                                    .when(task.status != "completed", |d| {
+                                        d.group_hover("workspace-task", move |d| {
+                                            d.text_color(rgb(p.accent))
+                                        })
                                     })
                                     .flex_1()
                                     .min_w_0()
-                                    .child(
-                                        text(
-                                            task.title.clone(),
-                                            13.,
-                                            20.,
-                                            if status == "recent" {
-                                                p.quiet
-                                            } else {
-                                                p.button
-                                            },
-                                        )
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .truncate()
-                                        .when(!small && task.status != "cron", |d| d.flex_1()),
-                                    )
-                                    .when(task.status == "cron", |d| {
-                                        d.child(text(
-                                            scheduled_task_instances::relative_due(detail(task)),
-                                            9.,
-                                            14.,
-                                            p.quiet,
-                                        ))
-                                    })
-                                    .when_some(wait, |d, tip| {
-                                        d.child(
-                                            row()
-                                                .id("waiting-on")
-                                                .gap(px(4.))
-                                                .tooltip(ui::tooltip::title(tip))
-                                                .child(icon(icons::WAITING_ICON, 12., p.quiet))
-                                                .child(text(
-                                                    format!("Waiting on {}", task.waiting_on),
-                                                    10.,
-                                                    15.,
-                                                    p.quiet,
-                                                )),
-                                        )
-                                    })
-                                    .when(task.status == "paused", |d| {
-                                        d.child(text(
-                                            "PAUSED",
-                                            9.,
-                                            13.5,
-                                            if t.dark { 0xff8904 } else { 0xf54900 },
-                                        ))
-                                    })
-                                    .children(fork_label),
+                                    .truncate(),
                             )
                             .when(!readonly && !small, |d| {
                                 let queue = if status == "notstarted" && task.status == "notstarted"
@@ -1341,18 +1450,23 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                     p,
                                     cx,
                                 );
+                                d.child(actions)
+                            })
+                            .when(wide && info, |d| d.child(task_list::row_info(task, p)))
+                            .when(wide || two_lines, |d| {
                                 if wide {
-                                    d.child(actions)
+                                    d.children(fork_label)
                                 } else {
-                                    d.relative().child(
-                                        actions
-                                            .id("feed-actions")
+                                    d.child(
+                                        row()
                                             .absolute()
+                                            .left(px(16.))
+                                            .bottom(px(6.))
                                             .right_0()
-                                            .bg(rgb(p.stage))
-                                            .opacity(0.)
-                                            .group_hover("workspace-task", |d| d.opacity(1.))
-                                            .in_focus(|d| d.opacity(1.)),
+                                            .h(px(16.))
+                                            .gap(px(8.))
+                                            .children(fork_label)
+                                            .when(info, |d| d.child(task_list::row_info(task, p))),
                                     )
                                 }
                             })
@@ -1371,10 +1485,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                         FontWeight::MEDIUM,
                                     ))
                             } else {
-                                hint(task_list::made_ago(task, true, chrono::Utc::now()), p)
-                                    .when(!readonly, |d| {
-                                        d.group_hover("workspace-task", |d| d.opacity(0.))
-                                    })
+                                text(
+                                    task_list::made_ago(task, true, chrono::Utc::now()),
+                                    11.,
+                                    16.,
+                                    p.quiet,
+                                )
+                                .flex_none()
+                                .font(ui::theme::tabular(500))
                             }),
                         )
                         .when(!readonly && small, |d| {
@@ -1389,7 +1507,6 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                                 .bg(rgb(p.stage))
                                 .p(px(5.))
                                 .opacity(0.)
-                                .group_hover("workspace-task", |d| d.opacity(1.))
                                 .focus_visible(|d| d.opacity(1.))
                                 .child("⋯"),
                             )
@@ -1419,9 +1536,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     if !split {
         return page.child(feed);
     }
-    let side = if offline {
+    // A read-only workspace may show offline instructions, never launch controls.
+    let instructions = archived
+        && !connected
+        && !list(&data, "machines").is_empty()
+        && list(&data, "machines").iter().all(|m| m["online"] != true);
+    let side = if offline || instructions {
         launcher(t, &id, &data, p, cx)
-    } else if !tasks.is_empty() {
+    } else if archived || !tasks.is_empty() {
         column().items_center().gap(px(8.))
             .child(text("Select a task",20.,28.,p.button).font_weight(FontWeight::BLACK))
             .child(text("Choose a task from the list to view its details, conversation history, and take actions.",14.,22.75,p.quiet)
@@ -1460,6 +1582,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     .border_r_1()
                     .border_color(rgb(p.line))
                     .pr(px(16.))
+                    .when(archived, |d| d.child(archive_banner()))
                     .child(feed),
             )
             .child(

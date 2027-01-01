@@ -442,6 +442,7 @@ impl Desktop {
         p: Palette,
         width: f32,
         height: f32,
+        w: &mut Window,
         cx: &mut Cx,
     ) -> Div {
         self.work.skill_columns = skills::columns(width);
@@ -455,6 +456,10 @@ impl Desktop {
             self.work.form_size = Default::default();
             self.work.refresh();
             self.work.route = self.path.clone();
+            if id == "V033" {
+                let name = self.field("Name", "", 1, p, cx);
+                w.focus(&name.focus_handle(cx), cx);
+            }
         }
         let mut page = column().size_full().min_w_0();
         let memory_read_failed =
@@ -488,7 +493,7 @@ impl Desktop {
             "V031" => workspace_analytics::render(self, p, small, cx),
             "V036" => analytics::render(self, p, small, cx),
             "V027" => task_form::render(self, p, width, height, cx),
-            "V032" => workspace_detail::render(self, p, small, cx),
+            "V032" => workspace_detail::render(self, p, small, width, cx),
             "V023" => scheduled_task_instances::render(self, p, small, cx),
             "V022" => paused_work::render(self, p, small, cx),
             _ => unreachable!(),
@@ -511,6 +516,21 @@ impl Desktop {
             };
             let e = cx.new(|cx| {
                 let mut e = Editor::new(mode, k, p, cx);
+                if key.0 == "/workspaces/new" && matches!(k, "Name" | "Working directory") {
+                    e.inline = Some(ui::editor::Inline {
+                        size: 14.,
+                        line: 20.,
+                        height: 20.,
+                        weight: if k == "Name" {
+                            FontWeight::BOLD
+                        } else {
+                            FontWeight::NORMAL
+                        },
+                    });
+                    if k == "Working directory" {
+                        e.code_face = Some(ui::fonts::system_mono());
+                    }
+                }
                 e.placeholder = match k {
                     "Repository" => Some("Search, or type owner/name"),
                     "Branch" => Some("agentrq"),
@@ -1101,6 +1121,18 @@ mod tests {
     use ::core::prelude::v1::test;
     use gpui::TestAppContext;
     use serde_json::json;
+
+    #[gpui::test]
+    fn new_workspace_accepts_typing_immediately_and_keeps_the_draft(cx: &mut TestAppContext) {
+        let (app, cx) =
+            cx.add_window_view(|_, _| Desktop::new("/workspaces/new".into(), true, false));
+        cx.simulate_resize(gpui::size(px(420.), px(860.)));
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        cx.simulate_keystrokes("s t u d i o");
+        cx.update(|_, cx| {
+            app.update(cx, |d, cx| assert_eq!(d.work.value("Name", cx), "studio"));
+        });
+    }
 
     fn draft(d: &mut Desktop) -> String {
         d.work.route = "/workspaces/new".into();

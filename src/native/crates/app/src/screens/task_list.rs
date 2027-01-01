@@ -138,7 +138,12 @@ pub(super) fn made_ago(task: &Task, narrow: bool, now: chrono::DateTime<chrono::
     }
 }
 
-fn row_info(task: &Task, p: Palette) -> Div {
+pub(super) fn row_info(task: &Task, p: Palette) -> Div {
+    let clock = if p.stage == theme::DARK.stage {
+        p.muted
+    } else {
+        p.quiet
+    };
     let mut info = row().gap(px(8.)).flex_none();
     if let Some(tip) = blocker_hint(task) {
         info = info.child(
@@ -162,9 +167,9 @@ fn row_info(task: &Task, p: Palette) -> Div {
                 .child(icon(
                     r#"<path stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
                     12.,
-                    p.quiet,
+                    clock,
                 ))
-                .child(text(task.run_label(), 9., 14., p.quiet).font_weight(FontWeight::MEDIUM)),
+                .child(text(task.run_label(), 9., 14., clock).font_weight(FontWeight::MEDIUM)),
         ),
         "paused" => info.child(text(
             "PAUSED",
@@ -697,7 +702,7 @@ impl Desktop {
             ] {
                 toolbar = toolbar.child(
                     button(id, id, p, cx, move |t, _, _| t.popup = Some(popup))
-                        .tooltip(ui::tooltip::title(id))
+                        .when(self.popup.is_none(), |d| d.tooltip(ui::tooltip::title(id)))
                         .when(popup == Popup::Filters, |d| {
                             d.aria_expanded(self.popup == Some(popup))
                         })
@@ -1116,26 +1121,24 @@ impl Desktop {
                                     }),
                             )
                         })
-                        .child(
-                            (if narrow {
-                                text(age.clone(), 11., 16., p.quiet)
-                                    .flex_none()
-                                    .font(ui::theme::tabular(500))
-                            } else {
-                                row()
-                                    .flex_none()
-                                    .w(px(56.))
-                                    .justify_end()
-                                    .font(ui::theme::tabular(500))
-                                    .child(ui::rows::tracked(
-                                        &age,
-                                        10.,
-                                        0.45,
-                                        p.quiet,
-                                        FontWeight::MEDIUM,
-                                    ))
-                            }),
-                        );
+                        .child(if narrow {
+                            text(age.clone(), 11., 16., p.quiet)
+                                .flex_none()
+                                .font(ui::theme::tabular(500))
+                        } else {
+                            row()
+                                .flex_none()
+                                .w(px(56.))
+                                .justify_end()
+                                .font(ui::theme::tabular(500))
+                                .child(ui::rows::tracked(
+                                    &age,
+                                    10.,
+                                    0.45,
+                                    p.quiet,
+                                    FontWeight::MEDIUM,
+                                ))
+                        });
                     let selected = task.key.clone();
                     let context = selected.clone();
                     let swipe = task.key.clone();

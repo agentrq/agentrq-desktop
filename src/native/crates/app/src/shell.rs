@@ -1351,6 +1351,7 @@ impl Desktop {
     fn overlay(
         &self,
         popup: Popup,
+        chrome: gpui::Pixels,
         scope: &FocusHandle,
         p: Palette,
         w: &mut Window,
@@ -1631,7 +1632,11 @@ impl Desktop {
                         t.popup = None;
                         cx.notify();
                     }));
-                return div().absolute().top(px(70.)).right(px(16.)).child(switch);
+                return div()
+                    .absolute()
+                    .top(chrome + px(70.))
+                    .right(px(16.))
+                    .child(switch);
             }
             Popup::Find | Popup::New | Popup::Workspaces | Popup::Machines => {
                 panel = panel.child("Loading…")
@@ -1651,7 +1656,7 @@ impl Desktop {
             .absolute()
             .inset_0()
             .items_center()
-            .pt(px(if centered { 16. } else { 70. }))
+            .pt(if centered { chrome + px(16.) } else { px(70.) })
             .when(centered, |d| d.justify_center())
             .pb(px(16.))
             .px(px(if centered { 16. } else { 12. }))
@@ -2061,6 +2066,7 @@ impl Render for Desktop {
                             p,
                             width,
                             ui::scale::units(w.viewport_size().height - height),
+                            w,
                             cx,
                         ),
                         Outlet::Boards => self.board_page(id, p, compact, w, cx),
@@ -2423,7 +2429,7 @@ impl Render for Desktop {
             );
         }
         if let (Some(popup), Some(scope)) = (self.popup, scope) {
-            let layer = self.overlay(popup, &scope, p, w, cx);
+            let layer = self.overlay(popup, height, &scope, p, w, cx);
             frame = if matches!(
                 popup,
                 Popup::Machines

@@ -39,6 +39,7 @@ pub(super) struct Pages {
     revision: u64,
     board_revision: u64,
     narrow_board: bool,
+    board_hint: bool,
     chat_width: Option<f32>,
     sizing_chat: Option<f32>,
 }
@@ -130,7 +131,9 @@ impl Desktop {
                 .and_then(|s| s.parse::<u32>().ok());
             self.pages.chat_width = Some(saved.map_or(480., |v| v as f32));
         }
-        self.pages.narrow_board = pano::width(self, w) < 768.;
+        let room = pano::width(self, w);
+        self.pages.narrow_board = room < 768.;
+        self.pages.board_hint = room >= 1024.;
         self.launch_picker(p, w, cx);
         match id {
             "V013" if compact => {
@@ -145,6 +148,7 @@ impl Desktop {
                     p,
                     ui::scale::units(w.viewport_size().width),
                     ui::scale::units(w.viewport_size().height),
+                    w,
                     cx,
                 )
             }
