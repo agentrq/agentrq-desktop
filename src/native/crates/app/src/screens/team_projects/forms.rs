@@ -71,6 +71,21 @@ fn issue_title_from_text() {
     assert_eq!(issue_title("# -- --\n>"), None);
     assert_eq!(issue_title(&"研".repeat(300)).unwrap().chars().count(), 255);
 }
+pub(in crate::screens) fn member_options(members: &[Value], empty: &str) -> Vec<(String, String)> {
+    let mut options = Vec::with_capacity(members.len() + 1);
+    options.push((String::new(), empty.into()));
+    options.extend(
+        members
+            .iter()
+            .map(|m| (s(&m["userId"]).into(), s(&m["name"]).into())),
+    );
+    options
+}
+
+pub(in crate::screens) fn label_options(values: &[&str]) -> Vec<(String, String)> {
+    values.iter().map(|v| (v.to_string(), label(v))).collect()
+}
+
 pub(in crate::screens) fn properties(
     p: &mut Page,
     source: &Value,
@@ -93,7 +108,7 @@ pub(in crate::screens) fn properties(
             "summary" => "One line on what it delivers",
             _ => "What needs doing, or leave it to the description",
         };
-        p.fields[key].update(cx, |e, _| e.placeholder = Some(hint));
+        field.update(cx, |e, _| e.placeholder = Some(hint));
         b = b.child(
             col()
                 .gap(px(6.))
@@ -145,7 +160,7 @@ pub(in crate::screens) fn properties(
             ui::editor::Mode::TextArea(rows),
             cx,
         );
-        p.fields["description"].update(cx, |e, _| {
+        field.update(cx, |e, _| {
             let new_issue = issue && !source["id"].is_string();
             let line = if new_issue { 20. } else { 21.125 };
             e.code_face = (!new_issue).then(ui::fonts::system_mono);
@@ -227,13 +242,10 @@ pub(in crate::screens) fn properties(
         let me = my_member(&p.data).to_owned();
         p.choices.entry("lead".into()).or_insert(me);
     }
-    let mut people = vec![(
-        String::new(),
-        if issue { "Unassigned" } else { "No lead" }.into(),
-    )];
-    for member in list(&p.data["roster"]["members"]) {
-        people.push((s(&member["userId"]).into(), s(&member["name"]).into()));
-    }
+    let people = member_options(
+        list(&p.data["roster"]["members"]),
+        if issue { "Unassigned" } else { "No lead" },
+    );
     let person = col()
         .gap(px(6.))
         .min_w_0()

@@ -63,8 +63,7 @@ pub(in crate::screens) fn form_choice(
                 .get(key)
                 .is_some_and(|f| f.field == field)
         {
-            let previous = page.choices.get(key).unwrap_or(&original).clone();
-            select_relation(&mut page.choices, key, &picked.0, &previous);
+            select_relation(&mut page.choices, key, &picked.0, &original);
             cx.notify();
         }
     })
@@ -221,9 +220,9 @@ fn select_relation(
     choices: &mut std::collections::HashMap<String, String>,
     key: &str,
     id: &str,
-    current: &str,
+    original: &str,
 ) {
-    if key == "projectId" && id != current {
+    if key == "projectId" && id != choices.get(key).map_or(original, String::as_str) {
         choices.insert("milestoneId".into(), String::new());
         choices.insert("parentId".into(), String::new());
     }
@@ -262,30 +261,7 @@ pub(super) fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) ->
         ("parentId", "Parent issue", &issues["issues"]),
     ] {
         let current = s(&source[key]);
-        let mut options = Vec::new();
-        if key != "projectId" {
-            options.push((
-                String::new(),
-                if key == "milestoneId" {
-                    "No milestone"
-                } else {
-                    "No parent"
-                }
-                .into(),
-            ));
-        }
-        for item in list(items) {
-            if !offered(key, item, source, current) {
-                continue;
-            }
-            let id = s(&item["id"]).to_owned();
-            let name = if key == "parentId" {
-                format!("{} · {}", s(&item["identifier"]), s(&item["title"]))
-            } else {
-                s(&item["name"]).to_owned()
-            };
-            options.push((id, name));
-        }
+        let options = relation_options(key, list(items), source, " · ");
         b = b.child(
             col()
                 .gap(px(6.))
@@ -304,6 +280,37 @@ pub(super) fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) ->
     }
     Some(b)
 }
+pub(in crate::screens) fn relation_options(
+    key: &str,
+    items: &[Value],
+    source: &Value,
+    parent_separator: &str,
+) -> Vec<(String, String)> {
+    let current = s(&source[key]);
+    let mut options = Vec::with_capacity(items.len() + 1);
+    match key {
+        "milestoneId" => options.push((String::new(), "No milestone".into())),
+        "parentId" => options.push((String::new(), "No parent".into())),
+        _ => {}
+    }
+    for item in items
+        .iter()
+        .filter(|item| offered(key, item, source, current))
+    {
+        let name = if key == "parentId" {
+            format!(
+                "{}{parent_separator}{}",
+                s(&item["identifier"]),
+                s(&item["title"])
+            )
+        } else {
+            s(&item["name"]).to_owned()
+        };
+        options.push((s(&item["id"]).to_owned(), name));
+    }
+    options
+}
+
 /// No archived project, and only another top-level issue as a parent.
 fn offered(key: &str, item: &Value, source: &Value, current: &str) -> bool {
     match key {
@@ -339,4 +346,34 @@ fn project_change_clears_only_dependent_selections() {
     select_relation(&mut state, "projectId", "b", "a");
     assert_eq!(state["projectId"], "b");
     assert!(state["parentId"].is_empty() && state["milestoneId"].is_empty());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relation_choices_preserve_the_current_project_and_both_parent_labels() {
+        let issue = json!({"id":"i", "projectId":"old"});
+        let projects =
+            json!([{"id":"old","name":"Old","status":"archived"},{"id":"x","status":"archived"}]);
+        assert_eq!(
+            relation_options("projectId", list(&projects), &issue, " "),
+            [("old".into(), "Old".into())]
+        );
+        assert_eq!(
+            relation_options("milestoneId", &[], &issue, " "),
+            [(String::new(), "No milestone".into())]
+        );
+        let parents = json!([{"id":"i"},{"id":"p","identifier":"A-1","title":"Fix"}]);
+        for (sep, title) in [(" · ", "A-1 · Fix"), (" ", "A-1 Fix")] {
+            assert_eq!(
+                relation_options("parentId", list(&parents), &issue, sep),
+                [
+                    (String::new(), "No parent".into()),
+                    ("p".into(), title.into())
+                ]
+            );
+        }
+    }
 }

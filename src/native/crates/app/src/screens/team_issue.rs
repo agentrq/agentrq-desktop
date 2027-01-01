@@ -802,6 +802,55 @@ fn history_names_work_and_changes() {
         assert_eq!(history_phrase(&json!({"action":action,"to":to})), phrase);
     }
 }
+fn issue_property_options(
+    p: &mut Page,
+    issue: &Value,
+    key: &str,
+    cx: &mut Ctx<Page>,
+) -> Option<Vec<(String, String)>> {
+    let team = p.segment(2);
+    let project = s(&issue["projectId"]);
+    let (data, field) = match key {
+        "milestoneId" => (
+            p.read(
+                "parent-project",
+                json!({"milestones":[{"id":"m","name":"First release"}]}),
+                request!(r::get_teams_team_projects_id(&team, project)),
+                cx,
+            )?,
+            "milestones",
+        ),
+        "projectId" => (
+            p.read(
+                "all-projects",
+                json!({"projects":[example()]}),
+                move |api, account| projects(api, account, team),
+                cx,
+            )?,
+            "projects",
+        ),
+        "parentId" => {
+            let project = project.to_owned();
+            (
+                p.read(
+                    "possible-parents",
+                    project_issues(),
+                    move |api, account| load_all(api, account, team, project),
+                    cx,
+                )?,
+                "issues",
+            )
+        }
+        "assignee" => {
+            return roster(p, cx)
+                .then(|| member_options(list(&p.data["roster"]["members"]), "Unassigned"));
+        }
+        "status" => return Some(label_options(&STATUS[..6])),
+        _ => return Some(label_options(PRIORITY)),
+    };
+    Some(relation_options(key, list(&data[field]), issue, " "))
+}
+
 fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let i = &data["issue"];
     let mut out = col()
@@ -983,79 +1032,9 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 "status" | "priority" | "assignee" | "milestoneId" | "parentId" | "projectId"
             )
         {
-            let mut options = Vec::<(String, String)>::new();
-            let team = p.segment(2);
-            let project = s(&i["projectId"]).to_owned();
-            if key == "milestoneId" {
-                let Some(detail) = p.read(
-                    "parent-project",
-                    json!({"milestones":[{"id":"m","name":"First release"}]}),
-                    request!(r::get_teams_team_projects_id(&team, &project)),
-                    cx,
-                ) else {
-                    return p.wait(cx);
-                };
-                options.push(("".into(), "No milestone".into()));
-                options.extend(
-                    list(&detail["milestones"])
-                        .iter()
-                        .map(|v| (s(&v["id"]).into(), s(&v["name"]).into())),
-                );
-            } else if key == "projectId" {
-                let Some(all) = p.read(
-                    "all-projects",
-                    json!({"projects":[example()]}),
-                    move |api, account| projects(api, account, team),
-                    cx,
-                ) else {
-                    return p.wait(cx);
-                };
-                options.extend(
-                    list(&all["projects"])
-                        .iter()
-                        .filter(|v| v["status"] != "archived" || v["id"] == project)
-                        .map(|v| (s(&v["id"]).into(), s(&v["name"]).into())),
-                );
-            } else if key == "parentId" {
-                let Some(all) = p.read(
-                    "possible-parents",
-                    project_issues(),
-                    move |api, account| load_all(api, account, team, project),
-                    cx,
-                ) else {
-                    return p.wait(cx);
-                };
-                options.push(("".into(), "No parent".into()));
-                options.extend(
-                    list(&all["issues"])
-                        .iter()
-                        // One level: only a top-level issue takes sub-issues.
-                        .filter(|v| v["id"] != i["id"] && s(&v["parentId"]).is_empty())
-                        .map(|v| {
-                            (
-                                s(&v["id"]).into(),
-                                format!("{} {}", s(&v["identifier"]), s(&v["title"])),
-                            )
-                        }),
-                );
-            } else if key == "assignee" {
-                if !roster(p, cx) {
-                    return p.wait(cx);
-                }
-                options.push(("".into(), "Unassigned".into()));
-                options.extend(
-                    list(&p.data["roster"]["members"])
-                        .iter()
-                        .map(|m| (s(&m["userId"]).into(), s(&m["name"]).into())),
-                );
-            } else {
-                let values = if key == "status" {
-                    &STATUS[..6]
-                } else {
-                    PRIORITY
-                };
-                options.extend(values.iter().map(|v| (v.to_string(), label(v))));
-            }
+            let Some(mut options) = issue_property_options(p, i, key, cx) else {
+                return p.wait(cx);
+            };
             if key == "status" && !list(&data["tasks"]).is_empty() {
                 let count = list(&data["tasks"]).len();
                 out = out.child(p.help(if i["statusByHand"] == true {
@@ -1073,7 +1052,9 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 cx,
             ));
             let find = p.value("property-search", cx).to_lowercase();
-            options.retain(|(_, name)| name.to_lowercase().contains(&find));
+            if !find.is_empty() {
+                options.retain(|(_, name)| name.to_lowercase().contains(&find));
+            }
             let count = options.len();
             for (index, (value, name)) in options.into_iter().enumerate() {
                 let field = if key == "assignee" {

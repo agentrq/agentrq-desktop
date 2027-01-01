@@ -11,7 +11,7 @@ mod properties;
 use board::issues;
 pub(super) use board::{load_all, project_issues};
 use gpui::{FontWeight, Role, div, rgb};
-pub(super) use pickers::{PropertyField, form_choice};
+pub(super) use pickers::{PropertyField, form_choice, relation_options};
 use pickers::{filter_choice, issue_choices};
 use properties::property_menu;
 pub(super) use properties::{ProjectMenu, property_mark, save_property};

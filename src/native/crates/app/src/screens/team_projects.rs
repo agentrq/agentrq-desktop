@@ -10,7 +10,9 @@ mod forms;
 pub(super) use calendar::{day_field, project_day};
 use chrono::NaiveDate;
 use forms::form_caption;
-pub(super) use forms::{form_footer, form_label, issue_title, properties};
+pub(super) use forms::{
+    form_footer, form_label, issue_title, label_options, member_options, properties,
+};
 
 use super::account::*;
 use gpui::{Focusable, FontWeight, KeyDownEvent, Role, div, rgb};

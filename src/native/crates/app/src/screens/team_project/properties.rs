@@ -38,10 +38,7 @@ fn property_options(key: &str, members: &[Value]) -> Vec<(String, String)> {
             )
             .collect();
     }
-    (if key == "status" { STATUS } else { PRIORITY })
-        .iter()
-        .map(|v| (v.to_string(), label(v)))
-        .collect()
+    label_options(if key == "status" { STATUS } else { PRIORITY })
 }
 fn project_value<'a>(project: &'a Value, key: &str) -> &'a str {
     if key == "lead" {
