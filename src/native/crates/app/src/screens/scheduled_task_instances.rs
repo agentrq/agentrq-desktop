@@ -220,12 +220,26 @@ fn strip_note(s: &str) -> &str {
     }
     s
 }
+fn run_task(item: &Value) -> Task {
+    serde_json::from_value(item.clone())
+        .ok()
+        .and_then(crate::records::summary)
+        .unwrap_or_else(|| Task {
+            status: string(item, "status").to_owned(),
+            ..Default::default()
+        })
+}
+fn run_suffix(id: &str) -> &str {
+    &id[id.char_indices().rev().nth(3).map_or(0, |(index, _)| index)..]
+}
 fn recent<'a>(data: &'a Value, id: &str) -> Vec<&'a Value> {
     let mut items = list(data, "tasks")
         .iter()
         .filter(|v| string(v, "parentId") == id)
         .collect::<Vec<_>>();
-    items.sort_by(|a, b| string(b, "createdAt").cmp(string(a, "createdAt")));
+    items.sort_by_cached_key(|v| {
+        std::cmp::Reverse(DateTime::parse_from_rfc3339(string(v, "createdAt")).ok())
+    });
     items.truncate(24);
     items
 }
@@ -261,7 +275,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         return t.pending(p);
     };
     let mut page = scroll("instances")
-        .p(px(if small { 24. } else { 16. }))
+        .px(px(16.))
+        .pt(px(8.))
+        .pb(px(32.))
         .gap(px(4.));
     let back_button = button("back", "Back to tasks", p, cx, move |t, _, _| {
         t.visit(back.clone())
@@ -315,14 +331,6 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             p.muted,
         ))
         .child(text(name.to_uppercase(), 9., 14., p.muted).font_weight(FontWeight::BOLD));
-    if team.is_empty() && !schedule.is_empty() {
-        meta = meta.child(link(
-            "Edit",
-            format!("/workspaces/{}/tasks/{}/edit", key.space, key.id),
-            p,
-            cx,
-        ))
-    }
     page = page
         .child(
             row()
@@ -419,7 +427,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .child(
             row()
                 .gap(px(8.))
-                .mt(px(27.))
+                .mt(px(32.))
                 .mb(px(28.))
                 .child(text("RECENT INSTANCES", 12., 16., p.ink).font_weight(FontWeight::BLACK))
                 .child(badge(items.len(), p)),
@@ -439,38 +447,94 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .items_center()
                 .justify_center()
                 .gap(px(10.))
-                .opacity(0.6)
+                .opacity(0.8)
                 .child(icon(clock, 40., p.rail))
                 .child(caption("No instances yet", p))
                 .child(hint("This scheduled task hasn't run yet.", p)),
         )
     }
-    for item in items {
-        let id = string(item, "id");
-        let route = if team.is_empty() {
-            format!("/workspaces/{}/tasks/{id}", key.space)
-        } else {
-            format!("/teams/{team}/tasks/active/{}/{id}", key.space)
-        };
-        let date = string(item, "createdAt");
-        page = page.child(
-            button(
-                route.clone(),
-                format!("Open {id}"),
-                p,
-                cx,
-                move |t, _, _| t.visit(route.clone()),
-            )
-            .p(px(12.))
-            .border_1()
-            .border_color(rgb(p.line))
-            .gap(px(12.))
-            .child(caption(local_date(date, full), p).flex_1())
-            .child(hint(string(item, "status").to_owned(), p))
-            .child(hint(format!("#{id}"), p)),
-        );
+    let columns = if t.work.compact {
+        1
+    } else if small {
+        2
+    } else if t.work.stack {
+        3
+    } else {
+        4
+    };
+    for group in items.chunks(columns) {
+        let mut cards = row().gap(px(8.)).flex_none().mb(px(4.));
+        for item in group {
+            let id = string(item, "id");
+            let route = if team.is_empty() {
+                format!("/workspaces/{}/tasks/{id}", key.space)
+            } else {
+                format!("/teams/{team}/tasks/active/{}/{id}", key.space)
+            };
+            let date = local_date(string(item, "createdAt"), full)
+                .replace(',', "")
+                .to_uppercase();
+            let run = run_task(item);
+            let status = &run.status;
+            let dot = task_list::status_dot(&run, false, t.dark, p);
+            cards = cards.child(
+                button(
+                    route.clone(),
+                    format!("Open {id}, {status}, {date}"),
+                    p,
+                    cx,
+                    move |t, _, _| t.visit(route.clone()),
+                )
+                .flex_1()
+                .min_w_0()
+                .p(px(12.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgba(if t.dark { 0x27272a80 } else { 0xf3f4f6ff }))
+                .bg(rgba(if t.dark { 0x18181b4d } else { 0xf9fafb4d }))
+                .gap(px(8.))
+                .child(dot.size(px(8.)).mr(px(4.)))
+                .child(
+                    text(date, 11., 16.5, p.button)
+                        .font_weight(FontWeight::BOLD)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                )
+                .child(
+                    text(format!("#{}", run_suffix(id)), 9., 13.5, p.muted)
+                        .font_weight(FontWeight::BLACK)
+                        .flex_none(),
+                )
+                .child(icon(
+                    r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#,
+                    12.,
+                    p.rail,
+                )),
+            );
+        }
+        for _ in group.len()..columns {
+            cards = cards.child(fill());
+        }
+        page = page.child(cards);
     }
     column().min_h_0().flex_1().child(page)
+}
+#[test]
+fn recent_run_cards() {
+    let mut human = json!({"id":"a","workspaceId":"w","assignee":"human","status":"notstarted"});
+    assert!(run_task(&human).pending);
+    human["status"] = json!("completed");
+    assert!(!run_task(&human).pending);
+    assert_eq!(run_task(&json!({"status":"blocked"})).status, "blocked");
+    assert_eq!(run_suffix("t1"), "t1");
+    assert_eq!(run_suffix("prefix_1234"), "1234");
+    assert_eq!(run_suffix("run_éabc"), "éabc");
+    let data = json!({"tasks":(0..26).map(|i|json!({"id":i,"parentId":"p","createdAt":format!("2027-01-01T04:00:{i:02}Z")})).collect::<Vec<_>>()});
+    let runs = recent(&data, "p");
+    assert_eq!(runs.len(), 24);
+    assert_eq!(runs[0]["id"], 25);
+    assert_eq!(runs[23]["id"], 2);
 }
 #[test]
 fn schedule_paths() {
@@ -487,7 +551,7 @@ fn schedule_paths() {
     assert!(paths("/tasks/active", "").is_none());
     assert_eq!(strip_note("Run\n\n[Self-Learning Loop Note]\nText"), "Run");
     assert_eq!(strip_note("Run\n\nNow"), "Run\n\nNow");
-    let data = json!({"tasks":[{"id":"1","parentId":"w","createdAt":"a"},{"parentId":"z"},{"id":"2","parentId":"w","createdAt":"b"}]});
+    let data = json!({"tasks":[{"id":"1","parentId":"w","createdAt":"2027-01-01T06:00:00+03:00"},{"parentId":"z"},{"id":"2","parentId":"w","createdAt":"2027-01-01T04:00:00Z"}]});
     assert_eq!(recent(&data, "w").len(), 2);
     assert_eq!(recent(&data, "w")[0]["id"], "2");
 }
