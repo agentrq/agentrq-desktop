@@ -326,6 +326,7 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             node.label.clone()
         };
         let key = node.key.clone();
+        let tip = node.tooltip(s(&o.data["workflow"]["startEventId"]));
         let mut card = col()
             .flex_none()
             .h(px(68.))
@@ -397,6 +398,7 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             let (x, y) = (node.x, node.y);
             let movable = card
                 .id(format!("position-{key}"))
+                .hint(tip, Side::Top, p)
                 .role(Role::Group)
                 .aria_label(format!("Move {title}"))
                 .aria_description(format!("Use arrows to move. Position {x:.0}, {y:.0}."))
@@ -428,7 +430,7 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             chart = chart.child(movable);
             continue;
         }
-        chart = chart.child(card)
+        chart = chart.child(card.id(format!("node-{key}")).hint(tip, Side::Top, p))
     }
     div().child(
         div()

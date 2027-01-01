@@ -16,6 +16,46 @@ pub(super) struct Node {
     pub y: f32,
     pub depth: usize,
 }
+impl Node {
+    pub(super) fn tooltip(&self, start: &str) -> String {
+        let mut lines = Vec::new();
+        if !self.label.is_empty() {
+            lines.push(self.label.clone());
+        }
+        if let Some(task) = &self.task {
+            let mut kind = s(&task["targetKind"]).chars();
+            let mut line = match kind.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), kind.as_str()),
+                None => "Workspace".into(),
+            };
+            let title = s(&task["title"]).trim();
+            if !title.is_empty() {
+                line.push_str(&format!(" · creates \"{title}\""));
+            }
+            lines.push(line);
+            let cron = s(&task["cronSchedule"]).trim();
+            if !cron.is_empty() {
+                lines.push(format!("Runs on schedule {cron}"));
+            }
+            if self.external {
+                lines.push("Global subscriber · always runs on this event".into());
+            }
+        } else {
+            lines.push(
+                if self.external {
+                    "Event · published outside this workflow"
+                } else if self.event == start {
+                    "Event · starts this workflow"
+                } else {
+                    "Event"
+                }
+                .into(),
+            );
+        }
+        lines.join("\n")
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct StackRow {
     pub indent: usize,
@@ -216,6 +256,37 @@ mod tests {
         assert!(rows[3].rails.is_empty());
         assert_eq!(graph.nodes[1].x, 32. + graph.width + 56.);
     }
+    #[test]
+    fn node_hints_describe_the_event_and_scheduled_work() {
+        let mut node = super::Node {
+            key: String::new(),
+            event: "e".into(),
+            label: "Build".into(),
+            task: None,
+            external: false,
+            x: 0.,
+            y: 0.,
+            depth: 0,
+        };
+        assert_eq!(node.tooltip("e"), "Build\nEvent · starts this workflow");
+        assert_eq!(node.tooltip("other"), "Build\nEvent");
+        node.external = true;
+        assert_eq!(
+            node.tooltip("e"),
+            "Build\nEvent · published outside this workflow"
+        );
+        node.task =
+            Some(json!({"title":" Report ", "cronSchedule":" @daily ", "targetKind":"board"}));
+        assert_eq!(
+            node.tooltip("e"),
+            "Build\nBoard · creates \"Report\"\nRuns on schedule @daily\nGlobal subscriber · always runs on this event"
+        );
+        node.label.clear();
+        node.external = false;
+        node.task = Some(json!({}));
+        assert_eq!(node.tooltip("e"), "Workspace");
+    }
+
     #[test]
     fn owned_and_external_paths() {
         let d = json!({"workflow":{"startEventId":"a"},"positions":{"step:1":{"x":81,"y":100}},"steps":[{"id":"1","eventId":"a","emitEventId":"b"},{"id":"orphan","eventId":"c"}],"triggers":[{"id":"2","eventId":"a","emitEventId":"b"},{"id":"3","eventId":"b","emitEventId":"a"}]});
