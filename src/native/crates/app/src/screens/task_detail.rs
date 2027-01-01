@@ -545,6 +545,7 @@ impl Desktop {
             });
         }
         if !thread.ticking
+            && ui::motion::foreground(w)
             && (thread.silence.is_some()
                 || thread.messages.iter().any(|m| {
                     crate::questions::deadline(m)
@@ -557,11 +558,15 @@ impl Desktop {
                     .is_some_and(|a| !a.is_empty()))
         {
             thread.ticking = true;
+            let window = w.window_handle();
             let k = key.clone();
             cx.spawn(async move |app, cx| {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(15))
                     .await;
+                let visible = window
+                    .update(cx, |_, w, _| ui::motion::foreground(w))
+                    .unwrap_or(false);
                 let _ = app.update(cx, |d, cx| {
                     if let Some(t) = d.threads.get_mut(&k) {
                         t.ticking = false;
@@ -572,7 +577,7 @@ impl Desktop {
                         {
                             t.silence = None;
                         }
-                        if Key::from_path(&d.path).as_ref() == Some(&k) {
+                        if visible && Key::from_path(&d.path).as_ref() == Some(&k) {
                             cx.notify();
                         }
                     }
@@ -3089,6 +3094,29 @@ type Stamp = chrono::DateTime<chrono::FixedOffset>;
 #[cfg(test)]
 thread_local! {
     static WORKING_DRAWS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0,0)) };
+}
+
+#[gpui::test]
+fn timeline_sleeps_after_losing_focus(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    let armed = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            view.read(cx).threads[&key].ticking
+        })
+    };
+    cx.update(|w, _| w.activate_window());
+    assert!(armed(cx));
+    cx.deactivate_window();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(16));
+    assert!(!armed(cx));
+    cx.update(|w, _| w.activate_window());
+    assert!(armed(cx));
 }
 
 #[gpui::test]
