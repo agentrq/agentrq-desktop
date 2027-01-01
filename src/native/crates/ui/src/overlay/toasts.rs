@@ -27,7 +27,7 @@ impl Toast {
             6000
         }
     }
-    fn dot(&self, dark: bool) -> Div {
+    fn dot(&self, dark: bool, paused: bool) -> Div {
         let pick = |l, d| if dark { d } else { l };
         let dim = pick(0xc2c8c0, 0x52524e);
         let muted = pick(0x737971, 0xa1a1aa);
@@ -74,7 +74,7 @@ impl Toast {
             .size(px(18.))
             .rounded_full()
             .when(new, |d| d.bg(rgb(pick(0xe8f2ea, 0x2a342b))))
-            .child(div().absolute().inset_0().child(if new {
+            .child(div().absolute().inset_0().child(if new && !paused {
                 motion::pulse(ring, 1000, 0.45)
             } else {
                 ring.into()
@@ -94,7 +94,7 @@ impl Toast {
                         6.,
                         ink,
                     );
-                    d.child(if kind == "disconnected" {
+                    d.child(if paused || kind == "disconnected" {
                         dot.into()
                     } else {
                         motion::pulse(dot, 800, 0.45)
@@ -161,6 +161,7 @@ impl Toast {
         &self,
         id: usize,
         p: Palette,
+        paused: bool,
         dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
         let dark = p.stage == crate::theme::DARK.stage;
@@ -308,7 +309,7 @@ impl Toast {
                     .flex()
                     .items_start()
                     .gap(px(10.))
-                    .child(self.dot(dark))
+                    .child(self.dot(dark, paused))
                     .child(content),
             )
             .child(
@@ -368,6 +369,6 @@ pub fn toast(
             message: label.into(),
             ..Default::default()
         }
-        .card(0, p, dismiss),
+        .card(0, p, false, dismiss),
     )
 }

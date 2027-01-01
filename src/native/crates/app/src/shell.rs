@@ -26,6 +26,7 @@ mod popups;
 mod shortcuts;
 mod toasts;
 pub(crate) use toasts::stream_toast;
+pub use toasts::view::DesktopWindow;
 
 #[path = "actions.rs"]
 pub(crate) mod actions;
@@ -150,7 +151,7 @@ pub struct Desktop {
     folded: HashSet<String>,
     folding: HashMap<String, ui::motion::Tween>,
     panel_width: f32,
-    toasts: Vec<(usize, Toast, gpui::Task<()>)>,
+    toasts: Vec<(usize, Toast, Entity<toasts::view::Card>)>,
     toast_serial: usize,
     plain_toast: Option<usize>,
     disconnects: HashMap<String, gpui::Task<()>>,

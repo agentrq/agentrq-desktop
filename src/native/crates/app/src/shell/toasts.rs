@@ -4,6 +4,7 @@
 
 //! Live event cards, their expiry and connection notices.
 use super::*;
+pub(super) mod view;
 
 fn snippet(line: &str) -> String {
     let flat = line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -142,18 +143,12 @@ impl Desktop {
     pub(super) fn add_toast(&mut self, toast: Toast, cx: &mut Context<Self>) {
         self.toast_serial += 1;
         let id = self.toast_serial;
-        let duration = std::time::Duration::from_millis(toast.duration());
-        let expiry = cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(duration).await;
-            let _ = view.update(cx, |t, cx| {
-                t.remove_toast(id);
-                cx.notify()
-            });
-        });
+        let owner = cx.weak_entity();
+        let card = cx.new(|cx| view::Card::new(owner, id, toast.duration(), cx));
         if self.toasts.len() == 4 {
             self.remove_toast(self.toasts[0].0);
         }
-        self.toasts.push((id, toast, expiry));
+        self.toasts.push((id, toast, card));
         cx.notify();
     }
     pub(super) fn presence(
@@ -362,14 +357,7 @@ fn a_live_card_does_not_replace_a_save_error(cx: &mut gpui::TestAppContext) {
 }
 
 impl Desktop {
-    pub(super) fn show_toasts(
-        &mut self,
-        mut frame: Div,
-        inline_error: bool,
-        p: Palette,
-        w: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn sync_toasts(&mut self, inline_error: bool, cx: &mut Context<Self>) {
         // The server and sign-in forms already announce the error inline.
         if let Some(message) = self.toast.as_ref().filter(|_| !inline_error) {
             if !self
@@ -394,55 +382,12 @@ impl Desktop {
                     cx,
                 );
                 self.plain_toast = Some(self.toast_serial);
+                // The sibling stack was collected before this render.
+                let entity = cx.entity_id();
+                cx.defer(move |cx| cx.notify(entity));
             }
         } else {
             self.plain_toast = None;
         }
-        if !self.toasts.is_empty() {
-            let mut stack = ui::overlay::toast_stack(w);
-            for (id, toast, _) in &self.toasts {
-                let id = *id;
-                let card = toast
-                    .card(
-                        id,
-                        p,
-                        cx.listener(move |t, _, _, cx| {
-                            t.remove_toast(id);
-                            cx.notify()
-                        }),
-                    )
-                    .when_some(toast.path.clone(), |d, path| {
-                        d.on_click(cx.listener(move |t, _, _, cx| {
-                            t.remove_toast(id);
-                            t.visit(path.clone());
-                            cx.notify()
-                        }))
-                    })
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .h(px(2.))
-                            .bg(rgb(if self.dark { 0x9cc3a2 } else { 0x3d5a42 }))
-                            .opacity(0.35)
-                            .with_animation(
-                                ("countdown", id),
-                                gpui::Animation::new(std::time::Duration::from_millis(
-                                    toast.duration(),
-                                ))
-                                .with_max_fps(24.),
-                                |d, t| d.w(gpui::relative(1. - t)),
-                            ),
-                    );
-                stack = stack.child(card.with_animation(
-                    ("toast-in", id),
-                    ui::motion::PANEL.animation(),
-                    |d, t| d.opacity(t).top(ui::motion::slide(12., t)),
-                ));
-            }
-            frame = frame.child(stack);
-        }
-        frame
     }
 }

@@ -430,7 +430,7 @@ impl Harness {
         let route = router::resolve(path);
         let login = route.main == "V016";
         let signed = !login && route.main != "V002";
-        let (app, cx) = cx.add_window_view(|_, cx| {
+        let app = cx.new(|cx| {
             let mut app = Desktop::new(path.into(), false, false);
             cx.set_global(terminal::SessionClient(self.api.clone()));
             app.connection.signed = signed;
@@ -458,6 +458,7 @@ impl Harness {
             }
             app
         });
+        let (_, cx) = cx.add_window_view(|_, _| crate::shell::DesktopWindow(app.clone()));
         let commands = cx.update(|_, cx| {
             app.update(cx, |d, cx| {
                 let rx = d.connection.record_commands();

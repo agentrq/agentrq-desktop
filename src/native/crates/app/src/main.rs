@@ -69,7 +69,9 @@ fn main() -> std::io::Result<()> {
     if let Some(file) = opts.output {
         let mut cx = ui::headless::context();
         let window = cx
-            .open_window(viewport, |_, cx| cx.new(|_| desktop))
+            .open_window(viewport, |_, cx| {
+                cx.new(|cx| shell::DesktopWindow(cx.new(|_| desktop)))
+            })
             .unwrap();
         cx.simulate_window_scale_factor_change(window.into(), 1.);
         return ui::headless::save(&mut cx, window.into(), &file);
@@ -125,7 +127,7 @@ fn main() -> std::io::Result<()> {
             ..Default::default()
         };
         cx.open_window(options, |w, cx| {
-            cx.new(|cx| {
+            let desktop = cx.new(|cx| {
                 #[cfg(feature = "preview")]
                 if system::smoke_directory().is_some() {
                     shell::smoke::run(w, cx);
@@ -153,7 +155,8 @@ fn main() -> std::io::Result<()> {
                     },
                 );
                 desktop
-            })
+            });
+            cx.new(|_| shell::DesktopWindow(desktop))
         })
         .detach_and_log_err(cx);
         cx.activate(true);

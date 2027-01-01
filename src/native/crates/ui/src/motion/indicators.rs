@@ -15,11 +15,12 @@ use std::time::Duration;
 
 pub(super) const FPS: u32 = 10;
 
-/// Return whether the window can display ongoing animation.
+/// Focus-dependent effects such as a caret stop on deactivation.
 pub fn foreground(w: &Window) -> bool {
     w.is_window_active() && w.is_visible()
 }
 
+/// Ongoing work remains visible when a different window has focus.
 pub fn presented(w: &Window) -> bool {
     #[cfg(windows)]
     if COVERED.with(|windows| windows.borrow().contains(&w.window_handle().window_id())) {
@@ -34,6 +35,7 @@ thread_local! {
 }
 
 #[cfg(windows)]
+/// Supplement show/hide events with changes in native window coverage.
 pub fn set_covered(w: &mut Window, covered: bool) {
     let id = w.window_handle().window_id();
     if COVERED.with(|windows| {

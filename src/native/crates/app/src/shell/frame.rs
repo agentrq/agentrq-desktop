@@ -7,6 +7,8 @@ use super::*;
 
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        toasts::view::SHELL_DRAWS.set(toasts::view::SHELL_DRAWS.get() + 1);
         ui::scale::configure(
             self.zoom.factor(),
             self.text_scale.max(cx.text_scale_factor()),
@@ -570,7 +572,7 @@ impl Render for Desktop {
         if let Some((path, _)) = &self.saved {
             frame = frame.child(Self::download_notice(path, height, p, cx));
         }
-        frame = self.show_toasts(frame, inline_error, p, w, cx);
+        self.sync_toasts(inline_error, cx);
         self.show_dialogs(frame, height, narrow, p, w, cx)
     }
 }
