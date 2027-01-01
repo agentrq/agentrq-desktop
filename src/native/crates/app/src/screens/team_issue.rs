@@ -90,7 +90,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
         .child(if choices.len() == 1 {
             p.help(s(&choices[0]["name"]).to_owned())
         } else {
-            choice(
+            form_choice(
                 p,
                 "workspaceId",
                 "",
@@ -181,64 +181,64 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
             b = b.child(p.toggle(key, label, p.checked(key, false), cx));
         }
     }
-    b.child(row().child(p.choose("Cancel", "", cx)).child(p.button(
-        "Create task",
-        cx,
-        move |p, _, cx| {
-            let Some(ws) = p.choices.get("workspaceId") else {
-                p.error = "Choose a workspace.".into();
-                return;
-            };
-            let assignee = p
-                .choices
-                .get("assignee")
-                .map(String::as_str)
-                .unwrap_or("agent");
-            let title = p.value("title", cx);
-            if title.trim().is_empty() {
-                p.error = "Enter a title.".into();
-                return;
-            }
-            let mut body = json!({"workspaceId":ws,"assignee":assignee,"title":title.trim()});
-            if assignee == "agent" {
-                for key in ["clearContext", "allowAllCommands"] {
-                    if p.checked(key, false) {
-                        body[key] = json!(true)
+    b.child(
+        row()
+            .child(p.choose("Cancel", "", cx))
+            .child(p.project_action("Create task", cx, move |p, cx| {
+                let Some(ws) = p.choices.get("workspaceId") else {
+                    p.error = "Choose a workspace.".into();
+                    return;
+                };
+                let assignee = p
+                    .choices
+                    .get("assignee")
+                    .map(String::as_str)
+                    .unwrap_or("agent");
+                let title = p.value("title", cx);
+                if title.trim().is_empty() {
+                    p.error = "Enter a title.".into();
+                    return;
+                }
+                let mut body = json!({"workspaceId":ws,"assignee":assignee,"title":title.trim()});
+                if assignee == "agent" {
+                    for key in ["clearContext", "allowAllCommands"] {
+                        if p.checked(key, false) {
+                            body[key] = json!(true)
+                        }
                     }
                 }
-            }
-            let description = p.value("body", cx);
-            if description != initial.trim() {
-                body["body"] = json!(description)
-            }
-            if let Some(panel) = &p.agent_panel
-                && panel.read(cx).workspace == *ws
-            {
-                let picker = panel.read(cx);
-                apply_agent_choice(&mut body, assignee, &picker.opened, &picker.draft);
-            }
-            p.run(
-                request!(
-                    r::post_teams_team_issues_id_work(
-                        &p.segment(2),
-                        s(&p.data["detail"]["issue"]["id"]),
-                        &Default::default()
-                    )
-                    .json(&body)
-                ),
-                |p, v, cx| {
-                    let name = v["workspace"]["name"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("your workspace");
-                    p.refresh();
-                    p.message.clear();
-                    p.notify(format!("Task created in {name}"), cx);
-                },
-                cx,
-            )
-        },
-    )))
+                let description = p.value("body", cx);
+                if description != initial.trim() {
+                    body["body"] = json!(description)
+                }
+                if let Some(panel) = &p.agent_panel
+                    && panel.read(cx).workspace == *ws
+                {
+                    let picker = panel.read(cx);
+                    apply_agent_choice(&mut body, assignee, &picker.opened, &picker.draft);
+                }
+                p.run(
+                    request!(
+                        r::post_teams_team_issues_id_work(
+                            &p.segment(2),
+                            s(&p.data["detail"]["issue"]["id"]),
+                            &Default::default()
+                        )
+                        .json(&body)
+                    ),
+                    |p, v, cx| {
+                        let name = v["workspace"]["name"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("your workspace");
+                        p.refresh();
+                        p.message.clear();
+                        p.notify(format!("Task created in {name}"), cx);
+                    },
+                    cx,
+                )
+            })),
+    )
 }
 fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(if kind == "subIssues" { 16. } else { 8. }));

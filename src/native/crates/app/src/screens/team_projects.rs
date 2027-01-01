@@ -167,7 +167,15 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
         b = b.child(if key.ends_with("Date") {
             day_field(p, key, label, s(&source[key]), cx)
         } else {
-            p.field(key, label, s(&source[key]), cx)
+            let field = p.field(key, label, s(&source[key]), cx);
+            let hint = match key {
+                "name" => "Desktop sync",
+                "summary" => "One line on what it delivers",
+                "title" => "Issue title",
+                _ => "",
+            };
+            p.fields[key].update(cx, |e, _| e.placeholder = Some(hint));
+            field
         })
     }
     if issue || source["id"].is_string() {
@@ -213,9 +221,13 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
             .collect();
         props = props.child(
             col()
+                .flex_1()
+                .min_w(px(114.))
                 .gap(px(4.))
                 .child(p.heading(label(key)))
-                .child(super::team_project::choice(p, key, current, options, cx)),
+                .child(super::team_project::form_choice(
+                    p, key, current, options, cx,
+                )),
         );
     }
     let key = if issue { "assignee" } else { "lead" };
@@ -230,23 +242,17 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
         let me = me.to_owned();
         p.choices.entry("lead".into()).or_insert(me);
     }
-    let mut people = vec![(String::new(), "Unassigned".into())];
+    let mut people = vec![(
+        String::new(),
+        if issue { "Unassigned" } else { "No lead" }.into(),
+    )];
     for member in list(&p.data["roster"]["members"]) {
         people.push((s(&member["userId"]).into(), s(&member["name"]).into()));
     }
     b.child(props)
-        .child(
-            col()
-                .gap(px(4.))
-                .child(p.heading(label(key)))
-                .child(super::team_project::choice(
-                    p,
-                    key,
-                    s(&source[key]["userId"]),
-                    people,
-                    cx,
-                )),
-        )
+        .child(col().gap(px(4.)).child(p.heading(label(key))).child(
+            super::team_project::form_choice(p, key, s(&source[key]["userId"]), people, cx),
+        ))
 }
 pub(super) fn dialog(p: &Page, title: &'static str, body: View, _cx: &Ctx<Page>) -> View {
     p.project_dialog.set(Some(title));
@@ -960,42 +966,42 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .child(p.help("Three capital letters. Once set, the key cannot be changed."))
         }
         b = b.child(properties(p, &Value::Null, false, cx));
-        b = b.child(row().child(p.choose("Cancel", "", cx)).child(p.button(
-            "Create project",
-            cx,
-            |p, _, cx| {
-                if p.required("name", cx).is_none() {
-                    return;
-                }
-                let mut fields = patch(p, cx, &Value::Null);
-                if p.fields.contains_key("issueKey") {
-                    let key = p.value("issueKey", cx).to_ascii_uppercase();
-                    if key.len() != 3 || !key.bytes().all(|b| b.is_ascii_uppercase()) {
-                        p.error = "Use three capital letters for the issue key.".into();
+        b = b.child(
+            row()
+                .child(p.choose("Cancel", "", cx))
+                .child(p.project_action("Create project", cx, |p, cx| {
+                    if p.required("name", cx).is_none() {
                         return;
                     }
-                    fields["issueKey"] = json!(key);
-                }
-                p.run(
-                    request!(
-                        r::post_teams_team_projects(&p.segment(2), &Default::default())
-                            .json(&fields)
-                    ),
-                    |p, v, cx| {
-                        p.notify(format!("{} created", s(&v["project"]["name"])), cx);
-                        p.go(
-                            &format!(
-                                "/teams/{}/projects/{}",
-                                p.segment(2),
-                                s(&v["project"]["id"])
-                            ),
-                            cx,
-                        )
-                    },
-                    cx,
-                )
-            },
-        )));
+                    let mut fields = patch(p, cx, &Value::Null);
+                    if p.fields.contains_key("issueKey") {
+                        let key = p.value("issueKey", cx).to_ascii_uppercase();
+                        if key.len() != 3 || !key.bytes().all(|b| b.is_ascii_uppercase()) {
+                            p.error = "Use three capital letters for the issue key.".into();
+                            return;
+                        }
+                        fields["issueKey"] = json!(key);
+                    }
+                    p.run(
+                        request!(
+                            r::post_teams_team_projects(&p.segment(2), &Default::default())
+                                .json(&fields)
+                        ),
+                        |p, v, cx| {
+                            p.go(
+                                &format!(
+                                    "/teams/{}/projects/{}",
+                                    p.segment(2),
+                                    s(&v["project"]["id"])
+                                ),
+                                cx,
+                            );
+                            p.notify(format!("{} created", s(&v["project"]["name"])), cx);
+                        },
+                        cx,
+                    )
+                })),
+        );
     } else {
         return project_list(p, list(&data["projects"]), cx);
     }
@@ -1152,7 +1158,8 @@ pub(super) fn day_field(
     value: &str,
     cx: &mut Ctx<Page>,
 ) -> View {
-    let field = p.field(key, title, value, cx);
+    // The day button owns keyboard entry. The same draft value feeds the save as the other fields.
+    let _ = p.field(key, title, value, cx);
     let open = p.choices.get("calendar").is_some_and(|k| k == key);
     let current = p.value(key, cx);
     let selected = current.parse::<NaiveDate>().ok();
@@ -1163,35 +1170,57 @@ pub(super) fn day_field(
         .and_then(|v| v.parse::<NaiveDate>().ok())
         .or(selected)
         .unwrap_or(today);
-    let mut body = col().gap(px(6.)).child(
-        row()
-            .flex_nowrap()
-            .items_end()
-            .child(field.flex_1().min_w_0())
-            .child(
-                control(
-                    p,
-                    format!("date-{key}"),
-                    format!("Pick {title}"),
-                    cx,
-                    move |p, _| {
-                        p.choices.remove("cursor");
-                        if open {
-                            p.choices.remove("calendar");
-                        } else {
-                            p.choices.insert("calendar".into(), key.into());
-                        }
-                    },
-                )
-                .aria_expanded(open)
-                .h(px(36.))
-                .px(px(8.))
-                .child(icon(
-                    r#"<path stroke-width="1.75" d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4"/>"#,
-                    16.,
-                    p.p.quiet,
-                )),
+    let caption = selected.map_or_else(|| title.to_owned(), |d| d.format("%b %-d, %Y").to_string());
+    let mut body = col().gap(px(6.)).child(p.heading(title)).child(
+        control(
+            p,
+            format!("date-{key}"),
+            format!(
+                "{title}: {}",
+                if selected.is_some() {
+                    caption.as_str()
+                } else {
+                    "none"
+                }
             ),
+            cx,
+            move |p, _| {
+                p.choices.remove("cursor");
+                if open {
+                    p.choices.remove("calendar");
+                } else {
+                    p.choices.remove("menu");
+                    p.choices.insert("calendar".into(), key.into());
+                }
+            },
+        )
+        .aria_expanded(open)
+        .h(px(38.))
+        .w_full()
+        .px(px(10.))
+        .border_1()
+        .border_color(rgb(p.p.line))
+        .child(icon(
+            r#"<path stroke-width="1.75" d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4"/>"#,
+            16.,
+            p.p.quiet,
+        ))
+        .child(line(
+            caption,
+            13.,
+            18.,
+            if selected.is_some() {
+                p.p.ink
+            } else {
+                p.p.muted
+            },
+        ))
+        .on_key_down(cx.listener(move |p, e: &KeyDownEvent, _, cx| {
+            if !open && matches!(e.keystroke.key.as_str(), "delete" | "backspace") {
+                set_day(p, key, "", cx);
+                cx.stop_propagation();
+            }
+        })),
     );
     if !open {
         return body;
@@ -1261,8 +1290,14 @@ pub(super) fn day_field(
         }
         calendar = calendar.child(days);
     }
-    body = body.child(
-        calendar.child(
+    let popup = calendar
+        .id("calendar")
+        .role(Role::Group)
+        .aria_label(title.to_owned())
+        .bg(rgb(p.p.stage))
+        .shadow_lg()
+        .occlude()
+        .child(
             row()
                 .justify_between()
                 .child(
@@ -1277,15 +1312,22 @@ pub(super) fn day_field(
                     })
                     .child(p.help("Clear")),
                 ),
-        ),
-    );
+        );
+    body = body.child(gpui::deferred(
+        gpui::anchored().snap_to_window().child(popup),
+    ));
     body.capture_key_down(cx.listener(move |p, e: &KeyDownEvent, _, cx| {
         let k = e.keystroke.key.as_str();
         match k {
             "escape" => {
                 p.choices.remove("calendar");
             }
-            "enter" => set_day(p, key, &day.to_string(), cx),
+            "tab" => {
+                p.choices.remove("calendar");
+                cx.notify();
+                return;
+            }
+            "enter" | "space" => set_day(p, key, &day.to_string(), cx),
             "backspace" | "delete" => set_day(p, key, "", cx),
             _ => {
                 if let Some(next) = move_day(day, k) {

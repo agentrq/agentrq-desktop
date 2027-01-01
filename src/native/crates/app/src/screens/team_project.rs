@@ -16,40 +16,42 @@ pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> Vie
     };
     let edit = source["id"].is_string();
     properties(p, &source, true, cx).child(links).child(
-        row().child(p.choose("Cancel", "", cx)).child(p.button(
-            if edit { "Save" } else { "Create issue" },
-            cx,
-            move |p, _, cx| {
-                if p.required("title", cx).is_none() {
-                    return;
-                }
-                let mut fields = patch(p, cx, &source);
-                for key in ["projectId", "parentId", "milestoneId"] {
-                    if let Some(id) = p.choices.get(key) {
-                        fields[key] = json!(id);
-                    } else if let Some(id) = source[key].as_str() {
-                        fields[key] = json!(id);
+        row()
+            .child(p.choose("Cancel", "", cx))
+            .child(p.project_action(
+                if edit { "Save" } else { "Create issue" },
+                cx,
+                move |p, cx| {
+                    if p.required("title", cx).is_none() {
+                        return;
                     }
-                }
-                let team = p.segment(2);
-                let req = if edit {
-                    r::patch_teams_team_issues_id(&team, s(&source["id"]), &Default::default())
-                } else {
-                    r::post_teams_team_issues(&team, &Default::default())
-                };
-                p.run(
-                    request!(req.json(&fields)),
-                    move |p, v, cx| {
-                        p.refresh();
-                        if !edit {
-                            p.message.clear();
-                            p.notify(format!("{} created", s(&v["issue"]["identifier"])), cx)
+                    let mut fields = patch(p, cx, &source);
+                    for key in ["projectId", "parentId", "milestoneId"] {
+                        if let Some(id) = p.choices.get(key) {
+                            fields[key] = json!(id);
+                        } else if let Some(id) = source[key].as_str() {
+                            fields[key] = json!(id);
                         }
-                    },
-                    cx,
-                )
-            },
-        )),
+                    }
+                    let team = p.segment(2);
+                    let req = if edit {
+                        r::patch_teams_team_issues_id(&team, s(&source["id"]), &Default::default())
+                    } else {
+                        r::post_teams_team_issues(&team, &Default::default())
+                    };
+                    p.run(
+                        request!(req.json(&fields)),
+                        move |p, v, cx| {
+                            p.refresh();
+                            if !edit {
+                                p.message.clear();
+                                p.notify(format!("{} created", s(&v["issue"]["identifier"])), cx)
+                            }
+                        },
+                        cx,
+                    )
+                },
+            )),
     )
 }
 pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>) -> View {
@@ -249,54 +251,54 @@ fn link_form(p: &mut Page, visible: &[&Value], issue: bool, cx: &mut Ctx<Page>) 
             form.child(p.field("url", "URL", "", cx))
                 .child(p.field("link_title", "Title", "", cx))
     }
-    form.child(row().child(p.choose("Cancel", "", cx)).child(p.button(
-        "Add",
-        cx,
-        move |p, _, cx| {
-            let body = if pano {
-                let Some(doc) = p.choices.get("document") else {
-                    p.error = "Choose a Pano doc.".into();
-                    return;
+    form.child(
+        row()
+            .child(p.choose("Cancel", "", cx))
+            .child(p.project_action("Add", cx, move |p, cx| {
+                let body = if pano {
+                    let Some(doc) = p.choices.get("document") else {
+                        p.error = "Choose a Pano doc.".into();
+                        return;
+                    };
+                    json!({"docId":doc})
+                } else {
+                    let url = p.value("url", cx);
+                    if !valid_url(&url) {
+                        p.error = "Enter an HTTP or HTTPS URL.".into();
+                        return;
+                    }
+                    json!({"url":url,"title":p.value("link_title",cx)})
                 };
-                json!({"docId":doc})
-            } else {
-                let url = p.value("url", cx);
-                if !valid_url(&url) {
-                    p.error = "Enter an HTTP or HTTPS URL.".into();
-                    return;
+                let team = p.segment(2);
+                if issue {
+                    p.run(
+                        request!(
+                            r::post_teams_team_issues_id_links(
+                                &team,
+                                s(&p.data["detail"]["issue"]["id"]),
+                                &Default::default()
+                            )
+                            .json(&body)
+                        ),
+                        Page::saved,
+                        cx,
+                    )
+                } else {
+                    p.run(
+                        request!(
+                            r::post_teams_team_projects_id_links(
+                                &team,
+                                &p.segment(4),
+                                &Default::default()
+                            )
+                            .json(&body)
+                        ),
+                        Page::saved,
+                        cx,
+                    )
                 }
-                json!({"url":url,"title":p.value("link_title",cx)})
-            };
-            let team = p.segment(2);
-            if issue {
-                p.run(
-                    request!(
-                        r::post_teams_team_issues_id_links(
-                            &team,
-                            s(&p.data["detail"]["issue"]["id"]),
-                            &Default::default()
-                        )
-                        .json(&body)
-                    ),
-                    Page::saved,
-                    cx,
-                )
-            } else {
-                p.run(
-                    request!(
-                        r::post_teams_team_projects_id_links(
-                            &team,
-                            &p.segment(4),
-                            &Default::default()
-                        )
-                        .json(&body)
-                    ),
-                    Page::saved,
-                    cx,
-                )
-            }
-        },
-    )))
+            })),
+    )
 }
 fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(8.)).child(section_title(
@@ -413,24 +415,24 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             s(&editing["targetDate"]),
             cx,
         ))
-        .child(row().child(p.choose("Cancel", "", cx)).child(p.button(
-            "Save milestone",
-            cx,
-            move |p, _, cx| {
-                let (team, id) = (p.segment(2), p.segment(4));
-                let req = if let Some(key) = editing["id"].as_str() {
-                    r::patch_teams_team_projects_id_milestones_milestone(
-                        &team,
-                        &id,
-                        key,
-                        &Default::default(),
-                    )
-                } else {
-                    r::post_teams_team_projects_id_milestones(&team, &id, &Default::default())
-                };
-                p.run(request!(req.json(&patch(p, cx, &editing))), Page::saved, cx)
-            },
-        )))
+        .child(
+            row()
+                .child(p.choose("Cancel", "", cx))
+                .child(p.project_action("Save milestone", cx, move |p, cx| {
+                    let (team, id) = (p.segment(2), p.segment(4));
+                    let req = if let Some(key) = editing["id"].as_str() {
+                        r::patch_teams_team_projects_id_milestones_milestone(
+                            &team,
+                            &id,
+                            key,
+                            &Default::default(),
+                        )
+                    } else {
+                        r::post_teams_team_projects_id_milestones(&team, &id, &Default::default())
+                    };
+                    p.run(request!(req.json(&patch(p, cx, &editing))), Page::saved, cx)
+                })),
+        )
 }
 use gpui::{FontWeight, div, rgb};
 pub(super) fn project_issues() -> Value {
@@ -726,6 +728,80 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
             ),
     )
 }
+pub(super) struct PropertyField {
+    options: Vec<(String, String)>,
+    dark: bool,
+    field: gpui::Entity<ui::forms::Select>,
+}
+pub(super) fn form_choice(
+    p: &mut Page,
+    key: &'static str,
+    default: &str,
+    options: Vec<(String, String)>,
+    cx: &mut Ctx<Page>,
+) -> View {
+    use ui::forms::{Choice, Picked, Select, SelectKind};
+    let value = p.choices.get(key).map_or(default, String::as_str);
+    if let Some(saved) = p.property_fields.get(key)
+        && saved.dark == p.dark
+        && saved.options == options
+        && saved
+            .field
+            .read(cx)
+            .selected()
+            .is_some_and(|item| item.id == value)
+    {
+        return col().w_full().min_w_0().child(saved.field.clone());
+    }
+    let title = match key {
+        "projectId" => "Project".into(),
+        "parentId" => "Parent issue".into(),
+        "milestoneId" => "Milestone".into(),
+        "workspaceId" => "Workspace".into(),
+        _ => label(key),
+    };
+    let items = options
+        .iter()
+        .map(|(id, name)| Choice {
+            id: id.clone(),
+            name: name.clone(),
+            detail: String::new(),
+        })
+        .collect();
+    let kind = if matches!(
+        key,
+        "lead" | "assignee" | "parentId" | "milestoneId" | "projectId" | "workspaceId"
+    ) {
+        SelectKind::Model
+    } else {
+        SelectKind::Select
+    };
+    let field = cx.new(|cx| Select::new(kind, &title, items, value, p.p, cx));
+    let original = value.to_owned();
+    cx.subscribe(&field, move |page, field, picked: &Picked, cx| {
+        if !page.busy
+            && page
+                .property_fields
+                .get(key)
+                .is_some_and(|f| f.field == field)
+        {
+            let previous = page.choices.get(key).unwrap_or(&original).clone();
+            select_relation(&mut page.choices, key, &picked.0, &previous);
+            cx.notify();
+        }
+    })
+    .detach();
+    p.property_fields.insert(
+        key,
+        PropertyField {
+            dark: p.dark,
+            options,
+            field: field.clone(),
+        },
+    );
+    col().w_full().min_w_0().child(field)
+}
+
 fn filter_choice(
     p: &Page,
     key: &'static str,
@@ -1324,7 +1400,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         b = b.child(properties(p, project, false, cx)).child(
             row()
                 .child(p.choose("Cancel", "", cx))
-                .child(p.button("Save", cx, move |p, _, cx| {
+                .child(p.project_action("Save", cx, move |p, cx| {
                     let fields = patch(p, cx, &p.data["detail"]["project"]);
                     p.run(
                         request!(
@@ -1483,10 +1559,18 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
         ("milestoneId", "Milestone", &detail["milestones"]),
         ("parentId", "Parent issue", &issues["issues"]),
     ] {
-        let current = p.choices.get(key).map_or(s(&source[key]), String::as_str);
+        let current = s(&source[key]);
         let mut options = Vec::new();
         if key != "projectId" {
-            options.push((String::new(), "None".into()));
+            options.push((
+                String::new(),
+                if key == "milestoneId" {
+                    "No milestone"
+                } else {
+                    "No parent"
+                }
+                .into(),
+            ));
         }
         for item in list(items) {
             if !offered(key, item, source, current) {
@@ -1502,7 +1586,7 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
         }
         b = b
             .child(p.heading(label))
-            .child(choice(p, key, current, options, cx));
+            .child(form_choice(p, key, current, options, cx));
         let (page, cursor) = match key {
             "projectId" => ("possible-projects".to_owned(), s(&projects["nextCursor"])),
             "parentId" => (format!("parents-{project}"), s(&issues["nextCursor"])),

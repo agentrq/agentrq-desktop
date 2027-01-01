@@ -27,7 +27,11 @@ impl gpui::EventEmitter<ProjectKey> for Desktop {}
 pub(crate) struct TeamChanged(pub String);
 impl gpui::EventEmitter<TeamChanged> for Desktop {}
 
+type SubmitProject = std::rc::Rc<dyn Fn(&mut Page, &mut Context<Page>)>;
 pub(crate) struct Page {
+    project_submit: Option<SubmitProject>,
+    pub(super) property_fields:
+        std::collections::HashMap<&'static str, super::team_project::PropertyField>,
     scroll: gpui::ScrollHandle,
     pub sections: ui::virtual_list::Sections,
     team_changed: bool,
@@ -153,6 +157,8 @@ impl Page {
             compact: false,
             tight: false,
             project_dialog: Default::default(),
+            project_submit: None,
+            property_fields: Default::default(),
             dialog_focus: None,
             narrow_filters: false,
             path: path.to_owned(),
@@ -209,6 +215,7 @@ impl Render for Page {
                 return super::not_found::render(self, cx);
             }
         }
+        self.project_submit = None;
         let mut body = (self.draw)(self, cx);
         let project_title = self.project_dialog.take();
         let modal = if project_title.is_some() {
@@ -269,6 +276,39 @@ impl Render for Page {
                         .role(Role::Dialog)
                         .when_some(project_title, |d, title| d.aria_label(title))
                         .track_focus(focus)
+                        .capture_key_down(cx.listener(|p, e: &gpui::KeyDownEvent, w, cx| {
+                            if e.keystroke.key != "enter"
+                                || p.busy
+                                || p.choices.contains_key("calendar")
+                                || p.choices.contains_key("menu")
+                            {
+                                return;
+                            }
+                            let Some(submit) = p.project_submit.clone() else {
+                                return;
+                            };
+                            use gpui::Focusable;
+                            let primary =
+                                e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
+                            let field = p.fields.iter().any(|(key, editor)| {
+                                (matches!(
+                                    key.as_str(),
+                                    "name"
+                                        | "summary"
+                                        | "issueKey"
+                                        | "title"
+                                        | "url"
+                                        | "link_title"
+                                ) || primary && matches!(key.as_str(), "description" | "body"))
+                                    && editor.focus_handle(cx).is_focused(w)
+                            });
+                            if field {
+                                submit(p, cx);
+                                w.prevent_default();
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
                         .on_key_down(cx.listener(move |p, e: &gpui::KeyDownEvent, _, cx| {
                             if e.keystroke.key == "escape" {
                                 close(p, cx);
@@ -372,6 +412,16 @@ impl Page {
             d.visit(path.into());
             cx.notify()
         });
+    }
+    pub(super) fn project_action(
+        &mut self,
+        label: &str,
+        cx: &Context<Self>,
+        submit: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Div {
+        let action: SubmitProject = std::rc::Rc::new(submit);
+        self.project_submit = Some(action.clone());
+        self.button(label, cx, move |p, _, cx| action(p, cx))
     }
     pub fn button(
         &self,
@@ -772,10 +822,11 @@ mod tests {
             assert!(p.fields.contains_key("q"));
             assert!(p.fields.contains_key("name"));
         });
-        cx.simulate_keystrokes("s k y");
+        cx.simulate_keystrokes("s k y enter");
         cx.update(|w, cx| {
             page.update(cx, |p, cx| {
                 assert_eq!(p.value("name", cx), "sky");
+                assert!(p.message.contains("Demo mode"));
                 p.choices.insert("menu".into(), "priority".into());
                 cx.notify()
             });
@@ -1090,6 +1141,8 @@ impl Page {
     }
     pub fn set_mode(&mut self, mode: &str) {
         self.mode = mode.into();
+        self.property_fields.clear();
+        self.project_submit = None;
         self.agent_panel = None;
         self.error.clear();
         self.message.clear();
