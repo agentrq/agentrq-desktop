@@ -40,6 +40,46 @@ fn bounded(reader: impl Read, limit: u64) -> client::api::Result<Vec<u8>> {
     }
     Ok(data)
 }
+const TOO_LARGE: &str = "This file is larger than this server takes. Write to the people who run it: they can let it take larger ones";
+
+fn refusal(code: u16, body: &Value) -> String {
+    let detail = &body["error"];
+    let reasons = list(&detail["reasons"]);
+    if !reasons.is_empty() {
+        let mut message = String::from("This file cannot be imported.");
+        for why in reasons {
+            message.push_str(&format!("\n• {}", visible(s(why))));
+        }
+        return message;
+    }
+    let mut message = detail["message"]
+        .as_str()
+        .unwrap_or(if code == 413 {
+            TOO_LARGE
+        } else {
+            "Failed to import your data"
+        })
+        .to_owned();
+    if let Some(time) = detail["retryAt"].as_str() {
+        message.push_str(&format!(
+            ". Try again after {}.",
+            local_time(time, "%a, %H:%M")
+        ));
+    }
+    message
+}
+
+fn local_time(iso: &str, format: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(iso)
+        .map(|d| d.with_timezone(&chrono::Local).format(format).to_string())
+        .unwrap_or_else(|_| iso.into())
+}
+
+fn recent(last: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
+    chrono::DateTime::parse_from_rfc3339(s(&last["finishedAt"]))
+        .is_ok_and(|d| now - d.to_utc() <= chrono::Duration::days(7))
+}
+
 fn number(v: &Value) -> u64 {
     v.as_u64().unwrap_or_default()
 }
@@ -306,7 +346,11 @@ impl Page {
                         if let Some(key) = approval {
                             req = req.query("confirm", true).query("approval", key)
                         }
-                        serde_json::to_value(req.send(&api).await?)?
+                        match req.send(&api).await {
+                            Ok(v)=>serde_json::to_value(v)?,
+                            Err(Error::Http(code,body))=>json!({"refusal":refusal(code,&body)}),
+                            Err(e)=>return Err(e),
+                        }
                     }};
                 }
                 let response = if team {
@@ -316,7 +360,10 @@ impl Page {
                 };
                 Ok(response)
             },
-            move |p, v, _| {
+            move |p, mut v, _| {
+                if v["maxBytes"].is_null() {
+                    v["maxBytes"] = p.data["import"]["maxBytes"].clone();
+                }
                 p.choices
                     .retain(|k, _| !k.starts_with("text-") && k != "texts");
                 p.upload_bytes = (v["import"]["status"] == "checked").then_some(saved);
@@ -335,6 +382,9 @@ impl Page {
             return self.wait(cx);
         };
         let last = &result["import"];
+        let ended = recent(last, chrono::Utc::now());
+        let waiting = number(&last["files"]["waiting"]);
+        let date = local_time(s(&last["finishedAt"]), "%b %-d, %H:%M");
         let limit = result["maxBytes"]
             .as_u64()
             .unwrap_or(DEFAULT_LIMIT)
@@ -348,6 +398,9 @@ impl Page {
         if !team {
             body=body.child(self.help(format!("Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported. Imports take up to {} MB.",limit>>20)))
                 .child(self.help("Tasks and Pano docs can be in only one account on this server. If you imported them into another account here, delete that account first."));
+        }
+        if let Some(message) = result["refusal"].as_str() {
+            body = body.child(self.heading(message.to_owned()));
         }
         if plan {
             body = body.child(self.heading("What this import does"));
@@ -371,20 +424,18 @@ impl Page {
             body = body.child(self.review_work(c, cx));
         } else if matches!(status, "running" | "queued") {
             body=body.child(self.help("Your import is under way. You can leave this page. If the server restarts meanwhile, it goes on by itself, after up to 5 minutes."));
-        } else if status == "done" {
+        } else if ended && status == "done" {
             let result = if lines.is_empty() {
                 "nothing was new".into()
             } else {
                 lines.join(", ")
             };
-            body = body.child(self.help(format!(
-                "Your import of {} is done: {result}. {held}",
-                s(&last["finishedAt"])
-            )));
-        } else if status == "failed" {
+            body =
+                body.child(self.help(format!("Your import of {} is done: {result}. {held}", date)));
+        } else if ended && status == "failed" {
             body = body.child(self.heading(format!(
                 "Your import of {} brought nothing in.{}",
-                s(&last["finishedAt"]),
+                date,
                 if list(&last["reasons"]).is_empty() {
                     " It failed on our side: try again."
                 } else {
@@ -414,8 +465,16 @@ impl Page {
             body=body.child(self.heading("Open each to read what your agents are told. Import it only if you know what it says."));
         }
         let files = file_report(
-            &c["files"],
-            if plan { &Value::Null } else { &last["files"] },
+            if plan || ended {
+                &c["files"]
+            } else {
+                &Value::Null
+            },
+            if !plan && (ended || waiting > 0) {
+                &last["files"]
+            } else {
+                &Value::Null
+            },
         );
         if !files.is_empty() {
             body = body.child(self.heading("Attachments and files of Pano docs:"));
@@ -447,12 +506,14 @@ impl Page {
                 }));
             }
         }
-        for note in list(&last["notes"])
-            .iter()
-            .chain(list(&last["reasons"]))
-            .chain(list(&last["addOnNotes"]))
-        {
-            body = body.child(self.help(visible(note.as_str().unwrap_or(s(&note["text"])))));
+        if plan || ended {
+            for note in list(&last["notes"])
+                .iter()
+                .chain(list(&last["reasons"]))
+                .chain(list(&last["addOnNotes"]))
+            {
+                body = body.child(self.help(visible(note.as_str().unwrap_or(s(&note["text"])))));
+            }
         }
         if let Some(bytes) = self.upload_bytes.clone() {
             let approval = s(&last["approval"]).to_owned();
@@ -588,13 +649,18 @@ impl Page {
                     )),
             );
         }
-        let waiting = last["files"]["waiting"].as_u64().unwrap_or_default();
+
         if matches!(status, "running" | "queued") || waiting > 0 {
             if !self.demo && self.error.is_empty() && self.data["followingImport"] != true {
                 self.data["followingImport"] = json!(true);
+                let delay = if matches!(status, "running" | "queued") {
+                    3
+                } else {
+                    15
+                };
                 cx.spawn(async move |page, cx| {
                     cx.background_executor()
-                        .timer(std::time::Duration::from_secs(2))
+                        .timer(std::time::Duration::from_secs(delay))
                         .await;
                     let _ = page.update(cx, |p, cx| {
                         p.data["followingImport"] = json!(false);
@@ -649,6 +715,7 @@ impl Page {
                         let _ = page.update(cx, |p, cx| {
                             match data {
                                 Ok(bytes) => p.upload(team, Arc::new(bytes), None, cx),
+                                Err(Error::TooLarge) => p.error = TOO_LARGE.into(),
                                 Err(e) => p.error = e.to_string(),
                             }
                             cx.notify()
@@ -725,4 +792,28 @@ fn retry_files_only_after_transfers_end() {
     assert!(!lines.join("").contains("try these"));
     now["waiting"] = json!(0);
     assert!(file_report(&found, &now).join("").contains("try these"));
+}
+
+#[test]
+fn import_failure_and_expiry() {
+    assert_eq!(refusal(413, &Value::Null), TOO_LARGE);
+    assert_eq!(
+        refusal(422, &json!({"error":{"reasons":["a","b"]}})),
+        "This file cannot be imported.\n• a\n• b"
+    );
+    assert_eq!(
+        refusal(
+            429,
+            &json!({"error":{"message":"Slow down","retryAt":"noon"}})
+        ),
+        "Slow down. Try again after noon."
+    );
+    let last = json!({"finishedAt":"2026-01-01T00:00:00Z"});
+    let now = "2026-01-08T00:00:00Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    assert!(recent(&last, now));
+    assert!(!recent(&last, now + chrono::Duration::seconds(1)));
+    assert!(!recent(&Value::Null, now));
+    assert!(!local_time(s(&last["finishedAt"]), "%b %-d").is_empty());
 }
