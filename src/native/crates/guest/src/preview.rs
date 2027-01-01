@@ -59,6 +59,7 @@ impl Attachment {
             "image/png" => "image/png",
             "image/jpeg" => "image/jpeg",
             "image/gif" => "image/gif",
+            "image/webp" => "image/webp",
             _ => "text/plain; charset=utf-8",
         };
         Self {

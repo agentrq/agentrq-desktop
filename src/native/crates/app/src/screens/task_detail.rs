@@ -1706,6 +1706,18 @@ impl Desktop {
                         .child(card.view(view, w, cx)),
                 )
             } else if let Some(doc) = &m.document {
+                let files = m
+                    .files
+                    .iter()
+                    .map(|f| {
+                        (
+                            f.filename.clone(),
+                            f.url.clone(),
+                            inline_image::Source::Task(key.clone(), f.id.clone()),
+                        )
+                    })
+                    .collect();
+                inline_image::install(view, cx, files);
                 block.child(doc.view(view))
             } else {
                 block

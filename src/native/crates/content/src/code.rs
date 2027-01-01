@@ -172,19 +172,21 @@ impl Page<'_> {
         let mut actions = div().flex();
         let mut drawing = None;
         let mut expand = None;
-        if matches!(
-            lang,
-            "mmd"
-                | "mermaid"
-                | "math"
-                | "tex"
-                | "latex"
-                | "katex"
-                | "plantuml"
-                | "dot"
-                | "graphviz"
-                | "d2"
-        ) {
+        if (!v.pano || pano_preview(lang, &raw.text))
+            && matches!(
+                lang,
+                "mmd"
+                    | "mermaid"
+                    | "math"
+                    | "tex"
+                    | "latex"
+                    | "katex"
+                    | "plantuml"
+                    | "dot"
+                    | "graphviz"
+                    | "d2"
+            )
+        {
             if !show_raw {
                 drawing = cached_diagram(lang, &raw.text);
             }
@@ -418,4 +420,17 @@ fn cached_diagram(lang: &str, source: &str) -> Option<Drawing> {
         cache.push_front((lang.into(), source.into(), drawing.clone()));
         drawing
     })
+}
+
+fn pano_preview(lang: &str, text: &str) -> bool {
+    matches!(lang, "math" | "mermaid")
+        && !text.trim().is_empty()
+        && text.encode_utf16().count() <= 20_000
+}
+#[::core::prelude::v1::test]
+fn pano_limits_drawings_to_supported_fences() {
+    assert!(pano_preview("math", "x"));
+    assert!(!pano_preview("math", " "));
+    assert!(!pano_preview("math", &"😀".repeat(10_001)));
+    assert!(!pano_preview("latex", "x"));
 }

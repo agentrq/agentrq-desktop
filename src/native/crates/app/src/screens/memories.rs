@@ -391,6 +391,7 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
             cx,
         );
         view.conversation = true;
+        inline_image::install(&mut view, cx, vec![]);
         doc.view(&view)
     };
     body = body.when(!no_index, |d| d.child(tools)).child(display);

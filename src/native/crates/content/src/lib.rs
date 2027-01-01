@@ -49,9 +49,12 @@ pub struct View {
     pub palette: Palette,
     pub send: SendAction,
     pub image: ResolveImage,
+    /// Deferred, host-owned loading and preview for markdown attachments.
+    pub inline_image: Option<Rc<dyn Fn(&str, &str) -> AnyElement>>,
     /// Attachment names and server URLs belonging to the enclosing message.
     pub media: Vec<(String, String)>,
     pub conversation: bool,
+    pub pano: bool,
     pub clock24: bool,
     pub audio: Option<Rc<dyn Fn(&str, Palette) -> Option<AnyElement>>>,
     pub poster: Option<Rc<dyn Fn(&str) -> Option<AnyElement>>>,
@@ -200,6 +203,7 @@ impl View {
             raw: Default::default(),
             zoom: Default::default(),
             conversation: false,
+            pano: false,
             clock24: true,
             audio: None,
             poster: None,
@@ -207,6 +211,7 @@ impl View {
             quote: None,
             copied: None,
             image: Rc::new(|_| None),
+            inline_image: None,
             media: vec![],
             focus: cx.focus_handle(),
             selection: Default::default(),
@@ -541,6 +546,13 @@ impl Document {
                     if let Some(src) = (v.image)(url) {
                         show_label = false;
                         row = row.child(img(src).max_w_full().rounded(px(4.)))
+                    } else if let Some(resolve) = &v.inline_image {
+                        show_label = false;
+                        row = row.child(
+                            div()
+                                .id(("markdown-picture", i))
+                                .child(resolve(url, &b.line.text)),
+                        )
                     }
                 }
                 Kind::Code(lang) => {

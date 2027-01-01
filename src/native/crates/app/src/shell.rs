@@ -48,6 +48,8 @@ use crate::worker::Command;
 mod boards;
 #[path = "screens/task_detail/finder.rs"]
 mod finder;
+#[path = "inline_image.rs"]
+mod inline_image;
 #[path = "page_url.rs"]
 mod page_url;
 #[path = "sidebar.rs"]

@@ -1486,7 +1486,8 @@ impl Desktop {
                     text(title.read(cx).value().to_owned(), 24., 30., color.ink)
                         .font_weight(FontWeight::BLACK),
                 )
-                .child(markdown(
+                .child(markdown_files(
+                    &files,
                     &md.read(cx).value().to_owned(),
                     color,
                     p,
@@ -1764,6 +1765,18 @@ fn markdown(
     window: &mut Window,
     cx: &mut Cx,
 ) -> Div {
+    markdown_files(&[], source, color, p, doc, section, window, cx)
+}
+fn markdown_files(
+    uploads: &[r::PanoUpload],
+    source: &str,
+    color: Paper,
+    p: Palette,
+    doc: Option<&Doc>,
+    section: usize,
+    window: &mut Window,
+    cx: &mut Cx,
+) -> Div {
     let host = cx.weak_entity();
     let mut md = source.to_owned();
     let files: Vec<_> = doc
@@ -1771,12 +1784,18 @@ fn markdown(
         .flat_map(|d| d.files.iter().flatten())
         .cloned()
         .collect();
+    use crate::shell::inline_image::{self, Source};
+    let mut pictures: Vec<_> = uploads
+        .iter()
+        .filter_map(|u| Some((u.filename.clone()?, None, Source::Draft(u.data.clone()?))))
+        .collect();
     for f in &files {
         let name = f.filename.as_deref().unwrap_or_default();
+        if let (Some(id), Some(fid)) = (doc.and_then(|d| d.id.clone()), f.id.clone()) {
+            pictures.push((name.to_owned(), f.url.clone(), Source::Note(id, fid)));
+        }
         if !name.is_empty() {
-            md = md
-                .replace(&format!("]({name})"), &format!("](attachment:{name})"))
-                .replace("![", "[")
+            md = md.replace(&format!("]({name})"), &format!("](attachment:{name})"))
         }
     }
     let note = doc.cloned();
@@ -1807,11 +1826,14 @@ fn markdown(
         )
     });
     let (document, v) = state.update(cx, |(document, v), _| {
-        *document = document.update(&md);
+        *document = document.update_pano(&md);
+        v.pano = true;
         v.palette = palette;
         v.send = send;
         (document.clone(), v.clone())
     });
+    let mut v = v;
+    inline_image::install(&mut v, cx, pictures);
     document.view_with_code(&v, |lang, code| {
         if lang != "a2ui" {
             return None;

@@ -814,7 +814,7 @@ fn document(body: &str, raw: bool, p: Palette, cx: &mut Cx) -> Div {
         return text(body.to_owned(), 13., 20., p.button);
     }
     let desktop = cx.weak_entity();
-    let view = content::View::new(
+    let mut view = content::View::new(
         p,
         Rc::new(move |action, _, cx| {
             if let content::Action::Link(path) = action {
@@ -830,6 +830,7 @@ fn document(body: &str, raw: bool, p: Palette, cx: &mut Cx) -> Div {
         }),
         cx,
     );
+    inline_image::install(&mut view, cx, vec![]);
     content::Document::parse(body).view(&view)
 }
 

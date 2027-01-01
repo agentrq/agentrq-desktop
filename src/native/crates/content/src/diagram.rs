@@ -30,6 +30,9 @@ pub fn raster(language: &str, source: &str) -> Option<Vec<u8>> {
         }
         "math" | "latex" | "tex" | "katex" => {
             let font = latex_rust::MathFont::stix_two_math().ok()?;
+            // Fenced math is already in display mode. Bare dollar signs
+            // are literal, including a second pair wrapped around a formula.
+            let source = escape_dollars(source);
             latex_rust::latex_to_svg(source.trim(), &font, &latex_rust::SvgOptions::new()).ok()?
         }
         _ => return None,
@@ -95,4 +98,21 @@ fn classic_nodes_have_paint_and_legible_labels() {
             .clone()
             .any(|p| p.alpha() > 240 && p.red() < 120 && p.blue() < 120)
     );
+}
+
+fn escape_dollars(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    for ch in source.chars() {
+        if ch == '$' && !out.ends_with('\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+#[test]
+fn dollars_in_a_fence_are_visible_once() {
+    assert_eq!(escape_dollars(r"$$a$$ + \$5"), r"\$\$a\$\$ + \$5");
+    assert!(raster("math", r"\frac{1}{2}").is_some());
+    assert!(raster("math", "$$a$$").is_some());
 }

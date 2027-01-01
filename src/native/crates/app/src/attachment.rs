@@ -135,6 +135,7 @@ pub fn open(name: String, mime: &str, bytes: Vec<u8>) -> Display {
         "htm" | "html" | "text/html" => ("text/html", bytes),
         "pdf" | "application/pdf" => ("application/pdf", bytes),
         "gif" | "image/gif" => ("image/gif", bytes),
+        "webp" | "image/webp" => ("image/webp", bytes),
         "png" | "image/png" => ("image/png", bytes),
         "jpg" | "jpeg" | "image/jpeg" => ("image/jpeg", bytes),
         "mmd" | "mermaid" | "dot" | "d2" | "plantuml" | "tex" => {

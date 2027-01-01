@@ -800,7 +800,7 @@ fn viewer(
         );
         let desktop = cx.weak_entity();
         let ws = s.ws.clone();
-        let view = content::View::new(
+        let mut view = content::View::new(
             p,
             Rc::new(move |action, _, cx| {
                 if let content::Action::Link(path) = action {
@@ -816,6 +816,7 @@ fn viewer(
             }),
             cx,
         );
+        inline_image::install(&mut view, cx, vec![]);
         body.child(doc.view(&view))
     };
     div()

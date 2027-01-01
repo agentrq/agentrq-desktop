@@ -132,17 +132,23 @@ impl Document {
         self.parse_with_breaks(source, true)
     }
     pub(crate) fn parse_with_breaks(&self, source: &str, breaks: bool) -> Self {
-        self.parse_links(source, breaks, &|_, _| None)
+        self.parse_links(source, breaks, true, &|_, _| None)
     }
     /// Allow a skill reader to resolve local links and known inline filenames.
     /// The normal URI allowlist still applies to every resolved destination.
     pub fn with_local_links(source: &str, resolve: impl Fn(&str, bool) -> Option<String>) -> Self {
-        Self::default().parse_links(source, true, &resolve)
+        Self::default().parse_links(source, true, true, &resolve)
+    }
+    /// Pano mounts its equation renderer over fenced math only. Dollar
+    /// signs in prose (including prices) remain part of the paragraph.
+    pub fn update_pano(&self, source: &str) -> Self {
+        self.parse_links(source, true, false, &|_, _| None)
     }
     fn parse_links(
         &self,
         source: &str,
         breaks: bool,
+        dollar_math: bool,
         resolve: &dyn Fn(&str, bool) -> Option<String>,
     ) -> Self {
         if source == &*self.source {
@@ -174,8 +180,11 @@ impl Document {
         };
         for (e, r) in Parser::new_ext(
             &source[start..],
-            Options::ENABLE_MATH
-                | Options::ENABLE_TABLES
+            (if dollar_math {
+                Options::ENABLE_MATH
+            } else {
+                Options::empty()
+            }) | Options::ENABLE_TABLES
                 | Options::ENABLE_STRIKETHROUGH
                 | Options::ENABLE_TASKLISTS,
         )
@@ -410,4 +419,14 @@ fn local_links_are_opt_in_and_checked() {
         ))),
         2
     );
+}
+
+#[test]
+fn pano_math_requires_a_fence() {
+    let source = "Cost $5 and $7, $x$ and $$y$$.\n\n```math\nx^2\n```";
+    let doc = Document::default().update_pano(source);
+    assert_eq!(doc.blocks.len(), 2);
+    assert_eq!(doc.blocks[0].1.line.text, "Cost $5 and $7, $x$ and $$y$$.");
+    assert_eq!(doc.blocks[1].1.kind, Kind::Code("math".into()));
+    assert_eq!(doc.blocks[1].1.line.text, "x^2");
 }

@@ -121,6 +121,17 @@ impl Data {
             "workspaces/w1/tasks/t1" | "teams/sample/tasks/t1" => {
                 json!({"task":{"id":"t1","title":"First task","workspaceId":"w1","status":"notstarted","messages":[{"id":"m","text":"Hello"}]}})
             }
+            "pano/images" | "teams/sample/pano/images" => {
+                json!({"doc":{"id":"images","title":"Photo","markdown":"![Blue sky](sky.png)\n\n![Missing](bad.png)","files":[{"id":"pic","filename":"sky.png","mimeType":"image/png"},{"id":"bad","filename":"bad.png","mimeType":"image/png"}]}})
+            }
+            "pano/images/files/pic" | "teams/sample/pano/images/files/pic" => {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                let bytes = STANDARD.decode(inline_image::PNG).unwrap();
+                return vec![Step::Send(format!("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",bytes.len()).into_bytes()),Step::Send(bytes)];
+            }
+            "pano/images/files/bad" | "teams/sample/pano/images/files/bad" => {
+                return reply("403 Forbidden", &[], "");
+            }
             "pano/w1" | "teams/sample/pano/sample" => {
                 json!({"doc":{"id":"w1","title":"One","markdown":"Body"}})
             }
@@ -1126,4 +1137,40 @@ fn password_sweep(cx: &mut TestAppContext) {
     }
     assert!(reached >= 2);
     println!("{reached} password form paths");
+}
+
+#[gpui::test]
+fn inline_picture_sweep(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    for (path, edit) in [
+        ("/pano/images", false),
+        ("/pano/images", true),
+        ("/teams/sample/pano/images", false),
+    ] {
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        let mut tree = h.settle(&app, win, &rx);
+        if edit {
+            for label in ["Edit", "Preview"] {
+                assert!(focus(win, &tree, label), "{label}");
+                activate(win, 1);
+                tree = h.settle(&app, win, &rx);
+            }
+        }
+        let label = "Open image — Blue sky";
+        assert!(
+            buttons(&tree).any(|v| v == label),
+            "{path} {edit}: {:?}",
+            names(&tree, path)
+        );
+        assert!(nodes(&tree).any(|a| a["label"] == "Could not load image — Missing"));
+        assert!(focus(win, &tree, label));
+        let start = h.count();
+        activate(win, 1);
+        win.update(|w, cx| {
+            let d = app.read(cx);
+            assert!(d.pending_file.is_some() || d.panel);
+            w.remove_window()
+        });
+        assert_eq!(start, h.count(), "preview must reuse the displayed bytes");
+    }
 }
