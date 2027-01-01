@@ -1,0 +1,338 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+use super::*;
+
+#[gpui::test]
+fn analytics_filters_and_calendar_reach_both_reports(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        for width in [1280., 420.] {
+            let (app, win, rx) = h.open(cx, "/analytics", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(width), px(1500.)));
+            h.settle(&app, win, &rx);
+            for (name, query) in [
+                ("1D", "range=1d"),
+                ("WK", "range=week"),
+                ("30D", "range=30d"),
+                ("MO", "range=month"),
+                ("7D", "range=7d"),
+                ("MIN", "aggregate=min"),
+                ("MAX", "aggregate=max"),
+                ("P50", "aggregate=p50"),
+            ] {
+                let from = h.count();
+                pick_button(win, name, keyboard);
+                h.settle(&app, win, &rx);
+                let seen = h.server.seen.lock().unwrap();
+                assert!(
+                    seen[from..]
+                        .iter()
+                        .any(|r| r.target.contains("/stats/latency?") && r.target.contains(query)),
+                    "{name} {width}"
+                );
+            }
+            pick_button(win, "CUST", keyboard);
+            let from = h.count();
+            for field in ["From mm/dd/yyyy", "To mm/dd/yyyy"] {
+                open_menu(win, field, keyboard);
+                if keyboard {
+                    win.simulate_keystrokes("enter");
+                } else {
+                    ui::rows::click_option(win, "Today");
+                }
+                let tree = h.settle(&app, win, &rx);
+                let label = format!(
+                    "{} {}",
+                    field.split_once(' ').unwrap().0,
+                    chrono::Local::now().format("%m/%d/%Y")
+                );
+                assert!(nodes(&tree).any(|v| v["label"] == label), "{label} {width}");
+            }
+            let day = chrono::Local::now()
+                .date_naive()
+                .and_time(chrono::NaiveTime::MIN)
+                .and_utc()
+                .timestamp();
+            let query = format!("range=custom&from={day}&to={day}");
+            for route in ["/stats?", "/stats/latency?"] {
+                assert!(
+                    h.server.seen.lock().unwrap()[from..]
+                        .iter()
+                        .any(|r| r.target.contains(route) && r.target.contains(&query)),
+                    "{route} {query}"
+                );
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for (path, width) in [
+            ("/workspaces/w1/tasks/t1", 1280.),
+            ("/tasks/active/w1/t1", 420.),
+        ] {
+            for control in ["Change Task Status", "Wait for a task", "Emoji", "React"] {
+                let h = Harness::new();
+                for denied in [true, false] {
+                    h.mode(Choices);
+                    let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+                    win.simulate_resize(gpui::size(px(width), px(900.)));
+                    h.settle(&app, win, &rx);
+                    open_menu(win, control, keyboard);
+                    let tree = h.settle(&app, win, &rx);
+                    if denied {
+                        *h.state.lock().unwrap() = (Forbidden, true);
+                    }
+                    let from = h.count();
+                    let (endpoint, pointer, value) = match control {
+                        "Change Task Status" => {
+                            if keyboard {
+                                win.simulate_keystrokes("down down enter");
+                            } else {
+                                ui::rows::click_option(win, "completed");
+                            }
+                            ("status", "/status/value", "completed")
+                        }
+                        "Wait for a task" => {
+                            assert!(nodes(&tree).any(|a| a["role"] == "ListBoxOption"
+                                && a["label"].as_str().unwrap().starts_with("2 North")));
+                            if keyboard {
+                                win.simulate_keystrokes("enter");
+                            } else {
+                                let center = win.debug_bounds("blocker-option-0").unwrap().center();
+                                win.simulate_mouse_move(center, None, Default::default());
+                                assert!(
+                                    nodes(&opener_tree(win)).any(|a| a["role"] == "ListBoxOption"
+                                        && a["selected"] == true
+                                        && a["label"].as_str().unwrap().starts_with("2 North"))
+                                );
+                                win.simulate_click(center, Default::default());
+                            }
+                            ("blockers", "/addTaskIds/0", "t2")
+                        }
+                        _ => {
+                            pick_button(win, "React 🎉", keyboard);
+                            if control == "Emoji" {
+                                assert!(nodes(&opener_tree(win)).any(|a| a["value"] == "🎉"));
+                                activate_named(win, "Send Message");
+                            }
+                            ("respond", "/response/text", "🎉")
+                        }
+                    };
+                    let tree = h.settle(&app, win, &rx);
+                    let calls = writes(&h, from);
+                    let target = format!("/api/v1/workspaces/w1/tasks/t1/{endpoint}");
+                    let call = calls
+                        .iter()
+                        .find(|r| r.target == target)
+                        .unwrap_or_else(|| {
+                            panic!("{control} {keyboard} {width} {:?}", names(&tree, path))
+                        });
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&call.body)
+                            .unwrap()
+                            .pointer(pointer),
+                        Some(&json!(value))
+                    );
+                    if denied {
+                        let toast = win.update(|_, cx| app.read(cx).toast.clone());
+                        assert!(
+                            toast.as_ref().is_some_and(|s| s.contains("Access denied")),
+                            "{control} {toast:?}"
+                        );
+                        assert!(!nodes(&tree).any(|a| {
+                            a["label"]
+                                .as_str()
+                                .is_some_and(|s| s.ends_with("reacted 🎉"))
+                        }));
+                    }
+                    h.mode(Choices);
+                    deliver(&app, win, Update::Board(h.board().unwrap()));
+                    win.update(|_, cx| {
+                        app.update(cx, |d, _| d.dispatch(Command::Open(Key::from_path(path))))
+                    });
+                    let tree = h.settle(&app, win, &rx);
+                    match endpoint {
+                        "status" => assert!(
+                            nodes(&tree).any(|a| a["label"] == "Change Task Status"
+                                && a["value"] == if denied { "notstarted" } else { "completed" }),
+                            "{:?}",
+                            nodes(&tree).find(|a| a["label"] == "Change Task Status")
+                        ),
+                        "blockers" => assert_eq!(
+                            nodes(&tree).any(|a| a["label"] == "Add"),
+                            !denied,
+                            "{:?}",
+                            names(&tree, path)
+                        ),
+                        _ => assert_eq!(
+                            nodes(&tree).any(|a| a["label"]
+                                .as_str()
+                                .is_some_and(|s| s.ends_with("reacted 🎉"))),
+                            !denied,
+                            "{control}"
+                        ),
+                    }
+                    win.update(|w, _| w.remove_window());
+                }
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn task_view_selection_preserves_the_workspace(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        for width in [420., 1280.] {
+            for path in ["/tasks/active", "/workspaces/w1"] {
+                let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+                win.simulate_resize(gpui::size(px(width), px(860.)));
+                h.settle(&app, win, &rx);
+                for (name, id) in [
+                    ("Completed", "completed"),
+                    ("Ongoing", "ongoing"),
+                    ("Pending on Me", "pending"),
+                    ("Not Started", "notstarted"),
+                    ("Active", "active"),
+                ] {
+                    if width == 420. {
+                        open_menu(win, "Filters", keyboard);
+                    }
+                    pick_button(win, name, keyboard);
+                    h.settle(&app, win, &rx);
+                    let expected = if path.starts_with("/tasks") {
+                        format!("/tasks/{id}")
+                    } else {
+                        format!("{path}?filter={id}")
+                    };
+                    assert_eq!(
+                        win.update(|_, cx| app.read(cx).path.clone()),
+                        expected,
+                        "{keyboard} {width}"
+                    );
+                }
+                win.update(|w, _| w.remove_window());
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn pano_composer_submits_schedule_blocker_and_event(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        for repeated in [true, false] {
+            let mut board = h.board().unwrap();
+            board.spaces[0].name = "supervisor".into();
+            board.spaces[0].connected = true;
+            let (app, win, rx) = h.open(cx, "/pano", board);
+            win.simulate_resize(gpui::size(px(1280.), px(900.)));
+            let tree = h.settle(&app, win, &rx);
+            assert!(focus_matching(win, &tree, "Message supervisor", true));
+            win.simulate_input("Review");
+            open_menu(win, "On completion", keyboard);
+            select(win, "Event", "last_event", 3, keyboard);
+            win.simulate_keystrokes("escape");
+            if repeated {
+                open_menu(win, "Schedule", keyboard);
+                pick_button(win, "Repeated", keyboard);
+                if keyboard {
+                    let tree = opener_tree(win);
+                    assert!(focus(win, &tree, "Frequency"));
+                    win.simulate_keystrokes("down");
+                    opener_tree(win);
+                    win.simulate_input("Hourly");
+                    win.simulate_keystrokes("enter");
+                } else {
+                    select(win, "Frequency", "Hourly", 2, false);
+                }
+            } else {
+                open_menu(win, "Wait for", keyboard);
+                h.settle(&app, win, &rx);
+                if keyboard {
+                    win.simulate_keystrokes("down enter");
+                } else {
+                    let center = win.debug_bounds("blocker-option-1").unwrap().center();
+                    win.simulate_mouse_move(center, None, Default::default());
+                    assert!(nodes(&opener_tree(win)).any(|a| {
+                        a["selected"] == true
+                            && a["label"]
+                                .as_str()
+                                .is_some_and(|s| s.starts_with("2 North"))
+                    }));
+                    win.simulate_click(center, Default::default());
+                }
+            }
+            win.simulate_keystrokes("escape");
+            let from = h.count();
+            activate_named(win, "Send");
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            let call = calls
+                .iter()
+                .find(|r| r.target.ends_with("/workspaces/w1/tasks"))
+                .expect("supervisor");
+            let body: Value = serde_json::from_slice(&call.body).unwrap();
+            assert_eq!(body["task"]["eventId"], "e3");
+            if repeated {
+                assert_eq!(body["task"]["cronSchedule"], "0 * * * *");
+            } else {
+                assert_eq!(body["blockerTaskIds"], json!(["t2"]));
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn pano_paper_and_sharing_choices(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        for path in ["/pano", "/pano/w1"] {
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1280.), px(1024.)));
+            h.settle(&app, win, &rx);
+            let from = h.count();
+            if path == "/pano" {
+                if keyboard {
+                    activate_named(win, "Color");
+                } else {
+                    open_menu(win, "Color-w1", false);
+                }
+                if keyboard {
+                    win.simulate_keystrokes("end enter");
+                } else {
+                    ui::rows::click_option(win, "Golden amber");
+                }
+            } else {
+                pick_button(win, "Share with North", keyboard);
+            }
+            let tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            let call = calls
+                .iter()
+                .find(|r| r.method == "PUT")
+                .unwrap_or_else(|| panic!("{path}: {:?}", names(&tree, path)));
+            let body: Value = serde_json::from_slice(&call.body).unwrap();
+            if path == "/pano" {
+                assert!(call.target.ends_with("/pano/w1"));
+                assert_eq!(body["color"], "amber");
+            } else {
+                assert!(call.target.ends_with("/pano/w1/shares/sample"));
+                assert_eq!(body["version"], 1);
+                assert!(nodes(&tree).any(|v| v["label"] == "Stop sharing with North"));
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}

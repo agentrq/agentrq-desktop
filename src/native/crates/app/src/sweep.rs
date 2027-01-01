@@ -34,6 +34,9 @@ struct Data {
     issue: Mutex<Value>,
     role: Mutex<String>,
     dependency: Mutex<Option<&'static str>>,
+    detail: Mutex<Value>,
+    note: Mutex<Value>,
+    shared: Mutex<bool>,
 }
 impl Data {
     fn new(large: bool) -> Self {
@@ -67,6 +70,13 @@ impl Data {
             ),
             tasks: json!({"tasks":tasks}).to_string(),
             spaces: json!({"workspaces":spaces}).to_string(),
+            note: Mutex::new(
+                json!({"id":"w1","version":1,"title":"One","color":"yellow","markdown":"Body"}),
+            ),
+            shared: Mutex::new(false),
+            detail: Mutex::new(
+                json!({"task":{"id":"t1","workspaceId":"w1","title":"First task","assignee":"human","status":"notstarted","messages":[{"id":"m","sender":"agent","text":"Hello"}]}}),
+            ),
             docs: json!({"docs":docs}).to_string(),
         }
     }
@@ -94,6 +104,55 @@ impl Data {
             "workspaces/branch/agent" | "workspaces/w2/agent" if state == Choices => {
                 json!({"session":{"id":"replacement","status":"running"}})
             }
+            "workspaces/w1/tasks/t1" if state == Choices => self.detail.lock().unwrap().clone(),
+            "workspaces/w1/tasks/t1/status" if state == Choices => {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                let mut detail = self.detail.lock().unwrap();
+                detail["task"]["status"] = body["status"]["value"].clone();
+                detail.clone()
+            }
+            "workspaces/w1/tasks/t1/blockers" if state == Choices => {
+                let mut detail = self.detail.lock().unwrap();
+                detail["blockedBy"] =
+                    json!([{"id":"t2","title":"2 North","status":"notstarted","workspaceId":"w1"}]);
+                detail["task"]["waitingOn"] = json!(1);
+                detail.clone()
+            }
+            "workspaces/w1/tasks/t1/respond" if state == Choices => {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                let mut detail = self.detail.lock().unwrap();
+                let message =
+                    json!({"id":"answer","sender":"human","text":body["response"]["text"]});
+                detail["task"]["messages"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(message.clone());
+                json!({"message":message})
+            }
+            "tasks" if state == Choices && !req.target.contains("status=") => {
+                let mut data: Value = serde_json::from_str(&self.tasks).unwrap();
+                data["tasks"][0]["status"] = self.detail.lock().unwrap()["task"]["status"].clone();
+                data
+            }
+            "pano" if state == Choices && req.method == "GET" => {
+                json!({"docs":[self.note.lock().unwrap().clone()]})
+            }
+            "pano/w1" if state == Choices => {
+                let mut note = self.note.lock().unwrap();
+                if req.method == "PUT" {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    note["color"] = body["color"].clone();
+                }
+                json!({"doc":*note})
+            }
+            "pano/w1/shares/sample" if state == Choices => {
+                *self.shared.lock().unwrap() = req.method == "PUT";
+                json!({})
+            }
+            "pano/w1/shares" if state == Choices && *self.shared.lock().unwrap() => {
+                json!({"shares":[{"teamId":"sample"}]})
+            }
+            "stats" if state == Choices => json!({"summary":{"messages":5}}),
             "github" if state == Choices => json!({"enabled":true}),
             "workspaces/w1/git-sync" | "teams/sample/team-workspaces/sample/git-sync"
                 if state == Choices =>
@@ -476,6 +535,7 @@ impl Harness {
                                     .into_iter()
                                     .flat_map(|t| {
                                         let description = r::Message {
+                                            metadata: Some(json!({"blockedBy":detail.blocked_by,"blocks":detail.blocks,"waitingOn":t.waiting_on})),
                                             text: t.body,
                                             attachments: t.attachments,
                                             ..Default::default()
@@ -508,6 +568,16 @@ impl Harness {
                     | Command::Team(_)
                     | Command::Picture(_)
                     | Command::People(_) => return None,
+                    Command::Queued(ref key,..) | Command::Configure(ref key,_) | Command::Handoff(ref key,..) => {
+                        let key=key.clone();
+                        let queued=matches!(cmd,Command::Queued(..));
+                        let configure=matches!(cmd,Command::Configure(..));
+                        let error=worker::post(api,cmd).await.err().map(|e|e.to_string());
+                        if queued {Update::QueueResult(key,error)}
+                        else if configure {Update::Configured(key,error)}
+                        else if let Some(error)=error {Update::Failed(Some(key),error)}
+                        else {Update::HandedOff(key)}
+                    }
                     cmd => match worker::post(api, cmd).await {
                         Ok(()) => Update::Refresh,
                         Err(e) => Update::Failed(None, screens::account::explain(e)),
@@ -777,6 +847,7 @@ fn focus_matching(cx: &mut VisualTestContext, tree: &Value, label: &str, input: 
                             | "Switch"
                             | "MenuItem"
                             | "ComboBox"
+                            | "Tab"
                             | "ListBoxOption"
                     )
                 }

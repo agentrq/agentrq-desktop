@@ -6,6 +6,8 @@ use super::*;
 
 #[path = "choices/settings.rs"]
 mod settings;
+#[path = "choices/tasks.rs"]
+mod tasks;
 
 fn activate_named(win: &mut VisualTestContext, name: &str) {
     let tree = opener_tree(win);
@@ -1341,6 +1343,7 @@ fn task_agent_choices_survive_dismissal_and_save(cx: &mut TestAppContext) {
         for (path, save) in [
             ("/workspaces/w1/tasks/new", "Create task"),
             ("/workspaces/w1/tasks/t1/edit", "Save task"),
+            ("/pano", "Send"),
         ] {
             let mut board = h.board().unwrap();
             board.spaces[0].agents=vec![
@@ -1351,11 +1354,21 @@ fn task_agent_choices_survive_dismissal_and_save(cx: &mut TestAppContext) {
                   "mode":{"modes":[{"id":"read","name":"Inspect"},{"id":"write","name":"Implement"}]}
                 })).unwrap()
             ];
+            let input = if path == "/pano" {
+                board.spaces[0].name = "supervisor".into();
+                board.spaces[0].connected = true;
+                "Message supervisor"
+            } else {
+                "Instructions"
+            };
             let (app, win, rx) = h.open(cx, path, board);
             win.simulate_resize(gpui::size(px(1280.), px(940.)));
             let tree = h.settle(&app, win, &rx);
-            assert!(focus_matching(win, &tree, "Instructions", true));
+            assert!(focus_matching(win, &tree, input, true));
             win.simulate_input("Review");
+            if save == "Save task" {
+                pick_button(win, "AGENT", keyboard);
+            }
             open_menu(win, "Default", keyboard);
             for name in [
                 "Reviewer · over ACP · running",

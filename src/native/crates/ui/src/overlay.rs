@@ -934,9 +934,11 @@ impl Render for Overlay {
             for (i, &color) in fills.iter().enumerate() {
                 let label = self.options.actions[i].clone();
                 let selected = *checked == Some(i);
+                let swatch = div().id(i);
+                #[cfg(any(test, feature = "test-support"))]
+                let swatch = crate::rows::watch_target(swatch, label.clone());
                 actions = actions.child(
-                    div()
-                        .id(i)
+                    swatch
                         .role(Role::RadioButton)
                         .aria_label(label.clone())
                         .tooltip(crate::tooltip::title(label))
