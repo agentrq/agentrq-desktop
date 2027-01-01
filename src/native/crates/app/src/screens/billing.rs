@@ -380,10 +380,76 @@ fn agreements(order: &Value) -> Vec<(&'static str, String)> {
     ));
     out
 }
-fn agreement(p: &Page, key: String, sentence: String, cx: &mut Ctx<Page>) -> View {
+fn agreement(
+    p: &Page,
+    key: String,
+    sentence: String,
+    terms: Option<String>,
+    cx: &mut Ctx<Page>,
+) -> View {
     let on = p.checked(&key, false);
     let page = cx.weak_entity();
     let target = key.clone();
+    let words = div()
+        .text_size(px(14.))
+        .line_height(px(24.))
+        .text_color(rgb(p.p.ink))
+        .cursor_pointer();
+    let words = if let Some(url) = terms
+        && let Some(start) = sentence.find("Terms of Service")
+    {
+        let span = start..start + "Terms of Service".len();
+        let ranges = vec![0..span.start, span.clone(), span.end..sentence.len()];
+        let style = gpui::HighlightStyle {
+            font_weight: Some(FontWeight::SEMIBOLD),
+            underline: Some(gpui::UnderlineStyle {
+                thickness: px(1.),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let styled = gpui::StyledText::new(sentence.clone()).with_highlights([(span, style)]);
+        let link = url.clone();
+        let owner = cx.weak_entity();
+        words
+            .id(format!("terms-{target}"))
+            .focusable()
+            .tab_stop(true)
+            .role(gpui::Role::Link)
+            .aria_label("Terms of Service")
+            .on_key_down(cx.listener(move |p, e: &gpui::KeyDownEvent, _, cx| {
+                if e.keystroke.key == "enter" {
+                    p.panel(&link, cx);
+                    cx.stop_propagation();
+                    cx.notify()
+                }
+            }))
+            .child(
+                gpui::InteractiveText::new("billing-terms", styled).on_click(
+                    ranges,
+                    move |i, _, cx| {
+                        let _ = owner.update(cx, |p, cx| {
+                            if i == 1 {
+                                p.panel(&url, cx)
+                            } else if !p.busy {
+                                p.choices.insert(target.clone(), (!on).to_string());
+                            }
+                            cx.notify()
+                        });
+                    },
+                ),
+            )
+    } else {
+        words
+            .id(format!("label-{target}"))
+            .child(sentence.clone())
+            .on_click(cx.listener(move |p, _, _, cx| {
+                if !p.busy {
+                    p.choices.insert(target.clone(), (!on).to_string());
+                    cx.notify()
+                }
+            }))
+    };
     gpui::div()
         .flex()
         .items_start()
@@ -399,20 +465,7 @@ fn agreement(p: &Page, key: String, sentence: String, cx: &mut Ctx<Page>) -> Vie
                 .aria_label(sentence.clone())
                 .flex_none(),
         )
-        .child(
-            line(sentence, 14., 24., p.p.ink)
-                .id(format!("label-{target}"))
-                .cursor_pointer()
-                .on_click(cx.listener(move |p, _, _, cx| {
-                    if !p.busy {
-                        p.choices.insert(target.clone(), (!on).to_string());
-                        cx.notify()
-                    }
-                }))
-                .py(px(4.))
-                .flex_1()
-                .min_w_0(),
-        )
+        .child(words.py(px(4.)).flex_1().min_w_0())
 }
 fn subscribed(b: &Value) -> bool {
     matches!(s(&b["status"]), "trial" | "active" | "pastDue" | "unpaid")
@@ -847,13 +900,42 @@ pub(super) fn dialog(p: &Page, cx: &Ctx<Page>) -> View {
     let saving = p.data["saving"] == true;
     let asking = p.busy && !saving;
     let mut body = col()
+        .px(px(if p.tight { 24. } else { 32. }))
+        .pt(px(if p.tight { 28. } else { 32. }))
+        .pb(px(if p.tight { 24. } else { 28. }))
         .gap(px(12.))
-        .child(p.title(s(&p.data["changeTitle"]).to_owned()));
+        .child(
+            row()
+                .flex_nowrap()
+                .child(
+                    line(s(&p.data["changeTitle"]).to_owned(), 20., 28., p.p.ink)
+                        .font_weight(FontWeight::BOLD)
+                        .flex_1(),
+                )
+                .child(
+                    ui::rows::button(
+                        "dismiss-change",
+                        "Close",
+                        p.p,
+                        cx.listener(|p, _, _, cx| {
+                            close(p, cx);
+                            cx.notify()
+                        }),
+                    )
+                    .size(px(24.))
+                    .justify_center()
+                    .child(ui::icons::icon(
+                        r#"<path d="M6 18L18 6M6 6l12 12" stroke-width="2"/>"#,
+                        16.,
+                        p.p.muted,
+                    )),
+                ),
+        );
     if let Some(msg) = p.data["changeError"].as_str() {
         body = body.child(line(msg.to_owned(), 14., 24., 0xe7000b))
     }
     if asking {
-        body = body.child(line("Asking Stripe what it costs…", 14., 24., p.p.ink))
+        body = body.child(line("Asking Stripe what it costs…", 14., 24., p.p.quiet))
     }
     if q.is_object() {
         for text in change_says(
@@ -862,33 +944,47 @@ pub(super) fn dialog(p: &Page, cx: &Ctx<Page>) -> View {
             q,
             s(&p.data["payment"]["currency"]),
         ) {
-            body = body.child(line(text, 14., 24., p.p.ink))
+            body = body.child(line(text, 14., 24., p.p.quiet))
         }
     }
     let available = q.is_object() || p.busy;
-    let mut footer = row().justify_end().mt(px(12.)).child(Action::Cancel.render(
-        "close-change",
-        if available { "Cancel" } else { "Close" },
-        p.p,
-        saving,
-        cx.listener(|p, _, _, cx| {
-            close(p, cx);
-            cx.notify()
-        }),
-    ));
+    let mut footer = row()
+        .justify_end()
+        .gap(px(if p.tight { 8. } else { 12. }))
+        .when(p.tight, |d| d.flex_col_reverse().items_stretch())
+        .px(px(if p.tight { 16. } else { 20. }))
+        .py(px(12.))
+        .border_t_1()
+        .border_color(rgb(if p.dark { 0x27272a } else { 0xf3f4f6 }))
+        .bg(rgb(if p.dark { 0x121215 } else { 0xfbfcfd }))
+        .child(Action::Cancel.render(
+            "close-change",
+            if available { "Cancel" } else { "Close" },
+            p.p,
+            saving,
+            cx.listener(|p, _, _, cx| {
+                close(p, cx);
+                cx.notify()
+            }),
+        ));
     if available {
         let label = if costs(q) {
             format!("Change and pay {}", due(q))
         } else {
             "Change".into()
         };
-        footer = footer.child(
-            p.action(Action::Primary, !q.is_object(), &label, cx, |p, _, cx| {
-                confirm(p, cx)
+        footer = footer.child(Action::Primary.render(
+            "confirm-quote",
+            &label,
+            p.p,
+            !q.is_object() || p.busy,
+            cx.listener(|p, _, _, cx| {
+                confirm(p, cx);
+                cx.notify()
             }),
-        )
+        ))
     }
-    body.child(footer)
+    col().child(body).child(footer)
 }
 fn number(p: &mut Page, key: &'static str, label: &str, initial: i64, cx: &mut Ctx<Page>) -> View {
     let new = !p.fields.contains_key(key);
@@ -1350,22 +1446,12 @@ fn offers(p: &mut Page, b: &Value, changing: bool, cx: &mut Ctx<Page>) -> View {
             let order = order(b, &o, period, seats);
             let mut terms = col().min_w_0().when(!p.tight, |d| d.flex_1());
             for (key, sentence) in agreements(&order) {
-                terms = terms.child(agreement(p, format!("{key}-{id}"), sentence, cx));
-                if key == "agree-terms"
-                    && let Some(url) = order["terms"]["url"].as_str()
-                {
-                    let url = url.to_owned();
-                    terms = terms.child(
-                        line("Terms of Service", 14., 24., p.p.ink)
-                            .underline()
-                            .ml(px(28.))
-                            .id(format!("terms-{id}"))
-                            .focusable()
-                            .tab_stop(true)
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |p, _, _, cx| p.panel(&url, cx))),
-                    )
-                }
+                let link = if key == "agree-terms" {
+                    order["terms"]["url"].as_str().map(str::to_owned)
+                } else {
+                    None
+                };
+                terms = terms.child(agreement(p, format!("{key}-{id}"), sentence, link, cx));
             }
             let days = trial(b, &o);
             let label = if days > 0 {
@@ -1975,7 +2061,18 @@ pub(super) fn panel(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         if p.data.get("billing").is_none() {
             p.data["billing"] = demo(p.query("demo") == "offer");
             p.data["payment"] = json!({"amount":4200,"discounted":true,"currency":"EUR"});
-            p.data["incoming"] = json!({"invitations":[]})
+            p.data["incoming"] = if p.query("demo") == "waiting" {
+                json!({"invitations":[{"id":"1","invitedByName":"Sam Lee","organizationName":"Design","role":"member","email":"kai@example.org","expiresAt":"2027-01-07"}]})
+            } else {
+                json!({"invitations":[]})
+            };
+            if p.query("demo") == "quote" {
+                number(p, "billSeats", "Seats", 4, cx);
+                p.fields["billSeats"].update(cx, |e, cx| e.set_value("5", cx));
+                ask_amount(p, "billSeats", cx);
+                p.message.clear();
+                p.data["quote"] = json!({"atOnce":true,"due":875,"dueTotal":920,"recurring":6000,"recurringTotal":6300,"from":"2027-02-01T12:00:00Z","revision":12});
+            }
         }
     } else if p.data.get("billing").is_none() {
         if !p.busy && p.error.is_empty() {

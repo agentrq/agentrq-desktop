@@ -268,6 +268,7 @@ impl Render for Page {
         } else {
             None
         };
+        let billing_dialog = self.mode == "change" && self.data["changeTitle"].is_string();
         let overlay = modal.map(|(content, close)| {
             let (focus, _) = self.dialog_focus.get_or_insert_with(|| {
                 let prev = window.focused(cx);
@@ -289,7 +290,11 @@ impl Render for Page {
                 .absolute()
                 .inset_0()
                 .size_full()
-                .bg(gpui::rgba(0x00000066))
+                .bg(gpui::rgba(if billing_dialog {
+                    0x10182899
+                } else {
+                    0x00000066
+                }))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -356,6 +361,14 @@ impl Render for Page {
                         .rounded(px(12.))
                         .shadow_lg()
                         .p(px(24.))
+                        .when(billing_dialog, |d| {
+                            d.p_0()
+                                .w_full()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(self.p.line))
+                                .aria_label(s(&self.data["changeTitle"]).to_owned())
+                        })
                         .when(team_title.is_some(), |d| {
                             d.gap(px(16.))
                                 .when(!self.error.is_empty(), |d| {
