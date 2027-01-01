@@ -29,12 +29,43 @@ fn reason(v: &Value) -> String {
         return "This session has ended and is no longer on the machine.".into();
     }
     match s(&v["status"]) {
-        "failed" => format!("This agent failed to start. {}", s(&v["error"])),
-        "killed" | "ended" => "This session was stopped.".into(),
+        "failed" => match s(&v["error"]) {
+            "" => "This agent failed to start.".into(),
+            error => format!("This agent failed to start: {error}"),
+        },
+        "killed" => "This session was stopped.".into(),
         _ => match v["exitCode"].as_i64() {
             Some(code) if code != 0 => format!("This agent exited with code {code}."),
-            _ => "This session has ended.".into(),
+            _ => "This agent has exited.".into(),
         },
+    }
+}
+#[std::prelude::v1::test]
+fn terminal_explains_why_the_session_disappeared() {
+    for (session, expected) in [
+        (
+            Value::Null,
+            "This session has ended and is no longer on the machine.",
+        ),
+        (json!({"status":"failed"}), "This agent failed to start."),
+        (
+            json!({"status":"failed","error":"No command"}),
+            "This agent failed to start: No command",
+        ),
+        (
+            json!({"status":"killed","exitCode":1}),
+            "This session was stopped.",
+        ),
+        (
+            json!({"status":"exited","exitCode":2}),
+            "This agent exited with code 2.",
+        ),
+        (
+            json!({"status":"ended","exitCode":0}),
+            "This agent has exited.",
+        ),
+    ] {
+        assert_eq!(reason(&session), expected);
     }
 }
 fn crumb_label(name: &str) -> String {
@@ -171,7 +202,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     }
     let mut page = col().flex_1().min_h_0().gap(px(12.)).child(header);
     if matches!(o.panel.as_str(), "Restart" | "Stop") {
-        page = page.child(machine_detail::confirm_session(o, cx))
+        machine_detail::confirm_session(o, cx);
     }
     if o.panel == "Sign in" {
         return page.child(machine_detail::ways(o, cx));
@@ -218,22 +249,43 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         {
             o.term = None;
         }
+        let back = ui::forms::Action::Primary.render(
+            "back-to-machine",
+            "Back to the machine",
+            p,
+            false,
+            cx.listener(move |o, _, _, cx| o.go(machine.clone(), cx)),
+        );
+        let mut actions = wrap().justify_center().mt(px(12.)).child(back);
+        if !workspace.is_empty() {
+            actions = actions.child(ui::forms::Action::Secondary.render(
+                "open-workspace",
+                "Open workspace",
+                p,
+                false,
+                cx.listener(move |o, _, _, cx| o.go(ws.clone(), cx)),
+            ));
+        }
+        let dark = p.stage == ui::theme::DARK.stage;
         return page.child(
             o.card()
                 .flex_1()
+                .min_h_0()
+                .px(px(24.))
+                .gap(px(4.))
+                .bg(rgb(if dark { 0x18181b } else { 0xffffff }))
+                .border_color(rgb(if dark { 0x27272a } else { 0xf3f4f6 }))
                 .items_center()
                 .justify_center()
-                .child(reason(&v))
-                .child(o.note(
+                .text_center()
+                .child(text(reason(&v), 14., 20., p.button).font_weight(FontWeight::BOLD))
+                .child(text(
                     "Its terminal is gone with it — what an agent had on screen is not kept.",
+                    11.,
+                    16.5,
+                    p.quiet,
                 ))
-                .child(
-                    wrap()
-                        .child(o.link("Back to the machine", machine, cx))
-                        .when(!workspace.is_empty(), |d| {
-                            d.child(o.link("Open workspace", ws, cx))
-                        }),
-                ),
+                .child(actions),
         );
     }
     let dark = p.stage == ui::theme::DARK.stage;
