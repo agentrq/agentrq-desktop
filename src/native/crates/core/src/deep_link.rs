@@ -23,13 +23,16 @@ pub const DEEP_LINK_SCHEME_TAURI: &str = "agentrq-tauri";
 
 /// Top-level sections a link may address. These mirror the route table in
 /// `frontend/src/app.js`; a link outside them has no destination.
-pub const LINKABLE_SECTIONS: [&str; 6] = [
+pub const LINKABLE_SECTIONS: [&str; 9] = [
     "workspaces",
     "tasks",
     "events",
     "workflows",
     "pano",
     "analytics",
+    "machines",
+    "sessions",
+    "settings",
 ];
 
 fn is_identifier(segment: &str) -> bool {
@@ -78,7 +81,9 @@ pub fn parse_deep_link(url: &str, scheme: &str) -> Option<String> {
 
     let rest = &segments[1..];
     match section.as_str() {
-        "analytics" if !rest.is_empty() => return None,
+        "analytics" | "settings" if !rest.is_empty() => return None,
+        "sessions" if rest.len() != 1 => return None,
+        "machines" if rest.len() > 1 => return None,
         "pano" => match rest {
             [] | [_] => {}
             [chat, _, _] | [_, chat, _, _] if chat == "chat" => {}
@@ -91,7 +96,15 @@ pub fn parse_deep_link(url: &str, scheme: &str) -> Option<String> {
         Some(query) if !query.is_empty() => format!("?{query}"),
         _ => String::new(),
     };
-    Some(format!("/{}{search}", segments.join("/")))
+    let tab = match (section.as_str(), rest, parsed.fragment()) {
+        (
+            "machines",
+            [_],
+            Some(name @ ("sessions" | "info" | "new-session" | "custom-agents" | "settings")),
+        ) => format!("#{name}"),
+        _ => String::new(),
+    };
+    Some(format!("/{}{search}{tab}", segments.join("/")))
 }
 
 /// Find the deep link in a set of process arguments. Windows and Linux deliver
@@ -207,11 +220,48 @@ mod tests {
     #[test]
     fn accepts_every_section_the_route_table_exposes() {
         for section in LINKABLE_SECTIONS {
+            let suffix = if section == "sessions" { "/id" } else { "" };
             assert_eq!(
-                parse(&format!("agentrq://{section}")),
-                Some(format!("/{section}"))
+                parse(&format!("agentrq://{section}{suffix}")),
+                Some(format!("/{section}{suffix}"))
             );
         }
+    }
+
+    #[test]
+    fn opens_machine_tabs_terminals_and_account_settings() {
+        for path in [
+            "machines",
+            "machines/m",
+            "machines/m#sessions",
+            "machines/m#new-session",
+            "machines/m#custom-agents",
+            "machines/m#info",
+            "machines/m#settings",
+            "sessions/s",
+            "settings?tab=billing",
+            "settings?tab=profile",
+        ] {
+            for scheme in [DEEP_LINK_SCHEME, DEEP_LINK_SCHEME_TAURI] {
+                assert_eq!(
+                    parse_deep_link(&format!("{scheme}://{path}"), scheme),
+                    Some(format!("/{path}"))
+                );
+            }
+        }
+        for path in [
+            "machines/m/delete",
+            "machines/m%2Fs",
+            "sessions",
+            "sessions/s/restart",
+            "settings/delete",
+        ] {
+            assert_eq!(parse(&format!("agentrq://{path}")), None);
+        }
+        assert_eq!(
+            parse("agentrq://machines/m#unknown").as_deref(),
+            Some("/machines/m")
+        );
     }
 
     #[test]
