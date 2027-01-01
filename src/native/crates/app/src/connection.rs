@@ -211,6 +211,10 @@ impl Desktop {
                 self.connection.team_id.clear();
                 self.preview = None;
                 self.panel = false;
+                // A new profile's empty URL matches the cleared address below.
+                // Drop the old server's providers before Profiles arrives.
+                self.connection.config = None;
+                self.connection.signup = false;
                 self.connection.password.clear();
                 if let Some(addr) = &self.connection.address {
                     addr.update(cx, |e, cx| e.set_value("", cx))
@@ -537,6 +541,27 @@ fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
         });
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn adding_a_blank_profile_starts_at_server_selection(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let app = cx.new(|_| Desktop::new("/tasks/active".into(), false, false));
+    app.update(cx, |d, cx| {
+        let addr = cx.new(|cx| Editor::new(Mode::Field, "server", theme::LIGHT, cx));
+        addr.update(cx, |e, cx| e.set_value("https://a.test", cx));
+        d.connection.address = Some(addr.clone());
+        d.connection.config = Some(client::routes::GetAuthConfigReply {
+            root_login_enabled: Some(true),
+            ..Default::default()
+        });
+        d.connection.signup = true;
+        d.receive(Update::SignedOut(false), cx);
+        d.receive(Update::Profiles(String::new(), vec![], false), cx);
+        assert!(addr.read(cx).value().is_empty());
+        assert!(d.connection.config.is_none());
+        assert!(!d.connection.signup);
+    });
 }
 
 #[gpui::test]
