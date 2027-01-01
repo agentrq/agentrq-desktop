@@ -146,6 +146,12 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(o.switches(&["Events", "Hooks"], true, cx))
                 .child(o.search("events", cx)),
         );
+    if o.data.is_null() {
+        return page
+            .flex_1()
+            .gap_0()
+            .child(ui::loading::pending(&o.route, p));
+    }
     if o.panel == "New event" {
         page = page.child(new_event_form(o, cx))
     } else if o.panel == "Delete" {

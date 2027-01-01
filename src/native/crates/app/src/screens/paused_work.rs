@@ -129,16 +129,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         },
         cx,
     ) else {
-        return if t.work.loading {
-            hint(
-                if t.work.get("retry-delay").is_empty() {
-                    "Loading paused work…"
-                } else {
-                    SERVER_AWAY
-                },
-                p,
-            )
-            .p(px(24.))
+        return if t.work.loading && !t.work.get("retry-delay").is_empty() {
+            hint(SERVER_AWAY, p).p(px(24.))
         } else {
             t.pending(p)
         };

@@ -1301,7 +1301,11 @@ impl Desktop {
                 |t, _, _| t.pages.refresh(),
             ))
         } else if !n.loaded {
-            grid = grid.child(text("Loading the Pano…", 11., 16.5, p.muted))
+            grid = grid
+                .flex_1()
+                .pb_0()
+                .gap_0()
+                .child(ui::loading::pending(&self.path, p))
         } else {
             let mut palette = row()
                 .rounded_full()

@@ -179,7 +179,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
         .cloned()
         .unwrap_or(demo);
     let Some(data) = t.load(demo, move |api| read(api, i, s, f, limit), cx) else {
-        return t.workspace_pending("Loading workspace context…", p);
+        return t.workspace_pending(p);
     };
     let ws = &data["workspace"];
     let owned = t.board.space(&id).cloned();
@@ -203,7 +203,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                 }
             });
         });
-        return hint("Loading workspace context…", p);
+        return ui::loading::pending(&t.path, p);
     }
     let asking = team.is_empty() && space.map_or(ws["agentAsking"] == true, |s| s.asking);
     let question = asking && !t.work.task_question(&id);

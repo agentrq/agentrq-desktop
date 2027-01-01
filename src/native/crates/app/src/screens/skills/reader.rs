@@ -367,7 +367,7 @@ fn viewer(
         .child(head);
     let content = string(&data["file"], "content");
     body = if reader.loading {
-        body.child(hint("Loading…", p))
+        body.child(ui::loading::pending(file, p))
     } else if let Some(message) = data["fileError"].as_str() {
         body.child(text(message.to_owned(), 11., 16.5, 0xe7000b))
     } else if data["skill"].is_null() {

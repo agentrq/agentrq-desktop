@@ -127,6 +127,7 @@ pub struct Desktop {
     client: client::Client,
     demo: bool,
     pages: boards::Pages,
+    reads: crate::navigation::Reads,
     page_generation: usize,
     board: Board,
     threads: HashMap<Key, Thread>,
@@ -525,6 +526,7 @@ impl Desktop {
             },
             demo,
             pages: Default::default(),
+            reads: Default::default(),
             page_generation: 0,
             board: if demo {
                 Board::demo()

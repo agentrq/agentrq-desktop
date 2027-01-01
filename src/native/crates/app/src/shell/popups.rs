@@ -288,9 +288,14 @@ impl Desktop {
             })
             .child(text(label.to_owned(), size, size * 1.5, p.muted))
         };
-        if count == 0 {
+        if self.machines.is_none() {
+            panel = panel.child(
+                ui::loading::pending("machine-search", p)
+                    .flex_none()
+                    .h(px(66.)),
+            );
+        } else if count == 0 {
             let message = match &self.machines {
-                None => "Loading machines…".into(),
                 Some(Err(e)) => e.clone(),
                 Some(Ok(m)) if m.is_empty() => "No machines yet.".into(),
                 _ => format!("No machine matches “{q}”."),
@@ -835,7 +840,7 @@ impl Desktop {
                     .child(switch);
             }
             Popup::Find | Popup::New | Popup::Workspaces | Popup::Machines => {
-                panel = panel.child("Loading…")
+                panel = panel.child(ui::loading::pending("popup", p).flex_none().h(px(58.)))
             }
             Popup::Projects | Popup::ProTeam => {
                 return self.pro_note(popup, scope, p, w, cx);

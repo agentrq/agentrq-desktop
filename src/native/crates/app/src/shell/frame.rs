@@ -148,6 +148,7 @@ impl Desktop {
                 && let Outlet::Account(draw) = screens::renderer(route.main)
             {
                 Some(screens::account::mount(
+                    &self.reads,
                     draw,
                     &self.path,
                     &self.profile,
@@ -169,6 +170,7 @@ impl Desktop {
             Some(self.sign_in(p, !compact, w, cx))
         } else if public && let Outlet::Account(draw) = screens::renderer(route.main) {
             Some(div().size_full().child(screens::account::mount(
+                &self.reads,
                 draw,
                 &self.path,
                 &self.profile,
@@ -223,6 +225,7 @@ impl Desktop {
                     let body = match screens::renderer(id) {
                         _ if id == "V034" && screens::webhooks::selected(&self.path) => {
                             let panel = screens::account::mount(
+                                &self.reads,
                                 screens::webhooks::render,
                                 &self.path,
                                 &self.profile,
@@ -234,6 +237,7 @@ impl Desktop {
                             self.webhook_settings(p, width, panel, cx)
                         }
                         Outlet::Account(draw) => screens::account::mount(
+                            &self.reads,
                             draw,
                             &self.path,
                             &self.profile,
@@ -243,6 +247,7 @@ impl Desktop {
                             cx,
                         ),
                         Outlet::Operations(key) => screens::operations::page(
+                            &self.reads,
                             key,
                             self.new_hook_url.take(),
                             None,
@@ -764,6 +769,7 @@ impl Desktop {
         if let Some((picker, consent)) = self.work.signing_in.clone() {
             let route = format!("/machines/{}?launch#new-session", picker.read(cx).machine);
             let view = screens::operations::page(
+                &self.reads,
                 "V017",
                 None,
                 Some((picker, consent)),

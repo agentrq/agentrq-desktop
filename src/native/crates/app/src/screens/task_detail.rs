@@ -719,11 +719,10 @@ impl Desktop {
                 ),
                 Some(DetailRead::Failed(error)) => ("The task didn't load", error, true),
                 _ => {
-                    let label = if self.connection.offline {
-                        "The server is not available right now. Trying again…"
-                    } else {
-                        "Loading task…"
-                    };
+                    if !self.connection.offline {
+                        return panel.child(ui::loading::pending(&self.path, p));
+                    }
+                    let label = "The server is not available right now. Trying again…";
                     return panel.child(
                         text(label, 14., 21., p.quiet)
                             .id("task-loading")

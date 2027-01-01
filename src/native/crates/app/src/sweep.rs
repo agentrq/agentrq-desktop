@@ -2508,3 +2508,198 @@ fn form_opener_sweep(cx: &mut TestAppContext) {
 
 #[path = "sweep/choices.rs"]
 mod choices;
+
+#[gpui::test]
+fn navigation_paints_the_destination_before_the_server_answers(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    let (app, win, rx) = h.open(cx, "/tasks/active", h.board().unwrap());
+    win.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    h.settle(&app, win, &rx);
+    let mut visited = std::collections::HashSet::new();
+    for path in [
+        "/settings",
+        "/settings?tab=profile",
+        "/settings?tab=notifications",
+        "/settings?tab=presets",
+        "/settings?tab=addon-authn-organization",
+        "/settings?tab=addon-stripe-billing",
+        "/settings?tab=danger",
+        "/settings",
+        "/workspaces/w1/settings",
+        "/workspaces/w1/settings?tab=presets",
+        "/workspaces/w1/settings?tab=memories",
+        "/workspaces/w1/settings?tab=skills",
+        "/workspaces/w1/settings",
+        "/workspaces/w1",
+        "/workspaces/w2",
+        "back",
+        "forward",
+        "/tasks/active",
+        "/tasks/active/w1/t1",
+        "back",
+        "forward",
+        "/analytics",
+        "/workspaces/w1/analytics",
+        "/pano",
+        "/pano/w1",
+        "back",
+        "/teams/sample/tasks/active",
+        "/teams/sample/settings",
+        "/teams/sample/settings?tab=activity",
+        "/teams/sample/projects",
+        "/teams/sample/projects/sample",
+        "/teams/sample/projects/sample?tab=issues",
+        "/teams/sample/team-workspaces/sample/settings",
+        "/teams/sample/pano",
+        "/teams/sample/analytics",
+        "/kanban",
+        "/workspaces/w1/board",
+        "/kanban",
+        "/teams/sample/tasks/active",
+        "/machines",
+        "/machines/w1",
+        "/events",
+        "/events/hooks",
+        "/events/w1",
+        "/workflows",
+        "/workflows/w1",
+        "/machines",
+        "/analytics",
+        "/settings",
+        "/workspaces/w1/settings?tab=automations",
+        "/workspaces/w1/settings?tab=git",
+        "/workspaces/w1/settings?tab=sharing",
+        "/workspaces/w1/settings?tab=notifications",
+        "/workspaces/w1/settings?tab=storage",
+        "/workspaces/w1/settings?tab=input",
+        "/workspaces/w1/settings?tab=slack",
+        "/workspaces/w1/settings?tab=addon-webhook-webhooks",
+        "/workspaces/w1/settings?tab=danger",
+        "/workspaces/w1/settings?tab=addon-webhook-webhooks",
+    ] {
+        win.update(|w, cx| {
+            app.update(cx, |d, cx| {
+                match path {
+                    "back" => d.back(false),
+                    "forward" => d.back(true),
+                    _ => d.visit(path.into()),
+                }
+                cx.notify();
+            });
+            for _ in 0..2 {
+                w.draw(cx).clear(cx);
+                let scale = w.scale_factor();
+                // Exclude the rail, title bar, card background and its border.
+                let quads = w.painted_quads();
+                let inside = quads
+                    .iter()
+                    .filter(|q| {
+                        q.bounds.origin.x.0 > 260. * scale
+                            && q.bounds.origin.y.0 > 16. * scale
+                            && q.bounds.size.width.0 >= 8. * scale
+                            && q.bounds.size.height.0 >= 5. * scale
+                            && q.background.as_solid().is_some_and(|c| c.a > 0.)
+                    })
+                    .collect::<Vec<_>>();
+                assert!(!inside.is_empty(), "empty card on {path}");
+                let tree = w.debug_a11y_tree_json().unwrap();
+                assert!(!tree.contains("Loading…"), "early spinner on {path}");
+                if path.starts_with("/settings") {
+                    assert!(
+                        tree.contains("General") && tree.contains("Profile"),
+                        "missing tabs on {path}"
+                    );
+                }
+            }
+        });
+        let route = win.update(|_, cx| app.read(cx).path.clone());
+        let pending = win.debug_bounds("loading-area");
+        if !visited.insert(route.clone()) {
+            assert!(pending.is_none(), "repeat visit showed loading on {route}");
+        }
+        if let Some(area) = pending {
+            let mark = win.debug_bounds("loading-sign").unwrap();
+            if path != "/settings?tab=profile" {
+                assert!(
+                    area.size.height > gpui::px(100.),
+                    "collapsed region on {path} {area:?}"
+                );
+                if let Some(panel) = win.debug_bounds("settings-panel") {
+                    let offset = mark.center() - panel.center();
+                    assert!(
+                        offset.x.abs() <= gpui::px(1.) && offset.y.abs() <= gpui::px(1.),
+                        "{path} {mark:?} {panel:?}"
+                    );
+                }
+            }
+            let delta = mark.center() - area.center();
+            assert!(
+                f32::from(delta.x).abs() <= 1. && f32::from(delta.y).abs() <= 1.,
+                "{path} {mark:?} {area:?}"
+            );
+        }
+        h.settle(&app, win, &rx);
+    }
+}
+
+#[gpui::test]
+fn navigation_centers_in_the_card_at_each_width(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    for (width, collapsed) in [(1200., false), (1200., true), (420., true)] {
+        let (app, win, rx) = h.open(cx, "/tasks/active", h.board().unwrap());
+        win.simulate_resize(gpui::size(gpui::px(width), gpui::px(960.)));
+        h.settle(&app, win, &rx);
+        for (path, selector) in [
+            ("/settings", "settings-panel"),
+            ("/workspaces/w1/settings", "settings-panel"),
+            ("/workspaces/w1", "content-card"),
+        ] {
+            win.update(|w, cx| {
+                app.update(cx, |d, cx| {
+                    d.collapsed = collapsed;
+                    d.visit(path.into());
+                    cx.notify();
+                });
+                w.draw(cx).clear(cx);
+            });
+            let target = win.debug_bounds(selector).unwrap();
+            let mark = win.debug_bounds("loading-sign").unwrap();
+            let delta = target.center() - mark.center();
+            assert!(
+                delta.x.abs() <= gpui::px(1.) && delta.y.abs() <= gpui::px(1.),
+                "{path} at {width} {target:?} {mark:?}"
+            );
+            h.settle(&app, win, &rx);
+        }
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn navigation_machine_dialog_keeps_the_indicator_centered_on_resize(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    let (app, win, rx) = h.open(cx, "/tasks/active", h.board().unwrap());
+    h.settle(&app, win, &rx);
+    for width in [1100., 420.] {
+        win.simulate_resize(gpui::size(gpui::px(width), gpui::px(720.)));
+        win.update(|w, cx| {
+            app.update(cx, |d, cx| {
+                d.popup = Some(Popup::Machines);
+                d.machines = None;
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+        });
+        win.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        win.run_until_parked();
+        win.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            assert!(w.debug_a11y_tree_json().unwrap().contains("Loading…"));
+        });
+        let area = win.debug_bounds("loading-area").unwrap();
+        let mark = win.debug_bounds("loading-sign").unwrap();
+        let delta = area.center() - mark.center();
+        assert!(delta.x.abs() <= gpui::px(1.) && delta.y.abs() <= gpui::px(1.));
+    }
+}

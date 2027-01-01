@@ -646,7 +646,7 @@ fn text_reload_does_not_reopen_a_stale_draft() {
 
 fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
     if wait_for_text(o.busy, o.fields.contains_key("workflow-text")) {
-        return o.note("Loading workflow text…");
+        return ui::loading::pending(&o.route, o.p);
     }
     let Some(initial) = o.data["text"].as_str().map(str::to_owned) else {
         return o.card().child("Workflow text didn’t load.").child(o.action(

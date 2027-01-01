@@ -247,6 +247,7 @@ fn workspace_row(
 pub struct Overlay {
     exit_opacity: Option<f32>,
     workspaces: Option<(Vec<WorkspaceResult>, String)>,
+    searching: bool,
     search_results: Option<(Vec<SearchResult>, String)>,
     menu_style: MenuStyle,
     options: Options,
@@ -321,6 +322,7 @@ impl Overlay {
         };
         Self {
             exit_opacity: None,
+            searching: false,
             search_results: None,
             workspaces: None,
             menu_style: MenuStyle::Standard,
@@ -382,7 +384,7 @@ impl Overlay {
     pub fn search_results(
         &mut self,
         rows: Vec<SearchResult>,
-        empty: String,
+        empty: Option<String>,
         reach: String,
         cx: &mut Context<Self>,
     ) {
@@ -390,7 +392,8 @@ impl Overlay {
             .iter()
             .map(|r| format!("{}, {}, {}", r.title, r.detail, r.status))
             .collect();
-        self.results(labels, empty, cx);
+        self.searching = empty.is_none();
+        self.results(labels, empty.unwrap_or_default(), cx);
         self.search_results = Some((rows, reach));
     }
     /// Replace workspace rows and their corresponding actions together.
@@ -788,7 +791,13 @@ impl Render for Overlay {
             }
         }
         if palette && self.matches.is_empty() {
-            actions = if finder {
+            actions = if self.searching {
+                actions.child(
+                    crate::loading::pending("task-search", p)
+                        .flex_none()
+                        .h(px(58.)),
+                )
+            } else if finder {
                 let (message, hint) = empty.split_once('\n').unwrap_or((&empty, ""));
                 actions.child(
                     div()

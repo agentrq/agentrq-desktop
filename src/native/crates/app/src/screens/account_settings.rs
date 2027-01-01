@@ -33,6 +33,7 @@ fn clock_format(reply: &Value) -> &str {
 
 fn apply_settings(p: &mut Page, reply: Value, cx: &mut Ctx<Page>) {
     cx.set_global(AccountClock::new(clock_format(&reply)));
+    p.remember("settings", &reply);
     p.data["settings"] = reply;
 }
 
@@ -836,13 +837,30 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     }
     col().gap(px(32.)).child(identity).child(b)
 }
+pub(super) fn pending(p: &Page, cx: &Ctx<Page>) -> View {
+    let nav = tabs(
+        &p.data["user"],
+        p.data["github"]["enabled"] == true || p.data["gitlab"]["enabled"] == true,
+        p.member(),
+    );
+    let asked = p.query("tab");
+    let tab = if asked.is_empty() { "general" } else { &asked };
+    layout(p, &nav, tab, p.wait(cx), cx)
+}
+fn layout(p: &Page, nav: &[(&str, &str)], tab: &str, body: View, cx: &Ctx<Page>) -> View {
+    p.layout(
+        "Settings",
+        "Account settings · these hold in every workspace",
+        p.tabs(nav, tab, body, cx),
+    )
+}
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let user = p.data["user"].clone();
     if p.data["removed"].is_string() || super::account::membership_closed(&user) {
         return account_delete::recovery(p, cx);
     }
     if (has(&user, "authn") || has(&user, "stripe")) && p.accounts(cx).is_none() {
-        return p.wait(cx);
+        return pending(p, cx);
     }
     let connected = p.query("demo") != "core";
     let Some(gh) = p.read(
@@ -855,7 +873,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         },
         cx,
     ) else {
-        return p.wait(cx);
+        return pending(p, cx);
     };
     let Some(gl) = p.read(
         "gitlab",
@@ -867,7 +885,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         },
         cx,
     ) else {
-        return p.wait(cx);
+        return pending(p, cx);
     };
     let member = p.member();
     let nav = tabs(
@@ -897,7 +915,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         .is_none()
         && tab == "general"
     {
-        return p.wait(cx);
+        return pending(p, cx);
     }
     let body = match tab {
         "notifications" => account_notifications::render(p, cx),
@@ -909,11 +927,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         "danger" => danger(p, &user, cx),
         _ => general(p, cx),
     };
-    p.layout(
-        "Settings",
-        "Account settings · these hold in every workspace",
-        p.tabs(&nav, tab, body, cx),
-    )
+    layout(p, &nav, tab, body, cx)
 }
 #[test]
 fn closed_member_and_core_tabs() {

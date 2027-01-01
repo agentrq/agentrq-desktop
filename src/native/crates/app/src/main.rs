@@ -41,6 +41,7 @@ mod attachment;
 mod conversation;
 mod drafts;
 mod model;
+mod navigation;
 mod options;
 mod questions;
 mod records;

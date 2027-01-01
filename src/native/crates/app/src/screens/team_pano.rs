@@ -85,7 +85,10 @@ impl Desktop {
                 t.pages.refresh()
             }))
         } else if !state.loaded {
-            body = body.child(text("Loading the Pano…", 11., 16., p.muted))
+            body = body
+                .flex_1()
+                .pb_0()
+                .child(ui::loading::pending(&self.path, p))
         } else if state.docs.is_empty() {
             body=body.child(text("Nothing shared yet. A member shares one of their docs from its page on their Pano.",11.,16.,p.quiet))
         } else {
