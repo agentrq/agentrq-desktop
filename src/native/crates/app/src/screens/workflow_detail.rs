@@ -4,6 +4,7 @@
 
 //! V029 · Editable native graph, versioned workflow text and run history.
 use super::*;
+use ui::tooltip::{Hint, Side};
 #[path = "workflow_graph.rs"]
 mod graph;
 use graph::Graph;
@@ -168,6 +169,18 @@ fn step_buttons(o: &Ops, step: &Value, cx: &Cx) -> Div {
                 o.open(panel, v.clone())
             })
             .aria_label(title)
+            .hint(
+                if panel == "Clear" {
+                    format!(
+                        "Clear: stop firing {}",
+                        workflows::lookup(&o.data, "events", s(&step["emitEventId"]))
+                    )
+                } else {
+                    title.to_owned()
+                },
+                Side::Top,
+                o.p,
+            )
             .child(icon(glyph, 14., o.p.muted))
             .size(px(24.))
             .px_0(),

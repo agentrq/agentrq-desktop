@@ -986,6 +986,7 @@ impl Desktop {
                             button("add", "Add workspace", p, cx, |t, _, _| {
                                 t.visit("/workspaces/new".into())
                             })
+                            .tooltip(ui::tooltip::title("New workspace"))
                             .child(icon(
                                 r#"<path stroke-width="2" d="M12 5v14M5 12h14"/>"#,
                                 14.,

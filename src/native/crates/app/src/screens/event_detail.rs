@@ -4,6 +4,7 @@
 
 //! V006 · Event configuration, triggers and runs.
 use super::*;
+use ui::tooltip::{Hint, Side};
 pub(super) fn demo(key: &str) -> Value {
     let base = events::demo("");
     let event = base["events"]
@@ -498,7 +499,11 @@ impl Ops {
                 } else {
                     0x7f22fe
                 }))
-                .tooltip(ui::tooltip::title(tip))
+                .when_else(step,|d|d.hint(match token{
+                    "{{EVENT_SUBJECT}}"=>"Replaced with the event's one-line subject, such as Jira issue ABC-1234",
+                    "{{EVENT_PAYLOAD}}"=>"Replaced with the payload the publisher sent",
+                    _=>"Replaced with the publisher's question/answer context"
+                },Side::Top,self.p),|d|d.tooltip(ui::tooltip::title(tip)))
                 .child(if step { token } else { what }),
             );
         }
@@ -923,7 +928,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             page = page.child(
                 toolbar.child(
                     o.primary(if o.narrow { "+" } else { "+  Add trigger" }, cx, add)
-                        .aria_label("Add trigger"),
+                        .aria_label("Add trigger")
+                        .tooltip(ui::tooltip::title("Add trigger (C)")),
                 ),
             );
             if let Some(error) = o.data["triggerError"].as_str() {
@@ -1025,12 +1031,17 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                 tip,
                             ))
                             .when(project || !v["workspaceId"].is_null(), |d| {
-                                d.child(o.action(
-                                    format!("edit-{}", id(v)),
-                                    "Edit",
-                                    cx,
-                                    move |o, _| o.open("Trigger", item.clone()),
-                                ))
+                                d.child(
+                                    o.action(format!("edit-{}", id(v)), "Edit", cx, move |o, _| {
+                                        o.open("Trigger", item.clone())
+                                    })
+                                    .tooltip(
+                                        ui::tooltip::title(format!(
+                                            "Edit trigger: {}",
+                                            s(&v["title"])
+                                        )),
+                                    ),
+                                )
                             })
                             .child(o.delete(v, cx)),
                     )

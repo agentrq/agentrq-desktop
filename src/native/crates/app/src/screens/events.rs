@@ -51,7 +51,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 ))
                 .child(
                     o.primary(if o.narrow { "+" } else { "+  New event" }, cx, new)
-                        .aria_label("New event"),
+                        .aria_label("New event")
+                        .tooltip(ui::tooltip::title("New event (C)")),
                 ),
         )
         .child(

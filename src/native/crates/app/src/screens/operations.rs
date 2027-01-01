@@ -705,7 +705,7 @@ impl Ops {
         let weak = cx.weak_entity();
         let key = key.into();
         let mut palette = self.p;
-        if key == "Stop" || key == "delete" {
+        if key == "Stop" || key == "delete" || key.starts_with("delete-") {
             palette.interaction = ui::theme::Interaction::Danger;
         } else if key.starts_with("primary-")
             || (self.key == "V011" && key == "copy")
@@ -1093,6 +1093,14 @@ impl Ops {
             o.open("Delete", item.clone())
         })
         .aria_label("Delete")
+        .tooltip(ui::tooltip::title(match self.key {
+            "V006" if v.get("eventId").is_some() => "Delete trigger",
+            "V006" | "V007" => "Delete event",
+            "V029" | "V030" => "Delete workflow",
+            "V011" => "Delete registration",
+            "V012" => "Delete hook",
+            _ => "Delete",
+        }))
         .w(px(32.))
         .child(icon(BIN, 14., self.p.muted))
     }

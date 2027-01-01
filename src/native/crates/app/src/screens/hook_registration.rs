@@ -257,7 +257,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                     ),
                                     Ops::saved
                                 )
-                            }),
+                            })
+                            .tooltip(ui::tooltip::title(
+                                "Replay: run the hook on this request again",
+                            )),
                         )
                     })
                     .into_any_element()

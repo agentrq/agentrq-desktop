@@ -101,7 +101,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 ))
                 .child(
                     o.primary(if o.narrow { "+" } else { "+  New registration" }, cx, new)
-                        .aria_label("New registration"),
+                        .aria_label("New registration")
+                        .tooltip(ui::tooltip::title("New registration (C)")),
                 ),
         )
         .child(

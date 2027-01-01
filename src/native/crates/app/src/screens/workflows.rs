@@ -146,7 +146,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 ))
                 .child(
                     o.primary(if o.narrow { "+" } else { "+  New workflow" }, cx, new)
-                        .aria_label("New workflow"),
+                        .aria_label("New workflow")
+                        .tooltip(ui::tooltip::title("New workflow (C)")),
                 ),
         )
         .child(line().justify_end().child(o.search("workflows", cx)));
