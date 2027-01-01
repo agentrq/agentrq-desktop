@@ -2337,7 +2337,13 @@ fn opener_sweep(cx: &mut TestAppContext) {
         ),
         ("/tasks/active", true, 1280., &["More", "Kai Patel"]),
         ("/tasks/active", false, 420., &["Filters", "Task actions"]),
-        ("/workspaces/w0", false, 420., &["Filters", "Task actions"]),
+        (
+            "/workspaces/w0",
+            false,
+            420.,
+            &["Filters", "Task actions", "Workspace actions"],
+        ),
+        ("/workspaces/w0", false, 1280., &["Agent mode"]),
         (
             "/teams/sample/projects/sample",
             false,
