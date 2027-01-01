@@ -5,7 +5,7 @@
 //! V005 · Account-wide preferences and server-provided settings tabs.
 use super::{account::*, account_delete, account_notifications, account_organization, billing};
 use crate::shell::AccountClock;
-use gpui::{FontWeight, Role, div, rgb};
+use gpui::{FontWeight, rgb};
 const ORG: &str = "addon-authn-organization";
 const BILLING: &str = "addon-stripe-billing";
 fn tabs(user: &Value, connections: bool, member: bool) -> Vec<(&'static str, &'static str)> {
@@ -26,76 +26,109 @@ fn tabs(user: &Value, connections: bool, member: bool) -> Vec<(&'static str, &'s
     tabs.push(("danger", "Danger Zone"));
     tabs
 }
-fn general(p: &Page, cx: &Ctx<Page>) -> View {
-    let format = s(&p.data["settings"]["settings"]["display"]["timeFormat"]);
-    let mut track = row()
-        .gap(px(0.))
-        .p(px(4.))
-        .h(px(39.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(rgb(p.p.line))
-        .bg(rgb(if p.dark { 0x09090b } else { 0xf3f4f6 }));
-    for (key, name, width) in [
-        ("browser", "Browser", 82.),
-        ("12h", "12h", 59.),
-        ("24h", "24h", 61.),
-    ] {
-        let on = key == format || format.is_empty() && key == "browser";
-        track = track.child(
-            div()
-                .id(key)
-                .role(Role::Button)
-                .aria_label(name)
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(width))
-                .h(px(29.))
-                .rounded(px(6.))
-                .when(on, |d| {
-                    d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
-                        .border_1()
-                        .border_color(rgb(if p.dark { 0x3f3f46 } else { p.p.line }))
-                        .shadow(ui::theme::shadow_sm())
+fn clock_format(reply: &Value) -> &str {
+    s(&reply["settings"]["display"]["timeFormat"])
+}
+
+fn apply_settings(p: &mut Page, reply: Value, cx: &mut Ctx<Page>) {
+    cx.set_global(AccountClock::new(clock_format(&reply)));
+    p.data["settings"] = reply;
+}
+
+fn current_read(before: &Value, current: &Value, busy: bool) -> bool {
+    !busy && current == before
+}
+
+#[test]
+fn a_clock_save_overtakes_a_background_read() {
+    let old = json!({"settings":{"display":{"timeFormat":"12h"}}});
+    let saved = json!({"settings":{"display":{"timeFormat":"24h"}}});
+    assert!(current_read(&old, &old, false));
+    assert!(!current_read(&old, &old, true));
+    assert!(!current_read(&old, &saved, false));
+    assert_eq!(clock_format(&saved), "24h");
+    assert_eq!(clock_format(&Value::Null), "");
+}
+
+// The account settings API does not emit a stream event. Fetch only while
+// this page is open. A save that overtook the read always wins.
+pub(super) fn watch_settings(cx: &mut Ctx<Page>) {
+    cx.spawn(async move |weak, cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(6))
+                .await;
+            let Ok(snapshot) = weak.update(cx, |p, cx| {
+                if p.busy || !p.data["settings"].is_object() {
+                    return None;
+                }
+                let api = cx.try_global::<terminal::SessionClient>()?.0.clone();
+                Some((
+                    api,
+                    s(&p.data["user"]["accountId"]).to_owned(),
+                    p.data["settings"].clone(),
+                ))
+            }) else {
+                break;
+            };
+            let Some((api, account, before)) = snapshot else {
+                continue;
+            };
+            let result: client::api::Result<Value> = cx
+                .background_executor()
+                .spawn(async move {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?
+                        .block_on(request!(r::get_account_settings())(api, account))
                 })
-                .child(
-                    line(
-                        name,
-                        10.,
-                        15.,
-                        if on {
-                            p.p.ink
-                        } else if p.dark {
-                            0x71717b
-                        } else {
-                            p.p.quiet
-                        },
-                    )
-                    .font_weight(FontWeight::SEMIBOLD),
-                )
-                .on_click(cx.listener(move |p, _, _, cx| {
+                .await;
+            if let Ok(settings) = result
+                && settings != before
+            {
+                let _ = weak.update(cx, |p, cx| {
+                    if current_read(&before, &p.data["settings"], p.busy) {
+                        apply_settings(p, settings, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        }
+    })
+    .detach();
+}
+
+fn general(p: &Page, cx: &Ctx<Page>) -> View {
+    const FORMATS: [&str; 3] = ["browser", "12h", "24h"];
+    let format = clock_format(&p.data["settings"]);
+    let selected = FORMATS.iter().position(|v| *v == format).unwrap_or(0);
+    let track = ui::forms::segmented(
+        "time-format",
+        "Time Format",
+        vec!["Browser".into(), "12h".into(), "24h".into()],
+        selected,
+        ui::forms::SegmentStyle::Default,
+        p.p,
+        {
+            let weak = cx.weak_entity();
+            move |index, _, cx| {
+                let _ = weak.update(cx, |p, cx| {
+                    let key = FORMATS[index];
                     let patch = json!({"display":{"timeFormat":key}});
                     if p.demo {
-                        p.data["settings"]["settings"]["display"] = patch["display"].clone();
-                        cx.set_global(AccountClock::new(key))
+                        apply_settings(p, json!({"settings":patch}), cx);
                     } else {
                         p.run(
                             request!(r::put_account_settings(&Default::default()).json(&patch)),
-                            move |p, v, cx| {
-                                p.data["settings"] = v;
-                                cx.set_global(AccountClock::new(key));
-                            },
+                            apply_settings,
                             cx,
-                        )
+                        );
                     }
                     cx.notify()
-                })),
-        )
-    }
+                });
+            }
+        },
+    );
     let clock = chrono::Local::now()
         .format(if AccountClock::new(format).0 {
             "%H:%M"
@@ -427,7 +460,6 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         "connections" => connections(p, cx),
         ORG => account_organization::render(p, cx),
         BILLING => billing::panel(p, cx),
-        "danger" if p.mode == "delete" => account_delete::render(p, None, cx),
         "danger" => col()
             .gap(px(12.))
             .p(px(24.))

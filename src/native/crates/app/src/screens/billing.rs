@@ -74,7 +74,7 @@ fn parsed(v: &Value) -> Option<DateTime<Local>> {
         .ok()
         .map(|d| d.with_timezone(&Local))
 }
-fn day(v: &Value) -> String {
+pub(super) fn day(v: &Value) -> String {
     parsed(v)
         .map(|d| d.format("%B %-d, %Y").to_string())
         .unwrap_or_default()

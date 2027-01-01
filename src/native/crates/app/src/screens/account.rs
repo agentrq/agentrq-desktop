@@ -83,7 +83,10 @@ pub(crate) fn mount(
     } else {
         path
     };
-    let view = window.use_keyed_state(format!("account-{profile}-{key}"), cx, |_, _| {
+    let view = window.use_keyed_state(format!("account-{profile}-{key}"), cx, |_, cx| {
+        if !demo && crate::router::resolve(path).main == "V005" {
+            super::account_settings::watch_settings(cx);
+        }
         Page::new(desktop.clone(), draw, path, profile, demo, dark)
     });
     let owner = cx.entity();
@@ -240,6 +243,8 @@ impl Render for Page {
             super::webhooks::watch_fields(self, window, cx);
         }
         let team_title = self.team_dialog.take();
+        let deleting_account =
+            id == "V005" && self.mode == "delete" && self.query("tab") == "danger";
         let modal = if team_title.is_some() {
             // A form shares the route's data and drafts. Keep the current view
             // behind it, including its filters and scroll position.
@@ -249,6 +254,11 @@ impl Render for Page {
             Some((
                 form,
                 super::team_projects::dismiss as fn(&mut Page, &mut Context<Page>),
+            ))
+        } else if deleting_account {
+            Some((
+                super::account_delete::render(self, None, cx),
+                super::account_delete::dismiss as fn(&mut Page, &mut Context<Page>),
             ))
         } else if self.mode == "change" && self.data["changeTitle"].is_string() {
             Some((
@@ -358,6 +368,21 @@ impl Render for Page {
                         .rounded(px(12.))
                         .shadow_lg()
                         .p(px(24.))
+                        .when(deleting_account, |d| {
+                            d.w_full()
+                                .max_w(px(if self.small {
+                                    448.
+                                } else if self.data["subscriptions"]["subscriptions"]
+                                    .as_array()
+                                    .is_some_and(|s| !s.is_empty())
+                                {
+                                    672.
+                                } else {
+                                    448.
+                                }))
+                                .rounded(px(4.))
+                                .aria_label("Delete your account?")
+                        })
                         .when(billing_dialog, |d| {
                             d.p_0()
                                 .w_full()
@@ -366,7 +391,7 @@ impl Render for Page {
                                 .border_color(rgb(self.p.line))
                                 .aria_label(s(&self.data["changeTitle"]).to_owned())
                         })
-                        .when(team_title.is_some(), |d| {
+                        .when(team_title.is_some() || deleting_account, |d| {
                             d.gap(px(16.))
                                 .when(!self.error.is_empty(), |d| {
                                     d.child(
@@ -412,6 +437,7 @@ impl Render for Page {
                 !webhook
                     && !self.error.is_empty()
                     && team_title.is_none()
+                    && !deleting_account
                     && !(matches!(id, "AV004" | "AV005") && self.data.get("detail").is_none()),
                 |d| {
                     d.child(
@@ -1254,6 +1280,11 @@ impl Page {
             .unwrap_or_default()
     }
     pub fn set_mode(&mut self, mode: &str) {
+        if mode == "delete"
+            && let Some(data) = self.data.as_object_mut()
+        {
+            data.remove("subscriptions");
+        }
         self.mode = mode.into();
         self.property_fields.clear();
         self.project_submit = None;
