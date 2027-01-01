@@ -28,6 +28,22 @@ pub(super) struct Article {
     draft_version: Option<i64>,
     mention: MentionMenu,
 }
+impl Article {
+    // Keep the conflicted draft, including uploads, until a replacement is available.
+    fn finish_reload(&mut self, result: Result<Doc>) -> Option<Doc> {
+        self.busy = false;
+        match result {
+            Ok(doc) => {
+                self.doc = Some(doc.clone());
+                Some(doc)
+            }
+            Err(e) => {
+                self.error = Some(classify(&e).1);
+                None
+            }
+        }
+    }
+}
 pub(super) fn doc_action(
     id: &'static str,
     label: &'static str,
@@ -339,6 +355,32 @@ impl Desktop {
             a.revision = None
         }
         self.pages.refresh()
+    }
+    fn reload_draft(&mut self, p: Palette, cx: &mut Cx) {
+        let key = base(&self.path).to_owned();
+        let a = self.article();
+        if a.busy || !a.conflict {
+            return;
+        }
+        a.busy = true;
+        let id = key.rsplit('/').next().unwrap().to_owned();
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move { read(&api, &id).await },
+            move |t, result, cx| {
+                let Some(a) = t.pages.articles.get_mut(&key) else {
+                    return;
+                };
+                if base(&t.path) != key {
+                    a.busy = false;
+                    return;
+                }
+                if let Some(doc) = a.finish_reload(result) {
+                    t.start_draft(&doc, p, cx);
+                }
+            },
+        )
     }
     fn start_draft(&mut self, d: &Doc, p: Palette, cx: &mut Cx) {
         let id = d.id.as_deref().unwrap_or("new");
@@ -1210,12 +1252,8 @@ impl Desktop {
                             .px(px(10.))
                             .h(px(27.)),
                         )
-                        .child(chip("reload", "Load latest", p, cx, |t, _, _| {
-                            let a = t.article();
-                            a.initialized = false;
-                            a.editing = false;
-                            a.revision = None;
-                            a.conflict = false;
+                        .child(chip("reload", "Load latest", p, cx, move |t, _, cx| {
+                            t.reload_draft(p, cx)
                         })),
                 )
             } else if !editing {
@@ -2802,4 +2840,38 @@ async fn personal_note_round_trip_and_refusals() {
     assert_eq!(payload(0)["title"], "Plan");
     assert_eq!(payload(6)["body"], "Ready");
     assert_eq!(payload(8)["version"], 3);
+}
+
+#[tokio::test]
+async fn failed_conflict_reload_preserves_draft_until_success() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    let server = TestServer::start(|req| match req.target.as_str() {
+        "/api/v1/pano/d" => reply("200 OK", &[], r#"{"doc":{"id":"d","version":9}}"#),
+        _ => reply(
+            "500 Internal Server Error",
+            &[],
+            r#"{"error":{"message":"Try again"}}"#,
+        ),
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    let mut a = Article {
+        editing: true,
+        conflict: true,
+        busy: true,
+        draft_version: Some(7),
+        files: vec![r::PanoUpload::default()],
+        ..Default::default()
+    };
+    assert!(a.finish_reload(read(&api, "unavailable").await).is_none());
+    assert_eq!(a.error.as_deref(), Some("Try again"));
+    assert!(a.editing && a.conflict && !a.busy);
+    assert_eq!(a.draft_version, Some(7));
+    assert_eq!(a.files.len(), 1);
+    assert_eq!(
+        a.finish_reload(read(&api, "d").await).unwrap().version,
+        Some(9)
+    );
+    assert_eq!(a.doc.unwrap().version, Some(9));
+    assert_eq!(server.requests().len(), 2);
 }
