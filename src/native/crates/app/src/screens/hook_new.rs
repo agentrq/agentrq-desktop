@@ -249,8 +249,9 @@ impl Ops {
                     let selected = self.item["hookId"] == k;
                     let dark = p.stage == ui::theme::DARK.stage;
                     let mark = if dark { 0xe4e4e7 } else { p.ink };
+                    let pick = move |o: &mut Ops, _: &mut Cx| o.choose_hook(&k);
                     cards = cards.child(
-                        self.action(format!("hook-{k}"), "", cx, move |o, _| o.choose_hook(&k))
+                        self.labelled_action(format!("hook-{}", id(h)), name(h), cx, pick)
                             .role(Role::RadioButton)
                             .aria_toggled(if selected {
                                 Toggled::True
@@ -269,7 +270,6 @@ impl Ops {
                                     cx.notify();
                                 }
                             }))
-                            .aria_label(name(h))
                             .justify_start()
                             .items_start()
                             .gap(px(12.))

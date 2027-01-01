@@ -571,3 +571,223 @@ fn organization_role_reaches_the_request(cx: &mut TestAppContext) {
         win.update(|w, _| w.remove_window());
     }
 }
+
+fn pick_button(win: &mut VisualTestContext, label: &'static str, keyboard: bool) {
+    if keyboard {
+        activate_named(win, label);
+    } else {
+        opener_tree(win);
+        ui::rows::click_option(win, label);
+        opener_tree(win);
+    }
+}
+
+#[gpui::test]
+fn hook_route_reaches_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/events/hooks/new", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1380.), px(1150.)));
+        let tree = h.settle(&app, win, &rx);
+        assert!(
+            focus_matching(win, &tree, "agentrq/agentrq CI", true),
+            "{:?}",
+            names(&tree, "hooks")
+        );
+        win.simulate_input("Review");
+        for name in ["Beta", "Alpha", "Gamma"] {
+            pick_button(win, name, keyboard);
+        }
+        for (i, name) in [(2, "middle_event"), (0, "Not routed"), (3, "last_event")] {
+            select(win, "update", name, i, keyboard);
+        }
+        let from = h.count();
+        activate_named(win, "Create registration");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/hooks/registrations"))
+            .expect("hook");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["hookId"], "c", "{body}");
+        assert_eq!(body["routes"]["update"], "e3", "{body}");
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn moving_a_task_sends_the_destination(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/tasks/notstarted", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(960.)));
+        h.settle(&app, win, &rx);
+        let row = win.debug_bounds("1 North").unwrap().center();
+        win.simulate_mouse_move(row, None, Default::default());
+        win.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
+        win.simulate_mouse_up(row, gpui::MouseButton::Right, Default::default());
+        open_menu(win, "Move Task", false);
+        pick_button(win, "Middle space", keyboard);
+        pick_button(win, "Last space", keyboard);
+        let from = h.count();
+        activate_named(win, "Move");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/tasks/t1/workspace"))
+            .expect("move");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["workspace"]["value"], "w3", "{body}");
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn cloning_a_task_sends_the_destination(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/teams/sample/tasks/active/w1/t1", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(960.)));
+        h.settle(&app, win, &rx);
+        activate_named(win, "Clone this task to your workspace");
+        for label in ["Middle space", "First space", "Last space", "Agent"] {
+            pick_button(win, label, keyboard);
+        }
+        let from = h.count();
+        activate_named(win, "Clone");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/tasks/t1/clone"))
+            .expect("clone");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["workspaceId"], "w3", "{body}");
+        assert_eq!(body["assignee"], "agent");
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn report_kind_updates_the_draft(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    let (app, win, rx) = h.open(cx, "/tasks/active", h.board().unwrap());
+    win.simulate_resize(gpui::size(px(1280.), px(960.)));
+    h.settle(&app, win, &rx);
+    activate_named(win, "Report an issue");
+    for keyboard in [false, true] {
+        for label in ["Feature", "Bug", "Question", "Docs"] {
+            pick_button(win, label, keyboard);
+            let tree = opener_tree(win);
+            let option = nodes(&tree)
+                .find(|a| a["label"] == label && a["role"] == "RadioButton")
+                .unwrap();
+            assert_eq!(option["toggled"], "True", "{option}");
+        }
+    }
+}
+
+#[gpui::test]
+fn hook_edit_route_reaches_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/events/hooks/reg", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1380.), px(1150.)));
+        h.settle(&app, win, &rx);
+        activate_named(win, "Edit registration");
+        for (i, name) in [(2, "middle_event"), (0, "Not routed"), (3, "last_event")] {
+            select(win, "update", name, i, keyboard);
+        }
+        let from = h.count();
+        activate_named(win, "Save changes");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/hooks/registrations/reg"))
+            .expect("hook edit");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["routes"]["update"], "e3", "{body}");
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn preset_reaches_the_task_body(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/new", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(960.)));
+        let tree = h.settle(&app, win, &rx);
+        assert!(focus_matching(win, &tree, "Instructions", true));
+        win.simulate_input("#");
+        opener_tree(win);
+        if keyboard {
+            win.simulate_keystrokes("down down enter");
+        } else {
+            ui::rows::click_option(win, "#gamma");
+        }
+        let from = h.count();
+        activate_named(win, "Create task");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/tasks"))
+            .expect("new task");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["task"]["body"], "Third template", "{body}");
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn team_skill_workspace_changes_route(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(
+            cx,
+            "/teams/sample/skills?workspace=Alpha",
+            h.board().unwrap(),
+        );
+        win.simulate_resize(gpui::size(px(1280.), px(960.)));
+        h.settle(&app, win, &rx);
+        for (i, name) in [(1, "Beta"), (0, "Alpha"), (2, "Gamma")] {
+            if keyboard {
+                let tree = opener_tree(win);
+                assert!(
+                    focus(win, &tree, "Team workspace"),
+                    "{:?}",
+                    names(&tree, "skills")
+                );
+                win.simulate_keystrokes("down");
+                opener_tree(win);
+                win.simulate_keystrokes("home");
+                for _ in 0..i {
+                    win.simulate_keystrokes("down");
+                }
+                win.simulate_keystrokes("enter");
+            } else {
+                open_menu(win, "Team workspace", false);
+                ui::rows::click_option(win, name);
+            }
+            h.settle(&app, win, &rx);
+            win.update(|_, cx| {
+                assert_eq!(
+                    app.read(cx).path,
+                    format!("/teams/sample/skills?workspace={name}")
+                )
+            });
+        }
+        win.update(|w, _| w.remove_window());
+    }
+}

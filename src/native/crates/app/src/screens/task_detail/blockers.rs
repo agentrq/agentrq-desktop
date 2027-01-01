@@ -213,7 +213,15 @@ impl Render for BlockerList {
             } else {
                 "No open task found"
             };
-            list = list.child(text(none, 12., 16., p.muted).px(px(8.)).py(px(6.)));
+            list = list.child(
+                text(none, 12., 16., p.muted)
+                    .id("blocker-status")
+                    .role(Role::Status)
+                    .aria_label(none)
+                    .a11y_synthetic_children(ui::rows::announce)
+                    .px(px(8.))
+                    .py(px(6.)),
+            );
         }
         column()
             .capture_key_down(cx.listener(Self::key))
@@ -645,4 +653,22 @@ fn cached_tasks_can_be_picked_in_succession(cx: &mut gpui::TestAppContext) {
         assert!(d.blockers.is_none());
         assert_eq!(d.work.get("option"), "");
     });
+}
+
+#[gpui::test]
+fn blocker_loading_and_empty_states_are_distinct(cx: &mut gpui::TestAppContext) {
+    let (list, win) = cx.add_window_view(|w, cx| BlockerList::new(ui::theme::LIGHT, true, w, cx));
+    win.simulate_accessibility_activation();
+    for (loading, status) in [(true, "Searching…"), (false, "No open task found")] {
+        win.update(|w, cx| {
+            list.update(cx, |l, cx| {
+                l.picker.loading = loading;
+                cx.notify()
+            });
+            w.draw(cx).clear(cx);
+            assert!(w.debug_a11y_tree_json().unwrap().contains(status));
+        });
+        win.simulate_keystrokes("enter");
+        win.update(|_, cx| assert!(list.read(cx).picker.selected.is_empty()));
+    }
 }

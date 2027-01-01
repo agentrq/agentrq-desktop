@@ -66,6 +66,15 @@ impl Data {
             .unwrap()
             .trim_start_matches("/api/v1/");
         let body = match path {
+            "teams/sample/workspaces" if state == Choices => json!({"workspaces":[
+                {"teamWorkspaceId":"a","name":"Alpha"},{"teamWorkspaceId":"b","name":"Beta"},{"teamWorkspaceId":"c","name":"Gamma"}]}),
+            "workspaces/w1/presets" if state == Choices => json!({"presets":[
+                {"name":"alpha","body":"First template"},{"name":"beta","body":"Second template"},{"name":"gamma","body":"Third template"}]}),
+            "hooks/registrations/reg" if state == Choices => {
+                json!({"id":"reg","name":"Review","hookId":"c","routes":{"update":"w1"}})
+            }
+            "hooks" if state == Choices => json!({"hooks":[
+                {"id":"a","name":"Alpha","enabled":true},{"id":"b","name":"Beta","enabled":true},{"id":"c","name":"Gamma","enabled":true,"events":[{"name":"update"}]}]}),
             "organization" if state == Choices => {
                 json!({"organization":{"name":"QA","id":"qa","invitePeople":true,"people":2,"seats":4,"members":[{"userId":"u","name":"Tester","role":"admin","founder":true},{"userId":"b","name":"Robin","role":"member"}]}})
             }
