@@ -5,7 +5,7 @@
 //! V020. Drafts keep their original version until save or an explicit reload.
 use super::{pano::*, *};
 use gpui::EntityInputHandler;
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 use ui::editor::{Editor, Mode};
 #[derive(Default)]
 pub(super) struct Article {
@@ -165,6 +165,21 @@ struct Item {
     done: bool,
     assigned: bool,
     manual: bool,
+    /// Assigned and not yet done: the server keeps the box as the task is, so
+    /// it is not ticked by hand.
+    follows: bool,
+}
+/// Whether the task link closing an item's line says its task is finished.
+fn finished(line: &str) -> bool {
+    line.trim_end()
+        .strip_suffix("\")")
+        .and_then(|l| l.rsplit_once('"'))
+        .and_then(|(_, title)| {
+            title
+                .split_whitespace()
+                .find(|w| !matches!(*w, "manual" | "unticked"))
+        })
+        .is_some_and(|status| matches!(status, "completed" | "done"))
 }
 fn items(source: &str) -> Vec<Item> {
     let mut fence = None;
@@ -204,13 +219,15 @@ fn items(source: &str) -> Vec<Item> {
                 .rsplit_once(" → [@")
                 .filter(|(_, s)| s.contains("](/workspaces/") && s.contains("/tasks/"))
                 .map_or((&rest[3..], false), |(s, _)| (s, true));
+            let manual = assigned && s.trim_end().ends_with(" manual\")");
             Some(Item {
                 line,
                 at,
                 title: title.trim().into(),
                 done,
                 assigned,
-                manual: assigned && s.trim_end().ends_with(" manual\")"),
+                manual,
+                follows: assigned && !manual && !finished(s),
             })
         })
         .collect()
@@ -1037,30 +1054,52 @@ async fn apply_item(
         Err(e) => Err(e),
     }
 }
+/// A list or checklist button starts every line the selection touches, as on
+/// the web, not only the selected part of it: the bytes to replace, and with what.
+fn prefixed(text: &str, selection: Range<usize>, prefix: &str) -> (Range<usize>, String) {
+    let start = text[..selection.start].rfind('\n').map_or(0, |i| i + 1);
+    let lines = text[start..selection.end]
+        .split('\n')
+        .map(|line| format!("{prefix}{line}"))
+        .collect::<Vec<_>>();
+    (start..selection.end, lines.join("\n"))
+}
+#[test]
+fn list_buttons_start_the_lines() {
+    let text = "one\nbuy é milk\nlast";
+    for (selection, range, block) in [
+        (10..10, 4..10, "- buy é"),
+        (4..4, 4..4, "- "),
+        (1..8, 0..8, "- one\n- buy "),
+        (0..0, 0..0, "- "),
+    ] {
+        assert_eq!(prefixed(text, selection, "- "), (range, block.to_owned()));
+    }
+    assert_eq!(prefixed("", 0..0, "- [ ] ").1, "- [ ] ");
+}
 fn format_field(field: &Entity<Editor>, style: &str, w: &mut Window, cx: &mut Cx) {
     field.update(cx, |e, cx| {
-        let range = e.selected_text_range(false, w, cx).unwrap().range;
-        let selected = e
-            .text_for_range(range.clone(), &mut None, w, cx)
-            .unwrap_or_default();
-        let s = if selected.is_empty() {
-            "text"
+        if matches!(style, "Bold" | "Italic" | "Code") {
+            let range = e.selected_text_range(false, w, cx).unwrap().range;
+            let selected = e
+                .text_for_range(range.clone(), &mut None, w, cx)
+                .unwrap_or_default();
+            let s = if selected.is_empty() {
+                "text"
+            } else {
+                &selected
+            };
+            let next = match style {
+                "Bold" => format!("**{s}**"),
+                "Italic" => format!("*{s}*"),
+                _ => format!("\x60{s}\x60"),
+            };
+            e.replace_text_in_range(Some(range), &next, w, cx);
         } else {
-            &selected
-        };
-        let next = match style {
-            "Bold" => format!("**{s}**"),
-            "Italic" => format!("*{s}*"),
-            "Code" => format!("\x60{s}\x60"),
-            _ => {
-                let prefix = if style == "List" { "- " } else { "- [ ] " };
-                s.lines()
-                    .map(|l| format!("{prefix}{l}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        };
-        e.replace_text_in_range(Some(range), &next, w, cx);
+            let prefix = if style == "List" { "- " } else { "- [ ] " };
+            let (range, next) = prefixed(e.value(), e.selection(), prefix);
+            e.type_over(range, &next, cx);
+        }
         w.focus(&e.focus_handle(cx), cx)
     })
 }
@@ -1734,11 +1773,14 @@ impl Desktop {
             let i = item.clone();
             let assign = item.clone();
             let other = d.clone();
+            let mark = check_mark(item.done, color, 14.);
             let mut check = row()
                 .group("item")
                 .gap(px(8.))
                 .items_start()
-                .child(
+                .child(if item.follows {
+                    held_mark(("check", item.line), mark).into_any_element()
+                } else {
                     button(
                         ("check", item.line),
                         "Toggle item",
@@ -1746,8 +1788,9 @@ impl Desktop {
                         cx,
                         move |t, _, cx| t.edit_item(doc.clone(), i.clone(), None, false, cx),
                     )
-                    .child(check_mark(item.done, color, 14.)),
-                )
+                    .child(mark)
+                    .into_any_element()
+                })
                 .child(fill().child(markdown(&item.title, color, p, Some(&d), cx)));
             if item.assigned
                 && let Some((_, tail)) = lines[item.line].rsplit_once(" → [@")
@@ -2186,7 +2229,7 @@ impl Desktop {
             .notes
             .field(&id, "Comment", "", Mode::TextArea(3), p, cx);
         let raw = input.read(cx).value().to_owned();
-        let caret = input.read(cx).caret();
+        let caret = input.read(cx).selection().start;
         let before = &raw[..caret];
         // Each option is what to show, what is typed in its place, and from where.
         let mut options = vec![];
@@ -2346,7 +2389,7 @@ fn named_first<T>(
 /// Types `with` over what was typed from `start` up to the caret, keeping what follows.
 fn insert_mention(field: &Entity<Editor>, start: usize, with: &str, w: &mut Window, cx: &mut Cx) {
     field.update(cx, |e, cx| {
-        let caret = e.caret();
+        let caret = e.selection().start;
         e.type_over(start..caret, with, cx);
         w.focus(&e.focus_handle(cx), cx)
     })
@@ -2559,13 +2602,16 @@ pub(super) fn excerpt(
             );
             let doc = doc.clone();
             let i = item.clone();
-            line = line.child(
+            line = line.child(if item.follows {
+                held_mark(id, mark).into_any_element()
+            } else {
                 button(id, "Toggle item", p, cx, move |t, _, cx| {
                     cx.stop_propagation();
                     t.edit_item(doc.clone(), i.clone(), None, false, cx)
                 })
-                .child(mark),
-            );
+                .child(mark)
+                .into_any_element()
+            });
         }
         out = out.child(line.child(fill().child(render(&item.title))));
     }
@@ -2575,6 +2621,39 @@ pub(super) fn excerpt(
     out
 }
 
+/// The box of an item that follows its task: shown, and not to be clicked.
+fn held_mark(id: impl Into<ElementId>, mark: Div) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::CheckBox)
+        .aria_label("Toggle item")
+        .aria_description("Follows its task")
+        .a11y_synthetic_children(ui::rows::disabled)
+        .cursor_default()
+        .tooltip(ui::tooltip::title("Follows its task"))
+        // On a card the click would open the note.
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(mark)
+}
+#[test]
+fn an_unfinished_task_holds_its_box() {
+    let link = |tail: &str| {
+        let line = format!("- [ ] Sweep → [@North](/workspaces/w/tasks/t{tail})");
+        items(&line).remove(0).follows
+    };
+    for follows in ["", " \"notstarted\"", " \"ongoing\"", " \"blocked\""] {
+        assert!(link(follows), "{follows}");
+    }
+    for free in [
+        " \"completed\"",
+        " \"done\"",
+        " \"ongoing manual\"",
+        " \"completed unticked\"",
+    ] {
+        assert!(!link(free), "{free}");
+    }
+    assert!(!items("- [ ] Not assigned").remove(0).follows);
+}
 fn check_mark(done: bool, color: Paper, em: f32) -> Div {
     row()
         .flex_none()

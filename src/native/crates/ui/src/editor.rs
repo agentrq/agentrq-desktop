@@ -193,9 +193,9 @@ impl Editor {
     pub fn value(&self) -> &str {
         &self.buffer.current.text
     }
-    /// Where typing goes, as a byte offset: the selection's start.
-    pub fn caret(&self) -> usize {
-        self.buffer.current.selection().start
+    /// The selected bytes of `value()`, empty at the caret when nothing is.
+    pub fn selection(&self) -> std::ops::Range<usize> {
+        self.buffer.current.selection()
     }
     /// Replaces a byte range as one undoable edit, leaving the caret after it.
     pub fn type_over(&mut self, range: std::ops::Range<usize>, text: &str, cx: &mut Context<Self>) {
@@ -1031,10 +1031,10 @@ fn typing_over_a_word_keeps_what_follows(cx: &mut TestAppContext) {
         view.update(app, |v, cx| {
             v.set_value("ask @no about this", cx);
             v.select(7, false);
-            assert_eq!(v.caret(), 7);
-            v.type_over(4..v.caret(), "@north ", cx);
+            assert_eq!(v.selection(), 7..7);
+            v.type_over(4..v.selection().start, "@north ", cx);
             assert_eq!(v.value(), "ask @north  about this");
-            assert_eq!(v.caret(), 11);
+            assert_eq!(v.selection(), 11..11);
             v.disabled = true;
             v.type_over(0..3, "", cx);
             assert_eq!(v.value(), "ask @north  about this");
