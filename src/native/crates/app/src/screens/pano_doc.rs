@@ -2290,7 +2290,7 @@ impl Desktop {
                         .rounded_full()
                         .bg(rgb(if remove {
                             p.accent
-                        } else if self.dark {
+                        } else if p.stage == ui::theme::DARK.stage {
                             0x3f3f46
                         } else {
                             p.line
@@ -2300,7 +2300,7 @@ impl Desktop {
                             div()
                                 .size(px(16.))
                                 .rounded_full()
-                                .bg(rgb(if self.dark {
+                                .bg(rgb(if p.stage == ui::theme::DARK.stage {
                                     if remove { 0x18181b } else { 0x9f9fa9 }
                                 } else {
                                     0xffffff
