@@ -95,7 +95,13 @@ fn input(raw: &str) -> Input {
             } else {
                 Value::String(k.clone()).to_string()
             };
-            visible(&format!("{name}: {}", object[&k].as_str().unwrap_or(v)))
+            // A string stays quoted, so a line break in it cannot pass for
+            // the next argument.
+            let value = match &object[&k] {
+                Value::String(s) => Value::String(s.clone()).to_string(),
+                _ => v.to_owned(),
+            };
+            visible(&format!("{name}: {value}"))
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -374,7 +380,8 @@ fn original_and_visible_are_distinct() {
     for s in [r#"{"command":"a","command":"b"}"#, "bad", "{}"] {
         assert_eq!(input(s).main, s)
     }
-    assert_eq!(input(r#"{"a":"b,c"}"#).args, "a: b,c");
+    assert_eq!(input(r#"{"a":"b,c"}"#).args, r#"a: "b,c""#);
+    assert_eq!(input(r#"{"a":"x\nb: 1"}"#).args, r#"a: "x\nb: 1""#);
 }
 #[std::prelude::v1::test]
 fn a_partial_input_can_be_allowed_once_but_not_always() {
