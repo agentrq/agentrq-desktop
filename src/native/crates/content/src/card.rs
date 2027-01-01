@@ -726,7 +726,15 @@ impl Card {
         match name {
             "Text" => {
                 if let Some(doc) = &n.document {
-                    d = d.child(div().id(("text", i)).child(doc.view(v)))
+                    let mut text = v.clone();
+                    text.markdown_size = Some(if c["variant"] == "caption" {
+                        11.
+                    } else if v.pano {
+                        14.
+                    } else {
+                        13.
+                    });
+                    d = d.child(div().id(("text", i)).child(doc.view(&text)))
                 }
             }
             "Column" | "Row" | "List" => {

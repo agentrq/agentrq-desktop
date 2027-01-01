@@ -10,6 +10,7 @@ mod code;
 pub mod diagram;
 pub mod diff;
 mod icons;
+mod inline;
 mod markdown;
 pub mod preview;
 mod toolbar;
@@ -18,7 +19,7 @@ pub use markdown::*;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 pub use toolbar::{Quote, appended_quote, quote_text};
 use ui::scale::px;
-use ui::theme::{Palette, face};
+use ui::theme::Palette;
 
 /// An interaction for the owning window to handle.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +65,8 @@ pub struct View {
     pub conversation: bool,
     /// Use the 13px Markdown scale of the workspace memory and skill readers.
     pub workspace_document: bool,
+    /// Body size override for compact panels, captions and file previews.
+    pub markdown_size: Option<f32>,
     pub pano: bool,
     pub clock24: bool,
     pub audio: Option<Rc<dyn Fn(&str, Palette) -> Option<AnyElement>>>,
@@ -98,7 +101,7 @@ struct Selection {
     tools: Option<(Point<f32>, f32)>,
 }
 /// Where each line of a document was drawn, by the offset it starts at.
-type Layouts = Rc<Vec<(usize, TextLayout)>>;
+type Layouts = Rc<RefCell<Vec<(usize, TextLayout)>>>;
 thread_local! {
     /// The view whose selection is the page's one: another view's is not shown.
     static SELECTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -113,7 +116,6 @@ fn selected_in(view: &Rc<RefCell<Selection>>) -> bool {
 #[derive(Default)]
 struct Copyable {
     plain: String,
-    controls: Vec<Range<usize>>,
     /// The lines as they were drawn, and the document's own corner.
     lines: Layouts,
     corner: Rc<std::cell::Cell<Point<Pixels>>>,
@@ -123,13 +125,18 @@ impl Selection {
     fn offer(&mut self) {
         self.tools = None;
         let range = self.range();
-        if selected_text(&self.text.plain, range.clone(), &self.text.controls)
+        if self
+            .text
+            .plain
+            .get(range.clone())
+            .unwrap_or_default()
             .trim()
             .is_empty()
         {
             return;
         }
-        let last = self.text.lines.iter().filter(|(at, _)| *at < range.end);
+        let lines = self.text.lines.borrow();
+        let last = lines.iter().filter(|(at, _)| *at < range.end);
         let Some((start, layout)) = last.max_by_key(|l| l.0) else {
             return;
         };
@@ -186,7 +193,12 @@ impl Selection {
         };
         #[cfg(target_os = "linux")]
         if !self.range().is_empty() {
-            let value = selected_text(&self.text.plain, self.range(), &self.text.controls);
+            let value = self
+                .text
+                .plain
+                .get(self.range())
+                .unwrap_or_default()
+                .to_owned();
             cx.write_to_primary(ClipboardItem::new_string(value))
         }
     }
@@ -195,12 +207,13 @@ impl Selection {
     }
 }
 impl View {
-    fn run_font(&self, mono: bool, weight: u16) -> Font {
-        let mut font = face(mono, weight);
-        if mono {
-            font.family = ui::fonts::system_mono().into();
-        }
-        font
+    fn body_size(&self) -> f32 {
+        self.markdown_size
+            .unwrap_or(if self.conversation || self.workspace_document {
+                13.
+            } else {
+                14.
+            })
     }
     /// Create an independent view with the given palette and action handler.
     pub fn new(palette: Palette, send: SendAction, cx: &mut App) -> Self {
@@ -218,6 +231,7 @@ impl View {
             zoom: Default::default(),
             conversation: false,
             workspace_document: false,
+            markdown_size: None,
             pano: false,
             clock24: true,
             audio: None,
@@ -286,16 +300,14 @@ fn table_copy_keeps_empty_cells_and_rows() {
 
 // A full-width table distributes extra space in proportion to each
 // column's widest cell, including padding and the inner vertical rules.
-fn table_widths(rows: &[Vec<Line>], system: &std::sync::Arc<TextSystem>) -> Vec<f32> {
+fn table_widths(em: f32, rows: &[Vec<Line>], system: &std::sync::Arc<TextSystem>) -> Vec<f32> {
     let text = WindowTextSystem::new(system.clone());
     let mut widths = vec![0_f32; rows.iter().map(Vec::len).max().unwrap_or_default()];
     for (r, row) in rows.iter().enumerate() {
         for (j, (cell, width)) in row.iter().zip(&mut widths).enumerate() {
-            let mut run = TextStyle::default().to_run(cell.text.len());
-            run.font = face(false, if r == 0 { 500 } else { 400 });
-            let layout = text.layout_line(cell.text.clone(), px(12.88), &[run], None);
-            let padding = 2. * 11.59 + f32::from(j > 0);
-            *width = width.max(ui::scale::units(layout.width) + padding);
+            let measured =
+                inline::natural_width(cell, &text, px(em), if r == 0 { 500 } else { 400 });
+            *width = width.max(ui::scale::units(measured) + 1.8 * em + f32::from(j > 0));
         }
     }
     let total: f32 = widths.iter().sum();
@@ -313,12 +325,12 @@ fn table_columns_share_the_widest_cell_across_rows() {
         vec![Line::plain("Step"), Line::plain("Owner")],
         vec![Line::plain("Notes"), Line::plain("Lin")],
     ];
-    let widths = table_widths(&rows, cx.text_system());
+    let widths = table_widths(12.88, &rows, cx.text_system());
     assert!(widths[0] < widths[1]);
     assert!((widths.iter().sum::<f32>() - 1.).abs() < 0.001);
     rows.push(vec![Line::plain("A substantially longer task")]);
-    assert!(table_widths(&rows, cx.text_system())[0] > 0.7);
-    assert!(table_widths(&[], cx.text_system()).is_empty());
+    assert!(table_widths(12.88, &rows, cx.text_system())[0] > 0.7);
+    assert!(table_widths(12.88, &[], cx.text_system()).is_empty());
 }
 
 struct Page<'a> {
@@ -326,8 +338,7 @@ struct Page<'a> {
     /// The selection, when it is in this document.
     selected: Range<usize>,
     plain: String,
-    layouts: Vec<(usize, TextLayout)>,
-    controls: Vec<Range<usize>>,
+    layouts: Layouts,
 }
 impl Page<'_> {
     fn text(&mut self, line: &Line, weight: u16, color: u32, sep: &str) -> AnyElement {
@@ -335,173 +346,40 @@ impl Page<'_> {
             self.plain.push_str(sep)
         }
         let offset = self.plain.len();
-        let mut display = String::with_capacity(line.text.len());
-        let mut targets = vec![];
-        let sel = self.selected.clone();
-        let mut runs = Vec::with_capacity(line.runs.len());
-        let mut links = vec![];
-        let mut urls = vec![];
-        for (idx, (r, s)) in line.runs.iter().enumerate() {
-            let start = display.len();
-            display.push_str(&line.text[r.clone()]);
-            let mut font = self
-                .view
-                .run_font(s.mono, if s.bold { 700 } else { weight });
-            if s.italic {
-                font.style = FontStyle::Italic
-            }
-            if let Some(link) = &s.link {
-                links.push(start..display.len());
-                urls.push(link.clone());
-                if idx == 0 || line.runs[idx - 1].1.link.as_ref() != Some(link) {
-                    targets.push((start, false, link.clone()));
-                }
-            }
-            let mut x = offset + start;
-            let end = offset + display.len();
-            for y in [sel.start.min(end), sel.end.min(end), end] {
-                // An update may leave an offset inside a character.
-                let y = offset + display.floor_char_boundary(y.saturating_sub(offset));
-                if y <= x {
-                    continue;
-                }
-                runs.push(TextRun {
-                    len: y - x,
-                    font: font.clone(),
-                    // Selected text is black on yellow in either theme, as in the web.
-                    color: rgb(if sel.contains(&x) {
-                        0x000000
-                    } else {
-                        s.colors.map_or(color, |pair| {
-                            pair[usize::from(self.view.palette.stage == ui::theme::DARK.stage)]
-                        })
-                    })
-                    .into(),
-                    background_color: if sel.contains(&x) {
-                        Some(rgb(0xfef08a).into())
-                    } else if s.mono && s.colors.is_none() {
-                        Some(rgb(self.view.palette.hover).into())
-                    } else {
-                        None
-                    },
-                    underline: s.link.as_ref().map(|_| UnderlineStyle {
-                        thickness: px(1.),
-                        ..Default::default()
-                    }),
-                    strikethrough: s.strike.then(|| StrikethroughStyle {
-                        thickness: px(1.),
-                        color: None,
-                    }),
-                });
-                x = y;
-            }
-            let last_link = s.link.is_some()
-                && line.runs.get(idx + 1).and_then(|r| r.1.link.as_ref()) != s.link.as_ref();
-            if last_link
-                || (s.inline && s.link.is_none() && !line.text[r.clone()].trim().is_empty())
-            {
-                let at = display.len();
-                // Reserve a nonbreaking inline box. Exclude this range from clipboard text.
-                display.push_str("\u{a0}\u{2003}\u{2009}");
-                self.controls.push(offset + at..offset + display.len());
-                let value = s
-                    .link
-                    .as_ref()
-                    .map_or_else(|| line.text[r.clone()].to_owned(), |link| copy_target(link));
-                targets.push((at, true, value));
-                runs.push(TextRun {
-                    len: display.len() - at,
-                    font: self.view.run_font(false, 400),
-                    color: rgb(color).into(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                });
-            }
-        }
-        self.plain.push_str(&display);
-        let text = StyledText::new(display).with_runs(runs);
-        let layout = text.layout().clone();
-        self.layouts.push((offset, layout.clone()));
-        if targets.is_empty() {
-            return text.into_any_element();
-        }
-        let send = self.view.send.clone();
-        let content = if links.is_empty() {
-            text.into_any_element()
-        } else {
-            InteractiveText::new(("link", offset), text)
-                .on_click(links, move |i, w, cx| {
-                    send(Action::Link(urls[i].clone()), w, cx);
-                })
-                .into_any_element()
+        self.plain.push_str(&line.text);
+        let style = inline::Appearance {
+            weight,
+            color,
+            palette: self.view.palette,
+            paper: self.view.pano,
+            selected: self.selected.start.saturating_sub(offset)
+                ..self.selected.end.saturating_sub(offset),
         };
-        let mut container = div().relative().child(content);
-        let p = self.view.palette;
-        for (at, copy, value) in targets {
-            let id = ("inline-action", offset + at);
-            if !copy {
-                let send = self.view.send.clone();
-                let label = format!("Open {value}");
-                // No pointer rectangle over the text. Only keyboard focus reveals this label.
-                container = container.child(
-                    ui::scale::target(div(), id)
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_0()
-                        .overflow_hidden()
-                        .role(Role::Link)
-                        .aria_label(label.clone())
-                        .focusable()
-                        .tab_stop(true)
-                        .bg(rgb(p.stage))
-                        .text_color(rgb(p.ink))
-                        .focus_visible(|s| ui::rows::focus_ring(s.w_auto().h_auto()))
-                        .on_key_down(move |e, w, cx| {
-                            if e.keystroke.modifiers == Modifiers::default()
-                                && matches!(e.keystroke.key.as_str(), "enter" | "space")
-                            {
-                                send(Action::Link(value.clone()), w, cx);
-                                cx.stop_propagation()
-                            }
-                        })
-                        .child(label),
-                );
-                continue;
-            }
-            // The text is prepainted first, so wrapped positions are final. Lay out a
-            // real button here instead of hit-testing the byte index of a space.
-            let layout = layout.clone();
-            container = container.child(
-                canvas(
-                    move |_, w, cx| {
-                        let pt = layout.position_for_index(at)?;
-                        let pos =
-                            point(pt.x + px(2.), pt.y + (layout.line_height() - px(17.)) * 0.5);
-                        let mut button = ui::copy::button(id, format!("Copy {value}"), value, p)
-                            .ink(color)
-                            .inline()
-                            .into_any_element();
-                        let space = AvailableSpace::Definite(px(17.));
-                        button.prepaint_as_root(pos, size(space, space), w, cx);
-                        Some(button)
-                    },
-                    |_, button, w, cx| {
-                        if let Some(mut button) = button {
-                            button.paint(w, cx)
-                        }
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            );
+        if line.runs.iter().any(|(_, s)| s.inline || s.link.is_some()) {
+            return inline::Paragraph::new(
+                line,
+                offset,
+                style,
+                self.layouts.clone(),
+                self.view.send.clone(),
+            )
+            .into_any();
         }
-        container.into_any_element()
+        let runs = line
+            .runs
+            .iter()
+            .flat_map(|(r, s)| style.runs(r.clone(), s, &line.text))
+            .collect();
+        let text = StyledText::new(line.text.clone()).with_runs(runs);
+        self.layouts
+            .borrow_mut()
+            .push((offset, text.layout().clone()));
+        text.into_any_element()
     }
     fn table(&mut self, rows: &[Vec<Line>], i: usize) -> AnyElement {
         let p = self.view.palette;
-        let widths = table_widths(rows, &self.view.text_system);
+        let em = self.view.body_size() * 0.92;
+        let widths = table_widths(em, rows, &self.view.text_system);
         let chat = self.view.conversation;
         let paper = self.view.pano && p.stage != ui::theme::DARK.stage;
         let dark = p.stage == ui::theme::DARK.stage;
@@ -529,8 +407,8 @@ impl Page<'_> {
             })
             .w_full()
             .min_w(px(widths.len() as f32 * 100.))
-            .text_size(px(12.88))
-            .line_height(px(21.25));
+            .text_size(px(em))
+            .line_height(px(1.65 * em));
         for (r, row) in rows.iter().enumerate() {
             let mut tr = div().flex().w_full().when(r == 0, |d| {
                 // GPUI clips to a rectangle, so the fill rounds its own corners
@@ -547,8 +425,8 @@ impl Page<'_> {
                 let mut td = div()
                     .w(relative(*width))
                     .min_w_0()
-                    .px(px(11.59))
-                    .py(px(if chat { 6.4 } else { 7.73 }))
+                    .px(px(0.9 * em))
+                    .py(px(0.6 * em))
                     .border_color(rgb(edge))
                     .when(j > 0, |d| d.border_l_1())
                     .when(r + 1 < rows.len(), |d| d.border_b_1());
@@ -584,29 +462,25 @@ impl Page<'_> {
             .into_any_element()
     }
 }
-fn heading_size(level: u8, workspace_document: bool) -> f32 {
-    // The settings readers use 1.3, 1.15, 1.05 and 1em on a 13px base.
-    let sizes = if workspace_document {
-        [16.9, 14.95, 13.65, 13.]
-    } else {
-        [18.2, 16.35, 14.7, 14.]
-    };
-    match level {
-        1..=3 => sizes[usize::from(level - 1)],
-        _ => sizes[3],
+fn heading_size(level: u8, em: f32) -> f32 {
+    em * match level {
+        1 => 1.3,
+        2 => 1.15,
+        3 => 1.05,
+        _ => 1.,
     }
 }
 
 #[std::prelude::v1::test]
-fn workspace_headings_follow_the_reader_without_resizing_other_documents() {
-    assert_eq!(
-        [1, 2, 3, 4, 5, 6].map(|n| heading_size(n, true)),
-        [16.9, 14.95, 13.65, 13., 13., 13.]
-    );
-    assert_eq!(
-        [1, 2, 3, 4].map(|n| heading_size(n, false)),
-        [18.2, 16.35, 14.7, 14.]
-    );
+fn headings_follow_the_document_body_size() {
+    for (em, expected) in [
+        (13., [16.9, 14.95, 13.65, 13., 13., 13.]),
+        (14., [18.2, 16.1, 14.7, 14., 14., 14.]),
+    ] {
+        for (i, size) in expected.into_iter().enumerate() {
+            assert!((heading_size(i as u8 + 1, em) - size).abs() < 0.001);
+        }
+    }
 }
 
 impl Document {
@@ -624,12 +498,13 @@ impl Document {
         let p = v.palette;
         let id = Source::Markdown(self.id);
         let mut page = Page::new(v, id);
+        let em = v.body_size();
         let mut root = div()
             .w_full()
             .track_focus(&v.focus)
             .text_color(rgb(p.ink))
-            .text_size(px(if v.conversation { 13. } else { 14. }))
-            .line_height(px(if v.conversation { 21.45 } else { 23.1 }))
+            .text_size(px(em))
+            .line_height(px(em * 1.65))
             .cursor_text();
         let mut bottom: f32 = 0.;
         for (i, (_, b)) in self.blocks.iter().enumerate() {
@@ -641,7 +516,7 @@ impl Document {
             let unmarked;
             match &b.kind {
                 Kind::Heading(n) => {
-                    let size = heading_size(*n, v.workspace_document);
+                    let size = heading_size(*n, em);
                     top = size;
                     after = size * 0.4;
                     weight = 700;
@@ -757,8 +632,22 @@ impl View {
     pub fn plain(&self, part: &'static str, text: &str, ink: u32) -> Div {
         let id = Source::Plain(part);
         let mut page = Page::new(self, id);
-        let body = page.text(&Line::plain(text), 400, ink, "");
-        page.selectable(id, div().track_focus(&self.focus).cursor_text().child(body))
+        let body = page.text(
+            &Line::plain(text),
+            if self.conversation { 500 } else { 400 },
+            ink,
+            "",
+        );
+        page.selectable(
+            id,
+            div()
+                .track_focus(&self.focus)
+                .cursor_text()
+                .when(self.conversation, |d| {
+                    d.text_size(px(13.)).line_height(px(13. * 1.625))
+                })
+                .child(body),
+        )
     }
 }
 impl<'a> Page<'a> {
@@ -772,25 +661,23 @@ impl<'a> Page<'a> {
                 0..0
             },
             plain: String::new(),
-            layouts: vec![],
-            controls: vec![],
+            layouts: Default::default(),
         }
     }
     fn selectable(self, id: Source, root: Div) -> Div {
         let v = self.view;
-        let layouts = Rc::new(self.layouts);
+        let layouts = self.layouts;
         // The document's own corner, which the toolbar is placed from.
         let corner = Rc::new(std::cell::Cell::new(Point::<Pixels>::default()));
         let text = Rc::new(Copyable {
             plain: self.plain,
-            controls: self.controls,
             lines: layouts.clone(),
             corner: corner.clone(),
         });
         let drawn_lines = layouts.clone();
         let hit = move |pos: Point<Pixels>| {
             let mut nearest = (f32::MAX, 0);
-            for (start, l) in drawn_lines.iter() {
+            for (start, l) in drawn_lines.borrow().iter() {
                 let b = l.bounds();
                 let dx = (b.left() - pos.x).max(pos.x - b.right()).max(px(0.));
                 let dy = (b.top() - pos.y).max(pos.y - b.bottom()).max(px(0.));
@@ -895,11 +782,12 @@ impl<'a> Page<'a> {
                 // Whichever document hears the key, the selection says which
                 // one is meant.
                 if command && keys.key == "c" {
-                    let t = selected_text(
-                        &selection.text.plain,
-                        selection.range(),
-                        &selection.text.controls,
-                    );
+                    let t = selection
+                        .text
+                        .plain
+                        .get(selection.range())
+                        .unwrap_or_default()
+                        .to_owned();
                     if !t.is_empty() {
                         ui::copy::write(t, cx);
                         cx.stop_propagation()
@@ -930,11 +818,12 @@ impl<'a> Page<'a> {
             && let Some((end, line)) = selection.tools
         {
             let at = toolbar::place(end, line, quoting);
-            let text = selected_text(
-                &selection.text.plain,
-                selection.range(),
-                &selection.text.controls,
-            );
+            let text = selection
+                .text
+                .plain
+                .get(selection.range())
+                .unwrap_or_default()
+                .to_owned();
             let clear = v.selection.clone();
             root = root.child(toolbar::toolbar(
                 at,
@@ -965,27 +854,6 @@ fn backwards_selection() {
     )
 }
 
-fn selected_text(text: &str, range: Range<usize>, controls: &[Range<usize>]) -> String {
-    let mut result = String::new();
-    let mut start = range.start;
-    for skip in controls {
-        if skip.end <= start {
-            continue;
-        }
-        if skip.start >= range.end {
-            break;
-        }
-        result.push_str(text.get(start..skip.start).unwrap_or_default());
-        start = skip.end;
-    }
-    result.push_str(text.get(start..range.end).unwrap_or_default());
-    result
-}
-#[::core::prelude::v1::test]
-fn copy_ignores_controls() {
-    assert_eq!(selected_text("url___\nnext", 1..10, &[3..6]), "rl\nnex");
-    assert_eq!(selected_text("url___", 2..4, &[3..6]), "l");
-}
 #[cfg(test)]
 mod view_tests {
     use super::{Document, View};

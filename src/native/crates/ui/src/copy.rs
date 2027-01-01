@@ -12,6 +12,8 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::time::Duration;
 
+const INLINE_COPY: &str = r#"<g stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></g>"#;
+const INLINE_COPIED: &str = r#"<path stroke-width="2" d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16"/>"#;
 const COPIED: &str = r#"<path stroke-width="2" d="m1 12 5 5L17 6m-6 8 3 3 9-11"/>"#;
 
 /// Put plain text on the system clipboard.
@@ -28,7 +30,7 @@ pub struct CopyButton {
     caption: Option<String>,
     form: Option<Palette>,
     color: u32,
-    inline: bool,
+    inline: Option<f32>,
     hover: u32,
     glyph: Option<f32>,
     then: Option<Box<dyn Fn(&mut App)>>,
@@ -67,7 +69,7 @@ pub fn button(
         caption: None,
         form: None,
         color: p.quiet,
-        inline: false,
+        inline: None,
         hover: p.hover,
         glyph: None,
         then: None,
@@ -105,9 +107,10 @@ impl CopyButton {
         self
     }
     /// Fit the copy control into a line of text.
-    pub fn inline(mut self) -> Self {
-        self.inline = true;
-        self.size(px(17.))
+    pub fn inline(mut self, em: f32, dark: bool) -> Self {
+        self.inline = Some(if dark { 0.12 } else { 0.06 });
+        self.hover = if dark { 0xffffff } else { 0 };
+        self.icon_size(0.95 * em).size(px(1.15 * em))
     }
 }
 
@@ -127,8 +130,19 @@ impl RenderOnce for CopyButton {
             .debug_selector(|| "copy-button".into())
             .aria_label(label.clone())
             .tooltip(crate::tooltip::title(label.clone()))
-            .child(crate::motion::feedback(self.hover, 1., 4.))
-            .focus_visible(|s| rows::focus_ring(s.opacity(1.)))
+            .child(crate::motion::feedback(
+                self.hover,
+                self.inline.unwrap_or(1.),
+                4.,
+            ))
+            .focus_visible(move |s| {
+                let s = rows::focus_ring(s.opacity(1.));
+                if let Some(a) = self.inline {
+                    s.bg(rgb(self.hover).alpha(a))
+                } else {
+                    s
+                }
+            })
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
                 // Do not start a document selection or activate the link behind this button.
                 w.prevent_default();
@@ -154,8 +168,13 @@ impl RenderOnce for CopyButton {
             })
             .when(self.form.is_none() || copied, |b| {
                 b.child(icon(
-                    if copied { COPIED } else { COPY },
-                    self.glyph.unwrap_or(if self.inline { 13. } else { 12. }),
+                    match (self.inline.is_some(), copied) {
+                        (true, true) => INLINE_COPIED,
+                        (true, false) => INLINE_COPY,
+                        (false, true) => COPIED,
+                        (false, false) => COPY,
+                    },
+                    self.glyph.unwrap_or(12.),
                     self.color,
                 ))
             });
@@ -171,7 +190,7 @@ impl RenderOnce for CopyButton {
         if copied {
             button = button.child(rows::status_message("copied", "Copied", false))
         }
-        let faded = self.inline && !copied;
+        let faded = self.inline.is_some() && !copied;
         crate::motion::Hover(self.id, move |t: f32| {
             button.when(faded, |b| b.opacity(0.4 + t * 0.6))
         })
