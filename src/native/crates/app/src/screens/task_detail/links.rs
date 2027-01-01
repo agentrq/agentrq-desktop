@@ -255,7 +255,7 @@ fn chip(i: usize, link: &Link, p: Palette, cx: &Context<Desktop>) -> Stateful<Di
                 d.message_link(target.clone(), w, cx)
             }
         }))
-        .when(mono, |d| d.font_family(ui::fonts::MONO));
+        .when(mono, |d| d.font_family(ui::fonts::system_mono()));
     if !link.mark.is_empty() {
         d = d.child(icon(mark(link.mark), 12., color).flex_none());
     }
@@ -271,7 +271,7 @@ fn chip(i: usize, link: &Link, p: Palette, cx: &Context<Desktop>) -> Stateful<Di
     } else {
         d = d.child(
             div()
-                .font_family(ui::fonts::MONO)
+                .font_family(ui::fonts::system_mono())
                 .flex_none()
                 .child(link.code.clone()),
         );

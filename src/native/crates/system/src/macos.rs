@@ -12,7 +12,32 @@ use objc2_app_kit::{
     NSImage, NSImageScaling, NSImageView, NSPaperOrientation, NSPrintInfo, NSPrintOperation,
     NSPrintingPaginationMode, NSView, NSWindow,
 };
-use objc2_foundation::{NSCopying, NSData, NSSize, NSString};
+use objc2_foundation::{
+    NSCopying, NSData, NSDictionary, NSNumber, NSSize, NSString, NSUserDefaults,
+};
+
+/// Draw letters as thin as they are designed. macOS otherwise thickens them,
+/// which the web turns off with `-webkit-font-smoothing: antialiased`. The
+/// renderer reads this setting once, for its first letter. It stays in this
+/// process: registered defaults are never written to disk.
+pub fn plain_letters() {
+    let key = NSString::from_str("AppleFontSmoothing");
+    let off = NSNumber::new_i32(0);
+    let values = NSDictionary::from_slices(&[&*key], &[&*off as &AnyObject]);
+    // SAFETY: a property list number is a valid default.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&values) };
+}
+
+#[test]
+fn letters_are_not_thickened() {
+    plain_letters();
+    let key = NSString::from_str("AppleFontSmoothing");
+    assert!(
+        NSUserDefaults::standardUserDefaults()
+            .objectForKey(&key)
+            .is_some()
+    );
+}
 
 /// Carry out an Edit or Window item AppKit knows better than the app: the side
 /// panel's page or a file dialog's text field has the focus, or all windows

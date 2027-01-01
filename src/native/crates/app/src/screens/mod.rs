@@ -243,7 +243,7 @@ pub(crate) fn serve_command(p: ui::theme::Palette) -> Div {
         })
         .child(
             ui::rows::text(command, 12., 20., p.button)
-                .font_family(ui::fonts::MONO)
+                .font_family(ui::fonts::system_mono())
                 .flex_1(),
         )
         .child(

@@ -9,11 +9,14 @@ use std::{borrow::Cow, sync::OnceLock};
 
 pub const SANS: &str = "AgentRQ Inter";
 pub const MONO: &str = "AgentRQ Mono";
+/// The system's own monospaced font. No list of fonts names it, and "SF Mono"
+/// is only there once somebody installs that separately.
+const MAC_MONO: &str = ".AppleSystemUIFontMonospaced";
 static SYSTEM_MONO: OnceLock<&'static str> = OnceLock::new();
 
 fn select_mono(names: &[String]) -> &'static str {
     let choices = if cfg!(target_os = "macos") {
-        ["SF Mono", "Menlo"]
+        [MAC_MONO, "Menlo"]
     } else if cfg!(windows) {
         ["Consolas", "Courier New"]
     } else {
@@ -44,7 +47,15 @@ pub fn install(text: &TextSystem) {
     ];
     text.add_fonts(faces.iter().copied().map(Cow::Borrowed).collect())
         .expect("register bundled desktop fonts");
-    SYSTEM_MONO.get_or_init(|| select_mono(&text.all_font_names()));
+    SYSTEM_MONO.get_or_init(|| {
+        let mut names = text.all_font_names();
+        // A name nobody knows resolves to the fallback face.
+        let face = |name| text.resolve_font(&gpui::font(name));
+        if cfg!(target_os = "macos") && face(MAC_MONO) != face("AgentRQ Unknown") {
+            names.push(MAC_MONO.into());
+        }
+        select_mono(&names)
+    });
 }
 
 #[test]
@@ -52,6 +63,8 @@ fn system_mono_has_a_bundled_fallback() {
     assert_eq!(select_mono(&[]), MONO);
     let names = ["Menlo", "Consolas", "DejaVu Sans Mono"].map(String::from);
     assert_ne!(select_mono(&names), MONO);
+    #[cfg(target_os = "macos")]
+    assert_eq!(select_mono(&["Menlo".into(), MAC_MONO.into()]), MAC_MONO);
 }
 
 #[cfg(all(test, target_os = "linux"))]

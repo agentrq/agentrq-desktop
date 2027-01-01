@@ -14,7 +14,7 @@ fn address(workspace: &str) -> String {
 
 use gpui::{FontWeight as Weight, div, rgb, rgba};
 use ui::{
-    fonts::MONO,
+    fonts::system_mono,
     forms::{Action, SegmentStyle, Toggle, segmented},
     icons::icon,
     rows::{button, tracked},
@@ -86,7 +86,7 @@ fn chip(p: &Page, event: &str, light: bool) -> View {
         15.,
         p.p.ink,
     )
-    .font_family(MONO)
+    .font_family(system_mono())
     .font_weight(Weight::SEMIBOLD)
     .px(px(6.))
     .py(px(2.))
@@ -307,7 +307,7 @@ fn hook_list(p: &Page, ws: &str, hooks: &[Value], parent: &str, cx: &Ctx<Page>) 
             .child(
                 row().flex_nowrap().child(dot(p, h)).child(
                     line(url.to_owned(), 12., 16., p.p.ink)
-                        .font_family(MONO)
+                        .font_family(system_mono())
                         .font_weight(Weight::SEMIBOLD)
                         .min_w_0()
                         .truncate(),
@@ -504,7 +504,7 @@ fn deliveries(p: &mut Page, ro: bool, cx: &mut Ctx<Page>) -> View {
                     .child(pill(p, kind))
                     .child(
                         line(s(&d["eventType"]).to_owned(), 11., 16., p.p.ink)
-                            .font_family(MONO)
+                            .font_family(system_mono())
                             .flex_1(),
                     )
                     .child(line(code, 11., 16., color))
@@ -676,7 +676,7 @@ fn secret_card(p: &Page, h: &Value, ro: bool, cx: &Ctx<Page>) -> View {
             16.,
             p.p.quiet,
         )
-        .font_family(MONO)
+        .font_family(system_mono())
         .px(px(12.))
         .py(px(10.))
         .border_1()
@@ -742,7 +742,7 @@ fn secret_card(p: &Page, h: &Value, ro: bool, cx: &Ctx<Page>) -> View {
     };
     let words = gpui::StyledText::new(format!("{before}{header}{help}")).with_runs(vec![
         run(before, ui::fonts::SANS),
-        run(header, MONO),
+        run(header, system_mono()),
         run(&help, ui::fonts::SANS),
     ]);
     card.child(field)
@@ -772,7 +772,7 @@ fn details(p: &mut Page, h: &Value, ro: bool, cx: &mut Ctx<Page>) -> View {
                         .gap(px(6.))
                         .child(
                             line(s(&h["url"]).to_owned(), 14., 20., p.p.ink)
-                                .font_family(MONO)
+                                .font_family(system_mono())
                                 .font_weight(Weight::BOLD),
                         )
                         .when(!s(&h["description"]).is_empty(), |d| {
@@ -1155,7 +1155,7 @@ fn picker(p: &Page, types: &[Value], cx: &Ctx<Page>) -> View {
         .gap(px(8.))
         .child(line(title.to_owned(), 12., 16., p.p.ink).font_weight(Weight::BOLD))
         .when(!p.tight, |d| {
-            d.child(line(pattern.clone(), 11., 16., p.p.muted).font_family(MONO))
+            d.child(line(pattern.clone(), 11., 16., p.p.muted).font_family(system_mono()))
         })
         .child(
             line(
@@ -1220,7 +1220,7 @@ fn picker(p: &Page, types: &[Value], cx: &Ctx<Page>) -> View {
                                 .min_w_0()
                                 .child(
                                     line(key.to_owned(), 11., 16., p.p.ink)
-                                        .font_family(MONO)
+                                        .font_family(system_mono())
                                         .font_weight(Weight::SEMIBOLD),
                                 )
                                 .child(line(
@@ -1352,7 +1352,7 @@ fn examples(p: &Page, cx: &Ctx<Page>) -> View {
             .child(p.copy("Copy the code", code.into(), cx))
             .child(
                 line(code, 11., 16., p.p.ink)
-                    .font_family(MONO)
+                    .font_family(system_mono())
                     .id("source")
                     .max_h(px(320.))
                     .overflow_y_scroll(),
@@ -1386,7 +1386,7 @@ fn field(
     editor.update(cx, |e, _| {
         e.placeholder = Some(placeholder);
         e.error = error.map(str::to_owned);
-        e.code_face = url.then_some(MONO);
+        e.code_face = url.then_some(system_mono());
     });
     let help = if url {
         "Where to send events. https:// to a public address, unless your server allows private networks.".to_owned()
@@ -1405,7 +1405,11 @@ fn field(
                     line("Optional", 11., 16., p.p.muted).ml_auto()
                 }),
         )
-        .child(div().when(url, |d| d.font_family(MONO)).child(editor))
+        .child(
+            div()
+                .when(url, |d| d.font_family(system_mono()))
+                .child(editor),
+        )
         .child(line(help, 11., 16.5, p.p.quiet))
         .when_some(error, |d, e| {
             d.child(line(e.to_owned(), 12., 16., 0xe7000b))

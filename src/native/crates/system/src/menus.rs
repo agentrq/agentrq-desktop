@@ -140,7 +140,10 @@ fn standard_bindings(items: &[menu::MenuItem]) -> Vec<KeyBinding> {
 pub fn install(cx: &mut App, events: Events, updates: bool) {
     // Before the first event of the run, so the click that started the app counts.
     #[cfg(target_os = "macos")]
-    events.watch_clicks(cx);
+    {
+        events.watch_clicks(cx);
+        crate::macos::plain_letters();
+    }
     let opts = options(updates);
     let mac = opts.platform == Platform::MacOs;
     let mut bindings = Vec::new();

@@ -260,7 +260,10 @@ impl Desktop {
                                 .rounded(px(4.))
                                 .border_1()
                                 .border_color(rgb(if self.dark { p.rail } else { p.line }))
-                                .child(text(combo, 10., 10., key_ink).font_family(ui::fonts::MONO)),
+                                .child(
+                                    text(combo, 10., 10., key_ink)
+                                        .font_family(ui::fonts::system_mono()),
+                                ),
                         ),
                 );
             }
