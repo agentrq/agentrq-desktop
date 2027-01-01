@@ -5,6 +5,124 @@
 //! V026 • Only visible messages are laid out. Each task retains its editor and
 //! list anchor when the user moves to another route.
 use super::*;
+#[path = "task_detail/plan.rs"]
+mod plan;
+
+struct Tip(String, Palette);
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        text(self.0.clone(), 12., 16., self.1.stage)
+            .max_w(px(340.))
+            .bg(rgb(self.1.ink))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(4.))
+    }
+}
+
+fn edge(p: Palette) -> u32 {
+    if p.stage == theme::DARK.stage {
+        p.rail
+    } else {
+        p.line
+    }
+}
+fn secondary(p: Palette) -> u32 {
+    if p.stage == theme::DARK.stage {
+        p.quiet
+    } else {
+        0x4a5565
+    }
+}
+fn group_title(label: &str, p: Palette) -> Div {
+    ui::rows::tracked(
+        &label.to_uppercase(),
+        9.,
+        0.45,
+        p.muted,
+        FontWeight::SEMIBOLD,
+    )
+    .line_height(px(24.))
+    .h(px(24.))
+}
+fn panel(p: Palette) -> Div {
+    column()
+        .min_w_0()
+        .border_1()
+        .border_color(rgb(edge(p)))
+        .bg(rgb(p.stage))
+        .rounded(px(2.))
+        .overflow_hidden()
+}
+fn bar_palette(p: Palette) -> Palette {
+    Palette {
+        hover: if p.stage == theme::DARK.stage {
+            p.hover
+        } else {
+            0xf3f4f6
+        },
+        ..p
+    }
+}
+fn bar_title(
+    toggle: Stateful<Div>,
+    glyph: &str,
+    label: &'static str,
+    count: Option<String>,
+    summary: &str,
+    open: bool,
+    folded: bool,
+    comments: usize,
+    p: Palette,
+) -> Stateful<Div> {
+    let dark = p.stage == theme::DARK.stage;
+    let arrow = if open {
+        r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#
+    } else {
+        r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#
+    };
+    toggle
+        .aria_expanded(open)
+        .flex_none()
+        .min_w_0()
+        .rounded_none()
+        .gap(px(8.))
+        .px(px(12.))
+        .py(px(6.))
+        .bg(rgb(if dark { 0x242427 } else { p.hover }))
+        .child(icon(glyph, 14., p.quiet).flex_none())
+        .when(!folded, |d| {
+            d.child(
+                text(label, 10., 15., if dark { 0xe4e4e7 } else { p.button })
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex_none(),
+            )
+        })
+        .when_some(count, |d, n| {
+            d.child(
+                text(n, 9., 13.5, p.quiet)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex_none(),
+            )
+        })
+        .when(!summary.is_empty(), |d| {
+            d.child(
+                text(format!("· {summary}"), 11., 16.5, secondary(p))
+                    .min_w_0()
+                    .truncate(),
+            )
+        })
+        .when(!folded, |d| d.child(fill()))
+        .when(comments > 0, |d| {
+            d.child(
+                text(format!("💬 {comments}"), 9., 13.5, p.muted)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex_none(),
+            )
+        })
+        .when(!folded, |d| d.child(icon(arrow, 12., p.muted).flex_none()))
+}
+
 const SMILE: &str = r#"<g stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></g>"#;
 use crate::conversation::Chat;
 use content::{Action, View, activity::Decision, card::Interaction};
@@ -360,6 +478,9 @@ impl Desktop {
                 )
                 .child(composer);
         }
+        let plan = self
+            .plan_panel(&key, p, w, cx)
+            .map(|d| d.mx(px(if narrow { 6. } else { 16. })).mb(px(8.)));
         let thread = &mut self.threads.get_mut(&key).unwrap();
         let pin = thread.chat.pinned.as_ref().and_then(|id| {
             thread
@@ -434,6 +555,7 @@ impl Desktop {
             .min_w_0()
             .child(header)
             .children(pinned)
+            .children(plan)
             .child(
                 column()
                     .id("messages")

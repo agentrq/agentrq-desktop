@@ -273,6 +273,16 @@ impl Desktop {
                 self.client.team = teams.first().map(|v| v.1.clone());
                 self.connection.teams = teams;
             }
+            Update::Plan(key, mut plan) => {
+                let t = self.threads.entry(key).or_default();
+                if let Some(next) = &mut plan {
+                    next.collect(&t.messages);
+                } else {
+                    t.chat.plan_open = false;
+                    t.chat.comment = None;
+                }
+                t.chat.plan = plan;
+            }
             Update::Feed(key, start, changes, activity) => {
                 let t = self.threads.entry(key.clone()).or_default();
                 let end = t.messages.len();

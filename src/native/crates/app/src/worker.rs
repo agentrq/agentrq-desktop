@@ -71,6 +71,7 @@ pub enum Update {
     Refresh,
     Team(String, Vec<Task>),
     Teams(Vec<(String, String)>),
+    Plan(Key, Option<crate::conversation::plan::Plan>),
     Feed(Key, usize, Vec<Message>, Activity),
     Suggestions(Key, Vec<String>),
     Sent(Key, bool),
@@ -706,6 +707,21 @@ async fn online(
                     {
                         let _ = out.send(Update::Notice(e.to_string())).await;
                     }
+                    if let Some(key) = &state.current
+                        && let Some(thread) = frame.state.tasks.get(&key.id)
+                        && (matches!(&feed, Update::Feed(_, 0, _, _))
+                            || previous
+                                .as_ref()
+                                .and_then(|f| f.state.tasks.get(&key.id))
+                                .is_none_or(|old| old.plan != thread.plan))
+                    {
+                        let plan = thread.plan.as_ref().map(|v| {
+                            crate::conversation::plan::Plan::parse(
+                                v.content.as_deref().unwrap_or_default(),
+                            )
+                        });
+                        let _ = out.send(Update::Plan(key.clone(), plan)).await;
+                    }
                     let _ = out.send(feed).await;
                 }
                 if frame.state.status == Status::Online
@@ -819,6 +835,12 @@ async fn online(
                                 .await
                             && let Some(t) = detail.task
                         {
+                            let plan = detail.plan.map(|v| {
+                                crate::conversation::plan::Plan::parse(
+                                    v.content.as_deref().unwrap_or_default(),
+                                )
+                            });
+                            let _ = out.send(Update::Plan(k.clone(), plan)).await;
                             let mut messages = vec![records::message(r::Message {
                                 text: t.body,
                                 attachments: t.attachments,

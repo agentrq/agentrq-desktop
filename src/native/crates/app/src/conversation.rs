@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Per-task reading preferences and presentation of ordinary single-emoji replies.
+pub mod plan;
 use crate::model::{Board, Key, Message};
 use icu_properties::{CodePointSetData, props::ExtendedPictographic};
 use std::collections::{HashMap, HashSet};
@@ -74,6 +75,9 @@ fn offline_replies_respect_assignment_and_handoff() {
 
 #[derive(Default)]
 pub struct Chat {
+    pub plan: Option<plan::Plan>,
+    pub plan_open: bool,
+    pub comment: Option<(String, gpui::Entity<ui::editor::Editor>)>,
     pub queue: Queue,
     pub pinned: Option<String>,
     pub collapsed: HashSet<String>,
@@ -116,6 +120,9 @@ impl Chat {
         serde_json::to_string(&(&self.pinned, &self.collapsed)).unwrap()
     }
     pub fn fold(&mut self, messages: &[Message]) {
+        if let Some(plan) = &mut self.plan {
+            plan.collect(messages);
+        }
         self.badges.clear();
         self.hidden.clear();
         let mut last = [None, None];
