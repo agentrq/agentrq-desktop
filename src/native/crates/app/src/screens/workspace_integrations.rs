@@ -98,7 +98,15 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
                     if let Some(editor)=t.work.fields.get(&t.work.key("Preset text")) {w.focus(&editor.focus_handle(cx),cx)}
                 }).child(icon(r#"<path stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.232-6.232a2.5 2.5 0 113.536 3.536L12.536 16.536 8 18l1.464-4.536z"/>"#,16.,ui::theme::LIGHT.rail)))
                 .child(button(format!("remove-{old}"),format!("Remove #{old}"),p,cx,move|t,_,cx|{
-                    if !t.work.saving {t.save(call!(r::delete_workspaces_id_presets_name(&ws,&old)),saved,cx)}
+                    if !t.work.saving {
+                        let removed = old.clone();
+                        t.save(call!(r::delete_workspaces_id_presets_name(&ws,&old)), move |t, value, cx| {
+                            if t.work.get("editing") == removed {
+                                t.work.clear();
+                            }
+                            saved(t, value, cx);
+                        },cx)
+                    }
                 }).child(icon(r#"<path stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>"#,16.,ui::theme::LIGHT.rail)))
         )
     }

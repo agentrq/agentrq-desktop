@@ -33,6 +33,8 @@ struct Data {
     project: Mutex<Value>,
     issue: Mutex<Value>,
     role: Mutex<String>,
+    presets: Mutex<Vec<Value>>,
+    workspace: Mutex<Value>,
     dependency: Mutex<Option<&'static str>>,
     detail: Mutex<Value>,
     note: Mutex<Value>,
@@ -61,6 +63,12 @@ impl Data {
             .collect();
         Self {
             dependency: Mutex::new(None),
+            workspace: Mutex::new(json!({"id":"w1","name":"North 1"})),
+            presets: Mutex::new(vec![
+                json!({"name":"alpha","body":"First template"}),
+                json!({"name":"beta","body":"Second template"}),
+                json!({"name":"gamma","body":"Third template"}),
+            ]),
             role: Mutex::new("member".into()),
             issue: Mutex::new(
                 json!({"id":"i1","title":"Sample issue","identifier":"ST-1","projectId":"sample","projectName":"Studio","priority":"low","status":"backlog","version":3}),
@@ -175,8 +183,40 @@ impl Data {
                 {"teamWorkspaceId":"sample","id":"ws1","name":"Alpha","owner":{"userId":"u","name":"Tester"},"tasks":true},
                 {"teamWorkspaceId":"sample","id":"ws2","name":"Delta","owner":{"userId":"u","name":"Tester"},"tasks":true},
                 {"teamWorkspaceId":"b","name":"Beta"},{"teamWorkspaceId":"c","name":"Gamma"}]}),
-            "workspaces/w1/presets" if state == Choices => json!({"presets":[
-                {"name":"alpha","body":"First template"},{"name":"beta","body":"Second template"},{"name":"gamma","body":"Third template"}]}),
+            "workspaces/w1" if state == Choices => {
+                let mut workspace = self.workspace.lock().unwrap();
+                if req.method == "PATCH" {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    workspace
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(body["workspace"].as_object().unwrap().clone());
+                }
+                json!({"workspace":*workspace,"updatesKeepOmitted":true})
+            }
+            "workspaces" if state == Choices && req.method == "POST" => {
+                json!({"workspace":{"id":"created","name":"review"}})
+            }
+            "workspaces/w1/presets"
+            | "account/presets"
+            | "account/presets/alpha"
+            | "workspaces/w1/presets/alpha"
+            | "workspaces/w1/presets/review"
+            | "account/presets/review"
+                if state == Choices =>
+            {
+                let mut presets = self.presets.lock().unwrap();
+                if let Some((_, name)) = path.split_once("/presets/") {
+                    presets.retain(|v| v["name"] != name);
+                }
+                if matches!(req.method.as_str(), "POST" | "PUT") {
+                    presets.push(serde_json::from_slice(&req.body).unwrap());
+                }
+                if req.method == "DELETE" {
+                    return reply("204 No Content", &[], "");
+                }
+                json!({"presets":*presets})
+            }
             "hooks/registrations/reg" if state == Choices => {
                 json!({"id":"reg","name":"Review","hookId":"c","routes":{"update":"w1"}})
             }

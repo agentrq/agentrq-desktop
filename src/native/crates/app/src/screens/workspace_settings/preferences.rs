@@ -377,8 +377,14 @@ fn preference_row(
     if disabled {
         return div().flex().opacity(0.6).child(content);
     }
+    // Event delivery and local silencing have identical visible captions.
+    let accessible = if field.starts_with("silence-") {
+        format!("Silence {label}")
+    } else {
+        label.to_owned()
+    };
     div().child(
-        button(key, label, p, cx, move |t, _, _| {
+        button(key, accessible, p, cx, move |t, _, _| {
             t.work.set(&field, (!on).to_string())
         })
         .role(gpui::Role::Switch)

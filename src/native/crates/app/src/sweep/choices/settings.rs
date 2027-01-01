@@ -329,3 +329,193 @@ fn issue_dependency_direction_and_due_date(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn workspace_templates_and_directory(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for (path, submit) in [
+            ("/workspaces/new", "Create Workspace"),
+            ("/workspaces/w1/settings", "Update Workspace"),
+        ] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1440.), px(1450.)));
+            let tree = h.settle(&app, win, &rx);
+            if path.ends_with("new") {
+                assert!(focus_matching(win, &tree, "Name", true));
+                win.simulate_input("review");
+            } else {
+                pick_button(win, "Coding", keyboard);
+            }
+            pick_button(win, "Backend", keyboard);
+            let tree = opener_tree(win);
+            let mission = field_value(&tree, "Mission");
+            assert!(mission.contains("backend development"), "{mission}");
+            pick_button(win, "Browse", keyboard);
+            assert!(win.cx.did_prompt_for_paths());
+            win.cx.simulate_path_prompt_response(|opts| {
+                assert!(opts.directories && !opts.files && !opts.multiple);
+                Some(vec!["/qa/project".into()])
+            });
+            let tree = h.settle(&app, win, &rx);
+            assert_eq!(field_value(&tree, "Working directory"), "/qa/project");
+            let from = h.count();
+            pick_button(win, submit, keyboard);
+            let tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1, "{:?}", names(&tree, path));
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            assert_eq!(body["workspace"]["workingDirectory"], "/qa/project");
+            assert_eq!(body["workspace"]["description"], mission);
+            assert_eq!(
+                calls[0].method,
+                if path.ends_with("new") {
+                    "POST"
+                } else {
+                    "PATCH"
+                }
+            );
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn workspace_settings_changes(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for (tab, labels, expected) in [
+            (
+                "automations",
+                &["YOLO Mode (Execute All)", "Clear context before each task"][..],
+                json!({"allowAllCommands":true,"clearContextDefault":true}),
+            ),
+            (
+                "notifications",
+                &[
+                    "Task Created",
+                    "Status Update",
+                    "New Message",
+                    "Agent Needs You",
+                    "Email Delivery",
+                ][..],
+                json!({"notificationSettings":{"taskCreated":true,"taskStatusUpdated":true,"taskReceivedMessage":true,"agentNeedsInput":true,"channels":[],"channelSwitches":{"email":false}}}),
+            ),
+            ("input", &["10s"][..], json!({"inputSendDelaySeconds":10})),
+        ] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let path = format!("/workspaces/w1/settings?tab={tab}");
+            let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1440.), px(1400.)));
+            h.settle(&app, win, &rx);
+            for label in labels {
+                pick_button(win, label, keyboard);
+            }
+            let from = h.count();
+            pick_button(win, "Update Workspace", keyboard);
+            let tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1, "{tab} {:?}", names(&tree, &path));
+            assert!(calls[0].target.ends_with("/workspaces/w1"));
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            assert_eq!(body["workspace"], expected, "{tab}");
+            for label in labels {
+                let control = nodes(&tree).find(|a| a["label"] == *label).unwrap();
+                assert_eq!(
+                    control["toggled"],
+                    if *label == "Email Delivery" {
+                        "False"
+                    } else {
+                        "True"
+                    },
+                    "{control}"
+                );
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn preset_create_edit_delete(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for (path, scope, name, text) in [
+            ("/settings?tab=presets", "account", "Name", "Message"),
+            (
+                "/workspaces/w1/settings?tab=presets",
+                "workspaces/w1",
+                "Preset name",
+                "Preset text",
+            ),
+        ] {
+            let h = Harness::new();
+            h.mode(Choices);
+            for (action, method, suffix) in [
+                ("Add Preset", "POST", ""),
+                ("Save Preset", "PUT", "/review"),
+                ("Remove #review", "DELETE", "/review"),
+            ] {
+                let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+                win.simulate_resize(gpui::size(px(1440.), px(1340.)));
+                let mut tree = h.settle(&app, win, &rx);
+                if method == "POST" {
+                    assert!(
+                        focus_matching(win, &tree, name, true),
+                        "{:?}",
+                        names(&tree, path)
+                    );
+                    win.simulate_input("review");
+                    tree = opener_tree(win);
+                } else if method == "PUT" {
+                    pick_button(win, "Edit #review", keyboard);
+                    tree = opener_tree(win);
+                    assert_eq!(field_value(&tree, text), "First");
+                }
+                if method != "DELETE" {
+                    assert!(focus_matching(win, &tree, text, true));
+                    win.simulate_keystrokes("end");
+                    win.simulate_input(if method == "POST" { "First" } else { " update" });
+                } else {
+                    pick_button(win, "Edit #review", keyboard);
+                    assert_eq!(field_value(&opener_tree(win), text), "First update");
+                }
+                if method == "DELETE" {
+                    pick_button(win, "Remove #alpha", keyboard);
+                    let tree = h.settle(&app, win, &rx);
+                    assert_eq!(field_value(&tree, text), "First update");
+                }
+                let from = h.count();
+                pick_button(win, action, keyboard);
+                let tree = h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                assert_eq!(calls.len(), 1, "{path} {action} {:?}", names(&tree, path));
+                assert_eq!(calls[0].method, method);
+                assert!(
+                    calls[0]
+                        .target
+                        .ends_with(&format!("/{scope}/presets{suffix}"))
+                );
+                if method != "DELETE" {
+                    let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+                    assert_eq!(
+                        body,
+                        json!({"name":"review","body":if method=="POST"{"First"}else{"First update"}})
+                    );
+                }
+                assert_eq!(
+                    names(&tree, path).contains("Edit #review"),
+                    method != "DELETE",
+                    "{path} {keyboard} {method} {:?}",
+                    names(&tree, path)
+                );
+                if method == "DELETE" {
+                    assert_eq!(field_value(&tree, name), "", "{path}");
+                    assert_eq!(field_value(&tree, text), "", "{path}");
+                    assert!(!names(&tree, path).contains("Save Preset"));
+                }
+                win.update(|w, _| w.remove_window());
+            }
+        }
+    }
+}
