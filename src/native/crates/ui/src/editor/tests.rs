@@ -69,6 +69,9 @@ fn mac_navigation_and_deletion(cx: &mut TestAppContext) {
     // Nothing is left before the caret, then only the line break.
     expect(&v, cx, "cmd-backspace", "\nthree", 0, 0);
     expect(&v, cx, "cmd-down cmd-left cmd-backspace", "three", 0, 0);
+    expect(&v, cx, "o n e enter cmd-up cmd-delete", "\nthree", 0, 0);
+    expect(&v, cx, "cmd-delete", "three", 0, 0);
+    expect(&v, cx, "cmd-delete cmd-delete", "", 0, 0);
 }
 #[gpui::test]
 fn mac_control_bindings(cx: &mut TestAppContext) {

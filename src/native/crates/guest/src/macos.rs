@@ -129,6 +129,19 @@ pub fn forget(web: &wry::WebView) {
     });
 }
 
+/// End the page now. AppKit and WebKit hold a removed view for some hundred
+/// milliseconds, and until they let go its scripts, sockets and sound go on.
+pub fn close(web: &wry::WebView) {
+    let view = web.webview();
+    // SAFETY: WebKit's own close takes no arguments and returns nothing. It is
+    // not in the public headers, so a system without it only closes later.
+    unsafe {
+        if msg_send![&*view, respondsToSelector: sel!(_close)] {
+            let _: () = msg_send![&*view, _close];
+        }
+    }
+}
+
 // Wry's synchronous cookie read spins the main run loop waiting for WebKit.
 // GPUI is already handling a main-queue callback here. Return to the loop so
 // the navigation and its cookie completion can both run.

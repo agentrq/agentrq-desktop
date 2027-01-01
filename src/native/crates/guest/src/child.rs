@@ -246,6 +246,7 @@ impl Drop for Child {
             self.return_focus();
             let _ = self.web.set_visible(false);
             super::macos::forget(&self.web);
+            super::macos::close(&self.web);
         }
         self.dismiss()
     }

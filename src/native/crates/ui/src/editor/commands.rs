@@ -51,7 +51,7 @@ pub(super) fn command(k: &Keystroke, mac: bool) -> Option<Command> {
             "insert" if !mac => Copy,
             "left" | "right" if mac => Move(Line, right),
             "up" | "down" if mac => Move(Document, right),
-            "backspace" if mac => Delete(Line, false),
+            "backspace" | "delete" if mac => Delete(Line, right),
             "left" | "right" => Move(NextStart, right),
             "home" | "end" => Move(Document, key == "end"),
             "backspace" | "delete" if !mac => Delete(NextStart, right),
@@ -279,7 +279,7 @@ impl Editor {
                 } else {
                     let other = if let Delete(unit, forward) = cmd {
                         let to = self.destination(unit, forward).0;
-                        // At the start of a line there is only the break before it.
+                        // At the edge of a line only the break beside it is left.
                         if unit == Line && to == at {
                             self.buffer.current.adjacent(forward)
                         } else {

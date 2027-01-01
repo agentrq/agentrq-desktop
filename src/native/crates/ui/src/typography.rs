@@ -73,7 +73,13 @@ impl Style {
                 .text_color(rgb(color))
                 .child(label)
         } else {
-            tracked(&label, size, spacing, color, FontWeight(weight)).line_height(px(line))
+            tracked(&label, size, spacing, color, FontWeight(weight))
+                .line_height(px(line))
+                // Descenders reach below a line this tight.
+                .when(line < size * 1.2, |mut d| {
+                    d.style().overflow = Default::default();
+                    d
+                })
         };
         body.children(heading)
     }
@@ -81,4 +87,13 @@ impl Style {
 
 pub fn page_title(label: impl Into<SharedString>, compact: bool, tight: bool, p: Palette) -> Div {
     Style::Page { compact, tight }.text(label, p)
+}
+
+#[cfg(test)]
+#[std::prelude::v1::test]
+fn a_tight_headline_keeps_its_descenders() {
+    use crate::theme::LIGHT;
+    let clips = |style: Style| style.text("agents", LIGHT).style().overflow.y.is_some();
+    assert!(!clips(Style::Headline));
+    assert!(clips(Style::Login));
 }
