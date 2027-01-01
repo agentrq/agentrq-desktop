@@ -76,7 +76,7 @@ pub fn primary(dir: &Path, url: Option<&str>, events: Events) -> io::Result<bool
         Err(fs::TryLockError::WouldBlock) => {
             for _ in 0..50 {
                 if let Ok(mut socket) = LocalSocketStream::connect(name.clone()) {
-                    socket.write_all(url.unwrap_or("").as_bytes())?;
+                    socket.write_all(format!("{}\n", url.unwrap_or("")).as_bytes())?;
                     return Ok(false);
                 }
                 thread::sleep(Duration::from_millis(20));
@@ -118,34 +118,60 @@ pub fn primary(dir: &Path, url: Option<&str>, events: Events) -> io::Result<bool
     Ok(true)
 }
 
-// Named pipes reject receive timeouts. Fall back to nonblocking reads so
-// an idle second instance cannot leave its forwarding thread parked forever.
+// Poll, so an idle second instance cannot park this thread forever. A receive
+// timeout will not do: named pipes have none, and macOS refuses to set one once
+// the sender has hung up, with its link still unread.
 fn read_launch(stream: LocalSocketStream, timeout: Duration) -> io::Result<String> {
-    match stream.set_recv_timeout(Some(timeout)) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::Unsupported => stream.set_nonblocking(true)?,
-        Err(e) => return Err(e),
-    }
+    stream.set_nonblocking(true)?;
     let until = Instant::now() + timeout;
     let mut input = stream.take(8193);
     let mut data = Vec::new();
     loop {
         match input.read_to_end(&mut data) {
             Ok(_) if data.len() > 8192 => return Err(io::ErrorKind::InvalidData.into()),
-            Ok(_) => return String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData.into()),
-            // PIPE_NOWAIT can report ERROR_NO_DATA directly.
-            Err(e)
-                if e.kind() == io::ErrorKind::WouldBlock
-                    || (cfg!(windows) && e.raw_os_error() == Some(232)) =>
-            {
-                if Instant::now() >= until {
-                    return Err(io::ErrorKind::TimedOut.into());
+            // An empty named pipe looks like a closed one, so there only the
+            // line's end says that the launch is complete.
+            Ok(_) if !cfg!(windows) || data.ends_with(b"\n") => {
+                if data.ends_with(b"\n") {
+                    data.pop();
                 }
-                thread::sleep(Duration::from_millis(10));
+                return String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData.into());
             }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
             Err(e) => return Err(e),
         }
+        if Instant::now() >= until {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn a_launch_is_read_after_its_sender_left_and_when_it_writes_late() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = address(dir.path()).unwrap();
+    let listener = ListenerOptions::new()
+        .name(name.clone())
+        .create_sync()
+        .unwrap();
+    let mut peer = LocalSocketStream::connect(name.clone()).unwrap();
+    peer.write_all(b"agentrq://tasks/a\n").unwrap();
+    drop(peer);
+    let stream = listener.accept().unwrap();
+    assert_eq!(
+        read_launch(stream, Duration::from_secs(3)).unwrap(),
+        "agentrq://tasks/a"
+    );
+
+    let mut peer = LocalSocketStream::connect(name).unwrap();
+    let stream = listener.accept().unwrap();
+    let worker = thread::spawn(move || read_launch(stream, Duration::from_secs(3)));
+    thread::sleep(Duration::from_millis(50));
+    peer.write_all(b"agentrq://tasks/b\n").unwrap();
+    drop(peer);
+    assert_eq!(worker.join().unwrap().unwrap(), "agentrq://tasks/b");
 }
 
 #[test]
