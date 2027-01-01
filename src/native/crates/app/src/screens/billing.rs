@@ -246,23 +246,37 @@ fn trial(b: &Value, o: &Value) -> i64 {
         n(&o["trialDays"])
     }
 }
-fn british(b: &Value) -> Option<bool> {
-    b["british"].as_bool().or_else(|| {
+// Resolve the local fallback on the request worker, never while drawing an offer.
+fn with_region(mut billing: Value) -> Value {
+    if billing.is_object() && !billing["british"].is_boolean() {
         let zone = std::env::var("TZ").ok().or_else(|| {
-            std::fs::read_link("/etc/localtime")
-                .ok()?
-                .to_str()?
-                .split_once("zoneinfo/")
-                .map(|(_, z)| z.to_owned())
-        })?;
-        match zone.trim_start_matches("Etc/") {
-            "" | "UTC" | "UCT" | "GMT" | "GMT+0" | "GMT-0" | "GMT0" | "Universal" | "Zulu"
-            | "Greenwich" | "Unknown" | "Atlantic/Reykjavik" => None,
-            "Europe/London" | "Europe/Belfast" | "GB" | "GB-Eire" => Some(true),
-            _ => Some(false),
+            let path = std::fs::read_link("/etc/localtime").ok()?;
+            Some(path.to_str()?.split_once("zoneinfo/")?.1.to_owned())
+        });
+        if let Some(british) = zone.as_deref().and_then(british_zone) {
+            billing["british"] = Value::Bool(british);
         }
-    })
+    }
+    billing
 }
+
+fn british_zone(zone: &str) -> Option<bool> {
+    match zone.trim_start_matches("Etc/") {
+        "" | "UTC" | "UCT" | "GMT" | "GMT+0" | "GMT-0" | "GMT0" | "Universal" | "Zulu"
+        | "Greenwich" | "Unknown" | "Atlantic/Reykjavik" => None,
+        "Europe/London" | "Europe/Belfast" | "GB" | "GB-Eire" => Some(true),
+        _ => Some(false),
+    }
+}
+
+fn reminder_key(billing: &Value) -> &'static str {
+    match billing["british"].as_bool() {
+        Some(true) => "remindersBritish",
+        Some(false) => "remindersElsewhere",
+        None => "reminders",
+    }
+}
+
 fn order(b: &Value, o: &Value, period: &str, seats: i64) -> Value {
     let mut out = json!({"planId":o["id"],"period":period,"seats":seats,"seatAmount":price(o,period,false),"agentAmount":price(o,period,true),"trialDays":trial(b,o),"planName":o["name"],"addsTax":b["addsTax"],"terms":b["terms"],"refunds":b["refunds"],"renewal":b["renewals"][period],"knowsDeleted":!s(&b["deletedAt"]).is_empty()});
     let told = &o["promises"][period];
@@ -270,11 +284,7 @@ fn order(b: &Value, o: &Value, period: &str, seats: i64) -> Value {
         for key in ["newPrice", "reminders"] {
             out[key] = told[key].clone()
         }
-        let key = match british(b) {
-            Some(true) => "remindersBritish",
-            Some(false) => "remindersElsewhere",
-            None => "reminders",
-        };
+        let key = reminder_key(b);
         out["remindersShown"] = told
             .get(key)
             .filter(|v| !v.is_null())
@@ -355,11 +365,7 @@ fn facts(
     if let Some(price) = told["newPrice"].as_str() {
         out.push(("New price", price.into()))
     }
-    let key = match british(b) {
-        Some(true) => "remindersBritish",
-        Some(false) => "remindersElsewhere",
-        None => "reminders",
-    };
+    let key = reminder_key(b);
     if let Some(reminders) = told[key].as_str().or(told["reminders"].as_str()) {
         out.push(("Reminders", reminders.into()))
     }
@@ -705,6 +711,16 @@ fn payment(p: &mut Page, cx: &mut Ctx<Page>) {
         cx,
     )
 }
+async fn refresh_billing(
+    api: Api,
+    account: String,
+    fallback: &'static str,
+) -> client::api::Result<Value> {
+    attempt!(r::post_billing_refresh(), fallback)(api, account)
+        .await
+        .map(with_region)
+}
+
 fn confirm_return(p: &mut Page, left: usize, cx: &mut Ctx<Page>) {
     if left == 0 {
         p.data["confirming"] = json!(false);
@@ -715,7 +731,7 @@ fn confirm_return(p: &mut Page, left: usize, cx: &mut Ctx<Page>) {
         return;
     }
     p.run(
-        attempt!(r::post_billing_refresh(), ""),
+        move |api, account| refresh_billing(api, account, ""),
         move |p, b, cx| {
             if subscribed(&b) {
                 show(p, b);
@@ -741,7 +757,7 @@ fn confirm_return(p: &mut Page, left: usize, cx: &mut Ctx<Page>) {
 fn fresh(p: &mut Page, reason: &'static str, cx: &mut Ctx<Page>) {
     clear_ticks(p);
     p.run(
-        attempt!(r::post_billing_refresh(), reason),
+        move |api, account| refresh_billing(api, account, reason),
         |p, v, cx| {
             if let Some(msg) = v["failure"].as_str() {
                 if p.data["unsure"] != true {
@@ -1138,6 +1154,22 @@ fn demo(start: bool) -> Value {
     }
     json!({"plan":o,"seats":4,"people":3,"seatsMost":100,"status":"active","period":"month","billed":true,"hasCustomer":true,"seatAmount":1200,"agentAmount":400,"extraAgents":0,"paidUntil":"2027-02-01T12:00:00Z","offers":[o]})
 }
+async fn load_billing(api: Api, account: String) -> client::api::Result<Value> {
+    // Invitations are optional and must not keep a plan from loading.
+    let invitations =
+        request!(r::get_incoming_organization_invitations())(api.clone(), account.clone());
+    let bill = request!(r::get_billing())(api, account);
+    let (billing, incoming) = tokio::join!(
+        bill,
+        tokio::time::timeout(std::time::Duration::from_secs(2), invitations)
+    );
+    let billing = billing
+        .map(with_region)
+        .unwrap_or_else(|e| failure(e, "Your plan could not be loaded."));
+    let incoming = incoming.ok().and_then(client::api::Result::ok);
+    Ok(json!({"billing": billing, "incoming": incoming}))
+}
+
 pub(super) fn panel(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if p.demo {
         if p.data.get("billing").is_none() {
@@ -1158,12 +1190,16 @@ pub(super) fn panel(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         }
     } else if p.data.get("billing").is_none() {
         if !p.busy && p.error.is_empty() {
-            p.run(|api,acct|async move{
- let invites=async{tokio::time::timeout(std::time::Duration::from_secs(2),request!(r::get_incoming_organization_invitations())(api.clone(),acct.clone())).await.ok().and_then(client::api::Result::ok)};
- let bill=request!(r::get_billing())(api.clone(),acct.clone());
- let (billing,incoming)=tokio::join!(bill,invites);
- Ok(json!({"billing":billing.unwrap_or_else(|e|failure(e,"Your plan could not be loaded.")),"incoming":incoming}))
- },|p,v,_|{p.data["billing"]=v["billing"].clone();if v["incoming"].is_object(){p.data["incoming"]=v["incoming"].clone()}},cx)
+            p.run(
+                load_billing,
+                |p, mut value, _| {
+                    p.data["billing"] = value["billing"].take();
+                    if value["incoming"].is_object() {
+                        p.data["incoming"] = value["incoming"].take();
+                    }
+                },
+                cx,
+            )
         }
         return p.wait(cx);
     }
@@ -1290,6 +1326,35 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         p.card().max_w(px(896.)).child(b),
     )
 }
+#[tokio::test]
+async fn billing_load_and_refresh_keep_the_region_when_invitations_fail() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    let server = TestServer::start(|req| match req.target.as_str() {
+        "/api/v1/billing" => reply("200 OK", &[], r#"{"british":true}"#),
+        "/api/v1/billing/refresh" => reply("200 OK", &[], r#"{"british":false}"#),
+        "/api/v1/organization-invitations" => reply("403 Forbidden", &[], "{}"),
+        other => panic!("unexpected request to {other}"),
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap();
+    let first = load_billing(api.clone(), String::new()).await.unwrap();
+    assert_eq!(first["billing"]["british"], true);
+    assert!(first["incoming"].is_null());
+    let fresh = refresh_billing(api, String::new(), "failed").await.unwrap();
+    assert_eq!(fresh["british"], false);
+}
+
+#[test]
+fn renewal_reminders_prefer_an_explicit_region() {
+    for (region, key) in [(true, "remindersBritish"), (false, "remindersElsewhere")] {
+        assert_eq!(reminder_key(&with_region(json!({"british":region}))), key);
+    }
+    assert_eq!(reminder_key(&json!({})), "reminders");
+    assert_eq!(british_zone("Etc/UTC"), None);
+    assert_eq!(british_zone("Europe/London"), Some(true));
+    assert_eq!(british_zone("Asia/Tokyo"), Some(false));
+}
+
 #[test]
 fn checkout_terms() {
     let b = json!({"trialUsed":true,"british":true,"renewals":{"year":"renew"},"deletedAt":"yesterday"});
