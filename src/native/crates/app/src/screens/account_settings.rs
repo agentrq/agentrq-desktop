@@ -177,13 +177,41 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
+    let count = list(&data["presets"]).len();
+    let rail = p.p.rail;
+    let heading = |text: &str| {
+        ui::rows::tracked(&text.to_uppercase(), 10., 1., rail, FontWeight::BOLD).ml(px(4.))
+    };
     let mut b = col()
-        .gap(px(12.))
-        .child(p.heading("Presets"))
-        .child(p.help("Type # and a preset's name in a task or reply, and its message takes the name's place. These are offered in every workspace; where a workspace has its own preset of the same name, that one is used."));
+        .gap(px(16.))
+        .child(row().justify_between().child(heading("Presets"))
+            .child(line(format!("{count} SAVED"),9.,13.5,p.p.rail).font_weight(FontWeight::BOLD)
+                .px(px(8.)).py(px(2.)).rounded(px(4.)).bg(rgb(p.p.hover)).border_1().border_color(rgb(p.p.line))))
+        .child(line("Type # and a preset's name in a task or reply, and its message takes the name's place. These are offered in every workspace; where a workspace has its own preset of the same name, that one is used.",11.,17.875,p.p.quiet).font_weight(FontWeight::MEDIUM).px(px(4.)).whitespace_normal());
     let mut edit = Value::Null;
-    if list(&data["presets"]).is_empty() {
-        b = b.child(p.help(r#"No presets yet. Add one below, like #pull-n-push for "pull latest main, tag and push"."#))
+    if count == 0 {
+        b = b.child(
+            col()
+                .items_center()
+                .py(px(40.))
+                .px(px(32.))
+                .gap(px(8.))
+                .border_2()
+                .border_color(rgb(p.p.line))
+                .rounded(px(4.))
+                .text_center()
+                .child(heading("No presets yet"))
+                .child(
+                    line(
+                        r#"Add one below, like #pull-n-push for "pull latest main, tag and push"."#,
+                        11.,
+                        16.5,
+                        p.p.quiet,
+                    )
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_normal(),
+                ),
+        )
     }
     for preset in list(&data["presets"]) {
         let name = s(&preset["name"]).to_owned();
@@ -191,6 +219,7 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         if p.mode == mode {
             edit = preset.clone()
         }
+        let row_mode = mode.clone();
         let edit = ui::rows::pressable(format!("edit-{name}"), format!("Edit #{name}"), p.p)
             .p(px(4.))
             .mt(px(-4.))
@@ -201,6 +230,7 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             ))
             .on_click(cx.listener(move |p, _, _, cx| {
                 if !p.busy {
+                    cx.stop_propagation();
                     p.set_mode(&mode);
                     cx.notify();
                 }
@@ -215,6 +245,7 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 p.p.rail,
             ))
             .on_click(cx.listener(move |p, _, _, cx| {
+                cx.stop_propagation();
                 let name = target.clone();
                 p.run(
                     request!(r::delete_account_presets_name(&name)),
@@ -224,6 +255,18 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             }));
         b = b.child(
             row()
+                .id(format!("preset-row-{name}"))
+                .cursor_pointer()
+                .hover({
+                    let ink = p.p.ink;
+                    move |d| d.border_color(rgb(ink))
+                })
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    if !p.busy {
+                        p.set_mode(&row_mode);
+                        cx.notify()
+                    }
+                }))
                 .flex_nowrap()
                 .items_start()
                 .p(px(16.))
@@ -238,10 +281,13 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         .gap(px(4.))
                         .child(
                             line(format!("#{name}"), 12., 16., p.p.ink)
+                                .font_family(ui::fonts::system_mono())
                                 .font_weight(FontWeight::BOLD),
                         )
                         .child(
-                            p.help(s(&preset["body"]).to_owned())
+                            line(s(&preset["body"]).to_owned(), 11., 16.5, p.p.quiet)
+                                .font_weight(FontWeight::MEDIUM)
+                                .whitespace_normal()
                                 .max_h(px(51.))
                                 .overflow_hidden(),
                         ),
@@ -252,28 +298,56 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     }
     let editing = edit.is_object();
     let name = p.field("name", "Name", s(&edit["name"]), cx);
-    let message = p.area("body", "Message", s(&edit["body"]), cx);
+    let message = p.input(
+        "body",
+        "Message",
+        s(&edit["body"]),
+        ui::editor::Mode::TextArea(4),
+        cx,
+    );
     for (key, hint) in [
         ("name", "pull-n-push"),
         ("body", "pull latest main, tag and push"),
     ] {
         if p.fields[key].read(cx).placeholder.is_none() {
-            p.fields[key].update(cx, |e, _| e.placeholder = Some(hint));
+            p.fields[key].update(cx, |e, _| {
+                e.placeholder = Some(hint);
+                if key == "name" {
+                    e.code_face = Some(ui::fonts::system_mono());
+                }
+            });
         }
     }
     let blank = ["body", "name"]
         .iter()
         .any(|key| p.fields[*key].read(cx).value().trim().is_empty());
-    b.child(p.heading(if editing {
+    b.child(
+        div()
+            .mt(px(16.))
+            .mb(px(16.))
+            .border_t_1()
+            .border_color(rgb(p.p.line)),
+    )
+    .child(heading(&if editing {
         format!("Edit #{}", s(&edit["name"]))
     } else {
         "Add a Preset".into()
     }))
-    .child(name)
-    .child(p.help("Lowercase letters and digits joined by hyphens, like skills."))
+    .child(
+        col().gap(px(8.)).child(name).child(
+            line(
+                "Lowercase letters and digits joined by hyphens, like skills.",
+                11.,
+                16.5,
+                p.p.quiet,
+            )
+            .font_weight(FontWeight::MEDIUM),
+        ),
+    )
     .child(message)
     .child(
         row()
+            .justify_end()
             .when(editing, |d| d.child(p.choose("Cancel", "", cx)))
             .child(p.action(
                 ui::forms::Action::Primary,
@@ -308,6 +382,92 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             )),
     )
 }
+fn danger(p: &Page, user: &Value, cx: &Ctx<Page>) -> View {
+    let mut message = String::from(
+        "Permanently delete your account and all of its data. This action is irreversible.",
+    );
+    let description = div()
+        .text_size(px(11.))
+        .line_height(px(16.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(p.p.quiet))
+        .whitespace_normal();
+    let description = if list(&user["exportsOff"]).iter().any(|v| v == "account") {
+        description.child(message)
+    } else {
+        message.push_str(" If you want a copy, export your data from ");
+        let start = message.len();
+        message.push_str("Profile");
+        let range = start..message.len();
+        message.push_str(" first.");
+        if !s(&user["accountId"]).is_empty() {
+            message.push_str(" That export is of the account you are working on, not your own: switch to your own account to export that one too.");
+        }
+        let style = HighlightStyle {
+            color: Some(rgb(p.p.ink).into()),
+            font_weight: Some(FontWeight::BOLD),
+            underline: Some(gpui::UnderlineStyle {
+                thickness: px(1.),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let text = StyledText::new(message).with_highlights([(range.clone(), style)]);
+        let owner = cx.weak_entity();
+        let link = div()
+            .id("delete-profile")
+            .role(gpui::Role::Link)
+            .aria_label("Profile")
+            .focusable()
+            .tab_stop(true)
+            .on_key_down(cx.listener(|p, e: &gpui::KeyDownEvent, _, cx| {
+                if e.keystroke.key == "enter" {
+                    p.go("/settings?tab=profile", cx);
+                    cx.stop_propagation()
+                }
+            }))
+            .child(gpui::InteractiveText::new("export-profile", text).on_click(
+                vec![range],
+                move |_, _, cx| {
+                    let _ = owner.update(cx, |p, cx| p.go("/settings?tab=profile", cx));
+                },
+            ));
+        description.child(link)
+    };
+    div()
+        .flex()
+        .gap(px(24.))
+        .when_else(p.small, |d| d.flex_col(), |d| d.items_center())
+        .p(px(24.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(if p.dark { 0x82181a } else { 0xffc9c9 }))
+        .bg(rgb(if p.dark { 0x27191b } else { 0xfef2f2 }))
+        .child(
+            col()
+                .min_w_0()
+                .when(!p.small, |d| d.flex_1())
+                .gap(px(4.))
+                .child(
+                    line(
+                        "Delete Account",
+                        14.,
+                        20.,
+                        if p.dark { 0xff6467 } else { 0xe7000b },
+                    )
+                    .font_weight(FontWeight::BOLD),
+                )
+                .child(description),
+        )
+        .child(p.action(
+            ui::forms::Action::Danger,
+            false,
+            "Delete my account",
+            cx,
+            |p, _, _| p.set_mode("delete"),
+        ))
+}
+
 fn connections(p: &Page, cx: &Ctx<Page>) -> View {
     let mut body = col()
         .gap(px(18.))
@@ -578,23 +738,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         "connections" => connections(p, cx),
         ORG => account_organization::render(p, cx),
         BILLING => billing::panel(p, cx),
-        "danger" => col()
-            .gap(px(12.))
-            .p(px(24.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(rgb(if p.dark { 0x82181a } else { 0xffc9c9 }))
-            .bg(rgb(if p.dark { 0x27191b } else { 0xfef2f2 }))
-            .child(line("Delete Account", 14., 20., 0xe7000b).font_weight(FontWeight::BOLD))
-            .child(p.help(
-                "Permanently delete your account and all of its data. This action is irreversible.",
-            ))
-            .when(
-                !list(&user["exportsOff"]).iter().any(|v| v == "account"),
-                |d| d.child(row().flex_wrap().child(p.help("If you want a copy, export your data from")).child(p.link("Profile", "/settings?tab=profile", cx)).child(p.help("first.")))
-                    .when(!s(&user["accountId"]).is_empty(),|d|d.child(p.help("That export is of the account you are working on, not your own: switch to your own account to export that one too."))),
-            )
-            .child(p.choose("Delete my account", "delete", cx)),
+        "danger" => danger(p, &user, cx),
         _ => general(p, cx),
     };
     p.layout(
