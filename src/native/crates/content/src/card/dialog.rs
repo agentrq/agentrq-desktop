@@ -64,6 +64,37 @@ fn date_bounds() {
         assert_eq!(allowed_day(&c, d.parse().unwrap()), yes);
     }
 }
+impl Card {
+    /// Whether the component at `i` is the one `other` has there.
+    fn same_node(&self, other: &Card, i: usize) -> bool {
+        let key = |card: &Card| {
+            let node = card.nodes.get(i)?;
+            let kind = node.props["component"].clone();
+            Some((node.id.clone(), node.path.clone(), kind))
+        };
+        key(self).is_some() && key(self) == key(other)
+    }
+}
+#[test]
+fn a_dialog_stays_with_its_own_field() {
+    let card = |fields: &[&str]| {
+        let mut components = vec![json!({"id":"root","component":"Column","children":fields})];
+        components.extend(fields.iter().map(
+            |id| json!({"id":id,"component":"DateTimeInput","value":{"@path":format!("/{id}")}}),
+        ));
+        super::Surface {
+            id: "form".into(),
+            components,
+            model: json!({"start":"2027-01-04"}),
+            status: Status::Ready,
+        }
+        .compile()
+    };
+    let before = card(&["start", "end"]);
+    assert!(before.same_node(&card(&["start", "end"]), 1));
+    assert!(!card(&["end", "start"]).same_node(&before, 1));
+    assert!(!card(&["start"]).same_node(&before, 2));
+}
 impl Body {
     fn value(&self) -> Option<String> {
         let mut props = self.card.nodes[self.index].props.clone();
@@ -197,6 +228,14 @@ pub(super) fn layer(
     let mut slot = v.dialog.borrow_mut();
     let dialog = slot.as_mut()?;
     let i = dialog.index;
+    // A card that changed under its dialog can have another component here.
+    // The dialog closes instead of writing into that one.
+    if let Some((_, body, _)) = &dialog.open
+        && !card.same_node(&body.read(cx).card, i)
+    {
+        *slot = None;
+        return None;
+    }
     let n = card.nodes.get(i)?;
     let picker = n.props["component"] == "DateTimeInput";
     if let Some((_, body, _)) = &dialog.open {
