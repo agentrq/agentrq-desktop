@@ -43,6 +43,15 @@ fn main() {
         dir.display()
     );
     println!("cargo:rustc-link-lib=static=onnxruntime");
+    // The static archive contains CoreML availability checks. Rust passes
+    // -nodefaultlibs, so explicitly link Clang's macOS version helpers.
+    let resources = run(
+        "xcrun",
+        &["--sdk", "macosx", "clang", "-print-resource-dir"],
+    );
+    let resources = std::str::from_utf8(&resources).unwrap().trim();
+    println!("cargo:rustc-link-search=native={resources}/lib/darwin");
+    println!("cargo:rustc-link-lib=static:-bundle=clang_rt.osx");
     println!("cargo:rustc-link-lib=c++");
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=CoreML");
