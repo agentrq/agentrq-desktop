@@ -281,7 +281,7 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn pages_start_at_one_height_with_and_without_tabs(cx: &mut TestAppContext) {
-    const SIDES: [&str; 2] = ["sidebar", "guest-card"];
+    const SIDES: [&str; 3] = ["sidebar", "sidebar-brand", "guest-card"];
     for (width, collapsed, zoom) in [
         (1280., false, 0),
         (1280., true, 0),
@@ -331,16 +331,56 @@ fn pages_start_at_one_height_with_and_without_tabs(cx: &mut TestAppContext) {
                     tops[0].is_some(),
                     width >= 1024. || (width >= 768. && !panel)
                 );
-                assert_eq!(tops[1].is_some(), panel);
+                assert_eq!(tops[1].is_some(), tops[0].is_some());
+                assert_eq!(tops[2].is_some(), panel);
                 for top in tops.into_iter().flatten() {
                     assert_eq!(top, card.top(), "{path} at {width}");
                 }
-                // The logo row ends where this button does, or right above it.
-                let fold = ["collapse-sidebar", "expand-sidebar"]
-                    .map(|name| view.debug_bounds(name).map(|b| b.top()));
-                let now = (card.top(), tops, fold);
+                let now = (card.top(), tops);
                 assert_eq!(*first.get_or_insert(now), now, "{path} at {width}");
+                if width < 768. {
+                    // The drawer covers the card, from the same height.
+                    view.update(|w, cx| {
+                        app.update(cx, |d, cx| {
+                            d.menu = true;
+                            cx.notify();
+                        });
+                        w.draw(cx).clear(cx);
+                    });
+                    let logo = view.debug_bounds("sidebar-brand").unwrap();
+                    assert_eq!(logo.top(), bar, "{path} in the drawer");
+                    view.update(|_, cx| app.update(cx, |d, _| d.menu = false));
+                }
             }
+        }
+    }
+}
+
+#[gpui::test]
+fn team_menu_opens_right_below_its_switch(cx: &mut TestAppContext) {
+    let (events, _inbox) = system::channel();
+    cx.update(|cx| cx.set_global(events));
+    for mac in [true, false] {
+        for width in [1280., 420.] {
+            let (app, view) = cx.add_window_view(|_, _| {
+                let mut d = Desktop::new("/tasks/active".into(), true, false);
+                d.titlebar.mac = mac;
+                d
+            });
+            view.simulate_resize(size(px(width), px(720.)));
+            view.update(|w, cx| {
+                cx.set_reduce_motion(true);
+                w.draw(cx).clear(cx);
+                app.update(cx, |d, cx| {
+                    d.menu = width < 768.;
+                    d.popup = Some(Popup::More);
+                    cx.notify();
+                });
+                w.draw(cx).clear(cx);
+            });
+            let switch = view.debug_bounds("team-switch").unwrap();
+            let menu = view.debug_bounds("team-menu").unwrap();
+            assert_eq!(menu.top(), switch.bottom() + px(4.), "mac={mac} at {width}");
         }
     }
 }
