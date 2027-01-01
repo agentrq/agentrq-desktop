@@ -224,44 +224,98 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 cx,
             ));
     }
-    let mut options = actions();
-    for m in machines {
-        let key = string(m, "id");
-        if available(m) {
-            let selected = t.work.get("machine") == key;
-            let machine = key.to_owned();
-            options = options.child(chip(string(m, "name"), selected, p, cx, move |t, _, _| {
-                if selected {
-                    return;
-                }
-                t.work.set("machine", &machine);
-                t.work.launch_panel = None;
-            }))
-        } else {
-            let why = if m["online"] != true {
-                "Offline"
-            } else if m["enabled"] == false {
-                "Disabled"
-            } else {
-                "Confirm the machine"
-            };
-            options = options.child(link(
-                format!("{} · {why}", string(m, "name")),
-                format!("/machines/{key}"),
+    use crate::agent_picker::{self, Picker, Purpose};
+    use ui::forms::Action;
+    let mut online = machines.iter().filter(|v| available(v)).collect::<Vec<_>>();
+    online.sort_by_key(|m| string(m, "name").to_lowercase());
+    if online.is_empty() {
+        if held_machine(machines, &data["session"]).is_some() {
+            return panel;
+        }
+        if let Some(m) = machines
+            .iter()
+            .filter(|m| m["enabled"] != false && m["online"] != true)
+            .max_by_key(|m| string(m, "lastSeenAt"))
+        {
+            return panel.child(link(
+                format!("Start {} again", string(m, "name")),
+                format!("/machines/{}", string(m, "id")),
                 p,
                 cx,
-            ))
+            ));
         }
+        return panel.child(link("Set up a machine", "/machines", p, cx));
     }
-    panel = panel.child(options.child(link("Machines", "/machines", p, cx)));
-    let machine = t.work.get("machine").to_string();
-    if machines
-        .iter()
-        .any(|m| available(m) && string(m, "id") == machine)
+    let previous = agent_picker::last_machine(id, cx);
+    let machine = [t.work.get("machine"), previous]
+        .into_iter()
+        .find(|k| online.iter().any(|m| string(m, "id") == *k))
+        .unwrap_or_else(|| {
+            if online.len() == 1 {
+                string(online[0], "id")
+            } else {
+                ""
+            }
+        })
+        .to_owned();
+    t.work.set("machine", &machine);
+    let open = t.work.get("launch-open") == "yes";
+    let only = online.len() == 1;
+    let mut controls = actions().justify_end().gap(px(8.));
+    if !only {
+        for m in online.iter() {
+            let key = string(m, "id").to_owned();
+            controls = controls.child(chip(
+                string(m, "name"),
+                machine == key,
+                p,
+                cx,
+                move |t, _, _| {
+                    if t.work.get("machine") != key {
+                        t.work.set("machine", &key);
+                        t.work.set("allow-install", "");
+                    }
+                },
+            ));
+        }
+        controls = controls.child(div().flex_1());
+    }
+    let mut form = column().w_full().max_w(px(672.)).gap(px(16.)).when(
+        query(&t.path, "start") != "agent",
+        |d| {
+            d.border_1()
+                .border_color(rgb(p.line))
+                .rounded(px(12.))
+                .p(px(20.))
+                .bg(rgb(p.stage))
+        },
+    );
+    let mut header = row()
+        .justify_between()
+        .child(text("Start an agent", 14., 20., p.button).font_weight(FontWeight::BOLD));
+    if only {
+        header = header.child(
+            row()
+                .gap(px(6.))
+                .child(icon(ui::icons::MACHINE_ICON, 14., p.muted))
+                .child(
+                    text(string(online[0], "name").to_owned(), 11., 16.5, p.muted)
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD),
+                ),
+        );
+    }
+    form = form.child(header);
+    let mut reasons = column().gap(px(4.));
+    let mut blocked = machine.is_empty();
+    if blocked {
+        reasons = reasons.child(hint("Pick a machine to run on.", p))
+    }
     {
         if let Some(space) = t.board.space(id).filter(|s| s.directory.is_empty()) {
             if space.parent.is_empty() {
-                return panel.child(hint("This workspace has no working directory, so there is nowhere on the machine to run.",p))
+                blocked = true;
+                reasons=reasons.child(hint("This workspace has no working directory, so there is nowhere on the machine to run.",p))
                     .child(link("Set one in workspace settings",format!("/workspaces/{id}/settings"),p,cx));
             }
             if let Some(parent) = t
@@ -269,7 +323,8 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 .space(&space.parent)
                 .filter(|s| s.directory.is_empty())
             {
-                return panel.child(hint(format!("This fork's folder is made from {0}'s, and {0} has no working directory.",parent.name),p))
+                blocked = true;
+                reasons=reasons.child(hint(format!("This fork's folder is made from {0}'s, and {0} has no working directory.",parent.name),p))
                     .child(link(format!("Set one in {}'s settings",parent.name),format!("/workspaces/{}/settings",parent.id),p,cx));
             }
         }
@@ -286,15 +341,26 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                     || "a folder will be made for this fork".into(),
                     |s| format!("a folder will be made from {}", s.directory),
                 );
-            panel = panel.child(hint(format!("Runs in a folder of its own — {note}"), p));
+            form = form.child(hint(format!("Runs in a folder of its own — {note}"), p));
         }
-        use crate::agent_picker::{self, Picker, Purpose};
+
         if t.work
             .launch_panel
             .as_ref()
             .is_none_or(|e| e.read(cx).workspace != id || e.read(cx).machine != machine)
         {
             t.work.set("allow-install", "");
+            let initial = t
+                .work
+                .launch_panel
+                .as_ref()
+                .map(|e| e.read(cx))
+                .filter(|e| e.workspace == id)
+                .map(|e| Pick {
+                    mode: String::new(),
+                    ..e.draft.clone()
+                })
+                .unwrap_or_default();
             let launch = cx.new(|cx| {
                 Picker::new(
                     id.to_owned(),
@@ -302,7 +368,7 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                     Purpose::Launch,
                     vec![],
                     t.registry.clone(),
-                    Pick::default(),
+                    initial,
                     Pick::default(),
                     p,
                     cx,
@@ -322,20 +388,20 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
             t.work.launch_panel = Some(launch);
         }
         let launch = t.work.launch_panel.as_ref().unwrap();
-        panel = panel.child(agent_picker::embedded(launch, p, cx));
+        form = form.child(agent_picker::embedded(launch, p, cx).max_w_full());
         let picker = launch.read(cx);
         let draft = picker.draft.clone();
         let agent = draft.agent.clone();
         let terminal = agent == "claude-code";
-        if picker.checking && !terminal {
-            return panel.child(hint("Loading agents…", p));
-        }
+        let checking = picker.checking_launch();
+        let picked = picker.agent();
+        let sign = picker.needs_sign_in();
         let unverified = picker.unverified.contains(&agent) && !terminal;
         let allowed = t.work.get("allow-install") == agent;
         if unverified {
             let weak = cx.weak_entity();
             let selected = agent.clone();
-            panel = panel.child(ui::forms::Toggle::CheckBox.render(
+            form = form.child(ui::forms::Toggle::CheckBox.render(
                 "launch-consent",
                 &screens::install_warning(&agent),
                 allowed,
@@ -357,48 +423,117 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 draft.mode.clone()
             },
         ];
-        let payload = match launch_params(&machine, &agent, unverified, allowed, fields) {
-            Ok(v) => v,
-            Err(why) => return panel.child(hint(why, p)),
+        let payload = launch_params(&machine, &agent, unverified, allowed, fields);
+        if let Err(why) = &payload
+            && !machine.is_empty()
+        {
+            blocked = true;
+            reasons = reasons.child(hint(why.clone(), p))
+        }
+        let quick = only && !blocked && !checking && !sign;
+        let busy = t.work.saving;
+        let label = if busy {
+            "Starting…".into()
+        } else if !open && !quick {
+            "Start an agent".into()
+        } else if sign {
+            "Sign in".into()
+        } else {
+            format!("Start {}", picked.name)
         };
-        if picker.needs_sign_in() {
-            return panel.child(chip("Sign in", true, p, cx, move |t, _, cx| {
-                if let Some(panel) = t.work.launch_panel.clone()
-                    && panel.read(cx).draft == draft
-                    && panel.read(cx).machine == machine
-                    && (!unverified || t.work.get("allow-install") == draft.agent)
-                {
-                    t.visit(format!("/machines/{machine}#new-session"));
-                    t.work.signing_in = Some((panel, unverified));
+        let disabled = busy || open && (checking || blocked && !sign);
+        let weak = cx.weak_entity();
+        let action = Action::Primary.render("start-agent", &label, p, disabled, move |_, _, cx| {
+            let _ = weak.update(cx, |t, cx| {
+                if !open && !quick {
+                    t.work.set("launch-open", "yes");
+                    cx.notify();
+                    return;
                 }
-            }));
-        }
-        if t.work.saving {
-            return panel.child(hint("Starting…", p));
-        }
-        let ws = id.to_string();
-        panel = panel.child(chip("Start agent", true, p, cx, move |t, _, cx| {
-            if t.work.get("machine") != machine
-                || t.work
-                    .launch_panel
-                    .as_ref()
-                    .is_none_or(|e| e.read(cx).draft != draft)
-                || unverified && t.work.get("allow-install") != draft.agent
-            {
-                return;
-            }
-            t.save(
-                call!(r::post_workspaces_id_agent(&ws, &Default::default()).json(&payload)),
-                |t, v, _| {
-                    if let Some(id) = v["session"]["id"].as_str() {
-                        t.visit(format!("/sessions/{id}"))
+                let Some(panel) = t.work.launch_panel.clone() else {
+                    return;
+                };
+                let current = panel.read(cx);
+                if current.draft != draft
+                    || current.machine != machine
+                    || current.checking_launch()
+                    || current.needs_sign_in() != sign
+                    || t.work.saving
+                {
+                    return;
+                }
+                if sign {
+                    t.visit(format!("/machines/{machine}#new-session"));
+                    t.work.signing_in = Some((panel, unverified && allowed));
+                    return;
+                }
+                let Ok(payload) = &payload else { return };
+                if blocked || unverified && t.work.get("allow-install") != draft.agent {
+                    return;
+                }
+                let ws = current.workspace.clone();
+                let machine = machine.clone();
+                let draft = draft.clone();
+                t.save(
+                    call!(r::post_workspaces_id_agent(&ws, &Default::default()).json(payload)),
+                    move |t, v, cx| {
+                        agent_picker::remember(&ws, &machine, &draft, cx);
+                        if let Some(key) = v["session"]["id"].as_str() {
+                            t.visit(format!("/sessions/{key}"))
+                        }
+                    },
+                    cx,
+                );
+            });
+        });
+        if !open {
+            panel = panel.child(action.w_full().max_w(px(420.)).mt(px(16.)));
+            if only {
+                let mut note = format!("on {}", string(online[0], "name"));
+                if quick {
+                    let d = &picker.draft;
+                    note.push_str(" · ");
+                    note.push_str(if d.model.is_empty() {
+                        "default model"
+                    } else {
+                        agent_picker::name_in(&picked.models, &d.model)
+                    });
+                    if !d.effort.is_empty() {
+                        note.push_str(&format!(
+                            " · {}",
+                            agent_picker::name_in(&picked.efforts, &d.effort)
+                        ))
                     }
-                },
-                cx,
+                    note.push_str(" ·");
+                }
+                panel = panel.child(row().gap(px(4.)).child(hint(note, p)).when(quick, |d| {
+                    d.child(
+                        button("change-agent", "Change", p, cx, |t, _, _| {
+                            t.work.set("launch-open", "yes")
+                        })
+                        .child(hint("Change", p).underline()),
+                    )
+                }))
+            }
+            return panel;
+        }
+        let weak = cx.weak_entity();
+        controls = controls
+            .child(
+                Action::Cancel.render("cancel-launch", "Cancel", p, false, move |_, _, cx| {
+                    let _ = weak.update(cx, |t, cx| {
+                        t.work.set("launch-open", "");
+                        t.work.set("allow-install", "");
+                        cx.notify()
+                    });
+                }),
             )
-        }));
+            .child(action);
+        column()
+            .items_center()
+            .w_full()
+            .child(form.when(blocked, |d| d.child(reasons)).child(controls))
     }
-    panel
 }
 #[std::prelude::v1::test]
 fn held_session_and_launch_consent() {

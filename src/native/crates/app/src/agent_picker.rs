@@ -315,6 +315,83 @@ pub fn embedded(panel: &Entity<Picker>, p: Palette, cx: &mut App) -> Div {
         .overflow_hidden()
         .child(panel.clone())
 }
+
+// Stored by the profile's existing asynchronous writer. A weak sender cannot
+// keep the old writer alive while disconnect waits for it to drain.
+#[derive(Default)]
+pub struct Launches {
+    pub data: Value,
+    pub writer: std::sync::Weak<std::sync::mpsc::Sender<crate::drafts::Write>>,
+}
+impl Global for Launches {}
+impl Launches {
+    fn record(&mut self, workspace: &str, machine: &str, pick: &Pick) {
+        if workspace.is_empty() || machine.is_empty() || pick.agent.is_empty() {
+            return;
+        }
+        let row = &mut self.data["workspaces"][workspace];
+        row["machine"] = json!(machine);
+        row["agent"] = json!(pick.agent);
+        row["choices"][&pick.agent] = json!([pick.model, pick.effort, pick.compact]);
+        self.data["defaults"][&pick.agent] = json!([pick.model, pick.effort, pick.compact]);
+    }
+    fn choices(&self, ws: &str) -> HashMap<String, Pick> {
+        let mut choices = HashMap::new();
+        for map in [
+            &self.data["defaults"],
+            &self.data["workspaces"][ws]["choices"],
+        ] {
+            for (id, v) in map.as_object().into_iter().flatten() {
+                let field = |i: usize| v[i].as_str().unwrap_or_default().to_owned();
+                choices.insert(
+                    id.clone(),
+                    Pick {
+                        agent: id.clone(),
+                        model: field(0),
+                        effort: field(1),
+                        compact: field(2),
+                        mode: String::new(),
+                    },
+                );
+            }
+        }
+        choices
+    }
+}
+pub fn remember(ws: &str, machine: &str, pick: &Pick, cx: &mut App) {
+    if cx.has_global::<Launches>() {
+        let history = cx.global_mut::<Launches>();
+        history.record(ws, machine, pick);
+        if let Some(writer) = history.writer.upgrade() {
+            let _ = writer.send(crate::drafts::Write::Draft(
+                "agent-launches".into(),
+                history.data.to_string(),
+            ));
+        }
+    }
+}
+pub fn last_machine<'a>(ws: &str, cx: &'a App) -> &'a str {
+    cx.try_global::<Launches>()
+        .and_then(|h| h.data["workspaces"][ws]["machine"].as_str())
+        .unwrap_or_default()
+}
+#[std::prelude::v1::test]
+fn recall_is_scoped_and_excludes_permissions_and_mode() {
+    let mut h = Launches::default();
+    let mut d = Pick {
+        agent: "a".into(),
+        model: "old".into(),
+        mode: "full".into(),
+        ..Default::default()
+    };
+    h.record("x", "one", &d);
+    d.model = "new".into();
+    h.record("y", "two", &d);
+    assert_eq!(h.choices("x")["a"].model, "old");
+    assert_eq!(h.choices("z")["a"].model, "new");
+    assert_eq!(h.choices("x")["a"].mode, "");
+    assert_eq!(h.data["workspaces"]["x"]["machine"], "one");
+}
 impl EventEmitter<Event> for Picker {}
 pub struct Picker {
     pub workspace: String,
@@ -350,6 +427,20 @@ impl Picker {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut remembered = HashMap::new();
+        if purpose == Purpose::Launch
+            && let Some(history) = cx.try_global::<Launches>()
+        {
+            remembered = history.choices(&workspace);
+            if draft.agent.is_empty() {
+                let id = history.data["workspaces"][&workspace]["agent"]
+                    .as_str()
+                    .unwrap_or(TERMINAL);
+                if let Some(saved) = remembered.get(id) {
+                    draft = saved.clone()
+                }
+            }
+        }
         if draft.agent.is_empty() {
             draft.agent = attached
                 .first()
@@ -410,7 +501,7 @@ impl Picker {
             reports: HashMap::new(),
             fetching: HashSet::new(),
             compact: None,
-            remembered: HashMap::new(),
+            remembered,
         };
         picker.lookup(cx);
         picker
@@ -424,6 +515,7 @@ impl Picker {
         };
         let space = self.workspace.clone();
         let machine = self.machine.clone();
+        let launch = self.purpose == Purpose::Launch;
         let registry = self.registry.is_empty() || self.purpose == Purpose::Launch;
         self.checking = true;
         cx.spawn(async move |this, cx| {
@@ -435,7 +527,7 @@ impl Picker {
                         .build()
                         .unwrap()
                         .block_on(async {
-                            let sessions = if space.is_empty() {
+                            let sessions = if launch || space.is_empty() {
                                 None
                             } else {
                                 api::get_workspaces_id_session(&space).send(&api).await.ok()
@@ -452,7 +544,7 @@ impl Picker {
                                 .ok()
                                 .and_then(|r| r.machines)
                                 .unwrap_or_default();
-                            let id = if machine.is_empty() {
+                            let id = if !launch && machine.is_empty() {
                                 crate::worker::machine(&sessions, &machines).unwrap_or_default()
                             } else {
                                 machine
@@ -532,6 +624,9 @@ impl Picker {
         self.reports.remove(&self.draft.agent);
         self.load_models(cx);
         cx.notify()
+    }
+    pub fn checking_launch(&self) -> bool {
+        self.checking || self.draft.agent != TERMINAL && self.fetching.contains(&self.draft.agent)
     }
     pub fn needs_sign_in(&self) -> bool {
         self.draft.agent != TERMINAL

@@ -230,6 +230,7 @@ impl Desktop {
                         .retain(|a| a != "teams" && a != "projects");
                 }
                 self.connection.linked_addons = linked;
+                cx.set_global(drafts.launches());
                 self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
                 if let Some((profile, path)) = self.connection.resume.take()
@@ -332,6 +333,9 @@ impl Desktop {
                 self.close_guest(cx);
                 if cx.has_global::<terminal::SessionClient>() {
                     cx.remove_global::<terminal::SessionClient>();
+                    if cx.has_global::<crate::agent_picker::Launches>() {
+                        cx.remove_global::<crate::agent_picker::Launches>();
+                    }
                 }
                 self.dismiss();
                 if expired {

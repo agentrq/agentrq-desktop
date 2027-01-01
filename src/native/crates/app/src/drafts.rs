@@ -83,7 +83,7 @@ impl Saved {
     }
 }
 
-enum Write {
+pub(crate) enum Write {
     Draft(String, String),
     Queue(String, Vec<Saved>),
 }
@@ -92,7 +92,7 @@ enum Write {
 pub struct Drafts {
     initial: BTreeMap<String, String>,
     queues: BTreeMap<String, Vec<Value>>,
-    writer: Option<mpsc::Sender<Write>>,
+    writer: Option<std::sync::Arc<mpsc::Sender<Write>>>,
     join: Option<thread::JoinHandle<()>>,
 }
 impl Drop for Drafts {
@@ -161,8 +161,22 @@ impl Drafts {
         Self {
             initial,
             queues,
-            writer: Some(writer),
+            writer: Some(writer.into()),
             join: Some(join),
+        }
+    }
+    pub fn launches(&self) -> crate::agent_picker::Launches {
+        crate::agent_picker::Launches {
+            data: self
+                .initial
+                .get("agent-launches")
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default(),
+            writer: self
+                .writer
+                .as_ref()
+                .map(std::sync::Arc::downgrade)
+                .unwrap_or_default(),
         }
     }
     pub fn take(&mut self, k: &Key) -> Option<String> {
