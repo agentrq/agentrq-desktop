@@ -128,8 +128,44 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         p.tabs(&tabs, tab, body, cx),
     )
 }
+fn open_file(p: &mut Page, path: Option<String>, cx: &mut Ctx<Page>) {
+    if p.edited("content", cx) || p.edited("path", cx) {
+        p.choices.insert(
+            "discard".into(),
+            path.map_or_else(|| "back".into(), |s| format!("file:{s}")),
+        );
+        return;
+    }
+    p.fields.clear();
+    match path {
+        Some(path) => {
+            p.choices.insert("path".into(), path);
+        }
+        None => {
+            p.choices.clear();
+            p.refresh()
+        }
+    }
+}
 fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(12.));
+    if let Some(target) = p.choices.get("discard").cloned() {
+        let form = col()
+            .gap(px(16.))
+            .child(p.help("Your changes to the current file have not been saved."))
+            .child(
+                row()
+                    .child(p.button("Keep editing", cx, |p, _, _| {
+                        p.choices.remove("discard");
+                    }))
+                    .child(p.button("Discard changes", cx, move |p, _, cx| {
+                        p.choices.remove("discard");
+                        p.fields.clear();
+                        open_file(p, target.strip_prefix("file:").map(str::to_string), cx)
+                    })),
+            );
+        return super::team_projects::dialog(p, "Discard changes?", form, cx);
+    }
     if let Some(skill) = p.choices.get("skill").cloned() {
         let Some(data) = p.read(
             &format!("skill-{skill}"),
@@ -144,21 +180,17 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
             return p.wait(cx);
         };
         b = b
-            .child(p.button("Back", cx, |p, _, _| {
-                p.choices.clear();
-                p.refresh()
-            }))
+            .child(p.button("Back", cx, |p, _, cx| open_file(p, None, cx)))
             .child(p.heading(s(&data["skill"]["name"]).to_owned()));
         for f in list(&data["skill"]["files"]) {
             let path = s(&f["path"]).to_owned();
             let skill = skill.clone();
             let del = path.clone();
-            b=b.child(row().child(p.button(&path.clone(),cx,move|p,_,_|{p.fields.clear();p.choices.insert("path".into(),path.clone());}))
+            b=b.child(row().child(p.button(&path.clone(),cx,move|p,_,cx|open_file(p,Some(path.clone()),cx)))
        .when(del!="SKILL.md",|d|d.child(p.confirm("Delete file",&format!("delete-{del}"),cx,move|p,cx|p.run(request!(r::delete_teams_team_id_team_workspaces_team_workspace_id_skills_skill_id_files_path(&p.segment(2),&p.segment(4),&skill,&del)),done,cx)))));
         }
-        b = b.child(p.button("Add file", cx, |p, _, _| {
-            p.fields.clear();
-            p.choices.insert("path".into(), String::new());
+        b = b.child(p.button("Add file", cx, |p, _, cx| {
+            open_file(p, Some(String::new()), cx)
         }));
         if let Some(path) = p.choices.get("path").cloned() {
             let file = if path.is_empty() {
@@ -168,8 +200,8 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
                 file["file"].clone()
             };
             let skill = skill.clone();
-            b=b.child(p.field("path","File path",&path,cx)).child(p.area("content","Contents",s(&file["content"]),cx))
-        .child(row().child(p.button("Cancel",cx,|p,_,_|{p.choices.remove("path");p.fields.clear()})).child(p.button("Reload",cx,|p,_,_|p.refresh()))
+            b=b.child(p.field("path","File path",&path,cx)).child(p.input("content","Contents",s(&file["content"]),ui::editor::Mode::TextArea(16),cx))
+        .child(row().child(p.button("Cancel",cx,|p,_,cx|open_file(p,None,cx))).child(p.button("Reload",cx,|p,_,cx|{let path=p.choices.get("path").cloned();p.data.as_object_mut().unwrap().retain(|key,_|!key.starts_with("file-"));open_file(p,path,cx)}))
         .child(p.button("Save",cx,move|p,_,cx|{
             let Some(path)=p.required("path",cx)else{return};
             let mut body=json!({"content":p.fields["content"].read(cx).value()});
@@ -199,14 +231,35 @@ fn skills(p: &mut Page, team: &str, ws: &str, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
+    b=b.child(p.heading(format!("Team skills · {}",list(&data["skills"]).len()))).child(p.help("Everyone in this team can read and change these skills. Each workspace chooses which ones its agents use."));
     if list(&data["skills"]).is_empty() {
         b = b.child(p.help("No skills yet."))
     }
     for item in list(&data["skills"]) {
         let id = s(&item["id"]).to_owned();
-        b = b.child(p.button(s(&item["name"]), cx, move |p, _, _| {
-            p.choices.insert("skill".into(), id.clone());
-        }))
+        let files = item["fileCount"].as_u64().unwrap_or_default();
+        let size = item["totalBytes"].as_u64().unwrap_or_default();
+        b = b.child(
+            col()
+                .gap(px(6.))
+                .py(px(12.))
+                .border_t_1()
+                .border_color(gpui::rgb(p.p.line))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(p.button(s(&item["name"]), cx, move |p, _, _| {
+                            p.set_mode("");
+                            p.choices.insert("skill".into(), id.clone());
+                            p.choices.insert("path".into(), "SKILL.md".into());
+                        }))
+                        .child(p.help(format!(
+                            "{files} {} · {size} bytes",
+                            if files == 1 { "file" } else { "files" }
+                        ))),
+                )
+                .child(p.help(s(&item["description"]).to_owned())),
+        )
     }
     b = b.child(
         row()

@@ -704,6 +704,57 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         }
         return t.pending(p);
     };
+    let giving = t.work.get("give-skill").to_string();
+    let teams = list(&data["team"], "teamWorkspaces");
+    if !giving.is_empty()
+        && !teams.is_empty()
+        && list(&data, "skills")
+            .iter()
+            .any(|skill| skill["name"] == giving)
+    {
+        let selected = t
+            .work
+            .or("give-target", string(&teams[0], "id"))
+            .to_string();
+        let mut dialog=card(p).id("give-skill").role(Role::Dialog).aria_label("Give to team").w_full().max_w(px(480.)).gap(px(16.)).p(px(24.))
+            .child(caption("Give to team",p)).child(hint(format!("{giving} moves out of your skills and belongs to the team workspace. Every teammate can then read and change it."),p));
+        for team in teams {
+            let id = string(team, "id").to_owned();
+            let title = format!("{} · {}", string(team, "name"), string(team, "teamName"));
+            dialog = dialog.child(chip(title, id == selected, p, cx, move |t, _, _| {
+                t.work.set("give-target", &id)
+            }));
+        }
+        let ws = s.ws.clone();
+        return column().items_center().child(
+            dialog.child(
+                actions()
+                    .child(chip("Cancel", false, p, cx, |t, _, _| {
+                        t.work.set("give-skill", "")
+                    }))
+                    .child(chip("Give", true, p, cx, move |t, _, cx| {
+                        if selected.is_empty() {
+                            return;
+                        }
+                        t.save(
+                            call!(
+                                r::post_workspaces_id_skills_name_give(
+                                    &ws,
+                                    &giving,
+                                    &Default::default()
+                                )
+                                .json(&json!({"teamWorkspaceId":selected}))
+                            ),
+                            |t, _, _| {
+                                t.work.set("give-skill", "");
+                                t.toast = Some("Skill given to the team.".into())
+                            },
+                            cx,
+                        )
+                    })),
+            ),
+        );
+    }
     let mut d = column().gap(px(16.)).flex_shrink_0();
     if !s.team.is_empty() {
         s.ws = string(&data, "workspace").into();
@@ -815,32 +866,13 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 .opacity(if t.work.saving { 0.3 } else { 1. })
                 .tooltip(ui::tooltip::title(title)),
             );
-            for team in list(&data["team"], "teamWorkspaces") {
-                let (ws, n, id) = (
-                    s.ws.clone(),
-                    name.to_string(),
-                    string(team, "id").to_owned(),
-                );
-                tools = tools.child(chip(
-                    format!("Give to {}", string(team, "name")),
-                    false,
-                    p,
-                    cx,
-                    move |t, _, cx| {
-                        t.save(
-                            call!(
-                                r::post_workspaces_id_skills_name_give(
-                                    &ws,
-                                    &n,
-                                    &Default::default()
-                                )
-                                .json(&json!({"teamWorkspaceId":id}))
-                            ),
-                            saved,
-                            cx,
-                        )
-                    },
-                ))
+            let teams = list(&data["team"], "teamWorkspaces");
+            if !teams.is_empty() {
+                let name = name.to_owned();
+                tools = tools.child(chip("Give to team", false, p, cx, move |t, _, _| {
+                    t.work.set("give-skill", &name);
+                    t.work.set("give-target", "");
+                }));
             }
         }
         d = d.child(
@@ -855,33 +887,90 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 )),
         )
     }
-    for skill in list(&data["team"], "skills") {
+    let shared = list(&data["team"], "skills");
+    if !list(&data["team"], "teamWorkspaces").is_empty() {
+        d=d.child(column().gap(px(4.)).child(caps("Team skills",p.muted)).child(hint("Skills the team owns. Turn one on for this workspace's agents to see and improve it.",p)));
+        if shared.is_empty() {
+            d = d.child(hint("No team skills yet.", p))
+        }
+    }
+    for skill in shared {
+        let name = string(skill, "name").to_string();
+        let description = string(skill, "description");
+        if !format!("{name} {description}")
+            .to_lowercase()
+            .contains(&filter)
+        {
+            continue;
+        }
         any = true;
         let (ws, id, on) = (
             s.ws.clone(),
             string(skill, "id").to_string(),
             skill["on"] == true,
         );
-        d = d.child(chip(
-            format!(
-                "{} · {}",
-                string(skill, "teamWorkspaceName"),
-                string(skill, "name")
-            ),
-            on,
-            p,
-            cx,
-            move |t, _, cx| {
-                t.save(
-                    call!(
-                        r::put_workspaces_id_team_skills_skill_id(&ws, &id, &Default::default())
-                            .json(&json!({"on":!on}))
-                    ),
-                    saved,
-                    cx,
-                )
-            },
-        ))
+        let switch = ui::forms::Toggle::Switch
+            .render(
+                format!("team-skill-{id}"),
+                &name,
+                on,
+                p,
+                cx.processor(move |t, next: bool, _, cx| {
+                    t.save(
+                        call!(
+                            r::put_workspaces_id_team_skills_skill_id(
+                                &ws,
+                                &id,
+                                &Default::default()
+                            )
+                            .json(&json!({"on":next}))
+                        ),
+                        saved,
+                        cx,
+                    )
+                }),
+            )
+            .aria_label(format!("On in this workspace: {name}"));
+        let mut item = column()
+            .id(format!("team-{}", string(skill, "id")))
+            .py(px(12.))
+            .gap(px(6.))
+            .border_t_1()
+            .border_color(rgb(p.line))
+            .child(
+                row()
+                    .justify_between()
+                    .child(switch)
+                    .child(hint(string(skill, "teamWorkspaceName").to_owned(), p)),
+            )
+            .child(hint(description.to_owned(), p));
+        if skill["clash"] == true {
+            let ws = s.ws.clone();
+            item = item.child(
+                actions()
+                    .child(
+                        hint(format!("Your own skill {name} is used instead."), p)
+                            .text_color(rgb(0xd97706)),
+                    )
+                    .when(on, |d| {
+                        d.child(chip("Use the team’s", false, p, cx, move |t, _, cx| {
+                            t.save(
+                                call!(
+                                    r::patch_workspaces_id_skills_name(
+                                        &ws,
+                                        &name,
+                                        &Default::default()
+                                    )
+                                    .json(&json!({"enabled":false}))
+                                ),
+                                saved,
+                                cx,
+                            )
+                        }))
+                    }),
+            );
+        }
+        d = d.child(item)
     }
     if !any {
         d = d.child(column().gap(px(4.)).p(px(24.)).bg(if t.dark{rgba(0x27272a80)}else{rgb(0xf9fafb)}).border_1().border_color(rgb(p.line)).rounded(px(4.)).text_center()

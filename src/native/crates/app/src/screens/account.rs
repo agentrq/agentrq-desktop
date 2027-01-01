@@ -446,6 +446,13 @@ impl Page {
             .retain(|k, _| k == "user");
     }
     fn failed(&mut self, error: Error) {
+        if crate::router::resolve(&self.path).main == "AV009"
+            && let Error::Http(status, body) = &error
+            && let Some(title) = super::invitation_accept::refusal(*status as u16, body)
+        {
+            self.data["refusal"] = json!({"title":title,"message":explain(error)});
+            return;
+        }
         if matches!(&error, Error::Http(409, body) if body["conflict"] == true) {
             // Fetch a fresh version and its lists. Never replay a write, or
             // carry a destructive confirmation over to the new version.
@@ -623,7 +630,10 @@ mod tests {
             p.set_mode("edit");
             p.field("name", "Team name", "First", cx);
             p.area("description", "Description", "Old", cx);
+            assert!(!p.edited("name", cx));
+            assert!(!p.edited("missing", cx));
             p.fields["name"].update(cx, |e, cx| e.set_value("My draft", cx));
+            assert!(p.edited("name", cx));
             for error in [
                 Error::Timeout,
                 Error::Http(400, json!({"error":"Rejected"})),
@@ -786,7 +796,7 @@ impl Page {
     pub fn area(&mut self, key: &str, label: &str, value: &str, cx: &mut Context<Self>) -> Div {
         self.input(key, label, value, ui::editor::Mode::TextArea(6), cx)
     }
-    fn input(
+    pub(super) fn input(
         &mut self,
         key: &str,
         label: &str,
@@ -844,6 +854,13 @@ impl Page {
             .when(conflict, |d| {
                 d.child(self.help(format!("Current server value · {value}")))
             })
+    }
+    pub(super) fn edited(&self, key: &str, cx: &Context<Self>) -> bool {
+        self.fields.get(key).is_some_and(|editor| {
+            self.originals
+                .get(key)
+                .is_some_and(|original| original != editor.read(cx).value())
+        })
     }
     pub fn value(&self, key: &str, cx: &Context<Self>) -> String {
         self.fields

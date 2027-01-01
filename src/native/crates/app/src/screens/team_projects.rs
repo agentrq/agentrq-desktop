@@ -545,11 +545,13 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .tab_stop(true)
                 .role(Role::Button)
                 .aria_label("New project")
-                .tooltip(ui::tooltip::title(if cap(&p.data["projects"]["caps"]).is_some() {
-                    "Project limit reached"
-                } else {
-                    "New project"
-                }))
+                .tooltip(ui::tooltip::title(
+                    if cap(&p.data["projects"]["caps"]).is_some() {
+                        "Project limit reached"
+                    } else {
+                        "New project"
+                    },
+                ))
                 .cursor_pointer()
                 .h(px(32.))
                 .flex()

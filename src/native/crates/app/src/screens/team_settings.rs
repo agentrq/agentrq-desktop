@@ -21,10 +21,11 @@ fn send(p: &mut Page, mail: String, cx: &mut Ctx<Page>) {
             r::post_teams_team_id_invitations(&team, &Default::default())
                 .json(&json!({"email":mail,"version":version}))
         ),
-        |p, v, _| {
+        move |p, v, _| {
             p.refresh();
             if let Some(link) = v["link"].as_str() {
-                p.data["link"] = json!(link)
+                p.data["link"] = json!({"link":link,"email":mail,"sent":v["emailSent"]});
+                p.mode = "invite-link".into()
             }
         },
         cx,
@@ -205,6 +206,33 @@ fn invitation_note(i: &Value, members: &[Value], now: i64) -> String {
 }
 
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
+    if let Some(link) = p.data["link"]["link"].as_str() {
+        let email = s(&p.data["link"]["email"]);
+        let message = if p.data["link"]["sent"] == true {
+            format!("We emailed {email}. You can also share this link.")
+        } else {
+            format!("No email was sent. Share this link with {email}.")
+        };
+        return p.center(
+            col().child(
+                col()
+                    .gap(px(16.))
+                    .id("invite-link")
+                    .role(Role::Dialog)
+                    .aria_label("Invitation link")
+                    .child(p.title("Invitation link"))
+                    .child(p.help(format!(
+                        "{message} It works once, for that email, for 7 days."
+                    )))
+                    .child(p.help(link.to_string()))
+                    .child(
+                        row()
+                            .child(p.copy("Copy link", link.into(), cx))
+                            .child(p.button("Done", cx, |p, _, _| p.refresh())),
+                    ),
+            ),
+        );
+    }
     let team = p.segment(2);
     let Some(data) = p.read(
         "team",
@@ -339,9 +367,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     )
                     .child(p.button("Send", cx, |p, _, cx| invite(p, cx))),
             );
-            if let Some(link) = p.data["link"].as_str() {
-                b = b.child(p.copy("Copy invitation link", link.into(), cx))
-            }
+
             if list(&pending["invitations"]).is_empty() {
                 b = b.child(p.help("No invitation waiting for an answer."))
             }

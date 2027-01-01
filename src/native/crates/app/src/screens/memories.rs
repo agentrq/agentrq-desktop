@@ -105,19 +105,98 @@ pub(super) fn render(t: &mut Desktop, ws: &str, p: Palette, cx: &mut Cx) -> Div 
     let mut body=column().gap(px(8.)).child(caps("Workspace Memory",p.muted).font_weight(FontWeight::BOLD))
         .child(hint("What agents working here have written down for the next one. They read MEMORY.md first, which indexes the rest. Every agent in this workspace shares them.",p));
     if !list(&data, "peers").is_empty() {
-        let mut sources = actions().child(link("This workspace", url(ws, "", "memory.md"), p, cx));
-        for peer in list(&data, "peers") {
+        let peers = list(&data, "peers");
+        let mut sources = actions()
+            .id("memory-sources")
+            .role(Role::TabList)
+            .aria_label("Whose memory");
+        for (index, peer) in std::iter::once(&Value::Null).chain(peers).enumerate() {
             let peer_id = string(peer, "workspaceId");
-            if !peer_id.is_empty() {
-                sources = sources.child(link(
-                    string(peer, "name"),
-                    url(ws, peer_id, "memory.md"),
+            let mine = index == 0;
+            if !mine && peer_id.is_empty() {
+                continue;
+            }
+            let name = if mine {
+                "Yours"
+            } else {
+                peer["name"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("A member")
+            };
+            let path = url(ws, peer_id, "memory.md");
+            let active = peer_id == src;
+            sources = sources.child(
+                button(
+                    format!("source-{peer_id}"),
+                    name.to_owned(),
                     p,
                     cx,
-                ))
-            }
+                    move |t, _, _| t.visit(path.clone()),
+                )
+                .role(Role::Tab)
+                .aria_selected(active)
+                .on_key_down(ui::rows::tab_arrows(index, peers.len() + 1))
+                .px(px(8.))
+                .py(px(4.))
+                .gap(px(6.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(if active { p.ink } else { p.line }))
+                .when(active, |d| d.bg(rgb(p.ink)))
+                .when(!mine, |d| {
+                    d.child(ui::rows::avatar(
+                        name,
+                        p,
+                        18.,
+                        t.picture(string(peer, "picture")),
+                    ))
+                })
+                .child(
+                    text(
+                        name.to_owned(),
+                        11.,
+                        16.,
+                        if active { p.stage } else { p.button },
+                    )
+                    .font_weight(FontWeight::BOLD),
+                ),
+            );
         }
-        body = body.child(sources)
+        body = body.child(sources);
+        if !src.is_empty()
+            && let Some(peer) = peers.iter().find(|v| v["workspaceId"] == src)
+            && let Some(user) = peer["userId"].as_str()
+        {
+            let (ws, user) = (ws.to_owned(), user.to_owned());
+            let name = peer["name"].as_str().unwrap_or("this member");
+            let on = peer["included"] == true;
+            let label = if on {
+                format!("Your agent reads {name}’s memory.")
+            } else {
+                format!("Your agent leaves {name}’s memory out.")
+            };
+            body = body.child(ui::forms::Toggle::Switch.render(
+                "include-memory",
+                &label,
+                on,
+                p,
+                cx.processor(move |t, next: bool, _, cx| {
+                    t.save(
+                        call!(
+                            r::put_workspaces_id_teammate_memories_user_id(
+                                &ws,
+                                &user,
+                                &Default::default()
+                            )
+                            .json(&json!({"included":next}))
+                        ),
+                        saved,
+                        cx,
+                    );
+                }),
+            ))
+        }
     }
     if list(&data, "names").is_empty() {
         return body.child(column().gap(px(4.)).when(!t.work.compact,|d|d.p(px(24.)).rounded(px(4.)).border_1().border_color(rgb(p.line)).bg(if t.dark{rgba(0x27272a80)}else{rgb(0xf9fafb)}).text_center())
