@@ -375,6 +375,9 @@ impl Select {
     }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = e.keystroke.key.as_str();
+        if self.searchable() && e.keystroke.modifiers != gpui::Modifiers::default() {
+            return;
+        }
         if !self.picker.open {
             if !matches!(k, "up" | "down") {
                 return;

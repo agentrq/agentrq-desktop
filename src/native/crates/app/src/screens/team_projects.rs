@@ -618,7 +618,9 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 }
                 "escape" if typing => w.blur(cx),
                 "escape" | "/" if !typing => w.focus(&focus, cx),
-                "down" if shown > 0 => w.focus_next(cx),
+                "down" if shown > 0 && e.keystroke.modifiers == gpui::Modifiers::default() => {
+                    w.focus_next(cx)
+                }
                 "up" if !typing => w.focus_prev(cx),
                 "c" if !typing
                     && !e.keystroke.modifiers.control

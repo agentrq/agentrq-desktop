@@ -277,6 +277,14 @@ impl Editor {
         let key = k.key.as_str();
         let m = k.modifiers;
         let options = self.options();
+        // Single-line searches leave plain vertical arrows to their result list.
+        if self.mode == Mode::Field
+            && options.is_empty()
+            && matches!(key, "up" | "down")
+            && m == Modifiers::default()
+        {
+            return;
+        }
         if self.menu.take().is_some() && key == "escape" {
             cx.notify()
         } else if let Some(cmd) = command(k, mac).filter(|_| {

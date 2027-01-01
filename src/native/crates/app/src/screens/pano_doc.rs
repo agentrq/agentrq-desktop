@@ -2220,7 +2220,7 @@ impl Desktop {
             let cmd=e.keystroke.modifiers.platform || e.keystroke.modifiers.control;
             if cmd && key=="enter" {
                 t.post_comment(submit.clone(),cx)
-            } else if !cmd && let Some(index)=selected {
+            } else if e.keystroke.modifiers==gpui::Modifiers::default() && let Some(index)=selected {
                 match key {
                     "up"|"down"|"escape" => t.article().mention.navigate(key,options.len()),
                     "enter"|"tab" => t.pages.notes.set(&id,"Comment",&options[index].1,cx),

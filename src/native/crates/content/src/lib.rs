@@ -54,6 +54,8 @@ struct Selection {
     anchor: usize,
     end: usize,
     drag: bool,
+    origin: Range<usize>,
+    clicks: usize,
     /// One view draws several documents, which share its focus: the offsets
     /// are in this one, and so is the text a copy takes.
     document: u64,
@@ -66,6 +68,19 @@ struct Copyable {
     controls: Vec<Range<usize>>,
 }
 impl Selection {
+    fn extend(&mut self, at: usize, cx: &App) {
+        let end = ui::editor::click_range(&self.text.plain, at, self.clicks);
+        (self.anchor, self.end) = if end.start < self.origin.start {
+            (self.origin.end, end.start)
+        } else {
+            (self.origin.start, end.end)
+        };
+        #[cfg(target_os = "linux")]
+        if !self.range().is_empty() {
+            let value = selected_text(&self.text.plain, self.range(), &self.text.controls);
+            cx.write_to_primary(ClipboardItem::new_string(value))
+        }
+    }
     fn range(&self) -> Range<usize> {
         self.anchor.min(self.end)..self.anchor.max(self.end)
     }
@@ -508,22 +523,27 @@ impl Document {
         root.on_mouse_down(MouseButton::Left, move |e, w, cx| {
             focus.focus(w, cx);
             let anchor = begin(e.position);
-            *down.borrow_mut() = Selection {
+            let origin = ui::editor::click_range(&text.plain, anchor, e.click_count);
+            let mut selection = down.borrow_mut();
+            *selection = Selection {
                 anchor,
                 end: anchor,
+                clicks: e.click_count,
+                origin,
                 drag: true,
                 document: id,
                 text: text.clone(),
             };
+            selection.extend(anchor, cx);
             w.refresh()
         })
-        .on_mouse_move(move |e, w, _| {
+        .on_mouse_move(move |e, w, cx| {
             let mut selection = drag.borrow_mut();
             if selection.drag
                 && selection.document == id
                 && e.pressed_button == Some(MouseButton::Left)
             {
-                selection.end = hit(e.position);
+                selection.extend(hit(e.position), cx);
                 w.refresh()
             }
         })
@@ -718,5 +738,17 @@ mod view_tests {
         );
         cx.run_until_parked();
         assert_eq!(copy(cx, "ctrl-c").as_deref(), Some("alpha"));
+        for (count, expected) in [(2, "bravo"), (3, "bravo omega")] {
+            let position = point(px(6.), px(110.));
+            cx.simulate_event(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Default::default(),
+                click_count: count,
+                first_mouse: false,
+            });
+            cx.simulate_mouse_up(position, MouseButton::Left, Default::default());
+            assert_eq!(copy(cx, "cmd-c").as_deref(), Some(expected));
+        }
     }
 }
