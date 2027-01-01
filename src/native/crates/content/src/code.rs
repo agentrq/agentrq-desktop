@@ -5,7 +5,12 @@
 use super::{Line, Page, View};
 use crate::markdown::Style;
 use gpui::{prelude::*, *};
-use std::sync::LazyLock;
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    sync::{LazyLock, mpsc::RecvTimeoutError},
+    time::{Duration, Instant},
+};
 use syntect::{
     easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings,
 };
@@ -213,7 +218,10 @@ impl Page<'_> {
         let mut expand = None;
         if preview_language(lang, &raw.text, v.pano, v.workspace_document) {
             if !show_raw {
-                drawing = cached_diagram(lang, &raw.text, dark);
+                match cached_diagram(lang, &raw.text, dark) {
+                    Slot::Drawn(drawn) => drawing = drawn,
+                    Slot::Drawing => actions = actions.child(Redraw),
+                }
             }
             let state = modes.clone();
             actions = actions.child(ui::forms::segmented(
@@ -450,33 +458,128 @@ fn json_preserves_tokens() {
 }
 
 type Drawing = (std::sync::Arc<Image>, f32, f32);
-fn cached_diagram(lang: &str, source: &str, dark: bool) -> Option<Drawing> {
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
-    if source.len() > crate::preview::LIMIT {
-        return None;
+#[derive(Clone)]
+enum Slot {
+    /// Ready, or None when only the source can be shown.
+    Drawn(Option<Drawing>),
+    Drawing,
+}
+/// Paints its view again shortly, to pick up a drawing that was not ready.
+#[derive(IntoElement)]
+struct Redraw;
+impl RenderOnce for Redraw {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let view = w.current_view();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(SOON).await;
+            cx.update(|cx| cx.notify(view));
+        })
+        .detach();
+        div()
     }
-    thread_local! {static CACHE:RefCell<VecDeque<(String,String,bool,Option<Drawing>)>>=const{RefCell::new(VecDeque::new())};}
+}
+/// How long a frame waits for a new drawing. Most are ready by then, and the
+/// message does not change under the reader.
+const SOON: Duration = Duration::from_millis(150);
+
+struct Cached {
+    lang: String,
+    source: String,
+    dark: bool,
+    used: Instant,
+    state: std::result::Result<Option<Drawing>, crate::diagram::Drawn>,
+}
+/// Forget drawings no longer on screen beyond the newest few. One message can
+/// show more than that: dropping those would draw them again on every frame.
+fn forget(cache: &mut VecDeque<Cached>, now: Instant) {
+    let mut kept = 0;
+    cache.retain(|c| {
+        kept += 1;
+        kept < 8 || now.duration_since(c.used) < Duration::from_secs(10)
+    });
+}
+fn cached_diagram(lang: &str, source: &str, dark: bool) -> Slot {
+    thread_local! {static CACHE:RefCell<VecDeque<Cached>>=const{RefCell::new(VecDeque::new())};}
+    let image = |png: Vec<u8>| {
+        let size = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap()) as f32 / 2.;
+        let (w, h) = (size(16), size(20));
+        (
+            std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, png)),
+            w,
+            h,
+        )
+    };
+    let now = Instant::now();
     CACHE.with_borrow_mut(|cache| {
-        if let Some((_, _, _, value)) = cache
+        let found = cache
             .iter()
-            .find(|(l, s, d, _)| l == lang && s == source && *d == dark)
-        {
-            return value.clone();
+            .position(|c| c.lang == lang && c.source == source && c.dark == dark);
+        let (at, wait) = match found {
+            Some(at) => (at, Duration::ZERO),
+            None => {
+                let Some(drawn) = crate::diagram::start(lang, source, dark) else {
+                    return Slot::Drawn(None);
+                };
+                forget(cache, now);
+                cache.push_front(Cached {
+                    lang: lang.into(),
+                    source: source.into(),
+                    dark,
+                    used: now,
+                    state: Err(drawn),
+                });
+                (0, SOON)
+            }
+        };
+        let entry = &mut cache[at];
+        entry.used = now;
+        if let Err(drawn) = &entry.state {
+            match drawn.recv_timeout(wait) {
+                Err(RecvTimeoutError::Timeout) => return Slot::Drawing,
+                done => entry.state = Ok(done.ok().flatten().map(image)),
+            }
         }
-        let drawing = crate::diagram::raster(lang, source, dark).map(|png| {
-            let size = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap()) as f32 / 2.;
-            let (w, h) = (size(16), size(20));
-            (
-                std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, png)),
-                w,
-                h,
-            )
-        });
-        cache.truncate(7);
-        cache.push_front((lang.into(), source.into(), dark, drawing.clone()));
-        drawing
+        Slot::Drawn(entry.state.as_ref().ok().cloned().flatten())
     })
+}
+#[::core::prelude::v1::test]
+fn a_slow_diagram_does_not_hold_the_frame() {
+    let slow = format!(
+        "sequenceDiagram\n{}A->>B: x\n{}",
+        "opt\n".repeat(600),
+        "end\n".repeat(600)
+    );
+    let start = Instant::now();
+    assert!(matches!(
+        cached_diagram("mermaid", &slow, false),
+        Slot::Drawing
+    ));
+    // Asked again on the next frame it does not wait, nor start over.
+    for _ in 0..50 {
+        cached_diagram("mermaid", &slow, false);
+    }
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(matches!(
+        cached_diagram("d2", "a", false),
+        Slot::Drawn(None)
+    ));
+}
+#[::core::prelude::v1::test]
+fn drawings_on_screen_are_kept() {
+    let start = Instant::now();
+    let entry = |used| Cached {
+        lang: "math".into(),
+        source: "x".into(),
+        dark: false,
+        used,
+        state: Ok(None),
+    };
+    let mut cache: VecDeque<_> = (0..20).map(|_| entry(start)).collect();
+    forget(&mut cache, start + Duration::from_secs(1));
+    assert_eq!(cache.len(), 20);
+    cache[15].used = start + Duration::from_secs(60);
+    forget(&mut cache, start + Duration::from_secs(61));
+    assert_eq!(cache.len(), 8);
 }
 
 fn preview_language(lang: &str, text: &str, pano: bool, workspace_document: bool) -> bool {

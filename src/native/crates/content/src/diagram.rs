@@ -4,13 +4,72 @@
 
 //! Rasterize locally. Only pixels leave the renderer, never a user-supplied SVG.
 use resvg::{tiny_skia, usvg};
-use std::sync::LazyLock;
+use std::{
+    sync::{Arc, LazyLock, Mutex, mpsc},
+    time::Duration,
+};
 
-/// Render a supported diagram or formula to PNG, returning None for a source fallback.
-pub fn raster(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
-    if source.len() > crate::preview::LIMIT || source.trim().is_empty() {
+/// The renderers recurse for every nested block, and running out of stack ends
+/// the process. Enough for a source of nothing but openings in a debug build;
+/// only the part used is ever backed by memory.
+const STACK: usize = 512 << 20;
+/// How long `raster` waits before the source is shown instead.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A drawing under way: a PNG, or None when the source has to do.
+pub(crate) type Drawn = mpsc::Receiver<Option<Vec<u8>>>;
+type Job = (String, String, bool, mpsc::Sender<Option<Vec<u8>>>);
+
+/// Hand a source to the drawing threads. Two, so one that takes a minute does
+/// not hold up the rest, and a message full of them cannot take every core.
+pub(crate) fn start(language: &str, source: &str, dark: bool) -> Option<Drawn> {
+    static JOBS: LazyLock<mpsc::Sender<Job>> = LazyLock::new(|| {
+        let (jobs, queue) = mpsc::channel::<Job>();
+        let queue = Arc::new(Mutex::new(queue));
+        for _ in 0..2 {
+            let queue = queue.clone();
+            let run = move || {
+                loop {
+                    let job = queue.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                    let Ok((language, source, dark, reply)) = job else {
+                        return;
+                    };
+                    let png = std::panic::catch_unwind(|| draw(&language, &source, dark));
+                    let _ = reply.send(png.unwrap_or_default());
+                }
+            };
+            if let Err(e) = std::thread::Builder::new()
+                .name("diagrams".into())
+                .stack_size(STACK)
+                .spawn(run)
+            {
+                eprintln!("Could not start drawing diagrams: {e}");
+            }
+        }
+        jobs
+    });
+    if !matches!(language, "mermaid" | "mmd" | "math")
+        || source.len() > crate::preview::LIMIT
+        || source.trim().is_empty()
+    {
         return None;
     }
+    let (reply, drawn) = mpsc::channel();
+    JOBS.send((language.into(), source.into(), dark, reply))
+        .ok()?;
+    Some(drawn)
+}
+
+/// Render a supported diagram or formula to PNG, returning None for a source
+/// fallback. Waits for it: never call this on the thread that draws the window.
+pub fn raster(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
+    start(language, source, dark)?
+        .recv_timeout(PATIENCE)
+        .ok()
+        .flatten()
+}
+
+fn draw(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
     let svg = match language {
         "mermaid" | "mmd" => {
             // The classic renderer emits concrete SVG paints. CSS custom
@@ -182,4 +241,18 @@ fn sequence_labels_are_drawn() {
         raster("mermaid", &source, false).unwrap()
     };
     assert_ne!(draw("charge"), draw("refund"));
+}
+
+#[test]
+fn nesting_falls_back_to_the_source() {
+    // Without a stack of their own these end the whole process.
+    for (open, head) in [
+        ("loop\n", "sequenceDiagram"),
+        ("opt\n", "sequenceDiagram"),
+        ("block\n", "block-beta"),
+    ] {
+        let source = format!("{head}\n{}", open.repeat(49_000 / open.len()));
+        assert!(raster("mermaid", &source, false).is_none(), "{open}");
+    }
+    assert!(raster("mermaid", "graph LR\nA --> B", false).is_some());
 }
