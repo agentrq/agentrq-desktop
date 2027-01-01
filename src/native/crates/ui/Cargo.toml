@@ -1,0 +1,29 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[package]
+name = "ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Use GPUI's existing AccessKit node type (latest compatible release).
+accesskit = "0.24.1"
+gpui.workspace = true
+gpui_platform.workspace = true
+png.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+unicode-segmentation = "1.14.0"
+icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+unicode-bidi = "0.3.18"
+chrono = {version = "0.4.46", default-features = false, features = ["std", "clock"]}
+
+# GPUI's platform factory has no Windows headless renderer in 0.3.
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_renderer_wgpu = { version = "0.3.0", features = ["test-support"] }
+
+[features]
+test-support = []

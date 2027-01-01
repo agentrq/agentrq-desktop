@@ -1,0 +1,13 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[env]
+# Build for the target CPU family even when packaging on a newer host.
+GGML_NATIVE = "OFF"
+
+# The ARM64 CPU backend needs Clang on Windows. Use the MSVC ABI and SDK
+# from the ARM64 developer shell, with Ninja as the CMake generator.
+CMAKE_GENERATOR_aarch64_pc_windows_msvc = "Ninja"
+CC_aarch64_pc_windows_msvc = "clang-cl"
+CXX_aarch64_pc_windows_msvc = "clang-cl"

@@ -1,0 +1,791 @@
+id	flags	source	observation
+A001	-	agentrq/frontend/test/panoA2ui.test.js	the note's look > plays, pauses and seeks the pill audio player
+A002	-	agentrq/frontend/test/a2uiLive.test.js	A2uiSurface, its buttons while the card changes > holds a button again after the agent changes what it sends, but not after the person types
+A003	-	agentrq/frontend/test/panoA2ui.test.js	the note's look > tapes a card to the note, leaning
+A004	-	agentrq/frontend/test/a2uiChart.test.js	a Chart, drawn > draws a line chart by default, in the tasks tone, under its label
+A005	-	agentrq/frontend/test/a2uiInputs.test.js	CheckBox > ticks into the data model, and is read-only on an answered card
+A006	-	agentrq/frontend/test/taskDetailA2uiActions.test.js	a click on a reply's card > keeps the picks it was answered with, after the thread is loaded again
+A007	-	agentrq/frontend/test/a2uiLive.test.js	A2uiSurface, updated in place > draws the text above the card with withText, unless the card shows it
+A008	-	agentrq/frontend/test/a2uiInputs.test.js	DateTimeInput > picks a date, within its bounds, into the data model
+A009	-	agentrq/frontend/test/panoA2ui.test.js	the note's look > puts an icon on the note's tag, and dashes dividers in its ink
+A010	-	agentrq/frontend/test/panoA2ui.test.js	the note's look > puts an icon on the note's tag, and dashes dividers in its ink
+A011	-	agentrq/frontend/test/panoA2ui.test.js	the note's look > tapes a photo, but leaves an icon-sized image as it is
+A012	-	agentrq/frontend/test/a2uiComponents.test.js	List > draws a static list vertically
+A013	-	agentrq/frontend/test/a2uiLive.test.js	A2uiSurface, its buttons while the card changes > holds a button again after the agent changes what it sends, but not after the person types
+A014	-	agentrq/frontend/test/a2uiLive.test.js	A2uiSurface, updated in place > draws the text above the card with withText, unless the card shows it
+A015	busy=0,collapsed=0,readOnly=0	agentrq/frontend/test/a2uiPinnedCard.test.js	A2uiPinnedCard > draws the card, and sends its fold, unpin and Button clicks on
+A015	busy=1,collapsed=0,readOnly=0	flags.json	A015-0
+A015	busy=0,collapsed=0,readOnly=1	flags.json	A015-1
+A015	busy=1,collapsed=0,readOnly=1	flags.json	A015-2
+A015	busy=0,collapsed=1,readOnly=0	agentrq/frontend/test/a2uiPinnedCard.test.js	A2uiPinnedCard > keeps only its top when collapsed
+A015	busy=1,collapsed=1,readOnly=0	flags.json	A015-3
+A015	busy=0,collapsed=1,readOnly=1	flags.json	A015-4
+A015	busy=1,collapsed=1,readOnly=1	flags.json	A015-5
+A016	-	agentrq/frontend/test/a2uiProgress.test.js	A2uiProgress > draws the bar to its percent, with its label
+A017	-	agentrq/frontend/test/panoA2ui.test.js	the note's look > puts an icon on the note's tag, and dashes dividers in its ink
+A018	-	agentrq/frontend/test/a2uiInputs.test.js	Slider > slides from min to max in steps, into the data model
+A019	busy=0,readOnly=0,withText=0	agentrq/frontend/test/a2uiLive.test.js	A2uiSurface, updated in place > draws the text above the card with withText, unless the card shows it
+A019	busy=0,readOnly=0,withText=1	agentrq/frontend/test/a2uiLive.test.js	A2uiSurface, updated in place > draws the text above the card with withText, unless the card shows it
+A019	busy=1,readOnly=0,withText=0	agentrq/frontend/test/a2uiInputs.test.js	Button > sends nothing while a click is on its way
+A019	busy=1,readOnly=0,withText=1	agentrq/frontend/test/taskDetailA2uiActions.test.js	a click on a reply's card > posts the click as the reply, then marks the card answered
+A019	busy=0,readOnly=1,withText=0	agentrq/frontend/test/a2uiInputs.test.js	Button > shows no check messages on a card that takes no answer
+A019	busy=0,readOnly=1,withText=1	agentrq/frontend/test/taskDetailA2uiActions.test.js	a click on a reply's card > takes no click in an archived workspace
+A019	busy=1,readOnly=1,withText=0	flags.json	A019-0
+A019	busy=1,readOnly=1,withText=1	flags.json	A019-1
+A020	-	agentrq/frontend/test/panoA2ui.test.js	the note's look > makes tabs the note's tag pills
+A021	-	agentrq/frontend/test/a2uiLive.test.js	A2uiSurface, updated in place > draws the text above the card with withText, unless the card shows it
+A022	-	agentrq/frontend/test/a2uiLive.test.js	A2uiSurface, updated in place > draws the text above the card with withText, unless the card shows it
+A023	-	agentrq/frontend/test/panoA2ui.test.js	the note's look > plays a video from the note's play button
+A024	-	agentrq/frontend/test/panoA2ui.test.js	mountPanoA2ui > draws each valid block in place of its code, beside the markdown
+AV001	-	agentrq-pro/authn/frontend/test/invitationPage.test.js	the page’s place > takes the token out of the address bar and keeps it for the trip to the provider
+AV002	-	agentrq-pro/authn/frontend/test/newOrganizationPage.test.js	creating an organization > says what happens, with what the add-ons that are on add, and makes nothing by opening
+AV003	-	agentrq-pro/authn/frontend/test/noOrganizationPage.test.js	the page’s place > goes to sign in for nobody, and to the app for who has an account
+AV004	-	agentrq-pro/projects/frontend/test/teamIssueView.test.js	TeamIssueView > keeps Edit and Delete hidden until the header is hovered or holds focus
+AV005	-	agentrq-pro/projects/frontend/test/teamProjectViews.test.js	TeamProjectView > shows the project's header, overview, milestones, progress, workspaces and links
+AV006	-	agentrq-pro/projects/frontend/test/teamProjectViews.test.js	TeamProjectsView > reads every project and shows the active ones grouped by status, with their facts
+AV007	-	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > the page of a closed account > leaves the way to the data and out open
+AV008	-	agentrq-pro/stripe/frontend/test/member.test.js	Billing and who is a member > tells a member whose organization has no plan that, and nothing else
+AV009	-	agentrq-pro/teams/frontend/test/teamViews.test.js	the invitation link > reads the invitation, and says so meanwhile
+AV010	-	agentrq-pro/teams/frontend/test/teamViews.test.js	the invitations inbox > says when there are none
+AV011	-	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	the team's Skills page > shows the team workspace's own skills alone: teammates' own are no longer listed
+AV012	-	agentrq-pro/teams/frontend/test/teamComponents.test.js	a team's analytics > reads the whole team's numbers, or one team workspace's, and goes back to its tasks
+AV013	-	agentrq-pro/teams/frontend/test/teamViews.test.js	creating a team > starts with ’your first team’ and no invitations
+AV014	-	agentrq-pro/teams/frontend/test/teamPano.test.js	a doc shared with the team > shows the note, whose it is, and its files by their team links, read-only
+AV015	-	agentrq-pro/teams/frontend/test/teamPano.test.js	the team Pano > lists the docs members shared, each with its owner, opening one in the team
+AV016	-	agentrq-pro/teams/frontend/test/addOnTeam.test.js	an add-on's part of the team settings header > is drawn with the team
+AV017	-	agentrq-pro/teams/frontend/test/teamWorkspaceSettingsView.test.js	a team workspace's settings > opens on General, naming the team workspace and its team
+B001	busy=0	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > says once, calmly, when the trial ends, with the way out beside it
+B001	busy=1	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > says once, calmly, when the trial ends, with the way out beside it
+B002	-	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > says who has invited them, with the way to answer
+B003	-	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > a change > shows the price of more agents, and charges that
+B004	busy=0	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > says who has invited them, with the way to answer
+B004	busy=1	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > has a new organization try the plan, by the month or the year
+C001	disabled=0,failed=0	agentrq/frontend/test/accountMenu.test.js	the accounts in the profile menu > lists them with their notes, a tick at your own
+C001	disabled=0,failed=1	agentrq/frontend/test/accountMenu.test.js	the accounts in the profile menu > says when they could not be read, with a way to try again
+C001	disabled=1,failed=0	agentrq/frontend/test/accountMenu.test.js	the accounts in the profile menu > switches to another when chosen, once
+C001	disabled=1,failed=1	flags.json	C001-0
+C002	-	agentrq/frontend/test/accountStatsForks.test.js	AccountStats by workspace > lists each fork under its parent, by its short name, busiest first
+C003	-	agentrq/frontend/test/agentDraftBody.test.js	AgentDraftBody > renders each block with the markdown every message uses, in one md-body
+C004	compact=0	agentrq/frontend/test/agentEffortPicker.test.js	AgentEffortPicker > is absent when the agent offers no levels
+C004	compact=1	agentrq/frontend/test/agentEffortPicker.test.js	AgentEffortPicker > draws as plain text on a workspace card
+C005	-	agentrq-pro/projects/frontend/test/projectsKit.test.js	IssuePerson > shows the last person at 16px and their agent at 14px, and says who in the tooltip
+C006	terminal=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > sends only what was changed, so a change made elsewhere stays
+C006	terminal=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > asks before dropping a model picked for a task handed to a person elsewhere
+C007	-	agentrq/frontend/test/agentPickerChip.test.js	the agent picker chip with session modes > in the New Task form, offers the modes in a row under the columns, saying what each does
+C008	compact=0	agentrq/frontend/test/agentModelPickerMenu.test.js	AgentModelPicker > stays open while its own list is scrolled
+C008	compact=1	agentrq/frontend/test/workspaceOverview.test.js	a card's agent line > offers the model and effort pickers, whose clicks do not open the workspace
+C009	onlyHeld=0	agentrq/frontend/test/taskDetailGone.test.js	TaskDetailView when its task leaves the workspace > asks a page mode what became of the task
+C009	onlyHeld=1	agentrq/frontend/test/workspaceStartAgentButton.test.js	the header start-agent button > shows in the offline grey while no agent is connected, and adds start=agent to the URL
+C010	handoff=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > sends only what was changed, so a change made elsewhere stays
+C010	handoff=1	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+C011	launch=0,loading=0,rail=0	agentrq/frontend/test/agentPickerChip.test.js	the agent picker chip > opens on that agent alone, and asks for what changed as it closes
+C011	launch=1,loading=0,rail=0	flags.json	C011-0
+C011	launch=0,loading=1,rail=0	flags.json	C011-1
+C011	launch=1,loading=1,rail=0	flags.json	C011-2
+C011	launch=0,loading=0,rail=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > asks before dropping a model picked for a task handed to a person elsewhere
+C011	launch=1,loading=0,rail=1	agentrq/frontend/test/kanbanBoardView.test.js	Spin up on a card > forks, moves the card in, launches, and goes to the terminal
+C011	launch=0,loading=1,rail=1	flags.json	C011-3
+C011	launch=1,loading=1,rail=1	agentrq/frontend/test/agentPickerPanel.test.js	AgentPickerPanel > asks a gateway agent with no models listed for one typed in, and says it is loading
+C012	allowUnverified=0,show=0	agentrq/frontend/test/kanbanBoardView.test.js	Spin up on a card > forks, moves the card in, launches, and goes to the terminal
+C012	allowUnverified=1,show=0	agentrq/frontend/test/startAgentPanel.test.js	StartAgentPanel > asks before installing an agent with no checksum
+C012	allowUnverified=0,show=1	agentrq/frontend/test/agentSignIn.test.js	AgentSignInDialog > starts the account's login at once, and finishes with the code pasted here
+C012	allowUnverified=1,show=1	flags.json	C012-0
+C013	copied=0	agentrq/frontend/test/taskDetailDatabaseAway.test.js	a server with no database > keeps the card, says the answer was not sent, and takes it afterwards
+C013	copied=1	agentrq/frontend/test/approvalInput.test.js	ApprovalInput > copies from the arguments when there is no command, and says once it has
+C014	show=0	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+C014	show=1	flags.json	C014-0
+C015	-	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+C016	-	agentrq/frontend/test/a2uiChart.test.js	a Chart, drawn > draws bars in the dark messages tone, from the data model, with no label
+C017	-	agentrq/frontend/test/a2uiChart.test.js	a Chart, drawn > draws a line chart by default, in the tasks tone, under its label
+C018	paused=0	agentrq/frontend/test/taskDetailAutoscrollPause.test.js	TaskDetailView and pausing autoscroll > keeps the chat in place while paused, catches up on resume, and counts the pause
+C018	paused=1	agentrq/frontend/test/taskDetailAutoscrollPause.test.js	TaskDetailView and pausing autoscroll > keeps the chat in place while paused, catches up on resume, and counts the pause
+C019	required=0	agentrq/frontend/test/signUpRegion.test.js	the sign-up page with regions > asks for the region before it offers a provider, and picks none itself
+C019	required=1	agentrq/frontend/test/hooksUi.test.js	HookRegistrationForm > asks for a name and a hook before anything else
+C020	disabled=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > names the schedule and switches changed in both places
+C020	disabled=1	agentrq/frontend/test/clockInput.test.js	ClockInput > follows a change of clock at once, and a disabled one picks nothing
+C021	-	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C022	show=0	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C022	show=1	agentrq/frontend/test/appStreamSession.test.js	the shell's streams and the session > keeps what was open over the page from the next person
+C023	sendDisabled=0	agentrq/frontend/test/taskDetailDatabaseAway.test.js	a server with no database > keeps messages, with one toast at most, and sends each once by itself
+C023	sendDisabled=1	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+C024	pulse=0	agentrq/frontend/test/taskDetailDatabaseAway.test.js	a server with no database > keeps the card, says the answer was not sent, and takes it afterwards
+C024	pulse=1	agentrq/frontend/test/taskDetailDatabaseAway.test.js	a server with no database > keeps what the live stream told while it looked
+C025	autofocus=0,show=0	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > opens a workspace on its board once the board was the last pick, on a large screen only
+C025	autofocus=1,show=0	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > opens the menu from the row's button and from Shift+F10, with the focus in it
+C025	autofocus=0,show=1	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > offers Fork on a right-click, prompts on ’<name>-fork001’, forks and goes to it
+C025	autofocus=1,show=1	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > opens the menu from the row's button and from Shift+F10, with the focus in it
+C026	-	agentrq/frontend/test/hooksUi.test.js	HookRegistrationForm > draws a hook's inputs and routes, warns of a risky route, and sends what was filled
+C027	wrap=0	agentrq/frontend/test/agentSignIn.test.js	AgentSignInDialog > shows a device code to enter on the page, then the Enter the login waits for
+C027	wrap=1	agentrq/frontend/test/machinesViewSecondAccount.test.js	MachinesView on a second account > requests a first code
+C028	-	agentrq/frontend/test/hooksUi.test.js	HooksView > groups the registrations On and Off, each with its hook, routes and last request
+C029	disabled=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > asks before repeating a task that was given allow-all elsewhere
+C029	disabled=1	agentrq/frontend/test/clockInput.test.js	DateTimeInput > starts a date picked first at midnight, and a time picked first today
+C030	show=0	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+C030	show=1	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	the team's Skills page > adds a file with no version, and deletes one once confirmed
+C031	disabled=0,forkable=0,sidePanelOpen=0	agentrq/frontend/test/desktopTitleBar.test.js	workspace tabs > passes on that the tabs may not fork, on a team’s read-only pages
+C031	disabled=0,forkable=1,sidePanelOpen=0	agentrq/frontend/test/accountMenu.test.js	the name of the account worked on > is not in the title bar on the macOS desktop, where the sidebar's menu switches
+C031	disabled=0,forkable=0,sidePanelOpen=1	flags.json	C031-0
+C031	disabled=0,forkable=1,sidePanelOpen=1	agentrq/frontend/test/desktopTitleBar.test.js	DesktopTitleBar > opens and closes the side panel from a button the drag region lets through
+C031	disabled=1,forkable=0,sidePanelOpen=0	flags.json	C031-1
+C031	disabled=1,forkable=1,sidePanelOpen=0	flags.json	C031-2
+C031	disabled=1,forkable=0,sidePanelOpen=1	flags.json	C031-3
+C031	disabled=1,forkable=1,sidePanelOpen=1	flags.json	C031-4
+C032	disabled=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C032	disabled=1	agentrq/frontend/test/hooksUi.test.js	HookRegistrationView > turns the registration off, and shows a refused change
+C033	light=0	agentrq/frontend/test/markdownBodyDrawers.test.js	a message body with mermaid and math in it > draws both in sandboxed frames of their own, without any extension
+C033	light=1	agentrq/frontend/test/panoA2ui.test.js	mountPanoA2ui > draws mermaid and math as chat does, their source one click away
+C034	light=0,wide=0	agentrq/frontend/test/markdownBodyDrawers.test.js	a message body with mermaid and math in it > draws both in sandboxed frames of their own, without any extension
+C034	light=1,wide=0	agentrq/frontend/test/panoA2ui.test.js	mountPanoA2ui > draws mermaid and math as chat does, their source one click away
+C034	light=0,wide=1	agentrq/frontend/test/markdownBodyDrawers.test.js	a message body with mermaid and math in it > opens the drawing wide in a dialog on the page, and closes it
+C034	light=1,wide=1	flags.json	C034-0
+C035	-	agentrq/frontend/test/trajectoryToolStatus.test.js	a tool call's output and diff in the trajectory > shows a diff the stream sent in a Diff tab after Output
+C036	light=0,wide=0	agentrq/frontend/test/markdownBodyDrawers.test.js	a message body with mermaid and math in it > draws both in sandboxed frames of their own, without any extension
+C036	light=1,wide=0	agentrq/frontend/test/panoA2ui.test.js	mountPanoA2ui > draws mermaid and math as chat does, their source one click away
+C036	light=0,wide=1	agentrq/frontend/test/markdownBodyDrawers.test.js	a message body with mermaid and math in it > opens the drawing wide in a dialog on the page, and closes it
+C036	light=1,wide=1	flags.json	C036-0
+C037	showMore=0	agentrq/frontend/test/taskDetailReactions.test.js	the react button > sends the emoji picked as a reply and counts it
+C037	showMore=1	agentrq/frontend/test/taskDetailReactions.test.js	the composer emoji button > puts a quick pick in at the cursor
+C038	busy=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C038	busy=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C039	-	agentrq/frontend/test/hooksUi.test.js	the Events tabs > marks the tab shown, and goes to the other
+C042	code=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C042	code=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a workflow's text left open, on a server that checks the version > is refused when the workflow changed, and shows both
+C043	-	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > shows why an import failed
+C044	-	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > opens a workspace on its board once the board was the last pick, on a large screen only
+C045	busy=0,show=0	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > opens a workspace on its board once the board was the last pick, on a large screen only
+C045	busy=1,show=0	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > offers Fork on a right-click, prompts on ’<name>-fork001’, forks and goes to it
+C045	busy=0,show=1	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > offers Fork on a right-click, prompts on ’<name>-fork001’, forks and goes to it
+C045	busy=1,show=1	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > offers Fork on a right-click, prompts on ’<name>-fork001’, forks and goes to it
+C046	optional=0,required=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C046	optional=1,required=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C046	optional=0,required=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C046	optional=1,required=1	flags.json	C046-0
+C047	-	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > reads the skills again when the stream reconnects
+C048	-	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > reads the skills again when the stream reconnects
+C049	-	agentrq-pro/teams/frontend/test/teamWorkspaceGitSync.test.js	a team workspace's repository list > asks for a team workspace's with the member's own connections
+C050	weekdayColumnLabels=0	agentrq/frontend/test/a2uiChart.test.js	a Chart, drawn > draws a heatmap of days, or a taller one of hours, in a hex colour
+C050	weekdayColumnLabels=1	flags.json	C050-0
+C051	small=0	agentrq/frontend/test/hooksUi.test.js	HookRegistrationForm > asks for a name and a hook before anything else
+C051	small=1	agentrq/frontend/test/hooksUi.test.js	HooksView > groups the registrations On and Off, each with its hook, routes and last request
+C052	busy=0	agentrq/frontend/test/hooksUi.test.js	HookRegistrationForm > asks for a name and a hook before anything else
+C052	busy=1	agentrq/frontend/test/hooksUi.test.js	HookRegistrationForm > sends nothing while busy
+C053	-	agentrq/frontend/test/htmlPage.test.js	HtmlPageFrame > posts the file to its sandboxed frame once that asks
+C054	block=0,disabled=0	agentrq-pro/teams/frontend/test/teamKanbanBoardView.test.js	the team's board (/teams/<id>/kanban) > reads the team's tasks, read-only, each card naming whose it is
+C054	block=0,disabled=1	agentrq-pro/teams/frontend/test/teamComponents.test.js	the picker > does not open while disabled
+C054	block=1,disabled=0	agentrq-pro/teams/frontend/test/teamComponents.test.js	the picker > says what to choose when nothing is chosen, and fills a form row as a block
+C054	block=1,disabled=1	flags.json	C054-0
+C055	-	agentrq-pro/projects/frontend/test/issueDialogs.test.js	WorkOnIssueModal > cuts the title at the 255 characters a task takes when the identifier makes it longer
+C056	-	agentrq/frontend/test/licenseLock.test.js	LicenseGraceBanner > says when the server locks, through the grace only
+C057	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C058	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C059	loading=0	agentrq/frontend/test/hooksUi.test.js	HookRegistrationView > lists the requests by status, replays a failed one, and pages them
+C059	loading=1	agentrq/frontend/test/hooksUi.test.js	HookRegistrationView > lists the requests by status, replays a failed one, and pages them
+C060	-	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+C061	online=0	agentrq/frontend/test/machineAcpGateway.test.js	MachineAcpGateway > says npx runs when nothing is set
+C061	online=1	agentrq/frontend/test/machineCustomAgents.test.js	MachineDetailView: the Custom Agents tab > opens the machine's custom agents
+C062	online=0	agentrq/frontend/test/machineCustomAgents.test.js	MachineCustomAgents > lists the machine's agents with their commands
+C062	online=1	agentrq/frontend/test/machineCustomAgents.test.js	MachineCustomAgents > asks again, quietly, when the machine comes back
+C063	show=0	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C063	show=1	agentrq/frontend/test/machineSwitcherView.test.js	MachineSwitcher > lists the machines on open and marks the one on screen
+C064	-	agentrq/frontend/test/machinesViewUsage.test.js	MachinesView: CPU and memory on each card > meters both, as Machine Info does
+C065	-	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+C066	busy=0	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+C066	busy=1	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > offers Fork on a right-click, prompts on ’<name>-fork001’, forks and goes to it
+C067	strategyDisabled=0	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+C067	strategyDisabled=1	agentrq/frontend/test/workspaceSettingsChangedElsewhere.test.js	a change that names another workspace > is read when it names another fork of this fork's parent
+C068	-	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+C069	anchored=0,danger=0,full=0,large=0,panel=0,show=0,teleport=0,wide=0	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+C069	anchored=1,danger=0,full=0,large=0,panel=0,show=0,teleport=0,wide=0	agentrq-pro/projects/frontend/test/projectDialogs.test.js	AddLinkModal > reads nothing while closed, then lists your docs and the team's once each as it opens
+C069	anchored=0,danger=0,full=1,large=0,panel=0,show=0,teleport=0,wide=0	flags.json	C069-0
+C069	anchored=1,danger=0,full=1,large=0,panel=0,show=0,teleport=0,wide=0	flags.json	C069-1
+C069	anchored=0,danger=0,full=0,large=0,panel=1,show=0,teleport=0,wide=0	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C069	anchored=1,danger=0,full=0,large=0,panel=1,show=0,teleport=0,wide=0	flags.json	C069-2
+C069	anchored=0,danger=0,full=1,large=0,panel=1,show=0,teleport=0,wide=0	flags.json	C069-3
+C069	anchored=1,danger=0,full=1,large=0,panel=1,show=0,teleport=0,wide=0	flags.json	C069-4
+C069	anchored=0,danger=0,full=0,large=1,panel=0,show=0,teleport=0,wide=0	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C069	anchored=1,danger=0,full=0,large=1,panel=0,show=0,teleport=0,wide=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a workflow step left open > is changed in place, with only what was changed
+C069	anchored=0,danger=0,full=1,large=1,panel=0,show=0,teleport=0,wide=0	flags.json	C069-5
+C069	anchored=1,danger=0,full=1,large=1,panel=0,show=0,teleport=0,wide=0	flags.json	C069-6
+C069	anchored=0,danger=0,full=0,large=1,panel=1,show=0,teleport=0,wide=0	flags.json	C069-7
+C069	anchored=1,danger=0,full=0,large=1,panel=1,show=0,teleport=0,wide=0	flags.json	C069-8
+C069	anchored=0,danger=0,full=1,large=1,panel=1,show=0,teleport=0,wide=0	flags.json	C069-9
+C069	anchored=1,danger=0,full=1,large=1,panel=1,show=0,teleport=0,wide=0	flags.json	C069-10
+C069	anchored=0,danger=0,full=0,large=0,panel=0,show=0,teleport=0,wide=1	agentrq-pro/stripe/frontend/test/freeEnding.test.js	the end of Free > opens from the plan, and closes to it
+C069	anchored=1,danger=0,full=0,large=0,panel=0,show=0,teleport=0,wide=1	flags.json	C069-11
+C069	anchored=0,danger=0,full=1,large=0,panel=0,show=0,teleport=0,wide=1	flags.json	C069-12
+C069	anchored=1,danger=0,full=1,large=0,panel=0,show=0,teleport=0,wide=1	flags.json	C069-13
+C069	anchored=0,danger=0,full=0,large=0,panel=1,show=0,teleport=0,wide=1	flags.json	C069-14
+C069	anchored=1,danger=0,full=0,large=0,panel=1,show=0,teleport=0,wide=1	flags.json	C069-15
+C069	anchored=0,danger=0,full=1,large=0,panel=1,show=0,teleport=0,wide=1	flags.json	C069-16
+C069	anchored=1,danger=0,full=1,large=0,panel=1,show=0,teleport=0,wide=1	flags.json	C069-17
+C069	anchored=0,danger=0,full=0,large=1,panel=0,show=0,teleport=0,wide=1	flags.json	C069-18
+C069	anchored=1,danger=0,full=0,large=1,panel=0,show=0,teleport=0,wide=1	flags.json	C069-19
+C069	anchored=0,danger=0,full=1,large=1,panel=0,show=0,teleport=0,wide=1	flags.json	C069-20
+C069	anchored=1,danger=0,full=1,large=1,panel=0,show=0,teleport=0,wide=1	flags.json	C069-21
+C069	anchored=0,danger=0,full=0,large=1,panel=1,show=0,teleport=0,wide=1	flags.json	C069-22
+C069	anchored=1,danger=0,full=0,large=1,panel=1,show=0,teleport=0,wide=1	flags.json	C069-23
+C069	anchored=0,danger=0,full=1,large=1,panel=1,show=0,teleport=0,wide=1	flags.json	C069-24
+C069	anchored=1,danger=0,full=1,large=1,panel=1,show=0,teleport=0,wide=1	flags.json	C069-25
+C069	anchored=0,danger=0,full=0,large=0,panel=0,show=0,teleport=1,wide=0	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	a workspace's Skills tab > lists each team skill with its team workspace and switch, and flags a clash
+C069	anchored=1,danger=0,full=0,large=0,panel=0,show=0,teleport=1,wide=0	agentrq/frontend/test/kanbanBoardView.test.js	Spin up on a card > forks, moves the card in, launches, and goes to the terminal
+C069	anchored=0,danger=0,full=1,large=0,panel=0,show=0,teleport=1,wide=0	flags.json	C069-26
+C069	anchored=1,danger=0,full=1,large=0,panel=0,show=0,teleport=1,wide=0	flags.json	C069-27
+C069	anchored=0,danger=0,full=0,large=0,panel=1,show=0,teleport=1,wide=0	flags.json	C069-28
+C069	anchored=1,danger=0,full=0,large=0,panel=1,show=0,teleport=1,wide=0	flags.json	C069-29
+C069	anchored=0,danger=0,full=1,large=0,panel=1,show=0,teleport=1,wide=0	agentrq/frontend/test/markdownBodyDrawers.test.js	a message body with mermaid and math in it > draws both in sandboxed frames of their own, without any extension
+C069	anchored=1,danger=0,full=1,large=0,panel=1,show=0,teleport=1,wide=0	flags.json	C069-30
+C069	anchored=0,danger=0,full=0,large=1,panel=0,show=0,teleport=1,wide=0	flags.json	C069-31
+C069	anchored=1,danger=0,full=0,large=1,panel=0,show=0,teleport=1,wide=0	flags.json	C069-32
+C069	anchored=0,danger=0,full=1,large=1,panel=0,show=0,teleport=1,wide=0	flags.json	C069-33
+C069	anchored=1,danger=0,full=1,large=1,panel=0,show=0,teleport=1,wide=0	flags.json	C069-34
+C069	anchored=0,danger=0,full=0,large=1,panel=1,show=0,teleport=1,wide=0	flags.json	C069-35
+C069	anchored=1,danger=0,full=0,large=1,panel=1,show=0,teleport=1,wide=0	flags.json	C069-36
+C069	anchored=0,danger=0,full=1,large=1,panel=1,show=0,teleport=1,wide=0	flags.json	C069-37
+C069	anchored=1,danger=0,full=1,large=1,panel=1,show=0,teleport=1,wide=0	flags.json	C069-38
+C069	anchored=0,danger=0,full=0,large=0,panel=0,show=0,teleport=1,wide=1	flags.json	C069-39
+C069	anchored=1,danger=0,full=0,large=0,panel=0,show=0,teleport=1,wide=1	flags.json	C069-40
+C069	anchored=0,danger=0,full=1,large=0,panel=0,show=0,teleport=1,wide=1	flags.json	C069-41
+C069	anchored=1,danger=0,full=1,large=0,panel=0,show=0,teleport=1,wide=1	flags.json	C069-42
+C069	anchored=0,danger=0,full=0,large=0,panel=1,show=0,teleport=1,wide=1	flags.json	C069-43
+C069	anchored=1,danger=0,full=0,large=0,panel=1,show=0,teleport=1,wide=1	flags.json	C069-44
+C069	anchored=0,danger=0,full=1,large=0,panel=1,show=0,teleport=1,wide=1	flags.json	C069-45
+C069	anchored=1,danger=0,full=1,large=0,panel=1,show=0,teleport=1,wide=1	flags.json	C069-46
+C069	anchored=0,danger=0,full=0,large=1,panel=0,show=0,teleport=1,wide=1	flags.json	C069-47
+C069	anchored=1,danger=0,full=0,large=1,panel=0,show=0,teleport=1,wide=1	flags.json	C069-48
+C069	anchored=0,danger=0,full=1,large=1,panel=0,show=0,teleport=1,wide=1	flags.json	C069-49
+C069	anchored=1,danger=0,full=1,large=1,panel=0,show=0,teleport=1,wide=1	flags.json	C069-50
+C069	anchored=0,danger=0,full=0,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-51
+C069	anchored=1,danger=0,full=0,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-52
+C069	anchored=0,danger=0,full=1,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-53
+C069	anchored=1,danger=0,full=1,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-54
+C069	anchored=0,danger=1,full=0,large=0,panel=0,show=0,teleport=0,wide=0	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+C069	anchored=1,danger=1,full=0,large=0,panel=0,show=0,teleport=0,wide=0	flags.json	C069-55
+C069	anchored=0,danger=1,full=1,large=0,panel=0,show=0,teleport=0,wide=0	flags.json	C069-56
+C069	anchored=1,danger=1,full=1,large=0,panel=0,show=0,teleport=0,wide=0	flags.json	C069-57
+C069	anchored=0,danger=1,full=0,large=0,panel=1,show=0,teleport=0,wide=0	flags.json	C069-58
+C069	anchored=1,danger=1,full=0,large=0,panel=1,show=0,teleport=0,wide=0	flags.json	C069-59
+C069	anchored=0,danger=1,full=1,large=0,panel=1,show=0,teleport=0,wide=0	flags.json	C069-60
+C069	anchored=1,danger=1,full=1,large=0,panel=1,show=0,teleport=0,wide=0	flags.json	C069-61
+C069	anchored=0,danger=1,full=0,large=1,panel=0,show=0,teleport=0,wide=0	flags.json	C069-62
+C069	anchored=1,danger=1,full=0,large=1,panel=0,show=0,teleport=0,wide=0	flags.json	C069-63
+C069	anchored=0,danger=1,full=1,large=1,panel=0,show=0,teleport=0,wide=0	flags.json	C069-64
+C069	anchored=1,danger=1,full=1,large=1,panel=0,show=0,teleport=0,wide=0	flags.json	C069-65
+C069	anchored=0,danger=1,full=0,large=1,panel=1,show=0,teleport=0,wide=0	flags.json	C069-66
+C069	anchored=1,danger=1,full=0,large=1,panel=1,show=0,teleport=0,wide=0	flags.json	C069-67
+C069	anchored=0,danger=1,full=1,large=1,panel=1,show=0,teleport=0,wide=0	flags.json	C069-68
+C069	anchored=1,danger=1,full=1,large=1,panel=1,show=0,teleport=0,wide=0	flags.json	C069-69
+C069	anchored=0,danger=1,full=0,large=0,panel=0,show=0,teleport=0,wide=1	flags.json	C069-70
+C069	anchored=1,danger=1,full=0,large=0,panel=0,show=0,teleport=0,wide=1	flags.json	C069-71
+C069	anchored=0,danger=1,full=1,large=0,panel=0,show=0,teleport=0,wide=1	flags.json	C069-72
+C069	anchored=1,danger=1,full=1,large=0,panel=0,show=0,teleport=0,wide=1	flags.json	C069-73
+C069	anchored=0,danger=1,full=0,large=0,panel=1,show=0,teleport=0,wide=1	flags.json	C069-74
+C069	anchored=1,danger=1,full=0,large=0,panel=1,show=0,teleport=0,wide=1	flags.json	C069-75
+C069	anchored=0,danger=1,full=1,large=0,panel=1,show=0,teleport=0,wide=1	flags.json	C069-76
+C069	anchored=1,danger=1,full=1,large=0,panel=1,show=0,teleport=0,wide=1	flags.json	C069-77
+C069	anchored=0,danger=1,full=0,large=1,panel=0,show=0,teleport=0,wide=1	flags.json	C069-78
+C069	anchored=1,danger=1,full=0,large=1,panel=0,show=0,teleport=0,wide=1	flags.json	C069-79
+C069	anchored=0,danger=1,full=1,large=1,panel=0,show=0,teleport=0,wide=1	flags.json	C069-80
+C069	anchored=1,danger=1,full=1,large=1,panel=0,show=0,teleport=0,wide=1	flags.json	C069-81
+C069	anchored=0,danger=1,full=0,large=1,panel=1,show=0,teleport=0,wide=1	flags.json	C069-82
+C069	anchored=1,danger=1,full=0,large=1,panel=1,show=0,teleport=0,wide=1	flags.json	C069-83
+C069	anchored=0,danger=1,full=1,large=1,panel=1,show=0,teleport=0,wide=1	flags.json	C069-84
+C069	anchored=1,danger=1,full=1,large=1,panel=1,show=0,teleport=0,wide=1	flags.json	C069-85
+C069	anchored=0,danger=1,full=0,large=0,panel=0,show=0,teleport=1,wide=0	agentrq/frontend/test/adminCluster.test.js	the Cluster mode tab > renders this instance, the live instances and the settings from the data
+C069	anchored=1,danger=1,full=0,large=0,panel=0,show=0,teleport=1,wide=0	flags.json	C069-86
+C069	anchored=0,danger=1,full=1,large=0,panel=0,show=0,teleport=1,wide=0	flags.json	C069-87
+C069	anchored=1,danger=1,full=1,large=0,panel=0,show=0,teleport=1,wide=0	flags.json	C069-88
+C069	anchored=0,danger=1,full=0,large=0,panel=1,show=0,teleport=1,wide=0	flags.json	C069-89
+C069	anchored=1,danger=1,full=0,large=0,panel=1,show=0,teleport=1,wide=0	flags.json	C069-90
+C069	anchored=0,danger=1,full=1,large=0,panel=1,show=0,teleport=1,wide=0	flags.json	C069-91
+C069	anchored=1,danger=1,full=1,large=0,panel=1,show=0,teleport=1,wide=0	flags.json	C069-92
+C069	anchored=0,danger=1,full=0,large=1,panel=0,show=0,teleport=1,wide=0	flags.json	C069-93
+C069	anchored=1,danger=1,full=0,large=1,panel=0,show=0,teleport=1,wide=0	flags.json	C069-94
+C069	anchored=0,danger=1,full=1,large=1,panel=0,show=0,teleport=1,wide=0	flags.json	C069-95
+C069	anchored=1,danger=1,full=1,large=1,panel=0,show=0,teleport=1,wide=0	flags.json	C069-96
+C069	anchored=0,danger=1,full=0,large=1,panel=1,show=0,teleport=1,wide=0	flags.json	C069-97
+C069	anchored=1,danger=1,full=0,large=1,panel=1,show=0,teleport=1,wide=0	flags.json	C069-98
+C069	anchored=0,danger=1,full=1,large=1,panel=1,show=0,teleport=1,wide=0	flags.json	C069-99
+C069	anchored=1,danger=1,full=1,large=1,panel=1,show=0,teleport=1,wide=0	flags.json	C069-100
+C069	anchored=0,danger=1,full=0,large=0,panel=0,show=0,teleport=1,wide=1	flags.json	C069-101
+C069	anchored=1,danger=1,full=0,large=0,panel=0,show=0,teleport=1,wide=1	flags.json	C069-102
+C069	anchored=0,danger=1,full=1,large=0,panel=0,show=0,teleport=1,wide=1	flags.json	C069-103
+C069	anchored=1,danger=1,full=1,large=0,panel=0,show=0,teleport=1,wide=1	flags.json	C069-104
+C069	anchored=0,danger=1,full=0,large=0,panel=1,show=0,teleport=1,wide=1	flags.json	C069-105
+C069	anchored=1,danger=1,full=0,large=0,panel=1,show=0,teleport=1,wide=1	flags.json	C069-106
+C069	anchored=0,danger=1,full=1,large=0,panel=1,show=0,teleport=1,wide=1	flags.json	C069-107
+C069	anchored=1,danger=1,full=1,large=0,panel=1,show=0,teleport=1,wide=1	flags.json	C069-108
+C069	anchored=0,danger=1,full=0,large=1,panel=0,show=0,teleport=1,wide=1	flags.json	C069-109
+C069	anchored=1,danger=1,full=0,large=1,panel=0,show=0,teleport=1,wide=1	flags.json	C069-110
+C069	anchored=0,danger=1,full=1,large=1,panel=0,show=0,teleport=1,wide=1	flags.json	C069-111
+C069	anchored=1,danger=1,full=1,large=1,panel=0,show=0,teleport=1,wide=1	flags.json	C069-112
+C069	anchored=0,danger=1,full=0,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-113
+C069	anchored=1,danger=1,full=0,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-114
+C069	anchored=0,danger=1,full=1,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-115
+C069	anchored=1,danger=1,full=1,large=1,panel=1,show=0,teleport=1,wide=1	flags.json	C069-116
+C069	anchored=1,danger=0,full=0,large=0,panel=0,show=1,teleport=0,wide=0	agentrq-pro/projects/frontend/test/projectDialogs.test.js	AddLinkModal > reads nothing while closed, then lists your docs and the team's once each as it opens
+C069	anchored=0,danger=0,full=1,large=0,panel=0,show=1,teleport=0,wide=0	flags.json	C069-117
+C069	anchored=1,danger=0,full=1,large=0,panel=0,show=1,teleport=0,wide=0	flags.json	C069-118
+C069	anchored=0,danger=0,full=0,large=0,panel=1,show=1,teleport=0,wide=0	agentrq/frontend/test/modalShell.test.js	ModalShell > as a panel, puts the title and the ✕ in a slim header bar over a bare body
+C069	anchored=1,danger=0,full=0,large=0,panel=1,show=1,teleport=0,wide=0	flags.json	C069-119
+C069	anchored=0,danger=0,full=1,large=0,panel=1,show=1,teleport=0,wide=0	flags.json	C069-120
+C069	anchored=1,danger=0,full=1,large=0,panel=1,show=1,teleport=0,wide=0	flags.json	C069-121
+C069	anchored=0,danger=0,full=0,large=1,panel=0,show=1,teleport=0,wide=0	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C069	anchored=1,danger=0,full=0,large=1,panel=0,show=1,teleport=0,wide=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C069	anchored=0,danger=0,full=1,large=1,panel=0,show=1,teleport=0,wide=0	flags.json	C069-122
+C069	anchored=1,danger=0,full=1,large=1,panel=0,show=1,teleport=0,wide=0	flags.json	C069-123
+C069	anchored=0,danger=0,full=0,large=1,panel=1,show=1,teleport=0,wide=0	flags.json	C069-124
+C069	anchored=1,danger=0,full=0,large=1,panel=1,show=1,teleport=0,wide=0	flags.json	C069-125
+C069	anchored=0,danger=0,full=1,large=1,panel=1,show=1,teleport=0,wide=0	flags.json	C069-126
+C069	anchored=1,danger=0,full=1,large=1,panel=1,show=1,teleport=0,wide=0	flags.json	C069-127
+C069	anchored=0,danger=0,full=0,large=0,panel=0,show=1,teleport=0,wide=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a workflow step left open > is changed in place, with only what was changed
+C069	anchored=1,danger=0,full=0,large=0,panel=0,show=1,teleport=0,wide=1	flags.json	C069-128
+C069	anchored=0,danger=0,full=1,large=0,panel=0,show=1,teleport=0,wide=1	flags.json	C069-129
+C069	anchored=1,danger=0,full=1,large=0,panel=0,show=1,teleport=0,wide=1	flags.json	C069-130
+C069	anchored=0,danger=0,full=0,large=0,panel=1,show=1,teleport=0,wide=1	flags.json	C069-131
+C069	anchored=1,danger=0,full=0,large=0,panel=1,show=1,teleport=0,wide=1	flags.json	C069-132
+C069	anchored=0,danger=0,full=1,large=0,panel=1,show=1,teleport=0,wide=1	agentrq/frontend/test/modalShell.test.js	ModalShell > as wide as the screen allows when full, for a diagram opened to read
+C069	anchored=1,danger=0,full=1,large=0,panel=1,show=1,teleport=0,wide=1	flags.json	C069-133
+C069	anchored=0,danger=0,full=0,large=1,panel=0,show=1,teleport=0,wide=1	agentrq/frontend/test/modalShell.test.js	ModalShell > roomier on a large screen when large, for a form with much to fill in
+C069	anchored=1,danger=0,full=0,large=1,panel=0,show=1,teleport=0,wide=1	flags.json	C069-134
+C069	anchored=0,danger=0,full=1,large=1,panel=0,show=1,teleport=0,wide=1	flags.json	C069-135
+C069	anchored=1,danger=0,full=1,large=1,panel=0,show=1,teleport=0,wide=1	flags.json	C069-136
+C069	anchored=0,danger=0,full=0,large=1,panel=1,show=1,teleport=0,wide=1	flags.json	C069-137
+C069	anchored=1,danger=0,full=0,large=1,panel=1,show=1,teleport=0,wide=1	flags.json	C069-138
+C069	anchored=0,danger=0,full=1,large=1,panel=1,show=1,teleport=0,wide=1	flags.json	C069-139
+C069	anchored=1,danger=0,full=1,large=1,panel=1,show=1,teleport=0,wide=1	flags.json	C069-140
+C069	anchored=0,danger=0,full=0,large=0,panel=0,show=1,teleport=1,wide=0	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	a workspace's Skills tab > giving one of your skills to the team > confirms first, then moves it into the only team workspace and reads both lists again
+C069	anchored=1,danger=0,full=0,large=0,panel=0,show=1,teleport=1,wide=0	agentrq/frontend/test/adminConfigHistory.test.js	the reason beside Save > goes with a rollback, as the edits do
+C069	anchored=0,danger=0,full=1,large=0,panel=0,show=1,teleport=1,wide=0	flags.json	C069-141
+C069	anchored=1,danger=0,full=1,large=0,panel=0,show=1,teleport=1,wide=0	flags.json	C069-142
+C069	anchored=0,danger=0,full=0,large=0,panel=1,show=1,teleport=1,wide=0	flags.json	C069-143
+C069	anchored=1,danger=0,full=0,large=0,panel=1,show=1,teleport=1,wide=0	flags.json	C069-144
+C069	anchored=0,danger=0,full=1,large=0,panel=1,show=1,teleport=1,wide=0	agentrq/frontend/test/markdownBodyDrawers.test.js	a message body with mermaid and math in it > opens the drawing wide in a dialog on the page, and closes it
+C069	anchored=1,danger=0,full=1,large=0,panel=1,show=1,teleport=1,wide=0	flags.json	C069-145
+C069	anchored=0,danger=0,full=0,large=1,panel=0,show=1,teleport=1,wide=0	flags.json	C069-146
+C069	anchored=1,danger=0,full=0,large=1,panel=0,show=1,teleport=1,wide=0	flags.json	C069-147
+C069	anchored=0,danger=0,full=1,large=1,panel=0,show=1,teleport=1,wide=0	flags.json	C069-148
+C069	anchored=1,danger=0,full=1,large=1,panel=0,show=1,teleport=1,wide=0	flags.json	C069-149
+C069	anchored=0,danger=0,full=0,large=1,panel=1,show=1,teleport=1,wide=0	flags.json	C069-150
+C069	anchored=1,danger=0,full=0,large=1,panel=1,show=1,teleport=1,wide=0	flags.json	C069-151
+C069	anchored=0,danger=0,full=1,large=1,panel=1,show=1,teleport=1,wide=0	flags.json	C069-152
+C069	anchored=1,danger=0,full=1,large=1,panel=1,show=1,teleport=1,wide=0	flags.json	C069-153
+C069	anchored=0,danger=0,full=0,large=0,panel=0,show=1,teleport=1,wide=1	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > a change > shows the price of more agents, and charges that
+C069	anchored=1,danger=0,full=0,large=0,panel=0,show=1,teleport=1,wide=1	flags.json	C069-154
+C069	anchored=0,danger=0,full=1,large=0,panel=0,show=1,teleport=1,wide=1	flags.json	C069-155
+C069	anchored=1,danger=0,full=1,large=0,panel=0,show=1,teleport=1,wide=1	flags.json	C069-156
+C069	anchored=0,danger=0,full=0,large=0,panel=1,show=1,teleport=1,wide=1	flags.json	C069-157
+C069	anchored=1,danger=0,full=0,large=0,panel=1,show=1,teleport=1,wide=1	flags.json	C069-158
+C069	anchored=0,danger=0,full=1,large=0,panel=1,show=1,teleport=1,wide=1	flags.json	C069-159
+C069	anchored=1,danger=0,full=1,large=0,panel=1,show=1,teleport=1,wide=1	flags.json	C069-160
+C069	anchored=0,danger=0,full=0,large=1,panel=0,show=1,teleport=1,wide=1	flags.json	C069-161
+C069	anchored=1,danger=0,full=0,large=1,panel=0,show=1,teleport=1,wide=1	flags.json	C069-162
+C069	anchored=0,danger=0,full=1,large=1,panel=0,show=1,teleport=1,wide=1	flags.json	C069-163
+C069	anchored=1,danger=0,full=1,large=1,panel=0,show=1,teleport=1,wide=1	flags.json	C069-164
+C069	anchored=0,danger=0,full=0,large=1,panel=1,show=1,teleport=1,wide=1	flags.json	C069-165
+C069	anchored=1,danger=0,full=0,large=1,panel=1,show=1,teleport=1,wide=1	flags.json	C069-166
+C069	anchored=0,danger=0,full=1,large=1,panel=1,show=1,teleport=1,wide=1	flags.json	C069-167
+C069	anchored=1,danger=0,full=1,large=1,panel=1,show=1,teleport=1,wide=1	flags.json	C069-168
+C069	anchored=0,danger=1,full=0,large=0,panel=0,show=1,teleport=0,wide=0	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	the team's Skills page > adds a file with no version, and deletes one once confirmed
+C069	anchored=1,danger=1,full=0,large=0,panel=0,show=1,teleport=0,wide=0	flags.json	C069-169
+C069	anchored=0,danger=1,full=1,large=0,panel=0,show=1,teleport=0,wide=0	flags.json	C069-170
+C069	anchored=1,danger=1,full=1,large=0,panel=0,show=1,teleport=0,wide=0	flags.json	C069-171
+C069	anchored=0,danger=1,full=0,large=0,panel=1,show=1,teleport=0,wide=0	flags.json	C069-172
+C069	anchored=1,danger=1,full=0,large=0,panel=1,show=1,teleport=0,wide=0	flags.json	C069-173
+C069	anchored=0,danger=1,full=1,large=0,panel=1,show=1,teleport=0,wide=0	flags.json	C069-174
+C069	anchored=1,danger=1,full=1,large=0,panel=1,show=1,teleport=0,wide=0	flags.json	C069-175
+C069	anchored=0,danger=1,full=0,large=1,panel=0,show=1,teleport=0,wide=0	flags.json	C069-176
+C069	anchored=1,danger=1,full=0,large=1,panel=0,show=1,teleport=0,wide=0	flags.json	C069-177
+C069	anchored=0,danger=1,full=1,large=1,panel=0,show=1,teleport=0,wide=0	flags.json	C069-178
+C069	anchored=1,danger=1,full=1,large=1,panel=0,show=1,teleport=0,wide=0	flags.json	C069-179
+C069	anchored=0,danger=1,full=0,large=1,panel=1,show=1,teleport=0,wide=0	flags.json	C069-180
+C069	anchored=1,danger=1,full=0,large=1,panel=1,show=1,teleport=0,wide=0	flags.json	C069-181
+C069	anchored=0,danger=1,full=1,large=1,panel=1,show=1,teleport=0,wide=0	flags.json	C069-182
+C069	anchored=1,danger=1,full=1,large=1,panel=1,show=1,teleport=0,wide=0	flags.json	C069-183
+C069	anchored=0,danger=1,full=0,large=0,panel=0,show=1,teleport=0,wide=1	agentrq-pro/stripe/frontend/test/plansAdminView.test.js	the list > does not promise that data stays where it is deleted some day
+C069	anchored=1,danger=1,full=0,large=0,panel=0,show=1,teleport=0,wide=1	flags.json	C069-184
+C069	anchored=0,danger=1,full=1,large=0,panel=0,show=1,teleport=0,wide=1	flags.json	C069-185
+C069	anchored=1,danger=1,full=1,large=0,panel=0,show=1,teleport=0,wide=1	flags.json	C069-186
+C069	anchored=0,danger=1,full=0,large=0,panel=1,show=1,teleport=0,wide=1	flags.json	C069-187
+C069	anchored=1,danger=1,full=0,large=0,panel=1,show=1,teleport=0,wide=1	flags.json	C069-188
+C069	anchored=0,danger=1,full=1,large=0,panel=1,show=1,teleport=0,wide=1	flags.json	C069-189
+C069	anchored=1,danger=1,full=1,large=0,panel=1,show=1,teleport=0,wide=1	flags.json	C069-190
+C069	anchored=0,danger=1,full=0,large=1,panel=0,show=1,teleport=0,wide=1	flags.json	C069-191
+C069	anchored=1,danger=1,full=0,large=1,panel=0,show=1,teleport=0,wide=1	flags.json	C069-192
+C069	anchored=0,danger=1,full=1,large=1,panel=0,show=1,teleport=0,wide=1	flags.json	C069-193
+C069	anchored=1,danger=1,full=1,large=1,panel=0,show=1,teleport=0,wide=1	flags.json	C069-194
+C069	anchored=0,danger=1,full=0,large=1,panel=1,show=1,teleport=0,wide=1	flags.json	C069-195
+C069	anchored=1,danger=1,full=0,large=1,panel=1,show=1,teleport=0,wide=1	flags.json	C069-196
+C069	anchored=0,danger=1,full=1,large=1,panel=1,show=1,teleport=0,wide=1	flags.json	C069-197
+C069	anchored=1,danger=1,full=1,large=1,panel=1,show=1,teleport=0,wide=1	flags.json	C069-198
+C069	anchored=0,danger=1,full=0,large=0,panel=0,show=1,teleport=1,wide=0	agentrq/frontend/test/adminConfig.test.js	an add-on's license, beside the server's own > shows a saved key though the server's license covers it, to be removed
+C069	anchored=1,danger=1,full=0,large=0,panel=0,show=1,teleport=1,wide=0	flags.json	C069-199
+C069	anchored=0,danger=1,full=1,large=0,panel=0,show=1,teleport=1,wide=0	flags.json	C069-200
+C069	anchored=1,danger=1,full=1,large=0,panel=0,show=1,teleport=1,wide=0	flags.json	C069-201
+C069	anchored=0,danger=1,full=0,large=0,panel=1,show=1,teleport=1,wide=0	flags.json	C069-202
+C069	anchored=1,danger=1,full=0,large=0,panel=1,show=1,teleport=1,wide=0	flags.json	C069-203
+C069	anchored=0,danger=1,full=1,large=0,panel=1,show=1,teleport=1,wide=0	flags.json	C069-204
+C069	anchored=1,danger=1,full=1,large=0,panel=1,show=1,teleport=1,wide=0	flags.json	C069-205
+C069	anchored=0,danger=1,full=0,large=1,panel=0,show=1,teleport=1,wide=0	flags.json	C069-206
+C069	anchored=1,danger=1,full=0,large=1,panel=0,show=1,teleport=1,wide=0	flags.json	C069-207
+C069	anchored=0,danger=1,full=1,large=1,panel=0,show=1,teleport=1,wide=0	flags.json	C069-208
+C069	anchored=1,danger=1,full=1,large=1,panel=0,show=1,teleport=1,wide=0	flags.json	C069-209
+C069	anchored=0,danger=1,full=0,large=1,panel=1,show=1,teleport=1,wide=0	flags.json	C069-210
+C069	anchored=1,danger=1,full=0,large=1,panel=1,show=1,teleport=1,wide=0	flags.json	C069-211
+C069	anchored=0,danger=1,full=1,large=1,panel=1,show=1,teleport=1,wide=0	flags.json	C069-212
+C069	anchored=1,danger=1,full=1,large=1,panel=1,show=1,teleport=1,wide=0	flags.json	C069-213
+C069	anchored=0,danger=1,full=0,large=0,panel=0,show=1,teleport=1,wide=1	flags.json	C069-214
+C069	anchored=1,danger=1,full=0,large=0,panel=0,show=1,teleport=1,wide=1	flags.json	C069-215
+C069	anchored=0,danger=1,full=1,large=0,panel=0,show=1,teleport=1,wide=1	flags.json	C069-216
+C069	anchored=1,danger=1,full=1,large=0,panel=0,show=1,teleport=1,wide=1	flags.json	C069-217
+C069	anchored=0,danger=1,full=0,large=0,panel=1,show=1,teleport=1,wide=1	flags.json	C069-218
+C069	anchored=1,danger=1,full=0,large=0,panel=1,show=1,teleport=1,wide=1	flags.json	C069-219
+C069	anchored=0,danger=1,full=1,large=0,panel=1,show=1,teleport=1,wide=1	flags.json	C069-220
+C069	anchored=1,danger=1,full=1,large=0,panel=1,show=1,teleport=1,wide=1	flags.json	C069-221
+C069	anchored=0,danger=1,full=0,large=1,panel=0,show=1,teleport=1,wide=1	flags.json	C069-222
+C069	anchored=1,danger=1,full=0,large=1,panel=0,show=1,teleport=1,wide=1	flags.json	C069-223
+C069	anchored=0,danger=1,full=1,large=1,panel=0,show=1,teleport=1,wide=1	flags.json	C069-224
+C069	anchored=1,danger=1,full=1,large=1,panel=0,show=1,teleport=1,wide=1	flags.json	C069-225
+C069	anchored=0,danger=1,full=0,large=1,panel=1,show=1,teleport=1,wide=1	flags.json	C069-226
+C069	anchored=1,danger=1,full=0,large=1,panel=1,show=1,teleport=1,wide=1	flags.json	C069-227
+C069	anchored=0,danger=1,full=1,large=1,panel=1,show=1,teleport=1,wide=1	flags.json	C069-228
+C069	anchored=1,danger=1,full=1,large=1,panel=1,show=1,teleport=1,wide=1	flags.json	C069-229
+C070	show=0	agentrq/frontend/test/workspaceForksView.test.js	the Move dialog > opens on the current workspace's forks, without its name, and switches to every other workspace
+C070	show=1	agentrq/frontend/test/workspaceForksView.test.js	the Move dialog > opens on the current workspace's forks, without its name, and switches to every other workspace
+C071	show=0	agentrq/frontend/test/hooksUi.test.js	the Events tabs > shows on the Events page
+C071	show=1	agentrq/frontend/test/eventsUi.test.js	EventsView > reads answers with no lists as empty, and offers a first event
+C072	-	agentrq/frontend/test/kanbanBoardView.test.js	KanbanBoardView > the Scheduled column > comes first on every workspace's board, fetched, with no toggle
+C073	-	agentrq/frontend/test/newsEmailSwitch.test.js	NewsEmailSwitch > shows what was saved, and saves a turn of it
+C074	-	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+C075	busy=0,canSend=0,working=0	agentrq/frontend/test/taskDetailWaitingMessage.test.js	a message the agent does not have yet > says nothing on a task read through a page mode
+C075	busy=1,canSend=0,working=0	flags.json	C075-0
+C075	busy=0,canSend=1,working=0	agentrq/frontend/test/taskDetailWaitingMessage.test.js	a message the agent does not have yet > says so on your own task
+C075	busy=1,canSend=1,working=0	agentrq/frontend/test/taskDetailWaitingMessage.test.js	a message a stop kept from the agent > says so, with Send, on a Slack reply and on a single emoji
+C075	busy=0,canSend=0,working=1	flags.json	C075-1
+C075	busy=1,canSend=0,working=1	flags.json	C075-2
+C075	busy=0,canSend=1,working=1	agentrq/frontend/test/taskDetailWaitingMessage.test.js	a message a stop kept from the agent > waits for the turn to end rather than send into the middle of it
+C075	busy=1,canSend=1,working=1	flags.json	C075-3
+C076	invalid=0	agentrq-pro/stripe/frontend/test/freeEnding.test.js	the end of Free > opens from the plan, and closes to it
+C076	invalid=1	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > has them choose how many seats to start with, and says what that costs
+C077	label=0	agentrq-pro/projects/frontend/test/projectsKit.test.js	IssuePerson > shows the last person at 16px and their agent at 14px, and says who in the tooltip
+C077	label=1	agentrq/frontend/test/modeWidgets.test.js	an owner's avatar > is a picture, or an initial, with the name when labelled
+C078	-	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C079	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C080	flushTop=0	agentrq/frontend/test/panoChatColumn.test.js	the Pano chat card > shows the chat of a nested route, as a workspace's board has
+C080	flushTop=1	agentrq/frontend/test/panoChatColumn.test.js	the Pano chat card > keeps its top level with the page: flush under the title bar's tabs, spaced otherwise
+C081	-	agentrq/frontend/test/PanoProgress.test.js	a doc's checklist progress > shows nothing for a doc without a checklist
+C082	-	agentrq/frontend/test/PanoTaskButton.test.js	making a doc a task > opens the list of workspaces, and closes it again
+C083	-	agentrq/frontend/test/kanbanBoardView.test.js	KanbanBoardView across every workspace > keeps Allow for a pending permission request, and answers it
+C084	-	agentrq/frontend/test/proEntries.test.js	the Me | Team switch without teams > has Me, and a Team side that opens the note in its menu, and closes it again
+C085	expanded=0	agentrq/frontend/test/proEntries.test.js	the Projects row without projects > is its icon alone in the folded sidebar, with its tooltip, and the note beside it
+C085	expanded=1	agentrq/frontend/test/proEntries.test.js	the Projects row without projects > draws the icon of the projects add-on's own row, on its 16 grid
+C086	collapsed=0	agentrq/frontend/test/proEntries.test.js	the Me | Team switch without teams > has Me, and a Team side that opens the note in its menu, and closes it again
+C086	collapsed=1	agentrq/frontend/test/proEntries.test.js	the Me | Team switch without teams > is the team icon in the folded sidebar, the note beside it
+C087	disabled=0	agentrq/frontend/test/desktopTitleBar.test.js	DesktopTitleBar > opens a card naming the account, its profile and server
+C087	disabled=1	flags.json	C087-0
+C088	-	agentrq/frontend/test/signUpRegion.test.js	the sign-up page with regions > asks for the region before it offers a provider, and picks none itself
+C089	show=0	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C089	show=1	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C090	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > sends only what was changed, so a change made elsewhere stays
+C091	loading=0,loadingMore=0,more=0	agentrq/frontend/test/hooksUi.test.js	HookRegistrationView > shows the URL, inputs and routes, and that the token was shown once
+C091	loading=0,loadingMore=1,more=0	flags.json	C091-0
+C091	loading=0,loadingMore=0,more=1	agentrq/frontend/test/hooksUi.test.js	HookRegistrationView > lists the requests by status, replays a failed one, and pages them
+C091	loading=0,loadingMore=1,more=1	agentrq/frontend/test/hooksUi.test.js	HookRegistrationView > lists the requests by status, replays a failed one, and pages them
+C091	loading=1,loadingMore=0,more=0	agentrq/frontend/test/eventsUi.test.js	EventDetailView > shows each tab loading while its list is on the way
+C091	loading=1,loadingMore=1,more=0	flags.json	C091-1
+C091	loading=1,loadingMore=0,more=1	flags.json	C091-2
+C091	loading=1,loadingMore=1,more=1	flags.json	C091-3
+C092	-	agentrq/frontend/test/hooksUi.test.js	HookRegistrationView > lists the requests by status, replays a failed one, and pages them
+C093	block=0,chat=0,stretch=0,uppercase=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C093	block=0,chat=0,stretch=1,uppercase=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > names the schedule and switches changed in both places
+C093	block=1,chat=0,stretch=0,uppercase=0	agentrq/frontend/test/markdownBodyDrawers.test.js	a message body with mermaid and math in it > draws both in sandboxed frames of their own, without any extension
+C093	block=1,chat=0,stretch=1,uppercase=0	flags.json	C093-0
+C093	block=0,chat=1,stretch=0,uppercase=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > sends only what was changed, so a change made elsewhere stays
+C093	block=0,chat=1,stretch=1,uppercase=0	agentrq/frontend/test/formParts.test.js	SegmentedControl, drawn by the caller > draws a pill from its slot, ids its radio, and stretches across
+C093	block=1,chat=1,stretch=0,uppercase=0	flags.json	C093-1
+C093	block=1,chat=1,stretch=1,uppercase=0	flags.json	C093-2
+C093	block=0,chat=0,stretch=0,uppercase=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C093	block=0,chat=0,stretch=1,uppercase=1	agentrq-pro/teams/frontend/test/teamComponents.test.js	cloning a teammate's task > picks your workspace named like the team workspace, for a human, and clones into the one chosen
+C093	block=1,chat=0,stretch=0,uppercase=1	flags.json	C093-3
+C093	block=1,chat=0,stretch=1,uppercase=1	flags.json	C093-4
+C093	block=0,chat=1,stretch=0,uppercase=1	flags.json	C093-5
+C093	block=0,chat=1,stretch=1,uppercase=1	flags.json	C093-6
+C093	block=1,chat=1,stretch=0,uppercase=1	flags.json	C093-7
+C093	block=1,chat=1,stretch=1,uppercase=1	flags.json	C093-8
+C094	-	agentrq/frontend/test/sessionTerminalViewAuth.test.js	SessionTerminalView: an agent that is not signed in > says nothing, and asks nothing, for an agent that never asks
+C095	ended=0	agentrq/frontend/test/sessionTerminal.test.js	the terminal host > is the element the terminal is opened on
+C095	ended=1	agentrq/frontend/test/sessionTerminal.test.js	the on-screen keys > are disabled once the session has ended
+C096	-	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+C097	mac=0,show=0	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C097	mac=1,show=0	agentrq/frontend/test/accountMenu.test.js	the name of the account worked on > is not in the title bar on the macOS desktop, where the sidebar's menu switches
+C097	mac=0,show=1	agentrq/frontend/test/addOnShortcuts.test.js	an add-on's keyboard shortcuts > are on the ? sheet under their own heading, after core's
+C097	mac=1,show=1	flags.json	C097-0
+C098	flushTop=0	agentrq/frontend/test/sidePanel.test.js	SidePanel > opens empty, with the address field ready, when nothing was showing
+C098	flushTop=1	agentrq/frontend/test/sidePanel.test.js	SidePanel > keeps its top level with the page: flush under the title bar's tabs, spaced otherwise
+C099	-	agentrq/frontend/test/sidePanel.test.js	SidePanel > asking before a page uses something > lists what every site was answered, and takes a decision back
+C100	-	agentrq/frontend/test/workspaceForksView.test.js	the sidebar > opens a workspace on its board once the board was the last pick, on a large screen only
+C101	enabled=0,muted=0	flags.json	C101-0
+C101	enabled=1,muted=0	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > reads the skills again when the stream reconnects
+C101	enabled=0,muted=1	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > reads the skills again when the stream reconnects
+C101	enabled=1,muted=1	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > says when a skill is off for the whole account, whatever this workspace's switch says
+C102	importing=0	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > imports into this workspace alone, with no choice of others, and reports what it left out
+C102	importing=1	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > imports into this workspace alone, with no choice of others, and reports what it left out
+C103	-	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > reads the skills again when the stream reconnects
+C104	-	agentrq/frontend/test/skillPage.test.js	a skill's page > heads the page with what the card showed, and opens SKILL.md without its frontmatter
+C105	-	agentrq/frontend/test/skillsPanel.test.js	the Skills page's list > imports into the workspaces ticked, none to start with
+C106	-	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > reads the skills again when the stream reconnects
+C107	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > sends only what was changed, so a change made elsewhere stays
+C108	-	agentrq/frontend/test/kanbanBoardView.test.js	KanbanBoardView > the Scheduled column > comes first on every workspace's board, fetched, with no toggle
+C109	bare=0	agentrq/frontend/test/startAgentPanel.test.js	StartAgentPanel > tells the page when its form opens and closes
+C109	bare=1	agentrq/frontend/test/startAgentPanel.test.js	StartAgentPanel > draws its card only when not bare
+C110	loading=0	agentrq/frontend/test/accountStatsForks.test.js	AccountStats by workspace > lists each fork under its parent, by its short name, busiest first
+C110	loading=1	agentrq/frontend/test/accountStatsForks.test.js	AccountStats by workspace > lists each fork under its parent, by its short name, busiest first
+C111	-	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+C112	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > sends only what was changed, so a change made elsewhere stays
+C113	isAgentConnected=0,isArchived=0,narrow=0	agentrq/frontend/test/taskListView.test.js	a workspace task list > uses the same load more, one per group
+C113	isAgentConnected=0,isArchived=0,narrow=1	agentrq/frontend/test/taskListView.test.js	on a phone > a workspace task list > hides the hover buttons and swipes them out instead
+C113	isAgentConnected=1,isArchived=0,narrow=0	agentrq/frontend/test/taskListView.test.js	Assign to agent, Deny and Allow > a workspace feed > assigns the task to the agent and leaves it not started
+C113	isAgentConnected=1,isArchived=0,narrow=1	flags.json	C113-0
+C113	isAgentConnected=0,isArchived=1,narrow=0	flags.json	C113-1
+C113	isAgentConnected=0,isArchived=1,narrow=1	flags.json	C113-2
+C113	isAgentConnected=1,isArchived=1,narrow=0	flags.json	C113-3
+C113	isAgentConnected=1,isArchived=1,narrow=1	flags.json	C113-4
+C114	-	agentrq/frontend/test/accountStatsForks.test.js	AccountStats by workspace > lists each fork under its parent, by its short name, busiest first
+C115	pinned=0	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+C115	pinned=1	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+C116	clearContextOffered=0,isEditMode=0	agentrq/frontend/test/taskFormUntitled.test.js	a new task without a title > puts the cursor in the description
+C116	clearContextOffered=0,isEditMode=1	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > sends only what was changed, so a change made elsewhere stays
+C116	clearContextOffered=1,isEditMode=0	agentrq/frontend/test/taskOptionsTools.test.js	pointing at a button > says what each one does, in each state it can be in
+C116	clearContextOffered=1,isEditMode=1	flags.json	C116-0
+C117	disabled=0	agentrq/frontend/test/taskPlanPanel.test.js	TaskPlanPanel > shows a one-line bar with the progress and the current step
+C117	disabled=1	agentrq/frontend/test/taskPlanPanel.test.js	TaskPlanPanel > sends nothing while disabled
+C118	enabled=0	agentrq/frontend/test/taskListView.test.js	the sidebar task list > asks the shell for a new task, on every filter
+C118	enabled=1	agentrq/frontend/test/taskListView.test.js	on a phone > the sidebar task list > hides the hover buttons and swipes them out instead
+C119	compact=0	agentrq/frontend/test/taskDetailPeople.test.js	a task of one person alone > reads as it always has, and asks for no names
+C119	compact=1	agentrq/frontend/test/taskDetailPeople.test.js	a task of one person alone > reads as it always has, and asks for no names
+C120	-	agentrq/frontend/test/workspaceStartAgentButton.test.js	the header start-agent button > on a wide screen is not offered: both panes show already, with no way back to draw
+C121	asking=0	agentrq/frontend/test/workspaceStartAgentButton.test.js	the header start-agent button > shows in the offline grey while no agent is connected, and adds start=agent to the URL
+C121	asking=1	agentrq/frontend/test/useTerminalText.test.js	TerminalText > says a question waits in one line, with a way to the terminal and never its text
+C122	-	agentrq/frontend/test/loginRedirect.test.js	the login page > carries the tagline and no figures
+C123	-	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C124	-	agentrq/frontend/test/workspaceSettingsPush.test.js	workspace settings push availability probe > fetches ${API_BASE_URL}/push/vapid-public-key and shows Enable Push when configured
+C125	disabled=0	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > reads the skills again when the stream reconnects
+C125	disabled=1	agentrq/frontend/test/skillsPanel.test.js	the Skills tab > imports into this workspace alone, with no choice of others, and reports what it left out
+C126	-	agentrq/frontend/test/taskDetailRowOnly.test.js	a save that answers with the task row only > keeps the chat after a status change
+C127	-	agentrq/frontend/test/toolActivityGroup.test.js	ToolActivityGroup > opens a call's inspector, says so once, and shows its diff counts
+C128	-	agentrq/frontend/test/workspaceStartAgentButton.test.js	the header start-agent button > shows in the offline grey while no agent is connected, and adds start=agent to the URL
+C129	pressed=0	agentrq/frontend/test/workspaceStartAgentButton.test.js	the header start-agent button > shows in the offline grey while no agent is connected, and adds start=agent to the URL
+C129	pressed=1	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	the team's Skills page > shows the team workspace's own skills alone: teammates' own are no longer listed
+C130	loadingEarlier=0	agentrq/frontend/test/trajectoryToolStatus.test.js	a tool call's run status in the trajectory > running reads as Running
+C130	loadingEarlier=1	agentrq/frontend/test/taskDetailEarlierToolCalls.test.js	TaskDetailView and earlier tool calls > pages in the calls before the oldest loaded one, and stops at the first
+C131	loading=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C131	loading=1	agentrq/frontend/test/eventsUi.test.js	EventDetailView > shows each tab loading while its list is on the way
+C132	invalid=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+C132	invalid=1	agentrq/frontend/test/eventsUi.test.js	EventTriggerForm > starts at the workspace, and says what is missing under each field
+C133	-	agentrq/frontend/test/startAgentPanel.test.js	StartAgentPanel > asks before installing an agent with no checksum
+C134	-	agentrq/frontend/test/accountMenu.test.js	the name of the account worked on > is not in the title bar on the macOS desktop, where the sidebar's menu switches
+C135	show=0	agentrq/frontend/test/formsChangedElsewhere.test.js	a workflow step left open > is changed in place, with only what was changed
+C135	show=1	agentrq/frontend/test/workflowsList.test.js	WorkflowsView > goes to the search on /, into the rows on ↓, and opens a new workflow on C
+C136	-	agentrq-pro/teams/frontend/test/teamWorkspaceGitSync.test.js	a team workspace's repository list > asks for a team workspace's with the member's own connections
+C137	-	agentrq-pro/teams/frontend/test/teamMemoryPage.test.js	a teammate's memory > shows no choice without teammates, or when they cannot be listed
+C138	dimmed=0,narrow=0,simple=0	agentrq/frontend/test/workspaceOverview.test.js	a workspace card > shows the counts, the first tasks with their time, and no count of the rest
+C138	dimmed=0,narrow=0,simple=1	agentrq/frontend/test/workspaceFormView.test.js	the overview > leads to the create page from the New button beside the list
+C138	dimmed=0,narrow=1,simple=0	agentrq/frontend/test/workspaceOverview.test.js	a workspace card > on a phone shows three tasks, bare numbers and no status words
+C138	dimmed=0,narrow=1,simple=1	agentrq/frontend/test/workspaceOverview.test.js	the workspaces page > shows one column of phone-sized cards on a page too narrow for two
+C138	dimmed=1,narrow=0,simple=0	agentrq/frontend/test/workspaceOverview.test.js	a workspace card > says so when a workspace has nothing active, and marks a fork
+C138	dimmed=1,narrow=0,simple=1	agentrq/frontend/test/workspaceOverview.test.js	the workspaces page > keeps a parent, dimmed, for a fork that matches the search
+C138	dimmed=1,narrow=1,simple=0	flags.json	C138-0
+C138	dimmed=1,narrow=1,simple=1	flags.json	C138-1
+C139	-	agentrq/frontend/test/closedAccount.test.js	a closed account > is moved there as soon as a call is refused
+C140	-	agentrq/frontend/test/workspaceStats.test.js	WorkspaceStats > renders summary cards with indicators and values
+C141	forNewTask=0,show=0	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C141	forNewTask=1,show=0	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+C141	forNewTask=0,show=1	agentrq/frontend/test/newTaskPicker.test.js	the workspace switcher > switching: every workspace, marked current or archived, and a pick opens it
+C141	forNewTask=1,show=1	agentrq/frontend/test/newTaskPicker.test.js	the workspace switcher > picking where a new task goes: no archived rows, and a pick opens its task form
+C142	forkable=0	agentrq/frontend/test/desktopTitleBar.test.js	workspace tabs > passes on that the tabs may not fork, on a team’s read-only pages
+C142	forkable=1	agentrq/frontend/test/desktopTitleBar.test.js	workspace tabs > takes the title’s place in a workspace, and gives it back outside one
+C143	-	agentrq/frontend/test/taskBlockers.test.js	the picker > offers the open tasks of every workspace, and gives the one clicked
+C144	-	agentrq/frontend/test/accountSettingsView.test.js	the account settings page > says what an import would not take of the file, until the next one
+C145	-	agentrq/frontend/test/pagesServerAway.test.js	a page opened while the server is away > fills in the account's profile, and offers its connections
+C146	-	agentrq/frontend/test/pagesServerAway.test.js	a page opened while the server is away > fills in the account's profile, and offers its connections
+C147	stopping=0	agentrq/frontend/test/importData.test.js	Import data > says which files follow and which do not, and imports a file for them alone
+C147	stopping=1	agentrq/frontend/test/importData.test.js	Import data > drops a poll sent before the person started an import or stopped its files
+C148	-	agentrq/frontend/test/importData.test.js	Import data > names every text agents may read, and reads a long one from the file
+C149	-	agentrq/frontend/test/importData.test.js	Import data > checks a file, imports it once approved, and says how it ended
+C150	-	agentrq/frontend/test/pagesServerAway.test.js	a page opened while the server is away > fills in the account's profile, and offers its connections
+C151	-	agentrq/frontend/test/signUpsOff.test.js	the sign-up page with sign-ups off > says so in place of every way to sign up
+C152	readOnly=0	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+C152	readOnly=1	agentrq/frontend/test/taskBlockers.test.js	the panel on the task page > shows nothing to change once it started, for a reader, or on a repeating schedule
+C153	-	agentrq/frontend/test/kanbanBoardView.test.js	KanbanBoardView > the Scheduled column > comes first on every workspace's board, fetched, with no toggle
+ORG001	-	agentrq-pro/authn/frontend/test/noOrganizationPage.test.js	somebody in no organization > joins who invited them, or says no
+ORG002	-	agentrq-pro/authn/frontend/test/organizationPanel.test.js	the Organization tab > offers to try again where who reads it cannot be told
+ORG003	unread=0	agentrq-pro/authn/frontend/test/organizationPanel.test.js	the Organization tab > shows the name, the plan and the people with their role
+ORG003	unread=1	agentrq-pro/authn/frontend/test/people.test.js	without a plan > reads everything again once there is a plan, and once it is gone
+ORG004	-	agentrq-pro/stripe/frontend/test/billingPanel.test.js	the Billing tab > says who has invited them, with the way to answer
+ORG005	-	agentrq-pro/authn/frontend/test/people.test.js	what an admin sees > says above the address that only people with an account can join, while sign-ups are off
+PR001	show=0	agentrq-pro/projects/frontend/test/projectDialogs.test.js	AddLinkModal > reads nothing while closed, then lists your docs and the team's once each as it opens
+PR001	show=1	agentrq-pro/projects/frontend/test/projectDialogs.test.js	AddLinkModal > reads nothing while closed, then lists your docs and the team's once each as it opens
+PR002	show=0	agentrq-pro/projects/frontend/test/projectDialogs.test.js	AddWorkspaceModal > lists only my workspaces with tasks visible, not forks, not on the project already
+PR002	show=1	agentrq-pro/projects/frontend/test/projectDialogs.test.js	AddWorkspaceModal > lists only my workspaces with tasks visible, not forks, not on the project already
+PR003	decorative=0	agentrq-pro/projects/frontend/test/issueBlockers.test.js	the blocked mark > names what it waits on, shows it as a tip, and settles in only for those who want motion
+PR003	decorative=1	agentrq-pro/projects/frontend/test/issueBlockers.test.js	the blocked mark > beside words that say it, hides from screen readers and shows no tip; a size it lacks draws 14px
+PR004	disabled=0,pastWarning=0	agentrq-pro/projects/frontend/test/projectsPickers.test.js	DayButton > shows a day as text, spelled out in its label and tooltip
+PR004	disabled=0,pastWarning=1	agentrq-pro/projects/frontend/test/projectsPickers.test.js	DayButton > turns a past day red when asked, in both themes
+PR004	disabled=1,pastWarning=0	agentrq-pro/projects/frontend/test/projectsPickers.test.js	DayButton > disabled: no picker, no clearing
+PR004	disabled=1,pastWarning=1	flags.json	PR004-0
+PR005	show=0	agentrq-pro/projects/frontend/test/issueDialogs.test.js	EditIssueModal > opens filled from the issue, with the focus on the title, under its status
+PR005	show=1	agentrq-pro/projects/frontend/test/issueDialogs.test.js	EditIssueModal > opens on the description, its caret at the end, when that is what was clicked
+PR006	show=0	agentrq-pro/projects/frontend/test/projectDialogs.test.js	EditProjectModal > fills in the project as it opens
+PR006	show=1	agentrq-pro/projects/frontend/test/projectDialogs.test.js	EditProjectModal > fills in the project as it opens
+PR007	-	agentrq-pro/projects/frontend/test/issueBlockers.test.js	IssueBlockers > lists each as a link with its status, identifier and title, the resolved ones muted, under its term
+PR008	-	agentrq-pro/projects/frontend/test/projectsIssues.test.js	IssueBoard > draws a column a status with its count, cards in their sort order
+PR009	-	agentrq-pro/projects/frontend/test/projectsIssues.test.js	IssueList > groups by status in the order work moves, hides empty groups, and folds Completed and Rejected with counts
+PR010	-	agentrq-pro/projects/frontend/test/projectsKit.test.js	IssuePerson > shows the last person at 16px and their agent at 14px, and says who in the tooltip
+PR011	aged=0,here=0,inMilestone=0	agentrq-pro/projects/frontend/test/issuesKit.test.js	IssueRow, among a parent's sub-issues > shows how long since it changed by default, and leaves it out when told to
+PR011	aged=0,here=0,inMilestone=1	flags.json	PR011-0
+PR011	aged=1,here=0,inMilestone=0	agentrq-pro/projects/frontend/test/issuesKit.test.js	IssueRow, among a parent's sub-issues > marks the issue whose page this is, and no other
+PR011	aged=1,here=0,inMilestone=1	agentrq-pro/projects/frontend/test/projectsIssues.test.js	IssueList > by milestone > groups in the milestones' order with No milestone last, each with its progress, rows by status inside
+PR011	aged=0,here=1,inMilestone=0	agentrq-pro/projects/frontend/test/teamIssueView.test.js	TeamIssueView > a sub-issue shows its parent's sub-issues, itself among them, and adds to the parent
+PR011	aged=0,here=1,inMilestone=1	flags.json	PR011-1
+PR011	aged=1,here=1,inMilestone=0	agentrq-pro/projects/frontend/test/issuesKit.test.js	IssueRow, among a parent's sub-issues > marks the issue whose page this is, and no other
+PR011	aged=1,here=1,inMilestone=1	flags.json	PR011-2
+PR012	-	agentrq-pro/projects/frontend/test/teamProjectViews.test.js	TeamProjectView, the Issues tab > opens on the Issues tab from the address, and either section switch moves between the two
+PR013	-	agentrq-pro/projects/frontend/test/projectsIssues.test.js	IssuesToolbar > switches between List, Board and Milestones
+PR014	removable=0	flags.json	PR014-0
+PR014	removable=1	agentrq-pro/projects/frontend/test/projectsLinks.test.js	LinkGroups > never names a task by its id: one with no title is unavailable
+PR015	done=0	agentrq-pro/projects/frontend/test/issueDialogs.test.js	NewIssueModal > offers the team's projects but the archived, its project's milestones and top-level issues, and the members
+PR015	done=1	agentrq-pro/projects/frontend/test/issuesKit.test.js	MilestoneIcon > is an outline until every issue in it is completed, then filled
+PR016	show=0	agentrq-pro/projects/frontend/test/projectDialogs.test.js	MilestoneModal > adds a new one, trimmed
+PR016	show=1	agentrq-pro/projects/frontend/test/projectDialogs.test.js	MilestoneModal > adds a new one, trimmed
+PR017	show=0	agentrq-pro/projects/frontend/test/issueDialogs.test.js	NewIssueModal > reads nothing while closed, then opens on its project with the focus on the title
+PR017	show=1	agentrq-pro/projects/frontend/test/issueDialogs.test.js	NewIssueModal > reads nothing while closed, then opens on its project with the focus on the title
+PR018	show=0	agentrq-pro/projects/frontend/test/projectDialogs.test.js	NewProjectModal > a team with no key sets one with its first project, from a suggestion, and keeps it
+PR018	show=1	agentrq-pro/projects/frontend/test/projectDialogs.test.js	NewProjectModal > at the cap of all projects, says so with the number and offers only Close
+PR019	-	agentrq-pro/projects/frontend/test/projectsKit.test.js	PeopleStack > draws three at most, then +N, and names everyone in its label
+PR020	-	agentrq-pro/projects/frontend/test/projectsKit.test.js	PriorityIcon > piles high with 3 plates
+PR021	bare=0,summary=0	agentrq-pro/projects/frontend/test/projectsKit.test.js	ProgressMeter > fills completed out of the counted, gray in light and #aec477 in dark, with the count in a fixed slot
+PR021	bare=0,summary=1	agentrq-pro/projects/frontend/test/projectsKit.test.js	ProgressMeter > never uses a traffic-light color
+PR021	bare=1,summary=0	agentrq-pro/projects/frontend/test/projectsKit.test.js	ProgressMeter > draws the bar alone, bare, and takes its count slot
+PR021	bare=1,summary=1	flags.json	PR021-0
+PR022	-	agentrq-pro/projects/frontend/test/projectsKit.test.js	ProjectIcon > draws the icon in the project's color at its size, hidden beside the name
+PR023	full=0	agentrq-pro/projects/frontend/test/projectsKit.test.js	IssuePerson > shows a small head for an agent with no icon of its own
+PR023	full=1	agentrq-pro/projects/frontend/test/projectGlyphs.test.js	ProjectMark > draws 14px by default, and a full pennant when asked
+PR024	disabled=0,field=0,filterable=0,fullTitle=0,searchable=0	agentrq-pro/projects/frontend/test/issueBlockers.test.js	PropertyMenu, searchable > a menu without search ignores what it would have typed, and its options change freely
+PR024	disabled=0,field=0,filterable=0,fullTitle=1,searchable=0	agentrq-pro/projects/frontend/test/projectsPickers.test.js	PropertyMenu > stays within its column, a long value cut short, its whole label in the tooltip only when asked
+PR024	disabled=0,field=0,filterable=1,fullTitle=0,searchable=0	agentrq-pro/projects/frontend/test/projectsPickers.test.js	PropertyMenu > narrows its own choices as a filterable menu is searched, keeping the value's label
+PR024	disabled=0,field=0,filterable=1,fullTitle=1,searchable=0	flags.json	PR024-0
+PR024	disabled=0,field=0,filterable=0,fullTitle=0,searchable=1	agentrq-pro/projects/frontend/test/issueBlockers.test.js	PropertyMenu, searchable > opens with its field focused, says it is searching, and asks the page as it opens and as you type
+PR024	disabled=0,field=0,filterable=0,fullTitle=1,searchable=1	flags.json	PR024-1
+PR024	disabled=0,field=0,filterable=1,fullTitle=0,searchable=1	flags.json	PR024-2
+PR024	disabled=0,field=0,filterable=1,fullTitle=1,searchable=1	flags.json	PR024-3
+PR024	disabled=0,field=1,filterable=0,fullTitle=0,searchable=0	agentrq-pro/projects/frontend/test/projectsPickers.test.js	PropertyMenu > as a dialog's field: full width, 42px, a chevron, a menu on the right
+PR024	disabled=0,field=1,filterable=0,fullTitle=1,searchable=0	flags.json	PR024-4
+PR024	disabled=0,field=1,filterable=1,fullTitle=0,searchable=0	agentrq-pro/projects/frontend/test/issueDialogs.test.js	NewIssueModal > reads nothing while closed, then opens on its project with the focus on the title
+PR024	disabled=0,field=1,filterable=1,fullTitle=1,searchable=0	flags.json	PR024-5
+PR024	disabled=0,field=1,filterable=0,fullTitle=0,searchable=1	flags.json	PR024-6
+PR024	disabled=0,field=1,filterable=0,fullTitle=1,searchable=1	flags.json	PR024-7
+PR024	disabled=0,field=1,filterable=1,fullTitle=0,searchable=1	flags.json	PR024-8
+PR024	disabled=0,field=1,filterable=1,fullTitle=1,searchable=1	flags.json	PR024-9
+PR024	disabled=1,field=0,filterable=0,fullTitle=0,searchable=0	agentrq-pro/projects/frontend/test/projectsPickers.test.js	PropertyMenu > disabled: shown, not offered; focusable, it says why under it and in its tooltip
+PR024	disabled=1,field=0,filterable=0,fullTitle=1,searchable=0	flags.json	PR024-10
+PR024	disabled=1,field=0,filterable=1,fullTitle=0,searchable=0	flags.json	PR024-11
+PR024	disabled=1,field=0,filterable=1,fullTitle=1,searchable=0	flags.json	PR024-12
+PR024	disabled=1,field=0,filterable=0,fullTitle=0,searchable=1	flags.json	PR024-13
+PR024	disabled=1,field=0,filterable=0,fullTitle=1,searchable=1	flags.json	PR024-14
+PR024	disabled=1,field=0,filterable=1,fullTitle=0,searchable=1	flags.json	PR024-15
+PR024	disabled=1,field=0,filterable=1,fullTitle=1,searchable=1	flags.json	PR024-16
+PR024	disabled=1,field=1,filterable=0,fullTitle=0,searchable=0	flags.json	PR024-17
+PR024	disabled=1,field=1,filterable=0,fullTitle=1,searchable=0	flags.json	PR024-18
+PR024	disabled=1,field=1,filterable=1,fullTitle=0,searchable=0	flags.json	PR024-19
+PR024	disabled=1,field=1,filterable=1,fullTitle=1,searchable=0	flags.json	PR024-20
+PR024	disabled=1,field=1,filterable=0,fullTitle=0,searchable=1	flags.json	PR024-21
+PR024	disabled=1,field=1,filterable=0,fullTitle=1,searchable=1	flags.json	PR024-22
+PR024	disabled=1,field=1,filterable=1,fullTitle=0,searchable=1	flags.json	PR024-23
+PR024	disabled=1,field=1,filterable=1,fullTitle=1,searchable=1	flags.json	PR024-24
+PR025	-	agentrq-pro/projects/frontend/test/projectsKit.test.js	StatusIcon > draws backlog on the hexagon, with its name as the label
+PR026	-	agentrq-pro/projects/frontend/test/projectsIssues.test.js	SubIssueRing > is a parent branching into a child at 12px, whatever the count, which the chip writes
+PR027	-	agentrq-pro/projects/frontend/test/projectDialogs.test.js	TeamIssueKey > shows nothing without a team, nor while its key is unread or cannot be read
+PR028	show=0	agentrq-pro/projects/frontend/test/issueDialogs.test.js	WorkOnIssueModal > waits for your workspaces, then fills the title and the instructions from the issue
+PR028	show=1	agentrq-pro/projects/frontend/test/issueDialogs.test.js	WorkOnIssueModal > cuts the title at the 255 characters a task takes when the identifier makes it longer
+TM001	show=0	agentrq-pro/teams/frontend/test/teamComponents.test.js	cloning a teammate's task > assigns the clone to an agent when you choose one, and to a human again each time it opens
+TM001	show=1	agentrq-pro/teams/frontend/test/teamComponents.test.js	cloning a teammate's task > picks your workspace named like the team workspace, for a human, and clones into the one chosen
+TM002	-	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	a workspace's Skills tab > lists each team skill with its team workspace and switch, and flags a clash
+TM003	busy=0,show=0	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	a workspace's Skills tab > lists each team skill with its team workspace and switch, and flags a clash
+TM003	busy=1,show=0	flags.json	TM003-0
+TM003	busy=0,show=1	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	a workspace's Skills tab > giving one of your skills to the team > confirms first, then moves it into the only team workspace and reads both lists again
+TM003	busy=1,show=1	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	a workspace's Skills tab > giving one of your skills to the team > confirms first, then moves it into the only team workspace and reads both lists again
+TM004	emailSent=0	agentrq-pro/teams/frontend/test/addOnTeam.test.js	an add-on's part of the team settings header > is drawn with the team
+TM004	emailSent=1	agentrq-pro/teams/frontend/test/teamViews.test.js	the team settings page > the invite form > hands over the link to share after an email went out too
+TM005	-	agentrq-pro/teams/frontend/test/teamPano.test.js	sharing a Pano doc > offers the doc to your teams, and only when you are in one
+TM006	-	agentrq-pro/teams/frontend/test/teamComponents.test.js	a team with nothing shared > says how it fills up, and links to the team's workspaces
+TM007	-	agentrq-pro/teams/frontend/test/teamMemoryPage.test.js	a teammate's memory > shows no choice without teammates, or when they cannot be listed
+TM008	-	agentrq-pro/teams/frontend/test/teamComponents.test.js	the team-mode bar > says whose work this is, renames it in place, opens the team settings, and goes back to Me
+TM009	-	agentrq-pro/teams/frontend/test/teamComponents.test.js	the Me | Team switch > opens the remembered team, else the first, and remembers the choice
+TM010	-	agentrq-pro/teams/frontend/test/teamKanbanBoardView.test.js	the team's board (/teams/<id>/kanban) > reads the team's tasks, read-only, each card naming whose it is
+TM011	-	agentrq-pro/teams/frontend/test/teamPano.test.js	sharing a Pano doc > offers the doc to your teams, and only when you are in one
+TM012	isFork=0	agentrq-pro/teams/frontend/test/teammateMemories.test.js	the Sharing tab of a workspace's settings > lists the teammates below the teams, and reads them again after a share
+TM012	isFork=1	agentrq-pro/teams/frontend/test/teammateMemories.test.js	the Sharing tab of a workspace's settings > has no teammates' memory for a fork, which reads its parent's
+TM013	expanded=0	agentrq-pro/teams/frontend/test/teamComponents.test.js	the team sidebar > says when nothing is shared, and folds to icons
+TM013	expanded=1	agentrq-pro/teams/frontend/test/teamComponents.test.js	the team sidebar > lists the team's pages, then its workspaces with their owners
+TM014	-	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	a workspace's Skills tab > lists each team skill with its team workspace and switch, and flags a clash
+TM015	collapsed=0	agentrq-pro/teams/frontend/test/teamComponents.test.js	the Me | Team switch > offers to create a team when you have none
+TM015	collapsed=1	agentrq-pro/teams/frontend/test/teamComponents.test.js	the Me | Team switch > is one button with its menu beside it in a folded sidebar
+TM016	-	agentrq-pro/teams/frontend/test/taskDetailTeamMode.test.js	a teammate's task in team mode > is read through the team, never cached, and live on your account stream
+TM017	-	agentrq-pro/teams/frontend/test/teamKanbanBoardView.test.js	the team's board (/teams/<id>/kanban) > reads the team's tasks, read-only, each card naming whose it is
+TM018	-	agentrq-pro/teams/frontend/test/workspaceSettingsTeamTexts.test.js	a workspace shared into a team workspace > says nothing when its agent gets its own texts
+TM019	-	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	the team's Skills page > shows the team workspace's own skills alone: teammates' own are no longer listed
+TM020	-	agentrq-pro/teams/frontend/test/teamWorkspaceGitSync.test.js	a team workspace's repository list > asks for a team workspace's with the member's own connections
+TM021	-	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	the team's Skills page > shows the team workspace's own skills alone: teammates' own are no longer listed
+TM022	-	agentrq-pro/teams/frontend/test/teamWorkspaceTexts.test.js	team workspace texts > reads them, and saves them against the team's version
+TM023	-	agentrq-pro/teams/frontend/test/teammateMemories.test.js	teammates' memory your agent reads > lists each teammate with their avatar, when they last wrote, and whether the agent reads them
+TM024	-	agentrq-pro/teams/frontend/test/teammateMemories.test.js	the Sharing tab of a workspace's settings > lists the teammates below the teams, and reads them again after a share
+TM025	-	agentrq-pro/teams/frontend/test/teamWorkspaceSkills.test.js	a workspace's Skills tab > lists each team skill with its team workspace and switch, and flags a clash
+V001	-	agentrq/frontend/test/appReportIssue.test.js	Report an issue in the sidebar > sits above Guidelines and opens the dialog, which counts the report handed on
+V002	canCancel=0,isMac=0	flags.json	V002-0
+V002	canCancel=0,isMac=1	flags.json	V002-1
+V002	canCancel=1,isMac=0	flags.json	V002-2
+V002	canCancel=1,isMac=1	flags.json	V002-3
+V005	-	agentrq/frontend/test/shellRequests.test.js	signed in > /settings loads the shell and opens one stream
+V006	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a trigger left open > lets either side of the instructions be taken
+V007	-	agentrq/frontend/test/hooksUi.test.js	the Events tabs > shows on the Events page
+V008	-	agentrq/frontend/test/githubConnect.test.js	the page GitHub returns to > finishes the connect and goes back where it started
+V009	-	agentrq/frontend/test/gitlabConnect.test.js	the page GitLab returns to > finishes the connect and goes back where it started
+V010	-	agentrq/frontend/test/hooksUi.test.js	HookNewView > creates a registration and opens it with its token
+V011	-	agentrq/frontend/test/hooksUi.test.js	HookRegistrationView > says when its hook takes no inputs
+V012	-	agentrq/frontend/test/hooksUi.test.js	HooksView > groups the registrations On and Off, each with its hook, routes and last request
+V013	-	agentrq/frontend/test/kanbanBoardView.test.js	KanbanBoardView > the Scheduled column > comes first on every workspace's board, fetched, with no toggle
+V014	-	agentrq/frontend/test/kanbanBoardView.test.js	KanbanBoardView > the Scheduled column > comes first on every workspace's board, fetched, with no toggle
+V015	-	agentrq/frontend/test/licenseLock.test.js	LicenseLockedView > says why, and reopens the app once the lock has lifted
+V016	admin=0,signUp=0	agentrq/frontend/test/shellRequests.test.js	signed out, a public page asks only for what it needs > /login
+V016	admin=0,signUp=1	agentrq/frontend/test/shellRequests.test.js	signed out, a public page asks only for what it needs > /signup
+V016	admin=1,signUp=0	agentrq/frontend/test/adminUsers.test.js	the admin sign-in page > offers the admins' provider beside the root token
+V016	admin=1,signUp=1	flags.json	V016-0
+V017	-	agentrq/frontend/test/machineDetailViewConfirm.test.js	MachineDetailView: a held machine > shows where it connects from and confirms that address
+V018	-	agentrq/frontend/test/machinesViewSecondAccount.test.js	MachinesView on a second account > requests a first code
+V019	-	agentrq/frontend/test/shellRequests.test.js	signed in > /no/such/page loads the shell and opens one stream
+V020	-	agentrq/frontend/test/PanoViews.test.js	the board > starts a note on N, either case
+V021	-	agentrq/frontend/test/PanoViews.test.js	the board > shows that it is loading, then the cards in their colors
+V022	-	agentrq/frontend/test/pausedWorkView.test.js	Paused work > says what waits, where, whose it was and since when
+V023	-	agentrq/frontend/test/scheduledTaskAttachments.test.js	a scheduled task with attachments > shows each one under the prompt, an image with its thumbnail
+V024	-	agentrq/frontend/test/sessionTerminalViewAuth.test.js	SessionTerminalView: an agent that is not signed in > says nothing, and asks nothing, for an agent that never asks
+V025	-	agentrq/frontend/test/slackConnect.test.js	the page Slack returns to > finishes the connect and opens the workspace's Slack tab
+V026	-	agentrq/frontend/test/taskDetailResume.test.js	TaskDetailView when its stream reopens > does not read the task again on the stream's first open
+V027	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a scheduled task left open > sends only what was changed, so a change made elsewhere stays
+V028	-	agentrq/frontend/test/taskListView.test.js	the sidebar task list > asks the shell for a new task, on every filter
+V029	-	agentrq/frontend/test/formsChangedElsewhere.test.js	a workflow step left open > is changed in place, with only what was changed
+V030	-	agentrq/frontend/test/workflowsList.test.js	WorkflowsView > groups the workflows by whether they are set up, each with its start event, steps and workspaces
+V031	-	flags.json	V031-0
+V032	-	agentrq/frontend/test/workspaceStartAgentButton.test.js	the header start-agent button > shows in the offline grey while no agent is connected, and adds start=agent to the URL
+V033	-	agentrq/frontend/test/workspaceFormView.test.js	the create-workspace page > opens with the default mission and self-learning loop note filled in
+V034	-	agentrq/frontend/test/workspaceSettingsSlackLink.test.js	Add to Slack > leaves with a link read at the click
+V035	-	agentrq/frontend/test/shellRequests.test.js	signing in and out with no reload > loads the shell on signing in, and stops it on signing out
+WH001	readOnly=0	agentrq-pro/webhook/frontend/test/webhookDetail.test.js	a webhook's page > shows where it sends, its state and its events
+WH001	readOnly=1	agentrq-pro/webhook/frontend/test/webhookDetail.test.js	a webhook's page > shows a fork its parent's webhook with nothing to change
+WH002	readOnly=0	agentrq-pro/webhook/frontend/test/webhookDetail.test.js	a webhook's page > shows where it sends, its state and its events
+WH002	readOnly=1	agentrq-pro/webhook/frontend/test/webhookDetail.test.js	a webhook's page > shows a fork its parent's webhook with nothing to change
+WH003	disabled=0	agentrq-pro/webhook/frontend/test/webhookForm.test.js	the event picker > groups events by namespace, names an unknown one by itself and never offers the test event
+WH003	disabled=1	flags.json	WH003-0
+WH004	-	agentrq-pro/webhook/frontend/test/webhookForm.test.js	the webhook form > says how the check is passed, with an example to copy in either flavour
+WH005	readOnly=0	agentrq-pro/webhook/frontend/test/webhooksPanel.test.js	the Webhooks tab > explains webhooks when there are none, and adds the first one
+WH005	readOnly=1	agentrq-pro/webhook/frontend/test/webhooksPanel.test.js	the Webhooks tab > shows a fork its parent's webhooks, with a link to change them there
+WH006	isFork=0	agentrq-pro/webhook/frontend/test/webhooksTab.test.js	the Webhooks settings tab > lets a workspace that is no fork change its own
+WH006	isFork=1	agentrq-pro/webhook/frontend/test/webhooksTab.test.js	the Webhooks settings tab > shows a fork its parent's, named from the workspace list

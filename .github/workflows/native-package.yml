@@ -1,0 +1,195 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+name: Native desktop packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: Build side-by-side Preview packages
+        type: boolean
+        default: true
+  push:
+    branches: [rust-desktop, replace-tauri]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[package]') || contains(github.event.head_commit.message, '[preview]'))
+    env:
+      PREVIEW: ${{ inputs.preview || contains(github.event.head_commit.message, '[preview]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux, arch: x64 }
+          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
+          - { os: macos-latest, platform: macos, arch: arm64, target: aarch64-apple-darwin }
+          - { os: macos-latest, platform: macos, arch: x64, target: x86_64-apple-darwin }
+          - { os: windows-latest, platform: windows, arch: x64 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26'
+      - run: node src/native/scripts/check-versions.mjs
+      - run: node --test src/native/package.test.mjs src/native/fonts.test.mjs
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xwayland
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          (Get-ChildItem "$kits\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
+      - name: Install the pinned bundler
+        working-directory: src/native
+        run: npm ci --ignore-scripts
+      - name: Measure Preview without voice on the same runner
+        if: env.PREVIEW == 'true' && contains(github.event.head_commit.message, '[voice-cost]')
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          AGENTRQ_VOICE: '0'
+        run: |
+          cargo fetch --locked --manifest-path src/native/Cargo.toml
+          time node src/native/package.mjs ${{ matrix.arch }} --preview
+          wc -c src/native/target/packages/AgentRQ-*
+          cargo clean --manifest-path src/native/Cargo.toml
+      - name: Build and bundle the GPUI binary
+        run: node src/native/package.mjs ${{ matrix.arch }} ${{ env.PREVIEW == 'true' && '--preview' || '' }}
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+      - name: Report package sizes with voice
+        if: env.PREVIEW == 'true' && contains(github.event.head_commit.message, '[voice-cost]')
+        shell: bash
+        run: wc -c src/native/target/packages/AgentRQ-*
+      - if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          cd src/native/target/packages
+          dpkg-deb -f *.deb Depends | grep -F libwebkit2gtk-4.1-0 | grep -F xwayland
+          dpkg-deb -x *.deb "$RUNNER_TEMP/installed"
+          test -s "$(find "$RUNNER_TEMP/installed" -name THIRD-PARTY-LICENSES.txt -print -quit)"
+          if [[ $PREVIEW == true ]]; then
+            test "$(dpkg-deb -f *.deb Package)" = agent-rq-preview
+            test -z "$(dpkg-deb -f *.deb Conflicts Replaces)"
+            entry="$RUNNER_TEMP/installed/usr/share/applications/AgentRQ Preview.desktop"
+            grep -Fx 'Exec=agentrq-preview' "$entry"
+            if grep -q '^MimeType=' "$entry"; then exit 1; fi
+            binary=agentrq-preview
+          else
+            grep -Fx "Exec=agentrq-tauri %u" "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
+            grep -F x-scheme-handler/agentrq-tauri "$RUNNER_TEMP/installed/usr/share/applications/AgentRQ.desktop"
+            binary=agentrq-tauri
+          fi
+          mkdir "$RUNNER_TEMP/screens"
+          "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /tasks/active "$RUNNER_TEMP/screens/tasks.png"
+          "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /tasks/active/w2/t2 "$RUNNER_TEMP/screens/conversation.png"
+          "$RUNNER_TEMP/installed/usr/bin/$binary" --demo --screenshot /login "$RUNNER_TEMP/screens/login.png"
+      - name: Launch the archived macOS application
+        if: runner.os == 'macOS' && env.PREVIEW == 'true'
+        run: |
+          tar -xzf src/native/target/packages/*.app.tar.gz -C "$RUNNER_TEMP"
+          app="$RUNNER_TEMP/AgentRQ Preview.app"
+          codesign --verify --deep --strict "$app"
+          test -s "$app/Contents/Resources/THIRD-PARTY-LICENSES.txt"
+          plist="$app/Contents/Info.plist"
+          test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$plist")"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.agentrq.desktop.preview
+          for key in CFBundleURLTypes CFBundleDocumentTypes; do
+            if plutil -extract "$key" xml1 -o - "$plist"; then exit 1; fi
+          done
+          mkdir "$RUNNER_TEMP/screens"
+          "$app/Contents/MacOS/agentrq-preview" --demo --screenshot /tasks/active "$RUNNER_TEMP/screens/tasks.png"
+          "$app/Contents/MacOS/agentrq-preview" --demo --screenshot /tasks/active/w2/t2 "$RUNNER_TEMP/screens/conversation.png"
+          "$app/Contents/MacOS/agentrq-preview" --demo --screenshot /login "$RUNNER_TEMP/screens/login.png"
+      - name: Extract the packaged Windows executable
+        if: runner.os == 'Windows' && env.PREVIEW == 'true'
+        shell: pwsh
+        run: |
+          $setup = Get-Item src/native/target/packages/*.exe
+          7z e $setup.FullName "-o$env:RUNNER_TEMP\preview" -r agentrq-preview.exe THIRD-PARTY-LICENSES.txt
+          if (!(Get-Item "$env:RUNNER_TEMP\preview\THIRD-PARTY-LICENSES.txt").Length) { throw "Missing notices" }
+          Get-Item "$env:RUNNER_TEMP\preview\agentrq-preview.exe"
+      - name: Launch the packaged Windows application with software Vulkan
+        if: runner.os == 'Windows' && env.PREVIEW == 'true'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          # As in the gallery job, only the hosted screenshot renderer needs
+          # this ICD. No browser or driver is distributed with the installer.
+          npm install --no-save playwright@1.66.1
+          npx playwright install chromium
+          $chrome = Split-Path (node -p "require('playwright').chromium.executablePath()")
+          $env:VK_DRIVER_FILES = "$chrome\vk_swiftshader_icd.json"
+          $env:VK_ICD_FILENAMES = $env:VK_DRIVER_FILES
+          Copy-Item "$chrome\vulkan-1.dll" preview
+          $key = 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
+          reg.exe add $key /v $env:VK_DRIVER_FILES /t REG_DWORD /d 0 /f
+          try {
+            New-Item -ItemType Directory screens
+            $routes = @{ tasks='/tasks/active'; conversation='/tasks/active/w2/t2'; login='/login' }
+            foreach ($page in $routes.Keys) {
+              $app = Start-Process .\preview\agentrq-preview.exe -ArgumentList "--demo --screenshot $($routes[$page]) screens/$page.png" -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru -RedirectStandardError preview.log
+              Get-Content preview.log
+              if ($app.ExitCode) { throw "Preview exited with $($app.ExitCode)" }
+              Get-Item "screens/$page.png"
+            }
+          } finally {
+            reg.exe delete $key /v $env:VK_DRIVER_FILES /f
+          }
+      - name: Exercise the packaged Preview in the desktop session
+        if: runner.os != 'Linux' && env.PREVIEW == 'true'
+        timeout-minutes: 9
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            app="$RUNNER_TEMP/preview/agentrq-preview.exe"
+          else
+            app="$RUNNER_TEMP/AgentRQ Preview.app/Contents/MacOS/agentrq-preview"
+          fi
+          node src/native/smoke.mjs "$app" "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && (runner.os == 'Linux' || env.PREVIEW == 'true')
+        with:
+          name: screenshot-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/screens/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.platform }}-${{ matrix.arch }}
+          path: src/native/target/packages/AgentRQ-*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.platform }}-${{ matrix.arch }}
+          path: src/native/target/symbols/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify the per-user Windows install
+        if: runner.os == 'Windows' && env.PREVIEW == 'true'
+        shell: pwsh
+        run: |
+          $setup = Get-Item src/native/target/packages/*.exe
+          $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode) { throw "Installer exited with $($install.ExitCode)" }
+          $installed = Get-FileHash "$env:LOCALAPPDATA\AgentRQ Preview\agentrq-preview.exe"
+          $tested = Get-FileHash "$env:RUNNER_TEMP\preview\agentrq-preview.exe"
+          if ($installed.Hash -ne $tested.Hash) { throw "Installed executable differs from the tested one" }

@@ -1,0 +1,28 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[package]
+name = "content"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+ui.workspace = true
+url = "2.5.9"
+percent-encoding = "2.3.2"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
+serde_json = "1.0.158"
+regex = "1.13.2"
+chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+oxmaid = { version = "0.9.0", default-features = false, features = ["math", "mermaid12"] }
+latex-rust = "4.0.3"
+resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_platform.workspace = true

@@ -1,0 +1,12 @@
+{
+  "pins": {
+    "desktop": "725706e9f8aff4e8963006f874d1b9f93ba09ddf",
+    "core": "8b60e90bb362c37dd686a79a4756c9c62c8e2927",
+    "pro": "826061137aa58b1caa623d2f985bfdc1414635d0"
+  },
+  "preview": {
+    "desktop": "725706e9f8aff4e8963006f874d1b9f93ba09ddf",
+    "core": "cb7b3de062db1e7f59fed90bef8ccb4a9eca7eeb",
+    "pro": "cb1257eba0305de6f9992fd5e65834df019f70bf"
+  }
+}

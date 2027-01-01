@@ -1,0 +1,105 @@
+id	feature or members	native owner	native source	Linux	macOS	Windows
+39	One-command install (install.sh)	Distribution	package.mjs	open	open	n/a
+40	Hand-downloaded packages	Distribution	package.mjs	open	open	open
+41	First-launch security warning	Distribution	package.mjs	n/a	open	open
+42	Auto-update: check at launch and every 15 min, download	Updater	crates/system/src/updates.rs	open	open	open
+43	Update prompt	Updater	crates/system/src/updates.rs	open	open	open
+44	Check for Updates… menu item	Updater	crates/system/src/updates.rs	open	open	open
+45	Manual reinstall	Updater	crates/system/src/updates.rs	open	open	n/a
+46	Signed update feed (`latest-tauri.json`, minisign key)	Updater	crates/system/src/updates.rs	open	open	open
+52	Connection screen, URL checked before saving	Connection	crates/app/src/connection.rs	open	open	open
+53	Self-signed certificate refused	Connection	crates/app/src/connection.rs	open	open	open
+54	`AGENTRQ_SERVER_URL` locks the connection	Connection	crates/app/src/connection.rs	open	open	open
+55	Config `agentrq-desktop.json`, v1/v2 migration	Connection	crates/app/src/connection.rs	open	open	open
+56	Authenticated API requests	API client	crates/client/src/api.rs	open	open	open
+57	Request bodies flattened (attachments upload)	API client	crates/client/src/api.rs	open	open	open
+58	Live updates over `EventSource`	API client	crates/client/src/api.rs	open	open	open
+59	Root-token sign-in	Session	crates/client/src/session.rs	open	open	open
+60	Google and GitHub sign-in in the app	Session	crates/client/src/session.rs	open	open	open
+61	Session survives a restart (jar sealed with a private key file)	Session	crates/client/src/session.rs	open	open	open
+62	Log Out, Switch Server	Session	crates/client/src/session.rs	open	open	open
+63	Profiles: add, rename, switch, remove	Profiles	crates/client/src/session.rs	open	open	open
+64	Profile storage kept apart	Profiles	crates/client/src/session.rs	open	open	open
+65	Account names, duplicate accounts	Profiles	crates/client/src/session.rs	open	open	open
+66	Sandboxed HTML attachment preview	Attachments	crates/app/src/attachment.rs	open	open	open
+67	Attachment cache, forgotten with its task	Attachments	crates/app/src/attachment.rs	open	open	open
+73	The shell's event stream (backoff, 401 stop, 75 s watchdog)	Event stream	crates/client/src/live.rs	open	open	open
+74	Native notifications for agent activity	Notifications	crates/system/src/lib.rs	open	open	open
+75	Your own actions do not notify; 10 s dedupe	Notifications	crates/system/src/lib.rs	open	open	open
+76	Mute per workspace	Notifications	crates/system/src/lib.rs	open	open	open
+77	Notification click opens the task	Notifications	crates/system/src/lib.rs	open	open	open
+78	Unread badge, cleared on focus	Tray	crates/system/src/tray.rs	open	open	open
+79	Tray / menu-bar item	Tray	crates/system/src/tray.rs	open	open	open
+80	Global shortcut `Cmd/Ctrl+Shift+N`	Shortcuts	crates/system/src/menus.rs	open	open	open
+81	Deep links (`agentrq-tauri://`)	Navigation	crates/app/src/router.rs	open	open	open
+82	Single instance	Navigation	crates/app/src/router.rs	open	open	open
+83	Web links: panel, modifier click, app-drawn, sign-in	Navigation	crates/app/src/router.rs	open	open	open
+89	Toggle (`Cmd/Ctrl+\`, task header, sidebar, title bar)	Side panel	crates/guest/src/lib.rs	open	open	open
+90	Address bar, back, forward, reload, stop	Side panel	crates/guest/src/lib.rs	open	open	open
+91	Open in browser	Side panel	crates/guest/src/lib.rs	open	open	open
+92	Expand, collapse, resize drag and reset	Side panel	crates/guest/src/lib.rs	open	open	open
+93	Task view in its phone layout beside the panel	Side panel	crates/guest/src/lib.rs	open	open	open
+94	Child webview placed over the host	Guest host	crates/guest/src/child.rs	open	open	open
+95	App menus, dialogs and toasts above the panel (snapshot)	Guest host	crates/guest/src/child.rs	open	open	open
+96	Isolation: own store, never `at`, no capability (every command refused)	Guest host	crates/guest/src/child.rs	open	open	open
+97	Popups and `target=_blank`	Guest host	crates/guest/src/child.rs	open	open	open
+98	Cmd/Ctrl-click to the browser	Guest host	crates/guest/src/child.rs	open	open	open
+99	Menu keys with the focus in the panel	Guest host	crates/guest/src/child.rs	open	open	open
+100	Focus moves between the app and the panel	Guest host	crates/guest/src/child.rs	open	open	open
+101	A page that fails to load	Guest host	crates/guest/src/child.rs	open	open	open
+102	Guest requests refused by the app's schemes	Guest host	crates/guest/src/child.rs	open	open	open
+103	Find in page	Guest host	crates/guest/src/child.rs	open	open	open
+104	Site permissions bar, list, timeout	Site permissions	crates/guest/src/policy.rs	open	open	open
+105	A site's notifications: asked, shown, clicked, named for the site, limited, refused once removed or blocked	Site permissions	crates/guest/src/policy.rs	open	open	open
+111	`file://` links: safe files open, others revealed	Files	crates/app/src/shell.rs	open	open	open
+112	Copy-link button, shell clipboard	Files	crates/app/src/shell.rs	open	open	open
+113	Downloads: saved to Downloads, numbered, announced with their path, revealed	Files	crates/app/src/shell.rs	open	open	open
+114	Folder chooser	File picker	crates/system/src/window.rs	open	open	open
+115	Native emoji panel	Composer	crates/app/src/composer.rs	open	open	open
+116	Dictation (microphone)	Composer	crates/app/src/composer.rs	open	open	open
+117	Files dropped on the chat box, the new task box and a panel site	Drop target	crates/app/src/shell.rs	open	open	open
+123	Window shown on first load, background follows the theme	Window	crates/system/src/window.rs	open	open	open
+124	Window position and size kept, clamped to the displays	Window	crates/system/src/window.rs	open	open	open
+125	Application menu	Menu	crates/system/src/menus.rs	open	open	open
+126	Zoom and full screen	Window	crates/system/src/window.rs	open	open	open
+127	Theme follows AgentRQ's setting	Window	crates/system/src/window.rs	open	open	open
+128	macOS title bar: drag region, traffic lights, window menu	Window	crates/system/src/window.rs	open	open	n/a
+129	Closing the window keeps the app; Dock reopens it	Window	crates/system/src/window.rs	n/a	open	n/a
+130	Native menu accelerators	Shortcuts	crates/system/src/menus.rs	open	n/a	open
+131	A crashed webview reloads	Window	crates/system/src/window.rs	open	open	open
+132	Window and launcher icon, `StartupWMClass`	Window	crates/system/src/window.rs	open	n/a	n/a
+133	Panic log in the app's log folder	Diagnostics	crates/system/src/panic_log.rs	open	open	open
+139	Workspace and packaging unit tests	Test harness	tests/inventory.rs	open	open	open
+140	Navigation and session tests	Session	crates/client/src/session.rs	open	open	open
+141	Guest isolation tests	Guest host	crates/guest/src/child.rs	open	open	open
+142	Pinned API drift tests	WebMCP	crates/app/src/shell.rs	open	open	open
+154	isDesktop, platform, versions	Platform	crates/app/src/shell.rs	open	open	open
+155	attachments.forgetWorkspace, attachments.forgetTask, attachments.forgetAll	Attachments	crates/app/src/attachment.rs	open	open	open
+156	connection.get, connection.validate, connection.save	Connection	crates/app/src/connection.rs	open	open	open
+157	connection.cancel	Connection	crates/app/src/connection.rs	open	open	open
+158	notifications.get, notifications.setMuted	Notifications	crates/system/src/lib.rs	open	open	open
+159	profiles.get, profiles.switch, profiles.add, profiles.rename, profiles.remove	Profiles	crates/client/src/session.rs	open	open	open
+160	files.open	Files	crates/app/src/shell.rs	open	open	open
+161	clipboard.write	Files	crates/app/src/shell.rs	open	open	open
+162	downloads.onFinished, downloads.reveal	Files	crates/app/src/shell.rs	open	open	open
+163	emoji.showPanel	Composer	crates/app/src/composer.rs	open	open	open
+164	dialog.chooseDirectory	File picker	crates/system/src/window.rs	open	open	open
+165	navigation.onNavigate	Navigation	crates/app/src/router.rs	open	open	open
+166	updates.get, updates.onStatus	Updater	crates/system/src/updates.rs	open	open	open
+167	updates.check	Updater	crates/system/src/updates.rs	open	open	open
+168	updates.installNow	Updater	crates/system/src/updates.rs	open	open	open
+169	updates.installViaScript	Updater	crates/system/src/updates.rs	open	open	n/a
+170	sidePanel.guest	Side panel	crates/guest/src/lib.rs	open	open	open
+171	sidePanel.onToggle	Side panel	crates/guest/src/lib.rs	open	open	open
+172	sidePanel.onOpen	Side panel	crates/guest/src/lib.rs	open	open	open
+173	sidePanel.onFind	Side panel	crates/guest/src/lib.rs	open	open	open
+174	sidePanel.openExternal	Side panel	crates/guest/src/lib.rs	open	open	open
+175	sidePanel.onPermissionRequest, sidePanel.onPermissionSettled	Site permissions	crates/guest/src/policy.rs	open	open	open
+176	sidePanel.answerPermission, sidePanel.permissions, sidePanel.removePermission	Site permissions	crates/guest/src/policy.rs	open	open	open
+177	view.get, view.zoom, view.toggleFullScreen	Window	crates/system/src/window.rs	open	open	open
+178	theme.set	Window	crates/system/src/window.rs	open	open	open
+184	`EventSource` for same-origin streams	API client	crates/client/src/api.rs	open	open	open
+185	`fetch` with flattened bodies	API client	crates/client/src/api.rs	open	open	open
+186	Menu keys	Shortcuts	crates/system/src/menus.rs	open	n/a	open
+187	Side-panel guest	Guest host	crates/guest/src/child.rs	open	open	open
+188	Side-panel find	Guest host	crates/guest/src/child.rs	open	open	open

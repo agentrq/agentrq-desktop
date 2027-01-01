@@ -1,0 +1,31 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[package]
+name = "client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+time = "0.3.55"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+rusty-leveldb = "4.0.2"
+imbl = "7.1.0"
+http = "1.6.0"
+futures-util = "0.3.34"
+agentrq-desktop-core = { path = "../core" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+url = "2.5.9"
+reqwest = { version = "0.13.6", features = ["cookies", "stream", "gzip", "brotli"] }
+tokio = { version = "1.55.1", features = ["time", "sync", "rt", "net", "io-util", "macros"] }
+thiserror = "2.0.28"
+cookie_store = "0.22.1"
+chacha20poly1305 = "0.11.0"
+getrandom = "0.4.4"
+sha2 = "0.11.3"
+
+tempfile = "3.27.0"

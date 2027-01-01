@@ -1,0 +1,26 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[package]
+name = "voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel = "2.5.0"
+cpal = "0.18.2"
+dirs = "7.0.0"
+reqwest = { version = "0.13.6", features = ["stream"] }
+sha2 = "0.11.3"
+sys-locale = "0.3.2"
+tempfile = "3.27.0"
+tokio = { version = "1.55.1", features = ["rt", "macros", "time"] }
+whisper-rs = "0.16.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }

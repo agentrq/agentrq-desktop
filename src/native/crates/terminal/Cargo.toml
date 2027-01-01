@@ -1,0 +1,20 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[package]
+name = "terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1.0.158"
+gpui.workspace = true
+ui.workspace = true
+vt100 = "0.18.1"
+tungstenite = { version = "0.30.0", features = ["native-tls"] }
+client = { path = "../client" }
+tokio = { version = "1.55.1", features = ["rt", "sync", "macros", "time"] }
+url = "2.5.9"

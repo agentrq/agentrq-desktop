@@ -24,19 +24,20 @@ jobs:
       # write, because this job also creates the draft the builds upload into.
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The tag-is-on-main check below walks history.
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '26'
 
       # Also asserts the tag matches, so v0.5.0 cannot be cut from a tree still
       # stamped 0.4.8.
       - name: Check the version stamps and the tag agree
-        run: node src/tauri/scripts/check-versions.mjs
+        run: node src/native/scripts/check-versions.mjs
 
       # The add-ons import AgentRQ's files from src/agentrq
       # (scripts/link-addons.mjs): built on another release, they may not fit.
@@ -59,7 +60,7 @@ jobs:
       # than in the build matrix so it fails in seconds, before a draft exists
       # or a 20-minute build starts.
       - name: Check the tagged commit is on main
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: |
           git fetch --no-tags --quiet origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
@@ -68,11 +69,26 @@ jobs:
           fi
           echo "tagged commit is on main"
 
+      # The feed is read from the latest release, so publishing a lower version
+      # would offer nobody an update and hand the installers an old app.
+      - name: Check this version is newer than every release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          released=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')
+          newest=$(printf '%s\n' "$TAG" $released | sort -V | tail -n 1)
+          if [ "$newest" != "$TAG" ] || printf '%s\n' "$released" | grep -qxF "$TAG"; then
+            echo "::error::$TAG is not newer than the released $newest. Use a higher version."
+            exit 1
+          fi
+
       # Create the draft up front: the legs run in parallel, and GitHub accepts
       # several drafts for one tag, so legs creating their own would scatter
       # the uploads across them.
       - name: Create the draft release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -86,12 +102,12 @@ jobs:
           fi
 
   # The release's assets are named AgentRQ-Tauri-*, which the installer's
-  # --tauri and the feed look for.
+  # asset selection and the updater feed both require.
   build:
-    name: Build Tauri ${{ matrix.platform }}-${{ matrix.arch }}
+    name: Build native ${{ matrix.platform }}-${{ matrix.arch }}
     needs: versions
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -104,89 +120,72 @@ jobs:
           # Cross-compiled; Intel Macs get their own key and never the arm64 app.
           - { os: macos-latest, platform: macos, arch: x64, bundles: 'app,dmg', target: x86_64-apple-darwin }
           - { os: windows-latest, platform: windows, arch: x64, bundles: nsis }
+    # No write access here: every dependency's build script runs in this job.
     permissions:
-      contents: write
+      contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # src/agentrq: the renderer is built from its frontend.
           submodules: true
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '26'
 
-      - name: Use npm 12.2.0
-        run: npm install -g npm@12.2.0
-
-      - name: Install the Linux webview packages
-        if: runner.os == 'Linux'
-        run: |
-          # A trickling mirror once ate 27 minutes of a job. apt drops a connection
-          # silent for 30 s and retries that file; the cap only ends a try that is
-          # still stuck, and the next resumes from the packages already fetched.
-          for try in 1 2 3; do
-            timeout -k 30 300 sudo apt-get update -q -o Acquire::http::Timeout=30 -o Acquire::Retries=5 &&
-              timeout -k 30 900 sudo apt-get install -y -q -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=60 -o Acquire::http::Timeout=30 -o Acquire::Retries=5 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev && break
-            rc=$?
-            [ "$try" = 3 ] && exit 1
-            echo "::warning::apt try $try failed or stalled (exit $rc); retrying"
-            # -k kills sudo, not its child: end what is left before recovering.
-            sudo pkill -9 -x apt-get || true
-            sudo pkill -9 -x dpkg || true
-            timeout -k 10 120 sudo dpkg --configure -a || true
-            sleep 10
-          done
-
-      - name: Install frontend dependencies
-        working-directory: src/agentrq/frontend
-        run: npm ci
-
-      - name: Install dependencies
-        working-directory: src/tauri
-        run: npm ci
-
-      - name: Build the renderer
-        working-directory: src/tauri
-        run: npm run build:renderer
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libasound2-dev mesa-vulkan-drivers libclang-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xwayland
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          (Get-ChildItem "$kits\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
+      - name: Install the pinned bundler
+        working-directory: src/native
+        run: npm ci --ignore-scripts
+      # A release is compiled from nothing: a cache is whatever an earlier run
+      # left in it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.event_name != 'push'
         with:
-          key: ${{ matrix.platform }}-${{ matrix.arch }}
-          workspaces: |
-            src/tauri/core -> target
-            src/tauri/src-tauri -> target
+          key: release-${{ matrix.platform }}-${{ matrix.arch }}
+          workspaces: src/native
+
+      # No secret is in this step's environment.
+      - name: Compile
+        working-directory: src/native
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: node package.mjs "$ARCH" --compile
 
       # Secrets reach a tag build only: any branch's build script or dependency
       # could read them. They go in under names Tauri does not read, and are
       # exported only when non-empty, because Actions defines a missing secret
       # as "" and Tauri tries to import an empty APPLE_CERTIFICATE and fails.
-      - name: Build Tauri bundles
+      - name: Sign and bundle
         id: build
-        working-directory: src/tauri
+        working-directory: src/native
         shell: bash
         env:
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          UPDATER_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          UPDATER_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-          MAC_CERT: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MAC_CERTIFICATE || '' }}
-          MAC_CERT_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MAC_CERTIFICATE_PASSWORD || '' }}
-          NOTARY_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_ID || '' }}
-          NOTARY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          NOTARY_TEAM_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_TEAM_ID || '' }}
-          BUNDLES: ${{ matrix.bundles }}
-          TARGET: ${{ matrix.target }}
+          IS_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+          UPDATER_KEY: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          UPDATER_KEY_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          MAC_CERT: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.MAC_CERTIFICATE || '' }}
+          MAC_CERT_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.MAC_CERTIFICATE_PASSWORD || '' }}
+          NOTARY_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_ID || '' }}
+          NOTARY_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          NOTARY_TEAM_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.APPLE_TEAM_ID || '' }}
+          ARCH: ${{ matrix.arch }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
-          args=(--bundles "$BUNDLES")
-          [ -z "$TARGET" ] || args+=(--target "$TARGET")
-
           # Anything but a tag signs with a throwaway key, so a pull request
           # proves the same signing path a release takes.
           if [ -z "$UPDATER_KEY" ] && [ "$IS_TAG" != "true" ]; then
@@ -194,66 +193,58 @@ jobs:
             UPDATER_KEY="$(cat "$RUNNER_TEMP/throwaway.key")"
             UPDATER_KEY_PASSWORD=''
           fi
-          if [ -n "$UPDATER_KEY" ]; then
-            export TAURI_SIGNING_PRIVATE_KEY="$UPDATER_KEY"
-            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$UPDATER_KEY_PASSWORD"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY configured; building without updater artifacts."
-            args+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
-          fi
-
-          if [ -n "$MAC_CERT" ]; then
-            export APPLE_CERTIFICATE="$MAC_CERT"
-            export APPLE_CERTIFICATE_PASSWORD="$MAC_CERT_PASSWORD"
-            # Without all three Tauri skips notarization with only a warning.
-            if [ -n "$NOTARY_ID" ] && [ -n "$NOTARY_PASSWORD" ] && [ -n "$NOTARY_TEAM_ID" ]; then
-              export APPLE_ID="$NOTARY_ID" APPLE_PASSWORD="$NOTARY_PASSWORD" APPLE_TEAM_ID="$NOTARY_TEAM_ID"
-            elif [ "$RUNNER_OS" = "macOS" ]; then
-              echo "::warning::No Apple notarization credentials; the macOS app will not be notarized."
+          : "${UPDATER_KEY:?Missing updater signing key}"
+          export TAURI_SIGNING_PRIVATE_KEY="$UPDATER_KEY"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$UPDATER_KEY_PASSWORD"
+          notarized=false
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            if [[ -n "$MAC_CERT" ]]; then
+              export APPLE_CERTIFICATE="$MAC_CERT" APPLE_CERTIFICATE_PASSWORD="$MAC_CERT_PASSWORD"
+              if [[ -n "$NOTARY_ID" && -n "$NOTARY_PASSWORD" && -n "$NOTARY_TEAM_ID" ]]; then
+                export APPLE_ID="$NOTARY_ID" APPLE_PASSWORD="$NOTARY_PASSWORD" APPLE_TEAM_ID="$NOTARY_TEAM_ID"
+                notarized=true
+              else
+                echo "::warning::Incomplete Apple credentials. Signing without notarization."
+              fi
+            else
+              echo "::warning::No Apple certificate. Using an ad-hoc signature without notarization."
             fi
           fi
-
-          npx tauri build "${args[@]}"
-
-      - name: Collect Tauri release artifacts
-        shell: bash
-        env:
-          BUNDLE_DIR: src/tauri/src-tauri/target/${{ matrix.target && format('{0}/', matrix.target) || '' }}release/bundle
-          PLATFORM: ${{ matrix.platform }}
-          ARCH: ${{ matrix.arch }}
-          SIGNED: ${{ steps.build.outputs.signed }}
-        run: |
-          args=(--platform "$PLATFORM" --arch "$ARCH" --bundle-dir "$BUNDLE_DIR" --out tauri-release)
-          [ "$SIGNED" != "true" ] || args+=(--signed)
-          node src/tauri/scripts/collect-artifacts.mjs "${args[@]}"
+          node package.mjs "$ARCH" --bundle
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            tar -xzf target/packages/*.app.tar.gz -C "$RUNNER_TEMP"
+            codesign --verify --deep --strict "$RUNNER_TEMP/AgentRQ.app"
+            if [[ "$notarized" == true ]]; then
+              xcrun stapler validate "$RUNNER_TEMP/AgentRQ.app"
+            fi
+          fi
 
       # Proves on every build that this leg's signatures make a feed. The real
       # one is made from the release, after every leg, by updater-manifest.
       - name: Check the updater feed for this leg
-        if: steps.build.outputs.signed == 'true'
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/feed"
-          cp tauri-release/*.sig "$RUNNER_TEMP/feed/"
-          node src/tauri/scripts/collect-artifacts.mjs --manifest --dir "$RUNNER_TEMP/feed" --tag "v$(node -p "require('./src/tauri/package.json').version")"
+          cp src/native/target/packages/*.sig "$RUNNER_TEMP/feed/"
+          node src/native/scripts/collect-artifacts.mjs --manifest --dir "$RUNNER_TEMP/feed" --tag "v$(node -p "require('./src/native/package.json').version")"
           cat "$RUNNER_TEMP/feed/latest-tauri.json"
 
-      # `versions` created the draft before this job started.
-      - name: Upload to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${GITHUB_REF#refs/tags/}" tauri-release/* --clobber --repo "$GITHUB_REPOSITORY"
-
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: agentrq-tauri-${{ matrix.platform }}-${{ matrix.arch }}
           retention-days: 14
           if-no-files-found: error
-          path: tauri-release/*
+          overwrite: true
+          path: src/native/target/packages/*
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.platform }}-${{ matrix.arch }}
+          path: src/native/target/symbols/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
   # The feed is made once, from what every leg uploaded, so no partial
   # latest-tauri.json is ever live. agentrq/agentrq's release workflow copies
@@ -261,29 +252,39 @@ jobs:
   updater-manifest:
     name: Generate updater manifest
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '26'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: agentrq-tauri-*
+          merge-multiple: true
+          path: packages
+
+      # `versions` created the draft before the builds started.
+      - name: Upload the packages to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${GITHUB_REF#refs/tags/}" packages/* --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Generate and upload latest-tauri.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
-          if [ "$HAS_UPDATER_KEY" != "true" ]; then
-            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY configured; no updater artifacts, so no latest-tauri.json."
-            exit 0
-          fi
           TAG="${GITHUB_REF#refs/tags/}"
           gh release download "$TAG" -p 'AgentRQ-Tauri-*.sig' --dir sigs --repo "$GITHUB_REPOSITORY"
-          node src/tauri/scripts/collect-artifacts.mjs --manifest --dir sigs --tag "$TAG" --repo "$GITHUB_REPOSITORY"
+          node src/native/scripts/collect-artifacts.mjs --manifest --dir sigs --tag "$TAG" --repo "$GITHUB_REPOSITORY"
+          jq -e '(.platforms | length) == 5 and all(.platforms[]; .signature | length > 0)' sigs/latest-tauri.json
           gh release upload "$TAG" sigs/latest-tauri.json --clobber --repo "$GITHUB_REPOSITORY"
 
   # Published only once every platform and the feed are in, so nobody sees a
@@ -291,7 +292,7 @@ jobs:
   publish:
     name: Publish release
     needs: updater-manifest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write

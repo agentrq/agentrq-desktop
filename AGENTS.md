@@ -1,44 +1,24 @@
 # AgentRQ Desktop: codebase notes
 
-The AgentRQ desktop app on Tauri (preview; Electron, in
-[agentrq/agentrq](https://github.com/agentrq/agentrq), is still the default).
+The native Rust desktop app lives in `src/native`.
 
 ## Layout
 
-- `src/tauri/` — the app: `core/` is pure Rust, `src-tauri/` the shell, `src/`
-  the `window.agentrq` bridge, the guest script and the extension host.
-- `src/agentrq/` — agentrq/agentrq as a **pinned git submodule**. The renderer
-  is its `desktop/src/renderer` built from its `frontend/src`, the extension
-  host runs its `desktop/src/main/extensions` unchanged, the tests run its
-  `examples/extensions`, and the verify scripts build its `backend/`. A path
-  such as `desktop/…` or `frontend/…` in the notes means `src/agentrq/…`.
-  Never edit it here: change agentrq, then move the pin in a pull request.
-- `src/agentrq-pro/` — agentrq/agentrq-pro, the paid add-ons, as a second
-  pinned submodule, only for their frontends: `scripts/link-addons.mjs` links
-  them into the renderer before it builds, and the app shows an add-on only
-  when the server it is connected to has it on. Its own `agentrq` submodule is
-  never checked out: it is linked to `src/agentrq`, so the pin must be an
-  agentrq-pro release built on the same agentrq, or the add-ons build against
-  files they were not written for.
-- `docs/agents/` — the notes.
+Read [the native desktop note](docs/agents/desktop-native.md) before editing.
+Use [the screen map](docs/agents/desktop-native-parity.md) to find owners.
+`src/native/crates` holds the app and shared core. Keep OS integration in
+`system`, network and profile state in `client`, and embedded browsing in
+`guest`. Only the side panel and attachment previews may host web content.
 
-## The notes
-
-> **Open the note before you change the code.** Each one records decisions
-> that are invisible in the source. Keep them short.
-
-- **[Tauri desktop app](docs/agents/desktop-tauri.md)** — where pure logic
-  goes, how a bridge command is named, and the WebKit, WebView2 and WKWebView
-  traps. Its [parity checklist](docs/agents/desktop-tauri-parity.md) says what
-  proves each feature on each OS; update a row with the change that moves it.
-- agentrq's [desktop note](https://github.com/agentrq/agentrq/blob/main/docs/agents/desktop.md)
-  — the renderer is shared with Electron, so its rules hold here too.
+`src/agentrq` and `src/agentrq-pro` are pinned submodules for reference tests
+and assets. Never edit them here. Change upstream and move the paired pins
+in a reviewed pull request. Keep the nested submodule uninitialized.
 
 ## Rules
 
 - **Releases are the update feed.** A `v*` tag on main builds every platform
   into a draft, writes `latest-tauri.json`, then publishes. The four version
-  stamps must agree with the tag (`node src/tauri/scripts/check-versions.mjs`).
+  stamps must agree with the tag (`node src/native/scripts/check-versions.mjs`).
   Apps installed before the move poll agentrq/agentrq's releases, whose release
   workflow copies `latest-tauri.json` from here; keep that feed's name and the
   `AgentRQ-Tauri-*` asset names.
@@ -55,7 +35,8 @@ The AgentRQ desktop app on Tauri (preview; Electron, in
 ```bash
 git submodule update --init
 (cd src/agentrq/frontend && npm ci)
-cd src/tauri && npm ci && npm run test:coverage && npm run test:rust
+cd src/native && npm ci --ignore-scripts && npm test
+cargo build --workspace --locked && cargo test --workspace --locked
 ```
 
 ## Commit and pull request convention

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Tests for install.sh, run under `sh` against a fake GitHub: `curl` and
-// `uname` are stubs on PATH, everything else is real. The real release is
-// installed end to end by .github/workflows/installers.yml.
+// `uname` are stubs on PATH, as are the Mac disk image and quarantine
+// tools. The real release is installed end to end by .github/workflows/installers.yml.
 // Run with `node --test test/`.
 'use strict';
 
@@ -72,6 +72,24 @@ function run({ arch = 'x86_64', osName = 'Linux', names = LINUX, digests = {}, a
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(path.join(bin, 'curl'), FAKE_CURL, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'uname'), `#!/bin/sh\ncase "$1" in -s) echo ${osName} ;; -m) echo ${arch} ;; esac\n`, { mode: 0o755 });
+  if (osName === 'Darwin') {
+    const tool = (name, script) => fs.writeFileSync(path.join(bin, name), '#!/bin/sh\n' + script, { mode: 0o755 });
+    tool('pgrep', 'exit 1');
+    tool('hdiutil', 'test "$1" = detach');
+    tool('diskutil', `
+      [ "$2" = attach ] || exit 0
+      while [ "$#" -gt 0 ] && [ "$1" != --mountPoint ]; do shift; done
+      [ "$#" = 3 ] || exit 1
+      mkdir -p "$2/AgentRQ.app/Contents/MacOS"
+      cp "$3" "$2/AgentRQ.app/Contents/MacOS/agentrq-tauri"
+    `);
+    tool('xattr', `
+      [ "$1" = -dr ] && [ "$2" = com.apple.quarantine ] &&
+        case "$3" in
+          */.AgentRQ.app.incoming.*) test -f "$3/Contents/MacOS/agentrq-tauri" && touch "$3/cleared" ;;
+        esac
+    `);
+  }
   const release = {
     tag_name: TAG,
     author: { login: 'someone', url: 'https://api.github.com/users/someone' },
@@ -149,8 +167,8 @@ test('Linux: writes the launcher entry and fetches the icons at the tag', () => 
     '',
   ].join('\n'));
   assert.deepEqual(icons, [
-    `ICON https://raw.githubusercontent.com/agentrq/agentrq-desktop/${TAG}/src/tauri/src-tauri/icons/icon.png`,
-    `ICON https://raw.githubusercontent.com/agentrq/agentrq-desktop/${TAG}/src/tauri/src-tauri/icons/128x128@2x.png`,
+    `ICON https://raw.githubusercontent.com/agentrq/agentrq-desktop/${TAG}/src/native/bundle/icons/icon.png`,
+    `ICON https://raw.githubusercontent.com/agentrq/agentrq-desktop/${TAG}/src/native/bundle/icons/128x128@2x.png`,
   ]);
 });
 
@@ -198,12 +216,18 @@ test('AGENTRQ_VERSION is the same as --version', () => {
   assert.deepEqual(apis, ['API https://api.github.com/repos/agentrq/agentrq-desktop/releases/tags/v0.19.4']);
 });
 
-// macOS cannot install here (no hdiutil), so these stop after the download:
-// what matters is which dmg it fetched.
+// Exercise the real staging and swap in a private directory, including the
+// quarantine removal needed for a browser download without notarization.
 for (const [arch, want] of [['arm64', 'AgentRQ-Tauri-1.2.3-arm64.dmg'], ['x86_64', 'AgentRQ-Tauri-1.2.3-x64.dmg']]) {
-  test(`macOS ${arch}: downloads the ${arch} dmg`, () => {
-    const { downloads } = run({ osName: 'Darwin', arch, names: MAC });
+  test(`macOS ${arch}: installs the verified bundle and clears quarantine before moving it`, () => {
+    const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'Mac Applications '));
+    const { r, downloads } = run({ osName: 'Darwin', arch, names: MAC, args: ['--dir', dest] });
+    assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(downloads, [`DOWNLOAD ${DOWNLOAD}/${want}`]);
+    assert.match(r.stdout, /Checksum verified\./);
+    const app = path.join(dest, 'AgentRQ.app');
+    assert.equal(fs.readFileSync(path.join(app, 'Contents/MacOS/agentrq-tauri'), 'utf8'), BODY);
+    assert.ok(fs.existsSync(path.join(app, 'cleared')));
   });
 }
 

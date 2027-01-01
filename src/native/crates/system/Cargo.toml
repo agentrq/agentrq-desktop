@@ -1,0 +1,45 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+[package]
+name = "system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+preview = []
+distribution = []
+
+[dependencies]
+raw-window-handle = "0.6.2"
+async-channel = "2.5.0"
+agentrq-desktop-core = { path = "../core" }
+gpui.workspace = true
+global-hotkey = "0.11.0"
+serde_json = "1.0.158"
+dirs = "7.0.0"
+interprocess = "2.4.11"
+png.workspace = true
+reqwest = { version="0.13.6", features=["blocking"] }
+base64 = "0.23.1"
+semver = "1.0.28"
+minisign-verify = "0.3.2"
+tempfile = "3.27.0"
+tray-icon = { version = "0.29.0", default-features = false, features = ["ksni"] }
+
+[target.'cfg(not(target_os="macos"))'.dependencies]
+notify-rust = "4.19.1"
+
+[target.'cfg(target_os="macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", features = ["NSData", "NSDictionary", "NSGeometry", "NSString", "NSUserDefaults", "NSValue"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSCell", "NSControl", "NSDockTile", "NSImage", "NSImageCell", "NSImageView", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow"] }
+
+[target.'cfg(target_os="linux")'.dependencies]
+pollster = "0.4.0"
+x11rb = { version = "0.14.0", features = ["randr"] }
+# The renderer's version and backends.
+wgpu = { version = "31.0.1", default-features = false, features = ["gles", "std", "vulkan"] }

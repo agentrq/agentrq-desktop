@@ -1,0 +1,1369 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Route-local state. Dropping a page drops its editors and disconnects its
+//! completion listeners. Requests keep the API of the original signed-in profile.
+#[path = "operations/controls.rs"]
+mod controls;
+use crate::shell::Desktop;
+use client::{
+    api::{Api, Result},
+    routes::*,
+};
+use gpui::{prelude::*, *};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+};
+use ui::scale::px;
+use ui::{
+    editor::{Editor, EditorEvent, Mode},
+    icons::icon,
+    rows::{button, text},
+    theme::Palette,
+};
+
+pub(crate) struct SessionChanged(pub Value);
+impl EventEmitter<SessionChanged> for Desktop {}
+
+type Cx<'a> = Context<'a, Ops>;
+type Row = Stateful<Div>;
+const PENCIL: &str = r#"<path stroke-width="2" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" />"#;
+const BIN: &str = r#"<path stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />"#;
+const PLUS: &str = r#"<path d="M12 4v16m8-8H4" stroke-width="3"/>"#;
+
+/// Shape the examples with their surrounding prose so both wrap as one paragraph.
+fn example(parts: &[(&str, bool)], size: f32, height: f32, color: u32) -> Div {
+    let mut words = String::new();
+    let mut runs = Vec::with_capacity(parts.len());
+    for &(part, code) in parts {
+        words.push_str(part);
+        runs.push(gpui::TextRun {
+            len: part.len(),
+            font: gpui::font(if code {
+                ui::fonts::system_mono()
+            } else {
+                ui::fonts::SANS
+            }),
+            color: rgb(color).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    div()
+        .text_size(px(size))
+        .line_height(px(height))
+        .child(StyledText::new(words).with_runs(runs))
+}
+
+fn col() -> Div {
+    div().flex().flex_col().min_w_0()
+}
+fn line() -> Div {
+    div().flex().items_center().gap(px(8.)).min_w_0()
+}
+fn wrap() -> Div {
+    line().flex_wrap()
+}
+fn grow() -> Div {
+    div().flex_1().min_w_0()
+}
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+fn id(v: &Value) -> String {
+    s(&v["id"]).to_owned()
+}
+fn name(v: &Value) -> String {
+    s(&v["name"]).to_owned()
+}
+fn count(v: &Value) -> usize {
+    v.as_u64().unwrap_or_default() as usize
+}
+fn delete_detail(title: &str) -> String {
+    let slug = title
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    format!("Are you sure you want to delete {slug}? This action cannot be undone.")
+}
+
+fn dependent_deletion(n: usize, noun: &str) -> String {
+    match n {
+        0 => String::new(),
+        1 => format!(" Its {noun} goes with it."),
+        _ => format!(" Its {n} {noun}s go with it."),
+    }
+}
+
+#[std::prelude::v1::test]
+fn delete_subject_and_dependents() {
+    assert_eq!(
+        delete_detail(" A__B.c! "),
+        "Are you sure you want to delete a-b-c? This action cannot be undone."
+    );
+    assert_eq!(dependent_deletion(0, "step"), "");
+    assert_eq!(dependent_deletion(1, "step"), " Its step goes with it.");
+    assert_eq!(dependent_deletion(2, "step"), " Its 2 steps go with it.");
+}
+
+fn run_icon(status: &str, p: Palette) -> Div {
+    let frame = r#"<path d="M7 1.25 12.75 7 7 12.75 1.25 7Z"/>"#;
+    let (color, shape, inner) = match status {
+        "ongoing" | "processing" | "routed" => (
+            0x00c950,
+            frame,
+            r#"<path d="M7 4.75 9.25 7 7 9.25 4.75 7Z" stroke="none" fill="black"/>"#,
+        ),
+        "completed" | "published" => (
+            0x00c950,
+            "",
+            r#"<mask id="m"><path d="M7 .75 13.25 7 7 13.25 .75 7Z" fill="white"/><path d="m4.9 7.1 1.5 1.4 2.7-2.9" stroke-width="1.5"/></mask><rect width="14" height="14" fill="black" mask="url(#m)"/>"#,
+        ),
+        "blocked" | "failed" => (
+            0xfb2c36,
+            "",
+            r#"<path fill-rule="evenodd" fill="black" stroke="none" d="M7 .75 13.25 7 7 13.25 .75 7ZM5 6h4a1 1 0 0 1 0 2H5a1 1 0 0 1 0-2Z"/>"#,
+        ),
+        "rejected" => (
+            0xff6467,
+            frame,
+            r#"<path d="m5.6 5.6 2.8 2.8m0-2.8L5.6 8.4" stroke-width="1.25"/>"#,
+        ),
+        "cron" => (p.muted, frame, r#"<path d="M7 4.75V7H8.75"/>"#),
+        "ignored" | "duplicate" => (p.muted, frame, r#"<path d="M5 7h4"/>"#),
+        _ => (p.muted, frame, ""),
+    };
+    let glyph = |shape: &str, inner: &str| {
+        let xml = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round">{shape}{inner}</svg>"#
+        );
+        svg()
+            .data(xml.as_bytes())
+            .size(px(14.))
+            .flex_none()
+            .text_color(rgb(color))
+    };
+    let mark = div().relative().flex_none().size(px(14.));
+    if matches!(status, "ongoing" | "processing" | "routed") {
+        mark.child(glyph(shape, "")).child(ui::motion::pulse(
+            glyph("", inner).absolute().inset_0(),
+            ui::motion::RUN_MS,
+            0.45,
+        ))
+    } else {
+        mark.child(glyph(shape, inner))
+    }
+}
+
+// Issue and task groups fold independently even when the statuses match.
+fn run_heading(key: &str) -> &str {
+    key.strip_prefix("Issues · ").unwrap_or(key)
+}
+
+// Keep unknown statuses at the end in the order received. Within a
+// status the server already returns newest first.
+fn run_groups<'a>(
+    items: impl Iterator<Item = &'a Value>,
+    issues: bool,
+    requests: bool,
+) -> Vec<(String, Vec<&'a Value>)> {
+    let order: &[&str] = if requests {
+        &[
+            "queued",
+            "processing",
+            "routed",
+            "failed",
+            "published",
+            "rejected",
+            "ignored",
+            "duplicate",
+        ]
+    } else {
+        &[
+            "backlog",
+            "notstarted",
+            "ongoing",
+            "blocked",
+            "completed",
+            "rejected",
+            "cron",
+            "paused",
+        ]
+    };
+    let mut groups: Vec<(&str, Vec<&Value>)> = vec![];
+    for v in items {
+        let status = s(&v["status"]);
+        if let Some((_, group)) = groups.iter_mut().find(|(k, _)| *k == status) {
+            group.push(v)
+        } else {
+            groups.push((status, vec![v]))
+        }
+    }
+    groups.sort_by_key(|(k, _)| order.iter().position(|v| v == k).unwrap_or(order.len()));
+    groups
+        .into_iter()
+        .map(|(k, rows)| {
+            let mut label = match k {
+                "notstarted" => "Not started".to_owned(),
+                "completed" if !issues => "Done".into(),
+                "cron" if !issues => "Scheduled".into(),
+                "" => "Unknown".to_owned(),
+                _ => k.to_owned(),
+            };
+            if let Some(first) = label.get_mut(..1) {
+                first.make_ascii_uppercase()
+            }
+            if issues {
+                label = format!("Issues · {label}")
+            }
+            (label, rows)
+        })
+        .collect()
+}
+fn clean_identifier(raw: &str) -> String {
+    raw.to_lowercase()
+        .chars()
+        .map(|c| if c.is_whitespace() { '_' } else { c })
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect()
+}
+fn identifier(raw: &str, kind: &str) -> std::result::Result<String, String> {
+    let clean = clean_identifier(raw);
+    if clean.is_empty() {
+        return Err(format!("Give the {kind} a name."));
+    }
+    if !clean.starts_with(|c: char| c.is_ascii_lowercase()) {
+        return Err("Start with a letter, then use only letters, digits and underscores.".into());
+    }
+    if clean.len() > 129 {
+        return Err("Use at most 129 characters.".into());
+    }
+    Ok(clean)
+}
+fn tipped(element: Div, key: String, tip: String) -> Row {
+    element
+        .id(key)
+        .aria_label(tip.clone())
+        .tooltip(ui::tooltip::title(tip.clone()))
+}
+fn updated(v: &Value) -> String {
+    chrono::DateTime::parse_from_rfc3339(s(v))
+        .map(|d| {
+            format!(
+                "Updated {}",
+                d.with_timezone(&chrono::Local).format("%b %-d, %Y, %H:%M")
+            )
+        })
+        .unwrap_or_default()
+}
+fn count_tip(n: usize, empty: &str, prefix: &str, noun: &str) -> String {
+    if n == 0 {
+        empty.into()
+    } else {
+        format!("{prefix}{n} {noun}{}", if n == 1 { "" } else { "s" })
+    }
+}
+#[std::prelude::v1::test]
+fn counts_and_update_labels() {
+    assert_eq!(count_tip(0, "No steps yet", "", "step"), "No steps yet");
+    assert_eq!(count_tip(1, "", "In ", "workflow"), "In 1 workflow");
+    assert_eq!(count_tip(2, "", "", "trigger"), "2 triggers");
+    assert!(updated(&Value::Null).is_empty());
+    assert!(updated(&json!("2026-01-01T00:00:00Z")).starts_with("Updated "));
+}
+fn full_time(v: &Value) -> String {
+    chrono::DateTime::parse_from_rfc3339(s(v))
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%a, %b %-d, %Y, %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+#[std::prelude::v1::test]
+fn dates_show_local_time_only_when_valid() {
+    assert!(full_time(&Value::Null).is_empty());
+    assert!(full_time(&json!("2026-05-07T12:34:00Z")).contains("2026, "));
+}
+fn age(v: &Value) -> String {
+    let Ok(t) = chrono::DateTime::parse_from_rfc3339(s(v)) else {
+        return String::new();
+    };
+    let secs = (chrono::Utc::now() - t.to_utc()).num_seconds().max(0);
+    elapsed_label(secs)
+}
+fn elapsed_label(secs: i64) -> String {
+    match secs {
+        ..60 => "now".into(),
+        60..3600 => format!("{}m ago", secs / 60),
+        3600..86400 => format!("{}h ago", secs / 3600),
+        _ => format!("{}d ago", secs / 86400),
+    }
+}
+#[std::prelude::v1::test]
+fn short_age_boundaries() {
+    for (secs, label) in [
+        (59, "now"),
+        (60, "1m ago"),
+        (3599, "59m ago"),
+        (3600, "1h ago"),
+        (86400, "1d ago"),
+    ] {
+        assert_eq!(elapsed_label(secs), label);
+    }
+}
+fn request_error(body: &Value) -> String {
+    let error = &body["error"];
+    let msg = error["message"]
+        .as_str()
+        .or(error.as_str())
+        .unwrap_or("The server refused the request.");
+    match error["line"].as_u64() {
+        Some(n) if n > 0 => format!("Line {n}: {msg}"),
+        _ => msg.to_owned(),
+    }
+}
+#[std::prelude::v1::test]
+fn line_errors_keep_the_server_message() {
+    assert_eq!(
+        request_error(&json!({"error":{"line":4,"message":"Indent"}})),
+        "Line 4: Indent"
+    );
+    assert_eq!(request_error(&json!({"error":"Conflict"})), "Conflict");
+    assert_eq!(
+        request_error(&Value::Null),
+        "The server refused the request."
+    );
+}
+macro_rules! save {
+    ($o:expr,$cx:expr,$request:expr,$done:expr) => {{
+        let req = $request;
+        $o.execute(
+            true,
+            $cx,
+            move |api| async move { Ok(json!(req.send(&api).await?)) },
+            $done,
+        );
+    }};
+}
+// Screen modules
+#[path = "event_detail.rs"]
+mod event_detail;
+#[path = "events.rs"]
+mod events;
+#[path = "hook_new.rs"]
+mod hook_new;
+#[path = "hook_registration.rs"]
+mod hook_registration;
+#[path = "hooks.rs"]
+mod hooks;
+#[path = "machine_detail.rs"]
+mod machine_detail;
+pub(crate) use machine_detail::version_at_least;
+#[path = "machines.rs"]
+mod machines;
+#[path = "session_terminal.rs"]
+mod session_terminal;
+#[path = "workflow_detail.rs"]
+mod workflow_detail;
+#[path = "workflows.rs"]
+mod workflows;
+
+pub(crate) fn page(
+    key: &'static str,
+    handoff: Option<(String, String)>,
+    signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
+    path: &str,
+    profile: &str,
+    demo: bool,
+    p: Palette,
+    narrow: bool,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> Div {
+    let narrow = if matches!(key, "V017" | "V018") {
+        ui::scale::units(w.viewport_size().width) < 768.
+    } else {
+        narrow
+    };
+    let owner = cx.weak_entity();
+    let api = (!demo)
+        .then(|| {
+            cx.try_global::<terminal::SessionClient>()
+                .map(|a| a.0.clone())
+        })
+        .flatten();
+    let id = path
+        .split_once(['?', '#'])
+        .map_or(path, |(route, _)| route)
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let view = w.use_keyed_state(format!("ops/{profile}/{path}"), cx, |w, cx| {
+        let focus = cx.focus_handle();
+        w.focus(&focus, cx);
+        let mut page = Ops {
+            profile: profile.to_owned(),
+            route: path.to_owned(),
+            token_url: hook_url(handoff, key, &id),
+            modal: Default::default(),
+            navigation: Default::default(),
+            dialog_scroll: Default::default(),
+            workspace_scroll: Default::default(),
+            workspace_anchor: Default::default(),
+            owner,
+            key,
+            id,
+            api,
+            demo,
+            p,
+            narrow,
+            focus,
+            data: Value::Null,
+            busy: false,
+            saving_agent: false,
+            uploading: false,
+            flight: Flight::default(),
+            quiet: false,
+            error: String::new(),
+            tab: match path.split_once("#").map(|(_, v)| v) {
+                Some("sessions") => "Sessions",
+                Some("info") => "Machine Info",
+                Some("settings") => "Settings",
+                Some("custom-agents") => "Custom Agents",
+                Some("new-session") => "New Session",
+                _ => "",
+            }
+            .into(),
+            picker: String::new(),
+            workspace_trigger: cx.focus_handle().tab_stop(true),
+            selects: HashMap::new(),
+            target: None,
+            panel: String::new(),
+            item: Value::Null,
+            term: None,
+            agent_login: None,
+            auth: false,
+            drag: None,
+            secrets: HashMap::new(),
+            fields: HashMap::new(),
+            agent_panel: None,
+            folded: if matches!(key, "V006" | "V029" | "V011") {
+                [
+                    "Done",
+                    "Rejected",
+                    "Issues · Completed",
+                    "Issues · Rejected",
+                    "Published",
+                    "Ignored",
+                    "Duplicate",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect()
+            } else {
+                HashSet::new()
+            },
+            stacked_graph: false,
+            columns: 1,
+            selected: 0,
+            links: vec![],
+            sections: Default::default(),
+            scroll: ScrollHandle::new(),
+        };
+        if key=="V017" && page.tab=="New Session" && let Some((picker,consent))=signing_in
+            && picker.read(cx).machine==page.id {
+            let choice=picker.read(cx);
+            page.item=json!({"workspaceId":choice.workspace,"agent":choice.draft.agent,"consentFor":choice.draft.agent,"consent":consent,"openSignIn":true,"spin":path.contains("?spin#"),"workspaceLaunch":path.contains("?launch#")});
+            machine_detail::attach_picker(&mut page,picker,cx);
+        }
+        if key == "V024" && !demo && let Some(owner) = page.owner.upgrade() {
+            cx.subscribe(&owner, |o, _, change: &SessionChanged, cx| {
+                if session_terminal::apply_end(&mut o.data, &o.id, &change.0) {
+                    cx.notify();
+                }
+            }).detach();
+        }
+        page.reload(cx);
+        if demo && key=="V006" && crate::screens::account::query(path,"demo")=="target"{
+            page.tab="Triggers".into();
+            page.open("Trigger",json!({"assignee":"agent","showPicker":true}));
+        }
+        if !demo && matches!(key, "V018" | "V017" | "V024" | "V011" | "V006" | "V029" | "V007" | "V012" | "V030") {
+            cx.spawn(async move |weak, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(6))
+                        .await;
+                    if weak.update(cx, |o, cx| o.refresh(cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        page
+    });
+    view.update(cx, |o, cx| {
+        if o.p.stage != p.stage || o.p.line != p.line || o.narrow != narrow {
+            o.p = p;
+            o.narrow = narrow;
+            for field in o.fields.values() {
+                field.update(cx, |e, cx| {
+                    e.palette = p;
+                    cx.notify()
+                })
+            }
+            cx.notify()
+        }
+    });
+    if view.read(cx).item["workspaceLaunch"] == true {
+        col().max_h_full().child(view)
+    } else {
+        grow()
+            .h_full()
+            .when(key == "V017", |d| d.flex().flex_col())
+            .child(view)
+    }
+}
+fn hook_url(handoff: Option<(String, String)>, key: &str, id: &str) -> Option<String> {
+    handoff
+        .filter(|(created, url)| key == "V011" && created == id && !url.is_empty())
+        .map(|(_, url)| url)
+}
+
+#[std::prelude::v1::test]
+fn one_time_url_belongs_only_to_the_created_registration() {
+    let url = || Some(("one".into(), "token-url".into()));
+    assert_eq!(hook_url(url(), "V011", "one").as_deref(), Some("token-url"));
+    assert!(hook_url(url(), "V011", "two").is_none());
+    assert!(hook_url(url(), "V010", "one").is_none());
+    assert!(hook_url(None, "V011", "one").is_none());
+}
+
+// Launch dialogs use a synthetic machine route while the window stays on
+// the workspace or board. Their callbacks belong to the active dialog.
+fn report_after_navigation(write: bool, item: &Value) -> bool {
+    write && item["workspaceLaunch"] != true && item["spin"] != true
+}
+
+#[std::prelude::v1::test]
+fn embedded_launch_keeps_its_completion_callback() {
+    assert!(report_after_navigation(true, &Value::Null));
+    assert!(!report_after_navigation(false, &Value::Null));
+    for key in ["spin", "workspaceLaunch"] {
+        assert!(!report_after_navigation(true, &json!({(key):true})));
+    }
+}
+
+struct Ops {
+    profile: String,
+    route: String,
+    token_url: Option<String>,
+    // Collected while rendering a page, mounted outside its scroll area.
+    modal: std::cell::RefCell<Option<Div>>,
+    navigation: crate::shell::keyboard::Navigation,
+    dialog_scroll: ScrollHandle,
+    workspace_scroll: ScrollHandle,
+    workspace_anchor: (Bounds<Pixels>, Size<Pixels>),
+    owner: WeakEntity<Desktop>,
+    key: &'static str,
+    id: String,
+    api: Option<Api>,
+    demo: bool,
+    p: Palette,
+    narrow: bool,
+    focus: FocusHandle,
+    data: Value,
+    busy: bool,
+    saving_agent: bool,
+    uploading: bool,
+    flight: Flight,
+    // Set while `refresh` dispatches: its request must not count as `busy`.
+    quiet: bool,
+    error: String,
+    tab: String,
+    picker: String,
+    workspace_trigger: FocusHandle,
+    selects: HashMap<String, Entity<ui::forms::Select>>,
+    target: Option<Entity<event_detail::TargetPicker>>,
+    panel: String,
+    item: Value,
+    term: Option<Entity<terminal::Terminal>>,
+    agent_login: Option<machine_detail::AgentLogin>,
+    auth: bool,
+    drag: Option<(String, Point<Pixels>, Point<Pixels>, bool)>,
+    secrets: HashMap<String, (Entity<Editor>, bool)>,
+    fields: HashMap<String, Entity<Editor>>,
+    agent_panel: Option<Entity<crate::agent_picker::Picker>>,
+    folded: HashSet<String>,
+    stacked_graph: bool,
+    columns: usize,
+    selected: usize,
+    links: Vec<String>,
+    sections: ui::virtual_list::Sections,
+    scroll: ScrollHandle,
+}
+/// Which answers still count. A background refresh never blocks an action, and
+/// its answer is dropped when an action or a reload started after it.
+#[derive(Default)]
+struct Flight {
+    refreshing: bool,
+    generation: u64,
+}
+impl Flight {
+    fn start(&mut self, quiet: bool) -> Option<u64> {
+        if quiet {
+            if self.refreshing {
+                return None;
+            }
+            self.refreshing = true;
+        } else {
+            self.generation += 1;
+        }
+        Some(self.generation)
+    }
+    fn finish(&mut self, quiet: bool, started: u64) -> bool {
+        if quiet {
+            self.refreshing = false;
+        }
+        !quiet || started == self.generation
+    }
+}
+// Keep polling for newly enrolled machines and session exits. An identical
+// response needs neither a replacement of the rows nor a new window frame.
+fn unchanged_poll(page: &str, current: &Value, reply: &Value) -> bool {
+    match page {
+        "V018" => current["machines"] == reply["machines"],
+        "V017" => {
+            current["machine"] == reply["machine"] && current["sessions"] == reply["sessions"]
+        }
+        "V024" => current == reply,
+        _ => false,
+    }
+}
+
+#[std::prelude::v1::test]
+fn unchanged_machine_polls_preserve_the_scene() {
+    let list = json!({"machines":[{"id":"a"}], "enrol":{"code":"1"}});
+    let detail = json!({"machine":{"id":"a"}, "sessions":[]});
+    let terminal = json!({"session":{"id":"s", "status":"running"}});
+    assert!(unchanged_poll(
+        "V018",
+        &list,
+        &json!({"machines":[{"id":"a"}]})
+    ));
+    assert!(!unchanged_poll("V018", &list, &json!({"machines":[]})));
+    assert!(unchanged_poll("V017", &detail, &detail));
+    assert!(!unchanged_poll(
+        "V017",
+        &detail,
+        &json!({"machine":{"id":"a"},"sessions":[1]})
+    ));
+    assert!(!unchanged_poll(
+        "V017",
+        &detail,
+        &json!({"machine":{"id":"b"},"sessions":[]})
+    ));
+    assert!(unchanged_poll("V024", &terminal, &terminal));
+    assert!(!unchanged_poll("V024", &terminal, &json!({"session":null})));
+    assert!(!unchanged_poll("V011", &list, &list));
+}
+
+// The text editor owns its opened version until Save or Discard. Runs
+// have a separate, cheaper refresh which also preserves delivery pagination.
+fn can_refresh_tab(page: &str, tab: &str, dirty: bool) -> bool {
+    !dirty && tab != "Runs" && !(page == "V029" && tab == "Text")
+}
+
+#[std::prelude::v1::test]
+fn refresh_skips_versioned_editors_and_run_pages() {
+    assert!(!can_refresh_tab("V029", "Text", false));
+    assert!(!can_refresh_tab("V029", "Graph", true));
+    assert!(!can_refresh_tab("V011", "Runs", false));
+    for (page, tab) in [
+        ("V006", "Triggers"),
+        ("V029", "Graph"),
+        ("V011", "Configure"),
+        ("V007", ""),
+        ("V012", ""),
+        ("V030", ""),
+    ] {
+        assert!(can_refresh_tab(page, tab, false));
+    }
+}
+/// A poll the connection or a busy server lost, not one the page must report.
+fn passing(error: &client::api::Error) -> bool {
+    use client::api::Error;
+    matches!(
+        error,
+        Error::Network(_)
+            | Error::Timeout
+            | Error::Maintenance(_)
+            | Error::Http(429 | 500..=599, _)
+    )
+}
+#[std::prelude::v1::test]
+fn a_lost_poll_is_asked_again_and_a_refusal_is_shown() {
+    use client::api::Error;
+    for lost in [
+        Error::Timeout,
+        Error::Network("gone".into()),
+        Error::Http(502, Value::Null),
+        Error::Http(429, Value::Null),
+    ] {
+        assert!(passing(&lost));
+    }
+    for told in [Error::Expired, Error::Http(404, Value::Null)] {
+        assert!(!passing(&told));
+    }
+}
+async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
+    match key {
+        // Fetch page
+        "V024" => session_terminal::load(api, id).await,
+        "V017" => machine_detail::load(api, id).await,
+        "V018" => machines::load(api, id).await,
+        "V029" => workflow_detail::load(api, id).await,
+        "V030" => workflows::load(api, id).await,
+        "V011" => hook_registration::load(api, id).await,
+        "V010" => hook_new::load(api, id).await,
+        "V012" => hooks::load(api, id).await,
+        "V006" => event_detail::load(api, id).await,
+        "V007" => events::load(api, id).await,
+        _ => unreachable!(),
+    }
+}
+impl Ops {
+    fn request<F: Future<Output = Result<Value>> + Send + 'static>(
+        &mut self,
+        cx: &mut Cx,
+        run: impl FnOnce(Api) -> F + Send + 'static,
+        done: impl FnOnce(&mut Self, Value, &mut Cx) + 'static,
+    ) {
+        self.execute(false, cx, run, done)
+    }
+    fn execute<F: Future<Output = Result<Value>> + Send + 'static>(
+        &mut self,
+        write: bool,
+        cx: &mut Cx,
+        run: impl FnOnce(Api) -> F + Send + 'static,
+        done: impl FnOnce(&mut Self, Value, &mut Cx) + 'static,
+    ) {
+        let quiet = std::mem::take(&mut self.quiet);
+        if self.busy {
+            return;
+        }
+        self.error.clear();
+        if self.demo {
+            done(self, Value::Null, cx);
+            cx.notify();
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            self.error = "Offline".into();
+            return;
+        };
+        let Some(started) = self.flight.start(quiet) else {
+            return;
+        };
+        self.busy = !quiet;
+        // A successful mutation closes the form. Do not let a keystroke
+        // after submission become an unsaved edit in the closing editor.
+        if !quiet && (!self.panel.is_empty() || self.key == "V010") {
+            for field in self.fields.values() {
+                field.update(cx, |e, cx| {
+                    e.disabled = true;
+                    cx.notify()
+                })
+            }
+        }
+        let task = cx.background_executor().spawn(async move {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(run(api))
+        });
+        let receipt = report_after_navigation(write, &self.item)
+            .then(|| (self.owner.clone(), self.profile.clone(), self.route.clone()));
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let open = weak.upgrade().is_some();
+            if let Some((owner, profile, route)) = receipt
+                && owner
+                    .update(cx, |d, cx| {
+                        d.report_background_save(&profile, &route, open, &result, cx)
+                    })
+                    .unwrap_or(false)
+            {
+                return;
+            }
+            let _ = weak.update(cx, |o, cx| {
+                if !o.flight.finish(quiet, started) {
+                    return;
+                }
+                if !quiet {
+                    o.busy = false;
+                    o.saving_agent = false;
+                    o.uploading = false;
+                    for field in o.fields.values() {
+                        if field.read(cx).disabled {
+                            field.update(cx, |e, cx| {
+                                e.disabled = false;
+                                cx.notify()
+                            })
+                        }
+                    }
+                }
+                match result {
+                    Ok(data) if quiet && unchanged_poll(o.key, &o.data, &data) => return,
+                    // The next poll asks again, which an error would stop.
+                    Err(e) if quiet && passing(&e) => return,
+                    Ok(data) => done(o, data, cx),
+                    Err(client::api::Error::Network(_) | client::api::Error::Timeout) => {
+                        o.error = "Offline. Check your connection and try again.".into()
+                    }
+                    Err(client::api::Error::Http(_, body)) => o.error = request_error(&body),
+                    Err(e) => o.error = e.to_string(),
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    // Refresh volatile rows only. Never overwrite an editor or request a
+    // second enrolment code just because the first machine is still offline.
+    fn refresh(&mut self, cx: &mut Cx) {
+        if self.busy || !self.error.is_empty() || !self.panel.is_empty() || self.data.is_null() {
+            return;
+        }
+        if self.flight.refreshing {
+            return;
+        }
+        let key = self.id.clone();
+        self.quiet = true;
+        match self.key {
+            "V018" => save!(self, cx, get_machines(), |o, d, cx| {
+                if o.data["enrol"]["code"].is_string()
+                    && let Some(new) = list(&d["machines"]).iter().find(|m| {
+                        !list(&o.data["machines"])
+                            .iter()
+                            .any(|old| old["id"] == m["id"])
+                    })
+                {
+                    o.go(format!("/machines/{}#info", id(new)), cx);
+                    return;
+                }
+                o.data["machines"] = d["machines"].clone()
+            }),
+            "V017"
+                if self.tab.is_empty()
+                    || matches!(
+                        self.tab.as_str(),
+                        "Sessions" | "Machine Info" | "Settings" | "New Session"
+                    ) =>
+            {
+                self.request(
+                    cx,
+                    move |api| async move {
+                        let (m, s) = tokio::try_join!(
+                            get_machines_id(&key).send(&api),
+                            get_machines_id_sessions(&key).send(&api)
+                        )?;
+                        Ok(json!({"machine":m.machine,"sessions":s.sessions}))
+                    },
+                    |o, d, cx| {
+                        machine_detail::update_machine(o, &d["machine"], cx);
+                        o.data["sessions"] = d["sessions"].clone()
+                    },
+                )
+            }
+            "V024" if machine_detail::live(&self.data["session"]) => self.reload(cx),
+            "V011" if self.tab == "Runs" && list(&self.data["deliveries"]).len() <= 50 => save!(
+                self,
+                cx,
+                get_hooks_registrations_id_deliveries(&key).query("limit", 50),
+                |o, d, _| {
+                    o.data["deliveries"] = d["deliveries"].clone();
+                    o.data["failed"] = json!(false)
+                }
+            ),
+            "V006" if self.tab == "Runs" => {
+                save!(self, cx, get_events_id_tasks(&key), |o, d, _| {
+                    o.data["tasks"] = d["tasks"].clone();
+                    o.data["runsError"] = Value::Null;
+                    o.data["made"] = d["made"].clone()
+                })
+            }
+            "V029" if self.tab == "Runs" => save!(
+                self,
+                cx,
+                get_workflows_id_tasks(&key),
+                |o, d, _| o.data["tasks"] = d["tasks"].clone()
+            ),
+            "V006" | "V007" | "V011" | "V012" | "V029" | "V030" if self.can_refresh_page(cx) => {
+                let page = self.key;
+                self.request(
+                    cx,
+                    move |api| async move { load(page, api, &key).await },
+                    |o, mut data, cx| {
+                        // A form or drag can start while the server is still answering.
+                        if !o.can_refresh_page(cx) {
+                            return;
+                        }
+                        if o.key == "V011" && list(&o.data["deliveries"]).len() > 50 {
+                            data["deliveries"] = o.data["deliveries"].take();
+                            data["end"] = o.data["end"].take();
+                        }
+                        o.data = data;
+                    },
+                );
+            }
+            _ => {}
+        }
+        self.quiet = false;
+    }
+    fn can_refresh_page(&self, cx: &App) -> bool {
+        self.panel.is_empty()
+            && self.drag.is_none()
+            && self.error.is_empty()
+            && can_refresh_tab(self.key, &self.tab, self.workflow_dirty(cx))
+    }
+    fn reload(&mut self, cx: &mut Cx) {
+        let key = self.key;
+        let id = self.id.clone();
+        if self.demo {
+            self.data = match key {
+                // Demo page
+                "V024" => session_terminal::demo(&id),
+                "V017" => machine_detail::demo(&id),
+                "V018" => machines::demo(&id),
+                "V029" => workflow_detail::demo(&id),
+                "V030" => workflows::demo(&id),
+                "V011" => hook_registration::demo(&id),
+                "V010" => hook_new::demo(&id),
+                "V012" => hooks::demo(&id),
+                "V006" => event_detail::demo(&id),
+                "V007" => events::demo(&id),
+                _ => unreachable!(),
+            };
+        } else {
+            self.request(
+                cx,
+                move |api| async move { load(key, api, &id).await },
+                |o, d, _| {
+                    if o.key == "V024" {
+                        session_terminal::apply_read(&mut o.data, d)
+                    } else {
+                        o.data = d;
+                    }
+                },
+            )
+        }
+    }
+    fn saved(&mut self, _: Value, cx: &mut Cx) {
+        self.close();
+        if !self.demo {
+            self.reload(cx)
+        }
+    }
+    fn created(&self, path: String, name: &str, cx: &mut Cx) {
+        let _ = self.owner.update(cx, |d, cx| {
+            d.visit(path);
+            d.toast = Some(format!("Created {name}"));
+            cx.notify();
+        });
+    }
+
+    fn name_error(&self) -> Option<Div> {
+        (!self.error.is_empty()
+            && matches!(
+                self.panel.as_str(),
+                "New event" | "New workflow" | "Edit workflow"
+            ))
+        .then(|| text(self.error.clone(), 12., 18., 0xe7000b).whitespace_normal())
+    }
+
+    fn notice(&self, message: impl Into<String>, cx: &mut Cx) {
+        let _ = self.owner.update(cx, |d, cx| {
+            d.toast = Some(message.into());
+            cx.notify()
+        });
+    }
+    fn go(&self, path: String, cx: &mut Cx) {
+        let _ = self.owner.update(cx, |d, cx| {
+            d.visit(path);
+            cx.notify()
+        });
+    }
+    fn close(&mut self) {
+        if self.panel == "Sign in" && self.key == "V017" {
+            machine_detail::close_login(self);
+            return;
+        }
+        if self.panel == "Remove custom agent" {
+            machine_detail::dismiss_removal(self);
+            return;
+        }
+        self.agent_panel = None;
+        self.target = None;
+        self.agent_login = None;
+        self.picker.clear();
+        self.selects.clear();
+        self.panel.clear();
+        self.secrets.clear();
+        self.item = Value::Null;
+        self.fields
+            .retain(|k, _| k == "search" || k == "issue-search");
+        self.error.clear()
+    }
+    fn open(&mut self, panel: &str, item: Value) {
+        self.close();
+        self.dialog_scroll = Default::default();
+        self.panel = panel.into();
+        self.item = item
+    }
+    fn keys(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
+        let key = e.keystroke.key.as_str();
+        if key == "tab"
+            && self.navigation.has_dialog()
+            && !e.keystroke.modifiers.alt
+            && !e.keystroke.modifiers.platform
+            && !e.keystroke.modifiers.control
+        {
+            self.navigation.step(e.keystroke.modifiers.shift, w, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.busy {
+            return;
+        }
+        if key == "enter"
+            && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
+            && hook_new::registration_open(self.key, &self.panel)
+        {
+            hook_new::submit_registration(self, self.key == "V011", cx);
+            cx.stop_propagation();
+        } else if key == "escape" {
+            if let Some(field) = self.fields.iter().find_map(|(name, field)| {
+                (name.ends_with("search")
+                    && field.focus_handle(cx).is_focused(w)
+                    && !field.read(cx).value().is_empty())
+                .then(|| field.clone())
+            }) {
+                field.update(cx, |e, cx| e.set_value("", cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if self.key == "V010" && self.picker.is_empty() {
+                self.go("/events/hooks".into(), cx);
+                cx.stop_propagation();
+            } else if !self.picker.is_empty() {
+                self.picker.clear()
+            } else if !self.panel.is_empty() && !self.workflow_dirty(cx) {
+                self.close();
+            }
+            if !self.navigation.has_dialog() {
+                w.focus(&self.focus, cx)
+            }
+        } else if matches!(
+            self.panel.as_str(),
+            "New event" | "Trigger" | "Guidelines" | "New workflow" | "Edit workflow"
+        ) && key == "enter"
+            && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
+        {
+            match self.panel.as_str() {
+                "New workflow" | "Edit workflow" => workflows::submit(self, cx),
+                "Trigger" => event_detail::save_trigger(self, cx),
+                "Guidelines" => event_detail::save_guidelines(self, cx),
+                _ => events::create(self, cx),
+            }
+        } else if !self.panel.is_empty() {
+            return;
+        } else if key == "down" && !self.links.is_empty() {
+            self.selected = (self.selected + 1).min(self.links.len())
+        } else if key == "up" {
+            self.selected = self.selected.saturating_sub(1)
+        } else if key == "enter" && self.selected > 0 {
+            if let Some(path) = self.links.get(self.selected - 1) {
+                self.go(path.clone(), cx)
+            }
+        } else if !self.focus.is_focused(w)
+            && (!matches!(self.key, "V006" | "V007" | "V012" | "V030")
+                || self
+                    .fields
+                    .values()
+                    .any(|field| field.focus_handle(cx).is_focused(w)))
+        {
+            return;
+        } else if key == "/" {
+            if let Some(editor) = self.fields.get("search") {
+                w.focus(&editor.focus_handle(cx), cx)
+            }
+        } else if key == "c" && e.keystroke.modifiers == Modifiers::default() {
+            match self.key {
+                "V006" if self.tab == "Triggers" => {
+                    self.open("Trigger", json!({"assignee":"agent"}))
+                }
+                "V007" => self.open("New event", Value::Null),
+                "V030" => self.open("New workflow", json!({})),
+                "V012" => self.go("/events/hooks/new".into(), cx),
+                _ => return,
+            }
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify()
+    }
+}
+impl Render for Ops {
+    fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        self.stacked_graph = window.viewport_size().width < px(1024.);
+        self.columns = match ui::scale::units(window.viewport_size().width) {
+            w if self.key == "V017" => machine_detail::session_columns(w),
+            w if w >= 1280. => 3,
+            w if w >= 640. && matches!(self.key, "V010" | "V011") => 2,
+            w if w >= 960. => 2,
+            _ => 1,
+        };
+        self.links.clear();
+        let terminal = self.key == "V024";
+        if terminal {
+            session_terminal::prepare(self, window, cx)
+        }
+        let mut page = col()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::keys))
+            .id("operations")
+            .map(|d| ui::scale::scroll(d, &self.scroll))
+            .overflow_y_scroll()
+            .px(px(if self.narrow { 24. } else { 16. }))
+            .pt(px(if self.narrow { 24. } else { 16. }))
+            .pb(px(if self.narrow { 80. } else { 32. }))
+            .when(self.key == "V017", |d| {
+                // The machine page reserves a 6 px scrollbar when its contents overflow.
+                d.when(
+                    self.scroll.max_offset().y > px(0.) && self.item["workspaceLaunch"] != true,
+                    |d| d.pr(px(if self.narrow { 30. } else { 22. })),
+                )
+                .mb(px(if self.narrow { 24. } else { 16. }))
+                .flex_1()
+                .min_h_0()
+            });
+        if self.item["workspaceLaunch"] == true {
+            page = page
+                .flex_none()
+                .h_auto()
+                .max_h(window.viewport_size().height - px(56.))
+                .p_0()
+                .mb_0();
+        }
+        if terminal {
+            page = page
+                .px(px(if self.narrow { 8. } else { 16. }))
+                .pb(px(if self.narrow { 48. } else { 16. }));
+        }
+        if !self.error.is_empty()
+            && !(self.key == "V029"
+                && self.tab == "Text"
+                && self.fields.contains_key("workflow-text")
+                && self.panel.is_empty())
+        {
+            page = page.child(
+                wrap()
+                    .when(self.data.is_null(), |d| {
+                        d.child(self.note(match self.key {
+                            "V007" => "The events didn't load",
+                            "V030" => "The workflows didn't load",
+                            _ => "",
+                        }))
+                    })
+                    .child(
+                        text(self.error.clone(), 13., 20., 0xef4444)
+                            .id("operation-error")
+                            .role(Role::Alert)
+                            .aria_label(self.error.clone()),
+                    )
+                    .child(self.action("retry", "Try again", cx, |o, cx| {
+                        if !o.panel.is_empty() {
+                            o.error.clear()
+                        } else if o.workflow_dirty(cx) {
+                            o.tab = "Text".into();
+                            o.error.clear()
+                        } else {
+                            o.reload(cx)
+                        }
+                    })),
+            )
+        }
+        let focus_workspace =
+            self.picker == "workspaceId" && !self.fields.contains_key("workspace-search");
+        let focus_name = matches!(
+            self.panel.as_str(),
+            "New event" | "New workflow" | "Edit workflow"
+        ) && !self.fields.contains_key("name");
+        if !self.data.is_null() {
+            page = page.child(match self.key {
+                // Draw page
+                "V024" => session_terminal::render(self, cx),
+                "V017" => machine_detail::render(self, window, cx),
+                "V018" => machines::render(self, cx),
+                "V029" => workflow_detail::render(self, cx),
+                "V030" => workflows::render(self, cx),
+                "V011" => hook_registration::render(self, cx),
+                "V010" => hook_new::render(self, cx),
+                "V012" => hooks::render(self, cx),
+                "V006" => event_detail::render(self, cx),
+                "V007" => events::render(self, cx),
+                _ => unreachable!(),
+            })
+        } else if self.busy {
+            page = page.child(
+                self.note(if self.key == "V018" {
+                    "Loading machines…"
+                } else {
+                    "Loading…"
+                })
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(ui::motion::spinner(self.p.muted))
+                .py(px(64.))
+                .id("operation-loading")
+                .role(Role::Status)
+                .aria_label("Loading…")
+                .text_center(),
+            )
+        }
+        let panel = self.modal.take();
+        let scope = self.navigation.dialog(panel.is_some(), window, cx);
+        if focus_workspace && let Some(editor) = self.fields.get("workspace-search") {
+            window.focus(&editor.focus_handle(cx), cx);
+            editor.update(cx, |e, cx| e.select_all(cx));
+        }
+        if focus_name && let Some(editor) = self.fields.get("name") {
+            window.focus(&editor.focus_handle(cx), cx);
+        }
+        if let (Some(panel), Some(scope)) = (panel, scope) {
+            let backdrop = div()
+                .id("operation-modal")
+                .track_focus(&scope)
+                .occlude()
+                .w(window.viewport_size().width)
+                .h(window.viewport_size().height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(16.))
+                .when(
+                    (!self.narrow || self.panel == "Step") && self.panel != "Sign in",
+                    |d| d.pt(px(40.)),
+                )
+                .when(self.panel == "Sign in" && self.narrow, |d| {
+                    d.items_start().pt(window.viewport_size().height * 0.08)
+                })
+                .when(
+                    matches!(
+                        self.panel.as_str(),
+                        "Trigger" | "New event" | "New workflow" | "Edit workflow"
+                    ) && self.narrow,
+                    |d| {
+                        d.items_start()
+                            .pt(window.viewport_size().height * 0.08 + px(22.))
+                    },
+                )
+                .bg(rgba(0x10182899))
+                .on_click(cx.listener(|o, _, _, cx| {
+                    if !o.busy {
+                        o.close();
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }))
+                .child(panel);
+            page = page.child(ui::Layer::Dialog.at(
+                point(px(0.), px(0.)),
+                if self.demo && self.item["showPicker"] == true {
+                    backdrop.into_any_element()
+                } else {
+                    ui::overlay::fade(backdrop).into_any_element()
+                },
+            ));
+        }
+        page
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{clean_identifier, identifier};
+    #[test]
+    fn run_group_order_and_stable_rows() {
+        use super::{id, json, list, run_groups};
+        let data = json!([{"status":"new"},{"status":"completed"},{"status":"ongoing","id":"2"},{"status":"ongoing","id":"1"},{"status":"notstarted"}]);
+        let task_groups = run_groups(list(&data).iter(), false, false);
+        assert_eq!(task_groups[2].0, "Done");
+        let groups = run_groups(list(&data).iter(), true, false);
+        assert_ne!(groups[0].0, task_groups[0].0);
+        assert_eq!(
+            super::run_heading(&groups[0].0),
+            super::run_heading(&task_groups[0].0)
+        );
+        assert_eq!(
+            groups.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            [
+                "Issues · Not started",
+                "Issues · Ongoing",
+                "Issues · Completed",
+                "Issues · New"
+            ]
+        );
+        assert_eq!(
+            groups[1].1.iter().map(|v| id(v)).collect::<Vec<_>>(),
+            ["2", "1"]
+        );
+    }
+
+    #[test]
+    fn a_refresh_yields_to_what_started_after_it() {
+        let mut flight = super::Flight::default();
+        let refresh = flight.start(true).unwrap();
+        assert!(flight.start(true).is_none());
+        let action = flight.start(false).unwrap();
+        assert!(!flight.finish(true, refresh));
+        assert!(flight.finish(false, action));
+        let refresh = flight.start(true).unwrap();
+        assert!(flight.finish(true, refresh));
+    }
+
+    #[test]
+    fn names() {
+        assert_eq!(identifier("Sky Scan!", "event").unwrap(), "sky_scan");
+        assert_eq!(clean_identifier("Red  Sun.2"), "red__sun2");
+        assert_eq!(
+            identifier("", "workflow").unwrap_err(),
+            "Give the workflow a name."
+        );
+        assert!(identifier(&"a".repeat(129), "event").is_ok());
+        for bad in ["", "1test", "_", "é", &"a".repeat(130)] {
+            assert!(identifier(bad, "event").is_err())
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "operations_live.rs"]
+mod live_tests;
