@@ -40,6 +40,7 @@ pub type SendAction = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 #[derive(Clone)]
 pub struct View {
+    text_system: std::sync::Arc<TextSystem>,
     editors: Rc<RefCell<card::Editors>>,
     clocks: Rc<RefCell<card::Clocks>>,
     /// The card field the keyboard is in.
@@ -197,6 +198,7 @@ impl View {
     }
     pub fn new(palette: Palette, send: SendAction, cx: &mut App) -> Self {
         Self {
+            text_system: cx.text_system().clone(),
             palette,
             send,
             dialog: Default::default(),
@@ -245,6 +247,43 @@ fn copy_target(link: &str) -> String {
         }
     }
     link.to_owned()
+}
+
+// A full-width table distributes extra space in proportion to each
+// column's widest cell, including padding and the inner vertical rules.
+fn table_widths(rows: &[Vec<Line>], system: &std::sync::Arc<TextSystem>) -> Vec<f32> {
+    let text = WindowTextSystem::new(system.clone());
+    let mut widths = vec![0_f32; rows.iter().map(Vec::len).max().unwrap_or_default()];
+    for (r, row) in rows.iter().enumerate() {
+        for (j, (cell, width)) in row.iter().zip(&mut widths).enumerate() {
+            let mut run = TextStyle::default().to_run(cell.text.len());
+            run.font = face(false, if r == 0 { 500 } else { 400 });
+            let layout = text.layout_line(cell.text.clone(), px(12.88), &[run], None);
+            let padding = 2. * 11.59 + f32::from(j > 0);
+            *width = width.max(ui::scale::units(layout.width) + padding);
+        }
+    }
+    let total: f32 = widths.iter().sum();
+    for width in &mut widths {
+        *width /= total;
+    }
+    widths
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[std::prelude::v1::test]
+fn table_columns_share_the_widest_cell_across_rows() {
+    let cx = ui::headless::context();
+    let mut rows = vec![
+        vec![Line::plain("Step"), Line::plain("Owner")],
+        vec![Line::plain("Notes"), Line::plain("Lin")],
+    ];
+    let widths = table_widths(&rows, cx.text_system());
+    assert!(widths[0] < widths[1]);
+    assert!((widths.iter().sum::<f32>() - 1.).abs() < 0.001);
+    rows.push(vec![Line::plain("A substantially longer task")]);
+    assert!(table_widths(&rows, cx.text_system())[0] > 0.7);
+    assert!(table_widths(&[], cx.text_system()).is_empty());
 }
 
 struct Page<'a> {
@@ -427,7 +466,7 @@ impl Page<'_> {
     }
     fn table(&mut self, rows: &[Vec<Line>], i: usize) -> AnyElement {
         let p = self.view.palette;
-        let n = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+        let widths = table_widths(rows, &self.view.text_system);
         let chat = self.view.conversation;
         let paper = self.view.pano && p.stage != ui::theme::DARK.stage;
         let dark = p.stage == ui::theme::DARK.stage;
@@ -454,7 +493,7 @@ impl Page<'_> {
                     .bg(rgb(if dark { 0x111113 } else { 0xf8f8f8 }))
             })
             .w_full()
-            .min_w(px(n as f32 * 100.))
+            .min_w(px(widths.len() as f32 * 100.))
             .text_size(px(12.88))
             .line_height(px(21.25));
         for (r, row) in rows.iter().enumerate() {
@@ -469,24 +508,21 @@ impl Page<'_> {
                     0xefeff0
                 }))
             });
-            for j in 0..row.len() {
+            for (j, (line, width)) in row.iter().zip(&widths).enumerate() {
                 let mut td = div()
-                    .w(relative(1. / n as f32))
+                    .w(relative(*width))
                     .min_w_0()
                     .px(px(11.59))
-                    .when(r == 0 && j + 1 == row.len(), |d| d.pr(px(32.)))
                     .py(px(if chat { 6.4 } else { 7.73 }))
                     .border_color(rgb(edge))
                     .when(j > 0, |d| d.border_l_1())
                     .when(r + 1 < rows.len(), |d| d.border_b_1());
-                if let Some(line) = row.get(j) {
-                    td = td.child(self.text(
-                        line,
-                        if r == 0 { 500 } else { 400 },
-                        if r == 0 { p.quiet } else { p.ink },
-                        if j == 0 { "\n" } else { "\t" },
-                    ))
-                }
+                td = td.child(self.text(
+                    line,
+                    if r == 0 { 500 } else { 400 },
+                    if r == 0 { p.quiet } else { p.ink },
+                    if j == 0 { "\n" } else { "\t" },
+                ));
                 tr = tr.child(td)
             }
             table = table.child(tr)
