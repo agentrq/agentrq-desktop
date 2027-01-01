@@ -7,6 +7,8 @@ mod instance;
 mod links;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::traffic_light_edge;
 mod menus;
 mod panic_log;
 mod printing;

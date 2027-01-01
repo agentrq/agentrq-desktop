@@ -595,7 +595,11 @@ impl Desktop {
                                 "Hide tasks"
                             }))
                             .child(icon(
-                                if folded { BACK } else { DOWN },
+                                if folded {
+                                    r#"<path stroke-width="2" d="M15.5 19l-7-7 7-7"/>"#
+                                } else {
+                                    DOWN
+                                },
                                 14.,
                                 p.quiet,
                             )),
@@ -647,7 +651,7 @@ impl Desktop {
                         path.clone(),
                         p,
                         ui::rows::avatar(owner, p, 16., self.picture(&task.owner_picture)),
-                        icons::mark(task.tone(), p, 0, false),
+                        member_mark(&task.key.space, task.tone(), p),
                         cx.listener(move |t, _, _, cx| {
                             t.visit(path.clone());
                             cx.notify()
