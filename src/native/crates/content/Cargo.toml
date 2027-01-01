@@ -26,3 +26,6 @@ resvg = { version = "0.51.0", default-features = false, features = ["text", "sys
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_platform.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
