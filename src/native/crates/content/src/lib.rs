@@ -43,6 +43,8 @@ pub struct View {
     pub palette: Palette,
     pub send: SendAction,
     pub image: ResolveImage,
+    /// Attachment names and server URLs belonging to the enclosing message.
+    pub media: Vec<(String, String)>,
     pub conversation: bool,
     focus: FocusHandle,
     selection: Rc<RefCell<Selection>>,
@@ -86,6 +88,7 @@ impl View {
             raw: Default::default(),
             conversation: false,
             image: Rc::new(|_| None),
+            media: vec![],
             focus: cx.focus_handle(),
             selection: Default::default(),
         }

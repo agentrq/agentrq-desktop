@@ -105,6 +105,9 @@ impl Preview {
                 let mut d = root;
                 if rendered.is_some() {
                     let mut bar = div()
+                        .id("display-as")
+                        .role(Role::Group)
+                        .aria_label("Show the file as")
                         .flex()
                         .justify_center()
                         .py(px(8.))

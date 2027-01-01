@@ -466,6 +466,7 @@ pub fn message(m: api::Message) -> Message {
             .flatten()
             .filter_map(|f| {
                 Some(Attachment {
+                    url: f.url,
                     selected: None,
                     id: f.id?,
                     filename: f.filename?,

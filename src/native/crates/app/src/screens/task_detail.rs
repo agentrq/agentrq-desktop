@@ -586,6 +586,7 @@ impl Desktop {
                     )
                 });
                 view.palette = p;
+                view.media = media_names(m);
                 let fold = format!("pinned:{}", m.id);
                 let collapsed = thread.chat.collapsed.contains(&fold);
                 pinned = Some(
@@ -1163,6 +1164,7 @@ impl Desktop {
             block = if let Some(activity) = &m.activity {
                 block.child(activity.view(view))
             } else if let Some(card) = &m.card {
+                view.media = media_names(m);
                 block.child(
                     div()
                         .when(thread.chat.collapsed.contains(&m.id), |d| {
@@ -2069,6 +2071,7 @@ impl Desktop {
         let files = std::mem::take(&mut thread.uploads)
             .into_iter()
             .map(|file| Attachment {
+                url: None,
                 filename: file.name(),
                 id: file.name(),
                 mime: String::new(),
@@ -2756,4 +2759,12 @@ impl Desktop {
         }
         Some(notice)
     }
+}
+
+fn media_names(message: &Message) -> Vec<(String, String)> {
+    message
+        .files
+        .iter()
+        .map(|a| (a.filename.clone(), a.url.clone().unwrap_or_default()))
+        .collect()
 }

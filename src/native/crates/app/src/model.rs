@@ -151,6 +151,7 @@ impl Task {
 }
 #[derive(Clone, Default)]
 pub struct Attachment {
+    pub url: Option<String>,
     pub selected: Option<std::path::PathBuf>,
     pub id: String,
     pub filename: String,
@@ -485,6 +486,7 @@ pub fn demo_thread(key: &Key) -> Thread {
             files: [("markdown", "md"), ("csv", "csv"), ("text", "txt")]
                 .into_iter()
                 .map(|(id, suffix)| Attachment {
+                    url: None,
                     selected: None,
                     mime: String::new(),
                     id: id.into(),

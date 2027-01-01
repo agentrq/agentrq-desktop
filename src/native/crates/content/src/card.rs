@@ -694,6 +694,9 @@ impl Card {
                     .iter()
                     .filter(|o| string(&o["label"]).to_lowercase().contains(&query))
                     .collect::<Vec<_>>();
+                if options.is_empty() {
+                    d = d.child(ui::rows::text("No option matches", 11., 16.5, p.quiet).py(px(8.)));
+                }
                 let changes = options
                     .iter()
                     .map(|o| edit(n, toggle(val, &o["value"], multi)))
@@ -858,7 +861,20 @@ impl Card {
                                     }),
                             );
                     } else {
-                        d = d.child(label).child(e.clone());
+                        let hint = string(&c["placeholder"]);
+                        d = d.child(label).child(div().relative().child(e.clone()).when(
+                            e.read(cx).value().is_empty() && !hint.is_empty(),
+                            |d| {
+                                d.child(
+                                    ui::rows::text(hint, 14., 20., p.muted)
+                                        .absolute()
+                                        .top(px(11.))
+                                        .left(px(13.))
+                                        .right(px(13.))
+                                        .truncate(),
+                                )
+                            },
+                        ));
                     }
                 } else {
                     let value = string(val);
@@ -951,11 +967,41 @@ impl Card {
                 {
                     d = d.child(img(image).max_w_full().rounded(px(6.)))
                 }
-                d = d.child(v.button(
-                    ("media", i),
-                    c["description"].as_str().unwrap_or(name).to_owned(),
-                    move |w, cx| send(Action::Media(url.clone()), w, cx),
-                ))
+                let alt = string(&c["description"]);
+                if let Some(source) = media_source(&url, &v.media) {
+                    let label = match name {
+                        "AudioPlayer" | "Video" if alt.is_empty() => "Play".to_owned(),
+                        _ if !alt.is_empty() => alt,
+                        _ => name.to_owned(),
+                    };
+                    d = d.child(v.button(("media", i), label, move |w, cx| {
+                        send(Action::Media(source.clone()), w, cx)
+                    }));
+                } else if name != "Image" || (v.image)(&url).is_none() {
+                    let fallback = match name {
+                        "AudioPlayer" => "Audio not shown",
+                        "Video" => "Video not shown",
+                        _ => "Image not shown",
+                    };
+                    d = d.child(
+                        div()
+                            .id(("unavailable", i))
+                            .role(Role::Image)
+                            .aria_label(if name == "Image" && !alt.is_empty() {
+                                alt
+                            } else {
+                                fallback.into()
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .min_h(px(40.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(p.rail))
+                            .child(ui::rows::text(fallback, 10., 15., p.muted)),
+                    );
+                }
             }
             "Progress" => {
                 let f = fraction(val, &c["max"]);
@@ -963,7 +1009,7 @@ impl Card {
                     .child(format!("{label}  {}%", (100. * f).round()))
                     .child(track(f, p))
             }
-            "Chart" => d = d.child(label).child(chart(c, p)),
+            "Chart" => d = d.child(label).child(chart(c, p, i)),
             _ => {
                 d = d
                     .text_size(px(10.))
@@ -1001,7 +1047,51 @@ fn track(f: f32, p: ui::theme::Palette) -> Div {
                 .bg(rgb(p.accent)),
         )
 }
-fn chart(c: &V, p: ui::theme::Palette) -> Div {
+// Never pass an arbitrary URL to an opener. The host fetches by attachment ID.
+fn media_source(url: &str, files: &[(String, String)]) -> Option<String> {
+    if url.is_empty() {
+        return None;
+    }
+    files
+        .iter()
+        .find(|(name, path)| {
+            !name.is_empty()
+                && (url.strip_prefix("attachment:") == Some(name.as_str()) || url == path)
+        })
+        .map(|(name, _)| format!("attachment:{name}"))
+}
+fn chart_summary(label: &str, points: &[(&str, f64)]) -> String {
+    let mut shown = points
+        .iter()
+        .take(24)
+        .map(|(s, n)| format!("{s}: {n}"))
+        .collect::<Vec<_>>();
+    if points.len() > 24 {
+        shown.push(format!("and {} more", points.len() - 24));
+    }
+    match (label.is_empty(), shown.is_empty()) {
+        (true, true) => "No data points".into(),
+        (false, true) => label.into(),
+        (true, false) => shown.join(", "),
+        _ => format!("{label}. {}", shown.join(", ")),
+    }
+}
+#[std::prelude::v1::test]
+fn cards_only_open_listed_media_and_have_bounded_summaries() {
+    let media = vec![("a".to_string(), "/storage/a".to_string())];
+    for url in ["/storage/a", "attachment:a"] {
+        assert_eq!(media_source(url, &media).as_deref(), Some("attachment:a"))
+    }
+    for url in ["", "attachment:b", "https://example.com/a", "/storage/b"] {
+        assert!(media_source(url, &media).is_none())
+    }
+    assert_eq!(chart_summary("", &[]), "No data points");
+    assert_eq!(chart_summary("Tasks", &[]), "Tasks");
+    assert_eq!(chart_summary("", &[("A", 0.)]), "A: 0");
+    assert_eq!(chart_summary("Tasks", &[("A", 1.)]), "Tasks. A: 1");
+    assert!(chart_summary("", &[("A", 1.); 26]).ends_with("and 2 more"));
+}
+fn chart(c: &V, p: ui::theme::Palette, i: usize) -> Div {
     let points = array(&c["data"])
         .iter()
         .filter_map(|x| Some((x["label"].as_str()?, x["value"].as_f64()?)))
@@ -1070,16 +1160,22 @@ fn chart(c: &V, p: ui::theme::Palette) -> Div {
                 .map(|v| div().flex_1().h(relative(v)).bg(rgb(color))),
         )
     }
-    div().child(plot).child(
-        div().text_color(rgb(p.quiet)).text_size(px(11.)).child(
-            points
-                .iter()
-                .take(24)
-                .map(|(s, v)| format!("{s}: {v}"))
-                .collect::<Vec<_>>()
-                .join("  "),
-        ),
-    )
+    div()
+        .child(
+            plot.id(("chart", i))
+                .role(Role::Image)
+                .aria_label(chart_summary(&string(&c["label"]), &points)),
+        )
+        .child(
+            div().text_color(rgb(p.quiet)).text_size(px(11.)).child(
+                points
+                    .iter()
+                    .take(24)
+                    .map(|(s, v)| format!("{s}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join("  "),
+            ),
+        )
 }
 #[cfg(test)]
 mod tests {
