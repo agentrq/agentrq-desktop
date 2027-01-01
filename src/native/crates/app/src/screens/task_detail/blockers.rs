@@ -130,9 +130,17 @@ impl Desktop {
         });
         let state = Rc::new(std::cell::RefCell::new(Picker {
             selected: exclude,
-            loading: true,
+            loading: !self.demo,
             ..Default::default()
         }));
+        // Search the open board immediately, including when the network is unavailable.
+        {
+            let mut initial = state.borrow_mut();
+            for task in task_form::waitable(&self.board.tasks, &Value::Null) {
+                initial.include(task, &self.board);
+            }
+            initial.draw(&menu, p, cx);
+        }
         let selection = state.clone();
         cx.subscribe_in(&menu, w, move |t, menu, event, w, cx| {
             let Outcome::Chosen(index) = event else {
@@ -182,7 +190,8 @@ impl Desktop {
                 let id = field.read(cx).value().trim().to_owned();
                 let mut state = typing.borrow_mut();
                 state.looking.clear();
-                if id.len() == 11
+                if !t.demo
+                    && id.len() == 11
                     && id.bytes().all(|c| c.is_ascii_alphanumeric())
                     && !state.rows.iter().any(|v| matches(v, &id.to_lowercase()))
                 {
@@ -239,6 +248,9 @@ impl Desktop {
         .detach();
         let picker = menu.downgrade();
         self.commands = Some(menu);
+        if self.demo {
+            return;
+        }
         boards::run(
             self.profile.clone(),
             cx,
@@ -425,4 +437,35 @@ fn blocker_match_and_duplicate() {
         picker.include(task.clone(), &Board::default());
     }
     assert_eq!(picker.rows.len(), 1);
+}
+
+#[gpui::test]
+fn cached_tasks_can_be_picked_in_succession(cx: &mut gpui::TestAppContext) {
+    let (app, cx) =
+        cx.add_window_view(|_, _| Desktop::new("/workspaces/w0/tasks/new".into(), true, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            d.pick_blocker(None, vec![], ui::theme::palette(false), w, cx);
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+    });
+    for n in 1..=2 {
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, cx| {
+            let d = app.read(cx);
+            assert!(d.commands.is_some());
+            assert_eq!(
+                d.work
+                    .get("blockers")
+                    .split_whitespace()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                n
+            );
+        });
+    }
+    cx.simulate_keystrokes("escape");
+    cx.update(|_, cx| assert!(app.read(cx).commands.is_none()));
 }

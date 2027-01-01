@@ -596,6 +596,13 @@ fn options(
     p: Palette,
     cx: &mut Cx,
 ) -> Div {
+    let heading = |title: &str| {
+        caps(title, p.quiet)
+            .font_weight(FontWeight::BOLD)
+            .pb(px(8.))
+            .border_b_1()
+            .border_color(rgb(p.line))
+    };
     let mut panel = column().p(px(16.)).gap(px(10.));
     let mut row = actions();
     match t.work.get("option") {
@@ -615,7 +622,8 @@ fn options(
             let mode = t.work.or("schedule-mode", strategy(saved)).to_owned();
             let entity = cx.weak_entity();
             panel = panel
-                .child(caps("Execution Strategy", p.quiet))
+                .gap(px(12.))
+                .child(heading("Execution Strategy"))
                 .child(segmented(
                     "strategy",
                     "Execution Strategy",
@@ -635,6 +643,7 @@ fn options(
                         });
                     },
                 ));
+            let mut fields = column().min_h(px(100.)).gap(px(8.)).mt(px(4.)).mb(px(4.));
             if mode == "onetime" {
                 let initial = if strategy(saved) == "onetime" {
                     scheduled_task_instances::due(original)
@@ -652,7 +661,7 @@ fn options(
                 let time = t.field("Launch time", time, 1, p, cx);
                 date.update(cx, |d, _| d.placeholder = Some("YYYY-MM-DD"));
                 time.update(cx, |d, _| d.placeholder = Some("HH:MM"));
-                panel = panel.child(caps("Launch Date/Time", p.quiet)).child(
+                fields = fields.child(caps("Launch Date/Time", p.quiet)).child(
                     actions()
                         .child(div().flex_1().child(date))
                         .child(div().w(px(92.)).child(time)),
@@ -694,7 +703,7 @@ fn options(
                     })
                     .clone();
                 let preset = select.read(cx).selected().unwrap().id.clone();
-                let mut line = actions().child(
+                let mut line = super::row().items_start().gap(px(12.)).child(
                     column()
                         .flex_1()
                         .gap(px(6.))
@@ -707,17 +716,17 @@ fn options(
                 ) {
                     line = line.child(
                         column()
-                            .flex_1()
+                            .w(px(110.))
                             .gap(px(6.))
                             .child(caps("Time", p.quiet))
                             .child(t.field("Repeat time", "09:00", 1, p, cx)),
                     );
                 }
-                panel = panel.child(line);
+                fields = fields.child(line);
                 // The "Wait for" button goes away here, so say what becomes of
                 // tasks already picked.
                 if !t.work.get("blockers").is_empty() {
-                    panel = panel.child(hint(
+                    fields = fields.child(hint(
                         "A repeating task waits for nothing, so the picked tasks are left out.",
                         p,
                     ));
@@ -737,9 +746,10 @@ fn options(
                                 )
                             }));
                     }
-                    panel = panel.child(caps("Active Days", p.quiet)).child(buttons);
+                    fields = fields.child(caps("Active Days", p.quiet)).child(buttons);
                 }
             }
+            panel = panel.child(fields);
             if mode != "none" {
                 let line = schedule_line(t, original, cx).unwrap_or_default();
                 let preview = if line.is_empty() {
@@ -779,7 +789,7 @@ fn options(
             return panel;
         }
         "Wait for" => {
-            panel = panel.child(caps("Wait for", p.quiet)).child(text(
+            panel = panel.child(heading("Wait for")).child(text(
                 "No agent is given this task until these are completed.",
                 10.,
                 14.,
@@ -846,7 +856,7 @@ fn options(
             }
         }
         "On completion" => {
-            panel = panel.child(caps("On completion", p.quiet));
+            panel = panel.child(heading("On completion"));
             let kind = t.work.or(
                 "completion-kind",
                 if list(data, "events").is_empty() {
@@ -1550,7 +1560,44 @@ fn task_tools(
                     .child(text(opt, 10., 14., color).font_weight(FontWeight::SEMIBOLD));
             }
         }
-        toolbar = toolbar.child(item)
+        if !pano && on && matches!(opt, "Wait for" | "Schedule" | "On completion") {
+            let width: f32 = match opt {
+                "Wait for" => 340.,
+                "On completion" => 260.,
+                _ => 320.,
+            };
+            let popup = column()
+                .id("task-option-menu")
+                .occlude()
+                .w(px(if compact { width.min(288.0_f32) } else { width }))
+                .max_h(px(360.))
+                .overflow_y_scroll()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.stage))
+                .shadow(ui::theme::shadow_2xl())
+                .on_mouse_down_out(cx.listener(move |t, _, _, cx| {
+                    if t.work.get("option") == opt {
+                        t.work.set("option", "");
+                        cx.notify();
+                    }
+                }))
+                .child(options(t, &home, &target, data, original, p, cx));
+            let right = opt == "On completion";
+            let anchored = gpui::anchored()
+                .anchor(if right {
+                    gpui::Anchor::BottomRight
+                } else {
+                    gpui::Anchor::BottomLeft
+                })
+                .offset(gpui::point(px(if right { 28. } else { 0. }), px(-12.)))
+                .snap_to_window_with_margin(px(8.))
+                .child(popup);
+            toolbar = toolbar.child(div().relative().child(gpui::deferred(anchored)).child(item))
+        } else {
+            toolbar = toolbar.child(item)
+        }
     }
 
     toolbar
@@ -1926,7 +1973,9 @@ pub(super) fn render(
     }
     box_ = box_
         .child(toolbar)
-        .child(options(t, &home, &target, &data, &original, p, cx))
+        .when(matches!(t.work.get("option"), "Fork" | "Default"), |d| {
+            d.child(options(t, &home, &target, &data, &original, p, cx))
+        })
         .when(!small, |d| {
             d.child(grip(Edge::Left, width, room, p, cx)).child(grip(
                 Edge::Right,
