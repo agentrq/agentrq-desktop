@@ -309,7 +309,6 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let mut editing = Value::Null;
     for m in list(&data["milestones"]) {
         let key = s(&m["id"]).to_owned();
-        let v = m["version"].as_i64().unwrap_or_default();
         let mode = format!("milestone-{key}");
         if mode == p.mode {
             editing = m.clone()
@@ -319,82 +318,22 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             p.segment(2),
             p.segment(4)
         );
-        b = b.child(
-            row()
-                .group("milestone-row")
-                .flex_nowrap()
-                .child(ui::icons::icon(
-                    r#"<path stroke-width="1.7" d="M5 21V3H18L15 8L18 13H5"/>"#,
-                    14.,
-                    p.p.muted,
-                ))
-                .child(
-                    control(
-                        p,
-                        format!("point-{key}"),
-                        s(&m["name"]),
-                        cx,
-                        move |p, cx| p.go(&url, cx),
-                    )
-                    .flex_1()
-                    .min_w_0()
-                    .child(line(s(&m["name"]).to_owned(), 13., 18., p.p.ink).truncate())
-                    .tooltip(ui::tooltip::title(s(&m["description"]).to_owned())),
-                )
-                .child(
-                    p.help(display_day(s(&m["targetDate"])))
-                        .id(format!("milestone-target-{key}"))
-                        .tooltip(ui::tooltip::title(target_title(s(&m["targetDate"])))),
-                )
-                .when(!p.small, |d| {
-                    d.child(row().w(px(116.)).child(meter(
-                        p,
-                        m["done"].as_u64().unwrap_or(0),
-                        m["total"].as_u64().unwrap_or(0),
-                    )))
-                })
-                .child(p.help(format!(
-                    "{} / {}",
-                    m["done"].as_u64().unwrap_or_default(),
-                    m["total"].as_u64().unwrap_or_default()
-                )))
-                .child(header_action(
-                    p,
-                    &format!("Edit milestone {key}"),
-                    PENCIL,
-                    "milestone-row",
-                    cx,
-                    move |p, _| p.set_mode(&mode),
-                ))
-                .child(if p.mode != format!("delete-{key}") {
-                    div().child(header_action(
-                        p,
-                        &format!("Delete milestone {key}"),
-                        TRASH,
-                        "milestone-row",
-                        cx,
-                        move |p, _| p.set_mode(&format!("delete-{key}")),
-                    ))
-                } else {
-                    p.confirm("Delete", &format!("delete-{key}"), cx, move |p, cx| {
-                        p.run(
-                            request!(
-                                r::delete_teams_team_projects_id_milestones_milestone(
-                                    &p.segment(2),
-                                    &p.segment(4),
-                                    &key
-                                )
-                                .query("version", v)
-                            ),
-                            Page::saved,
-                            cx,
-                        )
-                    })
-                }),
-        );
+        let done = m["done"].as_u64().unwrap_or_default();
+        let total = m["total"].as_u64().unwrap_or_default();
+        let title = s(&m["name"]);
+        b=b.child(row().group("milestone-row").h(px(36.)).gap(px(4.)).mr(px(-4.)).flex_nowrap()
+          .child(control(p,format!("point-{key}"),format!("Issues of milestone {title}"),cx,move|p,cx|p.go(&url,cx))
+             .flex_1().gap(px(12.)).h_full().min_w_0()
+             .child(ui::icons::icon(if done>0&&done==total{r#"<path fill="currentColor" stroke-width="1.7" d="M5 21V3H18L15 8L18 13H5"/>"#}else{r#"<path stroke-width="1.7" d="M5 21V3H18L15 8L18 13H5"/>"#},14.,if done>0&&done==total&&p.dark{0xaec477}else{p.p.muted}))
+             .child(line(title.to_owned(),13.,18.,p.p.ink).flex_1().min_w_0().truncate().id("point-name").tooltip(ui::tooltip::title(s(&m["description"]).to_owned())))
+             .child(p.help(display_day(s(&m["targetDate"]))).id("point-date").tooltip(ui::tooltip::title(target_title(s(&m["targetDate"])))))
+             .child(row().flex_none().gap(px(8.)).pl(px(8.)).w(px(if p.compact{112.}else{176.}))
+                .child(meter(p,done,total))
+                .child(line(format!("{done} / {total}"),11.,16.,p.p.quiet).w(px(44.)).text_right())))
+          .child(header_action(p,&format!("Edit milestone {title}"),PENCIL,"milestone-row",cx,move|p,_|p.set_mode(&mode))));
     }
     if !p.mode.starts_with("milestone") {
-        return b.child(secondary(p, "+ Add a milestone", "milestone", cx));
+        return b.child(secondary(p, "+ Add a milestone", "milestone", cx).mt(px(-6.)));
     }
     if p.mode != "milestone" && editing.is_null() {
         return b
@@ -404,10 +343,34 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             .child(day_field(p, "targetDate", "Target date", "", cx))
             .child(p.choose("Discard draft", "", cx));
     }
+    let delete = editing["id"].as_str().map(|id| {
+        let id = id.to_owned();
+        let version = editing["version"].as_i64().unwrap_or_default();
+        p.action(
+            ui::forms::Action::QuietDanger,
+            version < 1,
+            "Delete",
+            cx,
+            move |p, _, cx| {
+                p.run(
+                    request!(
+                        r::delete_teams_team_projects_id_milestones_milestone(
+                            &p.segment(2),
+                            &p.segment(4),
+                            &id
+                        )
+                        .query("version", version)
+                    ),
+                    Page::saved,
+                    cx,
+                )
+            },
+        )
+    });
     col()
         .gap(px(12.))
         .child(p.field("name", "Name", s(&editing["name"]), cx))
-        .child(p.area("description", "Description", s(&editing["description"]), cx))
+        .child(p.field("description", "Description", s(&editing["description"]), cx))
         .child(day_field(
             p,
             "targetDate",
@@ -417,21 +380,39 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         ))
         .child(
             row()
+                .children(delete)
+                .child(div().flex_1())
                 .child(p.choose("Cancel", "", cx))
-                .child(p.project_action("Save milestone", cx, move |p, cx| {
-                    let (team, id) = (p.segment(2), p.segment(4));
-                    let req = if let Some(key) = editing["id"].as_str() {
-                        r::patch_teams_team_projects_id_milestones_milestone(
-                            &team,
-                            &id,
-                            key,
-                            &Default::default(),
-                        )
+                .child(p.project_action(
+                    if editing["id"].is_string() {
+                        "Save"
                     } else {
-                        r::post_teams_team_projects_id_milestones(&team, &id, &Default::default())
-                    };
-                    p.run(request!(req.json(&patch(p, cx, &editing))), Page::saved, cx)
-                })),
+                        "Add milestone"
+                    },
+                    cx,
+                    move |p, cx| {
+                        if p.required("name", cx).is_none() {
+                            return;
+                        }
+
+                        let (team, id) = (p.segment(2), p.segment(4));
+                        let req = if let Some(key) = editing["id"].as_str() {
+                            r::patch_teams_team_projects_id_milestones_milestone(
+                                &team,
+                                &id,
+                                key,
+                                &Default::default(),
+                            )
+                        } else {
+                            r::post_teams_team_projects_id_milestones(
+                                &team,
+                                &id,
+                                &Default::default(),
+                            )
+                        };
+                        p.run(request!(req.json(&patch(p, cx, &editing))), Page::saved, cx)
+                    },
+                )),
         )
 }
 use gpui::{FontWeight, Role, div, rgb};
@@ -1148,7 +1129,7 @@ fn issue_row(
                 .rounded(px(12.))
                 .bg(rgb(if p.dark { 0x27272a } else { 0xf4f4f5 }))
                 .child(meta.min_h(px(16.)).mb(px(2.)))
-                .child(title_line)
+                .child(title_line.relative().top(px(-3.)))
                 .when(tasks > 1, |d| {
                     d.child(
                         col()
@@ -1491,7 +1472,10 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                     i,
                     &q,
                     match get("filter:who") {
-                        "mine" => s(&p.data["user"]["id"]),
+                        "mine" => match my_member(&p.data) {
+                            "" => "missing-member",
+                            id => id,
+                        },
                         "worked" => "",
                         v => v,
                     },
@@ -1748,6 +1732,7 @@ fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
         )
         .child(
             div()
+                .mt(px(2.))
                 .w_full()
                 .h(px(4.))
                 .bg(rgb(p.p.line))
@@ -1884,6 +1869,103 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
         .child(heading.when(!p.small, |d| d.flex_1().min_w_0()))
         .child(tabs)
 }
+struct ProjectGroup<'a> {
+    name: &'a str,
+    owners: Vec<&'a Value>,
+    mine: Vec<&'a Value>,
+}
+fn project_groups<'a>(workspaces: &'a [Value], me: &str) -> Vec<ProjectGroup<'a>> {
+    let mut groups = std::collections::BTreeMap::new();
+    for w in workspaces {
+        let key = ["teamWorkspaceId", "sharedName", "workspaceId"]
+            .into_iter()
+            .map(|k| s(&w[k]))
+            .find(|v| !v.is_empty());
+        let Some(key) = key else { continue };
+        let group = groups.entry(key).or_insert_with(|| ProjectGroup {
+            name: match s(&w["sharedName"]) {
+                "" => s(&w["name"]),
+                value => value,
+            },
+            owners: vec![],
+            mine: vec![],
+        });
+        let owner = &w["owner"];
+        if owner.is_object() && !group.owners.iter().any(|o| o["userId"] == owner["userId"]) {
+            group.owners.push(owner)
+        }
+        if !me.is_empty() && owner["userId"] == me && !s(&w["workspaceId"]).is_empty() {
+            group.mine.push(w)
+        }
+    }
+    let mut groups = groups.into_values().collect::<Vec<_>>();
+    groups.sort_by_cached_key(|g| g.name.to_lowercase());
+    groups
+}
+#[test]
+fn team_project_groups_fold_forks_and_only_offer_my_removal() {
+    let rows = json!([{"workspaceId":"1","name":"fork","teamWorkspaceId":"t","sharedName":"Lab","owner":{"userId":"mine"}},{"workspaceId":"2","name":"Lab","teamWorkspaceId":"t","owner":{"userId":"mine"}},{"workspaceId":"3","name":"Lab","teamWorkspaceId":"t","owner":{"userId":"other"}},{"workspaceId":"4","name":"Archive"},{"name":"incomplete"}]);
+    let groups = project_groups(list(&rows), "mine");
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].name, "Archive");
+    assert!(groups[0].mine.is_empty());
+    assert_eq!(groups[1].name, "Lab");
+    assert_eq!(groups[1].owners.len(), 2);
+    assert_eq!(groups[1].mine.len(), 2);
+    assert!(project_groups(list(&rows), "")[1].mine.is_empty());
+}
+fn project_workspaces(p: &Page, rows: &[Value], cx: &Ctx<Page>) -> View {
+    let groups = project_groups(rows, my_member(&p.data));
+    let mut section = col().child(section_title(p, "Working on it", groups.len()).mb(px(10.)));
+    for (index, g) in groups.into_iter().enumerate() {
+        let mut item = row()
+            .id(("project-space", index))
+            .h(px(32.))
+            .flex_nowrap()
+            .gap(px(10.))
+            .group("project-space")
+            .child(ui::icons::icon(ui::icons::WORKSPACE_ICON, 14., p.p.muted))
+            .child(
+                line(g.name.to_owned(), 13., 18., p.p.ink)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            );
+        for w in g.mine {
+            let id = s(&w["workspaceId"]).to_owned();
+            item = item.child(header_action(
+                p,
+                &format!("Take {} off the project", s(&w["name"])),
+                r#"<path stroke-width="2.5" d="M6 18L18 6M6 6L18 18"/>"#,
+                "project-space",
+                cx,
+                move |p, cx| {
+                    p.run(
+                        request!(r::delete_teams_team_projects_id_workspaces_workspace(
+                            &p.segment(2),
+                            &p.segment(4),
+                            &id
+                        )),
+                        Page::saved,
+                        cx,
+                    )
+                },
+            ));
+        }
+        let mut owners = row().gap_0();
+        for (n, owner) in g.owners.into_iter().enumerate() {
+            owners = owners.child(
+                div()
+                    .id(("owner", n))
+                    .ml(px(-4.))
+                    .child(p.avatar(owner, 16., cx)),
+            );
+        }
+        section = section.child(item.child(owners));
+    }
+    section
+}
+
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let (team, id) = (p.segment(2), p.segment(4));
     let data = match detail(
@@ -1896,6 +1978,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         Ok(data) => data,
         Err(view) => return view,
     };
+    if !roster(p, cx) {
+        return p.wait(cx);
+    }
     let project = &data["project"];
     let version = project["version"].as_i64().unwrap_or_default();
     let tab = p.query("tab") == "issues";
@@ -1975,65 +2060,57 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             })
             .when(
                 s(&project["summary"]).is_empty() && s(&project["description"]).is_empty(),
-                |d| d.child(secondary(p, "+ Add a description", "edit", cx)),
+                |d| d.child(secondary(p, "+ Add a summary and description", "edit", cx)),
             )
             .child(milestones(p, &data, cx).mt(px(22.)));
         b = b
             .child(progress(p, project, cx))
-            .child(section_title(p, "Working on it", list(&data["workspaces"]).len()).mt(px(20.)));
-        for w in list(&data["workspaces"]) {
-            let wid = s(&w["workspaceId"]).to_owned();
-            if w["owner"]["userId"] != p.data["user"]["id"] || !w["owner"]["userId"].is_string() {
-                b = b.child(p.help(s(&w["name"]).to_owned()));
-                continue;
-            }
-            b = b.child(
-                row()
-                    .child(p.help(s(&w["name"]).to_owned()))
-                    .child(
-                        p.confirm("Remove", &format!("remove-{wid}"), cx, move |p, cx| {
-                            p.run(
-                                request!(r::delete_teams_team_projects_id_workspaces_workspace(
-                                    &p.segment(2),
-                                    &p.segment(4),
-                                    &wid
-                                )),
-                                Page::saved,
-                                cx,
-                            )
-                        }),
-                    ),
-            )
-        }
+            .child(project_workspaces(p, list(&data["workspaces"]), cx).mt(px(18.)));
         if p.mode == "workspace" {
             let Some(spaces) = shared_choices(p, &data, false, cx) else {
                 return p.wait(cx);
             };
             b = col().gap(px(12.));
             if spaces.is_empty() {
-                b=b.child(p.help("No other workspaces to add. Share a workspace and its tasks with this team first.")).child(p.link("Share your workspaces",format!("/teams/{team}/settings?tab=workspaces"),cx));
+                b=b.child(p.help("Only workspaces shared with the team with their tasks visible can join this project.")).child(p.link("Share a workspace with the team",format!("/teams/{team}/settings?tab=workspaces"),cx));
+            } else {
+                b = b.child(
+                    p.help("Its agent's work on this project shows here for the whole team."),
+                );
             }
             for w in spaces {
                 let wid = s(&w["id"]).to_owned();
-                b = b.child(p.button(s(&w["name"]), cx, move |p, _, cx| {
-                    p.run(
-                        request!(
-                            r::post_teams_team_projects_id_workspaces(
-                                &p.segment(2),
-                                &p.segment(4),
-                                &Default::default()
-                            )
-                            .json(&json!({"workspaceId":wid}))
-                        ),
-                        Page::saved,
-                        cx,
-                    )
-                }))
+                let name = s(&w["name"]);
+                let shared = s(&w["sharedName"]);
+                b = b.child(
+                    control(p, format!("candidate-{wid}"), name, cx, move |p, cx| {
+                        p.run(
+                            request!(
+                                r::post_teams_team_projects_id_workspaces(
+                                    &p.segment(2),
+                                    &p.segment(4),
+                                    &Default::default()
+                                )
+                                .json(&json!({"workspaceId":wid}))
+                            ),
+                            Page::saved,
+                            cx,
+                        )
+                    })
+                    .w_full()
+                    .h(px(36.))
+                    .px(px(8.))
+                    .child(ui::icons::icon(ui::icons::WORKSPACE_ICON, 14., p.p.muted))
+                    .child(line(name.to_owned(), 13., 18., p.p.ink).flex_1().truncate())
+                    .when(!shared.is_empty() && shared != name, |d| {
+                        d.child(p.help(format!("in {shared}")))
+                    }),
+                )
             }
-            b = b.child(p.choose("Cancel", "", cx));
+            b = b.child(p.choose("Close", "", cx));
             return dialog(p, "Add my workspace", b, cx);
         } else {
-            b = b.child(secondary(p, "+ Add my workspace", "workspace", cx))
+            b = b.child(secondary(p, "+ Add my workspace", "workspace", cx).mt(px(-16.)))
         }
         b = b.child(links(p, &data, false, cx).mt(px(16.)));
         b = col().gap(px(36.)).child(
@@ -2202,6 +2279,9 @@ fn project_change_clears_only_dependent_selections() {
 }
 
 fn candidates(spaces: &Value, project: &Value, me: &str, work: bool) -> Vec<Value> {
+    if me.is_empty() {
+        return vec![];
+    }
     let mapped = list(&project["workspaces"]);
     let mut result = vec![];
     if work {
@@ -2232,8 +2312,11 @@ pub(super) fn shared_choices(
     work: bool,
     cx: &mut Ctx<Page>,
 ) -> Option<Vec<Value>> {
-    let spaces=p.read("shares",json!({"workspaces":[{"name":"Studio","id":"studio","owner":{"userId":"kai"},"tasks":true}]}),request!(r::get_teams_team_id_workspaces(&p.segment(2))),cx)?;
-    Some(candidates(&spaces, project, s(&p.data["user"]["id"]), work))
+    if !roster(p, cx) {
+        return None;
+    }
+    let spaces=p.read("shares",json!({"workspaces":[{"name":"Studio","id":"studio","owner":{"userId":"u0"},"tasks":true}]}),request!(r::get_teams_team_id_workspaces(&p.segment(2))),cx)?;
+    Some(candidates(&spaces, project, my_member(&p.data), work))
 }
 #[test]
 fn workspaces_offer_only_my_shared_roots_with_task_access() {

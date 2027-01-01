@@ -232,14 +232,8 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
     }
     let key = if issue { "assignee" } else { "lead" };
     // A new project starts with you as its lead.
-    if !issue
-        && !source["id"].is_string()
-        && let Some(me) = p.data["user"]["id"].as_str()
-        && list(&p.data["roster"]["members"])
-            .iter()
-            .any(|m| m["userId"] == me)
-    {
-        let me = me.to_owned();
+    if !issue && !source["id"].is_string() && !my_member(&p.data).is_empty() {
+        let me = my_member(&p.data).to_owned();
         p.choices.entry("lead".into()).or_insert(me);
     }
     let mut people = vec![(
@@ -366,10 +360,27 @@ pub(super) fn patch(p: &Page, cx: &Ctx<Page>, source: &Value) -> Value {
     }
     patch
 }
+pub(super) fn my_member(data: &Value) -> &str {
+    list(&data["roster"]["members"])
+        .iter()
+        .find(|m| m["you"] == true)
+        .map(|m| s(&m["userId"]))
+        .unwrap_or_default()
+}
+#[test]
+fn team_membership_can_differ_from_the_signed_in_user() {
+    let data = json!({"user":{"id":"personal"},"roster":{"members":[{"userId":"personal"},{"userId":"team-id","you":true}]}});
+    assert_eq!(my_member(&data), "team-id");
+    assert_eq!(my_member(&json!({"user":{"id":"personal"}})), "");
+}
 pub(super) fn roster(p: &mut Page, cx: &mut Ctx<Page>) -> bool {
     p.read(
         "roster",
-        json!({"members":people()}),
+        {
+            let mut members = people();
+            members[0]["you"] = json!(true);
+            json!({"members":members})
+        },
         request!(r::get_teams_team_id_members(&p.segment(2))),
         cx,
     )

@@ -138,7 +138,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
         .map(|v| v.0.server().trim_end_matches('/'))
         .unwrap_or_default();
     let initial = work_body(issue, &team, origin);
-    for note in work_notes(&p.data["detail"], s(&p.data["user"]["id"])) {
+    for note in work_notes(&p.data["detail"], my_member(&p.data)) {
         b = b.child(p.help(note))
     }
     let title = format!("{} {}", s(&issue["identifier"]), s(&issue["title"]))
