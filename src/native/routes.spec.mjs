@@ -55,7 +55,9 @@ test('native routes, requests and bridge members match both frontend pins', () =
     !path.startsWith('extensions.') && path !== 'sidePanel.pages')
   const drift = [
     ...differences('route', paths(routes), table('routes').map(([path]) => path)),
-    ...differences('API', frontend(), nativeCalls(read('crates/client/src/routes.rs'))),
+    ...differences('API', frontend(), readdirSync(import.meta.dirname + '/crates/client/src/routes')
+      .filter(name => name.endsWith('.rs'))
+      .flatMap(name => nativeCalls(read('crates/client/src/routes/' + name)))),
     ...differences('bridge', contract, bridge),
   ]
   expect(drift, drift.join('\n')).toEqual([])
