@@ -427,15 +427,22 @@ impl Panel {
             c.dismiss()
         }
     }
-    fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
+    /// Clear what belongs to the page on show if `url` may take its place.
+    fn leave_page(&mut self, url: String) -> Option<String> {
         if self.login.is_some() || !policy::web(&url) || !matches!(self.guest, Guest::SidePanel(_))
         {
-            return;
+            return None;
         }
         self.dismiss();
         self.permissions = false;
         self.error = None;
         self.invalid = false;
+        Some(url)
+    }
+    fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some(url) = self.leave_page(url) else {
+            return;
+        };
         self.set_url(url, cx);
         if let Some(c) = &self.child
             && let Err(e) = c.web.load_url(&self.url)
@@ -510,7 +517,17 @@ impl Panel {
                 // Informational prompt with just one button.
                 drop(w.prompt(PromptLevel::Info, "Download failed", None, &["OK"], cx));
             }
-            Event::Open(url) => self.navigate(url, cx),
+            // A page asked for this, and stays until the new one arrives: the
+            // address must name the page on show, so Loading sets it.
+            Event::Open(url) => {
+                if let Some(url) = self.leave_page(url)
+                    && let Some(c) = &self.child
+                    && let Err(e) = c.web.load_url(&url)
+                {
+                    self.error = Some(e.to_string())
+                }
+                cx.notify()
+            }
             Event::Loading(url) => {
                 self.loading = true;
                 self.error = None;
@@ -845,6 +862,9 @@ mod state_tests {
                     assert!(panel.url.is_empty());
                     let url = "https://site.test/";
                     panel.event(Event::Open(url.into()), w, cx);
+                    // One that never answers must not lend the page its name.
+                    assert!(panel.url.is_empty());
+                    assert!(panel.address.read(cx).text().is_empty());
                     panel.event(Event::Loading(url.into()), w, cx);
                     assert!(panel.loading);
                     assert_eq!(
