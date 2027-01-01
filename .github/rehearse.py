@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 """Only for fresh hosted runners. Keys, users and traffic are disposable."""
-import base64, hashlib, http.server, json, os, pathlib, shutil, ssl, subprocess
+import base64, hashlib, http.server, json, os, pathlib, platform, shutil, ssl, subprocess
 import sys, threading, time, traceback
 
 P = pathlib.Path
@@ -156,7 +156,7 @@ def script(path, asset, target):
     # Redirect only the API and icon base URLs to a local release fixture.
     fixture = P('fixture').resolve()
     fixture.mkdir(exist_ok=True)
-    file = fixture/('AgentRQ-Tauri-1.2.0-arm64'+asset.suffix)
+    file = fixture/(('AgentRQ-Tauri-1.2.0-arm64' if platform.machine()=='arm64' else 'AgentRQ-Tauri-1.2.0-x64')+asset.suffix)
     shutil.copyfile(asset,file)
     (fixture/'latest').write_text(json.dumps(dict(tag_name='v1.2.0',assets=[dict(content_type='application/octet-stream',
         digest='sha256:'+digest(file),browser_download_url=file.as_uri())])))
