@@ -39,6 +39,7 @@ pub(crate) struct Page {
     pub small: bool,
     pub(super) compact: bool,
     pub(super) tight: bool,
+    pub(super) project_dialog: std::cell::Cell<Option<&'static str>>,
     dialog_focus: Option<(gpui::FocusHandle, Option<gpui::FocusHandle>)>,
     pub(super) narrow_filters: bool,
     pub path: String,
@@ -151,6 +152,7 @@ impl Page {
             small: false,
             compact: false,
             tight: false,
+            project_dialog: Default::default(),
             dialog_focus: None,
             narrow_filters: false,
             path: path.to_owned(),
@@ -179,7 +181,12 @@ impl Render for Page {
             use gpui::Focusable;
             window.focus(&field.focus_handle(cx), cx);
         }
-        if self.team_changed && !self.busy && self.error.is_empty() && self.mode.is_empty() {
+        if self.team_changed
+            && !self.busy
+            && self.error.is_empty()
+            && self.mode.is_empty()
+            && self.data["detailConflict"] != true
+        {
             self.reload_team();
         }
         if self.path == "account-menu" {
@@ -202,8 +209,19 @@ impl Render for Page {
                 return super::not_found::render(self, cx);
             }
         }
-        let body = (self.draw)(self, cx);
-        let modal = if self.mode == "change" && self.data["changeTitle"].is_string() {
+        let mut body = (self.draw)(self, cx);
+        let project_title = self.project_dialog.take();
+        let modal = if project_title.is_some() {
+            // A form shares the route's data and drafts. Keep the current view
+            // behind it, including its filters and scroll position.
+            let mode = std::mem::take(&mut self.mode);
+            let form = std::mem::replace(&mut body, (self.draw)(self, cx));
+            self.mode = mode;
+            Some((
+                form,
+                super::team_projects::dismiss as fn(&mut Page, &mut Context<Page>),
+            ))
+        } else if self.mode == "change" && self.data["changeTitle"].is_string() {
             Some((
                 super::billing::dialog(self, cx),
                 super::billing::close as fn(&mut Page, &mut Context<Page>),
@@ -215,7 +233,17 @@ impl Render for Page {
             let (focus, _) = self.dialog_focus.get_or_insert_with(|| {
                 let prev = window.focused(cx);
                 let handle = cx.focus_handle();
-                window.focus(&handle, cx);
+                let field = project_title.and_then(|_| {
+                    ["name", "title", "find-doc", "url", "body"]
+                        .iter()
+                        .find_map(|k| self.fields.get(*k))
+                });
+                if let Some(field) = field {
+                    use gpui::Focusable;
+                    window.focus(&field.focus_handle(cx), cx);
+                } else {
+                    window.focus(&handle, cx);
+                }
                 (handle, prev)
             });
             div()
@@ -239,6 +267,7 @@ impl Render for Page {
                     col()
                         .id("account-confirm")
                         .role(Role::Dialog)
+                        .when_some(project_title, |d, title| d.aria_label(title))
                         .track_focus(focus)
                         .on_key_down(cx.listener(move |p, e: &gpui::KeyDownEvent, _, cx| {
                             if e.keystroke.key == "escape" {
@@ -248,13 +277,26 @@ impl Render for Page {
                             }
                         }))
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .max_w(px(512.))
+                        .max_w(px(if project_title.is_some() { 672. } else { 512. }))
                         .max_h_full()
                         .overflow_y_scroll()
                         .bg(rgb(self.p.stage))
                         .rounded(px(12.))
                         .shadow_lg()
                         .p(px(24.))
+                        .when(project_title.is_some(), |d| {
+                            d.gap(px(16.))
+                                .when(!self.error.is_empty(), |d| {
+                                    d.child(
+                                        line(self.error.clone(), 13., 19., 0xef4444)
+                                            .id("dialog-error")
+                                            .role(Role::Alert),
+                                    )
+                                })
+                                .when(self.data["detailConflict"] == true, |d| {
+                                    d.child(self.conflict_notice(cx))
+                                })
+                        })
                         .child(content),
                 ))
         });
@@ -265,16 +307,21 @@ impl Render for Page {
         }
         col()
             .size_full()
-            .when(!self.error.is_empty(), |d| {
-                d.child(
-                    line(self.error.clone(), 13., 19., 0xef4444)
-                        .id("error")
-                        .role(Role::Alert)
-                        .aria_label(self.error.clone())
-                        .a11y_synthetic_children(ui::rows::alert)
-                        .p(px(12.)),
-                )
-            })
+            .when(
+                !self.error.is_empty()
+                    && project_title.is_none()
+                    && !(matches!(id, "AV004" | "AV005") && self.data.get("detail").is_none()),
+                |d| {
+                    d.child(
+                        line(self.error.clone(), 13., 19., 0xef4444)
+                            .id("error")
+                            .role(Role::Alert)
+                            .aria_label(self.error.clone())
+                            .a11y_synthetic_children(ui::rows::alert)
+                            .p(px(12.)),
+                    )
+                },
+            )
             .when(!self.message.is_empty(), |d| {
                 d.child(
                     line(self.message.clone(), 13., 19., self.p.quiet)
@@ -285,14 +332,25 @@ impl Render for Page {
                         .p(px(12.)),
                 )
             })
-            .when(self.team_changed && !self.busy, |d| {
-                d.child(
-                    row()
-                        .p(px(12.))
-                        .child(self.help("Team data changed. Reload to review it with your edits."))
-                        .child(self.button("Reload", cx, |p, _, _| p.reload_team())),
-                )
-            })
+            .when(
+                self.data["detailConflict"] == true && project_title.is_none(),
+                |d| d.child(self.conflict_notice(cx)),
+            )
+            .when(
+                self.team_changed && !self.busy && self.data["detailConflict"] != true,
+                |d| {
+                    d.child(
+                        row()
+                            .p(px(12.))
+                            .child(
+                                self.help(
+                                    "Team data changed. Reload to review it with your edits.",
+                                ),
+                            )
+                            .child(self.button("Reload", cx, |p, _, _| p.reload_team())),
+                    )
+                },
+            )
             .child(body)
             .children(overlay)
     }
@@ -501,6 +559,24 @@ impl Page {
         })
         .detach();
     }
+    pub(super) fn notify(&self, text: String, cx: &mut Context<Self>) {
+        let _ = self.desktop.update(cx, |app, cx| {
+            app.toast = Some(text);
+            cx.notify()
+        });
+    }
+    fn conflict_notice(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        row()
+            .id("detail-conflict")
+            .role(Role::Status)
+            .gap(px(12.))
+            .px(px(12.))
+            .min_h(px(36.))
+            .rounded(px(6.))
+            .bg(rgb(self.p.hover))
+            .child(self.help("Changed by someone else: reload to see it"))
+            .child(self.button("Reload", cx, |p, _, _| p.reload_team()))
+    }
     fn reload_team(&mut self) {
         self.team_changed = false;
         self.error.clear();
@@ -525,6 +601,13 @@ impl Page {
             return;
         }
         if matches!(&error, Error::Http(409, body) if body["conflict"] == true) {
+            if matches!(crate::router::resolve(&self.path).main, "AV004" | "AV005")
+                && self.data["detail"].is_object()
+            {
+                self.data["detailConflict"] = json!(true);
+                self.error.clear();
+                return;
+            }
             // Fetch a fresh version and its lists. Never replay a write, or
             // carry a destructive confirmation over to the new version.
             self.reload_team();
@@ -664,6 +747,51 @@ mod tests {
     use super::*;
     use ::core::prelude::v1::test;
     #[gpui::test]
+    fn team_project_forms_keep_the_view_and_close_the_innermost_menu_first(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (page, cx) = cx.add_window_view(|_, _| {
+            Page::new(
+                gpui::WeakEntity::new_invalid(),
+                super::super::team_projects::render,
+                "/teams/red/projects",
+                "p",
+                true,
+                false,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        cx.update(|w, cx| {
+            page.update(cx, |p, cx| {
+                p.set_mode("create");
+                cx.notify()
+            });
+            w.draw(cx).clear(cx);
+            let p = page.read(cx);
+            assert!(p.dialog_focus.is_some());
+            assert!(p.fields.contains_key("q"));
+            assert!(p.fields.contains_key("name"));
+        });
+        cx.simulate_keystrokes("s k y");
+        cx.update(|w, cx| {
+            page.update(cx, |p, cx| {
+                assert_eq!(p.value("name", cx), "sky");
+                p.choices.insert("menu".into(), "priority".into());
+                cx.notify()
+            });
+            w.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("escape");
+        cx.update(|_, cx| assert_eq!(page.read(cx).mode, "create"));
+        cx.simulate_keystrokes("escape");
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            assert!(page.read(cx).mode.is_empty());
+            assert!(page.read(cx).dialog_focus.is_none());
+        });
+    }
+
+    #[gpui::test]
     fn a_reload_keeps_the_confirmation(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         let page = cx.new(|_| {
@@ -733,6 +861,15 @@ mod tests {
             p.failed(stale());
             assert!(p.mode.is_empty());
             assert!(p.fields.is_empty());
+            p.path = "/teams/t/issues/KEY-5".to_string();
+            p.data["detail"] = json!({"issue":{"version":4}});
+            p.set_mode("edit");
+            p.failed(stale());
+            assert_eq!(p.data["detailConflict"], true);
+            assert_eq!(p.data["detail"]["issue"]["version"], 4);
+            p.reload_team();
+            assert_eq!(p.mode, "edit");
+            assert!(p.data.get("detailConflict").is_none());
         })
     }
     #[test]

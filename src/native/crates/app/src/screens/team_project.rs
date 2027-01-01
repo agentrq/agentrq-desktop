@@ -40,13 +40,10 @@ pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> Vie
                 p.run(
                     request!(req.json(&fields)),
                     move |p, v, cx| {
-                        if edit {
-                            p.refresh()
-                        } else {
-                            p.go(
-                                &format!("/teams/{team}/issues/{}", s(&v["issue"]["id"])),
-                                cx,
-                            )
+                        p.refresh();
+                        if !edit {
+                            p.message.clear();
+                            p.notify(format!("{} created", s(&v["issue"]["identifier"])), cx)
                         }
                     },
                     cx,
@@ -1268,13 +1265,15 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
 }
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let (team, id) = (p.segment(2), p.segment(4));
-    let Some(data) = p.read(
-        "detail",
+    let data = match detail(
+        p,
+        "project",
         json!({"project":example(),"milestones":[{"id":"m","name":"First release","targetDate":"2027-01-20"}]}),
         request!(r::get_teams_team_projects_id(&team, &id)),
         cx,
-    ) else {
-        return p.wait(cx);
+    ) {
+        Ok(data) => data,
+        Err(view) => return view,
     };
     let project = &data["project"];
     let version = project["version"].as_i64().unwrap_or_default();

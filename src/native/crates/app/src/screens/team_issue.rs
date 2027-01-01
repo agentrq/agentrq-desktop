@@ -227,14 +227,13 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
                     .json(&body)
                 ),
                 |p, v, cx| {
-                    if let Some(task) = v["task"]["id"].as_str() {
-                        p.go(
-                            &format!("/tasks/active/{}/{task}", s(&v["task"]["workspaceId"])),
-                            cx,
-                        )
-                    } else {
-                        p.refresh()
-                    }
+                    let name = v["workspace"]["name"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("your workspace");
+                    p.refresh();
+                    p.message.clear();
+                    p.notify(format!("Task created in {name}"), cx);
                 },
                 cx,
             )
@@ -377,13 +376,15 @@ fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> V
 }
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let team = p.segment(2);
-    let Some(data) = p.read(
-        "detail",
+    let data = match detail(
+        p,
+        "issue",
         json!({"issue":issue_example()}),
         request!(r::get_teams_team_issues_id(&team, &p.segment(4))),
         cx,
-    ) else {
-        return p.wait(cx);
+    ) {
+        Ok(data) => data,
+        Err(view) => return view,
     };
     let issue = &data["issue"];
     let id = s(&issue["id"]).to_owned();
@@ -761,8 +762,13 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             "created",
             "Created",
             format!(
-                "{} · {}",
+                "{}{} · {}",
                 s(&i["createdBy"]["name"]),
+                if !s(&i["triggerId"]).is_empty() {
+                    "'s event trigger"
+                } else {
+                    ""
+                },
                 display_day(s(&i["createdAt"]).get(..10).unwrap_or_default())
             ),
         ),

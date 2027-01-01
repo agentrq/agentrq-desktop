@@ -171,7 +171,20 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
         })
     }
     if issue || source["id"].is_string() {
-        b = b.child(p.area("description", "Description", s(&source["description"]), cx));
+        let rows = if !issue {
+            8
+        } else if source["id"].is_string() {
+            10
+        } else {
+            5
+        };
+        b = b.child(p.input(
+            "description",
+            "Description",
+            s(&source["description"]),
+            ui::editor::Mode::TextArea(rows),
+            cx,
+        ));
     }
     let mut props = row().items_start().gap(px(12.));
     let colors = &["blue", "purple", "pink", "red", "sky", "gray"][..];
@@ -235,35 +248,77 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
                 )),
         )
 }
-pub(super) fn dialog(p: &Page, title: &'static str, body: View, cx: &Ctx<Page>) -> View {
-    col()
+pub(super) fn dialog(p: &Page, title: &'static str, body: View, _cx: &Ctx<Page>) -> View {
+    p.project_dialog.set(Some(title));
+    col().gap(px(16.)).child(p.title(title)).child(body)
+}
+pub(super) fn dismiss(p: &mut Page, _cx: &mut Ctx<Page>) {
+    if !p.busy && p.choices.remove("menu").is_none() && p.choices.remove("calendar").is_none() {
+        p.set_mode("");
+    }
+}
+
+fn detail_result(result: client::api::Result<Value>) -> client::api::Result<Value> {
+    match result {
+        Err(Error::Http(404, _)) => Ok(Value::Null),
+        other => other,
+    }
+}
+
+#[test]
+fn a_missing_detail_does_not_hide_an_outage_or_a_denied_request() {
+    assert!(
+        detail_result(Err(Error::Http(404, Value::Null)))
+            .unwrap()
+            .is_null()
+    );
+    assert!(detail_result(Err(Error::Timeout)).is_err());
+    assert!(detail_result(Err(Error::Http(403, Value::Null))).is_err());
+    assert_eq!(
+        detail_result(Ok(json!({"version":2}))).unwrap()["version"],
+        2
+    );
+}
+
+pub(super) fn detail<
+    F: std::future::Future<Output = client::api::Result<Value>> + Send + 'static,
+>(
+    p: &mut Page,
+    kind: &str,
+    demo: Value,
+    request: impl FnOnce(Api, String) -> F + Send + 'static,
+    cx: &mut Ctx<Page>,
+) -> Result<Value, View> {
+    let result = p.read(
+        "detail",
+        demo,
+        move |api, account| async move { detail_result(request(api, account).await) },
+        cx,
+    );
+    let panel = col()
         .size_full()
-        .min_h_0()
         .items_center()
         .justify_center()
-        .p(px(12.))
-        .bg(gpui::rgba(0x00000044))
-        .child(
-            col()
-                .id("project-dialog")
-                .role(Role::Dialog)
-                .aria_label(title)
-                .w_full()
-                .max_w(px(600.))
-                .max_h_full()
-                .overflow_y_scroll()
-                .child(p.card().rounded(px(12.)).child(p.title(title)).child(body)),
-        )
-        .on_key_down(cx.listener(|p, e: &KeyDownEvent, _, cx| {
-            if e.keystroke.key == "escape" && !p.busy {
-                if p.choices.remove("menu").is_none() && p.choices.remove("calendar").is_none() {
-                    p.set_mode("")
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }
-        }))
+        .gap(px(12.))
+        .p(px(24.));
+    match result {
+        Some(data) if data[kind].is_object() => Ok(data),
+        Some(_) => Err(panel
+            .child(p.page_title(&format!("{} not found", label(kind))))
+            .child(p.help("It was deleted, or it is not one of this team's."))
+            .child(p.link(
+                "Back to Projects",
+                format!("/teams/{}/projects", p.segment(2)),
+                cx,
+            ))),
+        None if !p.error.is_empty() => Err(panel
+            .child(p.page_title(&format!("The {kind} didn't load")))
+            .child(p.help(p.error.clone()))
+            .child(p.button("Try again", cx, |p, _, _| p.error.clear()))),
+        None => Err(p.wait(cx)),
+    }
 }
+
 pub(super) fn patch(p: &Page, cx: &Ctx<Page>, source: &Value) -> Value {
     let mut patch = json!({});
     for key in [
@@ -868,7 +923,15 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(16.));
     if p.mode == "create" {
         if let Some(reason) = cap(&data["caps"]) {
-            return p.layout("Project limit reached", &reason, p.choose("Close", "", cx));
+            return dialog(
+                p,
+                "Project limit reached",
+                col()
+                    .gap(px(16.))
+                    .child(p.help(reason))
+                    .child(p.choose("Close", "", cx)),
+                cx,
+            );
         }
         if !roster(p, cx) {
             return p.wait(cx);
@@ -919,6 +982,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                             .json(&fields)
                     ),
                     |p, v, cx| {
+                        p.notify(format!("{} created", s(&v["project"]["name"])), cx);
                         p.go(
                             &format!(
                                 "/teams/{}/projects/{}",
