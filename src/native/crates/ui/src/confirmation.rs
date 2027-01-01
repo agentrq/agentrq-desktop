@@ -54,7 +54,7 @@ impl Variant {
 
 pub struct Confirmation {
     pub variant: Variant,
-    title: SharedString,
+    title: Div,
     p: Palette,
     narrow: bool,
     icon: Option<AnyElement>,
@@ -65,11 +65,18 @@ impl Confirmation {
     pub fn new(variant: Variant, title: impl Into<SharedString>, p: Palette, narrow: bool) -> Self {
         Self {
             variant,
-            title: title.into(),
+            title: text(title, 20., 32., p.ink)
+                .font_weight(FontWeight::BOLD)
+                .whitespace_normal(),
             p,
             narrow,
             icon: None,
         }
+    }
+    /// Supply a styled heading while retaining the close button's clearance.
+    pub fn heading(mut self, heading: Div) -> Self {
+        self.title = heading;
+        self
     }
     /// Replace the default illustration with a caller-supplied element.
     pub fn icon(mut self, icon: impl IntoElement) -> Self {
@@ -153,12 +160,7 @@ impl Confirmation {
                     .min_w_0()
                     .when(!narrow, |d| d.flex_1())
                     .gap(px(8.))
-                    .child(
-                        text(title, 20., 32., p.ink)
-                            .pr(px(24.))
-                            .font_weight(FontWeight::BOLD)
-                            .whitespace_normal(),
-                    )
+                    .child(title.pr(px(24.)))
                     .child(
                         div()
                             .text_size(px(14.))

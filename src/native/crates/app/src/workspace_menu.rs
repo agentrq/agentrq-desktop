@@ -804,13 +804,28 @@ impl Desktop {
         } else {
             format!(r#"<g transform="rotate(180 12 12)">{}</g>"#, icons::FORK)
         };
-        let prompt = ui::confirmation::Confirmation::new(
+        let mut prompt = ui::confirmation::Confirmation::new(
             ui::confirmation::Variant::Neutral,
             title.clone(),
             p,
             narrow,
         )
         .icon(icon(&mark, 20., color));
+        if batch {
+            // The tracked heading draws a single line. Let longer names wrap
+            // normally instead of clipping them at the close button.
+            let width = (w.viewport_size().width - px(32.)).min(px(448.));
+            let available = width - px(2. + 24. + if narrow { 48. } else { 64. + 56. });
+            let mut run = w.text_style().to_run(title.len());
+            run.font.family = ui::fonts::SANS.into();
+            run.font.weight = FontWeight::BOLD;
+            let line = w
+                .text_system()
+                .shape_line(title.clone().into(), px(20.), &[run], None);
+            if line.width <= available {
+                prompt = prompt.heading(ui::typography::Style::Dialog.text(title.clone(), p));
+            }
+        }
         let mut body = column().min_w_0();
         let busy = m.busy || self.merge_batch.is_some();
         let mut disabled = busy || m.loading;
@@ -851,7 +866,7 @@ impl Desktop {
                     .mt(px(16.));
                 for (i, fork) in m.forks.iter().enumerate() {
                     list = list.child(
-                        text(fork.label.clone(), 13., 19.5, color)
+                        text(fork.label.clone(), 13., 21.125, color)
                             .id(("merge-fork", i))
                             .flex_none()
                             .truncate()
@@ -986,6 +1001,7 @@ impl Desktop {
             .inset_0()
             .occlude()
             .p(px(16.))
+            .when(batch, |d| d.pt(px(16.) + self.content_top(w, cx)))
             .bg(rgba(0x10182899))
             .items_center()
             .justify_center()
