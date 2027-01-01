@@ -123,6 +123,12 @@ fn shortcuts() {
     }
 }
 
+/// GPUI does not draw these menus on Windows and Linux. Keep their labels,
+/// separators and enabled state identical to the system menu model.
+pub fn menu_groups(updates: bool) -> Vec<menu::Submenu> {
+    menu::build_menu(options(updates))
+}
+
 /// GPUI stores the application menu on Linux and Windows. Expose its
 /// enabled commands to the shell's keyboard-accessible command palette.
 pub fn commands(updates: bool, signed: bool) -> Vec<(String, Command)> {

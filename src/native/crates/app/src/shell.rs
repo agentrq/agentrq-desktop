@@ -75,6 +75,7 @@ enum Popup {
     Profile,
     ProfileCard,
     WindowMenu,
+    Application(usize),
     More,
     RemoveProfile,
     Find,
@@ -687,6 +688,11 @@ impl Desktop {
         } else {
             k.modifiers.control && !k.modifiers.platform
         };
+        if self.menu_key(k, _w, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let finder = primary && !k.modifiers.alt && !k.modifiers.shift && k.key == "k";
         if (cmd || k.modifiers.alt) && matches!(k.key.as_str(), "escape" | "tab" | "f10") {
             return;
@@ -1057,6 +1063,7 @@ impl Desktop {
                     .rounded_full()
                     .child(options)
             }
+            Popup::Application(index) => return self.application_dropdown(index, panel, p, cx),
             Popup::WindowMenu | Popup::ProfileCard => {
                 let card = popup == Popup::ProfileCard;
                 return column()
@@ -1515,8 +1522,11 @@ impl Render for Desktop {
             .mac
             .then(|| self.title_bar(&route, public, p, w, cx));
         let tabs = self.titlebar.active.is_some();
+        let menus = self.show_menus(w, cx).then(|| self.application_bar(p, cx));
         let height = if bar.is_some() {
             px(40.).max(gpui::px(36.))
+        } else if menus.is_some() {
+            titlebar::menu_height()
         } else {
             px(0.)
         };
@@ -1850,7 +1860,7 @@ impl Render for Desktop {
                 )
             }
         }
-        let mut frame = root.pt(height).child(frame).children(bar);
+        let mut frame = root.pt(height).child(frame).children(bar).children(menus);
         if let Some(popup) = self.popup {
             self.picker(popup, p, w, cx)
         }

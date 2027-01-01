@@ -151,6 +151,7 @@ impl Popup {
             Self::Profile => "Profile",
             Self::ProfileCard => "Account",
             Self::WindowMenu => "Window menu",
+            Self::Application(_) => "Application menu",
             Self::More => "Profiles",
             Self::RemoveProfile => "Remove profile",
             Self::Find => "Find task",

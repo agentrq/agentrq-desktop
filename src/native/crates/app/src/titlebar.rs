@@ -206,7 +206,7 @@ impl Desktop {
             });
             let mut nav = row()
                 .id("workspace-tabs")
-                .role(Role::Navigation)
+                .role(Role::TabList)
                 .aria_label("Workspace and its forks")
                 .min_w_0()
                 .overflow_x_scroll()
@@ -237,6 +237,8 @@ impl Desktop {
                         }
                     },
                 )
+                .role(Role::Tab)
+                .on_key_down(ui::rows::tab_arrows(index, count))
                 .aria_selected(selected)
                 .on_action(move |_: &ui::scale::Reveal, w, _| {
                     scroll.scroll_to_item(index);
@@ -252,7 +254,11 @@ impl Desktop {
                         .border_1()
                         .border_b_0()
                         .border_color(rgb(p.line))
-                        .bg(rgb(p.stage))
+                        .bg(rgb(if self.dark && width < px(1024.) {
+                            0x09090b
+                        } else {
+                            p.stage
+                        }))
                         .font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(!selected, |d| d.h(px(28.)).mb(px(2.)))
@@ -611,4 +617,225 @@ mod tests {
         });
         cx.update(|_, cx| assert_eq!(app.read(cx).path, "/workspaces/w2/tasks/t2"));
     }
+}
+
+// The native menu occupies frame space in a live desktop window. The
+// offscreen renderer has no OS frame or application command dispatcher.
+pub(super) fn menu_height() -> gpui::Pixels {
+    gpui::px(24.)
+}
+
+fn group_left(groups: &[system::Submenu], index: usize) -> gpui::Pixels {
+    gpui::px(
+        groups
+            .iter()
+            .take(index)
+            .map(|g| group_width(&g.label))
+            .sum(),
+    )
+}
+fn group_width(label: &str) -> f32 {
+    18. + label.len() as f32 * 7.
+}
+
+impl Desktop {
+    pub(super) fn show_menus(&self, w: &Window, cx: &Context<Self>) -> bool {
+        !self.titlebar.mac && !w.is_fullscreen() && cx.has_global::<system::Events>()
+    }
+    pub(super) fn menu_key(&mut self, k: &gpui::Keystroke, w: &Window, cx: &Context<Self>) -> bool {
+        if !self.show_menus(w, cx)
+            || k.modifiers.control
+            || k.modifiers.platform
+            || k.modifiers.shift
+        {
+            return false;
+        }
+        let target = if k.modifiers.alt
+            && matches!(self.popup, None | Some(Popup::Application(_)))
+            && self.preview.is_none()
+        {
+            system::menu_groups(false)
+                .iter()
+                .position(|g| g.label.to_ascii_lowercase().starts_with(&k.key) && k.key.len() == 1)
+        } else if let Some(Popup::Application(index)) = self.popup {
+            let count = system::menu_groups(false).len();
+            match k.key.as_str() {
+                "left" => Some((index + count - 1) % count),
+                "right" => Some((index + 1) % count),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(index) = target {
+            self.popup = Some(Popup::Application(index));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn application_bar(&self, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let mut bar = row()
+            .id("app-menu")
+            .role(Role::MenuBar)
+            .aria_label("Application menu")
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(menu_height())
+            .occlude()
+            .bg(rgb(p.stage))
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .text_size(gpui::px(12.));
+        for (i, group) in system::menu_groups(false).into_iter().enumerate() {
+            let open = self.popup == Some(Popup::Application(i));
+            bar = bar.child(
+                button(
+                    ("app-menu", i),
+                    group.label.clone(),
+                    p,
+                    cx,
+                    move |t, _, _| {
+                        t.popup = if open {
+                            None
+                        } else {
+                            Some(Popup::Application(i))
+                        };
+                    },
+                )
+                .aria_expanded(open)
+                .role(Role::MenuItem)
+                .rounded_none()
+                .justify_center()
+                .w(gpui::px(group_width(&group.label)))
+                .h_full()
+                .when(open, |d| d.bg(rgb(p.line)))
+                .child(group.label),
+            );
+        }
+        bar
+    }
+    pub(super) fn application_dropdown(
+        &self,
+        index: usize,
+        panel: Stateful<Div>,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let groups = system::menu_groups(
+            cx.try_global::<system::updates::Settings>()
+                .is_some_and(|s| s.enabled),
+        );
+        let left = group_left(&groups, index);
+        let mut panel = panel
+            .role(Role::Menu)
+            .w(gpui::px(236.))
+            .gap_0()
+            .p(gpui::px(4.))
+            .rounded(gpui::px(5.))
+            .text_size(gpui::px(12.))
+            .line_height(gpui::px(16.));
+        let Some(group) = groups.into_iter().nth(index) else {
+            return div();
+        };
+        panel = panel.aria_label(group.label);
+        for (i, item) in group.items.into_iter().enumerate() {
+            use system::{Command as Cmd, MenuItem};
+            let (label, cmd, accelerator) = match item {
+                MenuItem::Separator => {
+                    panel = panel.child(
+                        div()
+                            .flex_none()
+                            .h(gpui::px(1.))
+                            .my(gpui::px(4.))
+                            .bg(rgb(p.line)),
+                    );
+                    continue;
+                }
+                MenuItem::Action(a) => (
+                    a.label.to_owned(),
+                    a.enabled.then_some(Cmd::Action(a.id)),
+                    a.accelerator,
+                ),
+                MenuItem::Role { role, label } => (label, Some(Cmd::Standard(role)), None),
+                MenuItem::Submenu(_) => continue,
+            };
+            let line = row()
+                .h(gpui::px(25.))
+                .flex_none()
+                .px(gpui::px(8.))
+                .child(fill().child(label.clone()))
+                .when_some(accelerator, |d, key| {
+                    d.child(
+                        div()
+                            .text_color(rgb(p.quiet))
+                            .child(key.replace("CmdOrCtrl", "Ctrl")),
+                    )
+                });
+            if let Some(command) = cmd {
+                panel = panel.child(
+                    button(("menu-command", i), label, p, cx, move |t, w, _| {
+                        t.popup = None;
+                        // Restore the editor before dispatching Edit commands.
+                        w.on_next_frame(move |_, cx| {
+                            if let Some(events) = cx.try_global::<system::Events>() {
+                                events.send(system::Event::Menu(command));
+                            }
+                        });
+                    })
+                    .role(Role::MenuItem)
+                    .flex_none()
+                    .child(line.w_full()),
+                );
+            } else {
+                panel = panel.child(line.opacity(0.5));
+            }
+        }
+        column()
+            .absolute()
+            .inset_0()
+            .pt(menu_height())
+            .pl(left)
+            .child(panel)
+    }
+}
+
+#[gpui::test]
+fn frame_menu_accepts_mouse_mnemonics_and_arrow_keys(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    let (events, _inbox) = system::channel();
+    cx.simulate_resize(gpui::size(px(1050.), px(720.)));
+    cx.update(|w, cx| {
+        cx.set_global(events);
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_click(gpui::point(px(18.), px(12.)), Default::default());
+    cx.update(|w, cx| {
+        assert!(app.read(cx).popup == Some(Popup::Application(0)));
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("right");
+    cx.update(|w, cx| {
+        assert!(app.read(cx).popup == Some(Popup::Application(1)));
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, cx| {
+        assert!(app.read(cx).popup.is_none());
+        w.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("alt-v");
+    cx.update(|_, cx| {
+        assert!(
+            app.read(cx).popup
+                == Some(Popup::Application(if cfg!(target_os = "macos") {
+                    3
+                } else {
+                    2
+                }))
+        );
+    });
 }
