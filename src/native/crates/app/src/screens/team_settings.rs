@@ -4,7 +4,7 @@
 
 //! AV016 · Team membership and versioned sharing controls.
 use super::account::*;
-use gpui::{Focusable, Role, div, rgb};
+use gpui::{Focusable, FontWeight, Role, div, rgb};
 const TABS: &[(&str, &str)] = &[
     ("members", "Members"),
     ("invitations", "Invitations"),
@@ -132,6 +132,7 @@ fn header(p: &mut Page, name: &str, count: usize, cx: &mut Ctx<Page>) -> View {
                     p.mode = "rename".into();
                     p.submit_field("name", "Team name", &name, cx, rename);
                     w.focus(&p.fields["name"].focus_handle(cx), cx);
+                    p.fields["name"].update(cx, |e, cx| e.select_all(cx));
                     cx.notify();
                 })),
         );
@@ -154,9 +155,12 @@ fn header(p: &mut Page, name: &str, count: usize, cx: &mut Ctx<Page>) -> View {
         } else {
             head = head.child(
                 row()
-                    .mt(px(6.))
+                    .mt(px(10.))
                     .child(p.help("Issue key"))
-                    .child(p.heading(key.to_owned()))
+                    .child(row().gap(px(4.)).flex_nowrap().h(px(24.)).px(px(8.))
+                        .rounded(px(6.)).bg(rgb(if p.dark {0x27272a} else {0xf3f4f6}))
+                        .child(ui::icons::icon(r#"<path stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7.5 10.5V6.75a4.5 4.5 0 0 1 9 0v3.75M6.75 10.5h10.5a2.25 2.25 0 0 1 2.25 2.25v6.75a2.25 2.25 0 0 1-2.25 2.25H6.75a2.25 2.25 0 0 1-2.25-2.25v-6.75a2.25 2.25 0 0 1 2.25-2.25Z"/>"#,12.,p.p.muted))
+                        .child(ui::rows::tracked(key,12.,1.8,if p.dark {0xf4f4f5} else {p.p.ink},FontWeight::SEMIBOLD)))
                     .child(p.help("· set once, can't be changed")),
             )
         }
@@ -303,7 +307,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(16.));
     match tab {
         "members" => {
-            for person in members {
+            b = b.gap_0();
+            for (index, person) in members.iter().enumerate() {
                 let label = person_name(person);
                 let id = s(&person["userId"]).to_owned();
                 b = b.child(
@@ -311,8 +316,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         .id(format!("team-person-{id}"))
                         .gap(px(12.))
                         .py(px(10.))
-                        .border_b_1()
-                        .border_color(rgb(p.p.line))
+                        .when(index>0,|d| d.border_t_1().border_color(rgb(if p.dark {p.p.line} else {0xf3f4f6})))
                         .child(p.avatar(person, 24., cx))
                         .child(
                             col()
@@ -320,8 +324,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 .min_w_0()
                                 .child(
                                     row()
+                                        .gap(px(4.))
                                         .child(p.heading(label.to_owned()).truncate())
-                                        .when(person["you"] == true, |d| d.child(p.help("(you)"))),
+                                        .when(person["you"] == true, |d| d.child(line("(you)",11.,16.5,0x99a1af).font_weight(FontWeight::MEDIUM))),
                                 )
                                 .when(!s(&person["name"]).is_empty(), |d| {
                                     d.child(
@@ -456,7 +461,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         "activity" => {
             let Some(m) = p.read(
                 "log",
-                json!({"activities":[{"action":"Created team","actor":{"name":"Kai Patel"}}]}),
+                json!({"activities":[{"action":"team.created","actor":{"name":"Kai Patel"}}]}),
                 request!(r::get_teams_team_id_activities(&team).query("limit", 20)),
                 cx,
             ) else {
@@ -466,21 +471,31 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             if items.is_empty() {
                 b = b.child(p.help("Nothing yet."))
             }
+            let now = chrono::Utc::now().timestamp();
+            b = b.gap(px(12.));
             for (index, i) in items.iter().enumerate() {
+                let at = s(&i["createdAt"]);
                 b = b.child(
                     row()
                         .id(("team-activity", index))
-                        .tooltip(ui::tooltip::title(s(&i["createdAt"]).to_owned()))
-                        .gap(px(6.))
+                        .tooltip(ui::tooltip::title(at.to_owned()))
+                        .items_start()
+                        .flex_nowrap()
+                        .gap(px(10.))
                         .child(p.avatar(&i["actor"], 16., cx))
-                        .child(p.help(format!(
-                            "{} · {} · {} {}",
-                            s(&i["createdAt"]),
-                            s(&i["actor"]["name"]),
-                            s(&i["action"]),
-                            s(&i["targetEmail"])
-                        ))),
-                )
+                        .child(
+                            col()
+                                .min_w_0()
+                                .flex_1()
+                                .child(line(
+                                    activity(i),
+                                    12.,
+                                    18.,
+                                    if p.dark { 0xf4f4f5 } else { 0x1e2939 },
+                                ))
+                                .child(line(activity_time(at, now), 10., 15., p.p.muted)),
+                        ),
+                );
             }
             if items.len() >= 20 && m["end"] != true {
                 let cursor = s(&items.last().unwrap()["id"]).to_owned();
@@ -771,4 +786,243 @@ fn suggestions_and_invitation_details() {
         "Sent by me@example.com · expires in 1 minute"
     );
     assert_eq!(invitation_note(&json!({}), &[], 0), "");
+}
+
+fn activity_time(at: &str, now: i64) -> String {
+    let Ok(date) = chrono::DateTime::parse_from_rfc3339(at) else {
+        return String::new();
+    };
+    let (n, unit) = match now - date.timestamp() {
+        ..0 => return String::new(),
+        0..60 => return "just now".into(),
+        secs @ 60..3600 => (secs / 60, "minute"),
+        secs @ 3600..86400 => (secs / 3600, "hour"),
+        secs @ 86400..2592000 => (secs / 86400, "day"),
+        _ => {
+            return date
+                .with_timezone(&chrono::Local)
+                .format("%-m/%-d/%Y")
+                .to_string();
+        }
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
+fn share_change(d: &Value) -> String {
+    let parts = ["tasks", "memory"]
+        .into_iter()
+        .filter(|k| d[*k] == "on")
+        .collect::<Vec<_>>();
+    let mut text = if parts.is_empty() {
+        "nothing but the workspace".into()
+    } else {
+        parts.join(", ")
+    };
+    match s(&d["autoOptInSkills"]) {
+        "on" => text.push_str("; new team skills are turned on"),
+        "off" => text.push_str("; new team skills stay off"),
+        _ => {}
+    }
+    let own = [
+        ("teamMission", "mission"),
+        ("teamSelfLearningNote", "self-learning strategy"),
+    ]
+    .into_iter()
+    .filter_map(|(k, name)| (d[k] == "off").then_some(name))
+    .collect::<Vec<_>>();
+    if !own.is_empty() {
+        text.push_str("; keeps its own ");
+        text.push_str(&own.join(" and "));
+    }
+    text
+}
+
+fn activity(item: &Value) -> String {
+    fn fallback<'a>(name: &'a str, default: &'a str) -> &'a str {
+        if name.is_empty() { default } else { name }
+    }
+    let actor = fallback(person_name(&item["actor"]), "Someone");
+    let target = if item["targetUser"].is_object() {
+        fallback(person_name(&item["targetUser"]), "Someone")
+    } else {
+        s(&item["targetEmail"])
+    };
+    let d = &item["details"];
+    let workspace = fallback(s(&d["workspaceName"]), "a workspace");
+    let name = fallback(s(&d["name"]), "a team workspace");
+    let team = s(&d["teamWorkspace"]);
+    let named = |key: &str, kind: &str| match s(&d[key]) {
+        "" => format!("a {kind}"),
+        value => format!("the {kind} {value}"),
+    };
+    let skill = || named("skill", "team skill");
+    let action = match s(&item["action"]) {
+        "team.created" => "created the team".into(),
+        "team.renamed" => match (s(&d["from"]), s(&d["to"])) {
+            ("", _) | (_, "") => "renamed the team".into(),
+            (from, to) => format!("renamed the team from {from} to {to}"),
+        },
+        "member.invited" => format!("invited {}", fallback(target, "someone")),
+        "invitation.revoked" => {
+            format!("revoked the invitation to {}", fallback(target, "someone"))
+        }
+        "invitation.accepted" => "joined".into(),
+        "invitation.declined" => "declined the invitation".into(),
+        "member.removed" => format!("removed {}", fallback(target, "a member")),
+        "member.left" => "left".into(),
+        "workspace.shared" => format!(
+            "shared {workspace}{}",
+            if d["autoOptInSkills"] == "off" {
+                "; new team skills stay off"
+            } else {
+                ""
+            }
+        ),
+        "workspace.shareChanged" => {
+            format!("changed what is shared of {workspace}: {}", share_change(d))
+        }
+        "workspace.unshared" => format!("stopped sharing {workspace}"),
+        key @ ("teamSkill.created" | "teamSkill.deleted") => {
+            let (verb, prep) = if key == "teamSkill.created" {
+                ("created", "in")
+            } else {
+                ("deleted", "from")
+            };
+            let mut text = format!("{verb} {}", skill());
+            if !team.is_empty() {
+                text.push_str(&format!(" {prep} {team}"))
+            }
+            text
+        }
+        "teamSkill.given" => format!(
+            "gave {} to {}",
+            named("skill", "skill"),
+            fallback(team, "a team workspace")
+        ),
+        "teamSkill.optedIn" => format!("opted a workspace into {}", skill()),
+        "teamSkill.optedOut" => format!("opted a workspace out of {}", skill()),
+        "teamWorkspace.textsChanged" => {
+            format!("changed the mission and self-learning strategy of {name}")
+        }
+        "teamWorkspace.gitSyncChanged" => match (s(&d["repo"]), s(&d["branch"])) {
+            ("", _) => format!("stopped pushing the skills of {name}"),
+            (repo, "") => format!("set {name} to push its skills to {repo}"),
+            (repo, branch) => format!("set {name} to push its skills to {repo} ({branch})"),
+        },
+        "teamWorkspace.created" => format!("started {}", named("name", "team workspace")),
+        "pano.shared" => format!("shared {}", named("docTitle", "Pano doc")),
+        "pano.unshared" => format!("stopped sharing {}", named("docTitle", "Pano doc")),
+        "team.deleted" => "deleted the team".into(),
+        "team.imported" => "imported a file into the team".into(),
+        "team.exported" => "exported the team, with its members' email addresses".into(),
+        other => return format!("{actor}: {}", fallback(other, "a change")),
+    };
+    format!("{actor} {action}")
+}
+
+#[test]
+fn team_history_keeps_names_from_the_event() {
+    let details = json!({"skill":"review","teamWorkspace":"Webshop","workspaceName":"Store","name":"Client","docTitle":"Ideas","repo":"dev/ui","branch":"docs","from":"A","to":"B","autoOptInSkills":"off"});
+    for (key, expected) in [
+        ("team.created", "created the team"),
+        ("team.renamed", "renamed the team from A to B"),
+        ("member.invited", "invited Sam"),
+        ("invitation.revoked", "revoked the invitation to Sam"),
+        ("invitation.accepted", "joined"),
+        ("invitation.declined", "declined the invitation"),
+        ("member.removed", "removed Sam"),
+        ("member.left", "left"),
+        ("workspace.shared", "shared Store; new team skills stay off"),
+        ("workspace.unshared", "stopped sharing Store"),
+        (
+            "workspace.shareChanged",
+            "changed what is shared of Store: nothing but the workspace; new team skills stay off",
+        ),
+        (
+            "teamSkill.created",
+            "created the team skill review in Webshop",
+        ),
+        (
+            "teamSkill.deleted",
+            "deleted the team skill review from Webshop",
+        ),
+        ("teamSkill.given", "gave the skill review to Webshop"),
+        (
+            "teamSkill.optedIn",
+            "opted a workspace into the team skill review",
+        ),
+        (
+            "teamSkill.optedOut",
+            "opted a workspace out of the team skill review",
+        ),
+        ("teamWorkspace.created", "started the team workspace Client"),
+        (
+            "teamWorkspace.textsChanged",
+            "changed the mission and self-learning strategy of Client",
+        ),
+        (
+            "teamWorkspace.gitSyncChanged",
+            "set Client to push its skills to dev/ui (docs)",
+        ),
+        ("pano.shared", "shared the Pano doc Ideas"),
+        ("pano.unshared", "stopped sharing the Pano doc Ideas"),
+        ("team.deleted", "deleted the team"),
+        ("team.imported", "imported a file into the team"),
+        (
+            "team.exported",
+            "exported the team, with its members' email addresses",
+        ),
+    ] {
+        assert_eq!(
+            activity(
+                &json!({"action":key,"actor":{"name":"Kai"},"targetUser":{"name":"Sam"},"details":details})
+            ),
+            format!("Kai {expected}")
+        );
+    }
+    assert_eq!(activity(&Value::Null), "Someone: a change");
+    assert_eq!(
+        activity(&json!({"action":"teamSkill.deleted"})),
+        "Someone deleted a team skill"
+    );
+    assert_eq!(
+        activity(&json!({"action":"team.renamed"})),
+        "Someone renamed the team"
+    );
+    assert_eq!(
+        activity(&json!({"action":"teamWorkspace.gitSyncChanged"})),
+        "Someone stopped pushing the skills of a team workspace"
+    );
+    assert_eq!(
+        activity(&json!({"action":"teamWorkspace.gitSyncChanged","details":{"repo":"dev/ui"}})),
+        "Someone set a team workspace to push its skills to dev/ui"
+    );
+    assert_eq!(
+        activity(&json!({"action":"member.invited","actor":{"email":"a@b"},"targetEmail":"c@d"})),
+        "a@b invited c@d"
+    );
+    assert_eq!(
+        share_change(
+            &json!({"tasks":"on","memory":"on","autoOptInSkills":"on","teamMission":"off","teamSelfLearningNote":"off"})
+        ),
+        "tasks, memory; new team skills are turned on; keeps its own mission and self-learning strategy"
+    );
+    assert_eq!(share_change(&json!({})), "nothing but the workspace");
+}
+
+#[test]
+fn team_history_age() {
+    let at = "1970-01-01T00:00:00Z";
+    for (now, expected) in [
+        (-1, ""),
+        (0, "just now"),
+        (60, "1 minute ago"),
+        (120, "2 minutes ago"),
+        (3600, "1 hour ago"),
+        (172800, "2 days ago"),
+    ] {
+        assert_eq!(activity_time(at, now), expected)
+    }
+    assert!(!activity_time(at, 2592000).is_empty());
+    assert_eq!(activity_time("", 0), "");
 }
