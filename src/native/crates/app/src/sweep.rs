@@ -32,6 +32,7 @@ struct Data {
     docs: String,
     webhook: Mutex<Value>,
     trigger: Mutex<Option<Value>>,
+    invitation: Mutex<Option<Value>>,
     removed: Mutex<bool>,
     south: Mutex<bool>,
     share: Mutex<Option<Value>>,
@@ -75,6 +76,7 @@ impl Data {
                 json!({"id":"wh","enabled":false,"url":"https://example.invalid/events","events":["task.created"]}),
             ),
             trigger: Mutex::new(None),
+            invitation: Mutex::new(None),
             removed: Mutex::new(false),
             south: Mutex::new(false),
             share: Mutex::new(None),
@@ -431,6 +433,12 @@ impl Data {
             }
             "hooks" if state == Choices => json!({"hooks":[
                 {"id":"a","name":"Alpha","enabled":true},{"id":"b","name":"Beta","enabled":true},{"id":"c","name":"Gamma","enabled":true,"events":[{"name":"update"}]}]}),
+            "teams/sample/issues/i1/blockers/i2" | "teams/sample/issues/i2/blockers/i1"
+                if state == Choices && req.method == "DELETE" =>
+            {
+                *self.dependency.lock().unwrap() = None;
+                return reply("204 No Content", &[], "");
+            }
             "teams/sample/issues/i1/blockers" | "teams/sample/issues/i2/blockers"
                 if state == Choices =>
             {
@@ -552,6 +560,20 @@ impl Data {
             }
             "teams/sample/members" => {
                 json!({"members":[{"you":true,"userId":"u","name":"Tester"}]})
+            }
+            "teams/sample/invitations" if state == Choices => {
+                let mut pending = self.invitation.lock().unwrap();
+                if req.method == "POST" {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    *pending = Some(json!({"id":"new","email":body["email"]}));
+                    json!({"emailSent":true})
+                } else {
+                    json!({"invitations":pending.iter().cloned().collect::<Vec<_>>()})
+                }
+            }
+            "teams/sample/invitations/new" if state == Choices && req.method == "DELETE" => {
+                *self.invitation.lock().unwrap() = None;
+                json!({"version":2})
             }
             "teams/sample/invitations" => json!({"invitations":[]}),
             "auth/config" => {

@@ -294,6 +294,20 @@ fn issue_dependency_direction_and_due_date(cx: &mut TestAppContext) {
             h.settle(&app, win, &rx);
             pick_button(win, label, keyboard);
             h.settle(&app, win, &rx);
+            if !id.is_empty() {
+                let from = h.count();
+                *h.state.lock().unwrap() = (Forbidden, true);
+                pick_button(win, "ST-2 · Planning · Backlog", keyboard);
+                let tree = h.settle(&app, win, &rx);
+                h.mode(Choices);
+                assert_eq!(writes(&h, from).len(), 1);
+                assert!(tree.to_string().contains("Access denied"));
+                assert!(
+                    !names(&tree, label)
+                        .iter()
+                        .any(|n| n.starts_with("Remove ST-2"))
+                );
+            }
             let from = h.count();
             if id.is_empty() {
                 choose_day(win, "Due date", keyboard);
@@ -324,6 +338,23 @@ fn issue_dependency_direction_and_due_date(cx: &mut TestAppContext) {
                     "{:?}",
                     names(&tree, label)
                 );
+                for reject in [true, false] {
+                    let from = h.count();
+                    if reject {
+                        *h.state.lock().unwrap() = (Forbidden, true);
+                    }
+                    pick_button(win, remove, keyboard);
+                    let tree = h.settle(&app, win, &rx);
+                    h.mode(Choices);
+                    let calls = writes(&h, from);
+                    assert_eq!(calls.len(), 1);
+                    assert_eq!(calls[0].method, "DELETE");
+                    assert!(calls[0].target.ends_with(&format!("{target}/{id}")));
+                    assert_eq!(names(&tree, label).contains(remove), reject);
+                    if reject {
+                        assert!(tree.to_string().contains("Access denied"));
+                    }
+                }
             }
             win.update(|w, _| w.remove_window());
         }
@@ -1289,6 +1320,74 @@ fn webhook_event_selection_reloads(cx: &mut TestAppContext) {
         pick_button(win, "Edit webhook", keyboard);
         let tree = h.settle(&app, win, &rx);
         assert!(nodes(&tree).any(|a| a["label"] == "task.status" && a["toggled"] == "True"));
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn team_invitation_retains_the_address_on_refusal(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let path = "/teams/sample/settings?tab=invitations";
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1400.), px(1160.)));
+        let tree = h.settle(&app, win, &rx);
+        let address = "candidate@example.invalid";
+        assert!(focus_matching(win, &tree, "Invite by email", true));
+        win.simulate_input(address);
+        for action in ["Send", "Resend", "Revoke"] {
+            for reject in [true, false] {
+                if reject {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                let from = h.count();
+                pick_button(win, action, keyboard);
+                let tree = h.settle(&app, win, &rx);
+                h.mode(Choices);
+                let calls = writes(&h, from);
+                let resend = action == "Resend" && !reject;
+                assert_eq!(
+                    calls.len(),
+                    if resend { 2 } else { 1 },
+                    "{action} {reject} {:?}",
+                    names(&tree, path)
+                );
+                if action != "Send" {
+                    assert_eq!(calls[0].method, "DELETE");
+                    assert!(
+                        calls[0]
+                            .target
+                            .ends_with("/teams/sample/invitations/new?version=1"),
+                        "{}",
+                        calls[0].target
+                    );
+                }
+                if resend || action == "Send" {
+                    let post = calls.last().unwrap();
+                    assert_eq!(post.method, "POST");
+                    assert!(post.target.ends_with("/teams/sample/invitations"));
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&post.body).unwrap(),
+                        json!({"email":address,"version":if resend{2}else{1}})
+                    );
+                }
+                if reject {
+                    assert!(tree.to_string().contains("Access denied"));
+                    if action == "Send" {
+                        assert_eq!(field_value(&tree, "Invite by email"), address);
+                    }
+                }
+                assert_eq!(
+                    names(&tree, path).contains("Revoke"),
+                    match action {
+                        "Send" => !reject,
+                        "Revoke" => reject,
+                        _ => true,
+                    }
+                );
+            }
+        }
         win.update(|w, _| w.remove_window());
     }
 }
