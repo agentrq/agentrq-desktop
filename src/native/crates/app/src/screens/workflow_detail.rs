@@ -512,7 +512,25 @@ impl Ops {
                 .is_some_and(|f| f.read(cx).value() != s(&self.data["text"]))
     }
 }
+// Save and Discard both drop the editor and start an asynchronous reload.
+// Recreating it from the pre-reload text makes the previous version a new
+// unsaved edit as soon as the response arrives.
+fn wait_for_text(busy: bool, has_editor: bool) -> bool {
+    busy && !has_editor
+}
+
+#[std::prelude::v1::test]
+fn text_reload_does_not_reopen_a_stale_draft() {
+    assert!(wait_for_text(true, false));
+    assert!(!wait_for_text(true, true)); // keep edits made during a save
+    assert!(!wait_for_text(false, false));
+    assert!(!wait_for_text(false, true));
+}
+
 fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
+    if wait_for_text(o.busy, o.fields.contains_key("workflow-text")) {
+        return o.note("Loading workflow text…");
+    }
     let Some(initial) = o.data["text"].as_str().map(str::to_owned) else {
         return o.card().child("Workflow text didn’t load.").child(o.action(
             "retry-text",
@@ -606,6 +624,8 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                                     }
                                 });
                             } else {
+                                // Keep the acknowledged text even if the follow-up read fails.
+                                o.data["text"] = json!(submitted);
                                 o.saved(d, cx)
                             }
                         } else {
