@@ -47,6 +47,7 @@ pub(super) fn track(web: &wry::WebView, temporary: Option<&super::sign_in::Tempo
     });
 }
 
+/// Check the weak view reference and the temporary sign-in directory.
 pub fn released() -> bool {
     RELEASED.with(|check| check.borrow().as_ref().expect("guest was never created")())
 }
@@ -62,8 +63,12 @@ fn navigation_errors(view: &objc2::runtime::AnyObject) {
         runtime::{AnyObject, Imp, Sel},
         sel,
     };
+    // SAFETY: both delegate selectors pass self, _cmd, view, navigation and error.
     type Failure =
         unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, *mut AnyObject, &AnyObject);
+    /// # Safety
+    /// WebKit must supply live delegate, view and error objects for this call.
+    // SAFETY: registered only for the two failure selectors below.
     unsafe extern "C-unwind" fn failed(
         _: &AnyObject,
         _: Sel,

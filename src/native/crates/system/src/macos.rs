@@ -25,6 +25,7 @@ pub fn perform(role: crate::Role) -> bool {
     let app = objc2_app_kit::NSApplication::sharedApplication(main);
     let action = match role {
         BringAllToFront => {
+            // SAFETY: on the main thread, arrangeInFront: accepts a nil sender and returns void.
             let _: () = unsafe { msg_send![&app, arrangeInFront: None::<&AnyObject>] };
             return true;
         }

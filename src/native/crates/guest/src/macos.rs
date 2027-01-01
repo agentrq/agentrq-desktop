@@ -55,6 +55,7 @@ impl PageKeys {
                     && let Some(view) = view.load()
                     && holds_keyboard(&view)
                 {
+                    // The receiver can disappear during window teardown.
                     let _ = tx.send(super::Event::Toolbar);
                     return std::ptr::null_mut();
                 }
@@ -76,9 +77,11 @@ impl Drop for PageKeys {
 }
 
 thread_local! {
-    static VIEWS:RefCell<HashMap<usize,Queue>>=RefCell::new(HashMap::new());
+    static VIEWS: RefCell<HashMap<usize, Queue>> = RefCell::new(HashMap::new());
 }
 type Handler = *mut Block<dyn Fn(isize)>;
+// SAFETY: the delegate selector below takes self, _cmd, three objects,
+// a pointer-sized media kind and the decision block, in that order.
 type Capture = unsafe extern "C-unwind" fn(
     *mut AnyObject,
     Sel,
@@ -89,6 +92,10 @@ type Capture = unsafe extern "C-unwind" fn(
     Handler,
 );
 
+/// # Safety
+/// WebKit must invoke this on the main thread with the WKUIDelegate media
+/// request ABI. The origin and decision block must live through the call.
+// SAFETY: installed only for the matching delegate selector in watch.
 unsafe extern "C-unwind" fn capture(
     _: *mut AnyObject,
     _: Sel,
@@ -199,6 +206,7 @@ pub fn cookies(web: &wry::WebView) -> std::sync::mpsc::Receiver<Vec<client::sign
                         cookie
                     })
                     .collect();
+                // Cancellation drops the receiver while WebKit is reading.
                 let _ = tx.send(cookies);
             },
         ));
