@@ -171,7 +171,12 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         ("Updated", 64.),
                         ("", 32.),
                     ]
-                    .map(|(t, w)| slot(t.into(), w).text_size(px(11.))),
+                    .map(|(t, w)| {
+                        slot(t.into(), w)
+                            .text_size(px(11.))
+                            .text_color(rgb(p.muted))
+                            .when(t == "Hooks", |d| d.text_left().pl(px(12.)))
+                    }),
                 )
                 .text_size(px(11.))
                 .text_color(rgb(p.muted)),

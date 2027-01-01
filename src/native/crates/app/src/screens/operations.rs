@@ -905,6 +905,9 @@ impl Ops {
                         e.input_filter = Some(clean_identifier);
                         e.code_face = Some(ui::fonts::system_mono());
                     }
+                    if key == "search" {
+                        e.inline = Some(ui::editor::Inline {size:12.,weight:FontWeight::NORMAL,line:16.,height:28.});
+                    }
                     if key == "workflow-text" {
                         e.code_face = Some(ui::fonts::system_mono())
                     }
@@ -966,7 +969,10 @@ impl Ops {
             .gap(px(2.))
             .mr(px(4.))
             .child(ui::typography::page_title(title, self.narrow, false, self.p).truncate())
-            .child(text(sub, 12., 16., self.p.quiet).when(!self.narrow, |d| d.truncate()))
+            .child(text(sub, 12., 16., self.p.quiet).when(
+                !self.narrow || matches!(self.key, "V007" | "V012" | "V030"),
+                |d| d.truncate(),
+            ))
     }
     fn card(&self) -> Div {
         col()
@@ -1095,7 +1101,7 @@ impl Ops {
                 .text_size(px(if events { 11. } else { 10. }))
                 .text_color(rgb(if active { self.p.ink } else { self.p.quiet }))
                 .when(active, |d| {
-                    d.when(matches!(self.key, "V006" | "V029"), |d| {
+                    d.when(events || matches!(self.key, "V006" | "V029"), |d| {
                         d.border_1()
                             .border_color(rgb(if dark { 0x3f3f46 } else { 0xe5e7eb }))
                     })
@@ -1116,19 +1122,6 @@ impl Ops {
         let p = self.p;
         line()
             .relative()
-            .when(empty && !self.narrow, |d| {
-                d.child(
-                    text("/", 10., 14., p.muted)
-                        .absolute()
-                        .right(px(8.))
-                        .w(px(16.))
-                        .h(px(16.))
-                        .text_center()
-                        .border_1()
-                        .border_color(rgb(p.line))
-                        .rounded(px(4.)),
-                )
-            })
             .gap_0()
             .h(px(32.))
             .w(px(if self.narrow { 144. } else { 224. }))
@@ -1142,7 +1135,7 @@ impl Ops {
             .child(
                 grow()
                     .overflow_hidden()
-                    .child(div().mx(px(-4.)).child(editor)),
+                    .child(div().ml(px(8.)).child(editor)),
             )
             .when(empty, |d| {
                 d.child(
@@ -1151,6 +1144,19 @@ impl Ops {
                         .left(px(32.))
                         .cursor_text()
                         .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&focus, cx)),
+                )
+            })
+            .when(empty && !self.narrow, |d| {
+                d.child(
+                    text("/", 10., 14., p.muted)
+                        .absolute()
+                        .right(px(8.))
+                        .w(px(16.))
+                        .h(px(16.))
+                        .text_center()
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .rounded(px(4.)),
                 )
             })
             .when(!empty, |d| {
