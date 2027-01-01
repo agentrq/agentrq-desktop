@@ -26,14 +26,17 @@ impl Render for Tip {
 
 // The panel must also work on installations without a color emoji font.
 fn comment_icon(p: Palette) -> gpui::Svg {
+    if p.stage == theme::DARK.stage {
+        return icon(
+            r#"<path stroke="none" fill="black" fill-rule="evenodd" d="M22 11c0 5-4.5 9-10 9l-5 2 1-3c-4-1.2-6-4.5-6-8 0-5 4.5-9 10-9s10 4 10 9ZM5.5 11a1.5 1.5 0 103 0 1.5 1.5 0 10-3 0m5 0a1.5 1.5 0 103 0 1.5 1.5 0 10-3 0m5 0a1.5 1.5 0 103 0 1.5 1.5 0 10-3 0"/>"#,
+            11.,
+            0xffffff,
+        );
+    }
     icon(
         r#"<path stroke-width="2" d="M22 11c0 5-4.5 9-10 9l-5 2 1-3c-4-1.2-6-4.5-6-8 0-5 4.5-9 10-9s10 4 10 9Z"/><path stroke-width="3" d="M7 11h.01M12 11h.01M17 11h.01"/>"#,
         11.,
-        if p.stage == theme::DARK.stage {
-            0xffffff
-        } else {
-            p.button
-        },
+        p.button,
     )
 }
 fn edge(p: Palette) -> u32 {
@@ -428,7 +431,7 @@ impl Desktop {
         let header = column()
             .flex_none()
             .child(header)
-            .child(self.message(&key, 0, p, narrow, w, cx));
+            .child(self.message(&key, 0, p, narrow, false, w, cx));
         let width = ui::scale::units(w.viewport_size().width);
         let compact_composer =
             width < 640. || (width >= 1024. && router::resolve(&self.path).chat.is_some());
@@ -510,7 +513,11 @@ impl Desktop {
         } else {
             compact_composer
         };
-        let map = self.minimap(&key, pos, small, p, w, cx);
+        // The compact shell has an 8px inset outside the conversation.
+        let inset = if narrow { 8. } else { 0. };
+        let map = self
+            .minimap(&key, pos, small, p, w, cx)
+            .map(|d| d.mr(px(inset)));
         let links = self.links_panel(&key, p, wide, pos.shown, w, cx);
         let (inline, overlay) = if wide { (None, links) } else { (links, None) };
         let plan = self.plan_panel(&key, p, w, cx).map(|d| {
@@ -586,7 +593,7 @@ impl Desktop {
                 if index == 0 {
                     return div().h(px(0.)).into_any_element();
                 }
-                this.message(&key, index, p, narrow, w, cx)
+                this.message(&key, index, p, narrow, pos.shown, w, cx)
                     .into_any_element()
             }),
         )
@@ -608,7 +615,7 @@ impl Desktop {
                         let after = list_state.logical_scroll_top();
                         let width = children.first().map_or(px(0.), |r| r.size.width)
                             + if pos.shown {
-                                px(if small { 16. } else { 24. })
+                                px(inset + if small { 16. } else { 24. })
                             } else {
                                 px(0.)
                             };
@@ -642,6 +649,7 @@ impl Desktop {
         i: usize,
         p: Palette,
         narrow: bool,
+        has_map: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -673,6 +681,7 @@ impl Desktop {
             } else {
                 12.
             }))
+            .when(narrow && has_map, |d| d.pr(px(4.)))
             .w_full();
         let Some(m) = thread.messages.get(i) else {
             if replies.can_send && thread.chat.queue.working {

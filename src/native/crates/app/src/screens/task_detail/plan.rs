@@ -127,11 +127,15 @@ impl Desktop {
                     .when(!off, |b| {
                         b.on_click(cx.listener(move |d, _, _, cx| d.finish_comment(&k, send, cx)))
                     })
-                    .when(off, |b| b.opacity(0.4).cursor_default().tab_stop(false))
+                    .when(off, |b| {
+                        b.cursor_default()
+                            .tab_stop(false)
+                            .a11y_synthetic_children(ui::rows::disabled)
+                    })
                     .border_1()
                     .border_color(rgb(if send { p.accent } else { p.rail }))
                     .bg(rgb(if send { p.accent } else { p.stage }))
-                    .rounded(px(2.))
+                    .rounded(px(4.))
                     .py(px(4.))
                     .px(px(10.))
                     .child(
@@ -273,7 +277,10 @@ impl Desktop {
                             }))
                         })
                         .when(disabled, |b| {
-                            b.opacity(0.4).cursor_default().tab_stop(false)
+                            b.opacity(0.4)
+                                .cursor_default()
+                                .tab_stop(false)
+                                .a11y_synthetic_children(ui::rows::disabled)
                         })
                         .when(!disabled && list.is_empty(), |b| {
                             b.opacity(0.6).group_hover("step", |s| s.opacity(1.))

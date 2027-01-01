@@ -738,6 +738,7 @@ fn minimap_jumps_and_resumes_on_a_narrow_thread(cx: &mut TestAppContext) {
         let area = t.list.viewport_bounds();
         assert_eq!(t.chat.map.focus.len(), 6);
         assert_eq!(t.chat.map.position(&t.list).active, 5);
+        assert_eq!(area.right(), px(396.));
         gpui::point(area.right() + px(8.), area.center().y - px(50.))
     });
     cx.simulate_mouse_move(dot, None, Default::default());

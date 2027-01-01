@@ -122,10 +122,23 @@ impl Desktop {
                 } else {
                     message
                 };
+                // An absolutely positioned child of the narrow dot would
+                // otherwise wrap to the width of the dot itself.
+                let run = gpui::TextRun {
+                    len: value.len(),
+                    font: theme::face(false, 500),
+                    color: rgb(p.button).into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let line = w
+                    .text_system()
+                    .shape_line(value.clone().into(), px(13.), &[run], None);
                 let bubble = div()
                     .absolute()
                     .right(px(width + 4.))
-                    .max_w(px(288.))
+                    .w((line.width.ceil() + px(28.)).min(px(288.)))
                     .px(px(14.))
                     .py(px(10.))
                     .rounded(px(16.))
