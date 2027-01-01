@@ -6,7 +6,7 @@ use gpui::{prelude::*, *};
 use ui::charts::{Chart, ChartSvg, Granularity, HeatmapChart, Plot, Sample, Scale};
 use ui::editor::{Editor, EditorEvent, Mode};
 use ui::forms::{Choice, Schedule, ScheduleInput, Select, SelectKind, Toggle};
-use ui::overlay::{Kind, Options, Overlay, Tooltip, toast};
+use ui::overlay::{Kind, Options, Overlay, toast};
 use ui::{Next, Previous, icons::*, rows::*, theme::*, virtual_list::VirtualList};
 
 /// --library [light|dark] [rows|sidebar|composer|overlays|forms|charts] [output.png width height]
@@ -323,7 +323,7 @@ impl Library {
                         cx.notify()
                     }),
                 )
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(format!("Open {label}"))).into())
+                .tooltip(ui::tooltip::title(format!("Open {label}")))
                 .px(px(12.))
                 .h(px(32.))
                 .border_1()
