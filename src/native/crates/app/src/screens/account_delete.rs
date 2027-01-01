@@ -66,6 +66,7 @@ fn fallback_skips_the_removed_membership() {
 
 pub(super) fn dismiss(p: &mut Page, cx: &mut Ctx<Page>) {
     if !p.busy && p.choices.remove("discard").is_none() {
+        p.data["cancelErrors"] = Value::Null;
         p.set_mode("");
         cx.notify();
     }
@@ -118,6 +119,152 @@ fn cancellation_warns_about_unpaid_and_external_subscriptions() {
     assert!(retention(true).contains("ends today"));
     assert!(!retention(false).contains("ends today"));
     assert!(retention(false).contains("7 years"));
+}
+
+fn subscriptions<'a>(reply: &'a Value, org: Option<&str>) -> Vec<&'a Value> {
+    list(&reply["subscriptions"])
+        .iter()
+        .filter(|v| org.is_none_or(|id| v["organizationId"] == id))
+        .collect()
+}
+fn after(subs: &[&Value]) -> String {
+    let days = subs
+        .iter()
+        .filter_map(|x| x["dataDays"].as_u64())
+        .max()
+        .unwrap_or(0);
+    if days > 0 {
+        format!(
+            "After that we email you, and your data is deleted {days} days after that email at the earliest. You can delete it yourself at any time before."
+        )
+    } else {
+        "After that your data stays until you delete it.".into()
+    }
+}
+fn group_notice(all: &[&Value], offers: &[Value]) -> String {
+    if let [only] = all {
+        return subscription_notice(only);
+    }
+    let paid = all
+        .iter()
+        .any(|x| x["trial"] != true && !matches!(s(&x["standing"]), "late" | "elsewhere"));
+    let keep = if offers.is_empty() {
+        "What you delete has these subscriptions:"
+    } else if offers.iter().all(|x| x["trial"] == true) {
+        "If you want, you can go on using each trial until its date, and pay nothing."
+    } else {
+        "If you want, you can keep each subscription until its date and use the time you paid for."
+    };
+    if paid {
+        format!(
+            "There is no refund for unused days, except where the law gives you that right. {keep}"
+        )
+    } else {
+        keep.into()
+    }
+}
+fn summary(sub: &Value) -> String {
+    let day = super::billing::day(&sub["until"]);
+    let note=match s(&sub["standing"]) {
+        "runs" if sub["trial"]==true=>format!("trial until {day}"),
+        "runs"=>format!("paid until {day}"),
+        "canceled"=>format!("cancelled, works until {day}"),
+        "late"=>"the last payment did not go through, so there is no paid time left to use".into(),
+        "byHand"=>"set up in Stripe itself, so ask the people who run this server to cancel it".into(),
+        "elsewhere"=>"in another Stripe account, which deleting does not end: ask the people who run this server to cancel it there first, or you may be charged again".into(),
+        _=>subscription_notice(sub)
+    };
+    format!("{}: {note}", s(&sub["name"]))
+}
+fn cancel_label(offers: &[Value], several: bool) -> String {
+    match offers {
+        [one] if several => format!("Cancel the subscription of {}", s(&one["name"])),
+        [_] => "Cancel the subscription".into(),
+        many => format!("Cancel the {} subscriptions", many.len()),
+    }
+}
+async fn cancel_offers(
+    api: Api,
+    account: String,
+    offers: Vec<Value>,
+    several: bool,
+) -> client::api::Result<Value> {
+    let mut errors = Vec::new();
+    for sub in offers {
+        let body = r::CancelFounded {
+            until: Some(s(&sub["until"]).to_owned()),
+            ..Default::default()
+        };
+        let req = r::post_billing_founded_id_cancel(s(&sub["organizationId"]), &body);
+        let req = if account.is_empty() {
+            req
+        } else {
+            req.account(&account)
+        };
+        if let Err(err) = req.send(&api).await {
+            let message = explain(err);
+            errors.push(if several {
+                format!("{}: {message}", s(&sub["name"]))
+            } else {
+                message
+            });
+        }
+    }
+    Ok(json!(errors.join("\n")))
+}
+#[tokio::test]
+async fn cancellation_is_scoped_and_continues_after_partial_failure() {
+    use crate::shell::actions::test_server::{TestServer, reply};
+    let server = TestServer::start(|req| {
+        if req.target.ends_with("/a/cancel") {
+            reply("403 Forbidden", &[], r#"{"error":{"message":"Denied"}}"#)
+        } else {
+            reply("200 OK", &[], r#"{"until":"2027-03-01"}"#)
+        }
+    })
+    .await;
+    let data = json!({"subscriptions":[
+        {"organizationId":"a","name":"Alpha","standing":"runs","trial":true,"until":"2027-02-01","dataDays":10},
+        {"organizationId":"b","name":"Beta","standing":"runs","until":"2027-03-01","dataDays":30},
+        {"organizationId":"c","name":"Other","standing":"elsewhere"}]});
+    let all = subscriptions(&data, None);
+    let one = subscriptions(&data, Some("a"));
+    assert_eq!(one.len(), 1);
+    assert!(summary(one[0]).contains("Alpha: trial"));
+    assert!(summary(all[2]).contains("charged again"));
+    assert!(after(&all).contains("30 days"));
+    let offers = running(&all);
+    assert!(group_notice(&all, &offers).contains("no refund"));
+    assert!(!group_notice(&one, &running(&one)).contains("refund"));
+    assert_eq!(cancel_label(&offers, true), "Cancel the 2 subscriptions");
+    assert_eq!(
+        cancel_label(&running(&one), true),
+        "Cancel the subscription of Alpha"
+    );
+    assert_eq!(
+        cancel_label(&running(&one), false),
+        "Cancel the subscription"
+    );
+    assert_eq!(
+        cancel_offers(Api::new(&server.url).unwrap(), "acct".into(), offers, true)
+            .await
+            .unwrap(),
+        "Alpha: Denied"
+    );
+    let calls = server.requests();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[1].target.ends_with("/b/cancel"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&calls[1].body).unwrap()["until"],
+        "2027-03-01"
+    );
+}
+fn running(all: &[&Value]) -> Vec<Value> {
+    all.iter()
+        .copied()
+        .filter(|x| x["standing"] == "runs")
+        .cloned()
+        .collect()
 }
 
 pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> View {
@@ -183,54 +330,67 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
                 }));
             return prompt.render(body, footer, cx.listener(|p, _, _, cx| dismiss(p, cx)));
         }
-        for sub in list(&reply["subscriptions"]).iter().filter(|sub| {
-            org_id
-                .as_ref()
-                .is_none_or(|id| sub["organizationId"] == *id)
-        }) {
-            let id = s(&sub["organizationId"]).to_owned();
-            let until = s(&sub["until"]).to_owned();
+        let all = subscriptions(&reply, org_id.as_deref());
+        let several = all.len() > 1;
+        if !all.is_empty() {
             close = "Close";
-            body = body
-                .child(p.heading(s(&sub["name"]).to_owned()))
-                .child(p.help(subscription_notice(sub)));
-            if sub["standing"] == "runs" {
-                let waits = if sub["waits"] == true {
+            let offers = running(&all);
+            body = body.child(p.help(group_notice(&all, &offers)));
+            if several {
+                for sub in &all {
+                    body = body.child(p.help(summary(sub)));
+                }
+            }
+            if let Some(first) = offers.first() {
+                let waits = if offers.iter().any(|x| x["waits"] == true) {
                     " A change that you planned is taken back first."
                 } else {
                     ""
                 };
-                let days = sub["dataDays"].as_u64().unwrap_or_default();
-                let after = if days > 0 {
-                    format!(
-                        "After that we email you, and your data is deleted {days} days after that email at the earliest. You can delete it yourself at any time before."
-                    )
+                let until = if offers.len() > 1 {
+                    "the date of each".to_owned()
                 } else {
-                    "After that your data stays until you delete it.".into()
+                    super::billing::day(&first["until"])
                 };
-                let day = super::billing::day(&sub["until"]);
-                let choice = format!(
-                    "Nothing is charged any more, and everything works until {day}. Nothing is deleted now.{waits} {after}"
-                );
-                body = body.child(p.help(choice)).child(p.button(
-                    "Cancel the subscription",
-                    cx,
-                    move |p, _, cx| {
-                        let cancel = r::CancelFounded {
-                            until: Some(until.clone()),
-                            ..Default::default()
-                        };
-                        p.run(
-                            request!(r::post_billing_founded_id_cancel(&id, &cancel)),
-                            |p, _, _| {
-                                p.refresh();
-                                p.message = "Subscription cancellation scheduled.".into()
-                            },
-                            cx,
-                        )
-                    },
-                ))
+                let after = after(&offers.iter().collect::<Vec<_>>());
+                let label = cancel_label(&offers, several);
+                body=body.child(p.heading("Recommended")).child(p.help(format!("Nothing is charged any more, and everything works until {until}. Nothing is deleted now.{waits} {after}")))
+                    .child(p.button(&label,cx,move|p,_,cx|{
+                        let offers=offers.clone();
+                        p.run(move|api,account|cancel_offers(api,account,offers,several),|p,errors,_|{
+                            // Keep the typed confirmation and refetch before offering a retry.
+                            p.data.as_object_mut().unwrap().remove("subscriptions");
+                            p.data["cancelErrors"]=errors;
+                        },cx)
+                    }));
+            } else {
+                let canceled: Vec<_> = all
+                    .iter()
+                    .copied()
+                    .filter(|x| x["standing"] == "canceled")
+                    .collect();
+                if let Some(first) = canceled.first() {
+                    let what = if canceled.len() > 1 { "one" } else { "it" };
+                    let place = if !account {
+                        "open Billing".into()
+                    } else if canceled.len() > 1 {
+                        "open Billing in its organization".into()
+                    } else {
+                        format!("open Billing in {}", s(&first["name"]))
+                    };
+                    body=body.child(p.help(format!("{} To keep {what} after all, {place} before then and choose Manage subscription.",after(&canceled))));
+                }
             }
+            body = body.child(p.heading("Delete now"));
+        }
+        if let Some(message) = p.data["cancelErrors"].as_str().filter(|m| !m.is_empty()) {
+            body = body.child(
+                gpui::div()
+                    .id("cancel-errors")
+                    .role(gpui::Role::Alert)
+                    .aria_label(message.to_owned())
+                    .child(message.to_owned()),
+            );
         }
     }
     if !account {
