@@ -986,7 +986,7 @@ impl Ops {
                     d.child(title)
                 }
             })
-            .when(label == "+", |d| d.w(px(38.)))
+            .when(label == "+", |d| d.w(px(32.)))
             .gap(px(8.))
             .bg(rgb(self.p.ink))
             .text_color(rgb(self.p.stage))
@@ -1035,6 +1035,7 @@ impl Ops {
                         e.code_face = Some(ui::fonts::system_mono())
                     }
                     e.placeholder=match (self.panel.as_str(),key) {
+                        (_, "name") if matches!(self.key,"V010"|"V011")=>Some("agentrq/agentrq CI"),
                         ("Guidelines","guide")=>Some("The commit SHA, the failing job's name and a link to its log."),
                         ("Trigger","title")=>Some("Review the latest deploy"),
                         ("Trigger","body")=>Some("Look into the failed deploy below and open a fix.\n\n{{EVENT_PAYLOAD}}"),
@@ -1630,8 +1631,17 @@ impl Ops {
         if self.busy {
             return;
         }
-        if key == "escape" {
-            if !self.picker.is_empty() {
+        if key == "enter"
+            && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
+            && hook_new::registration_open(self.key, &self.panel)
+        {
+            hook_new::submit_registration(self, self.key == "V011", cx);
+            cx.stop_propagation();
+        } else if key == "escape" {
+            if self.key == "V010" && self.picker.is_empty() {
+                self.go("/events/hooks".into(), cx);
+                cx.stop_propagation();
+            } else if !self.picker.is_empty() {
                 self.picker.clear()
             } else if !self.panel.is_empty() && !self.workflow_dirty(cx) {
                 self.close();
@@ -1696,6 +1706,7 @@ impl Render for Ops {
         self.columns = match ui::scale::units(window.viewport_size().width) {
             w if self.key == "V017" => machine_detail::session_columns(w),
             w if w >= 1280. => 3,
+            w if w >= 640. && matches!(self.key, "V010" | "V011") => 2,
             w if w >= 960. => 2,
             _ => 1,
         };
@@ -1819,9 +1830,17 @@ impl Render for Ops {
                 .items_center()
                 .justify_center()
                 .p(px(16.))
-                .when(self.panel == "Trigger" && self.narrow, |d| {
-                    d.items_start().pt(window.viewport_size().height * 0.08)
-                })
+                .when(!self.narrow, |d| d.pt(px(40.)))
+                .when(
+                    matches!(
+                        self.panel.as_str(),
+                        "Trigger" | "New event" | "New workflow" | "Edit workflow"
+                    ) && self.narrow,
+                    |d| {
+                        d.items_start()
+                            .pt(window.viewport_size().height * 0.08 + px(22.))
+                    },
+                )
                 .bg(rgba(0x10182899))
                 .on_click(cx.listener(|o, _, _, cx| {
                     if !o.busy {

@@ -119,40 +119,55 @@ impl Ops {
             .child(editor.clone())
             .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&handle, cx));
         let k = key.clone();
-        let mut controls = wrap().child(field).child(self.action(
+        if !agent_key {
+            let p = self.p;
+            let dark = p.stage == ui::theme::DARK.stage;
+            let mut body = col().gap(px(8.)).child(
+                field.flex_none().h(px(42.)).rounded(px(8.)).border_color(rgb(p.rail))
+                    .child(self.action(format!("show-{k}"), "", cx, move |o,_| {
+                        if let Some((_, reveal)) = o.secrets.get_mut(&k) { *reveal = !show }
+                    }).aria_label(if show {"Hide"} else {"Show"}).px_0()
+                    .child(icon(r#"<g stroke-width="2"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></g>"#,16.,p.muted))));
+            if generate {
+                let k = key.clone();
+                let filled = !editor.read(cx).value().is_empty();
+                let generate = ui::forms::Action::Secondary
+                    .render(
+                        format!("generate-{k}"),
+                        "Generate",
+                        p,
+                        self.busy,
+                        cx.listener(move |o, _, _, cx| {
+                            let mut bytes = [0u8; 32];
+                            if getrandom::fill(&mut bytes).is_err() {
+                                o.error = "Could not generate a secret.".into();
+                            } else if let Some((v, reveal)) = o.secrets.get_mut(&k) {
+                                let token: String =
+                                    bytes.iter().map(|b| format!("{b:02x}")).collect();
+                                v.update(cx, |v, cx| v.set_value(&token, cx));
+                                *reveal = true;
+                            }
+                            cx.notify()
+                        }),
+                    )
+                    .px(px(12.))
+                    .when(self.narrow, |d| d.flex_1());
+                body = body.child(line().child(generate).when(filled, |d| {
+                    d.child(self.copy(
+                        &format!("copy-{key}"),
+                        editor.read(cx).value().to_owned(),
+                        cx,
+                    ))
+                }));
+            }
+            return body.when(dark, |d| d.text_color(rgb(p.button)));
+        }
+        let controls = wrap().child(field).child(self.action(
             format!("show-{k}"),
-            if agent_key {
-                if show { "Hide key" } else { "Show key" }
-            } else if show {
-                "Hide"
-            } else {
-                "Show"
-            },
+            if show { "Hide key" } else { "Show key" },
             cx,
             move |o, _| o.secrets.get_mut(&k).unwrap().1 = !show,
         ));
-        if generate {
-            let k = key.clone();
-            controls = controls
-                .child(
-                    self.action(format!("generate-{k}"), "Generate", cx, move |o, cx| {
-                        let mut bytes = [0u8; 32];
-                        if getrandom::fill(&mut bytes).is_err() {
-                            o.error = "Could not generate a secret.".into();
-                            return;
-                        }
-                        let (v, reveal) = o.secrets.get_mut(&k).unwrap();
-                        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-                        v.update(cx, |v, cx| v.set_value(&token, cx));
-                        *reveal = true;
-                    }),
-                )
-                .child(self.copy(
-                    &format!("copy-{key}"),
-                    editor.read(cx).value().to_owned(),
-                    cx,
-                ))
-        }
         col()
             .gap(px(4.))
             .child(self.note(label.to_owned()))
@@ -161,16 +176,21 @@ impl Ops {
     pub(super) fn registration(&mut self, editing: bool, cx: &mut Cx) -> Div {
         let data = self.data.clone();
         let reg = &data["registration"];
-        let mut form = self
-            .card()
+        let p = self.p;
+        let dark = p.stage == ui::theme::DARK.stage;
+        let required = |label| {
+            line()
+                .gap(px(3.))
+                .child(text(label, 12., 16., p.button).font_weight(FontWeight::BOLD))
+                .child(text("*", 12., 16., 0xfb2c36))
+        };
+        let mut form = col()
             .p(px(if self.narrow { 16. } else { 24. }))
             .gap(px(24.))
-            .bg(rgb(self.p.stage))
-            .shadow(ui::theme::shadow_sm())
             .child(
                 col()
                     .gap(px(6.))
-                    .child(text("Name *", 12., 16., self.p.ink).font_weight(FontWeight::BOLD))
+                    .child(required("Name"))
                     .child(self.field("name", "agentrq/agentrq CI", s(&reg["name"]), 1, cx))
                     .child(text(
                         "Yours to tell registrations apart. The provider never sees it.",
@@ -188,59 +208,89 @@ impl Ops {
                 .child(self.link("Back to Hooks", "/events/hooks", cx));
         }
         if !editing {
-            let mut picker = col()
-                .gap(px(8.))
-                .child(text("Hook *", 12., 16., self.p.ink).font_weight(FontWeight::BOLD));
-            for h in offered(hooks) {
-                let k = id(h);
-                let selected = self.item["hookId"] == k;
-                picker = picker.child(
-                    self.action(format!("hook-{k}"), "", cx, move |o, _| {
-                        if selected {
-                            return;
-                        }
-                        o.picker.clear();
-                        o.fields.retain(|k, _| k == "name");
-                        o.secrets.clear();
-                        o.item = json!({"hookId":k});
-                    })
-                    .aria_label(name(h))
-                    .justify_start()
-                    .h(px(80.))
-                    .border_1()
-                    .border_color(rgb(if selected { self.p.ink } else { self.p.line }))
-                    .rounded(px(8.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(13.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgb(self.p.muted))
-                            .when(selected, |d| d.bg(rgb(self.p.ink))),
+            let mut picker = col().gap(px(8.)).child(required("Hook"));
+            for chunk in offered(hooks).chunks(self.columns) {
+                let mut cards = line().items_stretch().gap(px(8.));
+                for &h in chunk {
+                    let k = id(h);
+                    let selected = self.item["hookId"] == k;
+                    cards = cards.child(
+                        self.action(format!("hook-{k}"), "", cx, move |o, _| {
+                            if selected {
+                                return;
+                            }
+                            o.picker.clear();
+                            o.fields.retain(|k, _| k == "name");
+                            o.secrets.clear();
+                            o.item = json!({"hookId":k});
+                        })
+                        .aria_label(name(h))
+                        .justify_start()
+                        .items_start()
+                        .gap(px(12.))
+                        .p(px(12.))
+                        .flex_1()
+                        .min_w_0()
+                        .h_auto()
+                        .font_weight(FontWeight::NORMAL)
+                        .border_1()
+                        .border_color(rgb(if selected { self.p.ink } else { self.p.line }))
+                        .rounded(px(8.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(12.))
+                                .mt(px(2.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(self.p.rail))
+                                .when(selected, |d| d.bg(rgb(self.p.ink))),
+                        )
+                        .child(hooks::tile(h, s(&h["name"]), false, self.p))
+                        .child(
+                            col()
+                                .flex_1()
+                                .child(
+                                    line()
+                                        .items_baseline()
+                                        .child(
+                                            text(name(h), 14., 20., p.ink)
+                                                .font_family(ui::fonts::system_mono())
+                                                .font_weight(FontWeight::BOLD)
+                                                .truncate(),
+                                        )
+                                        .child(
+                                            ui::rows::tracked(
+                                                if h["builtIn"] == true {
+                                                    "BUILT-IN"
+                                                } else {
+                                                    "YOURS"
+                                                },
+                                                9.,
+                                                0.9,
+                                                p.muted,
+                                                FontWeight::BLACK,
+                                            )
+                                            .flex_none(),
+                                        ),
+                                )
+                                .child(
+                                    self.note(format!(
+                                        "{} · {}",
+                                        s(&h["version"]),
+                                        s(&h["description"])
+                                    ))
+                                    .line_height(px(16.))
+                                    .mt(px(2.)),
+                                ),
+                        )
+                        .when(selected, |d| d.bg(rgb(self.p.hover))),
                     )
-                    .child(hooks::tile(h, s(&h["name"]), false, self.p))
-                    .child(
-                        col()
-                            .flex_1()
-                            .child(
-                                text(name(h), 14., 20., self.p.ink)
-                                    .font_family(ui::fonts::system_mono())
-                                    .font_weight(FontWeight::BOLD)
-                                    .truncate(),
-                            )
-                            .child(
-                                self.note(format!(
-                                    "{} · {}",
-                                    s(&h["version"]),
-                                    s(&h["description"])
-                                ))
-                                .max_h(px(36.))
-                                .overflow_hidden(),
-                            ),
-                    )
-                    .when(selected, |d| d.bg(rgb(self.p.hover))),
-                )
+                }
+                for _ in chunk.len()..self.columns {
+                    cards = cards.child(grow());
+                }
+                picker = picker.child(cards);
             }
             form = form.child(picker)
         }
@@ -250,38 +300,78 @@ impl Ops {
             .cloned()
             .unwrap_or_default();
         if !hook.is_null() {
-            if editing {
-                form = form.child(self.note(s(&hook["description"]).to_owned()));
-            }
+            let section = || {
+                col()
+                    .border_t_1()
+                    .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
+                    .pt(px(24.))
+                    .gap(px(20.))
+            };
+            let mut inputs = section().when(!self.stacked_graph, |d| d.flex_1()).child(
+                col()
+                    .gap(px(2.))
+                    .child(text("Settings", 14., 20., p.button).font_weight(FontWeight::BOLD))
+                    .child(text(
+                        format!(
+                            "What the {} hook needs to check and sort the requests it gets.",
+                            name(&hook)
+                        ),
+                        11.,
+                        16.5,
+                        p.quiet,
+                    )),
+            );
             for input in list(&hook["inputs"]) {
                 let key = name(input);
                 let field = format!("input-{key}");
                 let label = input["label"].as_str().unwrap_or(&key);
+                let set = list(&reg["secretsSet"]).contains(&input["name"]);
+                let heading = line()
+                    .gap(px(3.))
+                    .child(
+                        text(label.to_owned(), 12., 16., p.button)
+                            .min_w_0()
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .when(input["required"] == true && !set, |d| {
+                        d.child(text("*", 12., 16., 0xfb2c36))
+                    });
+                let control = col().gap(px(6.)).child(heading);
                 if input["secret"] == true {
-                    form = form.child(self.secret(field, label, input["fromProvider"] != true, cx));
-                    if list(&reg["secretsSet"]).contains(&input["name"]) {
-                        form = form.child(self.note("Set. Leave blank to keep it."))
-                    }
+                    inputs = inputs.child(control.child(self.secret(field, label, input["fromProvider"] != true,cx))
+                        .child(text(if set {"Set. Leave blank to keep it."} else {"Give the provider the same value. It is stored encrypted, so you won't see it again after saving."},11.,16.5,p.quiet)));
                 } else if input["type"] == "boolean" {
                     if self.item[&field].is_null() {
                         self.item[&field] = json!(reg["inputs"][&key] == true)
                     }
                     let set = self.item[&field] == true;
-                    form = form.child(self.action(
+                    inputs = inputs.child(self.action(
                         field.clone(),
                         format!("{} {label}", if set { "✓" } else { "○" }),
                         cx,
                         move |o, _| o.item[&field] = json!(!set),
                     ))
                 } else {
-                    form =
-                        form.child(self.input(&field, label, &display(&reg["inputs"][&key]), 1, cx))
+                    inputs = inputs.child(control.child(self.field(
+                        &field,
+                        label,
+                        &display(&reg["inputs"][&key]),
+                        1,
+                        cx,
+                    )))
                 }
             }
+            let mut sections = div()
+                .flex()
+                .gap(px(40.))
+                .when(self.stacked_graph, |d| d.flex_col().gap(px(24.)))
+                .when(!list(&hook["inputs"]).is_empty(), |d| d.child(inputs));
             if !list(&hook["events"]).is_empty() {
-                form=form.child("Routes").child(self.note("Pick which of your events each request fires. One left unrouted is logged and fires nothing."));
+                let mut routes=section().when(!self.stacked_graph,|d|d.flex_1())
+                    .child(col().gap(px(2.)).child(text("Routes",14.,20.,p.button).font_weight(FontWeight::BOLD))
+                    .child(text("Pick which of your events each request fires. One left unrouted is logged and fires nothing.",11.,16.5,p.quiet)));
                 if list(&data["events"]).is_empty() {
-                    form = form.child(self.link("Create an event", "/events", cx))
+                    routes = routes.child(self.link("Create an event", "/events", cx))
                 }
                 for ev in list(&hook["events"]) {
                     let key = name(ev);
@@ -289,10 +379,31 @@ impl Ops {
                     if self.item[&route].is_null() {
                         self.item[&route] = json!(s(&reg["routes"][&key]))
                     }
-                    form = form
-                        .child(self.options(&route, &key, "events", true, cx))
-                        .child(self.note(s(&ev["description"]).to_owned()));
+                    let info = col()
+                        .gap(px(2.))
+                        .when(!self.narrow, |d| d.flex_1())
+                        .child(
+                            text(key.clone(), 14., 20., p.button)
+                                .font_family(ui::fonts::system_mono())
+                                .font_weight(FontWeight::BOLD),
+                        )
+                        .child(text(s(&ev["description"]).to_owned(), 11., 16.5, p.quiet));
+                    routes = routes.child(
+                        line()
+                            .gap(px(12.))
+                            .when(self.narrow, |d| d.flex_col().items_stretch())
+                            .child(info)
+                            .when(!self.narrow, |d| d.child(text("→", 20., 24., p.rail)))
+                            .child(
+                                self.options(&route, &key, "events", true, cx)
+                                    .when(!self.narrow, |d| d.w(px(256.))),
+                            ),
+                    );
                 }
+                sections = sections.child(routes);
+            }
+            form = form.child(sections);
+            if !list(&hook["events"]).is_empty() {
                 let routed: Vec<String> = list(&hook["events"])
                     .iter()
                     .map(|ev| s(&self.item[format!("route-{}", name(ev))]).to_owned())
@@ -320,105 +431,65 @@ impl Ops {
                 }
             }
         }
-        form.child(
-            wrap()
-                .when(self.narrow, |d| d.flex_col_reverse().items_stretch())
-                .justify_end()
-                .child(self.action("cancel", "CANCEL", cx, move |o, cx| {
+        let actions = line()
+            .when(self.narrow, |d| d.flex_col_reverse().items_stretch())
+            .justify_end()
+            .border_t_1()
+            .border_color(rgb(if dark { p.line } else { 0xf3f4f6 }))
+            .px(px(if self.narrow { 16. } else { 20. }))
+            .py(px(12.))
+            .bg(rgb(if dark { 0x121215 } else { 0xfbfcfd }))
+            .when(!self.narrow, |d| {
+                d.child(
+                    text(
+                        if editing {
+                            shortcut_hint!("", enter, " to save · Esc to cancel")
+                        } else {
+                            shortcut_hint!("", enter, " to create · Esc to cancel")
+                        },
+                        10.,
+                        15.,
+                        p.muted,
+                    )
+                    .flex_1(),
+                )
+            })
+            .child(ui::forms::Action::Cancel.render(
+                "cancel",
+                "Cancel",
+                p,
+                self.busy,
+                cx.listener(move |o, _, _, cx| {
                     if editing {
                         o.close()
                     } else {
                         o.go("/events/hooks".into(), cx)
                     }
-                }))
-                .child(self.primary(
-                    if editing {
-                        "Save changes"
-                    } else {
-                        "Create registration"
-                    },
-                    cx,
-                    move |o, cx| {
-                        let title = o.val("name", cx);
-                        if title.is_empty() || title.chars().count() > 64 || hook.is_null() {
-                            o.error = "Pick a hook and enter a name of up to 64 characters.".into();
-                            return;
-                        }
-                        let mut inputs = json!({});
-                        let mut routes = json!({});
-                        for field in list(&hook["inputs"]) {
-                            let key = name(field);
-                            let label = field["label"]
-                                .as_str()
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or(&key);
-                            let k = format!("input-{key}");
-                            if field["type"] == "boolean" {
-                                inputs[&key] = json!(o.item[&k] == true);
-                                continue;
-                            }
-                            let raw = if field["secret"] == true {
-                                o.secrets[&k].0.read(cx).value().trim().to_string()
-                            } else {
-                                o.val(&k, cx)
-                            };
-                            if raw.is_empty() {
-                                if field["required"] == true
-                                    && !list(&o.data["registration"]["secretsSet"])
-                                        .contains(&field["name"])
-                                {
-                                    o.error = format!("{label} is required.");
-                                    return;
-                                }
-                                continue;
-                            }
-                            let Some(parsed) = parse(field, &raw) else {
-                                o.error = format!("Check the number in {label}.");
-                                return;
-                            };
-                            inputs[&key] = parsed;
-                        }
-                        for ev in list(&hook["events"]) {
-                            let key = name(ev);
-                            let picked = s(&o.item[format!("route-{key}")]);
-                            if !picked.is_empty() {
-                                routes[&key] = json!(picked)
-                            }
-                        }
-                        let req = HookRegistrationRequest {
-                            name: Some(title),
-                            hook_id: (!editing).then(|| id(&hook)),
-                            inputs: Some(inputs),
-                            routes: Some(routes),
-                            ..Default::default()
-                        };
-                        if editing {
-                            save!(o, cx, patch_hooks_registrations_id(&o.id, &req), Ops::saved)
-                        } else {
-                            save!(o, cx, post_hooks_registrations(&req), |o, d, cx| {
-                                let created = if o.demo {
-                                    hooks::demo("")["registrations"][0].clone()
-                                } else {
-                                    d
-                                };
-                                let key = id(&created);
-                                if key.is_empty() {
-                                    o.error = "The server did not return a registration ID.".into();
-                                    return;
-                                }
-                                o.close();
-                                let _ = o.owner.update(cx, |desktop, cx| {
-                                    desktop.visit(format!("/events/hooks/{key}"));
-                                    desktop.new_hook_url = created["urlWithToken"]
-                                        .as_str()
-                                        .map(|url| (key, url.to_owned()));
-                                    cx.notify();
-                                });
-                            })
-                        }
-                    },
-                )),
-        )
+                    cx.notify()
+                }),
+            ))
+            .child(ui::forms::Action::Primary.render(
+                "create-registration",
+                if editing {
+                    "Save changes"
+                } else {
+                    "Create registration"
+                },
+                p,
+                self.busy,
+                cx.listener(move |o, _, _, cx| {
+                    submit_registration(o, editing, cx);
+                    cx.notify()
+                }),
+            ));
+        self.card()
+            .p_0()
+            .gap_0()
+            .bg(rgb(if dark { 0x18181b } else { p.stage }))
+            .overflow_hidden()
+            .shadow(ui::theme::shadow_sm())
+            .child(form)
+            .child(actions)
     }
     pub(super) fn breadcrumb(&self, cx: &Cx) -> Div {
         line()
@@ -448,6 +519,111 @@ impl Ops {
             .font_weight(FontWeight::SEMIBOLD)
     }
 }
+pub(super) fn registration_open(page: &str, panel: &str) -> bool {
+    page == "V010" || page == "V011" && panel == "Edit"
+}
+
+#[std::prelude::v1::test]
+fn registration_keys_only_apply_to_the_form() {
+    assert!(registration_open("V010", ""));
+    assert!(registration_open("V011", "Edit"));
+    for (page, panel) in [
+        ("V011", ""),
+        ("V011", "Delete"),
+        ("V011", "Rotate"),
+        ("V017", "Edit"),
+    ] {
+        assert!(!registration_open(page, panel));
+    }
+}
+
+pub(super) fn submit_registration(o: &mut Ops, editing: bool, cx: &mut Cx) {
+    let hook = list(&o.data["hooks"])
+        .iter()
+        .find(|h| h["id"] == o.item["hookId"])
+        .cloned()
+        .unwrap_or_default();
+    let title = o.val("name", cx);
+    if title.is_empty() || title.chars().count() > 64 || hook.is_null() {
+        o.error = "Pick a hook and enter a name of up to 64 characters.".into();
+        return;
+    }
+    let mut inputs = json!({});
+    let mut routes = json!({});
+    for field in list(&hook["inputs"]) {
+        let key = name(field);
+        let label = field["label"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&key);
+        let k = format!("input-{key}");
+        if field["type"] == "boolean" {
+            inputs[&key] = json!(o.item[&k] == true);
+            continue;
+        }
+        let raw = if field["secret"] == true {
+            o.secrets
+                .get(&k)
+                .map(|(field, _)| field.read(cx).value().trim().to_string())
+                .unwrap_or_default()
+        } else {
+            o.val(&k, cx)
+        };
+        if raw.is_empty() {
+            if field["required"] == true
+                && !list(&o.data["registration"]["secretsSet"]).contains(&field["name"])
+            {
+                o.error = format!("{label} is required.");
+                return;
+            }
+            continue;
+        }
+        let Some(parsed) = parse(field, &raw) else {
+            o.error = format!("Check the number in {label}.");
+            return;
+        };
+        inputs[&key] = parsed;
+    }
+    for ev in list(&hook["events"]) {
+        let key = name(ev);
+        let picked = s(&o.item[format!("route-{key}")]);
+        if !picked.is_empty() {
+            routes[&key] = json!(picked)
+        }
+    }
+    let req = HookRegistrationRequest {
+        name: Some(title),
+        hook_id: (!editing).then(|| id(&hook)),
+        inputs: Some(inputs),
+        routes: Some(routes),
+        ..Default::default()
+    };
+    if editing {
+        save!(o, cx, patch_hooks_registrations_id(&o.id, &req), Ops::saved)
+    } else {
+        save!(o, cx, post_hooks_registrations(&req), |o, d, cx| {
+            let created = if o.demo {
+                hooks::demo("")["registrations"][0].clone()
+            } else {
+                d
+            };
+            let key = id(&created);
+            if key.is_empty() {
+                o.error = "The server did not return a registration ID.".into();
+                return;
+            }
+            o.close();
+            let _ = o.owner.update(cx, |desktop, cx| {
+                desktop.visit(format!("/events/hooks/{key}"));
+                desktop.new_hook_url = created["urlWithToken"]
+                    .as_str()
+                    .map(|url| (key, url.to_owned()));
+                cx.notify();
+            });
+        })
+    }
+}
+
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let mut page = col().flex_none().gap(px(24.)).child(
         col().child(o.breadcrumb(cx)).child(

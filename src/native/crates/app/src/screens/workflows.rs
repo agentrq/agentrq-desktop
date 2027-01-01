@@ -21,12 +21,20 @@ pub(super) fn lookup(data: &Value, source: &str, key: &str) -> String {
 pub(super) fn editor(o: &mut Ops, cx: &mut Cx) -> Div {
     let w = o.item.clone();
     let edit = !id(&w).is_empty();
+    let p = o.p;
+    let help = |msg| text(msg, 11., 16.5, p.quiet);
+    let label = |msg| text(msg, 12., 16., p.button).font_weight(FontWeight::BOLD);
     let body=col().gap(px(20.))
-        .when(!edit, |d| d.child(o.note("A task set to run it fires its start event on completion. From there, each step turns an event into a task in a workspace.")))
-        .child(o.input("name","Name",s(&w["name"]),1,cx).child(o.note("Lowercase letters, digits and underscores.")))
-        .child(o.input("description","Description",s(&w["description"]),3,cx))
+        .when(!edit, |d| d.child(text("A task set to run it fires its start event on completion. From there, each step turns an event into a task in a workspace.",12.,16.,p.quiet)))
+        .child(col().gap(px(6.))
+            .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
+            .child(o.field("name","Name",s(&w["name"]),1,cx))
+            .child(help("Lowercase letters, digits and underscores.")))
+        .child(col().gap(px(6.))
+            .child(line().justify_between().child(label("Description")).child(text("Optional",11.,16.,p.muted)))
+            .child(o.field("description","Description",s(&w["description"]),3,cx)).mb(px(12.)))
         .child(o.options("startEventId","Start event","events",true,cx)
-            .child(o.note(if edit {"The event that starts a run. Each step stays with the event it reacts to."}else{"The event that starts a run. It can wait, but no task can run the workflow until it has one."})));
+            .child(help(if edit {"The event that starts a run. Each step stays with the event it reacts to."}else{"The event that starts a run. It can wait, but no task can run the workflow until it has one."})));
     o.form(
         if edit {
             "Edit workflow"
@@ -205,6 +213,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     ]
                     .map(|(t, w)| {
                         slot(t.into(), w)
+                            .text_color(rgb(p.muted))
                             .text_size(px(11.))
                             .when(w == 160., |d| d.text_left())
                     }),

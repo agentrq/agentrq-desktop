@@ -4,6 +4,7 @@
 
 //! V007 · Events
 use super::*;
+pub(super) const EVENT_MARK: &str = r#"<path d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z"/>"#;
 pub(super) fn demo(_: &str) -> Value {
     json!({"events":[{"name":"observation_ready","id":"e0","payloadGuidelines":"Include the field and exposure time","triggerCount":1,"workflowCount":1},{"id":"e1","name":"sky_clear","payloadGuidelines":""}],"registrations":[{"hookName":"Alerts","routes":{"alert":"e0"}}]})
 }
@@ -109,7 +110,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         };
         let body = col()
             .gap(px(6.))
-            .child(text("Agents and hooks fire it by name. Its triggers turn it into tasks.", 12.,18.,p.quiet).mb(px(14.)))
+            .child(text("Agents and hooks fire it by name. Its triggers turn it into tasks.", 12.,16.,p.quiet).mb(px(14.)))
             .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
             .child(field("name", "Name", "deploy_done", 1))
             .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores as you type.").mb(px(17.)))
@@ -207,37 +208,95 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             continue;
         }
         let section = o.sections.rows(label, group.len(), 40., 0.);
-        rows=rows.child(section.render(|index| {
-            let v=group[index];
-            let mut row = o.entry(format!("/events/{}",id(v)),v, cx).child(
-                line().flex_1().gap(px(10.)).child(icon(
-                    r#"<path d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z"/>"#,
-                    16.,p.muted))
-                .child(text(name(v),13.,20.,p.ink).font_family(ui::fonts::system_mono()).font_weight(FontWeight::MEDIUM).truncate())
-                .when(!o.narrow,|d|d.child(o.note(s(&v["payloadGuidelines"]).lines().next().unwrap_or_default().to_owned()).flex_1().truncate())));
+        rows = rows.child(section.render(|index| {
+            let v = group[index];
+            let mut row = o.entry(format!("/events/{}", id(v)), v, cx).child(
+                line()
+                    .flex_1()
+                    .gap(px(10.))
+                    .child(icon(EVENT_MARK, 16., p.muted))
+                    .child(
+                        text(name(v), 13., 20., p.ink)
+                            .font_family(ui::fonts::system_mono())
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate(),
+                    )
+                    .when(!o.narrow, |d| {
+                        d.child(
+                            o.note(
+                                s(&v["payloadGuidelines"])
+                                    .lines()
+                                    .next()
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            )
+                            .flex_1()
+                            .truncate(),
+                        )
+                    }),
+            );
             for (k, w) in [("triggerCount", 64.), ("workflowCount", 80.)] {
                 let n = count(&v[k]);
                 if !o.narrow {
-                    let tip=if k=="triggerCount"{count_tip(n,"No triggers","","trigger")}else{count_tip(n,"In no workflow","In ","workflow")};
-                    row = row.child(tipped(slot(if n > 0 { n.to_string() } else { String::new() }, w),format!("{k}-{}",id(v)),tip))
+                    let tip = if k == "triggerCount" {
+                        count_tip(n, "No triggers", "", "trigger")
+                    } else {
+                        count_tip(n, "In no workflow", "In ", "workflow")
+                    };
+                    row = row.child(tipped(
+                        slot(if n > 0 { n.to_string() } else { String::new() }, w),
+                        format!("{k}-{}", id(v)),
+                        tip,
+                    ))
                 } else if n > 0 {
-                    row=row.child(o.compact_count(n,if k=="triggerCount"{ui::icons::TRIGGER}else{ui::icons::WORKFLOW}))
+                    row = row.child(o.compact_count(
+                        n,
+                        if k == "triggerCount" {
+                            ui::icons::TRIGGER
+                        } else {
+                            ui::icons::WORKFLOW
+                        },
+                    ))
                 }
             }
             if !o.narrow {
-                let fired = regs.iter().filter(|r| fires(r,v)).collect::<Vec<_>>();
+                let fired = regs.iter().filter(|r| fires(r, v)).collect::<Vec<_>>();
                 let mut stack = line().w(px(64.)).pl(px(12.)).flex_none().gap_0();
                 for (i, reg) in fired.iter().take(3).enumerate() {
-                    let hook = list(&data["hooks"]).iter().find(|h| h["id"]==reg["hookId"]).unwrap_or(&Value::Null);
-                    stack = stack.child(hooks::tile(hook, s(&reg["hookName"]), true,p).when(i>0,|d|d.ml(px(-4.))));
+                    let hook = list(&data["hooks"])
+                        .iter()
+                        .find(|h| h["id"] == reg["hookId"])
+                        .unwrap_or(&Value::Null);
+                    stack = stack.child(
+                        hooks::tile(hook, s(&reg["hookName"]), true, p)
+                            .when(i > 0, |d| d.ml(px(-4.))),
+                    );
                 }
-                if fired.len()>3 {
-                    stack = stack.child(text(format!("+{}",fired.len()-3),11.,16.,p.muted).ml(px(4.)));
+                if fired.len() > 3 {
+                    stack = stack
+                        .child(text(format!("+{}", fired.len() - 3), 11., 16., p.muted).ml(px(4.)));
                 }
-                let names=fired.iter().map(|r|format!("{} ({})",name(r),s(&r["hookName"]))).collect::<Vec<_>>();
+                let names = fired
+                    .iter()
+                    .map(|r| format!("{} ({})", name(r), s(&r["hookName"])))
+                    .collect::<Vec<_>>();
                 row = row
-                    .child(tipped(stack,format!("hooks-{}",id(v)),if names.is_empty(){"No hook fires it".into()}else{format!("Fired by {}",names.join(", "))}))
-                    .child(tipped(slot(age(&v["updatedAt"]),64.).text_size(px(11.)).text_color(rgb(p.muted)),format!("updated-{}",id(v)),updated(&v["updatedAt"])))
+                    .child(tipped(
+                        stack,
+                        format!("hooks-{}", id(v)),
+                        if names.is_empty() {
+                            "No hook fires it".into()
+                        } else {
+                            format!("Fired by {}", names.join(", "))
+                        },
+                    ))
+                    .child(tipped(
+                        slot(age(&v["updatedAt"]), 64.)
+                            .text_size(px(11.))
+                            .text_color(rgb(p.muted)),
+                        format!("updated-{}", id(v)),
+                        updated(&v["updatedAt"]),
+                    ))
             }
             row.child(o.list_delete(v, cx)).into_any_element()
         }));

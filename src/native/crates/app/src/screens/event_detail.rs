@@ -317,9 +317,19 @@ impl Ops {
         cx: &Cx,
     ) -> Div {
         let segmented = key == "assignee";
-        let mut form = col()
-            .gap(px(5.))
-            .child(text(label.to_owned(), 12., 16., self.p.ink).font_weight(FontWeight::BOLD));
+        let mut form = col().gap(px(6.)).when(!key.starts_with("route-"), |d| {
+            d.child(
+                line()
+                    .justify_between()
+                    .child(
+                        text(label.to_owned(), 12., 16., self.p.button)
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .when(key == "startEventId", |d| {
+                        d.child(text("Optional", 11., 16., self.p.muted))
+                    }),
+            )
+        });
         let open = self.picker == key;
         if !segmented {
             let current = choices
@@ -334,7 +344,10 @@ impl Ops {
                 })
                 .aria_label(format!("{label}: {current}"))
                 .border_1()
-                .border_color(rgb(self.p.line))
+                .when(key == "startEventId", |d| {
+                    d.font_family(ui::fonts::system_mono())
+                })
+                .border_color(rgb(self.p.rail))
                 .rounded(px(8.))
                 .px(px(12.))
                 .h(px(42.))

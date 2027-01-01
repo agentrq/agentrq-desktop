@@ -1482,58 +1482,62 @@ impl Desktop {
             .pb(px(16.))
             .w_full()
             .max_w(px(672.))
-            .min_h(px(445.));
-        if preview {
-            surface = surface
-                .child(
-                    text(title.read(cx).value().to_owned(), 24., 30., color.ink)
-                        .font_weight(FontWeight::BLACK),
-                )
-                .child(markdown_files(
-                    &files,
-                    &md.read(cx).value().to_owned(),
-                    color,
-                    p,
-                    Some(&d),
-                    0,
-                    w,
-                    cx,
-                ))
-        } else {
-            for f in [&title, &md] {
-                f.update(cx, |e, _| {
-                    e.palette = Palette {
-                        stage: color.bg,
-                        button: color.ink,
-                        ink: color.ink,
-                        line: color.bg,
-                        rail: color.bg,
-                        ..p
-                    }
-                })
-            }
-            use ui::editor::Inline;
-            title.update(cx, |e, _| {
-                e.inline = Some(Inline {
-                    size: 24.,
-                    weight: FontWeight::BLACK,
-                    line: 33.,
-                    height: 33.,
-                })
-            });
-            md.update(cx, |e, _| {
-                e.inline = Some(Inline {
-                    size: 14.,
-                    weight: FontWeight::NORMAL,
-                    line: 22.75,
-                    height: 288.,
-                })
-            });
-            surface=surface.pt(px(36.)).px(px(if width>=640.{32.}else{20.}))
-                .child(div().relative().child(title.clone()).when(title.read(cx).value().is_empty(),|v|v.child(text("Title",24.,33.,0).opacity(0.3).font_weight(FontWeight::BLACK).absolute().top_0())))
-                .child(div().border_t_1().border_color(rgba(0x00000019)))
-                .child(div().relative().child(md.clone()).when(md.read(cx).value().is_empty(),|v|v.child(text("Write in markdown. - [ ] starts a checklist item.\n\nFiles you add are linked here, like ![chart](chart.png).",14.,22.75,0).opacity(0.35).absolute().inset_0())));
+            .min_h(px(if preview { 407. } else { 445. }));
+        for f in [&title, &md] {
+            f.update(cx, |e, _| {
+                e.palette = Palette {
+                    stage: color.bg,
+                    button: color.ink,
+                    ink: color.ink,
+                    line: color.bg,
+                    rail: color.bg,
+                    ..p
+                }
+            })
         }
+        use ui::editor::Inline;
+        title.update(cx, |e, _| {
+            e.inline = Some(Inline {
+                size: 24.,
+                weight: FontWeight::BLACK,
+                line: 33.,
+                height: 33.,
+            })
+        });
+        md.update(cx, |e, _| {
+            e.inline = Some(Inline {
+                size: 14.,
+                weight: FontWeight::NORMAL,
+                line: 22.75,
+                height: 288.,
+            })
+        });
+        surface = surface
+            .pt(px(36.))
+            .px(px(if width >= 640. { 32. } else { 20. }))
+            .child(div().relative().child(title.clone()).when(
+                title.read(cx).value().is_empty(),
+                |v| {
+                    v.child(
+                        text("Title", 24., 33., 0)
+                            .opacity(0.3)
+                            .font_weight(FontWeight::BLACK)
+                            .absolute()
+                            .top_0(),
+                    )
+                },
+            ))
+            .child(div().border_t_1().border_color(rgba(0x00000019)));
+        surface = if preview {
+            let body = md.read(cx).value().to_owned();
+            surface.child(if body.trim().is_empty() {
+                text("Nothing written yet.", 14., 23., color.body).italic()
+            } else {
+                markdown_files(&files, &body, color, p, Some(&d), 0, w, cx)
+            })
+        } else {
+            surface.child(div().relative().child(md.clone()).when(md.read(cx).value().is_empty(),|v|v.child(text("Write in markdown. - [ ] starts a checklist item.\n\nFiles you add are linked here, like ![chart](chart.png).",14.,22.75,0).opacity(0.35).absolute().inset_0())))
+        };
         let mut tools = row()
             .flex_wrap()
             .gap(px(4.))

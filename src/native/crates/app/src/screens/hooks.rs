@@ -202,7 +202,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     .child(
                         grow()
                             .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(p.quiet))
                             .child(name(v)),
                     )
                     // Kept when empty, so a mark arriving moves nothing.
@@ -217,12 +218,24 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         },
                     ))
                     .when(!o.narrow, |r| {
-                        r.child(o.note(s(&v["hookName"]).to_owned()).w(px(128.)).truncate())
+                        r.child(
+                            o.note(s(&v["hookName"]).to_owned())
+                                .font_family(ui::fonts::system_mono())
+                                .w(px(128.))
+                                .truncate(),
+                        )
                     })
                     .child(
-                        o.note(v["routes"].as_object().map_or(0, |r| r.len()).to_string())
-                            .text_right()
-                            .w(px(if o.narrow { 24. } else { 64. })),
+                        line()
+                            .justify_end()
+                            .gap(px(3.))
+                            .w(px(if o.narrow { 32. } else { 64. }))
+                            .child(
+                                o.note(v["routes"].as_object().map_or(0, |r| r.len()).to_string()),
+                            )
+                            .when(o.narrow, |d| {
+                                d.child(icon(events::EVENT_MARK, 14., p.muted))
+                            }),
                     )
                     .child(
                         line()
