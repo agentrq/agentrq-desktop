@@ -108,6 +108,8 @@ pub struct Space {
     pub overview: Option<Overview>,
     pub supports_stop: bool,
     pub ends_turns: bool,
+    /// New tasks start with "Allow all" on.
+    pub allow_all: bool,
     pub id: String,
     pub name: String,
     pub parent: String,

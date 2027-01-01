@@ -134,7 +134,8 @@ pub(super) struct Notes {
     busy: bool,
     making_task: bool,
     uploads: Vec<r::PanoUpload>,
-    allow: bool,
+    /// "Allow all" as the person set it; until then the supervisor's default.
+    allow: Option<bool>,
     clear: bool,
 }
 impl Pages {
@@ -908,7 +909,7 @@ impl Desktop {
             tag.as_ref()
                 .map_or(String::new(), |id| format!("Read doc {id} first."))
         );
-        let opts = json!({"allowAllCommands":notes.allow,"clearContext":notes.clear});
+        let opts = json!({"allowAllCommands":notes.allow.unwrap_or(ws.allow_all),"clearContext":notes.clear});
         let files = notes.uploads.clone();
         notes.busy = true;
         run(
@@ -925,7 +926,7 @@ impl Desktop {
                         }
                         notes.tag = None;
                         notes.uploads.clear();
-                        notes.allow = false;
+                        notes.allow = None;
                         notes.clear = false;
                         if base(&t.path) == "/pano" {
                             t.visit(k.path("/pano/chat"))
@@ -1011,6 +1012,9 @@ impl Desktop {
                 },
             ))
         }
+        let allow = notes
+            .allow
+            .unwrap_or_else(|| ws.is_some_and(|s| s.allow_all));
         let controls = row()
             .gap(px(8.))
             .child(chip("attach", "Attach", p, cx, |t, _, cx| {
@@ -1020,17 +1024,25 @@ impl Desktop {
                 t.pages.notes.busy = true;
                 pick(t, cx, finish_attachments)
             }))
-            .child(chip(
-                "allow",
-                if notes.allow {
-                    "✓ Allow all"
+            .child(
+                chip(
+                    "allow",
+                    if allow { "✓ Allow all" } else { "Allow all" },
+                    p,
+                    cx,
+                    move |t, _, _| t.pages.notes.allow = Some(!allow),
+                )
+                .aria_toggled(if allow {
+                    gpui::Toggled::True
                 } else {
-                    "Allow all"
-                },
-                p,
-                cx,
-                |t, _, _| t.pages.notes.allow = !t.pages.notes.allow,
-            ))
+                    gpui::Toggled::False
+                })
+                .tooltip(ui::tooltip::title(if allow {
+                    "YOLO Active: Agent will execute all commands without approval"
+                } else {
+                    "YOLO Mode: Skip approval for sensitive commands"
+                })),
+            )
             .child(chip(
                 "context",
                 if notes.clear {

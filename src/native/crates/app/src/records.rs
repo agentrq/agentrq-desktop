@@ -186,6 +186,7 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         overview: None,
         supports_stop: w.agent_supports_stop.unwrap_or(false),
         ends_turns: w.agent_ends_turns.unwrap_or(false),
+        allow_all: w.allow_all_commands.unwrap_or(false),
         agent_client: w
             .additional
             .get("agentClient")
@@ -632,4 +633,14 @@ fn the_last_logo_is_not_an_attached_session() {
         assert_eq!(s.agent_client, "codex-cli");
         assert_eq!(s.current("").is_some(), connected)
     }
+}
+#[test]
+fn a_workspace_brings_its_allow_all_default() {
+    let read = |v| {
+        workspace(serde_json::from_value(v).unwrap())
+            .unwrap()
+            .allow_all
+    };
+    assert!(read(json!({"id":"w","name":"n","allowAllCommands":true})));
+    assert!(!read(json!({"id":"w","name":"n"})));
 }
