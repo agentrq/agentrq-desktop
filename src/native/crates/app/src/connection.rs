@@ -25,6 +25,8 @@ pub(super) struct Connection {
     tx: Option<async_channel::Sender<Command>>,
     pump: Option<gpui::Task<()>>,
     address: Option<Entity<Editor>>,
+    /// A mismatched invitation may survive logout only on the originating server.
+    invitation_origin: Option<String>,
     locked: bool,
     signup: bool,
     invited: bool,
@@ -150,6 +152,11 @@ impl Desktop {
     /// Send `cmd`, which leaves this account. A comment still counting down
     /// goes first, as it does when its task is left.
     pub(crate) fn leave(&mut self, cmd: Command) {
+        self.connection.invitation_origin = (matches!(&cmd, Command::Logout)
+            && router::resolve(&self.path).main == "AV001"
+            && self.path.contains('#')
+            && !self.profile_server().is_empty())
+        .then(|| self.profile_server().to_owned());
         let held: Vec<_> = self
             .threads
             .iter()
@@ -188,6 +195,17 @@ impl Desktop {
             Update::Banners(banners) => self.banners = banners,
             Update::Workspace(serial, reply) => self.workspace_reply(serial, reply),
             Update::Profiles(url, profiles, locked) => {
+                if self
+                    .connection
+                    .invitation_origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.trim_end_matches('/') != url.trim_end_matches('/'))
+                {
+                    self.connection.invitation_origin = None;
+                    if router::resolve(&self.path).main == "AV001" {
+                        self.path = "/tasks/active".into();
+                    }
+                }
                 if self
                     .connection
                     .address
@@ -239,6 +257,7 @@ impl Desktop {
                 self.toast = message;
             }
             Update::Signed(user, name, api, id, drafts, landing, addons, linked) => {
+                self.connection.invitation_origin = None;
                 self.connection.user = user;
                 self.connection.offline = false;
                 self.connection.secret = None;
@@ -387,7 +406,10 @@ impl Desktop {
                 self.list_rows.clear();
                 self.workspace_writes.clear();
                 self.history = History::default();
-                if router::resolve(&self.path).main != "AV001" || !self.path.contains('#') {
+                if self.connection.invitation_origin.is_none()
+                    || router::resolve(&self.path).main != "AV001"
+                    || !self.path.contains('#')
+                {
                     self.path = "/tasks/active".into();
                 }
                 self.client = client::Client::default();
@@ -1274,5 +1296,19 @@ fn late_results_cannot_restore_removed_profiles_or_overwrite_clock_changes(
         assert!(cx.global::<AccountClock>().0);
         d.receive(Update::SignedOut(false), cx);
         assert!(!cx.has_global::<AccountClock>());
+    });
+}
+#[gpui::test]
+fn invitation_logout_cannot_move_a_private_link_to_another_server(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let app = cx.new(|_| Desktop::new("/organization-invitation#sample".into(), false, false));
+    app.update(cx, |d, cx| {
+        d.connection.invitation_origin = Some("https://a.test/".into());
+        d.receive(Update::SignedOut(false), cx);
+        d.receive(Update::Profiles("https://a.test".into(), vec![], false), cx);
+        assert_eq!(d.path, "/organization-invitation#sample");
+        d.receive(Update::Profiles("https://b.test".into(), vec![], false), cx);
+        assert_eq!(d.path, "/tasks/active");
+        assert!(d.connection.invitation_origin.is_none());
     });
 }
