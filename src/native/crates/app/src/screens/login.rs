@@ -47,6 +47,47 @@ fn links_follow_server_policy() {
     );
 }
 
+fn sign_in_notice(c: &client::routes::GetAuthConfigReply, providers: bool) -> Option<&'static str> {
+    let closed = c.root_login_closed == Some(true);
+    if c.add_on_sign_in_off == Some(true) && !closed {
+        Some(
+            "Only root can sign in right now: the add-on that signs people in is on, but it isn't running. Ask this server's admin to check it.",
+        )
+    } else if !providers && !closed && c.root_login_enabled != Some(true) {
+        Some(
+            "No way to sign in is set up on this server yet. Its admin sets one up on the Config page.",
+        )
+    } else if !providers && c.provider_sign_in_unavailable == Some(true) {
+        Some("Signing in with a provider is not available on this server. Ask whoever runs it.")
+    } else {
+        None
+    }
+}
+#[std::prelude::v1::test]
+fn sign_in_explanations() {
+    let mut config = client::routes::GetAuthConfigReply::default();
+    assert!(
+        sign_in_notice(&config, false)
+            .unwrap()
+            .starts_with("No way")
+    );
+    config.root_login_enabled = Some(true);
+    config.provider_sign_in_unavailable = Some(true);
+    assert!(
+        sign_in_notice(&config, false)
+            .unwrap()
+            .starts_with("Signing in")
+    );
+    assert!(sign_in_notice(&config, true).is_none());
+    config.add_on_sign_in_off = Some(true);
+    assert!(
+        sign_in_notice(&config, false)
+            .unwrap()
+            .starts_with("Only root")
+    );
+    config.root_login_closed = Some(true);
+    assert!(sign_in_notice(&config, true).is_none());
+}
 impl Desktop {
     pub(crate) fn sign_in(&mut self, p: Palette, wide: bool, cx: &mut Context<Self>) -> Div {
         let secret = self
@@ -141,7 +182,23 @@ impl Desktop {
         } else {
             self.connection.signup
         };
-        let closed = signup && config.sign_ups_off == Some(true);
+        let shut = config.sign_ups_off == Some(true);
+        let closed = signup && shut && !self.connection.invited;
+        let current = config
+            .regions
+            .iter()
+            .flatten()
+            .find(|r| r.id.is_some() && r.id == config.region);
+        let others = !self.connection.locked
+            && current.is_some()
+            && config.regions.iter().flatten().any(|r| {
+                r.id != config.region
+                    && r.app_url
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with("https://"))
+            });
+        let no_account =
+            !signup && current.is_some() && self.toast.as_deref() == Some(guest::NO_ACCOUNT);
         let title = if closed {
             "Sign-ups are closed"
         } else if signup {
@@ -200,7 +257,35 @@ impl Desktop {
                     .mb(px(16.)),
                 )
             });
-        if let Some(message) = &self.toast {
+        if no_account {
+            let region = current.and_then(|v| v.name.clone()).unwrap_or_default();
+            let label = format!("Create an account in {region}");
+            form = form
+                .child(
+                    text(format!("No account in {region}"), 14., 20., p.ink)
+                        .font_weight(FontWeight::BOLD),
+                )
+                .child(text(
+                    if others {
+                        "Create one here, or sign in to the region your account is in."
+                    } else {
+                        "Create one, or sign in with another account."
+                    },
+                    14.,
+                    20.,
+                    p.quiet,
+                ))
+                .child(
+                    button("create-here", label.clone(), p, cx, |t, _, _| {
+                        if !t.connection.busy {
+                            t.toast = None;
+                            t.connection.password.clear();
+                            t.connection.signup = true;
+                        }
+                    })
+                    .child(label),
+                );
+        } else if let Some(message) = &self.toast {
             form = form.child(
                 text(message.clone(), 14., 20., 0xef4444)
                     .id("sign-in-error")
@@ -209,7 +294,9 @@ impl Desktop {
                     .a11y_synthetic_children(ui::rows::alert),
             )
         }
-        if let Some(regions) = &config.regions {
+        if current.is_some()
+            && let Some(regions) = &config.regions
+        {
             for region in regions {
                 let Some(url) = region.app_url.clone().filter(|s| s.starts_with("https://")) else {
                     continue;
@@ -217,7 +304,7 @@ impl Desktop {
                 let current = region.id == config.region;
                 let name = region.name.clone().unwrap_or_default();
                 if current {
-                    form = form.child(text(format!("Region · {name}"), 14., 20., p.ink))
+                    form = form.child(text(format!("Region: {name}"), 14., 20., p.ink))
                 } else if !self.connection.locked {
                     form = form.child(
                         button(
@@ -232,30 +319,71 @@ impl Desktop {
                                 if let Some(addr) = &t.connection.address {
                                     addr.update(cx, |e, cx| e.set_value(&url, cx))
                                 }
+                                t.connection.invited = false;
                                 t.connection.config = None;
                                 t.connection.password.clear();
                                 t.probe_server(cx)
                             },
                         )
-                        .child(format!("Switch to {name}")),
+                        .child(format!(
+                            "{} {name}",
+                            if signup { "Sign up in" } else { "Sign in to" }
+                        )),
                     )
                 }
             }
         }
         let mut providers = Vec::new();
-        if config.google_login_enabled == Some(true) {
+        if config
+            .google_login_enabled
+            .unwrap_or(config.root_login_enabled != Some(true))
+        {
             providers.push(("google".to_owned(), "Google".to_owned()))
         }
         if config.github_login_enabled == Some(true) {
             providers.push(("github".to_owned(), "GitHub".to_owned()))
         }
-        for item in config.oauth2_providers.unwrap_or_default() {
+        for item in config.oauth2_providers.clone().unwrap_or_default() {
             if let Some(id) = item.id {
                 providers.push((format!("oauth2/{id}"), item.name.unwrap_or(id)))
             }
         }
         let any = !providers.is_empty();
+        if signup && shut {
+            form = form.child(text(
+                "If you were invited before, continue with the address the invitation was sent to.",
+                14.,
+                20.,
+                p.quiet,
+            ));
+            if closed {
+                form = form.child(
+                    button("invited", "Continue", p, cx, move |t, _, _| {
+                        if !t.connection.busy {
+                            t.connection.invited = true;
+                            t.connection.password.clear();
+                            t.toast = None;
+                            if t.connection
+                                .config
+                                .as_ref()
+                                .is_none_or(|c| c.region.is_none())
+                            {
+                                t.connection.signup = false
+                            }
+                        }
+                    })
+                    .child("Continue"),
+                )
+            }
+        }
         if !closed {
+            if let Some(notice) = sign_in_notice(&config, any) {
+                form = form.child(
+                    text(notice, 14., 20., p.quiet)
+                        .id("provider-notice")
+                        .role(Role::Alert),
+                )
+            }
             for (key, name) in providers {
                 let label = format!("Continue with {name}");
                 let logo = provider_icon(&key, if dark { 0xf4f4f5 } else { p.ink });
@@ -296,7 +424,7 @@ impl Desktop {
                 );
             }
             if config.root_login_closed == Some(true) {
-                form=form.child(text("Root sign-in is closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN.",14.,20.,p.quiet))
+                form=form.child(text(if any{"Root sign-in is closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN to a value of their own, such as one made with openssl rand -hex 24."}else{"Nobody can sign in: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN is not set, or is a public example. Set it to a secret (openssl rand -hex 24) and restart."},14.,20.,p.quiet))
             } else if config.root_login_enabled == Some(true) {
                 if any {
                     let rule = || div().flex_1().h(px(1.)).bg(rgb(divider));
@@ -344,13 +472,6 @@ impl Desktop {
                         .font_weight(FontWeight::BOLD),
                     ),
                 );
-            } else if !any {
-                form = form.child(text(
-                    "Signing in is unavailable on this server.",
-                    14.,
-                    20.,
-                    p.quiet,
-                ))
             }
         }
         if any
@@ -414,7 +535,7 @@ impl Desktop {
             }
             form = form.child(notice);
         }
-        if signup || (any && config.region.as_ref().is_some_and(|s| !s.is_empty())) {
+        if signup || (any && !no_account && (!shut || others) && current.is_some()) {
             let label = if signup {
                 "Sign in"
             } else if config.sign_ups_off == Some(true) {
@@ -429,6 +550,7 @@ impl Desktop {
                     }
                     t.toast = None;
                     t.connection.password.clear();
+                    t.connection.invited = false;
                     t.connection.signup = !signup;
                     if t.demo {
                         t.visit(if signup { "/login" } else { "/signup" }.into())

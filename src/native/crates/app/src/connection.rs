@@ -21,6 +21,7 @@ pub(super) struct Connection {
     address: Option<Entity<Editor>>,
     locked: bool,
     signup: bool,
+    invited: bool,
     pub(super) config: Option<client::routes::GetAuthConfigReply>,
     password: String,
     secret: Option<FocusHandle>,
@@ -171,6 +172,7 @@ impl Desktop {
                     self.connection.config = None;
                     self.connection.password.clear();
                     self.connection.signup = false;
+                    self.connection.invited = false;
                 }
                 self.connection.live.clear();
                 self.connection.profiles = profiles;
@@ -213,6 +215,7 @@ impl Desktop {
             Update::Signed(name, api, id, drafts, landing, addons) => {
                 self.connection.password.clear();
                 self.connection.signup = false;
+                self.connection.invited = false;
                 self.connection.addons = addons;
                 self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
@@ -312,6 +315,7 @@ impl Desktop {
                 // Drop the old server's providers before Profiles arrives.
                 self.connection.config = None;
                 self.connection.signup = false;
+                self.connection.invited = false;
                 self.connection.password.clear();
                 if let Some(addr) = &self.connection.address {
                     addr.update(cx, |e, cx| e.set_value("", cx))

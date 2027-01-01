@@ -48,7 +48,7 @@ pub fn forget_profile(id: &str) {
 mod policy;
 mod preview;
 mod sign_in;
-pub use sign_in::{CANCELLED, Outcome, SignIn};
+pub use sign_in::{CANCELLED, NO_ACCOUNT, Outcome, SIGNUPS_OFF, SignIn};
 mod toolbar;
 #[cfg(target_os = "windows")]
 mod windows;

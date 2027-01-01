@@ -14,6 +14,36 @@ pub const CANCELLED: &str = "Sign-in cancelled";
 const TIMEOUT: &str = "Sign-in timed out";
 const UNAVAILABLE: &str = "Cannot open the sign-in page";
 
+pub const NO_ACCOUNT: &str = "No account in this region";
+pub const SIGNUPS_OFF: &str = "Sign-ups are closed";
+fn login_error(url: &Url) -> Option<&'static str> {
+    if !url.path().ends_with("/login") {
+        return None;
+    }
+    let (_, code) = url.query_pairs().find(|(k, _)| k == "error")?;
+    match code.as_ref() {
+        "noAccountInRegion" => Some(NO_ACCOUNT),
+        "signUpsOff" => Some(SIGNUPS_OFF),
+        "signInUnavailable" => {
+            Some("The server can't check who is signed in right now. You may still be signed in.")
+        }
+        _ => None,
+    }
+}
+#[test]
+fn only_known_sign_in_errors() {
+    for (suffix, expected) in [
+        ("/login?error=noAccountInRegion", Some(NO_ACCOUNT)),
+        ("/login?error=signUpsOff", Some(SIGNUPS_OFF)),
+        ("/login?error=arbitrary", None),
+        ("/other?error=noAccountInRegion", None),
+    ] {
+        assert_eq!(
+            login_error(&Url::parse(&format!("https://server.test{suffix}")).unwrap()),
+            expected
+        )
+    }
+}
 pub struct SignIn {
     start: Start,
     reply: Option<Box<dyn FnOnce(Outcome) + Send>>,
@@ -66,8 +96,9 @@ impl SignIn {
         }
         self.next = now + Duration::from_millis(200);
         let current = child.web.url().ok().and_then(|url| Url::parse(&url).ok());
-        if current.is_none_or(|url| url.origin() != self.start.url.origin()) {
-            return None;
+        let current = current.filter(|url| url.origin() == self.start.url.origin())?;
+        if let Some(reason) = login_error(&current) {
+            return Some(Err(reason));
         }
         #[cfg(target_os = "macos")]
         let cookies = {
