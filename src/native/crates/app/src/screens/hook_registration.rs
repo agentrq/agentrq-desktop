@@ -286,8 +286,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 "Delete",
                 cx,
                 |o, cx| {
-                    save!(o, cx, delete_hooks_registrations_id(&o.id), |o, _, cx| o
-                        .go("/events/hooks".into(), cx))
+                    save!(o, cx, delete_hooks_registrations_id(&o.id), |o, _, cx| {
+                        o.go("/events/hooks".into(), cx);
+                        o.notice(format!("Deleted {}.", name(&o.data["registration"])), cx);
+                    })
                 },
             ));
         }
@@ -302,7 +304,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         o,
                         cx,
                         post_hooks_registrations_id_rotate_token(&o.id),
-                        |o, d, _| {
+                        |o, d, cx| {
+                            o.notice("New token made. The old URL no longer works.",cx);
                             o.close();
                             if !d.is_null() {
                                 o.token_url = d["urlWithToken"].as_str().map(String::from);
@@ -438,7 +441,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                     post_hooks_registrations_id_deliveries_delivery_id_replay(
                                         &o.id, &key
                                     ),
-                                    Ops::saved
+                                    |o, d, cx| {
+                                        o.notice("Queued again.", cx);
+                                        o.saved(d, cx)
+                                    }
                                 )
                             })
                             .tooltip(ui::tooltip::title(

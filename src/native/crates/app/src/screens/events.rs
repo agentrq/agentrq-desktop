@@ -132,6 +132,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     if let Some(rows) = o.data["events"].as_array_mut() {
                         rows.retain(|v| id(v) != key)
                     }
+                    o.notice(format!("Deleted {}", name(&o.item)), cx);
                     o.saved(d, cx)
                 });
             },

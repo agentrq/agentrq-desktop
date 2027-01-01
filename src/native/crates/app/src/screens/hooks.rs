@@ -73,12 +73,39 @@ pub(super) async fn load(api: Api, _: &str) -> Result<Value> {
         json!({"registrations":regs.registrations,"hooks":hooks.hooks,"allowUserHooks":hooks.allow_user_hooks}),
     )
 }
+fn module_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("wasm"))
+}
+fn uploaded(hook: &Value, upgrade: bool) -> String {
+    let name = name(hook);
+    let version = s(&hook["version"]);
+    if upgrade {
+        format!("Upgraded {name} to {version}.")
+    } else {
+        format!("Added {name} {version}.")
+    }
+}
+#[std::prelude::v1::test]
+fn module_files_and_success_messages() {
+    for (file, ok) in [
+        ("one.wasm", true),
+        ("two.WASM", true),
+        ("three.wasm.gz", false),
+        ("four", false),
+    ] {
+        assert_eq!(module_path(file.as_ref()), ok);
+    }
+    let h = json!({"name":"basic","version":"2"});
+    assert_eq!(uploaded(&h, false), "Added basic 2.");
+    assert_eq!(uploaded(&h, true), "Upgraded basic to 2.");
+}
 fn upload(_o: &mut Ops, key: String, cx: &mut Cx) {
     let pick = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
         multiple: false,
-        prompt: Some("Choose a hook".into()),
+        prompt: Some("Choose a .wasm hook".into()),
     });
     cx.spawn(async move |weak, cx| {
         let paths = match crate::screens::account_files::picked(pick.await) {
@@ -93,7 +120,17 @@ fn upload(_o: &mut Ops, key: String, cx: &mut Cx) {
         };
         if let Some(path) = paths.and_then(|mut paths| paths.pop()) {
             let _ = weak.update(cx, |o, cx| {
-                o.request(
+                if !module_path(&path) {
+                    o.error = "Choose a .wasm file.".into();
+                    cx.notify();
+                    return;
+                }
+                if o.busy {
+                    return;
+                }
+                let upgrade = !key.is_empty();
+                o.execute(
+                    true,
                     cx,
                     move |api| async move {
                         let bytes = compress(std::fs::File::open(path)?)?;
@@ -104,8 +141,12 @@ fn upload(_o: &mut Ops, key: String, cx: &mut Cx) {
                         };
                         Ok(json!(hook.send(&api).await?))
                     },
-                    Ops::saved,
+                    move |o, d, cx| {
+                        o.notice(uploaded(&d, upgrade), cx);
+                        o.saved(d, cx)
+                    },
                 );
+                o.uploading = o.busy && !o.demo;
                 cx.notify()
             });
         }
@@ -301,6 +342,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             line()
                 .justify_between()
                 .child(o.group("Your hooks", own.len(), "WebAssembly modules you added", cx))
+                .when(o.uploading,|r|r.child(o.note("Uploading…").id("upload-state").role(Role::Status)))
                 .child(
                     o.action("upload", "", cx, |o, cx| upload(o, String::new(), cx))
                         .aria_label("Upload hook")
@@ -351,7 +393,12 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             ),
             "Delete",
             cx,
-            |o, cx| save!(o, cx, delete_hooks_id(&id(&o.item)), Ops::saved),
+            |o, cx| {
+                save!(o, cx, delete_hooks_id(&id(&o.item)), |o, d, cx| {
+                    o.notice(format!("Deleted {}.", name(&o.item)), cx);
+                    o.saved(d, cx)
+                })
+            },
         ))
     }
     page.child(rows)

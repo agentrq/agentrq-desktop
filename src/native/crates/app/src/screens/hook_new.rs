@@ -126,7 +126,7 @@ impl Ops {
                 field.flex_none().h(px(42.)).rounded(px(8.)).border_color(rgb(p.rail))
                     .child(self.action(format!("show-{k}"), "", cx, move |o,_| {
                         if let Some((_, reveal)) = o.secrets.get_mut(&k) { *reveal = !show }
-                    }).aria_label(if show {"Hide"} else {"Show"}).px_0()
+                    }).aria_label(if show {"Hide"} else {"Show"}).aria_toggled(if show {Toggled::True} else {Toggled::False}).px_0()
                     .child(icon(r#"<g stroke-width="2"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></g>"#,16.,p.muted))));
             if generate {
                 let k = key.clone();
@@ -153,11 +153,15 @@ impl Ops {
                     .px(px(12.))
                     .when(self.narrow, |d| d.flex_1());
                 body = body.child(line().child(generate).when(filled, |d| {
-                    d.child(self.copy(
-                        &format!("copy-{key}"),
-                        editor.read(cx).value().to_owned(),
-                        cx,
-                    ))
+                    d.child(
+                        ui::copy::button(
+                            format!("copy-{key}"),
+                            "Copy",
+                            editor.read(cx).value().to_owned(),
+                            p,
+                        )
+                        .form(p),
+                    )
                 }));
             }
             return body.when(dark, |d| d.text_color(rgb(p.button)));

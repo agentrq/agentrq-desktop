@@ -1240,11 +1240,16 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         o,
                         cx,
                         delete_events_id_triggers_trigger_id(&o.id, &id(&o.item)),
-                        Ops::saved
+                        |o, d, cx| {
+                            o.notice("Trigger deleted", cx);
+                            o.saved(d, cx)
+                        }
                     )
                 } else {
-                    save!(o, cx, delete_events_id(&o.id), |o, _, cx| o
-                        .go("/events".into(), cx))
+                    save!(o, cx, delete_events_id(&o.id), |o, _, cx| {
+                        o.go("/events".into(), cx);
+                        o.notice("Event deleted", cx);
+                    })
                 }
             },
         ));

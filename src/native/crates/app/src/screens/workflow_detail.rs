@@ -126,7 +126,7 @@ fn drop_position(drag: &mut Option<NodeDrag>, pointer: Point<Pixels>) -> Option<
 fn end_drag(o: &mut Ops, e: &MouseUpEvent, _: &mut Window, cx: &mut Cx) {
     if let Some((key, position)) = drop_position(&mut o.drag, e.position) {
         o.data["positions"][&key] = position;
-        persist(o, cx);
+        persist(o, cx, false);
         cx.notify()
     }
 }
@@ -158,12 +158,16 @@ fn drag_uses_release_outside_chart_once_and_ignores_small_click_motion() {
     );
 }
 
-fn persist(o: &mut Ops, cx: &mut Cx) {
+fn persist(o: &mut Ops, cx: &mut Cx, reset: bool) {
     let patch = PatchWorkflowsIdBody {
         layout: Some(json!(o.data["positions"].to_string())),
         ..Default::default()
     };
-    save!(o, cx, patch_workflows_id(&o.id, &patch), |_, _, _| {})
+    save!(o, cx, patch_workflows_id(&o.id, &patch), move |o, _, cx| {
+        if reset {
+            o.notice("Layout reset", cx)
+        }
+    })
 }
 fn step_form(o: &mut Ops, cx: &mut Cx) -> Div {
     let editing = !id(&o.item).is_empty();
@@ -236,8 +240,34 @@ fn step_buttons(o: &Ops, step: &Value, cx: &Cx) -> Div {
         let v = step.clone();
         let found = format!("{panel}-{}", id(step));
         row = row.child(
-            o.action(format!("{panel}-{}", id(step)), "", cx, move |o, _| {
-                o.open(panel, v.clone())
+            o.action(format!("{panel}-{}", id(step)), "", cx, move |o, cx| {
+                if panel == "Clear" {
+                    let key = id(&v);
+                    if o.demo {
+                        if let Some(step) = o.data["steps"]
+                            .as_array_mut()
+                            .and_then(|rows| rows.iter_mut().find(|row| id(row) == key))
+                        {
+                            step["emitEventId"] = json!("")
+                        }
+                    } else {
+                        save!(
+                            o,
+                            cx,
+                            patch_workflows_id_steps_step_id(
+                                &o.id,
+                                &key,
+                                &PatchWorkflowsIdStepsStepIdBody {
+                                    emit_event_id: Some(String::new()),
+                                    ..Default::default()
+                                }
+                            ),
+                            Ops::saved
+                        )
+                    }
+                } else {
+                    o.open(panel, v.clone())
+                }
             })
             .aria_label(title)
             .hint(
@@ -512,7 +542,7 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                         && let Some((x, y)) = move_node(x, y, &e.keystroke.key)
                     {
                         o.data["positions"][&id] = json!({"x":x,"y":y});
-                        persist(o, cx);
+                        persist(o, cx, false);
                         cx.stop_propagation();
                         cx.notify();
                     }
@@ -660,14 +690,17 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
         o.p,
         o.busy || o.panel == "Conflict",
         cx.listener(move |o, _, _, cx| {
-            if !o.workflow_dirty(cx) || o.panel == "Conflict" {
+            if o.panel == "Conflict" {
+                return;
+            }
+            if !o.workflow_dirty(cx) {
+                o.notice("No changes to save", cx);
                 return;
             }
             let written = o.fields["workflow-text"].read(cx).value().to_owned();
             let key = o.id.clone();
             let version = o.data["version"].clone();
             let submitted = written.clone();
-            let unchanged = written == s(&o.data["text"]);
             if o.demo {
                 o.data["text"] = json!(written);
                 return;
@@ -678,9 +711,6 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                     let now = get_workflows_id_text(&key).send(&api).await?;
                     if json!(now.version) != version {
                         return Ok(json!(now));
-                    }
-                    if unchanged {
-                        return Ok(Value::Null);
                     }
                     put_workflows_id_text(
                         &key,
@@ -696,6 +726,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
                 },
                 move |o, d, cx| {
                     if d.is_null() {
+                        o.notice("Workflow saved", cx);
                         if o.fields
                             .get("workflow-text")
                             .is_some_and(|e| e.read(cx).value() != submitted)
@@ -726,6 +757,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
     panel.child(line().items_start().gap(px(16.))
         .child(text("Two spaces per level. Every item is - agent:name or - event:name, alternating: an event is consumed by agents, and each agent may emit one event.",11.,15.125,o.p.muted).flex_1().min_w_0())
         .child(line().flex_none().child(discard).child(save)))
+        .when(!o.error.is_empty() && o.panel.is_empty(), |d|d.child(text(o.error.clone(),12.,18.,0xfb2c36).id("workflow-error").role(Role::Alert).aria_label(o.error.clone())))
         .child(field)
 }
 fn dead_ends(data: &Value) -> Vec<String> {
@@ -768,7 +800,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     {
         header = header.child(o.action("reset", "Reset layout", cx, |o, cx| {
             o.data["positions"] = json!({});
-            persist(o, cx)
+            persist(o, cx, true)
         }))
     }
     let tabs = o.tabs(&["Graph", "Text", "Runs"], cx);
@@ -795,65 +827,38 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         "Edit workflow" => return page.child(workflows::editor(o, cx)),
         "Delete" => return page.child(workflows::remove(o, cx)),
         "Step" => return page.child(step_form(o, cx)),
-        "Remove" | "Clear" => {
-            let remove = o.panel == "Remove";
-            return page.child(o.confirm(
-                if remove {
-                    "Remove Step"
-                } else {
-                    "Stop firing this event?"
-                },
-                if remove {
-                    let workspace = list(&o.data["workspaces"])
-                        .iter()
-                        .find(|w| w["id"] == o.item["workspaceId"]);
+        "Remove" => {
+            let workspace = list(&o.data["workspaces"])
+                .iter()
+                .find(|w| w["id"] == o.item["workspaceId"]);
+            return page.child(
+                o.confirm(
+                    "Remove Step",
                     delete_detail(
                         workspace
                             .map(|w| s(&w["name"]))
                             .unwrap_or("(deleted workspace)"),
-                    )
-                } else {
-                    s(&o.item["title"]).to_owned()
-                },
-                if remove { "Delete" } else { "Confirm" },
-                cx,
-                move |o, cx| {
-                    let key = id(&o.item);
-                    if o.demo {
-                        if let Some(rows) = o.data["steps"].as_array_mut() {
-                            if remove {
+                    ),
+                    "Delete",
+                    cx,
+                    |o, cx| {
+                        let key = id(&o.item);
+                        if o.demo {
+                            if let Some(rows) = o.data["steps"].as_array_mut() {
                                 rows.retain(|v| id(v) != key)
-                            } else if let Some(v) = rows.iter_mut().find(|v| id(v) == key) {
-                                v["emitEventId"] = json!("")
                             }
+                            o.close();
+                            return;
                         }
-                        o.close();
-                        return;
-                    }
-                    if remove {
                         save!(
                             o,
                             cx,
                             delete_workflows_id_steps_step_id(&o.id, &key),
                             Ops::saved
                         )
-                    } else {
-                        save!(
-                            o,
-                            cx,
-                            patch_workflows_id_steps_step_id(
-                                &o.id,
-                                &key,
-                                &PatchWorkflowsIdStepsStepIdBody {
-                                    emit_event_id: Some(String::new()),
-                                    ..Default::default()
-                                }
-                            ),
-                            Ops::saved
-                        )
-                    }
-                },
-            ));
+                    },
+                ),
+            );
         }
         _ => {}
     }

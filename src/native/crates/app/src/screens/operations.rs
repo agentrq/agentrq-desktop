@@ -294,6 +294,29 @@ fn short_age_boundaries() {
         assert_eq!(elapsed_label(secs), label);
     }
 }
+fn request_error(body: &Value) -> String {
+    let error = &body["error"];
+    let msg = error["message"]
+        .as_str()
+        .or(error.as_str())
+        .unwrap_or("The server refused the request.");
+    match error["line"].as_u64() {
+        Some(n) if n > 0 => format!("Line {n}: {msg}"),
+        _ => msg.to_owned(),
+    }
+}
+#[std::prelude::v1::test]
+fn line_errors_keep_the_server_message() {
+    assert_eq!(
+        request_error(&json!({"error":{"line":4,"message":"Indent"}})),
+        "Line 4: Indent"
+    );
+    assert_eq!(request_error(&json!({"error":"Conflict"})), "Conflict");
+    assert_eq!(
+        request_error(&Value::Null),
+        "The server refused the request."
+    );
+}
 macro_rules! save {
     ($o:expr,$cx:expr,$request:expr,$done:expr) => {{
         let req = $request;
@@ -383,6 +406,7 @@ pub(crate) fn page(
             data: Value::Null,
             busy: false,
             saving_agent: false,
+            uploading: false,
             flight: Flight::default(),
             quiet: false,
             error: String::new(),
@@ -531,6 +555,7 @@ struct Ops {
     data: Value,
     busy: bool,
     saving_agent: bool,
+    uploading: bool,
     flight: Flight,
     // Set while `refresh` dispatches: its request must not count as `busy`.
     quiet: bool,
@@ -729,6 +754,7 @@ impl Ops {
                 if !quiet {
                     o.busy = false;
                     o.saving_agent = false;
+                    o.uploading = false;
                     for field in o.fields.values() {
                         if field.read(cx).disabled {
                             field.update(cx, |e, cx| {
@@ -744,13 +770,7 @@ impl Ops {
                     Err(client::api::Error::Network(_) | client::api::Error::Timeout) => {
                         o.error = "Offline. Check your connection and try again.".into()
                     }
-                    Err(client::api::Error::Http(_, body)) => {
-                        o.error = body["error"]["message"]
-                            .as_str()
-                            .or(body["error"].as_str())
-                            .unwrap_or("The server refused the request.")
-                            .into()
-                    }
+                    Err(client::api::Error::Http(_, body)) => o.error = request_error(&body),
                     Err(e) => o.error = e.to_string(),
                 }
                 cx.notify()
@@ -911,6 +931,12 @@ impl Ops {
         .then(|| text(self.error.clone(), 12., 18., 0xe7000b).whitespace_normal())
     }
 
+    fn notice(&self, message: impl Into<String>, cx: &mut Cx) {
+        let _ = self.owner.update(cx, |d, cx| {
+            d.toast = Some(message.into());
+            cx.notify()
+        });
+    }
     fn go(&self, path: String, cx: &mut Cx) {
         let _ = self.owner.update(cx, |d, cx| {
             d.visit(path);
@@ -1783,7 +1809,12 @@ impl Render for Ops {
                 .px(px(if self.narrow { 8. } else { 16. }))
                 .pb(px(if self.narrow { 48. } else { 16. }));
         }
-        if !self.error.is_empty() {
+        if !self.error.is_empty()
+            && !(self.key == "V029"
+                && self.tab == "Text"
+                && self.fields.contains_key("workflow-text")
+                && self.panel.is_empty())
+        {
             page = page.child(
                 wrap()
                     .when(self.data.is_null(), |d| {

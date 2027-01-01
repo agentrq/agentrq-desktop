@@ -140,8 +140,10 @@ pub(super) fn remove(o: &Ops, cx: &Cx) -> Div {
             let key = id(&o.item);
             save!(o, cx, delete_workflows_id(&key), move |o, d, cx| {
                 if o.key == "V029" {
-                    o.go("/workflows".into(), cx)
+                    o.go("/workflows".into(), cx);
+                    o.notice("Workflow deleted", cx);
                 } else {
+                    o.notice(format!("Deleted {}", name(&o.item)), cx);
                     if let Some(rows) = o.data["workflows"].as_array_mut() {
                         rows.retain(|w| id(w) != key)
                     }
