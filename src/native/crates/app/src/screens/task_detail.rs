@@ -60,16 +60,19 @@ impl TaskLayout {
     fn header(self) -> f32 {
         self.inset + if self.narrow { 6. } else { 16. }
     }
-    fn composer_bottom(self) -> f32 {
+    fn composer_margin(self) -> f32 {
         // The split chat wrapper already contributes 8 of the 16 desktop pixels.
-        let page = if self.split { 8. } else { 16. + self.inset };
-        page + if self.small {
-            8.
-        } else if self.narrow {
-            16.
-        } else {
-            0.
-        }
+        if self.split { 8. } else { 16. + self.inset }
+    }
+    fn composer_bottom(self) -> f32 {
+        self.composer_margin()
+            + if self.small {
+                8.
+            } else if self.narrow {
+                16.
+            } else {
+                0.
+            }
     }
     fn messages(self) -> f32 {
         self.inset + if self.small { 4. } else { 16. }
@@ -708,6 +711,11 @@ impl Desktop {
                     "Task not found",
                     "This task does not exist, or it was deleted or moved.".to_string(),
                     false,
+                ),
+                Some(DetailRead::DatabaseAway) => (
+                    "The task didn't load",
+                    client::api::Error::DatabaseAway.to_string(),
+                    true,
                 ),
                 Some(DetailRead::Failed(error)) => ("The task didn't load", error, true),
                 _ => {

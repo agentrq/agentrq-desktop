@@ -10,6 +10,190 @@ use client::api::{Error, Result};
 /// The server's words for a Stop that found no turn of this task running.
 const NOTHING_TO_STOP: &str = "the agent has nothing running for this task";
 
+#[derive(Debug, PartialEq)]
+enum Notice<'a> {
+    Database,
+    Handoff(&'a str, bool),
+    Offline,
+    Working,
+    Paused,
+    NotStarted,
+}
+
+impl<'a> Notice<'a> {
+    // TaskDetailView shows a single notice, in this order.
+    fn choose(
+        database: bool,
+        handoff: Option<(&'a str, bool)>,
+        offline: bool,
+        working: bool,
+        human: bool,
+        status: &str,
+    ) -> Option<Self> {
+        if database {
+            Some(Self::Database)
+        } else if let Some((name, attached)) = handoff {
+            Some(Self::Handoff(name, attached))
+        } else if offline {
+            Some(Self::Offline)
+        } else if working {
+            Some(Self::Working)
+        } else if status == "paused" {
+            Some(Self::Paused)
+        } else if !human && matches!(status, "notstarted" | "pending") {
+            Some(Self::NotStarted)
+        } else {
+            None
+        }
+    }
+
+    fn render(
+        &self,
+        held: Option<&(String, String)>,
+        compact: bool,
+        p: Palette,
+        cx: &Context<Desktop>,
+    ) -> Stateful<Div> {
+        let dark = p.stage == theme::DARK.stage;
+        let (bg, border, dot, ink) = match self {
+            Self::Working | Self::Handoff(..) => {
+                if dark && compact {
+                    (0x1c1c1e, p.rail, p.muted, p.quiet)
+                } else if dark {
+                    (0x202023, p.rail, p.muted, p.quiet)
+                } else {
+                    (0xf9fafb, p.line, p.muted, 0x4a5565)
+                }
+            }
+            Self::Offline => {
+                if dark && compact {
+                    (0x281316, 0x52181c, 0xfb2c36, 0xff6467)
+                } else if dark {
+                    (0x301b1e, 0x592225, 0xfb2c36, 0xff6467)
+                } else {
+                    (0xfef2f2, 0xffc9c9, 0xfb2c36, 0xc10007)
+                }
+            }
+            _ => {
+                if dark && compact {
+                    (0x271d11, 0x52360e, 0xffb900, 0xffb900)
+                } else if dark {
+                    (0x2f2518, 0x583c13, 0xffb900, 0xffb900)
+                } else {
+                    (0xfffbeb, 0xfee685, 0xffb900, 0xbb4d00)
+                }
+            }
+        };
+        let held = held.filter(|_| *self == Self::Offline);
+        let message = match self {
+            Self::Database => Error::DatabaseAway.to_string(),
+            Self::Handoff(name,true) => format!(
+                "Send hands this task to {name}, which starts it over and reads the thread."
+            ),
+            Self::Handoff(name,false) => format!(
+                "Send starts {name} and hands it this task, which it starts over, reading the thread."
+            ),
+            Self::Offline => held.map_or_else(
+                || "Agent Offline. Messages cannot be delivered.".to_string(),
+                |(_,name)| format!("Agent Offline. {name} waits to be confirmed."),
+            ),
+            Self::Working => concat!(
+                "The agent is working. Messages are queued here and sent one at a time, ",
+                "each editable until its turn to go. Press stop to interrupt it."
+            ).into(),
+            Self::Paused => "Paused, since the person it was from left. An admin of the account can start it again.".into(),
+            Self::NotStarted => "Task must be started before messaging.".into(),
+        };
+        let pulse = matches!(self, Self::Offline | Self::Working);
+        row()
+            .id("composer-notice")
+            .debug_selector(|| "composer-notice".into())
+            .role(Role::Status)
+            .aria_label(message.clone())
+            .w_full()
+            .mt(px(8.))
+            .min_h(px(33.))
+            .py(px(8.))
+            .px(px(12.))
+            .gap(px(12.))
+            .border_1()
+            .border_color(rgb(border))
+            .rounded(px(4.))
+            .bg(rgb(bg))
+            .child(div().flex_none().size(px(10.)).rounded_full().when_else(
+                pulse,
+                |d| d.child(ui::motion::pulse_dot(10., dot)),
+                |d| d.bg(rgb(dot)),
+            ))
+            .child(
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(px(4.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(
+                        text(message, 10., 15., ink)
+                            .max_w_full()
+                            .debug_selector(|| "composer-notice-text".into()),
+                    )
+                    .when_some(held, |d, (id, _)| {
+                        let path = format!("/machines/{id}");
+                        d.child(
+                            button(
+                                "confirm-machine",
+                                "Confirm the machine",
+                                p,
+                                cx,
+                                move |t, _, _| t.visit(path.clone()),
+                            )
+                            .child(text("Confirm the machine", 10., 15., ink).underline()),
+                        )
+                    }),
+            )
+    }
+}
+
+#[test]
+fn composer_notice_prioritizes_recovery_then_what_send_does() {
+    use Notice::*;
+    let staged = Some(("Agent", true));
+    assert_eq!(
+        Notice::choose(true, staged, true, true, false, "paused"),
+        Some(Database)
+    );
+    assert_eq!(
+        Notice::choose(false, staged, true, true, false, "paused"),
+        Some(Handoff("Agent", true))
+    );
+    assert_eq!(
+        Notice::choose(false, None, true, true, false, "paused"),
+        Some(Offline)
+    );
+    assert_eq!(
+        Notice::choose(false, None, false, true, false, "paused"),
+        Some(Working)
+    );
+    assert_eq!(
+        Notice::choose(false, None, false, false, true, "paused"),
+        Some(Paused)
+    );
+    for status in ["pending", "notstarted"] {
+        assert_eq!(
+            Notice::choose(false, None, false, false, false, status),
+            Some(NotStarted)
+        );
+        assert_eq!(
+            Notice::choose(false, None, false, false, true, status),
+            None
+        );
+    }
+    assert_eq!(
+        Notice::choose(false, None, false, false, false, "ongoing"),
+        None
+    );
+}
+
 impl Desktop {
     pub(super) fn composer(
         &self,
@@ -60,7 +244,6 @@ impl Desktop {
             name.to_string()
         };
         let yolo = task.is_some_and(|t| t.yolo);
-        let paused = task.is_some_and(|t| t.status == "paused");
         let human = task.is_some_and(|t| t.human);
         let replies = self.board.replies(&key, staged.is_some());
         let field_files_empty = field.read(cx).attachments.is_empty();
@@ -314,67 +497,45 @@ impl Desktop {
                     cx.stop_propagation()
                 }
             }));
+        // The translucent footer is over a darker surface in a compact frame.
+        // Keep the page margin outside its background.
+        let compact = layout.inset > 0. && !layout.split;
+        let margin = layout.composer_margin();
         let area = div()
             .flex_none()
+            .when(self.dark && compact, |d| d.bg(rgb(0x101013)))
+            .mb(px(margin))
             .mx(px(layout.inset))
             .pt(px(if narrow { 8. } else { 16. }))
             .px(px(if narrow { 4. } else { 16. }))
-            .pb(px(layout.composer_bottom()))
+            .pb(px(layout.composer_bottom() - margin))
             .border_t_1()
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }));
         #[cfg(feature = "voice")]
         let area = area.children(voice_status);
-        area.when(!field_files_empty,|d|d.child(text("Files will be uploaded with your next message",11.,17.,p.quiet)))
-            .when(missing && !self.connection.offline,|d|d.child(self.waiting_agent(&start_key,agent,name,p,cx)))
-            .child(inner)
-            .when(stoppable && staged.is_none() && !replies.offline && !paused, |d| {
-                d.child(row().mt(px(8.)).py(px(8.)).px(px(12.)).gap(px(12.)).border_1()
-                    .border_color(rgb(if self.dark {0x3f3f46} else {0xe5e7eb}))
-                    .rounded(px(4.)).bg(rgb(if self.dark {0x1d1d20} else {0xf9fafb}))
-                    .child(ui::motion::pulse_dot(10.,if self.dark {0x71717b} else {0x99a1af}))
-                    .child(text("The agent is working. Messages are queued here and sent one at a time, each editable until its turn to go. Press stop to interrupt it.",10.,15.,p.quiet)
-                        .flex_1().min_w_0().font_weight(FontWeight::BOLD)))
-            })
-            .when(paused, |d|d.child(text("Paused, since the person it was from left. An admin of the account can start it again.",11.,17.,p.pending)))
-            .when(!paused && replies.offline, |d| {
-                let ink=if self.dark { 0xff6467 } else { 0xc10007 };
-                let message=held.map_or_else(||"Agent Offline. Messages cannot be delivered.".to_string(),|(_,name)|format!("Agent Offline. {name} waits to be confirmed."));
-                d.child(row().mt(px(8.)).min_h(px(33.)).py(px(8.)).border_1()
-                    .border_color(rgb(if self.dark { 0x5a1a21 } else { 0xffc9c9 }))
-                    .rounded(px(4.)).px(px(12.)).gap(px(12.))
-                    .bg(rgb(if self.dark { 0x271115 } else { 0xfef2f2 }))
-                    .child(ui::motion::pulse_dot(10.,0xff8085))
-                    .child(row().flex_1().min_w_0().flex_wrap().gap(px(4.)).font_weight(FontWeight::BOLD)
-                        .child(text(message,10.,15.,ink))
-                        .when_some(held,|d,(id,_)|{
-                            let path=format!("/machines/{id}");
-                            d.child(button("confirm-machine","Confirm the machine",p,cx,move|t,_,_|t.visit(path.clone())).child(text("Confirm the machine",10.,15.,ink).underline()))
-                        })))
-            })
-            .when(
-                !paused && !replies.offline && !replies.read_only && !replies.can_send,
-                |d| {
-                    d.child(
-                        text(
-                            "Task must be started before messaging.",
-                            10.,
-                            15.,
-                            p.pending,
-                        )
-                        .mt(px(8.)),
-                    )
-                },
+        area.when(!field_files_empty, |d| {
+            d.child(text(
+                "Files will be uploaded with your next message",
+                11.,
+                17.,
+                p.quiet,
+            ))
+        })
+        .when(missing && !self.connection.offline, |d| {
+            d.child(self.waiting_agent(&start_key, agent, name, p, cx))
+        })
+        .child(inner)
+        .children(
+            Notice::choose(
+                self.threads[&start_key].database_away,
+                staged.map(|_| (name, live.is_some())),
+                replies.offline,
+                working,
+                human,
+                task.map_or("", |t| t.status.as_str()),
             )
-            .when(staged.is_some(), |d| {
-                d.child(text(
-                    format!(
-                        "Send hands this task to {name}. Files stay here for the next message."
-                    ),
-                    12.,
-                    18.,
-                    p.quiet,
-                ))
-            })
+            .map(|notice| notice.render(held, compact, p, cx)),
+        )
     }
     pub(super) fn attach(&mut self, cx: &mut Context<Self>) {
         let Some(key) = Key::from_path(&self.path) else {
@@ -804,5 +965,33 @@ impl Desktop {
             f.set_value("", cx)
         });
         cx.notify()
+    }
+}
+
+#[gpui::test]
+fn composer_notices_fill_the_box_and_clear_the_floating_menu(cx: &mut gpui::TestAppContext) {
+    let (app, win) =
+        cx.add_window_view(|_, _| Desktop::new("/workspaces/w0/tasks/t0".into(), true, false));
+    for width in [420., 1280.] {
+        win.simulate_resize(gpui::size(px(width), px(800.)));
+        for status in ["paused", "notstarted"] {
+            win.update(|w, cx| {
+                app.update(cx, |d, cx| {
+                    d.board.tasks[0].status = status.into();
+                    cx.notify()
+                });
+                w.draw(cx).clear(cx);
+                w.draw(cx).clear(cx);
+            });
+            let notice = win.debug_bounds("composer-notice").unwrap();
+            let composer = win.debug_bounds("task-composer").unwrap();
+            assert_eq!(notice.size.width, composer.size.width);
+            assert_eq!(notice.top() - composer.bottom(), px(8.));
+            if width == 420. {
+                let text = win.debug_bounds("composer-notice-text").unwrap();
+                let menu = win.debug_bounds("floating-menu").unwrap();
+                assert!(text.bottom() <= menu.top(), "{text:?} {menu:?}");
+            }
+        }
     }
 }

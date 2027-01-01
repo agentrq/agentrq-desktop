@@ -407,3 +407,23 @@ async fn a_rate_limit_delays_the_next_call_across_clones_without_replaying() {
         "Too many requests. Try again in 60 seconds."
     );
 }
+
+#[tokio::test]
+async fn database_outages_are_distinct_from_maintenance() {
+    for (headers, body) in [
+        (vec!["X-AgentRQ-Reason: databaseAway"], "proxy"),
+        (vec![], r#"{"error":{"reason":"databaseAway"}}"#),
+    ] {
+        let server =
+            TestServer::start(move |_| reply("503 Service Unavailable", &headers, body)).await;
+        let api = Api::new(&server.url).unwrap();
+        let err = get_workspaces_id_tasks_task_id("w", "t")
+            .send(&api)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            crate::live::DetailRead::failure(&err),
+            crate::live::DetailRead::DatabaseAway
+        );
+    }
+}

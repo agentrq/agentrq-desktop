@@ -406,6 +406,9 @@ impl Desktop {
             }
             Update::TaskRead(key, result) => {
                 let thread = self.threads.entry(key).or_default();
+                if let Some(read) = &result {
+                    thread.database_away = *read == client::live::DetailRead::DatabaseAway;
+                }
                 // A refresh failure must leave the live editor and its draft in place.
                 if thread.load != Some(client::live::DetailRead::Loaded)
                     || (!self.connection.team_id.is_empty()
@@ -1237,7 +1240,14 @@ fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::Te
                 d.receive(Update::TaskRead(key.clone(), read.clone()), cx);
                 assert_eq!(d.threads[&key].load, read);
             }
+            d.receive(
+                Update::TaskRead(key.clone(), Some(DetailRead::DatabaseAway)),
+                cx,
+            );
+            assert!(d.threads[&key].database_away);
+            assert_eq!(d.threads[&key].load, Some(DetailRead::Loaded));
             d.receive(Update::TaskRead(key.clone(), Some(failed)), cx);
+            assert!(!d.threads[&key].database_away);
             assert_eq!(d.threads[&key].load, Some(DetailRead::Loaded));
             d.receive(Update::AgentSession(key.id.clone(), true), cx);
             assert!(d.connection.resuming.contains(&key.id));

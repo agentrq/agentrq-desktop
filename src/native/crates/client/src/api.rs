@@ -22,6 +22,8 @@ pub enum Error {
     Invalid(&'static str),
     #[error("session expired")]
     Expired,
+    #[error("The server has no connection to its database. Your messages are kept.")]
+    DatabaseAway,
     #[error("maintenance or temporary outage")]
     Maintenance(Value),
     #[error("HTTP {0}: {1}")]
@@ -252,6 +254,9 @@ impl Api {
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default();
         let closed = reply.header("x-agentrq-account-state") == Some("closed");
+        let reason = reply
+            .header("x-agentrq-reason")
+            .map(|v| v == "databaseAway");
         let bytes = reply.body?;
         let detail = || serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         match reply.status {
@@ -264,6 +269,9 @@ impl Api {
             }),
             503 => {
                 let body = detail();
+                if reason.unwrap_or_else(|| body["error"]["reason"] == "databaseAway") {
+                    return Err(Error::DatabaseAway);
+                }
                 self.note_page(503, closed, &body);
                 Err(Error::Maintenance(body))
             }

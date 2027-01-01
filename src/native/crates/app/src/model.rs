@@ -300,6 +300,7 @@ fn nearer_preset_wins_with_its_first_nonblank_line() {
 }
 pub struct Thread {
     pub load: Option<client::live::DetailRead>,
+    pub database_away: bool,
     pub saving_blockers: bool,
     pub starting_agent: Option<(String, Option<String>)>,
     pub chat: crate::conversation::Chat,
@@ -333,6 +334,7 @@ impl Default for Thread {
         Self {
             list,
             load: None,
+            database_away: false,
             saving_blockers: false,
             starting_agent: None,
             chat: Default::default(),

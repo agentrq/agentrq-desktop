@@ -199,6 +199,7 @@ pub enum Status {
 /// Outcome of the most recent task detail read in a frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DetailRead {
+    DatabaseAway,
     Loaded,
     Gone,
     Failed(String),
@@ -207,6 +208,7 @@ impl DetailRead {
     /// Distinguish a missing task from a failed read.
     pub fn failure(error: &Error) -> Self {
         match error {
+            Error::DatabaseAway => Self::DatabaseAway,
             Error::Http(404, _) => Self::Gone,
             _ => Self::Failed(error.to_string()),
         }
@@ -904,6 +906,11 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 {
                     continue;
                 }
+                if e.kind == "server.databaseAway" {
+                    for (id, w) in store.opened.clone() {
+                        store.fetch(&api, &tx, w, id);
+                    }
+                }
                 match store.event(&e) {
                     Ok(gap) => pending |= gap,
                     Err(err) => {
@@ -934,8 +941,17 @@ async fn worker(api: Api, tx: Sender, mut rx: mpsc::UnboundedReceiver<Command>, 
                 thread.local_queue = n;
             }
             Some(Command::Detail(id, rev, result)) => {
-                if let Err(error) = store.apply_detail(id, rev, result) {
-                    errors.push(error);
+                match store.apply_detail(id, rev, result) {
+                    Err(Error::DatabaseAway) => {
+                        // Keep the last good thread and use the existing resync
+                        // timer to re-read open tasks after recovery.
+                        retry.get_or_insert_with(|| {
+                            Instant::now() + Duration::from_millis(retry_delay)
+                        });
+                        retry_delay = sse::next_reconnect_delay(retry_delay);
+                    }
+                    Err(error) => errors.push(error),
+                    Ok(()) => {}
                 }
             }
             Some(Command::Sync(rev, result)) => {

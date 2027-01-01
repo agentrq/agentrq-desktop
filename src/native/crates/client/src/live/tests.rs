@@ -550,3 +550,54 @@ fn only_current_detail_reads_reach_the_next_frame() {
     assert!(!store.state.tasks.contains_key("t"));
     assert_eq!(store.state.detail_reads["t"], DetailRead::Gone);
 }
+
+#[tokio::test]
+async fn database_outage_retries_the_open_task_until_recovery() {
+    use crate::test_server::{Step, TestServer, reply, send};
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    let server = TestServer::start(move |r| match r.target.as_str() {
+        "/api/v1/events/stream" => vec![
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"),
+            Step::Wait(30_000),
+        ],
+        "/api/v1/workspaces" => reply("200 OK", &[], r#"{"workspaces":[{"id":"w"}]}"#),
+        "/api/v1/workspaces/w/tasks/t"
+            if !failed.swap(true, std::sync::atomic::Ordering::SeqCst) =>
+        {
+            reply(
+                "503 Service Unavailable",
+                &["X-AgentRQ-Reason: databaseAway"],
+                "",
+            )
+        }
+        "/api/v1/workspaces/w/tasks/t" => {
+            reply("200 OK", &[], r#"{"task":{"id":"t","workspaceId":"w"}}"#)
+        }
+        _ => reply("200 OK", &[], r#"{"tasks":[]}"#),
+    })
+    .await;
+    let live = Live::start(Api::new(&server.url).unwrap()).unwrap();
+    let mut frames = live.subscribe();
+    timeout(Duration::from_secs(8), async {
+        while !frames
+            .recv()
+            .await
+            .unwrap()
+            .state
+            .workspaces
+            .contains_key("w")
+        {}
+        live.open_task("w", "t");
+        for expected in [DetailRead::DatabaseAway, DetailRead::Loaded] {
+            loop {
+                let frame = frames.recv().await.unwrap();
+                if let Some(read) = frame.state.detail_reads.get("t") {
+                    assert_eq!(*read, expected);
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
