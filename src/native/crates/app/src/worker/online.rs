@@ -894,7 +894,7 @@ async fn suggestions(api: Api, k: Key, teams: bool) -> Option<Update> {
         menu.skills.push(cmd);
     }
     if teams && let Ok(group) = r::get_workspaces_id_team_skills(&k.space).send(&api).await {
-        add_team_skills(&mut menu.skills, group.skills.unwrap_or_default());
+        add_team_skills(&mut menu, group.skills.unwrap_or_default());
     }
     menu.presets(
         &serde_json::json!(workspace.ok().and_then(|v| v.presets)),

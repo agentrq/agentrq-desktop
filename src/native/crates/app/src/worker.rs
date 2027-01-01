@@ -420,15 +420,21 @@ fn tools_shown(local: &client::local::Local) -> bool {
         .is_none_or(|v| v != "off")
 }
 
-fn add_team_skills(commands: &mut Vec<String>, skills: Vec<r::TeamWorkspaceSkill>) {
+/// The team skills a workspace's agents load, as in the web: those on, and not
+/// losing to a skill of the same name.
+fn add_team_skills(menu: &mut Suggestions, skills: Vec<r::TeamWorkspaceSkill>) {
     for skill in skills {
         if skill.on == Some(true)
             && skill.clash != Some(true)
             && let Some(name) = skill.name.filter(|name| !name.is_empty())
         {
             let command = records::slash(&name);
-            if !commands.contains(&command) {
-                commands.push(command)
+            if !menu.skills.contains(&command) {
+                let description = skill.description.unwrap_or_default();
+                let hint = ui::editor::TEAM_SKILL;
+                menu.details
+                    .insert(command.clone(), (description, hint.into()));
+                menu.skills.push(command)
             }
         }
     }
@@ -436,10 +442,16 @@ fn add_team_skills(commands: &mut Vec<String>, skills: Vec<r::TeamWorkspaceSkill
 
 #[test]
 fn only_enabled_non_conflicting_team_commands() {
-    let mut commands = vec!["/clean".into()];
-    let skills=serde_json::from_str(r#"[{"name":"clean","on":true},{"name":"run","on":true},{"name":"stop","on":false},{"name":"other","on":true,"clash":true},{"name":"","on":true}]"#).unwrap();
-    add_team_skills(&mut commands, skills);
-    assert_eq!(commands, ["/clean", "/run"]);
+    let mut menu = Suggestions::default();
+    menu.skills.push("/clean".into());
+    let skills=serde_json::from_str(r#"[{"name":"clean","on":true},{"name":"run","on":true,"description":"Runs it"},{"name":"stop","on":false},{"name":"other","on":true,"clash":true},{"name":"","on":true}]"#).unwrap();
+    add_team_skills(&mut menu, skills);
+    assert_eq!(menu.skills, ["/clean", "/run"]);
+    assert_eq!(
+        menu.details["/run"],
+        ("Runs it".into(), ui::editor::TEAM_SKILL.into())
+    );
+    assert!(!menu.details.contains_key("/clean"));
 }
 
 // A refresh builds a complete replacement off the event loop. The same task

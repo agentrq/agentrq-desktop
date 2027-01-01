@@ -27,6 +27,9 @@ use std::ops::Range;
 use std::prelude::v1::test;
 use unicode_segmentation::UnicodeSegmentation;
 
+/// The hint of a skill the team gives, shown with the team icon.
+pub const TEAM_SKILL: &str = "team skill";
+
 /// Optional system file list reader for regular paste in a composer.
 #[cfg(target_os = "linux")]
 pub struct ClipboardFiles(pub fn() -> Vec<std::path::PathBuf>);
@@ -1085,6 +1088,9 @@ impl Render for Editor {
                                 d.child(icon(crate::icons::WORKSPACE_ICON, 14., p.muted))
                             }
                             "Account preset" => d.child(icon(crate::icons::PERSON, 14., p.muted)),
+                            TEAM_SKILL => d.child(icon(crate::icons::TEAM, 14., p.muted)).child(
+                                text("skill", 10., 15., p.muted).font_weight(FontWeight::MEDIUM),
+                            ),
                             _ => d.child(
                                 text(hint, 10., 15., p.muted)
                                     .font_weight(FontWeight::MEDIUM)
