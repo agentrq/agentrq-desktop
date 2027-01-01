@@ -714,6 +714,21 @@ fn passing(error: &client::api::Error) -> bool {
             | Error::Http(429 | 500..=599, _)
     )
 }
+#[std::prelude::v1::test]
+fn a_lost_poll_is_asked_again_and_a_refusal_is_shown() {
+    use client::api::Error;
+    for lost in [
+        Error::Timeout,
+        Error::Network("gone".into()),
+        Error::Http(502, Value::Null),
+        Error::Http(429, Value::Null),
+    ] {
+        assert!(passing(&lost));
+    }
+    for told in [Error::Expired, Error::Http(404, Value::Null)] {
+        assert!(!passing(&told));
+    }
+}
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
