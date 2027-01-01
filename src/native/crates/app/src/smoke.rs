@@ -234,8 +234,16 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                     }
                     #[cfg(target_os = "macos")]
                     if name == "browser" {
-                        // The browser fixture loads with an autofocus input.
-                        assert!(!view!(|_, _, cx| panel.read(cx).page_holds_keyboard()));
+                        // Autofocus can run after the load callback. Give the
+                        // normal panel poll time to return focus to the app.
+                        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                        while view!(|_, _, cx| panel.read(cx).page_holds_keyboard()) {
+                            assert!(
+                                std::time::Instant::now() < deadline,
+                                "restored page kept the keyboard for two seconds"
+                            );
+                            frame(cx).await;
+                        }
                     }
                     view!(|_, _, cx| panel.read(cx).focus_page());
                     capture(name, cx).await;
