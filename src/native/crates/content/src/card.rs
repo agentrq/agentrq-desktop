@@ -8,7 +8,7 @@ use crate::{Action, Document, View};
 use gpui::{prelude::*, *};
 use serde_json::{Value as V, json};
 use std::collections::HashMap;
-use ui::editor::{Editor, EditorEvent, Mode};
+use ui::editor::{Editor, EditorEvent, Inline, Mode};
 use ui::scale::px;
 pub(crate) type Editors = HashMap<(String, String), (Entity<Editor>, Subscription)>;
 
@@ -90,6 +90,37 @@ fn truth(v: &V) -> bool {
         V::Number(n) => n.as_f64() != Some(0.),
         _ => true,
     }
+}
+fn validation_message(c: &V) -> Option<String> {
+    let messages = array(&c["@checks"])
+        .iter()
+        .filter(|rule| !truth(&rule["condition"]))
+        .map(|rule| {
+            [&rule["condition"]["message"], &rule["message"]]
+                .into_iter()
+                .filter_map(V::as_str)
+                .find(|s| !s.is_empty())
+                .unwrap_or("This value is not valid")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !messages.is_empty() {
+        return Some(messages);
+    }
+    (c["component"] == "DateTimeInput" && !valid_date(c)).then(|| "Invalid date or time".into())
+}
+#[std::prelude::v1::test]
+fn validation_joins_messages_with_result_precedence() {
+    assert_eq!(
+        validation_message(&json!({"@checks":[{"condition":true}]})),
+        None
+    );
+    let c = json!({"@checks":[{"condition":{"valid":false,"message":"Required."},"message":"unused"},{"condition":false,"message":"Try again."},{"condition":false}]});
+    assert_eq!(
+        validation_message(&c).as_deref(),
+        Some("Required. Try again. This value is not valid")
+    );
+    assert!(validation_message(&json!({"component":"DateTimeInput","value":"bad"})).is_some());
 }
 fn date_field(c: &V, value: &str) -> String {
     let (s, len) = match (c["enableTime"] == true, c["enableDate"] == true) {
@@ -323,14 +354,7 @@ impl Card {
         if src["action"]["functionCall"]["@call"] == "openUrl" {
             c["url"] = resolve(&src["action"]["functionCall"]["args"]["url"], model, scope)
         }
-        let error = array(&c["@checks"])
-            .iter()
-            .find(|r| !truth(&r["condition"]))
-            .map(|r| r["message"].as_str().unwrap_or("Invalid value").to_owned())
-            .or_else(|| {
-                (c["component"] == "DateTimeInput" && !valid_date(&c))
-                    .then(|| "Invalid date or time".to_owned())
-            });
+        let error = validation_message(&c);
         let index = self.nodes.len();
         let document = (c["component"] == "Text").then(|| Document::parse(&string(&c["text"])));
         let binding = src["value"]["@path"]
@@ -483,12 +507,29 @@ impl Card {
                         cx,
                     )
                 });
+                if !filter {
+                    let touched = v.touched.clone();
+                    let field = key.clone();
+                    editor.update(cx, |e, cx| {
+                        cx.on_blur(&e.focus_handle(cx), w, move |_, w, _| {
+                            if touched.borrow_mut().insert(field.clone()) {
+                                w.refresh();
+                            }
+                        })
+                        .detach();
+                    });
+                }
+                let date = c["component"] == "DateTimeInput";
+                let touched = v.touched.clone();
                 let send = v.send.clone();
                 let sub = w.subscribe(&editor, cx, move |e, event, w, cx| {
                     if matches!(event, EditorEvent::Changed) {
                         if filter {
                             w.refresh();
                             return;
+                        }
+                        if date {
+                            touched.borrow_mut().insert(key.clone());
                         }
                         let value = json!(e.read(cx).value());
                         send(
@@ -509,7 +550,21 @@ impl Card {
                 e.masked = c["variant"] == "obscured";
                 e.numeric = c["variant"] == "number";
                 e.grow_to = (c["variant"] == "longText").then_some(266.);
-                e.error = n.error.clone();
+                if !filter {
+                    e.inline = Some(Inline {
+                        size: 13.,
+                        line: 18.,
+                        height: 18.,
+                        weight: FontWeight::NORMAL,
+                    });
+                }
+                e.error = if !e.disabled
+                    && v.touched.borrow().contains(&(n.id.clone(), n.path.clone()))
+                {
+                    n.error.clone()
+                } else {
+                    None
+                };
                 e.palette = v.palette;
                 if let Some(value) = self.editor_value(c)
                     && e.value() != value
@@ -870,58 +925,91 @@ impl Card {
             }
             "TextField" | "DateTimeInput" => {
                 if let Some((e, _)) = v.editors.borrow().get(&(n.id.clone(), n.path.clone())) {
-                    if name == "DateTimeInput" {
-                        let slot = v.dialog.clone();
-                        d = d.flex().flex_col().gap(px(4.))
-                            .child(ui::rows::text(if label.is_empty() {
-                                "Date".to_owned()
-                            } else {
-                                label
-                            },12.,16.,p.ink))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(div().flex_1().child(e.clone()))
-                                    .when(active, |d| {
-                                        d.child(
-                                            ui::rows::button(
-                                                ("pick-date", i),
-                                                "Choose date or time",
-                                                p,
-                                                move |_, w, cx| dialog::request(&slot, i, w, cx),
-                                            )
-                                            .p(px(6.))
-                                            .child(ui::icons::icon(&format!(r#"<path d="{}"/>"#, if c["enableTime"] == true && c["enableDate"] != true {
-                                                "M12 7v5l3 2M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"
-                                            } else {crate::icons::path("calendarToday")}),16.,p.ink)),
-                                        )
-                                    }),
-                            );
+                    let date = name == "DateTimeInput";
+                    let label = if date && label.is_empty() {
+                        "Date".to_owned()
                     } else {
-                        let hint = string(&c["placeholder"]);
-                        d = d
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .when(!label.is_empty(), |d| {
-                                d.child(ui::rows::text(label, 12., 16., p.ink))
-                            })
-                            .child(div().relative().child(e.clone()).when(
-                                e.read(cx).value().is_empty() && !hint.is_empty(),
-                                |d| {
-                                    d.child(
-                                        ui::rows::text(hint, 14., 20., p.muted)
-                                            .absolute()
-                                            .top(px(11.))
-                                            .left(px(13.))
-                                            .right(px(13.))
-                                            .truncate(),
-                                    )
-                                },
-                            ));
+                        label
+                    };
+                    let dark = p.stage == ui::theme::DARK.stage;
+                    let invalid = e.read(cx).error.is_some();
+                    let mut control = div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .min_w_0()
+                        .w_full()
+                        .border_1()
+                        .rounded(px(4.))
+                        .border_color(rgb(if invalid { 0xfb2c36 } else { p.rail }))
+                        .bg(rgb(if active && dark {
+                            0x09090b
+                        } else if active {
+                            p.stage
+                        } else {
+                            p.hover
+                        }))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .gap(px(6.))
+                        .child(div().min_w_0().flex_1().child(e.clone()));
+                    if date {
+                        let slot = v.dialog.clone();
+                        let time = c["enableTime"] == true && c["enableDate"] != true;
+                        let path = if time {
+                            "M12 7v5l3 2M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"
+                        } else {
+                            crate::icons::path("calendarToday")
+                        };
+                        control = control.when(active, |d| {
+                            d.child(
+                                ui::rows::button(
+                                    ("pick-date", i),
+                                    "Choose date or time",
+                                    p,
+                                    move |_, w, cx| dialog::request(&slot, i, w, cx),
+                                )
+                                .size(px(18.))
+                                .justify_center()
+                                .child(ui::icons::icon(
+                                    &format!(r#"<path d="{path}"/>"#),
+                                    13.,
+                                    p.ink,
+                                )),
+                            )
+                        });
                     }
+                    let hint = if date {
+                        match (c["enableTime"] == true, c["enableDate"] == true) {
+                            (true, true) => "YYYY-MM-DDTHH:MM",
+                            (true, false) => "--:--",
+                            _ => "YYYY-MM-DD",
+                        }
+                        .to_string()
+                    } else {
+                        string(&c["placeholder"])
+                    };
+                    if e.read(cx).value().is_empty() && !hint.is_empty() {
+                        control = control.child(
+                            ui::rows::text(hint, 13., 18., p.muted)
+                                .absolute()
+                                .top(px(6.))
+                                .left(px(8.))
+                                .right(px(26.))
+                                .truncate(),
+                        );
+                    }
+                    d = d
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .when(!label.is_empty(), |d| {
+                            d.child(
+                                ui::rows::text(label, 12., 16., p.button)
+                                    .font_weight(FontWeight::BOLD),
+                            )
+                        })
+                        .child(control);
                 }
             }
             "Icon" => {
@@ -1021,7 +1109,10 @@ impl Card {
                     .child(format!("{name} is not shown here"))
             }
         }
-        if let Some(error) = &n.error {
+        if let Some(error) = &n.error
+            && (!matches!(name, "TextField" | "DateTimeInput")
+                || (active && v.touched.borrow().contains(&(n.id.clone(), n.path.clone()))))
+        {
             d = d.child(
                 div()
                     .text_color(rgb(0xe34b42))

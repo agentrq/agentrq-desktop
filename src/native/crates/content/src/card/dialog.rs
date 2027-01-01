@@ -318,6 +318,10 @@ pub(super) fn layer(
                 slot.replace(None);
             }
             if ready && let Some(a) = action {
+                body.view
+                    .touched
+                    .borrow_mut()
+                    .insert((node.id.clone(), node.path.clone()));
                 send(a, w, cx)
             }
             w.refresh()

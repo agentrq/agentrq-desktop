@@ -39,6 +39,7 @@ pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 #[derive(Clone)]
 pub struct View {
     editors: Rc<RefCell<card::Editors>>,
+    touched: Rc<RefCell<std::collections::HashSet<(String,String)>>>,
     dialog: card::DialogSlot,
     tabs: Rc<RefCell<std::collections::HashMap<usize, usize>>>,
     raw: Rc<RefCell<std::collections::HashSet<usize>>>,
@@ -111,6 +112,7 @@ impl View {
             dialog: Default::default(),
             tabs: Default::default(),
             editors: Default::default(),
+            touched: Default::default(),
             raw: Default::default(),
             zoom: Default::default(),
             conversation: false,

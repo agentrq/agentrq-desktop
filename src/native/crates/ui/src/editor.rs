@@ -72,7 +72,7 @@ pub struct Editor {
     suggestion_scroll: ScrollHandle,
     /// Document ID and title. A mention tags the message without inserting the title.
     pub documents: Vec<(String, String)>,
-    /// Task form only. A preset replaces the #token with its full body.
+    /// A preset replaces the #token with its full body.
     pub presets: Vec<(String, String)>,
     /// Optional fixed-width face for source text.
     pub code_face: Option<&'static str>,
@@ -761,7 +761,9 @@ impl Render for Editor {
         }
         let line_height = self.line_height();
         let total = px(line_height * self.rows.len() as f32);
-        let height = if let Some(style) = self.inline {
+        let height = if let Some(style) = self.inline
+            && self.grow_to.is_none()
+        {
             px(style.height.max(style.line))
         } else if let Mode::TextArea(lines) = self.mode {
             let minimum = px(line_height * f32::from(lines.max(1)));
@@ -958,7 +960,7 @@ impl Render for Editor {
                 ))
             })
             .when(self.inline.is_some(), |d| d.border_0().bg(rgb(p.stage)))
-            .when(self.disabled, |d| d.opacity(0.5))
+            .when(self.disabled && self.inline.is_none(), |d| d.opacity(0.5))
             .child(
                 div()
                     .px(px(if composer { 14. } else { 12. }))
