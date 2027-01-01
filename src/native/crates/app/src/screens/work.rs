@@ -70,7 +70,7 @@ pub(super) struct Pages {
     stack: bool,
     compact: bool,
     narrow: bool,
-    features: Option<Value>,
+    git_enabled: Option<bool>,
     charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
     files: HashMap<String, Vec<std::path::PathBuf>>,
     schedules: HashMap<String, Entity<ui::forms::Select>>,

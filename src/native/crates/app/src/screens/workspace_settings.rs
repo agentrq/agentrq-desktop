@@ -1187,7 +1187,6 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         }
         t.work.set("board-updated", stamp);
     }
-    let first = t.work.features.is_none();
     let key = id.to_owned();
     let name = tab.to_owned();
     let demo = json!({"workspace":{"id":id,"name":"Observatory","slack":{"enabled":true,"installed":true,"channelName":"observatory","channelId":"C0123456789","authUrl":"https://slack.com/oauth/v2/authorize?scope=files%3Aread"},"forkOfId":t.board.space(id).map(|s|s.parent.clone())},
@@ -1196,10 +1195,6 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         demo,
         move |api| async move {
             let mut data = json!(r::get_workspaces_id(&key).send(&api).await?);
-            if first {
-                let git=r::get_github().send(&api).await.ok().and_then(|v|v.enabled)==Some(true)||r::get_gitlab().send(&api).await.ok().and_then(|v|v.enabled)==Some(true);
-                if let Ok(user)=r::get_auth_user().send(&api).await{let addons=user.addons.unwrap_or_default();data["features"]=json!({"git":git,"sharing":addons.iter().any(|v|v=="teams"),"addon-webhook-webhooks":addons.iter().any(|v|v=="webhook")})}
-            }
             data["extra"] = integrations::load(&api, &key, &name).await?;
             if matches!(name.as_str(), "storage" | "input" | "notifications") {
                 let user = r::get_auth_user().send(&api).await?;
@@ -1210,11 +1205,8 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         },
         cx,
     ) else {
-        return t.workspace_pending("Loading settings…",p);
+        return t.workspace_pending("Loading settings…", p);
     };
-    if let Some(features) = data.get("features") {
-        t.work.features = Some(features.clone())
-    }
     let extra = &data["extra"];
     match tab {
         "presets" => integrations::presets(t, id, extra, p, cx),
@@ -1454,6 +1446,55 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
     }
     header
 }
+// Memories, Skills and Webhooks have independent loaders. Navigation must
+// also work when one of them is the first page opened after sign-in.
+fn tab_available(t: &Desktop, key: &str) -> bool {
+    match key {
+        "sharing" => t.demo || t.has_addon("teams"),
+        "addon-webhook-webhooks" => t.demo || t.has_addon("webhook"),
+        "git" => t.work.git_enabled == Some(true),
+        _ => true,
+    }
+}
+
+fn check_git(t: &mut Desktop, cx: &mut Cx) {
+    if t.demo || !t.connection.signed || t.work.git_enabled.is_some() {
+        return;
+    }
+    let session = t.work.session.clone();
+    t.work.git_enabled = Some(false);
+    boards::run(
+        t.profile.clone(),
+        cx,
+        |api| async move {
+            let github = r::get_github().send(&api).await;
+            if github.as_ref().is_ok_and(|v| v.enabled == Some(true)) {
+                return Ok(true);
+            }
+            Ok(r::get_gitlab().send(&api).await?.enabled == Some(true))
+        },
+        move |t, result, _| {
+            if Rc::ptr_eq(&session, &t.work.session) {
+                t.work.git_enabled = Some(result.unwrap_or(false));
+            }
+        },
+    );
+}
+
+#[test]
+fn settings_tabs_before_general_has_loaded() {
+    let mut t = Desktop::new("/workspaces/w/settings?tab=memories".into(), false, false);
+    assert!(tab_available(&t, "memories"));
+    assert!(!tab_available(&t, "git"));
+    assert!(!tab_available(&t, "sharing"));
+    assert!(!tab_available(&t, "addon-webhook-webhooks"));
+    t.connection.addons = vec!["teams".into(), "webhook".into()];
+    assert!(tab_available(&t, "sharing"));
+    assert!(tab_available(&t, "addon-webhook-webhooks"));
+    t.work.git_enabled = Some(true);
+    assert!(tab_available(&t, "git"));
+}
+
 pub(super) fn render(
     t: &mut Desktop,
     p: Palette,
@@ -1472,6 +1513,7 @@ pub(super) fn render(
         .find(|(k, _, _)| *k == tab)
         .map_or("general", |entry| entry.0);
     let home = format!("/workspaces/{id}");
+    check_git(t, cx);
     let header = header(t, &id, "Settings", p, small, cx);
     let mut panel = custom.unwrap_or_else(|| panel(t, &id, tab, p, cx));
     let parent = t
@@ -1498,19 +1540,7 @@ pub(super) fn render(
         .when(!small, |d| d.w(px(192.)));
     let visible = TABS
         .iter()
-        .filter(|&&(k, _, _)| {
-            k == tab
-                || match k {
-                    "git" | "sharing" | "addon-webhook-webhooks" => {
-                        if t.demo {
-                            matches!(k, "sharing" | "addon-webhook-webhooks")
-                        } else {
-                            t.work.features.as_ref().is_some_and(|f| f[k] == true)
-                        }
-                    }
-                    _ => true,
-                }
-        })
+        .filter(|&&(k, _, _)| k == tab || tab_available(t, k))
         .copied()
         .collect::<Vec<_>>();
     let order = visible.iter().map(|item| item.0).collect::<Vec<_>>();
