@@ -865,13 +865,27 @@ fn machine_key(o: &Ops) -> String {
         o.id.clone()
     }
 }
-#[derive(Default, PartialEq, Debug)]
+#[derive(Default, PartialEq)]
 struct Prompt {
     link: String,
     code: String,
     paste: bool,
     enter: bool,
 }
+// The link can carry a token, and the code authorizes a device.
+impl std::fmt::Debug for Prompt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prompt").finish_non_exhaustive()
+    }
+}
+
+#[std::prelude::v1::test]
+fn login_debug_omits_link_and_code() {
+    let prompt = read_prompt("https://example.org/?token=private\nABCD-1234");
+    assert!(!prompt.link.is_empty() && !prompt.code.is_empty());
+    assert_eq!(format!("{prompt:?}"), "Prompt { .. }");
+}
+
 fn read_prompt(output: &str) -> Prompt {
     use std::sync::LazyLock;
     static LINK: LazyLock<regex::Regex> =
