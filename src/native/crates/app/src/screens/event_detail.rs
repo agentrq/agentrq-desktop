@@ -695,12 +695,18 @@ impl Ops {
                                 .mb(px(8.))
                                 .border_1()
                                 .border_color(rgb(p.rail))
-                                .in_focus(move |d| d.border_color(rgb(p.accent)))
                                 .bg(rgb(if dark { 0x09090b } else { p.stage }))
                                 .rounded(px(8.))
                                 .py(px(10.))
                                 .px(px(12.))
-                                .child(field.clone()),
+                                .child(field.clone())
+                                .map(|d| {
+                                    ui::editor::Frame(
+                                        d,
+                                        field.clone(),
+                                        ui::editor::Feedback::Field(dark),
+                                    )
+                                }),
                         )
                         .child(insert(
                             field,

@@ -60,7 +60,7 @@ impl Desktop {
                 .w(px(155.))
                 .px(px(4.))
                 .border_1()
-                .border_color(rgb(p.ink))
+                .border_color(rgb(if self.dark { 0xffffff } else { p.ink }))
                 .rounded(px(4.))
                 .child(editor.clone())
                 .capture_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {

@@ -28,6 +28,21 @@ mod team_pano;
 #[path = "team_pano_doc.rs"]
 mod team_pano_doc;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn pano_editor_focus_pixels() {
+    for (path, key, label) in [
+        ("/pano/new", "new", "Title"),
+        ("/pano/new", "new", "Write in markdown"),
+        ("/pano", "board", "Filter by title"),
+        ("/pano", "board", "Message supervisor"),
+    ] {
+        super::tests::editor_focus_pixels(path, label, false, |d| {
+            d.pages.notes.fields[&(key.into(), label.into())].clone()
+        });
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Pages {
     board: kanban_board::State,

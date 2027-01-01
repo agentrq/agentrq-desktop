@@ -288,6 +288,64 @@ fn composer_keeps_literal_breaks_and_completes_at_the_caret(cx: &mut TestAppCont
     expect(&v, cx, "enter", "- first\n- ", 10, 10);
     expect(&v, cx, "ctrl-z shift-enter", "- first\n", 8, 8);
 }
+// The same unframed editor serves searches, workflow source, step instructions,
+// skill files, project descriptions and workspace settings.
+#[cfg(target_os = "linux")]
+#[test]
+fn padded_editor_focus_pixels() {
+    struct Sample(Entity<Editor>, Feedback);
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let frame = div()
+                .bg(rgb(0xaaaaaa))
+                .border_1()
+                .border_color(rgb(0xcccccc))
+                .p(px(8.))
+                .child(self.0.clone());
+            div()
+                .bg(rgb(0x888888))
+                .p(px(4.))
+                .child(Frame(frame, self.0.clone(), self.1))
+        }
+    }
+    let mut cx = crate::headless::context();
+    for (style, border, ring) in [
+        (Feedback::Border(0x99a1af), 0x99a1af, false),
+        (Feedback::Search(DARK), 0x52525c, false),
+        (Feedback::Search(crate::theme::LIGHT), 0x99a1af, false),
+        (Feedback::Ring(0), 0xcccccc, true),
+        (Feedback::Field(false), 0x101828, true),
+        (Feedback::Field(true), 0xd4d4d8, true),
+    ] {
+        let window = cx
+            .open_window(size(px(200.), px(60.)), |w, cx| {
+                let editor = cx.new(|cx| {
+                    let mut e = Editor::new(Mode::TextArea(1), "Text", crate::theme::LIGHT, cx);
+                    e.unframed();
+                    w.focus(&e.handle, cx);
+                    e
+                });
+                cx.new(|_| Sample(editor, style))
+            })
+            .unwrap()
+            .into();
+        cx.simulate_window_scale_factor_change(window, 1.);
+        cx.update_window(window, |_, w, cx| {
+            w.draw(cx).clear(cx);
+            w.dispatch_keystroke(Keystroke::parse("x").unwrap(), cx);
+            w.draw(cx).clear(cx);
+            let on = w.render_to_image().unwrap();
+            w.blur(cx);
+            w.draw(cx).clear(cx);
+            let off = w.render_to_image().unwrap();
+            assert_eq!(u32::from_be_bytes(on[(4, 18)].0) >> 8, border);
+            assert_eq!(on[(2, 18)] != off[(2, 18)], ring);
+            assert_eq!(on[(13, 18)], off[(13, 18)]);
+        })
+        .unwrap();
+    }
+}
+
 #[gpui::test]
 fn caret_blink_restarts_after_input(cx: &mut TestAppContext) {
     let (v, cx) = field(cx, false, "");

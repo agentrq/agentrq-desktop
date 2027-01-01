@@ -919,7 +919,10 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                                         .left(px(0.)),
                                 )
                             }),
-                    ),
+                    )
+                    .map(|d| {
+                        ui::editor::Frame(d, search.clone(), ui::editor::Feedback::Search(p.p))
+                    }),
             ),
     );
     if wide {

@@ -71,6 +71,7 @@ pub(super) struct Pages {
     machine_read: Rc<()>,
     pub(super) signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
     form_size: task_form::FormSize,
+    form_focus: Option<gpui::FocusHandle>,
     stack: bool,
     show_search_hint: bool,
     compact: bool,
@@ -561,6 +562,7 @@ impl Desktop {
             self.work.set("confirm", "");
             self.work.reader = Default::default();
             self.work.form_size = Default::default();
+            self.work.form_focus = None;
             self.work.previous_report = None;
             self.work.refresh();
             self.work.route = self.path.clone();
@@ -616,7 +618,7 @@ impl Desktop {
             "AV012" => team_analytics::render(self, p, small, cx),
             "V031" => workspace_analytics::render(self, p, small, cx),
             "V036" => analytics::render(self, p, small, cx),
-            "V027" => task_form::render(self, p, width, height, cx),
+            "V027" => task_form::render(self, p, width, height, w, cx),
             "V032" => workspace_detail::render(self, p, small, width, cx),
             "V023" => scheduled_task_instances::render(self, p, small, cx),
             "V022" => paused_work::render(self, p, small, cx),
