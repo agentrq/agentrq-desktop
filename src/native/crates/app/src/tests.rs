@@ -942,10 +942,112 @@ fn shared_fork_links_keep_the_team_scope(cx: &mut TestAppContext) {
         d
     });
     view.simulate_resize(size(px(1280.), px(900.)));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert_member_centres(
+        view,
+        "Toggle Sky",
+        &["agent-dot-w0", "agent-dot-w4", "member-mark-w1"],
+    );
     click_task_button(view, "Observatory-south, , No current task");
     view.update(|_, cx| assert_eq!(app.read(cx).path, "/teams/sky/workspaces/w4"));
     click_task_button(view, "Observatory, , Task ongoing");
     view.update(|_, cx| assert_eq!(app.read(cx).path, "/teams/sky/workspaces/w0"));
+}
+
+#[track_caller]
+fn assert_member_centres(
+    view: &mut gpui::VisualTestContext,
+    arrow: &'static str,
+    marks: &[&'static str],
+) {
+    let mut xs = std::iter::once(arrow)
+        .chain(marks.iter().copied())
+        .map(|name| {
+            view.debug_bounds(name)
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .center()
+                .x
+        });
+    let first = xs.next().unwrap();
+    let (min, max) = xs.fold((first, first), |(min, max), x| (min.min(x), max.max(x)));
+    assert!(max - min <= gpui::px(0.5), "{arrow}: {min:?} to {max:?}");
+}
+
+#[gpui::test]
+fn sidebar_member_centres_survive_badges_hover_and_folding(cx: &mut TestAppContext) {
+    for (width, steps, scale) in [
+        (1280., 0, 1.),
+        (420., 0, 1.),
+        (1440., 1, 1.),
+        (1600., 2, 2.),
+        (520., 2, 2.),
+    ] {
+        let (_, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            let mut d = Desktop::new("/tasks/active".into(), true, false);
+            for _ in 0..steps {
+                d.zoom.apply(system::ActionId::ZoomIn);
+            }
+            d.board.spaces[4].queued = 12;
+            d
+        });
+        let window = view.update(|w, _| w.window_handle());
+        view.simulate_window_scale_factor_change(window, scale);
+        view.simulate_resize(size(gpui::px(width), gpui::px(1100.)));
+        if width < 768. {
+            click_task_button(view, "floating-menu");
+        }
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let marks = [
+            "member-mark-w0",
+            "member-mark-w1",
+            "agent-dot-w4",
+            "member-mark-w2",
+        ];
+        assert_member_centres(view, "Toggle forks", &marks);
+        let dot = view.debug_bounds("agent-dot-w4").unwrap().center();
+        view.simulate_mouse_move(dot, None, Default::default());
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert_member_centres(view, "Toggle forks", &marks);
+        click_task_button(view, "Toggle forks");
+        assert!(view.debug_bounds("agent-dot-w4").is_none());
+        assert_member_centres(view, "Toggle forks", &["member-mark-w0"]);
+    }
+    ui::scale::configure(1., 1.);
+}
+
+#[gpui::test]
+fn unfolding_workspaces_waits_for_pointer_motion_before_hover(cx: &mut TestAppContext) {
+    let (app, view) = cx.add_window_view(|_, cx| {
+        cx.set_reduce_motion(true);
+        let mut d = Desktop::new("/analytics".into(), true, false);
+        d.titlebar.mac = true;
+        d
+    });
+    view.simulate_resize(size(px(1200.), px(900.)));
+    click_task_button(view, "collapse-sidebar");
+    let pointer = view.debug_bounds("Workspaces").unwrap().center();
+    view.simulate_mouse_move(pointer, None, Default::default());
+    click_task_button(view, "Workspaces");
+    let tasks = view.debug_bounds("Tasks").unwrap();
+    assert!(tasks.contains(&pointer));
+    let highlighted = |view: &mut gpui::VisualTestContext, label| {
+        let centre = view.debug_bounds(label).unwrap().center();
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            w.painted_quads().iter().any(|q| {
+                q.bounds.contains(&centre.scale(w.scale_factor()))
+                    && q.background.as_solid() == Some(rgb(theme::LIGHT.selected_fill()).into())
+            })
+        })
+    };
+    view.update(|_, cx| assert_eq!(app.read(cx).path, "/analytics"));
+    assert!(highlighted(view, "Analytics"));
+    assert!(!highlighted(view, "Tasks"));
+    view.simulate_mouse_move(tasks.center(), None, Default::default());
+    assert!(highlighted(view, "Tasks"));
+    click_task_button(view, "Tasks");
+    view.update(|_, cx| assert_eq!(app.read(cx).path, "/tasks/active"));
 }
 
 #[gpui::test]

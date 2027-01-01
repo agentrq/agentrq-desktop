@@ -13,10 +13,12 @@ pub(super) struct TitleBar {
     pub lights: Option<gpui::Pixels>,
 }
 
+const LIGHT_INSET: f32 = 16.;
+
 /// Centre the 14 pt window buttons in the bar, which grows with the zoom
 /// while AppKit keeps the buttons' size.
 pub(crate) fn traffic_lights(bar: gpui::Pixels) -> gpui::Point<gpui::Pixels> {
-    gpui::point(gpui::px(16.), (bar - gpui::px(14.)) / 2.)
+    gpui::point(gpui::px(LIGHT_INSET), (bar - gpui::px(14.)) / 2.)
 }
 
 fn page_title(path: &str) -> String {
@@ -113,7 +115,13 @@ impl Desktop {
             #[cfg(target_os = "macos")]
             _w.set_traffic_light_position(traffic_lights(height));
         }
-        let left = px(80.).max(gpui::px(80.));
+        // Mirror the inset before the red button. Offscreen windows have
+        // no AppKit controls, so use the standard 60 pt group there.
+        #[cfg(target_os = "macos")]
+        let edge = system::traffic_light_edge(_w);
+        #[cfg(not(target_os = "macos"))]
+        let edge = None;
+        let left = edge.unwrap_or(gpui::px(LIGHT_INSET + 60.)) + gpui::px(LIGHT_INSET);
         let title = self.window_title(route);
         let middle = text(
             title.clone(),
@@ -467,7 +475,7 @@ mod tests {
             cx.simulate_resize(gpui::size(px(width), px(680.)));
             cx.update(|w, cx| w.draw(cx).clear(cx));
             let title = cx.debug_bounds("window-title").unwrap();
-            assert_eq!(title.left(), px(80.));
+            assert_eq!(title.left(), gpui::px(92.));
             assert_eq!(title.right(), px(width - 132.));
         }
         cx.simulate_resize(gpui::size(px(1050.), px(720.)));
@@ -486,6 +494,18 @@ mod tests {
         }
         cx.simulate_click(gpui::point(px(984.), px(20.)), Default::default());
         cx.update(|_, cx| assert!(app.read(cx).panel));
+        cx.update(|w, cx| {
+            app.update(cx, |d, cx| {
+                d.zoom.apply(system::ActionId::ZoomIn);
+                d.zoom.apply(system::ActionId::ZoomIn);
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+        });
+        let title = cx.debug_bounds("window-title").unwrap();
+        assert_eq!(title.left(), gpui::px(92.));
+        assert_eq!(title.right(), gpui::px(1050. - 132. * 1.25));
+        ui::scale::configure(1., 1.);
     }
 }
 
