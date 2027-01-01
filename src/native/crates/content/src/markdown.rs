@@ -267,7 +267,9 @@ impl Document {
                     ..
                 }) => style.link = Some(format!("mailto:{dest_url}")),
                 Event::Start(Tag::Link { dest_url, .. }) => {
-                    style.link = target(&dest_url)
+                    style.link = task_path(&dest_url)
+                        .then(|| dest_url.to_string())
+                        .or_else(|| target(&dest_url))
                         .or_else(|| resolve(&dest_url, false).and_then(|v| target(&v)))
                 }
                 Event::End(TagEnd::Link) => style.link = None,
@@ -362,6 +364,42 @@ impl Document {
             .spawn(async move { old.update(&source) })
     }
 }
+/// Explicit task routes in Markdown are local to the active profile.
+/// Do not treat relative files, API paths or network paths as task links.
+pub fn task_path(path: &str) -> bool {
+    static ROUTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^/(?:teams/[A-Za-z0-9_-]+/)?(?:workspaces/[A-Za-z0-9_-]+/tasks|tasks/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+)/[A-Za-z0-9_-]+$").unwrap()
+    });
+    let route = path
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    !route.ends_with("/new") && ROUTE.is_match(route)
+}
+
+#[test]
+fn only_explicit_local_task_paths_are_linked() {
+    for path in [
+        "/workspaces/w/tasks/t",
+        "/tasks/active/w/t?tab=chat",
+        "/teams/red/workspaces/w/tasks/t#message",
+    ] {
+        assert!(task_path(path));
+        let d = Document::parse(&format!("[label]({path})"));
+        assert_eq!(d.blocks[0].1.line.runs[0].1.link.as_deref(), Some(path));
+    }
+    for path in [
+        "//example.org/tasks/w/t",
+        "/workspaces/w/tasks/new",
+        "/tasks/active/../t",
+        "/api/tasks/w/t",
+        "guide.md",
+    ] {
+        assert!(!task_path(path));
+    }
+}
+
 pub(crate) fn target(s: &str) -> Option<String> {
     matches!(
         s.split_once(':')?.0.to_ascii_lowercase().as_str(),

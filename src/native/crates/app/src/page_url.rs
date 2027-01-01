@@ -172,6 +172,9 @@ enum Destination {
 // as executable URLs, even on modified clicks.
 fn destination(server: &str, raw: &str, modified: bool) -> Destination {
     use Destination::*;
+    if content::task_path(raw) && router::resolve(raw).main == "V026" {
+        return Page(raw.to_owned());
+    }
     let Ok(link) = url::Url::parse(raw) else {
         return Refuse;
     };

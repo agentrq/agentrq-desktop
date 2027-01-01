@@ -3857,3 +3857,32 @@ fn a_file_dropped_on_the_conversation_joins_the_reply(cx: &mut gpui::TestAppCont
         assert_eq!(names, ["a.txt"]);
     });
 }
+
+#[gpui::test]
+fn clicking_a_task_link_in_the_description_opens_that_task(cx: &mut gpui::TestAppContext) {
+    for width in [420., 1280.] {
+        let path = "/workspaces/w0/tasks/t0";
+        let (app, win) = cx.add_window_view(|_, _| {
+            let mut d = Desktop::new(path.into(), true, false);
+            let mut thread = Thread::default();
+            thread.messages[0] = crate::records::message(client::routes::Message {
+                text: Some(
+                    "Compare readings with [the catalogue](/workspaces/w2/tasks/t2).".into(),
+                ),
+                ..Default::default()
+            });
+            d.threads.insert(Key::from_path(path).unwrap(), thread);
+            d
+        });
+        win.simulate_resize(gpui::size(px(width), px(800.)));
+        win.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            w.draw(cx).clear(cx);
+        });
+        let link = win
+            .debug_bounds("inline-task-link")
+            .expect("task in description");
+        win.simulate_click(link.center(), Default::default());
+        win.update(|_, cx| assert_eq!(app.read(cx).path, "/workspaces/w2/tasks/t2"));
+    }
+}

@@ -63,10 +63,14 @@ impl Appearance {
                 } else {
                     None
                 },
-                underline: s.link.as_ref().map(|_| UnderlineStyle {
-                    thickness: px(1.),
-                    ..Default::default()
-                }),
+                underline: s
+                    .link
+                    .as_ref()
+                    .filter(|url| !url.starts_with('/'))
+                    .map(|_| UnderlineStyle {
+                        thickness: px(1.),
+                        ..Default::default()
+                    }),
                 strikethrough: s.strike.then(|| StrikethroughStyle {
                     thickness: px(1.),
                     color: None,
@@ -81,6 +85,9 @@ impl Appearance {
 fn action(line: &Line, i: usize) -> Option<String> {
     let (range, style) = &line.runs[i];
     if let Some(link) = &style.link {
+        if link.starts_with('/') {
+            return None;
+        }
         return (line.runs.get(i + 1).and_then(|r| r.1.link.as_ref()) != Some(link))
             .then(|| copy_target(link));
     }
@@ -426,7 +433,14 @@ impl Element for Paragraph {
                 let font_size = font_size(s, m.em);
                 let pad = padding(s, m.em);
                 let value = self.line.text[r.clone()].to_owned();
-                let runs = self.style.runs(r.clone(), s, &self.line.text);
+                let mut runs = self.style.runs(r.clone(), s, &self.line.text);
+                let task_link = s.link.as_deref().is_some_and(|url| url.starts_with('/'));
+                let dotted = task_link.then(|| {
+                    for run in &mut runs {
+                        run.color.a *= 0.75;
+                    }
+                    runs[0].color
+                });
                 let shaped = w
                     .text_system()
                     .layout_line(value.clone(), font_size, &runs, None);
@@ -477,7 +491,38 @@ impl Element for Paragraph {
                     origin.y += baseline - (m.height + ascent - descent) * 0.5;
                 }
                 origin.x += left;
+                if let Some(color) = dotted {
+                    // GPUI's built-in underline is solid or wavy. Draw the
+                    // dots per wrapped fragment at the shaped baseline.
+                    let mut rule = canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, _| {
+                            let mut x = bounds.left();
+                            while x < bounds.right() {
+                                w.paint_quad(fill(
+                                    Bounds::new(point(x, bounds.top()), size(px(1.), px(1.))),
+                                    color,
+                                ));
+                                x += px(2.);
+                            }
+                        },
+                    )
+                    .w(width)
+                    .h(px(1.))
+                    .into_any_element();
+                    rule.prepaint_as_root(
+                        origin + point(px(0.), baseline + px(2.)),
+                        UNBOUNDED,
+                        w,
+                        cx,
+                    );
+                    children.push(rule);
+                }
                 let mut part = div()
+                    .when(task_link, |d| {
+                        d.debug_selector(|| "inline-task-link".into())
+                            .cursor_pointer()
+                    })
                     .whitespace_nowrap()
                     .text_size(font_size)
                     .line_height(m.height)
