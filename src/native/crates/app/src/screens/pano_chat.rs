@@ -128,19 +128,15 @@ impl Desktop {
                 cx.notify()
             });
         }
-        if let Some(doc) = notes.docs.iter().find(|d| d.id == notes.tag) {
-            let note = format!(
-                "The task is linked to {}",
-                doc.title.as_deref().unwrap_or_default()
-            );
+        if let Some(tag) = &notes.tag {
+            // One deleted meanwhile is refused, so it has to be there to take off.
+            let doc = notes.docs.iter().find(|d| d.id.as_ref() == Some(tag));
+            let title = doc.map_or("deleted note", |d| d.title.as_deref().unwrap_or_default());
+            let note = format!("The task is linked to {title}");
             area = area.child(
-                chip(
-                    "untag",
-                    format!("#{} ×", doc.title.as_deref().unwrap_or_default()),
-                    p,
-                    cx,
-                    |t, _, _| t.pages.notes.tag = None,
-                )
+                chip("untag", format!("#{title} ×"), p, cx, |t, _, _| {
+                    t.pages.notes.tag = None
+                })
                 .aria_label("Untag the doc")
                 .aria_description(note.clone())
                 .tooltip(ui::tooltip::title(note.clone())),
@@ -153,7 +149,10 @@ impl Desktop {
                 p,
                 cx,
                 move |t, _, _| {
-                    t.pages.notes.uploads.remove(i);
+                    let notes = &mut t.pages.notes;
+                    if !notes.busy && i < notes.uploads.len() {
+                        notes.uploads.remove(i);
+                    }
                 },
             ))
         }

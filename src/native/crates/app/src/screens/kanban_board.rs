@@ -160,7 +160,10 @@ pub(super) struct State {
     revision: u64,
     pub(super) loading: bool,
     error: Option<String>,
+    /// A start in a new fork, which takes several requests.
     busy: bool,
+    /// Cards whose change is on its way.
+    saving: Vec<Key>,
 }
 impl State {
     fn sorted(&self, lane: usize) -> Vec<&Card> {
@@ -416,7 +419,12 @@ impl Desktop {
                     .collect();
             }
         }
-        if self.demo || state.loading || state.busy || state.revision == rev {
+        if self.demo
+            || state.loading
+            || state.busy
+            || !state.saving.is_empty()
+            || state.revision == rev
+        {
             return;
         }
         state.loading = true;
@@ -446,7 +454,12 @@ impl Desktop {
         )
     }
     fn change_card(&mut self, k: Key, action: Change, cx: &mut Context<Self>) {
-        if !self.team().is_empty() || self.pages.board.busy {
+        if !self.team().is_empty() {
+            return;
+        }
+        if self.pages.board.saving.contains(&k) {
+            self.toast = Some("The last change to this card is still being saved.".into());
+            cx.notify();
             return;
         }
         if self.demo {
@@ -467,13 +480,14 @@ impl Desktop {
                 }
             }
         } else {
-            self.pages.board.busy = true;
+            self.pages.board.saving.push(k.clone());
+            let key = k.clone();
             run(
                 self.profile.clone(),
                 cx,
                 move |api| async move { change(&api, &k, action).await },
-                |t, result, _| {
-                    t.pages.board.busy = false;
+                move |t, result, _| {
+                    t.pages.board.saving.retain(|k| *k != key);
                     t.pages.refresh();
                     if let Err(e) = result {
                         t.toast = Some(format!("Move failed. {e}"))
@@ -681,6 +695,25 @@ fn spin_name(title: &str) -> String {
     name[..name.len().min(128)]
         .trim_end_matches('-')
         .to_string()
+}
+#[gpui::test]
+fn two_cards_are_moved_at_once_and_one_card_once(cx: &mut gpui::TestAppContext) {
+    let app = cx.new(|_| Desktop::new("/kanban".into(), true, false));
+    app.update(cx, |d, cx| {
+        d.demo = false;
+        let card = |id: &str| Key {
+            space: "w0".into(),
+            id: id.into(),
+        };
+        let order = |n| Change::Drop(None, Some(n));
+        d.change_card(card("a"), order(1.), cx);
+        d.change_card(card("b"), order(2.), cx);
+        assert_eq!(d.pages.board.saving, [card("a"), card("b")]);
+        assert!(d.toast.is_none());
+        d.change_card(card("a"), order(3.), cx);
+        assert_eq!(d.pages.board.saving.len(), 2);
+        assert!(d.toast.is_some(), "a dropped move is said");
+    });
 }
 #[std::prelude::v1::test]
 fn spin_names_follow_the_workspace_limit() {
@@ -1225,6 +1258,7 @@ impl Desktop {
             || picker.checking_launch()
             || picker.needs_sign_in() && !signed
             || self.pages.board.busy
+            || self.pages.board.saving.contains(&spin.key)
         {
             return;
         }

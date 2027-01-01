@@ -562,6 +562,8 @@ impl Desktop {
                     Ok((d, sharing)) => {
                         a.doc = Some(d.clone());
                         a.error = None;
+                        // "Retry" went with the error it was offered for.
+                        a.pending.clear();
                         a.initialized = true;
                         a.teams.clear();
                         a.shares.clear();
@@ -740,7 +742,7 @@ impl Desktop {
                             a.pending.clear();
                             t.reload_doc(&key)
                         }
-                        Err(e) => a.error = Some(classify(&e).1),
+                        Err(e) => t.note_failed(&key, &e, classify(&e).1),
                     }
                 }
             },
@@ -1072,11 +1074,22 @@ impl Desktop {
                             t.toast = Some("The note changed. Reloaded the latest version.".into())
                         }
                         Err(e) if from_list => t.toast = Some(failure(&e)),
-                        Err(e) => a.error = Some(failure(&e)),
+                        Err(e) => {
+                            a.pending.clear();
+                            t.note_failed(&key, &e, failure(&e))
+                        }
                     }
                 }
             },
         )
+    }
+    /// Say that a change to a note was refused, wherever the person is now.
+    fn note_failed(&mut self, key: &str, error: &Error, why: String) {
+        if base(&self.path) != key {
+            self.toast = Some(Self::save_failure(error, &why));
+        } else if let Some(a) = self.pages.articles.get_mut(key) {
+            a.error = Some(why)
+        }
     }
     fn switch_share(&mut self, id: String, team: r::Team, remove: bool, cx: &mut Cx) {
         if self.article().busy {
@@ -1370,6 +1383,23 @@ fn same_item(doc: &Doc, item: &Item) -> bool {
     items(doc.markdown.as_deref().unwrap_or_default()).contains(item)
 }
 
+#[gpui::test]
+fn a_refused_change_to_a_note_is_told_where_the_person_is(cx: &mut gpui::TestAppContext) {
+    let app = cx.new(|_| Desktop::new("/pano/d0".into(), true, false));
+    app.update(cx, |d, _| {
+        d.article();
+        let error = Error::Http(403, json!({}));
+        d.note_failed("/pano/d0", &error, "no access".into());
+        assert_eq!(d.article().error.as_deref(), Some("no access"));
+        assert!(d.toast.is_none());
+        d.article().error = None;
+        d.path = "/tasks/active".into();
+        d.note_failed("/pano/d0", &error, "no access".into());
+        assert_eq!(d.toast.as_deref(), Some("Not saved: no access"));
+        d.note_failed("/pano/d0", &Error::Timeout, "slow".into());
+        assert!(d.toast.as_deref().unwrap().starts_with("Connection lost"));
+    });
+}
 #[test]
 fn a_changed_item_starts_no_task() {
     use std::io::{Read, Write};
