@@ -1049,13 +1049,14 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let header = line()
         .gap(px(2.))
         .child(o.detail_heading("Events", "/events", name(&event), "", cx))
-        .when(!o.narrow, |d| d.child(tabs().mr(px(14.))))
+        .when(!o.narrow, |d| d.child(tabs().h(px(32.)).mr(px(14.))))
         .child(
             o.action("edit", "", cx, |o, _| {
                 o.tab = "Configure".into();
                 o.open("Guidelines", Value::Null)
             })
             .h(px(24.))
+            .debug_selector(|| "edit-guidelines".into())
             .aria_label("Edit payload guidelines")
             .child(icon(PENCIL, 16., o.p.muted)),
         )

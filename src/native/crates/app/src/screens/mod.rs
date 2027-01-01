@@ -6,6 +6,13 @@
 use gpui::{Div, FontWeight, div, prelude::*};
 use ui::scale::px;
 
+/// Centre the first row inside the bordered card on the sidebar logo.
+/// Card borders are one GPUI pixel, even when the content is zoomed.
+pub(crate) const TITLE_CENTER: f32 = 27.5;
+pub(crate) fn page_top(row_height: f32) -> gpui::Pixels {
+    px(TITLE_CENTER - row_height / 2.) - gpui::px(1.)
+}
+
 pub(crate) mod account;
 mod account_delete;
 mod account_files;

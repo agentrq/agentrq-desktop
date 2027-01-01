@@ -732,6 +732,8 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
     let (color, status) = sidebar::dot(&space, activity, p);
     let moving = !space.asking && matches!(activity, Tone::Ongoing | Tone::Stalled);
     let dot = div()
+        .flex_none()
+        .debug_selector(|| "page-dot".into())
         .size(px(if small { 8. } else { 10. }))
         .rounded_full()
         .when(!moving, |d| d.bg(rgb(color)))
@@ -780,6 +782,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
         )
         .child(
             heading(page.to_owned(), small, p)
+                .debug_selector(|| "workspace-section".into())
                 .text_color(rgb(p.muted))
                 .flex_none(),
         );
@@ -1138,6 +1141,7 @@ pub(super) fn render(
         .flex_1()
         .min_h_0()
         .p(px(if small { 24. } else { 16. }))
+        .pt(crate::screens::page_top(32.))
         .gap(px(32.))
         .child(header)
         .child(scroll(&t.path).child(panels))

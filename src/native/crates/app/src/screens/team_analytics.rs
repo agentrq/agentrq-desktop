@@ -21,7 +21,7 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
         .flex_1()
         .min_w_0()
         .child(if ws.is_empty() {
-            heading(page, small, p)
+            heading(page, small, p).line_height(px(32.))
         } else {
             row()
                 .gap(px(6.))
@@ -37,7 +37,11 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(p.rail)),
                 )
-                .child(heading(page, small, p).text_color(rgb(p.muted)))
+                .child(
+                    heading(page, small, p)
+                        .line_height(px(32.))
+                        .text_color(rgb(p.muted)),
+                )
         });
     if page == "Skills" {
         title = title.child(hint(

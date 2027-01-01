@@ -165,8 +165,8 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         t.work.set("retry-delay", "");
     }
     let count = data["total"].as_u64().unwrap_or_default();
-    let mut page=scroll("paused").px(px(if small{24.}else{16.})).pt(px(if small{24.}else{16.})).gap(px(24.)).child(div().flex().when(small,|d|d.flex_col()).gap(px(16.)).flex_shrink_0()
-        .child(column().gap(px(2.)).mb(px(8.)).min_w_0().when(!small,|d|d.flex_1()).child(ui::typography::page_title("Paused work",small,false,p)).child(text("What people who left had set up. What you start again is yours from then on.",12.,16.,p.quiet).whitespace_normal()))
+    let mut page=scroll("paused").px(px(if small{24.}else{16.})).pt(crate::screens::page_top(38.)).gap(px(24.)).child(div().flex().items_start().when(small,|d|d.flex_col()).gap(px(16.)).flex_shrink_0()
+        .child(column().gap(px(2.)).mb(px(8.)).min_w_0().when(!small,|d|d.flex_1()).child(ui::typography::page_title("Paused work",small,false,p).line_height(px(38.))).child(text("What people who left had set up. What you start again is yours from then on.",12.,16.,p.quiet).whitespace_normal()))
         .when(count>1,|d|d.child(chip(format!("Start all {count}"),true,p,cx,|t,_,cx|start(t,"all","",cx)).h(px(38.)))));
     if count == 0 {
         page = page.child(

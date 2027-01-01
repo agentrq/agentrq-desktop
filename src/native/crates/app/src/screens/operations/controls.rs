@@ -72,6 +72,7 @@ impl Ops {
         let add = label.starts_with('+');
         let title = label.trim_start_matches('+').trim().to_uppercase();
         self.action(format!("primary-{label}"), "", cx, f)
+            .debug_selector(|| "ops-create".into())
             .aria_label(if title.is_empty() {
                 "Create".to_owned()
             } else {
@@ -237,7 +238,11 @@ impl Ops {
             .flex_1()
             .gap(px(2.))
             .mr(px(4.))
-            .child(ui::typography::page_title(title, self.narrow, false, self.p).truncate())
+            .child(
+                ui::typography::page_title(title, self.narrow, false, self.p)
+                    .line_height(px(32.))
+                    .truncate(),
+            )
             .child(text(sub, 12., 16., self.p.quiet).when(
                 !self.narrow || matches!(self.key, "V007" | "V012" | "V030"),
                 |d| d.truncate(),
@@ -269,7 +274,7 @@ impl Ops {
         cx: &Cx,
     ) -> Div {
         let size = if self.narrow { 18. } else { 24. };
-        let h = if self.narrow { 22.5 } else { 30. };
+        let h = 32.;
         col()
             .flex_1()
             .gap(px(4.))
@@ -277,6 +282,7 @@ impl Ops {
                 line()
                     .gap(px(6.))
                     .h(px(h))
+                    .debug_selector(|| "page-heading".into())
                     .font_weight(FontWeight::BLACK)
                     .text_size(px(size))
                     .line_height(px(h))
@@ -404,7 +410,10 @@ impl Ops {
         div().child(bar)
     }
     pub(super) fn tabs(&self, tabs: &[&'static str], cx: &Cx) -> Div {
-        line().child(self.switches(tabs, false, cx))
+        line().child(
+            self.switches(tabs, false, cx)
+                .debug_selector(|| "ops-tabs".into()),
+        )
     }
     pub(super) fn search(&mut self, what: &str, cx: &mut Cx) -> impl IntoElement + Styled + use<> {
         self.search_field("search", what, cx)

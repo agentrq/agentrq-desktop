@@ -1258,7 +1258,7 @@ impl Page {
         )
     }
     pub fn page_title(&self, title: &str) -> Div {
-        ui::typography::page_title(title.to_owned(), self.small, false, self.p)
+        ui::typography::page_title(title.to_owned(), self.small, false, self.p).line_height(px(32.))
     }
     pub fn with_header(&self, header: Div, body: Div) -> Div {
         let inset = if self.compact { 24. } else { 16. };
@@ -1284,7 +1284,7 @@ impl Page {
                         } else {
                             0.
                         }))
-                    .pt(px(inset))
+                    .pt(crate::screens::page_top(32.))
                     .pb(px(80.))
                     .child(header.flex_shrink_0().mb(px(32.)))
                     .child(body.flex_shrink_0()),

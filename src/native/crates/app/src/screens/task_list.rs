@@ -527,7 +527,7 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let team = !self.team().is_empty();
-        let mut toolbar = row().gap(px(8.));
+        let mut toolbar = row().gap(px(8.)).debug_selector(|| "task-tools".into());
         if team && !shared.is_empty() && !narrow {
             toolbar = toolbar.child(work::search_hint(p));
         }
@@ -1227,12 +1227,14 @@ impl Desktop {
                 .flex()
                 .flex_shrink_0()
                 .px(px(pad))
-                .pt(px(if narrow { 24. } else { 16. }))
+                .pt(crate::screens::page_top(32.))
+                .when(!team || !narrow, |d| d.items_center())
                 .pb(px(32.))
                 .gap(px(16.))
                 .when(team && narrow, |d| d.flex_col().gap(px(12.)))
                 .child(
                     ui::typography::page_title(heading, narrow, false, p)
+                        .when(team && narrow, |d| d.line_height(px(32.)))
                         .when(!team || !narrow, |d| d.flex_1())
                         .min_w_0()
                         .truncate(),

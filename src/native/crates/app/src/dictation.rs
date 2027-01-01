@@ -319,12 +319,13 @@ impl Desktop {
 
 #[gpui::test]
 fn both_editors_require_consent_and_close_on_navigation(cx: &mut gpui::TestAppContext) {
-    use gpui::{point, size};
+    use gpui::size;
     let (app, cx) =
         cx.add_window_view(|_, _| Desktop::new("/tasks/active/w1/t1".into(), true, false));
     cx.simulate_resize(size(px(1050.), px(720.)));
     cx.update(|w, cx| w.draw(cx).clear(cx));
-    cx.simulate_click(point(px(330.), px(666.)), Default::default());
+    let mic = cx.debug_bounds("Voice input").unwrap().center();
+    cx.simulate_click(mic, Default::default());
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
         assert!(matches!(app.read(cx).voice, Some(State::Consent)));
@@ -336,7 +337,8 @@ fn both_editors_require_consent_and_close_on_navigation(cx: &mut gpui::TestAppCo
     });
     cx.simulate_resize(size(px(420.), px(680.)));
     cx.update(|w, cx| w.draw(cx).clear(cx));
-    cx.simulate_click(point(px(63.), px(384.)), Default::default());
+    let mic = cx.debug_bounds("Voice input").unwrap().center();
+    cx.simulate_click(mic, Default::default());
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
         assert!(matches!(app.read(cx).voice, Some(State::Consent)));

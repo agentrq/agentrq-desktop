@@ -465,7 +465,8 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
         if online { "online" } else { "offline" }
     );
     let mut page = col().flex_none().gap(px(24.)).child(
-        col()
+        line()
+            .items_start()
             .mb(px(9.))
             .child(
                 o.link("", "/machines", cx)
@@ -478,13 +479,14 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
                         FontWeight::BLACK,
                     ))
                     .px_0()
-                    .h(px(16.5))
+                    .h(px(32.))
+                    .debug_selector(|| "machine-back".into())
                     .text_size(px(11.))
                     .justify_start()
                     .text_color(rgb(o.p.muted))
                     .font_weight(FontWeight::BLACK),
             )
-            .child(o.title(title.to_owned(), subtitle).flex_none()),
+            .child(o.title(title.to_owned(), subtitle).min_w_0()),
     );
     if machine["needsConfirmation"] == true {
         let addr = machine["connectedFrom"]

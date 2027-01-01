@@ -1265,11 +1265,9 @@ fn project_note_position_and_exact_status_routes() {
     }
 }
 impl Desktop {
-    /// Space above the logo row. Under the Mac's title bar its centre, and so
-    /// the fold arrow's, is level with the back arrow and title of a task. The
-    /// web leaves 16 pt there: this differs on purpose.
+    /// The 40 pt brand row follows the same card inset as the page.
     fn sidebar_top(&self) -> f32 {
-        if self.titlebar.mac { 7.5 } else { 16. }
+        guest::CardInsets::new(self.menu, self.titlebar.mac).top + screens::TITLE_CENTER - 20.
     }
 
     pub(super) fn pro_note(

@@ -366,11 +366,17 @@ pub(super) fn header(parent: &str, title: &str, back: String, p: Palette, cx: &C
             .child(text(parent.to_owned(), 12., 16., p.quiet).truncate()),
         )
         .child(icon(r#"<path d="M9 5l7 7-7 7"/>"#, 12., p.rail))
-        .child(text(title.to_owned(), 14., 20., p.ink).truncate().flex_1())
+        .child(
+            text(title.to_owned(), 14., 20., p.ink)
+                .debug_selector(|| "page-heading".into())
+                .truncate()
+                .flex_1(),
+        )
         .child(
             button("close", "Cancel", p, cx, move |t, _, _| {
                 t.visit(cancel.clone())
             })
+            .debug_selector(|| "form-close".into())
             .p(px(6.))
             .child(icon(
                 r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#,
@@ -463,7 +469,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .child(texts(t, default_mission(), NOTE, stack, p, cx)),
         )
         .child(footer);
-    column().flex_1().min_h_0().pt(px(if small{20.}else{8.})).pb(px(if small{24.}else{16.})).px(px(if small{8.}else{0.})).pr(px(if small{8.}else{6.})).on_key_down(cx.listener(|t,e:&KeyDownEvent,_,cx|{
+    column().flex_1().min_h_0().pt(crate::screens::page_top(48.)).pb(px(if small{24.}else{16.})).px(px(if small{8.}else{0.})).pr(px(if small{8.}else{6.})).on_key_down(cx.listener(|t,e:&KeyDownEvent,_,cx|{
         let k=&e.keystroke;
         if k.key=="enter"&&(k.modifiers.control||k.modifiers.platform){submit(t,cx);cx.stop_propagation();cx.notify()}
     })).child(header("Workspaces","New Workspace","/".into(),p,cx))

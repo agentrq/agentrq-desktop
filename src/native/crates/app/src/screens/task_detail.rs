@@ -1013,13 +1013,14 @@ impl Desktop {
             })
             .flex_none()
             .px(px(pad))
-            .pt(px(12. + layout.inset))
+            .pt(crate::screens::page_top(29.) + px(layout.inset))
             .pb(px(if narrow { 5. } else { 6. }))
             .gap(px(6.))
             .child(
                 button("back", "Back", p, cx, |t, _, _| t.back(false))
                     .tooltip(ui::tooltip::title("Back to tasks"))
                     .w(px(20.))
+                    .h(px(29.))
                     .child(icon(BACK, 18., p.quiet)),
             )
             .child(
