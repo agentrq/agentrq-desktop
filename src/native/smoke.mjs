@@ -5,7 +5,7 @@
 // Run outside the application so an abort, early exit or stalled UI fails CI.
 import assert from 'node:assert/strict'
 import { BAND, PAGE, PDF, untilDrawn } from './scripts/smoke-drawn.mjs'
-import { descendants, macProcesses, ownedBy, responsible, socketTicks } from './scripts/smoke-processes.mjs'
+import { descendants, lateProbe, macProcesses, ownedBy, responsible, socketTicks } from './scripts/smoke-processes.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -70,7 +70,7 @@ function tick(name, sent) {
   const marker = name + '.closed'
   const closed = existsSync(marker) ? Number(readFileSync(marker, 'utf8')) : null
   log(name + ' sent=' + sent + ' received=' + received + ' closed=' + closed + '\n')
-  if (gone.has(name) || (closed !== null && sent >= closed)) late.add(name)
+  if (lateProbe(sent, closed, gone.has(name))) late.add(name)
   ticks.set(name, (ticks.get(name) || 0) + 1)
 }
 const server = createServer(async (req, res) => {

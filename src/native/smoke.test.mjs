@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { deflateSync } from 'node:zlib'
-import { descendants, ownedBy, responsible } from './scripts/smoke-processes.mjs'
+import { descendants, lateProbe, ownedBy, responsible } from './scripts/smoke-processes.mjs'
 import { PAGE, painted, untilDrawn } from './scripts/smoke-drawn.mjs'
 
 // Rows of pixels as a PNG, each row written with the filter of its number.
@@ -81,4 +81,14 @@ test('a page process that outlives its parent is still ours on Windows', () => {
   const rows = ['10 20 msedgewebview2.exe', '20 7 msedgewebview2.exe', '30 5 msedgewebview2.exe']
   assert.deepEqual(family(rows), rows.slice(0, 2))
   assert.deepEqual(family([rows[0], rows[2]]), [rows[0]])
+})
+
+test('allow one probe interval after close, never traffic after drain', () => {
+  assert.equal(lateProbe(1000, null, false), false)
+  for (const sent of [999, 1000, 1002, 1250]) {
+    assert.equal(lateProbe(sent, 1000, false), false)
+    assert.equal(lateProbe(sent, 1000, true), true)
+  }
+  assert.equal(lateProbe(1251, 1000, false), true)
+  assert.equal(lateProbe(1000, null, true), true)
 })

@@ -51,6 +51,12 @@ export function macProcesses(before) {
   }
 }
 
+// The page process can send one last probe while the dropped view shuts
+// down. Allow one probe interval, but never accept traffic after it drained.
+export function lateProbe(sent, closed, gone) {
+  return gone || (closed !== null && sent > closed + 250)
+}
+
 // The loopback probe sends one short masked text frame per timestamp.
 // A TCP read can contain part of a frame, several frames or a close.
 export function socketTicks(tick, close) {
