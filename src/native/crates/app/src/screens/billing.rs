@@ -6,7 +6,7 @@
 //! exchange-rate notice, never a request to relabel those cents.
 use super::{account::*, invitation, no_plan};
 use chrono::{DateTime, Local};
-use gpui::{Focusable, FontWeight, Role, div, rgb};
+use gpui::{Focusable, FontWeight, div, rgb};
 use ui::forms::{Action, Segment, SegmentStyle, segmented};
 
 fn n(v: &Value) -> i64 {
@@ -1006,7 +1006,7 @@ fn amounts(p: &mut Page, b: &Value, cx: &mut Ctx<Page>) -> View {
                 .when(!p.tight, |d| d.flex_1())
                 .min_w_0()
                 .child(line(label, 14., 24., p.p.ink).font_weight(FontWeight::SEMIBOLD))
-                .child(help.flex_grow())
+                .child(help.flex_grow(1.))
                 .child(
                     row()
                         .gap(px(12.))
@@ -1854,7 +1854,7 @@ fn plan(p: &Page, b: &Value, can: bool, cx: &Ctx<Page>) -> View {
         .gap_y(px(12.))
         .child(
             col()
-                .flex_grow()
+                .flex_grow(1.)
                 .flex_basis(px(256.))
                 .min_w_0()
                 .child(heading(p, title))
@@ -1980,7 +1980,7 @@ pub(super) fn panel(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     } else if p.data.get("billing").is_none() {
         if !p.busy && p.error.is_empty() {
             p.run(|api,acct|async move{
- let invites=async{tokio::time::timeout(std::time::Duration::from_secs(2),request!(r::get_incoming_organization_invitations())(api.clone(),acct.clone())).await.ok().and_then(Result::ok)};
+ let invites=async{tokio::time::timeout(std::time::Duration::from_secs(2),request!(r::get_incoming_organization_invitations())(api.clone(),acct.clone())).await.ok().and_then(client::api::Result::ok)};
  let bill=request!(r::get_billing())(api.clone(),acct.clone());
  let (billing,incoming)=tokio::join!(bill,invites);
  Ok(json!({"billing":billing.unwrap_or_else(|e|failure(e,"Your plan could not be loaded.")),"incoming":incoming}))
@@ -2220,4 +2220,89 @@ fn quotes_show_server_cents_and_currency() {
     for s in ["1", "+2", "2.0", "5", "", "-1"] {
         assert_eq!(whole(s, 2, 4), None)
     }
+}
+
+#[tokio::test]
+async fn scripted_checkout_and_requoted_change() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let api = Api::new(&format!("http://{}", server.local_addr().unwrap())).unwrap();
+    let task = std::thread::spawn(move || {
+        for (path, status, response) in [
+            (
+                "checkout",
+                "200 OK",
+                json!({"url":"https://example.invalid/test"}),
+            ),
+            (
+                "quote",
+                "200 OK",
+                json!({"atOnce":true,"due":875,"dueTotal":920,"dueTaxed":true,"recurring":1000,"recurringTotal":1050,"revision":12,"from":"2027-02-01T12:00:00Z"}),
+            ),
+            (
+                "change",
+                "409 Conflict",
+                json!({"error":{"message":"Price changed"}}),
+            ),
+            (
+                "quote",
+                "200 OK",
+                json!({"due":900,"dueTotal":945,"revision":13}),
+            ),
+        ] {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut buf = Vec::new();
+            loop {
+                let mut block = [0; 2048];
+                let read = stream.read(&mut block).unwrap();
+                assert_ne!(read, 0);
+                buf.extend_from_slice(&block[..read]);
+                if let Some((head, body)) = String::from_utf8_lossy(&buf).split_once("\r\n\r\n")
+                    && let Ok(v) = serde_json::from_str::<Value>(body)
+                {
+                    assert!(head.starts_with(&format!("POST /api/v1/billing/{path} ")));
+                    if path == "checkout" {
+                        assert_eq!(v["agreesToRenew"], true);
+                        assert_eq!(v["terms"]["version"], "1.0");
+                        assert_eq!(n(&v["seatAmount"]) * n(&v["seats"]), 2400)
+                    }
+                    if path == "change" {
+                        assert_eq!(v["quote"]["dueTotal"], 920);
+                        assert_eq!(v["quote"]["recurringTotal"], 1050);
+                        assert_eq!(v["quote"]["revision"], 12)
+                    }
+                    break;
+                }
+            }
+            write!(stream,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{response}",response.to_string().len()).unwrap();
+        }
+    });
+    let b = demo(true);
+    let order = checkout(&b, "month", 2, &json!(1), &consent(&b, "month", 2), |_| {
+        true
+    })
+    .unwrap();
+    let reply = r::post_billing_checkout(&Default::default())
+        .json(&order)
+        .send(&api)
+        .await
+        .unwrap();
+    assert_eq!(reply.url.as_deref(), Some("https://example.invalid/test"));
+    let mut c = json!({"planId":1,"period":"year","extraAgents":0});
+    let quote = || {
+        r::post_billing_quote(&Default::default())
+            .json(&json!({"planId":1,"period":"year","extraAgents":0}))
+    };
+    c["quote"] = serde_json::to_value(quote().send(&api).await.unwrap()).unwrap();
+    assert_eq!(due(&c["quote"]), "$8.75 + tax");
+    let result = attempt!(
+        r::post_billing_change(&Default::default()).json(&c),
+        "failed"
+    )(api.clone(), String::new())
+    .await;
+    let v: client::api::Result<Value> = result;
+    assert_eq!(v.unwrap()["code"], 409);
+    let q = quote().send(&api).await.unwrap();
+    assert_eq!(q.revision, Some(13));
+    task.join().unwrap();
 }
