@@ -109,8 +109,8 @@ fn date_control(
     let current = if inline {
         value.to_owned()
     } else {
-        let _ = p.field(key, title, value, cx);
-        p.value(key, cx)
+        let (field, _) = p.input_editor(key, title, value, ui::editor::Mode::Field, cx);
+        field.read(cx).value().trim().to_owned()
     };
     let open = p.choices.get("calendar").is_some_and(|k| k == key);
     let selected = current.parse::<NaiveDate>().ok();
@@ -261,7 +261,7 @@ fn date_control(
             .child(if direction == "pageup" { "‹" } else { "›" }),
         )
     }
-    let first = day.with_day(1).unwrap();
+    let first = day.with_day(1).expect("every month has a first day");
     let start = move_day(first, "home").unwrap_or(first);
     let mut calendar = col()
         .p(px(10.))

@@ -113,7 +113,7 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         ("mission", "Mission Description", 8),
         ("note", "Self-Learning Strategy", 6),
     ] {
-        let _ = p.input(
+        let (field, _) = p.input_editor(
             key,
             title,
             s(&data[if key == "note" {
@@ -124,7 +124,6 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             ui::editor::Mode::TextArea(rows),
             cx,
         );
-        let field = &p.fields[key];
         field.update(cx, |e, _| {
             e.unframed();
             e.inline = Some(ui::editor::Inline {
@@ -158,7 +157,7 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 .py(px(10.))
                 .bg(rgb(if p.dark { 0x09090b } else { p.p.stage }))
                 .in_focus(move |d| d.shadow(ui::theme::ring(ring, 2.)))
-                .child(field.clone()),
+                .child(field),
         );
         out = out.child(group);
     }
@@ -202,9 +201,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if gh["enabled"] == true || gl["enabled"] == true {
         tabs.push(("git", "Git Sync"))
     }
+    let selected = p.query("tab");
     let tab = tabs
         .iter()
-        .find(|t| t.0 == p.query("tab"))
+        .find(|t| t.0 == selected)
         .map_or("general", |t| t.0);
     let v = current["version"].as_i64().unwrap_or_default();
     let mut body = col().gap(px(16.));
@@ -425,7 +425,7 @@ fn file_deleted(p: &mut Page, skill: &str, path: &str, reply: Value) {
         p.choices.remove("path");
         p.fields.clear();
     }
-    let data = p.data.as_object_mut().unwrap();
+    let data = p.data.as_object_mut().expect("Page stores keyed records");
     data.remove(&format!("file-{skill}-{path}"));
     let key = format!("skill-{skill}");
     if reply["skill"].is_object() {

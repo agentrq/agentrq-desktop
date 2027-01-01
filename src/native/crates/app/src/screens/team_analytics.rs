@@ -127,7 +127,7 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
                 .child(icon(ui::icons::FILTERS, 14., p.quiet)),
             );
     } else {
-        tools = tools.child(tabs.take().unwrap())
+        tools = tools.children(tabs.take())
     }
     tools = tools.child(control(
         "Analytics",
@@ -136,10 +136,11 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
     ));
     if !ws.is_empty() {
         tools = tools.child(control("Skills", workspace_detail::SKILLS, path("skills")));
+        let workspace = ws.trim().to_lowercase();
         if let Some(group) = t.work.data.as_ref().and_then(|data| {
             list(data, "groups").iter().find(|g| {
                 g[1].as_str()
-                    .is_some_and(|name| name.to_lowercase() == ws.trim().to_lowercase())
+                    .is_some_and(|name| name.to_lowercase() == workspace)
             })
         }) && let Some(id) = group[0].as_str()
         {
