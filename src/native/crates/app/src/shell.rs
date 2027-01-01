@@ -85,6 +85,7 @@ enum Popup {
     Status,
     Help,
     Report,
+    Projects,
     New,
 }
 #[cfg(feature = "preview")]
@@ -1196,6 +1197,23 @@ impl Desktop {
             Popup::Find | Popup::New | Popup::Workspaces | Popup::Machines => {
                 panel = panel.child("Loading…")
             }
+            Popup::Projects => {
+                let left = if w.viewport_size().width < px(1024.) {
+                    16.
+                } else if self.collapsed {
+                    72.
+                } else {
+                    264.
+                };
+                return column().absolute().inset_0().pl(px(left)).pt(px(174.)).child(
+                    panel.w(px(240.)).rounded(px(12.)).p(px(4.))
+                    .child(text("Projects is part of AgentRQ Pro: plan your team's work in projects and issues.",12.,20.,p.quiet).whitespace_normal().px(px(8.)).py(px(6.)))
+                    .child(button("pro-mail","Ask about AgentRQ Pro",p,cx,|t,_,cx|{
+                        t.dismiss();
+                        cx.open_url("mailto:license@agentrq.com?subject=AgentRQ%20Pro%3A%20projects&body=Hi%20AgentRQ%20team%2C%0A%0AWe%20would%20like%20to%20use%20projects%20on%20our%20server.%20Please%20tell%20us%20about%20AgentRQ%20Pro.%0A%0AThanks!")
+                    }).px(px(8.)).py(px(6.)).child("Ask about AgentRQ Pro"))
+                );
+            }
             Popup::Report => return self.report_dialog(scope, p, w, cx),
             Popup::Help => {
                 for line in [
@@ -1383,9 +1401,15 @@ impl Render for Desktop {
         if self.demo || self.connection.signed {
             self.sync_guest(w, cx);
         }
-        let sidebar = if compact { self.menu } else { !self.collapsed };
-        let narrow =
-            width - if sidebar { 256. } else { 0. } - if compact { 0. } else { 34. } < 768.;
+        let sidebar = !compact || self.menu;
+        let sidebar_width = if !sidebar {
+            0.
+        } else if !compact && self.collapsed {
+            64.
+        } else {
+            256.
+        };
+        let narrow = width - sidebar_width - if compact { 0. } else { 34. } < 768.;
         let focus = self
             .focus
             .get_or_insert_with(|| {
@@ -1648,7 +1672,7 @@ impl Render for Desktop {
             if let Some(panel) = &self.guest {
                 panel.update(cx, |panel, cx| {
                     panel.layout(
-                        if sidebar { 256. } else { 0. },
+                        sidebar_width,
                         self.popup.is_some()
                             || self.menu
                             || self.commands.is_some()
@@ -1666,7 +1690,7 @@ impl Render for Desktop {
                         cx.notify();
                     }),
                 ));
-            } else if compact || self.collapsed {
+            } else if compact {
                 // Keep the floating button clear of both the native guest and
                 // composer controls. Center under the conversation when it fits.
                 let mut room = width;
@@ -1686,11 +1710,7 @@ impl Render for Desktop {
                         .justify_center()
                         .child(
                             button("menu", "Menu", p, cx, move |this, _, _| {
-                                if compact {
-                                    this.menu = !this.menu
-                                } else {
-                                    this.collapsed = false
-                                }
+                                this.menu = !this.menu
                             })
                             .debug_selector(|| "floating-menu".into())
                             .aria_label(if self.menu { "Close menu" } else { "Menu" })

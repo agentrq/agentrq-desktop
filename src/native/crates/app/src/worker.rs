@@ -73,6 +73,7 @@ pub enum Update {
         crate::drafts::Drafts,
         Option<&'static str>,
         Vec<String>,
+        Option<Vec<String>>,
     ),
     SignedOut(bool),
     Clock(String),
@@ -323,6 +324,7 @@ async fn run(
                 drafts,
                 landing,
                 user.addons.unwrap_or_default(),
+                user.linked_addons,
             ))
             .await;
         let next = online(

@@ -1166,7 +1166,7 @@ impl Desktop {
                 }))
             }
         }
-        if w.viewport_size().width < px(1024.) || self.collapsed {
+        if w.viewport_size().width < px(1024.) {
             page = page.pb(px(56.));
         }
         if let Some(doc) = doc {

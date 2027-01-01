@@ -530,7 +530,7 @@ impl Desktop {
             .gap(px(12.))
             .px(px(8.))
             .py(px(16.));
-        let floating_menu = compact || self.collapsed;
+        let floating_menu = compact;
         for (i, (_, title, color)) in LANES.into_iter().enumerate() {
             if i == 0 && chat {
                 continue;

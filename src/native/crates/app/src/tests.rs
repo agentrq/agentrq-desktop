@@ -798,3 +798,15 @@ fn floating_menu_stays_clear_of_the_native_panel(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui::test]
+fn folded_sidebar_keeps_navigation_and_expands(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(ROUTE.into(), true, false));
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    for (name, folded) in [("collapse-sidebar", true), ("expand-sidebar", false)] {
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let bounds = cx.debug_bounds(name).unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.update(|_, cx| assert_eq!(app.read(cx).collapsed, folded));
+    }
+}

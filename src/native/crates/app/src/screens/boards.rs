@@ -203,7 +203,7 @@ impl Desktop {
     fn chat_width(&self, window: f32) -> f32 {
         split_width(
             self.pages.chat_width.unwrap_or(480.),
-            window - if self.collapsed { 0. } else { 256. },
+            window - if self.collapsed { 64. } else { 256. },
         )
     }
     fn remember_width(&self) {

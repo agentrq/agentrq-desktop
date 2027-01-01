@@ -1094,13 +1094,11 @@ impl Desktop {
             )
             .gap(px(20.))
             .px(px(16.))
-            .pb(px(
-                if w.viewport_size().width < px(1024.) || self.collapsed {
-                    56.
-                } else {
-                    40.
-                },
-            ))
+            .pb(px(if w.viewport_size().width < px(1024.) {
+                56.
+            } else {
+                40.
+            }))
             .flex_none()
             .child(
                 (if size >= 1136. {

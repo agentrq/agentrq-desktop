@@ -74,7 +74,7 @@ impl Desktop {
         let narrow = w.viewport_size().width < px(1024.);
         let mut page = column()
             .p(px(if narrow { 24. } else { 16. }))
-            .when(narrow || self.collapsed, |page| page.pb(px(56.)))
+            .when(narrow, |page| page.pb(px(56.)))
             .flex_none()
             .gap(px(24.))
             .child(bar);

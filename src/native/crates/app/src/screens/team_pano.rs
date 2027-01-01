@@ -71,13 +71,15 @@ impl Desktop {
                 )
             }
         }
-        let mut body = column().flex_none().px(px(16.)).pb(px(
-            if w.viewport_size().width < px(1024.) || self.collapsed {
-                56.
-            } else {
-                40.
-            },
-        ));
+        let mut body =
+            column()
+                .flex_none()
+                .px(px(16.))
+                .pb(px(if w.viewport_size().width < px(1024.) {
+                    56.
+                } else {
+                    40.
+                }));
         if let Some(err) = &state.error {
             body = body.child(chip("retry", format!("{err}   Retry"), p, cx, |t, _, _| {
                 t.pages.refresh()

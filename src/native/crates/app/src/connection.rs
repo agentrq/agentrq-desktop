@@ -36,6 +36,7 @@ pub(super) struct Connection {
     pub(super) offline: bool,
     pub(super) resuming: HashSet<String>,
     pub(super) addons: Vec<String>,
+    pub(super) linked_addons: Option<Vec<String>>,
     resume: Option<(String, String)>,
     pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
@@ -216,12 +217,13 @@ impl Desktop {
                 self.connection.busy = false;
                 self.toast = message;
             }
-            Update::Signed(name, api, id, drafts, landing, addons) => {
+            Update::Signed(name, api, id, drafts, landing, addons, linked) => {
                 self.connection.offline = false;
                 self.connection.password.clear();
                 self.connection.signup = false;
                 self.connection.invited = false;
                 self.connection.addons = addons;
+                self.connection.linked_addons = linked;
                 self.connection.drafts = drafts;
                 cx.set_global(terminal::SessionClient(api));
                 if let Some((profile, path)) = self.connection.resume.take()
@@ -638,6 +640,7 @@ fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
             Drafts::start(local, events.clone()),
             None,
             vec![],
+            None,
         )
     };
     for (id, value) in [("first", "unfinished"), ("second", "independent")] {

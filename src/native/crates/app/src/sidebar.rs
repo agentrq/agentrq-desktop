@@ -275,8 +275,29 @@ fn selected_section_tracks_descendants_without_matching_similar_ids() {
     assert!(!section("/tasks/active/w/t", "/tasks/active"));
 }
 
+fn pro_projects(linked: Option<&[String]>) -> bool {
+    linked.is_some_and(|entries| !entries.iter().any(|v| v == "projects"))
+}
+#[std::prelude::v1::test]
+fn project_note_only_on_servers_known_to_lack_projects() {
+    assert!(!pro_projects(None));
+    assert!(!pro_projects(Some(&["projects".into()])));
+    assert!(pro_projects(Some(&["teams".into()])));
+    assert!(pro_projects(Some(&[])));
+}
 impl Desktop {
     pub(super) fn sidebar(&mut self, p: Palette, window: &Window, cx: &Context<Self>) -> Div {
+        let folded = self.collapsed && window.viewport_size().width >= px(1024.);
+        let team_mode = !self.team().is_empty();
+        let pro = pro_projects(self.connection.linked_addons.as_deref());
+        let projects = || {
+            button("projects-pro","Projects",p,cx,|t,_,_|{
+            t.popup=if t.popup==Some(Popup::Projects){None}else{Some(Popup::Projects)}
+        }).aria_expanded(self.popup==Some(Popup::Projects)).h(px(28.)).px(px(8.)).gap(px(10.)).mt(px(2.))
+            .child(icon(r#"<path transform="scale(1.5)" stroke-width="1" d="M3 1.5H8A1.5 1.5 0 0 1 8 4.5H3A1.5 1.5 0 0 1 3 1.5Z M7 6.5H13A1.5 1.5 0 0 1 13 9.5H7A1.5 1.5 0 0 1 7 6.5Z M5 11.5H9A1.5 1.5 0 0 1 9 14.5H5A1.5 1.5 0 0 1 5 11.5Z"/>"#,16.,p.quiet))
+            .when(!folded,|d|d.child("Projects").child(fill()).child(text("Pro",9.,14.,p.quiet).border_1().border_color(rgb(p.line)).px(px(4.))))
+            .when(folded,|d|d.justify_center().tooltip(move|_,cx|cx.new(|_|Tooltip("Projects".into(),p)).into()))
+        };
         let link = |name: &'static str, path: &str, svg: &'static str| {
             let active = section(&self.path, path);
             let path = path.to_owned();
@@ -290,8 +311,81 @@ impl Desktop {
             .mt(px(2.))
             .when(active, |d| d.bg(rgb(p.line)).text_color(rgb(p.accent)))
             .child(icon(svg, 16., if active { p.accent } else { p.quiet }))
-            .child(name)
+            .when(!folded, |d| d.child(name))
+            .when(folded, |d| {
+                d.justify_center()
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into(), p)).into())
+            })
         };
+        if folded {
+            let action =
+                |id: &'static str,
+                 label: &'static str,
+                 svg: &'static str,
+                 act: fn(&mut Desktop, &mut Window, &mut Context<Desktop>)| {
+                    button(id, label, p, cx, act)
+                        .justify_center()
+                        .h(px(30.))
+                        .child(icon(svg, 16., p.quiet))
+                        .tooltip(move |_, cx| cx.new(|_| Tooltip(label.into(), p)).into())
+                };
+            return column()
+                .w(px(64.))
+                .h_full()
+                .flex_none()
+                .px(px(8.))
+                .py(px(16.))
+                .gap(px(8.))
+                .child(row().justify_center().child(icon(LOGO, 24., p.button)))
+                .child(
+                    action(
+                        "expand",
+                        "Expand sidebar",
+                        r#"<path stroke-width="1.5" d="m9 5 7 7-7 7"/>"#,
+                        |t, _, _| t.collapsed = false,
+                    )
+                    .debug_selector(|| "expand-sidebar".into()),
+                )
+                .child(
+                    column()
+                        .id("folded-nav")
+                        .role(Role::Navigation)
+                        .aria_label("Workspace navigation")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(action("unfold", "Workspaces", VIEWS_ICON, |t, _, _| {
+                            t.collapsed = false
+                        }))
+                        .child(link("Pano", &format!("{}/pano", self.team()), PANO))
+                        .when(pro, |d| d.child(projects()))
+                        .child(link(
+                            "Tasks",
+                            &format!("{}/tasks/active", self.team()),
+                            TASKS,
+                        ))
+                        .when(!team_mode, |d| {
+                            d.child(link("Analytics", "/analytics", STATS))
+                                .child(link("Events", "/events", EVENTS))
+                                .child(link("Workflows", "/workflows", FLOW))
+                                .child(link("Machines", "/machines", MACHINE))
+                        }),
+                )
+                .child(action(
+                    "report",
+                    "Report an issue",
+                    r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/>"#,
+                    |t, w, cx| t.open_report(ui::theme::palette(t.dark), w, cx),
+                ))
+                .child(
+                    button("account", "Account menu", p, cx, |t, _, _| {
+                        t.popup = Some(Popup::Profile)
+                    })
+                    .justify_center()
+                    .h(px(28.))
+                    .child(ui::rows::avatar(&self.account, p, 16., None)),
+                );
+        }
         let group = |s| {
             row()
                 .px(px(8.))
@@ -318,6 +412,8 @@ impl Desktop {
                             t.collapsed = true
                         }
                     })
+                    .debug_selector(|| "collapse-sidebar".into())
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip("Collapse sidebar".into(), p)).into())
                     .child(icon(BACK, 16., p.quiet)),
                 )
             });
@@ -362,12 +458,11 @@ impl Desktop {
                 .pr(px(3.))
                 .child(icon(DOWN, 14., p.quiet)),
             );
-        let team_mode = !self.team().is_empty();
         let scroll = self.scrolls.entry("navigation".into()).or_default();
         let top = -ui::scale::units(scroll.offset().y);
         let bottom = top + ui::scale::units(window.viewport_size().height);
         // Overview, three links and the workspace heading precede the groups.
-        let mut y = 40. + if team_mode { 2. } else { 3. } * 30. + 36.;
+        let mut y = 40. + (if team_mode { 2. } else { 3. } + if pro { 1. } else { 0. }) * 30. + 36.;
         let mut skipped = 0.;
         let mut nav = div()
             .id("navigation")
@@ -383,6 +478,7 @@ impl Desktop {
                     .h(px(40.)),
             )
             .child(link("Pano", &format!("{}/pano", self.team()), PANO))
+            .when(pro, |d| d.child(projects()))
             .child(link(
                 "Tasks",
                 &format!("{}/tasks/active", self.team()),
