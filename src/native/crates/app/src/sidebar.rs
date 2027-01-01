@@ -133,7 +133,7 @@ pub(super) fn family<'a>(spaces: &'a [Space], id: &str) -> Vec<&'a Space> {
 }
 
 #[test]
-fn family_tab_order() {
+fn family_order_by_name() {
     let mut board = Board::default();
     assert!(family(&board.spaces, "none").is_empty());
     for (id, parent) in [("z", "a"), ("b", "a"), ("a", ""), ("x", "missing")] {
@@ -245,6 +245,18 @@ fn selected_section_tracks_descendants_without_matching_similar_ids() {
         "/teams/a/tasks/active"
     ));
     assert!(!section("/tasks/active/w/t", "/tasks/active"));
+}
+
+fn agent_status(space: &Space, tone: Tone, p: Palette) -> Stateful<Div> {
+    let (color, status) = dot(space, tone, p);
+    div()
+        .id("agent-status")
+        .size(px(6.))
+        .rounded_full()
+        .bg(rgb(color))
+        .role(Role::Status)
+        .aria_label(status)
+        .tooltip(ui::tooltip::title(status))
 }
 
 fn workspace_icon(space: &Space, fork: bool, size: f32, p: Palette) -> Div {
@@ -569,13 +581,17 @@ impl Desktop {
                             d.group_hover("workspace-row", |s| s.opacity(0.))
                         })
                         .child(match tone {
-                            Tone::Ongoing => ui::motion::spin(icons::mark(tone, p, 0, false)),
+                            Tone::Idle if fork => agent_status(w, tone, p).into_any_element(),
+                            Tone::Ongoing => {
+                                ui::motion::spin(icons::mark(tone, p, 0, false)).into_any_element()
+                            }
                             Tone::Stalled => ui::motion::pulse(
                                 icons::mark(tone, p, 0, false),
                                 ui::motion::PULSE_MS,
                                 0.5,
-                            ),
-                            _ => icons::mark(tone, p, 0, false).into(),
+                            )
+                            .into_any_element(),
+                            _ => icons::mark(tone, p, 0, false).into_any_element(),
                         }),
                     cx.listener(move |t, _, _, cx| {
                         t.visit(path.clone());

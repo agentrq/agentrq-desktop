@@ -10,8 +10,6 @@ use gpui::MouseButton;
 pub(super) struct TitleBar {
     pub mac: bool,
     pub backdrop: Option<gpui::Rgba>,
-    pub active: Option<(String, usize, gpui::Pixels)>,
-    pub scroll: ScrollHandle,
     pub lights: Option<gpui::Pixels>,
 }
 
@@ -52,108 +50,6 @@ fn page_title(path: &str) -> String {
     .into()
 }
 
-#[derive(Debug)]
-struct Tab {
-    id: String,
-    label: String,
-    title: String,
-    fork: bool,
-    tone: Tone,
-    online: bool,
-    path: String,
-}
-
-fn tabs(spaces: &[Space], tasks: &[Task], current: &str, team: &str) -> Vec<Tab> {
-    let family = sidebar::family(spaces, current);
-    let Some(&parent) = family.first() else {
-        return vec![];
-    };
-    family
-        .into_iter()
-        .map(|s| {
-            let label = if s.id == parent.id {
-                sidebar::sidebar_name(&s.name)
-            } else {
-                sidebar::short_name(s, parent)
-            };
-            let (task, activity) = if let Some(o) = &s.overview {
-                (o.current.as_ref(), o.activity)
-            } else {
-                let current = ["ongoing", "blocked"].into_iter().find_map(|status| {
-                    tasks
-                        .iter()
-                        .find(|t| t.key.space == s.id && t.status == status)
-                });
-                (current, current.map(Task::tone))
-            };
-            let (tone, status) = match activity {
-                _ if s.asking => (Tone::Pending, "Waiting for you in its terminal"),
-                Some(Tone::Ongoing) if !s.connected => (Tone::Stalled, "Task ongoing"),
-                Some(tone) => (tone, tone.label()),
-                None if s.connected => (Tone::Idle, "Agent Online"),
-                None => (Tone::Idle, "Agent Offline"),
-            };
-            let fork = !s.parent.is_empty();
-            let mut path = format!("{team}/workspaces/{}", s.id);
-            if fork && let Some(task) = task {
-                path.push_str(&format!("/tasks/{}", task.key.id));
-            }
-            Tab {
-                id: s.id.clone(),
-                label,
-                title: format!("{} · {status}", s.name),
-                fork,
-                tone,
-                online: s.connected,
-                path,
-            }
-        })
-        .collect()
-}
-
-fn dot(tab: &Tab, p: Palette) -> gpui::AnyElement {
-    let (color, glow) = match tab.tone {
-        Tone::Idle if tab.online => (
-            if p.stage == theme::DARK.stage {
-                0x05df72
-            } else {
-                0x00c950
-            },
-            0x22c55e66,
-        ),
-        Tone::Idle => (
-            if p.stage == theme::DARK.stage {
-                0x52525c
-            } else {
-                0xd1d5dc
-            },
-            0,
-        ),
-        Tone::Pending => (0xfdc700, 0xfacc1566),
-        Tone::Blocked | Tone::Stalled => (0xfb2c36, 0xef444466),
-        _ => (tab.tone.color(p), 0x22c55e66),
-    };
-    let mark = div()
-        .flex_none()
-        .rounded_full()
-        .size(px(6.))
-        .when(!matches!(tab.tone, Tone::Ongoing | Tone::Stalled), |d| {
-            d.bg(rgb(color))
-        })
-        .when(glow != 0, |d| {
-            d.shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(0.), rgba(glow).into())
-                    .blur_radius(px(if tab.tone == Tone::Idle { 3. } else { 4. })),
-            ])
-        });
-    if matches!(tab.tone, Tone::Ongoing | Tone::Stalled) {
-        mark.child(ui::motion::pulse_dot(6., color))
-            .into_any_element()
-    } else {
-        mark.into_any_element()
-    }
-}
-
 // GPUI focuses a button on mouse down and marks the event handled before
 // it reaches the drag region. Gaps and text leave the default action intact.
 fn control(button: Stateful<Div>, label: String) -> Stateful<Div> {
@@ -161,217 +57,81 @@ fn control(button: Stateful<Div>, label: String) -> Stateful<Div> {
 }
 
 impl Desktop {
-    /// The open tab runs into the card below it. The card is painted after the
-    /// bar, which reading order needs, so its top border would cut the tab off:
-    /// paint that one row again between the tab's own side borders.
-    pub(super) fn tab_seam(
-        &self,
-        surface: u32,
-        bar: gpui::Pixels,
-    ) -> Option<impl IntoElement + use<>> {
-        let index = self.titlebar.active.as_ref()?.1;
-        let scroll = self.titlebar.scroll.clone();
-        Some(
-            gpui::canvas(
-                |_, _, _| (),
-                move |_, _, w, _| {
-                    let Some(tab) = scroll.bounds_for_item(index) else {
-                        return;
-                    };
-                    let strip = scroll.bounds();
-                    let left = (tab.left() + scroll.offset().x + px(1.)).max(strip.left());
-                    let right = (tab.right() + scroll.offset().x - px(1.)).min(strip.right());
-                    if left < right {
-                        w.paint_quad(gpui::fill(
-                            gpui::Bounds::from_corners(
-                                gpui::point(left, bar),
-                                gpui::point(right, bar + px(1.)),
-                            ),
-                            rgb(surface),
-                        ));
-                    }
-                },
-            )
-            .absolute()
-            .size_full(),
-        )
+    fn window_title(&self, route: &router::Route) -> String {
+        if !self.demo && !self.connection.signed {
+            return self.login_title().to_owned();
+        }
+        if route.main == "V026" || route.chat == Some("V026") {
+            return Key::from_path(&self.path)
+                .and_then(|key| self.search_tasks().iter().find(|t| t.key == key))
+                .map(|task| task.title.trim())
+                .filter(|title| !title.is_empty())
+                .unwrap_or("Task")
+                .to_owned();
+        }
+        if let Some(id) = &route.workspace
+            && route.pattern.contains("/workspaces/:id")
+        {
+            let spaces = if self.demo || self.team().is_empty() {
+                &self.board.spaces
+            } else {
+                &self.connection.team_spaces
+            };
+            let name = self
+                .work
+                .workspace_name(&self.path)
+                .or_else(|| spaces.iter().find(|s| s.id == *id).map(|s| s.name.as_str()))
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("Workspace");
+            if route.main == "V027" {
+                let action = if route.pattern.ends_with("/edit") {
+                    "Edit"
+                } else {
+                    "New"
+                };
+                return format!("{action} Task | {name}");
+            }
+            return name.to_owned();
+        }
+        page_title(&self.path)
     }
 
     pub(super) fn title_bar(
         &mut self,
         route: &router::Route,
         public: bool,
-        surface: u32,
         p: Palette,
-        w: &Window,
+        _w: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let covered = self.titlebar.backdrop.is_some();
         let p = if covered { theme::palette(true) } else { p };
-        let current = route.workspace.as_deref().filter(|_| !public);
-        let family = current
-            .map(|id| {
-                if self.team().is_empty() || self.demo {
-                    tabs(&self.board.spaces, &self.board.tasks, id, self.team())
-                } else {
-                    tabs(
-                        &self.connection.team_spaces,
-                        &self.connection.team_tasks,
-                        id,
-                        self.team(),
-                    )
-                }
-            })
-            .unwrap_or_default();
         let height = px(40.).max(gpui::px(36.));
         if self.titlebar.lights != Some(height) {
             self.titlebar.lights = Some(height);
             #[cfg(target_os = "macos")]
-            w.set_traffic_light_position(traffic_lights(height));
+            _w.set_traffic_light_position(traffic_lights(height));
         }
-        let width = w.viewport_size().width;
-        let expanded = width >= px(1024.) && !self.collapsed;
-        let mut left = px(80.).max(gpui::px(80.));
-        let middle = if let Some(parent) = family.first() {
-            if expanded {
-                left = left.max(px(264.));
-            }
-            let active = family
-                .iter()
-                .position(|t| Some(t.id.as_str()) == current)
-                .unwrap();
-            // Keep the 80 pt traffic-light inset fixed while scrolling. The
-            // other end reserves three 28 pt controls, their gaps and padding.
-            let strip_width = (width - left - px(3. * (28. + 12.) + 12.)).max(px(0.));
-            let key = (family[active].id.clone(), active, strip_width);
-            if self.titlebar.active.as_ref() != Some(&key) {
-                self.titlebar.scroll.scroll_to_item(active);
-                self.titlebar.active = Some(key);
-            }
-            let parent = (self.team().is_empty() && !parent.fork).then(|| {
-                (
-                    parent.id.clone(),
-                    format!("Fork {}", self.board.space(&parent.id).unwrap().name),
-                )
-            });
-            let mut nav = row()
-                .id("workspace-tabs")
-                .role(Role::TabList)
-                .aria_label("Workspace and its forks")
-                .min_w_0()
-                .overflow_x_scroll()
-                .overflow_y_hidden()
-                .track_scroll(&self.titlebar.scroll)
-                .gap(px(4.))
-                .items_end()
-                .pt(px(8.))
-                .mb(px(-1.));
-            let count = family.len();
-            for (index, tab) in family.into_iter().enumerate() {
-                let selected = index == active;
-                let ink = if selected {
-                    if self.dark { 0xffffff } else { p.ink }
-                } else if covered {
-                    0xd4d4d8
-                } else {
-                    p.quiet
-                };
-                let mark = dot(&tab, p);
-                let target = tab.path;
-                let scroll = self.titlebar.scroll.clone();
-                let item = button(
-                    format!("workspace-tab-{}", tab.id),
-                    tab.title.clone(),
-                    // A wash on the open tab would part it from the card.
-                    p.selectable(selected, theme::Interaction::Button),
-                    cx,
-                    move |t, _, _| {
-                        if !selected {
-                            t.visit(target.clone());
-                        }
-                    },
-                )
-                .role(Role::Tab)
-                .on_key_down(ui::rows::tab_arrows(index, count))
-                .aria_selected(selected)
-                .on_action(move |_: &ui::scale::Reveal, w, _| {
-                    scroll.scroll_to_item(index);
-                    w.refresh();
-                })
-                .max_w(px(192.).min(strip_width))
-                .px(px(12.))
-                .gap(px(6.))
-                .text_color(rgb(ink))
-                .when(selected && !covered, |d| {
-                    d.h(px(32.))
-                        .rounded_b_none()
-                        .border_1()
-                        .border_b_0()
-                        .border_color(rgb(p.line))
-                        .bg(rgb(surface))
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!selected || covered, |d| d.h(px(28.)).mb(px(2.)))
-                .when(selected && covered, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .child(mark)
-                .when(tab.fork, |d| {
-                    d.child(div().ml(px(-2.)).flex_none().opacity(0.7).child(icon(
-                        icons::FORK,
-                        12.,
-                        ink,
-                    )))
-                })
-                .child(div().min_w_0().truncate().child(tab.label));
-                nav = nav.child(control(item, tab.title));
-            }
-            if let Some((id, label)) = parent {
-                let index = count;
-                let scroll = self.titlebar.scroll.clone();
-                let plus = button("fork-tab", label.clone(), p, cx, move |t, _, cx| {
-                    t.fork_from_tab(&id, cx)
-                })
-                .on_action(move |_: &ui::scale::Reveal, w, _| {
-                    scroll.scroll_to_item(index);
-                    w.refresh();
-                })
-                .size(px(28.))
-                .ml(px(2.))
-                .mb(px(2.))
-                .justify_center()
-                .child(icon(PLUS, 14., p.muted));
-                nav = nav.child(control(plus, label));
-            }
-            fill()
-                .flex()
-                .h_full()
-                .items_end()
-                .child(nav)
-                .into_any_element()
-        } else {
-            self.titlebar.active = None;
-            let title = if !self.demo && !self.connection.signed {
-                self.login_title().to_owned()
+        let left = px(80.).max(gpui::px(80.));
+        let title = self.window_title(route);
+        let middle = text(
+            title.clone(),
+            12.,
+            16.,
+            if self.dark || covered {
+                0xd4d4d8
             } else {
-                page_title(&self.path)
-            };
-            text(
-                title.clone(),
-                12.,
-                16.,
-                if self.dark || covered {
-                    0xd4d4d8
-                } else {
-                    0x4a5565
-                },
-            )
-            .id("window-title")
-            .tooltip(ui::tooltip::title(title))
-            .flex_1()
-            .min_w_0()
-            .font_weight(FontWeight::SEMIBOLD)
-            .truncate()
-            .into_any_element()
-        };
+                0x4a5565
+            },
+        )
+        .id("window-title")
+        .debug_selector(|| "window-title".into())
+        .tooltip(ui::tooltip::title(title))
+        .flex_1()
+        .min_w_0()
+        .font_weight(FontWeight::SEMIBOLD)
+        .truncate();
         let round = |b: Stateful<Div>, label: String| {
             control(b, label)
                 .size(px(28.))
@@ -639,34 +399,52 @@ mod tests {
     }
 
     #[test]
-    fn family_is_ordered_by_name_and_only_current_fork_tasks_are_opened() {
-        let mut b = Board::demo();
-        assert!(tabs(&b.spaces, &b.tasks, "none", "").is_empty());
-        b.spaces[2].name = "Observatory-2".into();
-        b.spaces[1].name = "Observatory-10".into();
-        b.spaces[3].name = "Other".into();
-        b.spaces[1].overview = Some(Overview {
-            activity: Some(Tone::Pending),
-            next: Some(b.tasks[1].clone()),
-            ..Default::default()
-        });
-        let items = tabs(&b.spaces, &b.tasks, "w2", "/teams/red");
+    fn workspace_and_task_titles_follow_the_current_record() {
+        for (path, expected) in [
+            ("/workspaces/w0", "Observatory"),
+            ("/workspaces/w2?filter=all", "Observatory-east"),
+            ("/workspaces/w0/tasks/new", "New Task | Observatory"),
+            (
+                "/workspaces/w2/tasks/t2/edit",
+                "Edit Task | Observatory-east",
+            ),
+            ("/workspaces/w2/tasks/t2", "Review the catalogue"),
+            ("/tasks/active/w3/t3?x#y", "Verify timestamps"),
+            ("/teams/sky/tasks/active/w3/t3", "Verify timestamps"),
+            ("/kanban/chat/w3/t3", "Verify timestamps"),
+            (
+                "/workspaces/w0/board/chat/t0",
+                "Compare nightly observations",
+            ),
+            ("/tasks/active", "Active Tasks"),
+            ("/workspaces/unknown", "Workspace"),
+            ("/tasks/active/w0/t3", "Task"),
+        ] {
+            let d = Desktop::new(path.into(), true, false);
+            assert_eq!(d.window_title(&router::resolve(path)), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn team_titles_update_without_using_personal_records() {
+        let path = "/teams/sky/workspaces/w0/tasks/t0";
+        let mut d = Desktop::new(path.into(), false, false);
+        d.connection.signed = true;
+        d.board = Board::demo();
+        let route = router::resolve(path);
+        assert_eq!(d.window_title(&route), "Task");
+        let mut task = d.board.tasks[0].clone();
+        task.title = "Team review".into();
+        d.connection.team_tasks.push(task);
+        assert_eq!(d.window_title(&route), "Team review");
+        d.path = "/teams/sky/workspaces/w0".into();
+        let mut space = d.board.spaces[0].clone();
+        space.name = "Shared observations".into();
+        d.connection.team_spaces.push(space);
         assert_eq!(
-            items.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(),
-            ["observatory", "2", "10", "south", "other"]
+            d.window_title(&router::resolve(&d.path)),
+            "Shared observations"
         );
-        assert_eq!(items[0].path, "/teams/red/workspaces/w0");
-        assert_eq!(items[1].path, "/teams/red/workspaces/w2/tasks/t2");
-        assert_eq!(items[1].tone, Tone::Stalled);
-        assert_eq!(items[2].path, "/teams/red/workspaces/w1");
-        assert_eq!(items[2].tone, Tone::Pending);
-        assert!(items[3].title.ends_with("Agent Online"));
-        assert!(items[4].title.ends_with("Waiting for you in its terminal"));
-        b.spaces.remove(0);
-        let lone = tabs(&b.spaces, &[], "w2", "");
-        assert_eq!(lone.len(), 1);
-        assert!(lone[0].fork && lone[0].title.ends_with("Agent Offline"));
-        assert_eq!(lone[0].label, "observatory-2");
     }
 
     #[test]
@@ -679,50 +457,19 @@ mod tests {
     }
 
     #[gpui::test]
-    fn narrow_tabs_keep_the_open_fork_between_window_controls(cx: &mut gpui::TestAppContext) {
+    fn long_titles_leave_room_for_window_controls(cx: &mut gpui::TestAppContext) {
         let (app, cx) = cx.add_window_view(|_, _| {
-            let mut t = Desktop::new("/tasks/active/w3/t3".into(), true, false);
+            let mut t = Desktop::new("/tasks/active/w1/t1".into(), true, false);
             t.titlebar.mac = true;
-            t.board
-                .spaces
-                .iter_mut()
-                .find(|s| s.id == "w3")
-                .unwrap()
-                .name = "Observatory-West-with-a-very-long-workspace-name".into();
             t
         });
-        for width in [420., 360., 420.] {
+        for width in [420., 360.] {
             cx.simulate_resize(gpui::size(px(width), px(680.)));
-            cx.update(|w, cx| {
-                w.draw(cx).clear(cx);
-                let bar = &app.read(cx).titlebar;
-                let scroll = &bar.scroll;
-                let strip = scroll.bounds();
-                let active = scroll
-                    .bounds_for_item(bar.active.as_ref().unwrap().1)
-                    .unwrap();
-                assert!(strip.left() >= gpui::px(80.));
-                assert!(strip.right() <= px(width - 132.));
-                assert!(active.left() + scroll.offset().x >= strip.left());
-                assert!(active.right() + scroll.offset().x <= strip.right());
-            });
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            let title = cx.debug_bounds("window-title").unwrap();
+            assert_eq!(title.left(), px(80.));
+            assert_eq!(title.right(), px(width - 132.));
         }
-    }
-
-    #[gpui::test]
-    fn overlay_controls_work_and_the_selected_fork_scrolls_into_view(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let (app, cx) = cx.add_window_view(|_, _| {
-            let mut t = Desktop::new("/tasks/active/w3/t3".into(), true, false);
-            t.titlebar.mac = true;
-            t
-        });
-        cx.simulate_resize(gpui::size(px(420.), px(680.)));
-        cx.update(|w, cx| {
-            w.draw(cx).clear(cx);
-            assert!(app.read(cx).titlebar.scroll.offset().x < px(0.));
-        });
         cx.simulate_resize(gpui::size(px(1050.), px(720.)));
         cx.update(|w, cx| w.draw(cx).clear(cx));
         for (x, popup) in [(944., Popup::ProfileCard), (1024., Popup::WindowMenu)] {
@@ -737,18 +484,8 @@ mod tests {
                 w.draw(cx).clear(cx);
             });
         }
-        cx.simulate_click(gpui::point(px(288.), px(23.)), Default::default());
-        cx.update(|w, cx| {
-            assert_eq!(app.read(cx).path, "/workspaces/w0");
-            w.draw(cx).clear(cx);
-        });
-        cx.simulate_keystrokes("tab");
-        cx.update(|w, cx| w.draw(cx).clear(cx));
-        cx.simulate_keystrokes("enter");
-        cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse("enter").unwrap(),
-        });
-        cx.update(|_, cx| assert_eq!(app.read(cx).path, "/workspaces/w2/tasks/t2"));
+        cx.simulate_click(gpui::point(px(984.), px(20.)), Default::default());
+        cx.update(|_, cx| assert!(app.read(cx).panel));
     }
 }
 
@@ -984,15 +721,15 @@ fn frame_menu_accepts_mouse_mnemonics_and_arrow_keys(cx: &mut gpui::TestAppConte
 fn backdrop_reaches_the_top_and_leaves_with_its_owner(cx: &mut gpui::TestAppContext) {
     let (events, _inbox) = system::channel();
     cx.update(|cx| cx.set_global(events));
-    for mac in [true, false] {
+    for (mac, dark) in [(true, false), (true, true), (false, false), (false, true)] {
         let (app, view) = cx.add_window_view(|_, _| {
-            let mut d = Desktop::new("/workspaces/w0".into(), true, false);
+            let mut d = Desktop::new("/workspaces/w0".into(), true, dark);
             d.titlebar.mac = mac;
             d
         });
         view.simulate_resize(gpui::size(px(1050.), px(720.)));
         // Composite the actual painted backgrounds in an empty column. Check
-        // both edges of the bar and the row through the selected tab.
+        // both edges of the bar and its middle.
         let pixels = |view: &mut gpui::VisualTestContext| {
             view.update(|w, cx| {
                 cx.set_reduce_motion(true);
@@ -1040,7 +777,10 @@ fn backdrop_reaches_the_top_and_leaves_with_its_owner(cx: &mut gpui::TestAppCont
         for key in ["f1", "f10"] {
             view.simulate_keystrokes(key);
             let dim = pixels(view);
-            assert!(dim[0].l < 0.6 && dim[1].l < 0.6, "{key}: {dim:?}");
+            assert!(
+                dim[..2] != normal[..2] && dim[0].l < 0.6 && dim[1].l < 0.6,
+                "{key}: {dim:?}"
+            );
             view.simulate_keystrokes("escape");
             assert_eq!(pixels(view)[..2], normal[..2], "{key}");
         }
@@ -1053,6 +793,6 @@ fn backdrop_reaches_the_top_and_leaves_with_its_owner(cx: &mut gpui::TestAppCont
         });
         assert!(pixels(view)[2].l < 0.4);
         view.simulate_keystrokes("escape");
-        assert!(pixels(view)[2].l > 0.9);
+        assert_eq!(pixels(view)[2], normal[2]);
     }
 }
