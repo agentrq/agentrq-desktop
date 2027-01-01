@@ -70,7 +70,7 @@ async fn read(
         .await
         .ok()
         .and_then(|s| s.session);
-    let machines = if session.is_none() && ws.agent_connected != Some(true) {
+    let machines = if ws.agent_connected != Some(true) {
         r::get_machines()
             .send(&api)
             .await
@@ -81,7 +81,67 @@ async fn read(
     };
     Ok(json!({"workspace":ws,"tasks":tasks,"session":session,"machines":machines}))
 }
+fn available(m: &Value) -> bool {
+    m["enabled"] == true && m["online"] == true && m["needsConfirmation"] != true
+}
+fn held_machine<'a>(machines: &'a [Value], session: &Value) -> Option<&'a Value> {
+    let live = matches!(string(session, "status"), "starting" | "running");
+    let any = machines.iter().any(available);
+    machines.iter().find(|m| {
+        m["enabled"] == true
+            && m["online"] == true
+            && m["needsConfirmation"] == true
+            && (!any || live && session["machineId"] == m["id"])
+    })
+}
+fn launch_params(
+    machine: &str,
+    agent: &str,
+    agents: &[Value],
+    allowed: bool,
+    fields: [String; 3],
+) -> Result<Value, String> {
+    let gateway = agent != "claude-code";
+    if machine.is_empty() || agent.is_empty() || !screens::launch_value("agent", agent) {
+        return Err("Pick what to run.".into());
+    }
+    let mut body = json!({"machineId":machine,"kind":if gateway{"acp-gateway"}else{"claude-code"},"cols":100,"rows":30});
+    if gateway {
+        body["agent"] = json!(agent);
+        if agents
+            .iter()
+            .any(|a| a["id"] == agent && a["unverified"] == true)
+        {
+            if !allowed {
+                return Err("Confirm installing this agent without a checksum.".into());
+            }
+            body["allowUnverified"] = json!(true);
+        }
+    }
+    for (key, value) in [
+        "model",
+        "effort",
+        if gateway { "mode" } else { "autocompact" },
+    ]
+    .into_iter()
+    .zip(fields)
+    {
+        let v = value.trim();
+        if !screens::launch_value(key, v) {
+            return Err(format!(
+                "Check the {key} value. The daemon cannot accept it."
+            ));
+        }
+        if !v.is_empty() {
+            body[key] = json!(v)
+        }
+    }
+    Ok(body)
+}
 fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
+    if t.demo && t.work.data.is_none() {
+        t.work.data = Some(data.clone())
+    }
     let machines = list(data, "machines");
     let empty = list(data, "tasks").is_empty() && !t.board.tasks.iter().any(|v| v.key.space == id);
     let mut panel = column()
@@ -148,13 +208,7 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
         "No agent is running here. Start one on your machine.",
         p,
     ));
-    let launchable =
-        |m: &Value| m["enabled"] == true && m["online"] == true && m["needsConfirmation"] != true;
-    if !machines.iter().any(launchable)
-        && let Some(held) = machines
-            .iter()
-            .find(|m| m["enabled"] == true && m["online"] == true && m["needsConfirmation"] == true)
-    {
+    if let Some(held) = held_machine(machines, &data["session"]) {
         let name = held["name"]
             .as_str()
             .filter(|n| !n.is_empty())
@@ -176,8 +230,18 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
     let mut options = actions();
     for m in machines {
         let key = string(m, "id");
-        if launchable(m) {
-            options = options.child(choice(t, "machine", string(m, "name"), key, "", p, cx))
+        if available(m) {
+            let selected = t.work.get("machine") == key;
+            let machine = key.to_owned();
+            options = options.child(chip(string(m, "name"), selected, p, cx, move |t, _, _| {
+                if selected {
+                    return;
+                }
+                t.work.set("machine", &machine);
+                if let Some(d) = t.work.data.as_mut() {
+                    d["catalogue"] = Value::Null;
+                }
+            }))
         } else {
             let why = if m["online"] != true {
                 "Offline"
@@ -198,8 +262,22 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
     let machine = t.work.get("machine").to_string();
     if machines
         .iter()
-        .any(|m| launchable(m) && string(m, "id") == machine)
+        .any(|m| available(m) && string(m, "id") == machine)
     {
+        if let Some(space) = t.board.space(id).filter(|s| s.directory.is_empty()) {
+            if space.parent.is_empty() {
+                return panel.child(hint("This workspace has no working directory, so there is nowhere on the machine to run.",p))
+                    .child(link("Set one in workspace settings",format!("/workspaces/{id}/settings"),p,cx));
+            }
+            if let Some(parent) = t
+                .board
+                .space(&space.parent)
+                .filter(|s| s.directory.is_empty())
+            {
+                return panel.child(hint(format!("This fork's folder is made from {0}'s, and {0} has no working directory.",parent.name),p))
+                    .child(link(format!("Set one in {}'s settings",parent.name),format!("/workspaces/{}/settings",parent.id),p,cx));
+            }
+        }
         if let Some(space) = t
             .board
             .space(id)
@@ -215,16 +293,232 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 );
             panel = panel.child(hint(format!("Runs in a folder of its own — {note}"), p));
         }
+        let catalogue = &data["catalogue"];
+        let agent = catalogue["selected"]
+            .as_str()
+            .unwrap_or("claude-code")
+            .to_string();
+        let agents = list(catalogue, "agents");
+        let adding = catalogue["open"] == true;
+        let key = machine.clone();
+        let mut rail = actions().child(chip(
+            "Claude Code",
+            agent == "claude-code" && t.work.get("last-acp").is_empty(),
+            p,
+            cx,
+            |t, _, cx| {
+                if !t.work.get("last-acp").is_empty() {
+                    t.work.replace("Model", "", cx);
+                    t.work.set("last-acp", "");
+                }
+                if let Some(d) = &mut t.work.data {
+                    d["catalogue"] = Value::Null;
+                }
+            },
+        ));
+        if agent != "claude-code" {
+            rail = rail.child(hint(agent.clone(), p))
+        }
+        panel = panel.child(
+            rail.child(chip("Add an agent", adding, p, cx, move |t, _, cx| {
+                if let Some(d) = &mut t.work.data {
+                    if adding && d["catalogue"]["loading"] != true {
+                        d["catalogue"]["open"] = json!(false);
+                        return;
+                    }
+                    if adding {
+                        return;
+                    }
+                    d["catalogue"]["open"] = json!(true);
+                    d["catalogue"]["loading"] = json!(!t.demo);
+                    d["catalogue"]["allowed"] = json!(false);
+                }
+                if t.demo {
+                    return;
+                }
+                t.work.revision += 1;
+                if t.registry.is_empty() {
+                    t.dispatch(Command::Registry)
+                }
+                t.work.replace("Search agents", "", cx);
+                let machine = key.clone();
+                t.run_request(
+                    move |api| async move {
+                        let result = r::get_machines_id_acp_agents(&machine).send(&api).await;
+                        Ok(match result {
+                            Ok(v) => json!({"agents":v.agents}),
+                            Err(_) => json!({"failed":true}),
+                        })
+                    },
+                    false,
+                    {
+                        let machine = key.clone();
+                        move |t, v, _| {
+                            if t.work.get("machine") == machine
+                                && let Some(d) = &mut t.work.data
+                                && d["catalogue"]["loading"] == true
+                            {
+                                d["catalogue"]["loading"] = json!(false);
+                                d["catalogue"]["agents"] = v["agents"].clone();
+                                d["catalogue"]["failed"] = v["failed"].clone();
+                            }
+                        }
+                    },
+                    cx,
+                )
+            })),
+        );
+        if adding {
+            if catalogue["loading"] == true {
+                return panel.child(hint("Loading…", p));
+            }
+            if catalogue["failed"] == true {
+                panel = panel.child(hint("Could not load this machine’s agents.", p))
+            }
+            let mut all = t.registry.clone();
+            all.extend(agents.iter().map(|v| {
+                let id = string(v, "id").to_owned();
+                let name = v["name"].as_str().unwrap_or(&id).to_string();
+                (id, name)
+            }));
+            panel = panel.child(field_row(t, "Search agents", "", 1, p, cx));
+            let choices =
+                super::super::composer::agent_options(&all, &t.work.value("Search agents", cx));
+            if choices.is_empty() {
+                return panel.child(hint("No match", p));
+            }
+            let mut rows = column()
+                .id("launch-choices")
+                .max_h(px(224.))
+                .overflow_y_scroll();
+            for (id, name) in choices {
+                rows = rows.child(
+                    button(
+                        format!("launch-{id}"),
+                        name.clone(),
+                        p,
+                        cx,
+                        move |t, _, cx| {
+                            if let Some(d) = &mut t.work.data {
+                                d["catalogue"]["open"] = json!(false);
+                                d["catalogue"]["selected"] = json!(id);
+                                d["catalogue"]["allowed"] = json!(false);
+                            }
+                            t.work.set("last-acp", &id);
+                            t.work.replace("Model", "", cx);
+                            t.work.replace("Mode", "", cx);
+                        },
+                    )
+                    .p(px(6.))
+                    .child(name),
+                )
+            }
+            return panel.child(rows);
+        }
+        if catalogue["selected"].is_null() && !t.work.get("last-acp").is_empty() {
+            return panel.child(hint("Pick what to run.", p));
+        }
+        let allowed = catalogue["allowed"] == true;
+        if agent != "claude-code"
+            && agents
+                .iter()
+                .any(|a| a["id"] == agent && a["unverified"] == true)
+        {
+            let weak = cx.weak_entity();
+            let selected = agent.clone();
+            panel = panel.child(ui::forms::Toggle::CheckBox.render(
+                "launch-consent",
+                &screens::install_warning(&agent),
+                allowed,
+                p,
+                move |on, _, cx| {
+                    let _ = weak.update(cx, |t, cx| {
+                        if let Some(d) = &mut t.work.data
+                            && d["catalogue"]["selected"] == selected
+                        {
+                            d["catalogue"]["allowed"] = json!(on);
+                            cx.notify()
+                        }
+                    });
+                },
+            ));
+        }
+        let names = [
+            "Model",
+            "Effort",
+            if agent == "claude-code" {
+                "Autocompact"
+            } else {
+                "Mode"
+            },
+        ];
+        for k in names {
+            panel = panel.child(field_row(t, k, "", 1, p, cx))
+        }
+        let fields = names.map(|k| t.work.value(k, cx));
+        let payload = match launch_params(&machine, &agent, agents, allowed, fields) {
+            Ok(v) => v,
+            Err(why) => return panel.child(hint(why, p)),
+        };
+        if t.work.saving {
+            return panel.child(hint("Starting…", p));
+        }
         let ws = id.to_string();
-        panel=panel.child(field_row(t,"Agent kind","",1,p,cx)).child(field_row(t,"Model","",1,p,cx))
-        .child(chip("Start agent",true,p,cx,move|t,_,cx|{
-            let payload=json!({"machineId":machine,"kind":t.work.value("Agent kind",cx),"model":t.work.value("Model",cx),"cols":100,"rows":30});
-            t.save(call!(r::post_workspaces_id_agent(&ws,&Default::default()).json(&payload)),|t,v,_|{
-                if let Some(id)=v["session"]["id"].as_str(){t.visit(format!("/sessions/{id}"))}
-            },cx)
+        panel = panel.child(chip("Start agent", true, p, cx, move |t, _, cx| {
+            if t.work.get("machine") != machine {
+                return;
+            }
+            t.save(
+                call!(r::post_workspaces_id_agent(&ws, &Default::default()).json(&payload)),
+                |t, v, _| {
+                    if let Some(id) = v["session"]["id"].as_str() {
+                        t.visit(format!("/sessions/{id}"))
+                    }
+                },
+                cx,
+            )
         }));
     }
     panel
+}
+#[std::prelude::v1::test]
+fn held_session_and_launch_consent() {
+    let machines = json!([{"id":"one","online":true,"enabled":true},{"id":"held","online":true,"enabled":true,"needsConfirmation":true}]);
+    let all = machines.as_array().unwrap();
+    assert!(held_machine(all, &Value::Null).is_none());
+    assert!(held_machine(&all[1..], &Value::Null).is_some());
+    assert!(held_machine(all, &json!({"machineId":"held","status":"running"})).is_some());
+    assert!(held_machine(all, &json!({"machineId":"held","status":"stopped"})).is_none());
+    let agents = [json!({"id":"unsafe","unverified":true})];
+    let params = |id, on, model: &str| {
+        launch_params(
+            "m",
+            id,
+            &agents,
+            on,
+            [model.to_string(), "".into(), " slow ".into()],
+        )
+    };
+    for id in ["", "--flag", "unsafe"] {
+        assert!(params(id, false, "").is_err())
+    }
+    assert!(params("safe", true, "--flag").is_err());
+    let v = params("unsafe", true, " model ").unwrap();
+    assert_eq!(v["allowUnverified"], true);
+    assert_eq!(v["model"], "model");
+    assert_eq!(v["mode"], "slow");
+    assert_eq!(v["kind"], "acp-gateway");
+    let v = params("claude-code", true, "").unwrap();
+    assert_eq!(v["autocompact"], "slow");
+    for key in ["agent", "allowUnverified", "mode", "model", "effort"] {
+        assert!(v.get(key).is_none())
+    }
+    assert!(
+        params("safe", true, "")
+            .unwrap()
+            .get("allowUnverified")
+            .is_none()
+    );
 }
 // Only invalidate a workspace feed when a list field changes, not for each
 // conversation token on the live stream.
@@ -350,7 +644,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     }
     let limit = t.work.get("limit").parse::<usize>().unwrap_or(10);
     let (i, s, f) = (id.clone(), team.clone(), filter.clone());
-    let demo = json!({"machines":[{"id":"m0","name":"Observatory","online":true}]});
+    let demo = json!({"machines":[{"id":"m0","name":"Observatory","online":true,"enabled":true}]});
+    let demo = t
+        .work
+        .data
+        .as_ref()
+        .filter(|_| t.demo)
+        .cloned()
+        .unwrap_or(demo);
     let Some(data) = t.load(demo, move |api| read(api, i, s, f, limit), cx) else {
         return t.workspace_pending("Loading workspace context…", p);
     };
