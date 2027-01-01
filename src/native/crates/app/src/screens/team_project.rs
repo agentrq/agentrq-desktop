@@ -15,54 +15,50 @@ pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> Vie
         return p.wait(cx);
     };
     let edit = source["id"].is_string();
-    properties(p, &source, true, cx).child(links).child(
-        row()
-            .child(p.choose("Cancel", "", cx))
-            .child(p.project_action(
-                if edit { "Save" } else { "Create issue" },
-                cx,
-                move |p, cx| {
-                    if p.required("title", cx).is_none() {
-                        return;
-                    }
-                    let mut fields = patch(p, cx, &source);
-                    for key in ["projectId", "parentId", "milestoneId"] {
-                        if let Some(id) = p.choices.get(key) {
-                            fields[key] = json!(id);
-                        } else if let Some(id) = source[key].as_str() {
-                            fields[key] = json!(id);
-                        }
-                    }
-                    let team = p.segment(2);
-                    if edit {
-                        p.run(
-                            request!(
-                                r::patch_teams_team_issues_id(
-                                    &team,
-                                    s(&source["id"]),
-                                    &Default::default()
-                                )
-                                .json(&fields)
-                            ),
-                            Page::saved,
-                            cx,
-                        );
-                    } else {
-                        p.run(
-                            request!(
-                                r::post_teams_team_issues(&team, &Default::default()).json(&fields)
-                            ),
-                            |p, v, cx| {
-                                p.refresh();
-                                p.message.clear();
-                                p.notify(format!("{} created", s(&v["issue"]["identifier"])), cx)
-                            },
-                            cx,
-                        );
-                    }
-                },
-            )),
-    )
+    let body = properties(p, &source, Some(links), cx);
+    let footer = form_footer(p, cx).child(p.project_action(
+        if edit { "Save" } else { "Create issue" },
+        cx,
+        move |p, cx| {
+            if p.required("title", cx).is_none() {
+                return;
+            }
+            let mut fields = patch(p, cx, &source);
+            for key in ["projectId", "parentId", "milestoneId"] {
+                if let Some(id) = p.choices.get(key) {
+                    fields[key] = json!(id);
+                } else if let Some(id) = source[key].as_str() {
+                    fields[key] = json!(id);
+                }
+            }
+            let team = p.segment(2);
+            if edit {
+                p.run(
+                    request!(
+                        r::patch_teams_team_issues_id(&team, s(&source["id"]), &Default::default())
+                            .json(&fields)
+                    ),
+                    Page::saved,
+                    cx,
+                );
+            } else {
+                p.run(
+                    request!(r::post_teams_team_issues(&team, &Default::default()).json(&fields)),
+                    |p, v, cx| {
+                        p.refresh();
+                        p.message.clear();
+                        p.notify(format!("{} created", s(&v["issue"]["identifier"])), cx)
+                    },
+                    cx,
+                );
+            }
+        },
+    ));
+    if edit {
+        body.child(footer)
+    } else {
+        large_dialog(p, "New issue", body, footer, cx)
+    }
 }
 pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>) -> View {
     let mut visible = list(&data["links"])
@@ -2679,29 +2675,28 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             .or_insert_with(|| version.to_string())
             .parse::<i64>()
             .unwrap_or(version);
-        b = b.child(properties(p, project, false, cx)).child(
-            row()
-                .child(p.choose("Cancel", "", cx))
-                .child(p.project_action("Save", cx, move |p, cx| {
-                    if p.required("name", cx).is_none() {
-                        return;
-                    }
-                    let mut fields = patch(p, cx, &p.data["detail"]["project"]);
-                    fields["version"] = json!(edit_version);
-                    p.run(
-                        request!(
-                            r::patch_teams_team_projects_id(&team, &id, &Default::default())
-                                .json(&fields)
-                        ),
-                        Page::saved,
-                        cx,
-                    )
-                })),
-        );
-        return dialog(p, "Edit project", b, cx);
+        b = b.child(properties(p, project, None, cx));
+        let footer = form_footer(p, cx).child(p.project_action("Save", cx, move |p, cx| {
+            if p.required("name", cx).is_none() {
+                return;
+            }
+            let mut fields = patch(p, cx, &p.data["detail"]["project"]);
+            fields["version"] = json!(edit_version);
+            p.run(
+                request!(
+                    r::patch_teams_team_projects_id(&team, &id, &Default::default()).json(&fields)
+                ),
+                Page::saved,
+                cx,
+            )
+        }));
+        return large_dialog(p, "Edit project", b, footer, cx);
     } else if p.mode == "issue" {
-        b = b.child(issue_form(p, json!({"projectId":id}), cx));
-        return dialog(p, "New issue", b, cx);
+        let form = issue_form(p, json!({"projectId":id}), cx);
+        if p.team_dialog.get().is_none() {
+            return dialog(p, "New issue", form, cx);
+        }
+        return form;
     } else if tab {
         b = issues(p, &data, cx).when(phone, |d| d.mt(px(-10.)));
     } else {
@@ -2853,7 +2848,7 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
         ),
         cx,
     )?;
-    let mut b = col().gap(px(8.));
+    let mut b = row().gap(px(16.)).items_start();
     for (key, label, items) in [
         ("projectId", "Project", &projects["projects"]),
         ("milestoneId", "Milestone", &detail["milestones"]),
@@ -2884,9 +2879,17 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
             };
             options.push((id, name));
         }
-        b = b
-            .child(p.heading(label))
-            .child(form_choice(p, key, current, options, cx));
+        b = b.child(
+            col()
+                .gap(px(6.))
+                .min_w_0()
+                .when_else(key == "projectId", |d| d.w_full(), |d| d.flex_1())
+                .child(form_label(
+                    p,
+                    if key == "parentId" { "Parent" } else { label },
+                ))
+                .child(form_choice(p, key, current, options, cx)),
+        );
         let (page, cursor) = match key {
             "projectId" => ("possible-projects".to_owned(), s(&projects["nextCursor"])),
             "parentId" => (format!("parents-{project}"), s(&issues["nextCursor"])),

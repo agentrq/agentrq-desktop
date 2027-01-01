@@ -1360,6 +1360,15 @@ impl Desktop {
             .pt(w.viewport_size().height * 0.12)
             .child(panel)
     }
+    pub(crate) fn content_top(&self, w: &Window, cx: &gpui::App) -> gpui::Pixels {
+        if self.titlebar.mac {
+            px(40.).max(gpui::px(36.))
+        } else if !w.is_fullscreen() && cx.has_global::<system::Events>() {
+            titlebar::menu_height()
+        } else {
+            px(0.)
+        }
+    }
     fn overlay(
         &self,
         popup: Popup,
@@ -1950,13 +1959,7 @@ impl Render for Desktop {
             .then(|| self.title_bar(&route, public, p, w, cx));
         let tabs = self.titlebar.active.is_some();
         let menus = self.show_menus(w, cx).then(|| self.application_bar(p, cx));
-        let height = if bar.is_some() {
-            px(40.).max(gpui::px(36.))
-        } else if menus.is_some() {
-            titlebar::menu_height()
-        } else {
-            px(0.)
-        };
+        let height = self.content_top(w, cx);
         let mut frame = div().relative().flex().size_full();
         let mut inline_error = false;
         let body = if !self.demo && !self.connection.signed {

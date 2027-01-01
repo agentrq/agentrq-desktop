@@ -91,14 +91,13 @@ pub(super) fn header(t: &Desktop, page: &'static str, p: Palette, small: bool, c
             .border_1()
             .border_color(rgb(p.line))
             .shadow(ui::theme::shadow_sm())
-            .when(page == id, |d| d.bg(rgb(p.line)))
+            .when(page == id, |d| {
+                d.bg(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
+                    .border_color(rgb(p.accent))
+            })
             .child(icon(svg, 14., if page == id { p.ink } else { p.quiet }))
     };
-    let mut tools = row()
-        .gap(px(if small { 4. } else { 8. }))
-        .when(!t.work.stack, |d| {
-            d.child(workspace_settings::search_hint(p))
-        });
+    let mut tools = row().gap(px(if small { 4. } else { 8. }));
     let mut tabs = Some(tabs);
     if small {
         tools = tools

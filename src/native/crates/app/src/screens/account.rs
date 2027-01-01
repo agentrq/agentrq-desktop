@@ -314,6 +314,18 @@ impl Render for Page {
                 self.mode.as_str(),
                 "person-confirm" | "rotate-hook" | "delete-hook"
             );
+        let large_team_form = !confirmation
+            && matches!(
+                team_title,
+                Some("Edit project" | "New project" | "New issue")
+            );
+        let top = if large_team_form {
+            self.desktop
+                .upgrade()
+                .map_or(px(0.), |d| d.read(cx).content_top(window, cx))
+        } else {
+            px(0.)
+        };
         let overlay = modal.map(|(content, close)| {
             let opening = self.dialog_focus.is_none();
             let (focus, _) = self
@@ -344,6 +356,10 @@ impl Render for Page {
                 .items_center()
                 .justify_center()
                 .p(px(16.))
+                .when(large_team_form && self.tight, |d| {
+                    d.items_start()
+                        .pt((window.viewport_size().height - top) * 0.08)
+                })
                 .occlude()
                 .on_mouse_down(
                     gpui::MouseButton::Left,
@@ -406,6 +422,18 @@ impl Render for Page {
                         .rounded(px(12.))
                         .shadow_lg()
                         .p(px(24.))
+                        .when(large_team_form, |d| {
+                            d.p_0()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(self.p.line))
+                                .w_full()
+                                .max_w(px(if window.viewport_size().width >= px(1024.) {
+                                    768.
+                                } else {
+                                    512.
+                                }))
+                        })
                         .when(deleting_account, |d| {
                             d.w_full()
                                 .max_w(px(if self.small {
@@ -461,15 +489,15 @@ impl Render for Page {
                         ui::overlay::dialog(card).into_any_element()
                     }
                 });
-            if team_title.is_some() && !confirmation {
+            if team_title.is_some() && !confirmation && !large_team_form {
                 overlay.absolute().inset_0().size_full().into_any_element()
             } else {
                 // The confirmation covers the viewport even in a scrolled settings tab.
                 let size = window.viewport_size();
                 gpui::deferred(
                     gpui::anchored()
-                        .position(gpui::point(px(0.), px(0.)))
-                        .child(overlay.w(size.width).h(size.height)),
+                        .position(gpui::point(px(0.), top))
+                        .child(overlay.w(size.width).h(size.height - top)),
                 )
                 .with_priority(2)
                 .into_any_element()
@@ -571,6 +599,36 @@ impl Page {
     ) -> Div {
         let action: SubmitProject = std::rc::Rc::new(submit);
         self.project_submit = Some(action.clone());
+        if matches!(label, "Create project" | "Save" | "Create issue")
+            && matches!(self.mode.as_str(), "edit" | "create" | "issue")
+            && (self.fields.contains_key("name") || label == "Create issue")
+        {
+            let disabled = self.busy
+                || self
+                    .value(
+                        if label == "Create issue" {
+                            "title"
+                        } else {
+                            "name"
+                        },
+                        cx,
+                    )
+                    .is_empty();
+            return div().flex().when(self.tight, |d| d.w_full()).child(
+                ui::forms::Action::Primary
+                    .render(
+                        "project-submit",
+                        label,
+                        self.p,
+                        disabled,
+                        cx.listener(move |p, _, _, cx| {
+                            action(p, cx);
+                            cx.notify()
+                        }),
+                    )
+                    .when(self.tight, |d| d.w_full()),
+            );
+        }
         self.button(label, cx, move |p, _, cx| action(p, cx))
     }
     pub fn button(
@@ -1334,14 +1392,14 @@ impl Page {
     pub fn area(&mut self, key: &str, label: &str, value: &str, cx: &mut Context<Self>) -> Div {
         self.input(key, label, value, ui::editor::Mode::TextArea(6), cx)
     }
-    pub(super) fn input(
+    pub(super) fn input_editor(
         &mut self,
         key: &str,
         label: &str,
         value: &str,
         mode: ui::editor::Mode,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> (gpui::Entity<ui::editor::Editor>, bool) {
         let new = !self.fields.contains_key(key);
         if new {
             self.originals.insert(key.into(), value.to_owned());
@@ -1361,6 +1419,7 @@ impl Page {
             && matches!(
                 key,
                 "name"
+                    | "title"
                     | "confirm"
                     | "confirmation"
                     | "find-issue"
@@ -1393,6 +1452,17 @@ impl Page {
             }
             false
         });
+        (editor, conflict)
+    }
+    pub(super) fn input(
+        &mut self,
+        key: &str,
+        label: &str,
+        value: &str,
+        mode: ui::editor::Mode,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (editor, conflict) = self.input_editor(key, label, value, mode, cx);
         col()
             .min_w_0()
             .gap(px(8.))

@@ -2151,8 +2151,17 @@ impl Desktop {
                         .gap(px(2.))
                         .child(text("Kanban", 24., 30., p.button).font_weight(FontWeight::BLACK))
                         .child(
-                            text("Every workspace's tasks on one board.", 12., 16., p.quiet)
-                                .truncate(),
+                            text(
+                                if team {
+                                    "Every shared workspace's tasks on one board."
+                                } else {
+                                    "Every workspace's tasks on one board."
+                                },
+                                12.,
+                                16.,
+                                p.quiet,
+                            )
+                            .truncate(),
                         ),
                 )
                 .child(group)

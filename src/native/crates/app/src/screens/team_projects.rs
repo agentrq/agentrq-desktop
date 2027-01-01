@@ -202,35 +202,74 @@ pub(super) fn document(p: &Page, v: &Value, cx: &mut Ctx<Page>) -> View {
     );
     content::Document::parse(s(v)).view(&view)
 }
-pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx<Page>) -> View {
-    let mut b = col().gap(px(12.));
+pub(super) fn form_label(p: &Page, label: &str) -> View {
+    line(label.to_owned(), 12., 16., p.p.button).font_weight(FontWeight::BOLD)
+}
+fn form_caption(p: &Page, label: &str, optional: bool) -> View {
+    row()
+        .gap(px(3.))
+        .child(form_label(p, label))
+        .when(optional, |d| {
+            d.justify_between()
+                .child(line("Optional", 11., 16., p.p.muted))
+        })
+        .when(label == "Name", |d| d.child(line("*", 12., 16., 0xfb2c36)))
+}
+pub(super) fn form_footer(p: &Page, cx: &Ctx<Page>) -> View {
+    let cancel = ui::forms::Action::Secondary.render(
+        "project-cancel",
+        "Cancel",
+        p.p,
+        p.busy,
+        cx.listener(|p, _, _, cx| {
+            p.set_mode("");
+            cx.notify()
+        }),
+    );
+    row()
+        .flex_nowrap()
+        .justify_end()
+        .gap(px(12.))
+        .py(px(12.))
+        .px(px(20.))
+        .border_t_1()
+        .border_color(rgb(if p.dark { p.p.line } else { 0xf3f4f6 }))
+        .bg(gpui::rgba(if p.dark { 0x09090b66 } else { 0xf9fafb99 }))
+        .when(p.tight, |d| d.flex_col_reverse().gap(px(8.)).px(px(16.)))
+        .child(cancel.when(p.tight, |d| d.w_full()))
+}
+pub(super) fn properties(
+    p: &mut Page,
+    source: &Value,
+    links: Option<View>,
+    cx: &mut Ctx<Page>,
+) -> View {
+    let issue = links.is_some();
     let editing = !issue && source["id"].is_string();
-    let fields = if editing {
-        &[("name", "Name"), ("summary", "Summary")][..]
-    } else if issue {
-        &[("title", "Title"), ("dueDate", "Due date")][..]
+    let mut b = col().gap(px(20.));
+    let fields = if issue {
+        &[("title", "Title")][..]
     } else {
-        &[
-            ("name", "Name"),
-            ("summary", "Summary"),
-            ("startDate", "Start date"),
-            ("targetDate", "Target date"),
-        ][..]
+        &[("name", "Name"), ("summary", "Summary")][..]
     };
     for &(key, label) in fields {
-        b = b.child(if key.ends_with("Date") {
-            day_field(p, key, label, s(&source[key]), cx)
-        } else {
-            let field = p.field(key, label, s(&source[key]), cx);
-            let hint = match key {
-                "name" => "Desktop sync",
-                "summary" => "One line on what it delivers",
-                "title" => "Issue title",
-                _ => "",
-            };
-            p.fields[key].update(cx, |e, _| e.placeholder = Some(hint));
-            field
-        })
+        let (field, conflict) =
+            p.input_editor(key, label, s(&source[key]), ui::editor::Mode::Field, cx);
+        let hint = match key {
+            "name" => "Desktop sync",
+            "summary" => "One line on what it delivers",
+            _ => "What needs doing, or leave it to the description",
+        };
+        p.fields[key].update(cx, |e, _| e.placeholder = Some(hint));
+        b = b.child(
+            col()
+                .gap(px(6.))
+                .child(form_caption(p, label, key == "summary"))
+                .child(field)
+                .when(conflict, |d| {
+                    d.child(p.help(format!("Current server value · {}", s(&source[key]))))
+                }),
+        );
     }
     if issue || source["id"].is_string() {
         let rows = if !issue {
@@ -240,18 +279,61 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
         } else {
             5
         };
-        b = b.child(p.input(
+        let (field, conflict) = p.input_editor(
             "description",
             "Description",
             s(&source["description"]),
             ui::editor::Mode::TextArea(rows),
             cx,
-        ));
+        );
+        p.fields["description"].update(cx, |e, _| {
+            e.code_face = Some(ui::fonts::system_mono());
+            e.placeholder = Some("Markdown");
+            e.unframed();
+            e.inline = Some(ui::editor::Inline {
+                size: 13.,
+                line: 21.125,
+                height: rows as f32 * 21.125,
+                weight: FontWeight::NORMAL,
+            });
+        });
+        let ring = p.p.ring;
+        b = b.child(
+            col()
+                .gap(px(6.))
+                .child(form_caption(p, "Description", true))
+                .child(
+                    div()
+                        .id("description-frame")
+                        .px(px(12.))
+                        .py(px(10.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(p.p.rail))
+                        .bg(rgb(if p.dark { 0x09090b } else { p.p.stage }))
+                        .in_focus(move |d| d.shadow(ui::theme::ring(ring, 2.)))
+                        .child(field),
+                )
+                .when(editing, |d| {
+                    d.child(
+                        line("Markdown, as in a task's messages.", 11., 16.5, p.p.quiet).mt(px(6.)),
+                    )
+                }),
+        );
+        if conflict {
+            b = b.child(p.help(format!(
+                "Current server value · {}",
+                s(&source["description"])
+            )));
+        }
     }
     if editing {
         return b.child(appearance(p, source, cx));
     }
-    let mut props = row().items_start().gap(px(12.));
+    if let Some(links) = links {
+        b = b.child(links.mt(px(6.)));
+    }
+    let mut props = row().items_start().gap(px(16.));
     for (key, options, default) in [
         ("status", STATUS, "backlog"),
         ("priority", PRIORITY, "none"),
@@ -271,8 +353,8 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
             col()
                 .flex_1()
                 .min_w(px(114.))
-                .gap(px(4.))
-                .child(p.heading(label(key)))
+                .gap(px(6.))
+                .child(form_label(p, &label(key)))
                 .child(super::team_project::form_choice(
                     p, key, current, options, cx,
                 )),
@@ -291,10 +373,40 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
     for member in list(&p.data["roster"]["members"]) {
         people.push((s(&member["userId"]).into(), s(&member["name"]).into()));
     }
-    b.child(props)
-        .child(col().gap(px(4.)).child(p.heading(label(key))).child(
-            super::team_project::form_choice(p, key, s(&source[key]["userId"]), people, cx),
-        ))
+    let person = col()
+        .gap(px(6.))
+        .min_w_0()
+        .child(form_label(p, &label(key)))
+        .child(super::team_project::form_choice(
+            p,
+            key,
+            s(&source[key]["userId"]),
+            people,
+            cx,
+        ));
+    if issue && !source["id"].is_string() || !issue && !p.small {
+        props = props.child(person.flex_1());
+    } else {
+        props = props.child(person.w_full());
+    }
+    b = b.child(props.mt(px(if issue { -4. } else { 0. })));
+    if issue {
+        if source["id"].is_string() {
+            b = b.child(day_field(
+                p,
+                "dueDate",
+                "Due date",
+                s(&source["dueDate"]),
+                cx,
+            ));
+        }
+        return b;
+    }
+    let mut dates = row().items_start().gap(px(16.)).mt(px(-4.));
+    for (key, title) in [("startDate", "Start date"), ("targetDate", "Target date")] {
+        dates = dates.child(day_field(p, key, title, "", cx).flex_1().min_w_0());
+    }
+    b.child(dates.when(!p.small, |d| d.child(div().flex_1())))
 }
 fn appearance(p: &mut Page, source: &Value, cx: &Ctx<Page>) -> View {
     let icons = [
@@ -345,7 +457,7 @@ fn appearance(p: &mut Page, source: &Value, cx: &Ctx<Page>) -> View {
             col()
                 .min_w_0()
                 .gap(px(6.))
-                .child(p.heading(label(key)))
+                .child(form_label(p, &label(key)))
                 .child(chips),
         );
     }
@@ -354,6 +466,75 @@ fn appearance(p: &mut Page, source: &Value, cx: &Ctx<Page>) -> View {
 pub(super) fn dialog(p: &Page, title: &'static str, body: View, _cx: &Ctx<Page>) -> View {
     p.team_dialog.set(Some(title));
     col().gap(px(16.)).child(p.title(title)).child(body)
+}
+pub(super) fn large_dialog(
+    p: &Page,
+    title: &'static str,
+    body: View,
+    footer: View,
+    cx: &Ctx<Page>,
+) -> View {
+    p.team_dialog.set(Some(title));
+    let project = &p.data["detail"]["project"];
+    let key = p
+        .choices
+        .get("icon")
+        .map_or(s(&project["icon"]), String::as_str);
+    let tone = p
+        .choices
+        .get("color")
+        .map_or(s(&project["color"]), String::as_str);
+    let mark = div()
+        .size(px(40.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .bg(rgb(if p.dark { 0x27272a } else { 0xf9fafb }))
+        .border_1()
+        .border_color(rgb(if p.dark { p.p.rail } else { 0xf3f4f6 }))
+        .child(if title == "New issue" {
+            status_mark(p, "backlog")
+        } else {
+            project_glyph(p.p, key, tone, 16.)
+        });
+    let close = control(p, "close-project-dialog", "Close", cx, dismiss)
+        .absolute()
+        .top(px(if p.tight { 30. } else { 34. }))
+        .right(px(if p.tight { 16. } else { 20. }))
+        .size(px(28.))
+        .justify_center()
+        .child(icon(
+            r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#,
+            16.,
+            p.p.muted,
+        ));
+    col()
+        .relative()
+        .flex_none()
+        .child(
+            row()
+                .flex_nowrap()
+                .items_start()
+                .gap(px(16.))
+                .p(px(32.))
+                .pb(px(28.))
+                .when(p.tight, |d| {
+                    d.flex_col().items_stretch().p(px(24.)).pt(px(28.))
+                })
+                .child(mark)
+                .child(
+                    col()
+                        .gap(px(8.))
+                        .min_w_0()
+                        .when(!p.tight, |d| d.flex_1())
+                        .child(line(title, 20., 32., p.p.ink).font_weight(FontWeight::BOLD))
+                        .child(body),
+                ),
+        )
+        .child(footer)
+        .child(close)
 }
 pub(super) fn dismiss(p: &mut Page, _cx: &mut Ctx<Page>) {
     if p.mode == "invite-link" {
@@ -1095,47 +1276,42 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .child(p.field("issueKey", "Your team’s issue key", &key, cx))
                 .child(p.help("Three capital letters. Once set, the key cannot be changed."))
         }
-        b = b.child(properties(p, &Value::Null, false, cx));
-        b = b.child(
-            row()
-                .child(p.choose("Cancel", "", cx))
-                .child(p.project_action("Create project", cx, |p, cx| {
-                    if p.required("name", cx).is_none() {
-                        return;
-                    }
-                    let mut fields = patch(p, cx, &Value::Null);
-                    if p.fields.contains_key("issueKey") {
-                        let key = p.value("issueKey", cx).to_ascii_uppercase();
-                        if key.len() != 3 || !key.bytes().all(|b| b.is_ascii_uppercase()) {
-                            p.error = "Use three capital letters for the issue key.".into();
-                            return;
-                        }
-                        fields["issueKey"] = json!(key);
-                    }
-                    p.run(
-                        request!(
-                            r::post_teams_team_projects(&p.segment(2), &Default::default())
-                                .json(&fields)
+        b = b.child(properties(p, &Value::Null, None, cx));
+        let footer = form_footer(p, cx).child(p.project_action("Create project", cx, |p, cx| {
+            if p.required("name", cx).is_none() {
+                return;
+            }
+            let mut fields = patch(p, cx, &Value::Null);
+            if p.fields.contains_key("issueKey") {
+                let key = p.value("issueKey", cx).to_ascii_uppercase();
+                if key.len() != 3 || !key.bytes().all(|b| b.is_ascii_uppercase()) {
+                    p.error = "Use three capital letters for the issue key.".into();
+                    return;
+                }
+                fields["issueKey"] = json!(key);
+            }
+            p.run(
+                request!(
+                    r::post_teams_team_projects(&p.segment(2), &Default::default()).json(&fields)
+                ),
+                |p, v, cx| {
+                    p.go(
+                        &format!(
+                            "/teams/{}/projects/{}",
+                            p.segment(2),
+                            s(&v["project"]["id"])
                         ),
-                        |p, v, cx| {
-                            p.go(
-                                &format!(
-                                    "/teams/{}/projects/{}",
-                                    p.segment(2),
-                                    s(&v["project"]["id"])
-                                ),
-                                cx,
-                            );
-                            p.notify(format!("{} created", s(&v["project"]["name"])), cx);
-                        },
                         cx,
-                    )
-                })),
-        );
+                    );
+                    p.notify(format!("{} created", s(&v["project"]["name"])), cx);
+                },
+                cx,
+            )
+        }));
+        large_dialog(p, "New project", b, footer, cx)
     } else {
-        return project_list(p, list(&data["projects"]), cx);
+        project_list(p, list(&data["projects"]), cx)
     }
-    dialog(p, "New project", b, cx)
 }
 #[test]
 fn last_page() {
@@ -1372,6 +1548,7 @@ fn date_control(
         .or(selected)
         .unwrap_or(today);
     let caption = selected.map_or_else(|| title.to_owned(), |d| d.format("%b %-d, %Y").to_string());
+    let project_form = !inline && matches!(key, "targetDate" | "startDate");
     let trigger = control(
         p,
         format!("date-{key}"),
@@ -1434,7 +1611,19 @@ fn date_control(
             .tooltip(ui::tooltip::title(tip))
             .child(line(text, 12., 16., ink).font(ui::theme::tabular(400)))
     })
-    .when(!inline, |d| {
+    .when(project_form, |d| {
+        d.h(px(44.))
+            .w_full()
+            .px(px(12.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(p.p.rail))
+            .bg(rgb(if p.dark { 0x09090b } else { p.p.stage }))
+            .when(selected.is_some(), |d| {
+                d.child(line(caption.clone(), 14., 20., p.p.ink))
+            })
+    })
+    .when(!inline && !project_form, |d| {
         d.h(px(38.))
             .w_full()
             .px(px(10.))
@@ -1467,7 +1656,12 @@ fn date_control(
         }
     }));
     let mut body = col()
-        .when(!inline, |d| d.gap(px(6.)).child(p.heading(title)))
+        .when(project_form, |d| {
+            d.gap(px(6.)).child(form_caption(p, title, true))
+        })
+        .when(!inline && !project_form, |d| {
+            d.gap(px(6.)).child(p.heading(title))
+        })
         .child(trigger);
     if !open {
         return body;
