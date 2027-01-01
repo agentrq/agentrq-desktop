@@ -5,6 +5,19 @@
 //! V002 · Native first-run connection. Probe before asking for credentials.
 use super::*;
 pub(super) const MARK: &str = r#"<path stroke-width="2" d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM12 7l-3.5 8M12 7l3.5 8M9.5 12h5"/>"#;
+pub(super) fn address_field(p: Palette, cx: &mut Context<Editor>) -> Editor {
+    let mut e = Editor::new(Mode::Field, "https://app.agentrq.com", p, cx);
+    e.centered = true;
+    e.unframed();
+    e.inline = Some(ui::editor::Inline {
+        size: 16.,
+        line: 24.,
+        height: 24.,
+        weight: FontWeight::NORMAL,
+    });
+    e
+}
+
 pub(super) fn brand(p: Palette, subtitle: &str) -> Div {
     let dark = p.stage == theme::DARK.stage;
     column()
@@ -103,21 +116,23 @@ impl Desktop {
         let addr = self
             .connection
             .address
-            .get_or_insert_with(|| {
-                cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx))
-            })
+            .get_or_insert_with(|| cx.new(|cx| address_field(p, cx)))
             .clone();
         if !self.connection.locked && !self.connection.busy {
             let editor = addr.clone();
-            w.use_keyed_state("server-url-initial", cx, move |w, cx| {
-                editor.update(cx, |e, cx| {
-                    if e.value().is_empty() {
-                        e.set_value("https://app.agentrq.com", cx);
-                    }
-                    e.select_all(cx);
-                });
-                w.focus(&editor.focus_handle(cx), cx);
-            });
+            w.use_keyed_state(
+                ("server-url-initial", self.connection.address_generation),
+                cx,
+                move |w, cx| {
+                    editor.update(cx, |e, cx| {
+                        if e.value().is_empty() {
+                            e.set_value("https://app.agentrq.com", cx);
+                        }
+                        e.select_all(cx);
+                    });
+                    w.focus(&editor.focus_handle(cx), cx);
+                },
+            );
         }
         let disabled = self.connection.busy || addr.read(cx).value().trim().is_empty();
         if addr.read(cx).error != self.toast {
@@ -136,7 +151,24 @@ impl Desktop {
             .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
             .shadow(ui::theme::shadow_2xl())
             .child(brand(p, "Connect to your workspace server").mb(px(40.)))
-            .child(addr);
+            .child(
+                column()
+                    .h(px(58.))
+                    .justify_center()
+                    .px(px(16.))
+                    .rounded(px(16.))
+                    .border_1()
+                    .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                    .bg(rgb(if self.dark { 0x202023 } else { 0xf9fafb }))
+                    .when(addr.focus_handle(cx).is_focused(w), |d| {
+                        d.border_color(rgb(if self.dark { 0xffffff } else { 0 }))
+                            .shadow(ui::theme::ring(
+                                if self.dark { 0xffffff1a } else { 0x0000000d },
+                                4.,
+                            ))
+                    })
+                    .child(addr),
+            );
         if let Some(message) = &self.toast {
             card = card.child(
                 text(message.clone(), 14., 20., 0xef4444)
@@ -216,7 +248,6 @@ impl Desktop {
             .size_full()
             .overflow_y_scroll()
             .items_center()
-            .p(px(16.))
             .child(card.my_auto().flex_shrink_0()),
         )
     }
@@ -227,6 +258,16 @@ fn server_form_prefills_selects_and_respects_a_cleared_address(cx: &mut gpui::Te
     let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/connection".into(), true, false));
     cx.simulate_resize(gpui::size(px(800.), px(680.)));
     cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let field = app.read(cx).connection.address.as_ref().unwrap().read(cx);
+        assert!(field.centered);
+        assert_eq!(field.value(), "https://app.agentrq.com");
+        assert_eq!(field.selection(), 0..field.value().len());
+    });
+    cx.update(|w, cx| {
+        app.update(cx, |t, cx| {
+            t.receive(Update::Profiles(String::new(), vec![], false), cx)
+        });
         w.draw(cx).clear(cx);
         let field = app.read(cx).connection.address.as_ref().unwrap().read(cx);
         assert_eq!(field.value(), "https://app.agentrq.com");

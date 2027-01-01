@@ -25,6 +25,7 @@ pub(super) struct Connection {
     tx: Option<async_channel::Sender<Command>>,
     pump: Option<gpui::Task<()>>,
     address: Option<Entity<Editor>>,
+    address_generation: usize,
     /// A mismatched invitation may survive logout only on the originating server.
     invitation_origin: Option<String>,
     locked: bool,
@@ -81,7 +82,7 @@ impl Desktop {
         if self.demo || self.connection.tx.is_some() {
             return;
         }
-        let address = cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx));
+        let address = cx.new(|cx| server::address_field(p, cx));
         cx.subscribe(&address, |desktop, _, event, cx| {
             if matches!(event, ui::editor::EditorEvent::Submit(_)) {
                 desktop.probe_server(cx);
@@ -242,6 +243,9 @@ impl Desktop {
                 self.connection.live.clear();
                 self.connection.profiles = profiles;
                 self.connection.locked = locked;
+                // Profiles can arrive after the first frame has already mounted the form.
+                self.connection.address_generation =
+                    self.connection.address_generation.wrapping_add(1);
                 if let Some(addr) = &self.connection.address {
                     addr.update(cx, |e, cx| {
                         e.disabled = locked;
