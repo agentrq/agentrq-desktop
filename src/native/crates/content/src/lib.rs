@@ -5,10 +5,10 @@
 //! Immutable parsed documents and local interaction state. Hosts resolve media
 //! and handle navigation, never pass untrusted paths directly to the OS.
 pub mod activity;
-pub mod diff;
-pub mod diagram;
 pub mod card;
 mod code;
+pub mod diagram;
+pub mod diff;
 mod icons;
 mod markdown;
 pub mod preview;
@@ -39,11 +39,11 @@ pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 #[derive(Clone)]
 pub struct View {
     editors: Rc<RefCell<card::Editors>>,
-    touched: Rc<RefCell<std::collections::HashSet<(String,String)>>>,
+    touched: Rc<RefCell<std::collections::HashSet<(String, String)>>>,
     dialog: card::DialogSlot,
     tabs: Rc<RefCell<std::collections::HashMap<usize, usize>>>,
     raw: Rc<RefCell<std::collections::HashSet<usize>>>,
-    zoom: Rc<RefCell<std::collections::HashMap<usize,i8>>>,
+    zoom: Rc<RefCell<std::collections::HashMap<usize, i8>>>,
     pub palette: Palette,
     pub send: SendAction,
     pub image: ResolveImage,

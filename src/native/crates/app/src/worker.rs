@@ -966,10 +966,12 @@ async fn ensure_joined_account(api: Api) -> Result<bool> {
 async fn attachment_bytes(api: &Api, team: &str, key: &Key, id: &str) -> Result<Vec<u8>> {
     if team.is_empty() {
         r::get_workspaces_id_tasks_task_id_attachments_attachment_id(&key.space, &key.id, id)
-            .send(api).await
+            .send(api)
+            .await
     } else {
         r::get_teams_team_id_tasks_task_id_attachments_attachment_id(team, &key.id, id)
-            .send(api).await
+            .send(api)
+            .await
     }
 }
 
@@ -1566,28 +1568,50 @@ async fn online(
                         if state.team.is_empty() {
                             live.open_task(&k.space, &k.id);
                             live.mark_read(&k.id);
-                            let api=api.clone();
+                            let api = api.clone();
                             identities.spawn(async move {
-                                let (skills,workspace,account)=tokio::join!(
+                                let (skills, workspace, account) = tokio::join!(
                                     r::get_workspaces_id_skills(&k.space).send(&api),
                                     r::get_workspaces_id_presets(&k.space).send(&api),
                                     r::get_account_presets().send(&api)
                                 );
-                                let mut menu=Suggestions::default();
-                                for entry in skills.ok().and_then(|r|r.skills).unwrap_or_default(){
-                                    if entry.enabled==Some(false){continue}
-                                    let Some(name)=entry.name.as_ref().filter(|n|!n.is_empty()) else{continue};
-                                    let cmd=records::slash(name);
-                                    let description=serde_json::json!(entry)["description"].as_str().unwrap_or_default().to_owned();
-                                    menu.details.insert(cmd.clone(),(description,"skill".into()));
+                                let mut menu = Suggestions::default();
+                                for entry in skills.ok().and_then(|r| r.skills).unwrap_or_default()
+                                {
+                                    if entry.enabled == Some(false) {
+                                        continue;
+                                    }
+                                    let Some(name) = entry.name.as_ref().filter(|n| !n.is_empty())
+                                    else {
+                                        continue;
+                                    };
+                                    let cmd = records::slash(name);
+                                    let description = serde_json::json!(entry)["description"]
+                                        .as_str()
+                                        .unwrap_or_default()
+                                        .to_owned();
+                                    menu.details
+                                        .insert(cmd.clone(), (description, "skill".into()));
                                     menu.skills.push(cmd);
                                 }
-                                if teams && let Ok(group)=r::get_workspaces_id_team_skills(&k.space).send(&api).await{
-                                    add_team_skills(&mut menu.skills,group.skills.unwrap_or_default());
+                                if teams
+                                    && let Ok(group) =
+                                        r::get_workspaces_id_team_skills(&k.space).send(&api).await
+                                {
+                                    add_team_skills(
+                                        &mut menu.skills,
+                                        group.skills.unwrap_or_default(),
+                                    );
                                 }
-                                menu.presets(&serde_json::json!(workspace.ok().and_then(|v|v.presets)),"Workspace preset");
-                                menu.presets(&serde_json::json!(account.ok().and_then(|v|v.presets)),"Account preset");
-                                Some(Update::Suggestions(k,menu))
+                                menu.presets(
+                                    &serde_json::json!(workspace.ok().and_then(|v| v.presets)),
+                                    "Workspace preset",
+                                );
+                                menu.presets(
+                                    &serde_json::json!(account.ok().and_then(|v| v.presets)),
+                                    "Account preset",
+                                );
+                                Some(Update::Suggestions(k, menu))
                             });
                         } else {
                             use client::live::DetailRead;
@@ -1695,10 +1719,12 @@ async fn online(
                     let _ = out.send(result).await;
                 }
                 Command::CardMedia(key, id, sender) => {
-                    let api=api.clone();
-                    let team=state.team.clone();
+                    let api = api.clone();
+                    let team = state.team.clone();
                     identities.spawn(async move {
-                        if !sender.is_closed() && let Ok(bytes) = attachment_bytes(&api, &team, &key, &id).await {
+                        if !sender.is_closed()
+                            && let Ok(bytes) = attachment_bytes(&api, &team, &key, &id).await
+                        {
                             let _ = sender.try_send(bytes);
                         }
                         None

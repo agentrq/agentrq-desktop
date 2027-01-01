@@ -415,7 +415,9 @@ fn silence_toasts(t: &mut Desktop, id: &str, p: Palette, cx: &mut Cx) -> Div {
             p,
             cx,
             move |t, _, _| {
-                t.dispatch(Command::Device(notices::silence(&t.profile, &workspace, None)))
+                t.dispatch(Command::Device(notices::silence(
+                    &t.profile, &workspace, None,
+                )))
             },
         ));
     }
@@ -433,11 +435,7 @@ fn silence_toasts(t: &mut Desktop, id: &str, p: Palette, cx: &mut Cx) -> Div {
             }),
         ));
     }
-    let minutes = t
-        .work
-        .get("silence-minutes")
-        .parse::<i64>()
-        .unwrap_or(30);
+    let minutes = t.work.get("silence-minutes").parse::<i64>().unwrap_or(30);
     let picked = notices::DURATIONS
         .iter()
         .position(|(n, _)| *n == minutes)

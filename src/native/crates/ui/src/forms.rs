@@ -350,7 +350,11 @@ pub fn segmented(
             let ink = if on { p.ink } else { p.quiet };
             // An unpicked pill darkens its words on hover; the picked one stays.
             let surface = p.selectable(on || off, Interaction::Tab);
-            let shown = if chat { name.to_uppercase() } else { name.clone() };
+            let shown = if chat {
+                name.to_uppercase()
+            } else {
+                name.clone()
+            };
             button(i, name, surface, move |_, w, cx| {
                 if !off && !on {
                     pick(i, w, cx)
@@ -385,7 +389,10 @@ pub fn segmented(
                     return;
                 };
                 // Disabled pills are not tab stops, so count the ones between.
-                let stops = all[i.min(j)..i.max(j)].iter().filter(|c| !c.disabled).count();
+                let stops = all[i.min(j)..i.max(j)]
+                    .iter()
+                    .filter(|c| !c.disabled)
+                    .count();
                 for _ in 0..stops {
                     if j < i {
                         w.focus_prev(cx)

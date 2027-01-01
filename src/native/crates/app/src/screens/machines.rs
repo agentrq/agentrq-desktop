@@ -275,84 +275,84 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 name(m)
             };
             let status = if online { "Online" } else { "Offline" };
-            let mut card =
-                o.link("", format!("/machines/{}", id(m)), cx)
-                    .aria_label(format!(
-                        "{title}, {}",
-                        if online { "Online" } else { "Offline" }
-                    ))
-                    .flex_col()
-                    .items_stretch()
-                    .justify_start()
-                    .h_auto()
-                    .flex_1()
-                    .gap_0()
-                    .font_weight(FontWeight::NORMAL)
-                    .rounded(px(12.))
-                    .p(px(16.))
-                    .bg(rgb(p.stage))
-                    .border_1()
-                    .border_color(rgb(edge))
-                    .child(
-                        line()
-                            .justify_between()
-                            .child(
-                                col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(4.))
-                                    .child(
-                                        line()
-                                            .child(
-                                                div()
-                                                    .id("machine-status")
-                                                    .tooltip(ui::tooltip::title(status))
-                                                    .size(px(8.))
-                                                    .flex_none()
-                                                    .rounded_full()
-                                                    .bg(rgb(if online { 0x00bc7d } else { p.rail })),
-                                            )
-                                            .child(
-                                                text(title, 14., 20., p.ink)
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .truncate(),
-                                            ),
-                                    )
-                                    .child(
-                                        text(
-                                            format!(
-                                                "{}/{} · agentrqd {}",
-                                                s(&m["os"]),
-                                                s(&m["arch"]),
-                                                s(&m["version"])
-                                            ),
-                                            11.,
-                                            16.5,
-                                            p.quiet,
+            let mut card = o
+                .link("", format!("/machines/{}", id(m)), cx)
+                .aria_label(format!(
+                    "{title}, {}",
+                    if online { "Online" } else { "Offline" }
+                ))
+                .flex_col()
+                .items_stretch()
+                .justify_start()
+                .h_auto()
+                .flex_1()
+                .gap_0()
+                .font_weight(FontWeight::NORMAL)
+                .rounded(px(12.))
+                .p(px(16.))
+                .bg(rgb(p.stage))
+                .border_1()
+                .border_color(rgb(edge))
+                .child(
+                    line()
+                        .justify_between()
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(4.))
+                                .child(
+                                    line()
+                                        .child(
+                                            div()
+                                                .id("machine-status")
+                                                .tooltip(ui::tooltip::title(status))
+                                                .size(px(8.))
+                                                .flex_none()
+                                                .rounded_full()
+                                                .bg(rgb(if online { 0x00bc7d } else { p.rail })),
                                         )
-                                        .truncate(),
-                                    ),
-                            )
-                            .child(
-                                col()
-                                    .items_end()
-                                    .child(
-                                        text(sessions.to_string(), 18., 28., p.ink)
-                                            .font_weight(FontWeight::BLACK),
+                                        .child(
+                                            text(title, 14., 20., p.ink)
+                                                .flex_1()
+                                                .min_w_0()
+                                                .font_weight(FontWeight::BOLD)
+                                                .truncate(),
+                                        ),
+                                )
+                                .child(
+                                    text(
+                                        format!(
+                                            "{}/{} · agentrqd {}",
+                                            s(&m["os"]),
+                                            s(&m["arch"]),
+                                            s(&m["version"])
+                                        ),
+                                        11.,
+                                        16.5,
+                                        p.quiet,
                                     )
-                                    .child(
-                                        text(
-                                            if sessions == 1 { "AGENT" } else { "AGENTS" },
-                                            10.,
-                                            15.,
-                                            p.muted,
-                                        )
+                                    .truncate(),
+                                ),
+                        )
+                        .child(
+                            col()
+                                .items_end()
+                                .child(
+                                    text(sessions.to_string(), 18., 28., p.ink)
                                         .font_weight(FontWeight::BLACK),
-                                    ),
-                            ),
-                    );
+                                )
+                                .child(
+                                    text(
+                                        if sessions == 1 { "AGENT" } else { "AGENTS" },
+                                        10.,
+                                        15.,
+                                        p.muted,
+                                    )
+                                    .font_weight(FontWeight::BLACK),
+                                ),
+                        ),
+                );
             if m["needsConfirmation"] == true {
                 card = card.child(o.note("Confirmation needed"))
             } else if m["enabled"] == false {

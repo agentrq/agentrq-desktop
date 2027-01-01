@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 //! Device-local timed notification rules, scoped to a profile.
-use crate::shell::AccountClock;
 use super::account::*;
+use crate::shell::AccountClock;
 use gpui::{App, FontWeight, Role, Toggled, div, rgb};
 use std::{
     collections::HashMap,
@@ -290,9 +290,11 @@ pub(super) fn render(p: &Page, cx: &Ctx<Page>) -> View {
             .mb(px(8.)),
     );
     if let Some(text) = silenced(&p.profile, "", cx) {
-        return b.child(p.help(text)).child(p.button("Turn back on", cx, |p, _, cx| {
-            p.save_device(silence(&p.profile, "", None), cx)
-        }));
+        return b
+            .child(p.help(text))
+            .child(p.button("Turn back on", cx, |p, _, cx| {
+                p.save_device(silence(&p.profile, "", None), cx)
+            }));
     }
     let icons = [
         "M12 4v16m8-8H4",
