@@ -369,7 +369,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                         .rounded(px(4.))
                         .bg(rgb(if t.dark { 0x27272a } else { 0xf3f4f6 }))
                         .border_1()
-                        .border_color(rgb(if t.dark { 0x3f3f46 } else { 0xf3f4f6 }))
+                        .border_color(rgb(if t.dark { 0x27272a } else { 0xf3f4f6 }))
                         .flex_none()
                         .child(icon(clock, 14., p.button))
                         .child(
@@ -458,9 +458,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             card(p)
                 .shadow_none()
                 .bg(if t.dark {
-                    rgba(0x27272a50)
+                    rgba(0x18181b80)
                 } else {
-                    rgba(0xf9fafb99)
+                    rgba(0xf9fafb80)
                 })
                 .relative()
                 .border_0()

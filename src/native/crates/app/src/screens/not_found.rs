@@ -10,23 +10,29 @@ pub(super) fn render(page: &mut Page, cx: &mut Context<Page>) -> Div {
     let p = page.p;
     col()
         .size_full()
-        .p(px(16.))
-        .when(page.small, |d| d.pb(px(48.)))
+        .px(px(if page.small { 24. } else { 16. }))
+        .pt(px(if page.small { 32. } else { 24. }))
+        .pb(px(if page.small { 72. } else { 32. }))
         .child(
             col()
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .p(px(32.))
+                .p(px(33.))
                 .text_center()
                 .bg(rgb(if page.dark { 0x111113 } else { p.hover }))
-                .border_1()
-                .border_dashed()
-                .border_color(rgb(p.line))
+                .relative()
+                .child(ui::rows::dashed_outline(p.line, 4.))
                 .rounded(px(4.))
                 .child(
-                    line("This page does not exist", 18., 28., p.button)
-                        .font_weight(FontWeight::BOLD),
+                    ui::rows::tracked(
+                        "This page does not exist",
+                        18.,
+                        -0.45,
+                        if page.dark { 0xe4e4e7 } else { p.button },
+                        FontWeight::BOLD,
+                    )
+                    .line_height(px(28.)),
                 )
                 .child(
                     line(

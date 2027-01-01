@@ -521,7 +521,7 @@ impl Desktop {
         self.load_cards(&scope, cx);
         let mut root = column().flex_1().min_w_0().h_full();
         let global = scope.workspace.is_empty();
-        if !global {
+        if !global && !self.pages.hide_workspace_header {
             root = root.child(self.board_header(&scope.workspace, p, cx));
         }
         let state = &self.pages.board;
@@ -2245,6 +2245,7 @@ impl Desktop {
                         .size(px(32.))
                         .border_1()
                         .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                        .bg(rgb(p.stage))
                         .rounded(px(8.))
                         .shadow(theme::shadow_sm())
                         .tooltip(ui::tooltip::title(label))

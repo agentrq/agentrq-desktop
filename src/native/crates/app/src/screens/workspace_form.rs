@@ -175,7 +175,7 @@ pub(super) fn placeholder(input: Entity<Editor>, label: &'static str, p: Palette
             };
             prompt=prompt.child(icon(shape,16.,p.muted));
         }
-        d.child(prompt.when(empty,|d|d.child(text(label,14.,20.,p.muted).min_w_0().truncate()
+        d.child(prompt.when(empty,|d|d.child(text(label,14.,20.,if p.stage == ui::theme::DARK.stage || p.stage == 0x09090b {0x52525c} else {p.muted}).min_w_0().truncate()
             .when(is_name, |d| d.font_weight(FontWeight::BOLD))
             .when(is_path && inset, |d| d.font_family(ui::fonts::system_mono())))))
     })
@@ -208,6 +208,7 @@ pub(super) fn templates(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
         ..p
     };
     let mut title = row()
+        .min_h(px(17.5))
         .gap(px(8.))
         .child(caption("Start from a template", p))
         .child(hint("Optional", p).text_color(rgb(p.muted)));

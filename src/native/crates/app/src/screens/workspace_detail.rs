@@ -225,8 +225,8 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
                 .justify_center()
                 .rounded(px(4.))
                 .border_1()
-                .border_color(rgb(p.line))
-                .bg(rgb(p.stage))
+                .border_color(rgb(if t.dark { p.rail } else { 0xf3f4f6 }))
+                .bg(rgb(if t.dark { p.line } else { p.stage }))
                 .shadow(ui::theme::shadow_sm())
                 .mb(px(12.))
                 .child(icon(

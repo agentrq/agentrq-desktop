@@ -39,6 +39,7 @@ pub(super) struct Pages {
     revision: u64,
     board_revision: u64,
     narrow_board: bool,
+    hide_workspace_header: bool,
     board_hint: bool,
     chat_width: Option<f32>,
     sizing_chat: Option<f32>,
@@ -133,6 +134,7 @@ impl Desktop {
         }
         let room = pano::width(self, w);
         self.pages.narrow_board = room < 768.;
+        self.pages.hide_workspace_header = hide_workspace_header(&self.path, room);
         self.pages.board_hint = room >= 1024.;
         self.launch_picker(p, w, cx);
         match id {
@@ -234,12 +236,19 @@ impl Desktop {
     }
 }
 
+fn hide_workspace_header(path: &str, room: f32) -> bool {
+    path.contains("/chat/") && room < 640.
+}
+
 fn split_width(wanted: f32, room: f32) -> f32 {
     wanted.clamp(320., (room - 480.).max(320.)).round()
 }
 
 #[test]
 fn chat_leaves_space_for_the_board() {
+    assert!(!hide_workspace_header("/workspaces/a/board", 420.));
+    assert!(hide_workspace_header("/workspaces/a/board/chat/b", 480.));
+    assert!(!hide_workspace_header("/workspaces/a/board/chat/b", 640.));
     assert_eq!(split_width(480., 1184.), 480.);
     assert_eq!(split_width(600., 900.), 420.);
     assert_eq!(split_width(200., 760.), 320.);

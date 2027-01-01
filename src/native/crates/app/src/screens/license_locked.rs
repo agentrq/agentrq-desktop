@@ -20,7 +20,7 @@ pub(super) fn render(page: &mut Page, cx: &mut Ctx<Page>) -> View {
         .unwrap_or("This server's license is not valid. Ask the server's admin.");
     let body=col().items_center().text_center()
     .child(line("This server is locked",18.,28.,page.p.ink).font_weight(FontWeight::BLACK))
-    .child(line(message.to_owned(),14.,20.,page.p.button).mt(px(8.)))
+    .child(line(message.to_owned(),14.,20.,if page.dark {0xd4d4d8} else {0x4a5565}).mt(px(8.)))
     .child(page.help("Your work is kept. Everything opens again once the admin saves a license key that holds.").mt(px(8.)))
     .when(page.mode=="checked",|d|d.child(line("Still locked.",12.,16.,0xb45309).mt(px(12.))))
     .child(page.button(if page.busy{"Checking…"}else{"Try again"},cx,|page,_,cx|{
@@ -29,5 +29,5 @@ pub(super) fn render(page: &mut Page, cx: &mut Ctx<Page>) -> View {
             if user["license"]["locked"]==true{page.data["user"]=user;page.mode="checked".into()}else{page.go("/",cx)}
         },cx)
     }).mt(px(24.)));
-    page.center(body)
+    page.center(body.when(page.tight, |d| d.p(px(16.))))
 }

@@ -1122,8 +1122,9 @@ impl Desktop {
                                 move |t, _, _| t.visit(url.clone()),
                             )
                             .tooltip(ui::tooltip::title("Settings"))
-                            .opacity(0.)
-                            .group_hover("team-share", |d| d.opacity(1.))
+                            .when(!self.menu, |d| {
+                                d.opacity(0.).group_hover("team-share", |d| d.opacity(1.))
+                            })
                             .focus_visible(|d| d.opacity(1.))
                             .child(icon(icons::SETTINGS, 14., p.quiet)),
                         )
@@ -1245,12 +1246,18 @@ impl Desktop {
                     .child(
                         div()
                             .absolute()
-                            .bottom(px(-7.))
-                            .right(px(-7.))
+                            .bottom(px(-8.))
+                            .right(px(-8.))
                             .size(px(10.))
                             .rounded_full()
                             .border_2()
-                            .border_color(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
+                            .border_color(rgb(if self.dark {
+                                0x09090b
+                            } else if phone {
+                                0xffffff
+                            } else {
+                                0xf4f4f5
+                            }))
                             .bg(rgb(dot))
                             .id(format!("dot-{id}"))
                             .role(Role::Status)
@@ -1704,7 +1711,7 @@ impl Desktop {
         };
         let compact = self.menu;
         let brand = row()
-            .when(compact, |d| d.justify_center().pl(px(4.)))
+            .when(compact, |d| d.w_full().justify_center().pl(px(4.)))
             .h(px(40.))
             .gap(px(14.))
             .text_color(rgb(p.button))
@@ -1866,7 +1873,7 @@ impl Desktop {
             nav = nav.child(self.archived_workspaces(p, cx));
         }
         nav = nav.when(!team_mode, |d| {
-            d.child(group("Advanced").h(px(40.)).pt(px(3.)))
+            d.child(group("Advanced").h(px(39.)).pt(px(3.)))
                 .child(link("Events", "/events", EVENTS))
                 .child(link("Workflows", "/workflows", FLOW))
                 .child(link("Machines", "/machines", MACHINE))
