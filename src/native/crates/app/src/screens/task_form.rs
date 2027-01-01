@@ -32,6 +32,9 @@ use options::*;
 #[path = "task_form/toolbar.rs"]
 mod toolbar;
 use toolbar::*;
+#[path = "task_form/title.rs"]
+mod local_title;
+pub(super) use local_title::Generation;
 pub(super) const CHOICE: [(&str, &str); 4] = [
     ("Agent", "chosenAgent"),
     ("Model", "chosenModel"),
@@ -118,6 +121,7 @@ fn save(t: &mut Desktop, root: String, target: String, edit: String, mut body: V
     let to_new = fork.is_some();
     let owner = target.clone();
     let editing = !edit.is_empty();
+    let inbox = t.connection.titles.clone();
     t.save(
         move |api| async move {
             if editing {
@@ -172,6 +176,7 @@ fn save(t: &mut Desktop, root: String, target: String, edit: String, mut body: V
                 }
                 Err(e) => return Err(e),
             };
+            local_title::created(inbox, &target, &body, &result);
             if to_new {
                 result["forked"] = json!(target);
             }
@@ -816,8 +821,7 @@ pub(super) fn render(
             height: height - 20.,
         })
     });
-    #[cfg(feature = "voice")]
-    let voice_workspace = if target == "new" { &home } else { &target };
+    let form_workspace = if target == "new" { &home } else { &target };
     let toolbar = task_tools(
         t,
         home.clone(),
@@ -833,6 +837,7 @@ pub(super) fn render(
         p,
         cx,
     );
+    let sparkle = local_title::control(t, form_workspace, &title, &body, p, cx);
     let ready = !body.read(cx).value().trim().is_empty();
     let toolbar = row()
         .gap(px(if compact { 4. } else { 8. }))
@@ -918,7 +923,8 @@ pub(super) fn render(
                     p.muted,
                 ))
                 .child(fill().relative().ml(px(4.)).child(title.clone()).when(title.read(cx).value().is_empty(),|v|v.child(
-                    text(if editing {"Task Title"}else{"Task Title (optional)"},13.,19.5,if t.dark {0x52525c}else{p.muted}).font_weight(FontWeight::BOLD).absolute().inset_0().truncate())))
+                    text(local_title::placeholder(t,editing),13.,19.5,if t.dark {0x52525c}else{p.muted}).font_weight(FontWeight::BOLD).absolute().inset_0().truncate())))
+                .children(sparkle)
                 .child(
                     button("expand", if expanded {"Restore editor size"}else{"Expand editor"}, p, cx, move |t, _, cx| {
                         let expanded = !t.work.enabled("expanded", false);
@@ -941,7 +947,7 @@ pub(super) fn render(
         .child(files);
     #[cfg(feature = "voice")]
     {
-        box_ = box_.children(t.voice_status(&body, voice_workspace, p, cx));
+        box_ = box_.children(t.voice_status(&body, form_workspace, p, cx));
     }
     box_ = box_
         .child(toolbar)

@@ -597,6 +597,9 @@ pub(super) fn settings(
             Err(e) => body = body.child(hint(e, p)),
         }
     }
+    if tab == "input" {
+        body = body.child(auto_title(t, id, dev, p, cx));
+    }
     // Forks inherit server settings. Device controls above remain independent.
     match tab {
         "automations" => {
@@ -866,4 +869,61 @@ pub(super) fn settings(
             .mx(px(-pad))
             .mb(px(-pad)),
     )
+}
+
+fn auto_title(t: &Desktop, id: &str, dev: &Value, p: Palette, cx: &Cx) -> Div {
+    let key = format!("auto_title_{id}");
+    let on = t.work.enabled("auto-title", string(dev, &key) != "off");
+    let label = "Name untitled tasks";
+    let pending = t.work.enabled("title-saving", false);
+    let toggle = button("auto-title", label, p, cx, move |t, _, cx| {
+        device_save(
+            t,
+            "title-saving",
+            json!({(key.clone()):if on{"off"}else{"on"}}),
+            cx,
+            move |t, _| {
+                t.work.set("auto-title", (!on).to_string());
+                t.toast = Some(
+                    if on {
+                        "Untitled tasks will keep their title on this device"
+                    } else {
+                        "Untitled tasks will be named on this device"
+                    }
+                    .into(),
+                );
+            },
+        );
+    })
+    .mt(px(4.))
+    .role(Role::Switch)
+    .aria_toggled(if on {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
+    })
+    .when(pending, |d| d.a11y_synthetic_children(ui::rows::disabled))
+    .child(ui::forms::switch_track(on, p).flex_none());
+    row().items_start().gap(px(24.)).p(px(24.)).border_1().border_dashed()
+        .border_color(rgb(if t.dark{0x3f3f46}else{0xd1d5dc})).rounded(px(4.))
+        .bg(rgb(if t.dark{0x1d1d20}else{0xfdfdfe}))
+        .child(column().flex_1().min_w_0().gap(px(6.))
+            .child(actions().gap(px(8.)).child(text(label,14.,20.,p.ink).font_weight(FontWeight::BOLD).whitespace_normal())
+                .child(ui::rows::tracked("THIS DEVICE ONLY",9.,0.9,if t.dark{0x9f9fa9}else{0x6a7282},FontWeight::BLACK).py(px(2.)).px(px(6.)).border_1().border_color(rgb(if t.dark{0x52525c}else{0xd1d5dc})).rounded(px(3.))))
+            .child(text("A task you create here without a title is named from its description by the local AI model, in the background.",11.,17.875,if t.dark{0x9f9fa9}else{0x4a5565}).font_weight(FontWeight::MEDIUM).whitespace_normal()))
+        .child(toggle)
+}
+
+#[gpui::test]
+fn local_title_switch_changes_immediately(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        Desktop::new("/workspaces/w0/settings?tab=input".into(), true, true)
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    for on in [false, true] {
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let toggle = cx.debug_bounds("Name untitled tasks").unwrap().center();
+        cx.simulate_click(toggle, Default::default());
+        cx.update(|_, cx| assert_eq!(app.read(cx).work.get("auto-title"), on.to_string()));
+    }
 }

@@ -63,10 +63,15 @@ pub(crate) fn start(language: &str, source: &str, dark: bool) -> Option<Drawn> {
 /// Render a supported diagram or formula to PNG, returning None for a source
 /// fallback. Waits for it: never call this on the thread that draws the window.
 pub fn raster(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
-    start(language, source, dark)?
-        .recv_timeout(PATIENCE)
-        .ok()
-        .flatten()
+    let drawing = start(language, source, dark)?;
+    // Windows CI can spend the entire interactive budget on cold font
+    // discovery and queuing. Pixel tests still need the renderer's answer.
+    if cfg!(all(test, windows)) {
+        return drawing
+            .recv_timeout(Duration::from_secs(60))
+            .expect("diagram worker failed to answer within 60 seconds");
+    }
+    drawing.recv_timeout(PATIENCE).ok().flatten()
 }
 
 fn draw(language: &str, source: &str, dark: bool) -> Option<Vec<u8>> {
