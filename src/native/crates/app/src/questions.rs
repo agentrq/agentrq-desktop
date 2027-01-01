@@ -168,7 +168,7 @@ fn options(field: &Value) -> Vec<Value> {
                 .or_else(|| value.as_str())
                 .map(str::to_string)
                 .unwrap_or_else(|| value.to_string());
-            json!({"value":value,"label":label})
+            json!({"value":value,"label":label,"description":entry["description"]})
         })
         .collect()
 }
@@ -218,18 +218,22 @@ pub fn form(meta: &Value) -> Option<Surface> {
             }
         } else if field["type"] == "boolean" {
             input["component"] = json!("CheckBox");
+            input["heading"] = json!(label);
+            input["label"] = json!("Yes");
             initial = json!(initial.as_bool().unwrap_or_default())
+        } else if let Some(format @ ("date" | "date-time")) = field["format"].as_str() {
+            input["component"] = json!("DateTimeInput");
+            input["enableDate"] = json!(true);
+            input["enableTime"] = json!(format == "date-time");
         }
         if !initial.is_null() {
             model[key] = initial;
         }
+        if let Some(help) = field["description"].as_str() {
+            input["help"] = json!(help);
+        }
         components.push(input);
         children.push(id);
-        if let Some(help) = field["description"].as_str() {
-            let id = format!("help-{i}");
-            components.push(json!({"id":id,"component":"Text","text":help}));
-            children.push(id);
-        }
     }
     components.push(json!({"id":"root","component":"Column","children":children}));
     Some(Surface {
@@ -297,4 +301,34 @@ fn form_keeps_types_and_escaped_field_names() {
         json!({"count":2,"a/b":true,"pick":"one","many":["red"]})
     );
     assert!(form(&json!({"mode":"url"})).is_none());
+}
+
+#[test]
+fn a_question_draws_dates_and_help_as_its_fields_do() {
+    let meta = json!({"type":"elicitation_request","requestId":"r","mode":"form","status":"pending",
+        "requestedSchema":{"properties":{
+            "at":{"type":"string","format":"date-time","description":"When to deploy"},
+            "day":{"type":"string","format":"date"},
+            "ok":{"type":"boolean","title":"Go"},
+            "pick":{"oneOf":[{"const":"a","title":"A","description":"The first"}]}}}});
+    let form = form(&meta).unwrap();
+    let field = |key: &str| {
+        let path = format!("/{key}");
+        form.components
+            .iter()
+            .find(|c| c["value"]["@path"] == path.as_str())
+            .unwrap()
+    };
+    assert_eq!(field("at")["component"], "DateTimeInput");
+    assert_eq!(field("at")["enableTime"], true);
+    assert_eq!(field("at")["help"], "When to deploy");
+    assert_eq!(field("day")["component"], "DateTimeInput");
+    assert_eq!(field("day")["enableTime"], false);
+    assert_eq!(field("ok")["heading"], "Go");
+    assert_eq!(field("ok")["label"], "Yes");
+    assert_eq!(field("pick")["options"][0]["description"], "The first");
+    assert_eq!(
+        answer(&meta, &json!({"at":"2027-01-04T09:00","day":"2027-01-04"})).unwrap(),
+        json!({"at":"2027-01-04T09:00","day":"2027-01-04"})
+    );
 }

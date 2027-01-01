@@ -908,6 +908,11 @@ impl Card {
             }
             "CheckBox" => {
                 let change = edit(n, json!(!truth(val)));
+                // A question names the field above its box, which says "Yes".
+                let title = string(&c["heading"]);
+                if !title.is_empty() {
+                    d = d.flex().flex_col().gap(px(6.)).child(heading(title, c, p));
+                }
                 d = d.child(ui::forms::check_row(
                     ("check", i),
                     &label,
@@ -920,7 +925,7 @@ impl Card {
             "ChoicePicker" => {
                 d = d.flex().flex_col().gap(px(6.));
                 if !label.is_empty() {
-                    d = d.child(field_label(label.clone(), p));
+                    d = d.child(heading(label.clone(), c, p));
                 }
                 let mut query = String::new();
                 if c["filterable"] == true
@@ -964,10 +969,15 @@ impl Card {
                     }
                 };
                 if c["displayStyle"] != "chips" {
+                    let notes = options
+                        .iter()
+                        .map(|o| string(&o["description"]))
+                        .collect::<Vec<_>>();
                     d = d.child(ui::forms::choice_rows(
                         ("choices", i),
                         &label,
                         &names,
+                        &notes,
                         &checked,
                         multi,
                         !active,
@@ -1072,7 +1082,7 @@ impl Card {
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .when(!label.is_empty(), |d| d.child(field_label(label, p)))
+                        .when(!label.is_empty(), |d| d.child(heading(label, c, p)))
                         .child(control);
                 }
             }
@@ -1136,7 +1146,7 @@ impl Card {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(field_label(label, p))
+                    .child(heading(label, c, p))
                     .child(control);
             }
             "Icon" => {
@@ -1252,6 +1262,18 @@ impl Card {
 }
 fn field_label(label: String, p: ui::theme::Palette) -> Div {
     ui::rows::text(label, 12., 16., p.button).font_weight(FontWeight::BOLD)
+}
+/// A field's label, and under it the help a question carries.
+fn heading(label: String, c: &V, p: ui::theme::Palette) -> Div {
+    let help = string(&c["help"]);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(field_label(label, p))
+        .when(!help.is_empty(), |d| {
+            d.child(ui::rows::text(help, 11., 15., p.quiet))
+        })
 }
 /// The chat's 32 pixel field: white to type in, grey once it is read only.
 fn field_box(active: bool, invalid: bool, focused: bool, p: ui::theme::Palette) -> Div {

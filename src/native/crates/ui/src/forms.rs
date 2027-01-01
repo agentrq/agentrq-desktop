@@ -723,6 +723,7 @@ pub fn choice_rows(
     id: impl Into<ElementId>,
     label: &str,
     names: &[String],
+    notes: &[String],
     checked: &[bool],
     multi: bool,
     disabled: bool,
@@ -793,9 +794,17 @@ pub fn choice_rows(
             })
             .child(mark(on, multi, disabled, p))
             .child(
-                text(name.clone(), 13., 18., ink)
+                div()
+                    .flex()
+                    .flex_col()
                     .min_w_0()
-                    .when(on, |d| d.font_weight(FontWeight::MEDIUM)),
+                    .child(
+                        text(name.clone(), 13., 18., ink)
+                            .when(on, |d| d.font_weight(FontWeight::MEDIUM)),
+                    )
+                    .when_some(notes.get(i).filter(|n| !n.is_empty()), |d, note| {
+                        d.child(text(note.clone(), 11., 15., p.quiet))
+                    }),
             )
         }))
 }
