@@ -194,9 +194,10 @@ fn open_menu(win: &mut VisualTestContext, label: &'static str, keyboard: bool) {
 fn scheduled_task_choices_reach_the_request(cx: &mut TestAppContext) {
     let h = Harness::new();
     h.mode(Choices);
-    for (path, save) in [
-        ("/workspaces/w1/tasks/new", "Create task"),
-        ("/workspaces/w1/tasks/t1/edit", "Save task"),
+    for (path, save, completion) in [
+        ("/workspaces/w1/tasks/new", "Create task", "Event"),
+        ("/workspaces/w1/tasks/new", "Create task", "Workflow"),
+        ("/workspaces/w1/tasks/t1/edit", "Save task", ""),
     ] {
         for keyboard in [false, true] {
             let (app, win, rx) = h.open(cx, path, h.board().unwrap());
@@ -208,9 +209,18 @@ fn scheduled_task_choices_reach_the_request(cx: &mut TestAppContext) {
                 names(&tree, path)
             );
             win.simulate_input("Review");
-            if path.ends_with("new") {
+            if !completion.is_empty() {
                 open_menu(win, "On completion", keyboard);
-                select(win, "Event", "last_event", 3, keyboard);
+                if completion == "Workflow" {
+                    pick_button(win, "Workflow", keyboard);
+                    for (i, name) in [(1, "First flow"), (0, "None"), (2, "Last flow")] {
+                        select(win, "Workflow", name, i, keyboard);
+                    }
+                } else {
+                    for (i, name) in [(2, "middle_event"), (0, "None"), (3, "last_event")] {
+                        select(win, "Event", name, i, keyboard);
+                    }
+                }
                 win.simulate_keystrokes("escape");
             }
             open_menu(win, "Schedule", keyboard);
@@ -236,8 +246,10 @@ fn scheduled_task_choices_reach_the_request(cx: &mut TestAppContext) {
                 .expect(path);
             let body: Value = serde_json::from_slice(&call.body).unwrap();
             assert_eq!(body["task"]["cronSchedule"], "0 * * * *", "{path} {body}");
-            if path.ends_with("new") {
-                assert_eq!(body["task"]["eventId"], "e3");
+            match completion {
+                "Event" => assert_eq!(body["task"]["eventId"], "e3"),
+                "Workflow" => assert_eq!(body["task"]["workflowId"], "wf2"),
+                _ => {}
             }
             win.update(|w, _| w.remove_window());
         }
@@ -1022,6 +1034,51 @@ fn conversation_card_sends_the_chosen_option_and_date(cx: &mut TestAppContext) {
                 "{keyboard}"
             )
         });
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn workspace_copy_sends_the_source(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(
+            cx,
+            "/teams/sample/team-workspaces/sample/settings",
+            h.board().unwrap(),
+        );
+        win.simulate_resize(gpui::size(px(1350.), px(1450.)));
+        h.settle(&app, win, &rx);
+        for (i, name) in [(1, "Alpha"), (0, "Copy from a workspace…"), (2, "Delta")] {
+            select(win, "From", name, i, keyboard);
+        }
+        let from = h.count();
+        activate_named(win, "Copy");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        assert_eq!(calls.len(), 1);
+        let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+        assert_eq!(body["fromWorkspaceId"], "ws2", "{body}");
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn account_clock_choices_reach_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/settings?tab=general", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(960.)));
+        h.settle(&app, win, &rx);
+        let from = h.count();
+        pick_button(win, "12h", keyboard);
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        assert_eq!(calls.len(), 1);
+        let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+        assert_eq!(body["display"]["timeFormat"], "12h", "{body}");
         win.update(|w, _| w.remove_window());
     }
 }

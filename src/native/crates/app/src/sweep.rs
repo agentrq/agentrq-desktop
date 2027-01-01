@@ -80,7 +80,9 @@ impl Data {
                 json!({"project":{"id":"sample","name":"Studio","slug":"ST","version":1,"status":"ongoing"},"milestones":[{"id":"ms","name":"Ready","version":1}]})
             }
             "teams/sample/workspaces" if state == Choices => json!({"workspaces":[
-                {"teamWorkspaceId":"a","name":"Alpha"},{"teamWorkspaceId":"b","name":"Beta"},{"teamWorkspaceId":"c","name":"Gamma"}]}),
+                {"teamWorkspaceId":"sample","id":"ws1","name":"Alpha"},
+                {"teamWorkspaceId":"sample","id":"ws2","name":"Delta"},
+                {"teamWorkspaceId":"b","name":"Beta"},{"teamWorkspaceId":"c","name":"Gamma"}]}),
             "workspaces/w1/presets" if state == Choices => json!({"presets":[
                 {"name":"alpha","body":"First template"},{"name":"beta","body":"Second template"},{"name":"gamma","body":"Third template"}]}),
             "hooks/registrations/reg" if state == Choices => {
@@ -108,6 +110,9 @@ impl Data {
             "events" if state == Choices => json!({"events":[
                 {"id":"w1","name":"alert"},{"id":"e2","name":"middle_event"},{"id":"e3","name":"last_event"}]}),
             "events/w1" if state == Choices => json!({"event":{"id":"w1","name":"alert"}}),
+            "workflows" if state == Choices => json!({"workflows":[
+                {"id":"wf1","name":"First flow","startEventId":"w1"},
+                {"id":"wf2","name":"Last flow","startEventId":"e3"}]}),
             "workflows/w1" if state == Choices => {
                 json!({"workflow":{"id":"w1","name":"build","startEventId":"w1"}})
             }
