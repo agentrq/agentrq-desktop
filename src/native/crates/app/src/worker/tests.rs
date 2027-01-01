@@ -291,14 +291,25 @@ async fn each_way_a_session_ends_keeps_or_deletes_what_is_on_disk() {
     };
     let url = server.url.clone();
     let story = async move {
-        // The server ends the session: all of it is there on signing back in.
+        // The server ends the session: only cached pages go.
         screen.sign_in(&url, "ada").await;
         screen.work();
         screen.until(|u| matches!(u, Update::Board(_))).await;
+        let (tx, saved) = async_channel::bounded(1);
+        let page = serde_json::json!({"workspaceId":"w","time":chrono::Utc::now().timestamp(),"title":"cached title"});
+        commands
+            .try_send(Command::SaveDevice(
+                serde_json::json!({"task:t":page.to_string()}),
+                tx,
+            ))
+            .unwrap();
+        saved.recv().await.unwrap().unwrap();
+        assert!(kept(&pages).contains("cached title"));
         *person.lock().unwrap() = None;
         commands.try_send(Command::ReloadWorkspaces).unwrap();
         screen.ended().await;
         assert!(kept(&drafts).contains("secret message"));
+        assert!(!kept(&pages).contains("cached title"));
         assert!(kept(&drafts).contains("secret, typed last"));
         screen.sign_in(&url, "ada").await;
         let mut found = screen.drafts.take().unwrap();

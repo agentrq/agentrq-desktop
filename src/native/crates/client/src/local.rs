@@ -113,6 +113,32 @@ fn forget(mine: &Path, server: &str, gone: Vec<PathBuf>) -> Result<()> {
     }
     result
 }
+/// On expiry discard cached task pages across accounts, keeping preferences
+/// and leaving the separate drafts and outbox stores untouched.
+pub fn forget_pages(root: &Path, profile: &str, server: &str) -> Result<()> {
+    if !crate::profiles::is_valid_profile_id(profile) {
+        return Err(Error::Invalid("missing owner or profile"));
+    }
+    let mine = root.join(PAGES).join("local").join(profile);
+    let mut result = Ok(());
+    for (dir, scope) in stores(&mine)? {
+        if scope.is_some_and(|s| s.server != server) {
+            continue;
+        }
+        let path = dir.join(STATE);
+        result = result.and(read_settings(&path).and_then(|settings| {
+            if let Some(mut state) = settings {
+                let before = state.preferences.len();
+                state.preferences.retain(|key, _| !key.starts_with("task:"));
+                if state.preferences.len() != before {
+                    write_private(&path, &serde_json::to_vec(&state)?)?;
+                }
+            }
+            Ok(())
+        }));
+    }
+    result
+}
 /// Somebody signed out of this profile: delete what is theirs, on each of
 /// their accounts, also what was not sent. What was kept on another server
 /// stays. Call once nothing writes to their stores any more.
@@ -712,6 +738,21 @@ mod tests {
             }
         }
         text
+    }
+    #[test]
+    fn expiry_clears_only_pages_on_this_server_and_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pages = root.join(PAGES);
+        let mine = fill(&pages, "one", A, "me", "team");
+        let other = fill(&pages, "one", B, "me", "");
+        let drafts = fill(root, "one", A, "me", "");
+        forget_pages(root, "one", A).unwrap();
+        assert!(!all(&mine).contains("task:t"));
+        assert!(all(&mine).contains("toolsShown"));
+        assert!(all(&other).contains("task:t"));
+        assert!(all(&drafts).contains("secret draft"));
+        assert!(forget_pages(root, "../one", A).is_err());
     }
     const A: &str = "https://a.test";
     const B: &str = "https://b.test";

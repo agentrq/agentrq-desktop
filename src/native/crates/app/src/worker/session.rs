@@ -108,7 +108,7 @@ pub(super) async fn run(
         let mut unreachable = false;
         let login = if restore {
             restore = false;
-            match profiles_store.identify().await {
+            match identify(&mut profiles_store, &out).await {
                 Err(Error::Maintenance(body)) if body["error"]["reason"] == "maintenance" => {
                     let session = profiles_store.active()?;
                     wait_for_service(&session.api, body, &out).await;
@@ -127,7 +127,7 @@ pub(super) async fn run(
             Some(user) => Ok(user),
             None if unreachable => {
                 let _ = out.send(Update::Notice(UNREACHABLE.into())).await;
-                reach(&mut profiles_store, &rx).await
+                reach(&mut profiles_store, &out, &rx).await
             }
             None => Err(rx.recv().await.ok()),
         };
@@ -290,6 +290,9 @@ pub(super) async fn run(
             )
             .await?
         };
+        if next.is_none() && !rx.is_closed() {
+            expire_pages(&profiles_store, &session, &out).await;
+        }
         let _ = out.send(Update::SignedOut(next.is_none())).await;
         let (held, gone) = async_channel::bounded(1);
         let _ = out.send(Update::Released(held)).await;
@@ -376,17 +379,32 @@ const RETRY: std::time::Duration = if cfg!(test) {
 } else {
     std::time::Duration::from_secs(5)
 };
+async fn expire_pages(profiles: &Profiles, session: &Session, out: &Sender<Update>) {
+    if let Err(e) = client::local::forget_pages(profiles.root(), &session.id, session.api.server())
+    {
+        not_deleted(e, out).await;
+    }
+}
+async fn identify(profiles: &mut Profiles, out: &Sender<Update>) -> Result<r::AuthenticatedUser> {
+    let result = profiles.identify().await;
+    if matches!(result, Err(Error::Expired)) {
+        let session = profiles.active()?;
+        expire_pages(profiles, &session, out).await;
+    }
+    result
+}
 /// Ask again until the server answers for the saved session, or the person
 /// does something else: that command, or None when the window has gone.
 async fn reach(
     profiles: &mut Profiles,
+    out: &Sender<Update>,
     rx: &Receiver<Command>,
 ) -> std::result::Result<r::AuthenticatedUser, Option<Command>> {
     loop {
         if let Ok(cmd) = tokio::time::timeout(RETRY, rx.recv()).await {
             return Err(cmd.ok());
         }
-        match profiles.identify().await {
+        match identify(profiles, out).await {
             Ok(user) => return Ok(user),
             Err(error) if away(&error) => {}
             Err(_) => return Err(rx.recv().await.ok()),
