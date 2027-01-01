@@ -93,13 +93,14 @@ pub(super) enum RegionStep {
     #[default]
     Initial,
     Picking(String),
+    Missing,
     Confirmed,
 }
 impl RegionStep {
     fn choosing(&self, signup: bool) -> bool {
         match self {
             Self::Initial => signup,
-            Self::Picking(_) => true,
+            Self::Picking(_) | Self::Missing => true,
             Self::Confirmed => false,
         }
     }
@@ -121,11 +122,14 @@ impl Desktop {
             return;
         }
         let Some(config) = &c.config else { return };
-        let selected=config.regions.iter().flatten().find(|region|{
-            matches!(&c.region_step, RegionStep::Picking(id) if !id.is_empty() && region.id.as_ref()==Some(id))
+        let selected = config.regions.iter().flatten().find(|region| {
+            let RegionStep::Picking(id) = &c.region_step else {
+                return false;
+            };
+            !id.is_empty() && region.id.as_ref() == Some(id)
         });
         let Some(region) = selected else {
-            self.toast = Some("Choose a region to continue.".into());
+            c.region_step = RegionStep::Missing;
             return;
         };
         self.toast = None;
@@ -153,28 +157,36 @@ impl Desktop {
 #[gpui::test]
 fn changing_region_requires_a_choice_and_an_unlocked_server(cx: &mut gpui::TestAppContext) {
     let app = cx.new(|_| Desktop::new("/login".into(), false, false));
-    app.update(cx,|t,cx|{
-        let addr=cx.new(|cx|Editor::new(Mode::Field,"Server",ui::theme::LIGHT,cx));
-        t.connection.address=Some(addr.clone());
-        t.connection.config=Some(serde_json::from_value(serde_json::json!({"region":"eu","regions":[{"id":"eu"},{"id":"us","appUrl":"https://us.invalid"},{"id":"bad","appUrl":"http://bad.invalid"}]})).unwrap());
+    app.update(cx, |t, cx| {
+        let addr = cx.new(|cx| Editor::new(Mode::Field, "Server", ui::theme::LIGHT, cx));
+        t.connection.address = Some(addr.clone());
+        let config = serde_json::json!({
+            "region":"eu",
+            "regions":[
+                {"id":"eu"},
+                {"id":"us","appUrl":"https://us.invalid"},
+                {"id":"bad","appUrl":"http://bad.invalid"}
+            ]
+        });
+        t.connection.config = Some(serde_json::from_value(config).unwrap());
         t.continue_region(cx);
-        assert_eq!(t.toast.as_deref(),Some("Choose a region to continue."));
-        t.connection.region_step=RegionStep::Picking("eu".into());
+        assert_eq!(t.connection.region_step, RegionStep::Missing);
+        t.connection.region_step = RegionStep::Picking("eu".into());
         t.continue_region(cx);
-        assert_eq!(t.connection.region_step,RegionStep::Confirmed);
+        assert_eq!(t.connection.region_step, RegionStep::Confirmed);
         assert!(t.toast.is_none());
-        t.connection.region_step=RegionStep::Picking("bad".into());
+        t.connection.region_step = RegionStep::Picking("bad".into());
         t.continue_region(cx);
-        t.connection.locked=true;
-        t.connection.region_step=RegionStep::Picking("us".into());
+        t.connection.locked = true;
+        t.connection.region_step = RegionStep::Picking("us".into());
         t.continue_region(cx);
-        t.connection.locked=false;
-        t.connection.busy=true;
+        t.connection.locked = false;
+        t.connection.busy = true;
         t.continue_region(cx);
         assert!(addr.read(cx).value().is_empty());
-        t.connection.busy=false;
+        t.connection.busy = false;
         t.continue_region(cx);
-        assert_eq!(addr.read(cx).value(),"https://us.invalid");
+        assert_eq!(addr.read(cx).value(), "https://us.invalid");
         assert!(t.connection.config.is_none());
         t.continue_region(cx);
     });
@@ -225,6 +237,7 @@ impl Desktop {
             } else {
                 0xf3f4f6
             }))
+            .track_focus(&focus)
             .in_focus(move |s| {
                 s.border_color(rgb(p.accent))
                     .shadow(theme::ring(if dark { 0xffffff1a } else { 0x0000000d }, 4.))
@@ -376,14 +389,17 @@ impl Desktop {
             && !no_account
             && self.connection.region_step.choosing(signup);
         if choosing {
+            let missing = self.connection.region_step == RegionStep::Missing;
             let legend = if signup {
                 "Choose your region"
             } else {
                 "Choose your account's region"
             };
-            let mut choices = column()
-                .gap(px(8.))
-                .child(text(legend, 12., 16., p.ink).font_weight(FontWeight::BOLD));
+            let mut choices = column().gap(px(8.)).child(
+                text(legend, 12., 16., p.ink)
+                    .font_weight(FontWeight::BOLD)
+                    .mb(px(-2.)),
+            );
             for region in config.regions.iter().flatten() {
                 let Some(id) = region.id.clone().filter(|id| !id.is_empty()) else {
                     continue;
@@ -420,7 +436,18 @@ impl Desktop {
                     })
                     .border_1()
                     .rounded(px(8.))
-                    .border_color(rgb(if selected { p.ink } else { divider }))
+                    .border_color(rgb(if selected {
+                        p.ink
+                    } else if missing {
+                        0xfb2c36
+                    } else if dark {
+                        0x3f3f46
+                    } else {
+                        0xe5e7eb
+                    }))
+                    .when(selected, |d| {
+                        d.bg(rgb(if dark { 0x212124 } else { 0xf9fafb }))
+                    })
                     .gap(px(12.))
                     .p(px(12.))
                     .child(
@@ -429,7 +456,8 @@ impl Desktop {
                             .size(px(13.))
                             .rounded_full()
                             .border_1()
-                            .border_color(rgb(if selected { p.ink } else { p.quiet }))
+                            .border_color(rgb(if selected { p.ink } else { 0x767676 }))
+                            .when(dark, |d| d.bg(rgb(0x3b3b3b)))
                             .p(px(2.))
                             .when(selected, |d| {
                                 d.child(div().size_full().rounded_full().bg(rgb(p.ink)))
@@ -442,9 +470,47 @@ impl Desktop {
                     ),
                 );
             }
-            form=form.child(choices)
-                .child(text(if signup{"Your account and its data stay in the region you choose. You can't move them to another one later."}else{"Your account is in the region you signed up in."},11.,16.5,p.quiet).font_weight(FontWeight::MEDIUM).whitespace_normal())
-                .child(button("continue-region","Continue",p,cx,|t,_,cx|t.continue_region(cx)).justify_center().h(px(56.)).bg(rgb(if dark{0x27272a}else{0x101828})).rounded(px(16.)).shadow(ui::theme::shadow_sm()).child(text("Continue",16.,24.,0xffffff).font_weight(FontWeight::BOLD)));
+            if missing {
+                let error = "Choose a region to continue.";
+                let red = if dark { 0xff6467 } else { 0xe7000b };
+                let alert = r#"<path fill="black" stroke="none" fill-rule="evenodd" d="M12 2a10 10 0 100 20 10 10 0 000-20zM11 6h2v7h-2zM11 15h2v2h-2z"/>"#;
+                choices = choices.child(
+                    row()
+                        .id("region-error")
+                        .role(Role::Alert)
+                        .aria_label(error)
+                        .a11y_synthetic_children(ui::rows::alert)
+                        .gap(px(4.))
+                        .mt(px(-2.))
+                        .child(icon(alert, 14., red))
+                        .child(text(error, 11., 16.5, red).font_weight(FontWeight::BOLD)),
+                );
+            }
+            let help = if signup {
+                "Your account and its data stay in the region you choose. You can't move them to another one later."
+            } else {
+                "Your account is in the region you signed up in."
+            };
+            let next = button("continue-region", "Continue", p, cx, |t, _, cx| {
+                t.continue_region(cx)
+            })
+            .justify_center()
+            .h(px(56.))
+            .bg(rgb(if dark { 0x27272a } else { 0x101828 }))
+            .rounded(px(16.))
+            .shadow(ui::theme::shadow_sm())
+            .child(
+                text("Continue", 16., 24., if dark { 0xe4e4e7 } else { 0xffffff })
+                    .font_weight(FontWeight::BOLD),
+            );
+            form = form
+                .child(choices)
+                .child(
+                    text(help, 11., 16.5, p.quiet)
+                        .font_weight(FontWeight::MEDIUM)
+                        .whitespace_normal(),
+                )
+                .child(next);
         } else if let Some(region) = current
             && others
             && !closed
@@ -525,6 +591,8 @@ impl Desktop {
             let message =
                 "If you were invited before, continue with the address the invitation was sent to.";
             let body = div()
+                .min_w_0()
+                .w_full()
                 .text_size(px(14.))
                 .line_height(px(20.))
                 .text_color(rgb(p.quiet))
@@ -558,10 +626,52 @@ impl Desktop {
                             }
                         }
                     })
+                    .w_full()
+                    .min_w_0()
                     .child(body.child(label)),
                 );
             } else {
                 notice = notice.child(body.child(message));
+            }
+            if others {
+                for region in config.regions.iter().flatten() {
+                    let Some(id) = region.id.clone().filter(|id| !id.is_empty()) else {
+                        continue;
+                    };
+                    if region.id == config.region
+                        || !region
+                            .app_url
+                            .as_deref()
+                            .is_some_and(|s| s.starts_with("https://"))
+                    {
+                        continue;
+                    }
+                    let label = format!("Sign up in {}", region.name.as_deref().unwrap_or(&id));
+                    notice = notice.child(
+                        button(
+                            format!("signup-region-{id}"),
+                            label.clone(),
+                            p,
+                            cx,
+                            move |t, _, cx| {
+                                if !t.connection.busy && !t.connection.locked {
+                                    t.connection.region_step = RegionStep::Picking(id.clone());
+                                    t.continue_region(cx)
+                                }
+                            },
+                        )
+                        .border_1()
+                        .border_color(rgb(divider))
+                        .rounded(px(8.))
+                        .px(px(12.))
+                        .py(px(10.))
+                        .child(
+                            text(label, 14., 20., p.ink)
+                                .font_weight(FontWeight::BOLD)
+                                .truncate(),
+                        ),
+                    );
+                }
             }
             form = form.child(notice);
         }

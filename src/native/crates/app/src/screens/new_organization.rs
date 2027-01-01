@@ -7,6 +7,9 @@ use super::account::*;
 use gpui::FontWeight;
 use ui::forms::Action;
 
+pub(super) const PLAN_NOTE: &str =
+    "If it needs a plan before anything can run in it, choosing one comes next.";
+
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let Some(data) = p.accounts(cx) else {
         return p.wait(cx);
@@ -41,9 +44,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             "You are its admin and move to it. It starts empty, and you keep the organizations you are in.",
         ));
         if has(&p.data["user"], "stripe") {
-            heading = heading.child(paragraph(
-                "If it needs a plan before anything can run in it, choosing one comes next.",
-            ));
+            heading = heading.child(paragraph(PLAN_NOTE));
         }
         body = body.child(heading).child(p.field("name", "Name", "", cx));
         let empty = p.fields["name"].read(cx).value().trim().is_empty();
