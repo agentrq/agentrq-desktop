@@ -723,6 +723,10 @@ fn spin_picker(
     picker
 }
 impl Spin {
+    fn menu_open(&self, cx: &gpui::App) -> bool {
+        self.select.as_ref().is_some_and(|v| v.read(cx).is_open())
+            || self.picker.read(cx).compact_menu_open(cx)
+    }
     fn reasons(
         &self,
         t: &Desktop,
@@ -1026,7 +1030,9 @@ impl Desktop {
             .py(px(16.))
             .bg(rgba(if self.dark { 0x00000066 } else { 0x00000033 }))
             .capture_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
-                if e.keystroke.key == "escape" {
+                if e.keystroke.key == "escape"
+                    && !t.pages.board.spin.as_ref().is_some_and(|s| s.menu_open(cx))
+                {
                     t.close_spin(w, cx);
                     cx.stop_propagation()
                 }
@@ -1074,7 +1080,11 @@ impl Desktop {
             .border_1()
             .border_color(rgb(p.line))
             .shadow(ui::theme::shadow_2xl())
-            .on_mouse_down_out(cx.listener(|t, _, w, cx| t.close_spin(w, cx)))
+            .on_mouse_down_out(cx.listener(|t, _, w, cx| {
+                if !t.pages.board.spin.as_ref().is_some_and(|s| s.menu_open(cx)) {
+                    t.close_spin(w, cx)
+                }
+            }))
             .child(
                 column()
                     .gap(px(2.))

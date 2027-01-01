@@ -95,7 +95,10 @@ impl Action {
         click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
         let (c, opacity) = self.appearance(p, disabled);
-        crate::scale::target(div(), id)
+        let control = crate::scale::target(div(), id);
+        #[cfg(any(test, feature = "test-support"))]
+        let control = crate::rows::watch_target(control, label.to_owned());
+        control
             .role(Role::Button)
             .aria_label(label.to_owned())
             .flex()
@@ -1201,6 +1204,9 @@ impl Render for Select {
             (None, _, Some(prompt)) => prompt.to_owned(),
             _ => self.picker.label(),
         };
+        let form_field = self.paired_arrows && !self.compact;
+        let focused = form_field && (self.picker.open || self.handle.is_focused(w));
+        let dark = p.stage == DARK.stage;
         let wide_arrows =
             self.compact && self.paired_arrows && w.viewport_size().width >= px(1100.);
         let mut root = div()
@@ -1222,7 +1228,12 @@ impl Render for Select {
                 button(
                     "trigger",
                     self.label.clone(),
-                    p,
+                    // A regular form field keeps its surface when hovered.
+                    if form_field {
+                        p.on(crate::theme::Interaction::Selected)
+                    } else {
+                        p
+                    },
                     cx.listener(|v, _, w, cx| v.toggle(w, cx)),
                 )
                 .track_focus(&self.handle)
@@ -1260,6 +1271,14 @@ impl Render for Select {
                         .rounded(px(8.))
                         .gap(px(8.))
                 })
+                .when(form_field, |d| d.pr(px(14.)))
+                .when(focused, |d| {
+                    d.border_color(rgb(if dark { 0xd4d4d8 } else { 0x101828 }))
+                        .shadow(crate::theme::ring(
+                            if dark { 0xffffff1a } else { 0x1018281a },
+                            2.,
+                        ))
+                })
                 .when(self.kind == SelectKind::Agent, |d| {
                     d.child(icon(AGENT, 16., p.quiet))
                 })
@@ -1276,6 +1295,7 @@ impl Render for Select {
                         if self.bare.is_some() { 15. } else { 20. },
                         p.ink,
                     )
+                    .when(form_field, |d| d.font_weight(FontWeight::MEDIUM))
                     .when(self.compact, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .when(self.bare.is_some(), |d| d.font_weight(FontWeight::NORMAL))
                     .when(self.bare.is_none(), |d| d.flex_1().truncate()),

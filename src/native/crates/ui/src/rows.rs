@@ -121,6 +121,21 @@ pub fn click_option(win: &mut VisualTestContext, label: &'static str) {
     win.simulate_click(pos, Default::default());
 }
 
+/// Give custom options and buttons the same test-only hit probe.
+#[cfg(any(test, feature = "test-support"))]
+pub fn watch_target(control: Stateful<Div>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let target = label.into();
+    control
+        .debug_selector(|| target.to_string())
+        .on_mouse_move(move |_, _, cx| {
+            if cx.has_global::<PointerTarget>() {
+                cx.global_mut::<PointerTarget>()
+                    .0
+                    .get_or_insert_with(|| target.clone());
+            }
+        })
+}
+
 /// The caller owns the click policy, including controls that accept only a single answer.
 pub fn pressable(
     id: impl Into<ElementId>,
@@ -130,18 +145,7 @@ pub fn pressable(
     let label = label.into();
     let control = crate::scale::target(div(), id);
     #[cfg(any(test, feature = "test-support"))]
-    let control = {
-        let target = label.clone();
-        control
-            .debug_selector(|| label.to_string())
-            .on_mouse_move(move |_, _, cx| {
-                if cx.has_global::<PointerTarget>() {
-                    cx.global_mut::<PointerTarget>()
-                        .0
-                        .get_or_insert_with(|| target.clone());
-                }
-            })
-    };
+    let control = watch_target(control, label.clone());
     control
         .role(Role::Button)
         .aria_label(label)

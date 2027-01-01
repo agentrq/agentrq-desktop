@@ -769,7 +769,7 @@ impl Desktop {
             );
         }
         if let Some(layer) = self.spin_layer(p, w, cx) {
-            frame = frame.child(layer)
+            frame = frame.child(ui::Layer::Dialog.wrap(layer))
         }
         let exiting = ui::motion::leaving(
             "palette-exit",

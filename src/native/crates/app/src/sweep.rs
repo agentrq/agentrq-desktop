@@ -66,6 +66,19 @@ impl Data {
             .unwrap()
             .trim_start_matches("/api/v1/");
         let body = match path {
+            "machines" if state == Choices => {
+                json!({"machines":(["A","B","C"]).map(|id|json!({"id":id,"name":format!("Station {id}"),"online":true,"enabled":true,"version":"1.0.0"}))})
+            }
+            "github" if state == Choices => json!({"enabled":true}),
+            "workspaces/w1/git-sync" | "teams/sample/team-workspaces/sample/git-sync"
+                if state == Choices =>
+            {
+                json!({"repositories":[
+                {"provider":"github","repo":"qa/alpha"},{"provider":"github","repo":"qa/beta"},{"provider":"github","repo":"qa/gamma"}]})
+            }
+            "teams/sample/projects/sample" if state == Choices => {
+                json!({"project":{"id":"sample","name":"Studio","slug":"ST","version":1,"status":"ongoing"},"milestones":[{"id":"ms","name":"Ready","version":1}]})
+            }
             "teams/sample/workspaces" if state == Choices => json!({"workspaces":[
                 {"teamWorkspaceId":"a","name":"Alpha"},{"teamWorkspaceId":"b","name":"Beta"},{"teamWorkspaceId":"c","name":"Gamma"}]}),
             "workspaces/w1/presets" if state == Choices => json!({"presets":[

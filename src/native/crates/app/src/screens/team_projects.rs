@@ -1145,8 +1145,10 @@ pub(super) fn control(
     let hover = if p.dark { 0x27272a } else { 0xf3f4f6 };
     let ring = p.p.ring;
     let title = title.into();
-    div()
-        .id(id)
+    let button = div().id(id);
+    #[cfg(test)]
+    let button = ui::rows::watch_target(button, title.clone());
+    button
         .role(Role::Button)
         .debug_selector(|| title.clone())
         .aria_label(title)

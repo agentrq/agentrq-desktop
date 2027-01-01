@@ -647,6 +647,11 @@ impl Picker {
         self.load_models(cx);
         cx.notify()
     }
+    pub fn compact_menu_open(&self, cx: &App) -> bool {
+        self.compact
+            .as_ref()
+            .is_some_and(|field| field.read(cx).is_open())
+    }
     pub fn checking_launch(&self) -> bool {
         self.checking || self.draft.agent != TERMINAL && self.fetching.contains(&self.draft.agent)
     }

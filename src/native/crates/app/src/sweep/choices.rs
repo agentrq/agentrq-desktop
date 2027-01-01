@@ -35,7 +35,7 @@ fn select(
     if keyboard {
         if matches!(
             label,
-            "Lead" | "Assignee" | "Parent issue" | "Milestone" | "Project"
+            "Lead" | "Assignee" | "Parent issue" | "Milestone" | "Project" | "Pick a machine"
         ) {
             win.simulate_input(option);
         } else {
@@ -377,7 +377,7 @@ fn choose_day(win: &mut VisualTestContext, name: &'static str, keyboard: bool) {
             .center();
         win.simulate_click(center, Default::default());
         opener_tree(win);
-        open_menu(win, "Today", false);
+        ui::rows::click_option(win, "Today");
     }
     let tree = opener_tree(win);
     let title = format!("{name}: {}", chrono::Local::now().format("%b %-d, %Y"));
@@ -391,27 +391,32 @@ fn choose_day(win: &mut VisualTestContext, name: &'static str, keyboard: bool) {
 fn milestone_date_reaches_the_request(cx: &mut TestAppContext) {
     let h = Harness::new();
     h.mode(Choices);
-    for keyboard in [false, true] {
-        let (app, win, rx) = h.open(cx, "/teams/sample/projects/sample", h.board().unwrap());
-        win.simulate_resize(gpui::size(px(1280.), px(1000.)));
-        h.settle(&app, win, &rx);
-        activate_named(win, "+ Add a milestone");
-        let tree = opener_tree(win);
-        assert!(focus_matching(win, &tree, "Name", true));
-        win.simulate_input("Review");
-        choose_day(win, "Target date", keyboard);
-        let from = h.count();
-        activate_named(win, "Add milestone");
-        h.settle(&app, win, &rx);
-        let calls = writes(&h, from);
-        assert_eq!(calls.len(), 1);
-        let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
-        assert_eq!(
-            body["targetDate"],
-            chrono::Local::now().date_naive().to_string(),
-            "{body}"
-        );
-        win.update(|w, _| w.remove_window());
+    for (open, save) in [
+        ("+ Add a milestone", "Add milestone"),
+        ("Edit milestone Ready", "Save"),
+    ] {
+        for keyboard in [false, true] {
+            let (app, win, rx) = h.open(cx, "/teams/sample/projects/sample", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1280.), px(1000.)));
+            h.settle(&app, win, &rx);
+            activate_named(win, open);
+            let tree = opener_tree(win);
+            assert!(focus_matching(win, &tree, "Name", true));
+            win.simulate_input("Review");
+            choose_day(win, "Target date", keyboard);
+            let from = h.count();
+            activate_named(win, save);
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1);
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            assert_eq!(
+                body["targetDate"],
+                chrono::Local::now().date_naive().to_string(),
+                "{body}"
+            );
+            win.update(|w, _| w.remove_window());
+        }
     }
 }
 
@@ -790,4 +795,129 @@ fn team_skill_workspace_changes_route(cx: &mut TestAppContext) {
         }
         win.update(|w, _| w.remove_window());
     }
+}
+
+#[gpui::test]
+fn inline_project_choices_update_the_property(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for (name, choice, key, expected) in [
+        ("Lead", "Robin", "leadUserId", "b"),
+        ("Status", "Blocked", "status", "blocked"),
+        ("Priority", "Medium", "priority", "medium"),
+    ] {
+        for keyboard in [false, true] {
+            let (app, win, rx) = h.open(cx, "/teams/sample/projects/sample", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1280.), px(960.)));
+            h.settle(&app, win, &rx);
+            open_menu(win, name, keyboard);
+            let from = h.count();
+            if keyboard {
+                win.simulate_input(choice);
+                opener_tree(win);
+                win.simulate_keystrokes("enter");
+            } else {
+                ui::rows::click_option(win, choice);
+            }
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1, "{name} {keyboard}");
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            assert_eq!(body[key], expected, "{body}");
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn git_repository_reaches_sync_settings(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    let team = routes()
+        .find(|s| router::resolve(s).main == "AV017")
+        .unwrap();
+    for (path, shared) in [
+        ("/workspaces/w1/settings?tab=git".to_owned(), false),
+        (format!("{team}?tab=git"), true),
+    ] {
+        for keyboard in [false, true] {
+            let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1480.), px(1250.)));
+            let tree = h.settle(&app, win, &rx);
+            if shared {
+                pick_button(win, "github · qa/gamma", keyboard);
+            } else if keyboard {
+                assert!(
+                    focus_matching(win, &tree, "Repository", true),
+                    "{:?}",
+                    names(&tree, &path)
+                );
+                win.simulate_keystrokes("down");
+                let selected = |tree: &Value| {
+                    nodes(tree).any(|a| {
+                        a["role"] == "ListBoxOption"
+                            && a["selected"] == true
+                            && a["label"] == "GitHub · qa/gamma"
+                    })
+                };
+                for _ in 0..3 {
+                    if selected(&opener_tree(win)) {
+                        break;
+                    }
+                    win.simulate_keystrokes("down");
+                }
+                assert!(selected(&opener_tree(win)));
+                win.simulate_keystrokes("enter");
+            } else {
+                assert!(
+                    win.debug_bounds("Repository").is_some(),
+                    "{path} {:?}",
+                    names(&tree, &path)
+                );
+                open_menu(win, "Repository", false);
+                ui::rows::click_option(win, "GitHub · qa/gamma");
+            }
+            let from = h.count();
+            activate_named(win, "Start syncing");
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            let call = calls
+                .iter()
+                .find(|r| r.target.ends_with("/git-sync"))
+                .expect("sync");
+            let body: Value = serde_json::from_slice(&call.body).unwrap();
+            assert_eq!(body["repo"], "qa/gamma", "{path} {keyboard} {body}");
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn spin_machine_choices_and_escape(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    let (app, win, rx) = h.open(cx, "/tasks/notstarted", h.board().unwrap());
+    win.simulate_resize(gpui::size(px(1280.), px(820.)));
+    h.settle(&app, win, &rx);
+    win.update(|_, cx| {
+        app.update(cx, |d, cx| {
+            d.spin(
+                d.board.tasks[0].key.clone(),
+                "Review".into(),
+                ui::theme::LIGHT,
+                cx,
+            )
+        })
+    });
+    h.settle(&app, win, &rx);
+    for keyboard in [false, true] {
+        for (i, name) in [(1, "Station B"), (0, "Station A"), (2, "Station C")] {
+            select(win, "Pick a machine", name, i, keyboard);
+            h.settle(&app, win, &rx);
+        }
+    }
+    open_menu(win, "Pick a machine", false);
+    win.simulate_keystrokes("escape");
+    let tree = opener_tree(win);
+    assert!(nodes(&tree).any(|a| a["label"] == "Pick a machine" && a["expanded"] == false));
 }

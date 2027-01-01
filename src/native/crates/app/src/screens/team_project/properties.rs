@@ -237,10 +237,13 @@ pub(super) fn property_menu(
     for (pos, (i, name)) in rows.into_iter().enumerate() {
         let selected = i == m.picker.selected;
         let active = m.picker.active == Some(pos);
+        let option = row().id(("option", i));
+        #[cfg(test)]
+        let option = ui::rows::watch_target(option, name.to_owned());
         options = options.child(
-            row()
-                .id(("option", i))
+            option
                 .role(Role::ListBoxOption)
+                .aria_label(name.to_owned())
                 .aria_selected(selected)
                 .cursor_pointer()
                 .flex_nowrap()
