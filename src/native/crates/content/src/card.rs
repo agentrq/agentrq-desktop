@@ -357,8 +357,15 @@ impl Surface {
 impl Card {
     /// Keep typing while the worker resolves bindings and validates the new model.
     /// A repaint in the meantime must not restore the previous field values.
-    pub fn begin_edit(&mut self) {
+    pub fn begin_edit(&mut self, path: &str, value: &V) {
         self.editing = true;
+        // Steps and toggles read the displayed value on each input. Reflect the
+        // edit now, even when validation has yet to finish on the worker.
+        for node in &mut self.nodes {
+            if !path.is_empty() && node.path == path {
+                node.props["value"] = value.clone();
+            }
+        }
     }
 
     fn editor_value(&self, c: &V) -> Option<String> {
@@ -1430,7 +1437,8 @@ mod tests {
         );
         for text in ["Or", "Ori", "Orio", "Orion"] {
             surface.model["name"] = json!(text);
-            card.begin_edit();
+            card.begin_edit("/name", &surface.model["name"]);
+            assert_eq!(card.nodes[1].props["value"], text);
             assert_eq!(card.editor_value(&card.nodes[1].props), None);
             assert!(card.action(2, &card.model).is_none());
         }

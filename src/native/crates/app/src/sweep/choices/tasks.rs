@@ -530,3 +530,80 @@ fn refused_report_restores_the_previous_range_and_can_retry(cx: &mut TestAppCont
         win.update(|w, _| w.remove_window());
     }
 }
+
+pub(in super::super) fn review_card() -> Value {
+    let components = vec![
+        json!({"id":"root","component":"Column","children":["person","roles","priority","tags","notify","slider","sections","date","Send"]}),
+        json!({"id":"roles","component":"ChoicePicker","label":"Roles","filterable":true,"variant":"multipleSelection",
+                    "value":{"@path":"/roles"},"options":[{"label":"Writer","value":"r1"},{"label":"Reader","value":"r2"}]}),
+        json!({"id":"priority","component":"ChoicePicker","displayStyle":"chips","label":"Priority",
+                    "value":{"@path":"/priority"},"options":[{"label":"Later","value":"p2"},{"label":"Now","value":"p1"}]}),
+        json!({"id":"tags","component":"ChoicePicker","displayStyle":"chips","variant":"multipleSelection","label":"Tags",
+                    "value":{"@path":"/tags"},"options":[{"label":"Blue","value":"b"},{"label":"Red","value":"r"}]}),
+        json!({"id":"notify","component":"CheckBox","label":"Notify","value":{"@path":"/notify"}}),
+        json!({"id":"slider","component":"Slider","label":"Decimals","min":0,"max":4,"steps":4,"value":{"@path":"/decimals"}}),
+        json!({"id":"sections","component":"Tabs","tabs":[{"title":"Why","child":"note"},{"title":"Risk","child":"confirm"}]}),
+        json!({"id":"note","component":"Text","text":"Choose a reviewer."}),
+        json!({"id":"confirm","component":"CheckBox","label":"Accept risk","value":{"@path":"/risk"}}),
+        json!({"id":"person","component":"ChoicePicker","label":"Reviewer",
+        "value":{"@path":"/who"},"options":[
+            {"label":"First","value":"a"},{"label":"Middle","value":"b"},{"label":"Last","value":"c"}
+        ]}),
+        json!({"id":"date","component":"DateTimeInput","label":"Review",
+                    "enableDate":true,"enableTime":true,"value":{"@path":"/when"}}),
+        json!({"id":"Send","component":"Button","child":"label","action":{"event":{"name":"submit"}}}),
+        json!({"id":"label","component":"Text","text":"Send"}),
+    ];
+
+    json!({"type":"a2ui","messages":[{"createSurface":{"surfaceId":"review","components":components,"dataModel":json!({"when":"2027-01-10T00:00","who":[],"roles":[],"tags":[],"priority":[],"notify":false,"decimals":0,"risk":false})}}]})
+}
+
+#[gpui::test]
+fn pano_formats_the_selection_and_reloads_the_saved_draft(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        for saving in [true, false] {
+            let (app, win, rx) = h.open(cx, "/pano/w1?edit=1", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1280.), px(1220.)));
+            let tree = h.settle(&app, win, &rx);
+            let md = "Write in markdown";
+            if saving {
+                assert!(
+                    focus_matching(win, &tree, md, true),
+                    "{:?}",
+                    names(&tree, "note")
+                );
+                win.simulate_keystrokes(if cfg!(target_os = "macos") {
+                    "cmd-a"
+                } else {
+                    "ctrl-a"
+                });
+                for label in [
+                    "Bold",
+                    "Italic",
+                    "Code",
+                    "List",
+                    "Checklist item",
+                    "Sky blue",
+                ] {
+                    pick_button(win, label, keyboard);
+                }
+                let from = h.count();
+                pick_button(win, "Save changes", keyboard);
+                h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                let call = calls
+                    .iter()
+                    .find(|r| r.target.ends_with("/pano/w1"))
+                    .expect("update note");
+                let body: Value = serde_json::from_slice(&call.body).unwrap();
+                assert_eq!(body["color"], "blue");
+                assert_eq!(body["markdown"], "- [ ] - **_`Body`_**");
+            } else {
+                assert_eq!(field_value(&tree, md), "- [ ] - **_`Body`_**");
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}

@@ -7,7 +7,7 @@ use super::*;
 #[path = "choices/settings.rs"]
 mod settings;
 #[path = "choices/tasks.rs"]
-mod tasks;
+pub(super) mod tasks;
 
 fn activate_named(win: &mut VisualTestContext, name: &str) {
     let tree = opener_tree(win);
@@ -965,75 +965,38 @@ fn spin_machine_choices_and_escape(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn conversation_card_sends_the_chosen_option_and_date(cx: &mut TestAppContext) {
-    use content::card::{Interaction, Status, Surface};
-    use std::{cell::RefCell, rc::Rc};
-    struct Message {
-        surface: Surface,
-        view: content::View,
-        events: Rc<RefCell<Vec<Interaction>>>,
-        submitted: Value,
-    }
-    impl gpui::Render for Message {
-        fn render(
-            &mut self,
-            w: &mut gpui::Window,
-            cx: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            for event in self.events.borrow_mut().drain(..) {
-                match event {
-                    Interaction::Edit { path, value, .. } => {
-                        *self.surface.model.pointer_mut(&path).unwrap() = value
-                    }
-                    Interaction::Submit { model, .. } => self.submitted = model,
-                }
-            }
-            self.surface.compile().view(&self.view, w, cx)
-        }
-    }
     for keyboard in [false, true] {
-        let (message, win) = cx.add_window_view(|_, cx| {
-            let events = Rc::new(RefCell::new(Vec::new()));
-            let out = events.clone();
-            let mut view = content::View::new(ui::theme::LIGHT, Rc::new(move |event, w, _| {
-                if let content::Action::Card(change) = event {
-                    out.borrow_mut().push(change);
-                    w.refresh();
-                }
-            }), cx);
-            view.conversation = true;
-            let components = vec![
-                json!({"id":"root","component":"Column","children":["person","roles","priority","tags","notify","date","Send"]}),
-                json!({"id":"roles","component":"ChoicePicker","label":"Roles","variant":"multipleSelection",
-                    "value":{"@path":"/roles"},"options":[{"label":"Writer","value":"r1"},{"label":"Reader","value":"r2"}]}),
-                json!({"id":"priority","component":"ChoicePicker","displayStyle":"chips","label":"Priority",
-                    "value":{"@path":"/priority"},"options":[{"label":"Later","value":"p2"},{"label":"Now","value":"p1"}]}),
-                json!({"id":"tags","component":"ChoicePicker","displayStyle":"chips","variant":"multipleSelection","label":"Tags",
-                    "value":{"@path":"/tags"},"options":[{"label":"Blue","value":"b"},{"label":"Red","value":"r"}]}),
-                json!({"id":"notify","component":"CheckBox","label":"Notify","value":{"@path":"/notify"}}),
-                json!({"id":"person","component":"ChoicePicker","label":"Reviewer",
-                    "value":{"@path":"/who"},"options":[
-                        {"label":"First","value":"a"},{"label":"Middle","value":"b"},{"label":"Last","value":"c"}
-                    ]}),
-                json!({"id":"date","component":"DateTimeInput","label":"Review",
-                    "enableDate":true,"enableTime":true,"value":{"@path":"/when"}}),
-                json!({"id":"Send","component":"Button","child":"label","action":{"event":{"name":"submit"}}}),
-                json!({"id":"label","component":"Text","text":"Send"}),
-            ];
-            let surface = Surface {
-                id: "review".into(),
-                status: Status::Ready,
-                model: json!({"when":"2027-01-10T00:00","who":[],"roles":[],"tags":[],"priority":[],"notify":false}),
-                components,
-            };
-            Message {surface, view, events, submitted: Value::Null}
+        let h = Harness::new();
+        h.mode(Choices);
+        let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/card", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(1600.)));
+        let tree = h.settle(&app, win, &rx);
+        if keyboard {
+            assert!(focus(win, &tree, "Decimals"), "{:?}", names(&tree, "card"));
+            win.simulate_keystrokes("right right");
+        } else {
+            ui::rows::click_option(win, "Decimals");
+        }
+        h.settle(&app, win, &rx);
+        let tree = opener_tree(win);
+        assert!(focus_matching(win, &tree, "Filter", true));
+        win.simulate_input("Wri");
+        let tree = opener_tree(win);
+        assert!(!nodes(&tree).any(|v| v["label"] == "Reader"));
+        pick_button(win, "Writer", keyboard);
+        h.settle(&app, win, &rx);
+        let tree = opener_tree(win);
+        assert!(focus_matching(win, &tree, "Filter", true));
+        win.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-a backspace"
+        } else {
+            "ctrl-a backspace"
         });
-        win.simulate_resize(gpui::size(px(740.), px(1080.)));
-        win.simulate_accessibility_activation();
+        h.settle(&app, win, &rx);
         for option in [
             "Middle",
             "First",
             "Last",
-            "Writer",
             "Reader",
             "Writer",
             "Later",
@@ -1041,12 +1004,15 @@ fn conversation_card_sends_the_chosen_option_and_date(cx: &mut TestAppContext) {
             "Blue",
             "Red",
             "Notify",
+            "Risk",
+            "Accept risk",
             "Review: choose date",
             "2027-01-01",
             "2027-01-16",
             "2027-01-31",
         ] {
             pick_button(win, option, keyboard);
+            h.settle(&app, win, &rx);
         }
         for (part, value) in [("Hour", "03"), ("Minute", "04")] {
             if keyboard {
@@ -1070,14 +1036,22 @@ fn conversation_card_sends_the_chosen_option_and_date(cx: &mut TestAppContext) {
             }
         }
         pick_button(win, "Apply", keyboard);
+        h.settle(&app, win, &rx);
+        let from = h.count();
         pick_button(win, "Send", keyboard);
-        win.update(|_, cx| {
-            assert_eq!(
-                message.read(cx).submitted,
-                json!({"who":["c"],"roles":["r2"],"priority":["p1"],"tags":["b","r"],"notify":true,"when":"2027-01-31T03:04"}),
-                "{keyboard}"
-            )
-        });
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/tasks/card/a2ui/actions"))
+            .expect("card action");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["messageId"], "question");
+        assert_eq!(body["surfaceId"], "review");
+        assert_eq!(
+            body["dataModel"],
+            json!({"who":["c"],"roles":["r2"],"priority":["p1"],"tags":["b","r"],"notify":true,"decimals":2.0,"risk":true,"when":"2027-01-31T03:04"})
+        );
         win.update(|w, _| w.remove_window());
     }
 }

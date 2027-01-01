@@ -120,6 +120,9 @@ impl Data {
             "workspaces/branch/agent" | "workspaces/w2/agent" if state == Choices => {
                 json!({"session":{"id":"replacement","status":"running"}})
             }
+            "workspaces/w1/tasks/card" if state == Choices => {
+                json!({"task":{"id":"card","workspaceId":"w1","status":"ongoing","messages":[{"id":"question","sender":"agent","metadata":choices::tasks::review_card()}]}})
+            }
             "workspaces/w1/tasks/t1" if state == Choices => self.detail.lock().unwrap().clone(),
             "workspaces/w1/tasks/t1/status" if state == Choices => {
                 let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -158,6 +161,7 @@ impl Data {
                 if req.method == "PUT" {
                     let body: Value = serde_json::from_slice(&req.body).unwrap();
                     note["color"] = body["color"].clone();
+                    note["markdown"] = body["markdown"].clone();
                 }
                 json!({"doc":*note})
             }
@@ -974,6 +978,7 @@ fn focus_matching(cx: &mut VisualTestContext, tree: &Value, label: &str, input: 
                             | "Switch"
                             | "MenuItem"
                             | "ComboBox"
+                            | "Slider"
                             | "Tab"
                             | "ListBoxOption"
                     )

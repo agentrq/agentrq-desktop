@@ -194,7 +194,11 @@ pub(in super::super) fn link(
     cx: &Cx,
     act: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
 ) -> Stateful<Div> {
-    ui::scale::target(row(), id)
+    let label = label.into();
+    let target = ui::scale::target(row(), id);
+    #[cfg(test)]
+    let target = ui::rows::watch_target(target, label.clone());
+    target
         .role(Role::Button)
         .aria_label(label)
         .focusable()

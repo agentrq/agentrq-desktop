@@ -897,14 +897,16 @@ pub fn range(
     };
     let (down, drag, keys) = (set.clone(), set.clone(), set);
     let own = id.clone();
-    div()
+    let rail = div()
         .on_children_prepainted(move |children, _, _| {
             if let Some(b) = children.first() {
                 region.set(*b)
             }
         })
-        .id(id.clone())
-        .role(Role::Slider)
+        .id(id.clone());
+    #[cfg(any(test, feature = "test-support"))]
+    let rail = crate::rows::watch_target(rail, label.to_owned());
+    rail.role(Role::Slider)
         .aria_label(label.to_owned())
         .aria_value(value)
         .w_full()

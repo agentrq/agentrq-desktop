@@ -3401,7 +3401,7 @@ impl Desktop {
                     return;
                 };
                 if let Some(card) = &mut m.card {
-                    card.begin_edit();
+                    card.begin_edit(&path,&value);
                 }
                 crate::records::assign(&mut surface.model, &path, value);
                 let snapshot = content::card::Surface {
