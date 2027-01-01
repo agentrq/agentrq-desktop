@@ -34,6 +34,15 @@ pub fn face(mono: bool, weight: u16) -> Font {
     face
 }
 
+/// Digits of one width, as times in a column have them.
+pub fn tabular(weight: u16) -> Font {
+    let mut face = face(false, weight);
+    let mut features = face.features.0.to_vec();
+    features.push(("tnum".to_string(), 1));
+    face.features = FontFeatures(std::sync::Arc::new(features));
+    face
+}
+
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub stage: u32,

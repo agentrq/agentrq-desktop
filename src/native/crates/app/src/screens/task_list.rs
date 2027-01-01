@@ -456,7 +456,7 @@ impl Desktop {
                         .child(if narrow {
                             text(task.age.clone(), 11., 16., p.quiet)
                                 .flex_none()
-                                .font_weight(FontWeight::MEDIUM)
+                                .font(ui::theme::tabular(500))
                         } else {
                             let age = if task.age.is_empty() {
                                 String::new()
@@ -467,6 +467,7 @@ impl Desktop {
                                 .flex_none()
                                 .w(px(if team { 56. } else { 114. }))
                                 .justify_end()
+                                .font(ui::theme::tabular(500))
                                 .child(ui::rows::tracked(
                                     &age,
                                     10.,

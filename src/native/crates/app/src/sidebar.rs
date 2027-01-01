@@ -326,7 +326,7 @@ impl Desktop {
                 }
             });
             for (i, (w, task, tone)) in children.iter().enumerate() {
-                let height = if i == 0 { 31. } else { 28. };
+                let height = if i == 0 { 30. } else { 29. };
                 y += height;
                 if y < top - 48. || y - height > bottom {
                     skipped += height;
@@ -366,7 +366,7 @@ impl Desktop {
                             cx.notify()
                         }),
                     )
-                    .mt(px(if i == 0 { 3. } else { 0. })),
+                    .mt(px(if i == 0 { 2. } else { 1. })),
                 )
             }
             skipped += 6.;
@@ -382,7 +382,7 @@ impl Desktop {
                     "/workspaces/archived",
                     r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#,
                 )
-                .mt(px(6.)),
+                .mt(px(0.)),
             );
         }
         nav = nav.when(!team_mode, |d| {
