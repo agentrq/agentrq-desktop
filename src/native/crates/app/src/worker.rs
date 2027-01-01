@@ -189,6 +189,7 @@ pub enum Update {
     SessionChanged(serde_json::Value),
     Yolo(Key, bool),
     Terminal(u64, String),
+    AnswerRefused(Key, String, String),
     Failed(Option<Key>, String),
     Preview(Key, u64, crate::attachment::Display),
     Notice(String),
@@ -317,19 +318,14 @@ fn learning_note_prefers_the_snapshot_even_when_blank() {
 
 fn summary(thread: &client::live::Thread) -> Option<Task> {
     let mut t = records::summary(thread.task.clone())?;
-    if !matches!(t.status.as_str(), "completed" | "rejected") {
-        t.permission = thread
+    records::list_messages(
+        &mut t,
+        thread
             .message_order
             .iter()
             .rev()
-            .filter_map(|((_, id), _)| thread.messages.get(id))
-            .find_map(|m| records::pending_permission(m));
-        t.pending |= thread
-            .messages
-            .values()
-            .filter_map(|m| m.metadata.as_ref())
-            .any(|v| v["status"] == "pending");
-    }
+            .filter_map(|((_, id), _)| thread.messages.get(id).map(|m| m.as_ref())),
+    );
     Some(t)
 }
 

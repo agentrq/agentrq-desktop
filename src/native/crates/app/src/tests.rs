@@ -793,7 +793,7 @@ fn workspace_sections_are_headings_with_their_count(cx: &mut TestAppContext) {
     cx.simulate_accessibility_activation();
     let mut found = vec![];
     headings(&tree(cx), &mut found);
-    for section in ["Ongoing, ", "Not Started, "] {
+    for section in ["Needs you, ", "Stuck, ", "Working, "] {
         assert!(
             found.iter().any(|h| h
                 .strip_prefix(section)
@@ -1427,4 +1427,174 @@ fn status_menu_keyboard_starts_at_current_and_wraps(cx: &mut TestAppContext) {
             );
         });
     }
+}
+
+fn approval(id: &str, request: &str) -> Task {
+    let mut t = ongoing(id, 0.);
+    t.pending = true;
+    t.permission = Some(Permission {
+        message: format!("msg-{request}"),
+        request: request.into(),
+        description: String::new(),
+        input: "cargo test".into(),
+        tool: "Shell".into(),
+        whole: true,
+    });
+    t
+}
+
+#[gpui::test]
+fn list_answers_stay_with_the_pressed_card_through_live_events(cx: &mut TestAppContext) {
+    use crate::worker::Update;
+    use gpui::MouseButton::Left;
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/pending".into(), true, false));
+    cx.simulate_resize(size(px(420.), px(800.)));
+    let rx = cx.update(|_, cx| app.update(cx, |d, _| d.connection.record_commands()));
+    for change in [
+        "insert",
+        "remove",
+        "move",
+        "replace",
+        "elsewhere",
+        "disconnect",
+        "edited",
+    ] {
+        cx.update(|w, cx| {
+            app.update(cx, |d, cx| {
+                d.board.tasks = vec![approval("b", "first"), approval("a", "other")];
+                d.board.spaces[0].connected = true;
+                cx.notify();
+            });
+            w.draw(cx).clear(cx)
+        });
+        let pos = cx.debug_bounds("Allow").unwrap().center();
+        cx.simulate_mouse_down(pos, Left, Default::default());
+        cx.update(|w, cx| {
+            app.update(cx, |d, cx| {
+                let changes = match change {
+                    "insert" => vec![("c".into(), Some(approval("c", "inserted")))],
+                    "remove" => vec![("b".into(), None), ("a".into(), None)],
+                    "move" => vec![
+                        ("a".into(), Some(approval("a", "other"))),
+                        ("b".into(), Some(approval("b", "first"))),
+                    ]
+                    .into_iter()
+                    .map(|(id, t)| {
+                        let mut t = t.unwrap();
+                        t.key.space = "w1".into();
+                        (id, Some(t))
+                    })
+                    .collect(),
+                    "replace" => vec![
+                        ("b".into(), Some(approval("b", "next"))),
+                        ("a".into(), Some(approval("a", "next2"))),
+                    ],
+                    "elsewhere" => vec![
+                        ("b".into(), Some(ongoing("b", 0.))),
+                        ("a".into(), Some(ongoing("a", 0.))),
+                    ],
+                    "disconnect" => {
+                        d.board.spaces[0].connected = false;
+                        vec![]
+                    }
+                    _ => d
+                        .board
+                        .tasks
+                        .iter()
+                        .cloned()
+                        .map(|mut t| {
+                            t.permission.as_mut().unwrap().input = "other".into();
+                            (t.key.id.clone(), Some(t))
+                        })
+                        .collect(),
+                };
+                d.stream_update(Update::Patch(changes), cx);
+                cx.notify()
+            });
+            w.draw(cx).clear(cx)
+        });
+        cx.simulate_mouse_up(pos, Left, Default::default());
+        assert!(
+            !std::iter::from_fn(|| rx.try_recv().ok())
+                .any(|v| matches!(v, Command::Permission(..))),
+            "{change}"
+        );
+    }
+}
+
+#[gpui::test]
+fn list_verdict_reaches_loopback_once_and_can_retry_a_refusal(cx: &mut TestAppContext) {
+    use crate::worker::{Update, post};
+    use actions::test_server::{TestServer, reply};
+    use serde_json::{Value, json};
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new("/tasks/pending".into(), true, false);
+        d.board.tasks = vec![approval("b", "first")];
+        d
+    });
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    cx.simulate_accessibility_activation();
+    let rx = cx.update(|_, cx| app.update(cx, |d, _| d.connection.record_commands()));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for (label, behavior) in [("Allow", "allow"), ("Deny", "deny")] {
+        if label == "Allow" {
+            click_task_button(cx, label);
+            click_task_button(cx, label);
+        } else {
+            for _ in 0..50 {
+                cx.simulate_keystrokes("tab");
+                if focused_label(cx) == label {
+                    break;
+                }
+            }
+            assert_eq!(focused_label(cx), label);
+            cx.simulate_keystrokes("enter enter");
+        }
+        let mut sent = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|v| matches!(v, Command::Permission(..)));
+        let cmd = sent.next().expect("verdict");
+        assert!(sent.next().is_none());
+        let refused = label == "Allow";
+        rt.block_on(async {
+            let server = TestServer::start(move |_| {
+                if refused {
+                    reply("403 Forbidden", &[], "{}")
+                } else {
+                    reply("200 OK", &[], "OK")
+                }
+            })
+            .await;
+            let api = client::api::Api::new(&server.url).unwrap();
+            assert_eq!(post(&api, cmd).await.is_err(), refused);
+            let calls = server.requests();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].target, "/api/v1/workspaces/w0/tasks/b/permission");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&calls[0].body).unwrap(),
+                json!({"messageId":"msg-first","requestId":"first","behavior":behavior})
+            );
+        });
+        if refused {
+            cx.update(|_, cx| {
+                app.update(cx, |d, cx| {
+                    d.stream_update(
+                        Update::AnswerRefused(
+                            d.board.tasks[0].key.clone(),
+                            "msg-first".into(),
+                            "first".into(),
+                        ),
+                        cx,
+                    )
+                })
+            });
+        }
+    }
+    click_task_button(cx, "Review");
+    cx.update(|_, cx| assert_eq!(app.read(cx).path, "/tasks/pending/w0/b"));
+    assert!(
+        !std::iter::from_fn(|| rx.try_recv().ok()).any(|v| matches!(v, Command::Permission(..)))
+    );
 }

@@ -21,21 +21,6 @@ pub(super) fn active(path: &str) -> &str {
         }
     }
 }
-const FREQUENCIES: [(&str, &str); 7] = [
-    ("*/15 * * * *", "Every 15 mins"),
-    ("*/30 * * * *", "Every 30 mins"),
-    ("0 * * * *", "Hourly"),
-    ("0 0 * * *", "Daily"),
-    ("0 0 * * 0", "Weekly"),
-    ("0 0 1 * *", "Monthly"),
-    ("", "Other"),
-];
-fn frequency(schedule: &str) -> usize {
-    FREQUENCIES
-        .iter()
-        .position(|(expr, _)| *expr == schedule)
-        .unwrap_or(FREQUENCIES.len() - 1)
-}
 pub(in crate::shell) fn listed_as<'a>(status: &'a str, schedule: &str) -> &'a str {
     match status {
         "paused" if schedule.is_empty() => "notstarted",
@@ -45,43 +30,10 @@ pub(in crate::shell) fn listed_as<'a>(status: &'a str, schedule: &str) -> &'a st
 }
 #[test]
 fn scheduled_groups_keep_paused_tasks_and_custom_times() {
-    for (i, (expr, _)) in FREQUENCIES.iter().enumerate() {
-        assert_eq!(frequency(expr), i)
-    }
-    assert_eq!(frequency("15 8 * * *"), 6);
     assert_eq!(listed_as("paused", ""), "notstarted");
     assert_eq!(listed_as("paused", "0 * * * *"), "cron");
     assert_eq!(listed_as("ongoing", ""), "ongoing");
 }
-fn feed_count(counts: &Value, status: &str, filter: &str, loaded: usize) -> usize {
-    let key = match status {
-        "cron" if filter == "scheduled" => return loaded,
-        "cron" => "scheduled",
-        "recent" => "completed",
-        key => key,
-    };
-    counts[key]
-        .as_u64()
-        .and_then(|v| usize::try_from(v).ok())
-        .unwrap_or(loaded)
-}
-#[test]
-fn feed_counts_cover_unloaded_pages_and_keep_schedule_buckets_separate() {
-    let counts = json!({"ongoing":5000,"scheduled":19,"completed":200,"pending":0});
-    for (status, filter, loaded, total) in [
-        ("ongoing", "active", 10, 5000),
-        ("ongoing", "active", 20, 5000),
-        ("recent", "active", 3, 200),
-        ("cron", "active", 10, 19),
-        ("cron", "scheduled", 4, 4),
-        ("pending", "pending", 0, 0),
-        ("notstarted", "active", 8, 8),
-    ] {
-        assert_eq!(feed_count(&counts, status, filter, loaded), total)
-    }
-    assert_eq!(feed_count(&Value::Null, "ongoing", "active", 10), 10);
-}
-
 fn sections(filter: &str) -> &'static [(&'static str, &'static str)] {
     match filter {
         "pending" => &[("pending", "pending")],
@@ -118,13 +70,6 @@ async fn read(
         .as_ref()
         .filter(|v| !v.is_empty())
         .unwrap_or(&id);
-    // A page contains at most ten more rows, while the heading covers the
-    // whole family. A failed count must not hide an otherwise readable feed.
-    let counts = r::get_workspaces_id_tasks_counts(parent)
-        .query("withForks", true)
-        .send(&api)
-        .await
-        .ok();
     let mut tasks = Vec::new();
     for (group, status) in sections(&filter) {
         let request = r::get_workspaces_id_tasks(parent)
@@ -157,7 +102,7 @@ async fn read(
     } else {
         None
     };
-    Ok(json!({"workspace":ws,"tasks":tasks,"session":session,"machines":machines,"counts":counts}))
+    Ok(json!({"workspace":ws,"tasks":tasks,"session":session,"machines":machines}))
 }
 // Only invalidate a workspace feed when a list field changes, not for each
 // conversation token on the live stream.
@@ -187,6 +132,10 @@ fn stamp(board: &Board, id: &str) -> u64 {
                 v.order.to_bits(),
                 v.human,
                 v.yolo,
+                (v.last_word, v.asks, &v.agent, v.updated),
+                v.permission
+                    .as_ref()
+                    .map(|q| (&q.message, &q.request, &q.input)),
             )
                 .hash(&mut h)
         }
@@ -208,33 +157,6 @@ fn task_path(team: &str, key: &Key, status: &str, path: &str) -> String {
     }
     to
 }
-// Mouse exits can arrive after the next row's enter.
-fn update_hover(current: &mut Option<String>, id: &str, inside: bool) -> bool {
-    if inside {
-        if current.as_deref() == Some(id) {
-            return false;
-        }
-        *current = Some(id.to_owned());
-    } else if current.as_deref() == Some(id) {
-        *current = None;
-    } else {
-        return false;
-    }
-    true
-}
-
-#[test]
-fn title_yields_space_only_to_the_hovered_row() {
-    let mut current = None;
-    assert!(update_hover(&mut current, "a", true));
-    assert!(!update_hover(&mut current, "a", true));
-    assert!(update_hover(&mut current, "b", true));
-    assert!(!update_hover(&mut current, "a", false));
-    assert_eq!(current.as_deref(), Some("b"));
-    assert!(update_hover(&mut current, "b", false));
-    assert!(current.is_none());
-}
-
 pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &mut Cx) -> Div {
     let id = segment(&t.path, "workspaces");
     let team = segment(&t.path, "teams");
@@ -661,412 +583,227 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                     .is_some_and(|w| w.parent == root)
         })
     }
-    let details = list(&data, "tasks")
-        .iter()
-        .map(|item| (string(item, "id"), item))
-        .collect::<HashMap<_, _>>();
-    let detail = |task: &Task| {
-        details
-            .get(task.key.id.as_str())
-            .copied()
-            .unwrap_or(&Value::Null)
-    };
-    for &(status, allowed) in sections(&filter) {
-        let mut group = tasks
-            .iter()
-            .filter(|task| {
-                if status == "pending" {
-                    task.pending
-                } else {
-                    allowed
-                        .split(',')
-                        .any(|s| listed_as(&task.status, string(detail(task), "cronSchedule")) == s)
-                }
-            })
-            .collect::<Vec<_>>();
-        match status {
-            "recent" | "completed" => {
-                group.sort_by(|a, b| {
-                    string(detail(b), "updatedAt").cmp(string(detail(a), "updatedAt"))
-                });
-                if status == "recent" {
-                    if group.is_empty() {
-                        continue;
-                    }
-                    group.truncate(3);
-                }
-            }
-            "ongoing" | "pending" => group.sort_by(|a, b| b.order.total_cmp(&a.order)),
-            "notstarted" => group.sort_by(|a, b| a.order.total_cmp(&b.order)),
-            "cron" if filter == "scheduled" => group.sort_by(|a, b| a.order.total_cmp(&b.order)),
-            "cron" => group.sort_by_cached_key(|task| scheduled_task_instances::due(detail(task))),
-            _ => {}
-        }
-        let total = group.len();
-        let groups = if filter == "scheduled" && total > 0 {
-            let mut buckets: [Vec<&Task>; 7] = Default::default();
-            for task in group {
-                buckets[frequency(string(detail(task), "cronSchedule"))].push(task);
-            }
-            buckets
-                .into_iter()
-                .enumerate()
-                .filter(|(_, tasks)| !tasks.is_empty())
-                .map(|(i, tasks)| (FREQUENCIES[i].1, tasks))
-                .collect::<Vec<_>>()
-        } else {
-            let title = match status {
-                "pending" => "Action Required",
-                "recent" => "Recently Completed",
-                _ => label(status),
-            };
-            vec![(title, group)]
-        };
-        let last = groups.len() - 1;
-        for (number, (title, group)) in groups.into_iter().enumerate() {
-            let count = feed_count(&data["counts"], status, &filter, group.len());
-            let mut section = column().flex_shrink_0().child(
-                row()
-                    .id(format!("feed-heading-{status}-{number}"))
-                    .role(Role::Heading)
-                    .aria_level(3)
-                    .aria_label(format!("{title}, {count}"))
-                    .gap(px(12.))
-                    .mb(px(if wide { 12. } else { 6. }))
-                    .h(px(15.))
-                    .relative()
-                    .top(px(1.))
-                    .child(ui::rows::tracked(
-                        &title.to_uppercase(),
-                        10.,
-                        1.,
-                        p.quiet,
-                        FontWeight::SEMIBOLD,
-                    ))
-                    .child(badge(count, p)),
-            );
-            if group.is_empty() {
-                section = section.child(
-                    text(
-                        format!("No {} tasks found.", title.to_lowercase()),
-                        11.,
-                        17.,
-                        if t.dark { p.muted } else { p.quiet },
-                    )
-                    .font_weight(FontWeight::MEDIUM)
-                    .relative()
-                    .px(px(17.))
-                    .pt(px(16.))
-                    .pb(px(18.))
-                    .child(ui::rows::dashed_outline(p.line, 12.)),
-                )
-            }
-            let visible =
-                t.sections
-                    .rows(format!("workspace-{status}-{number}"), group.len(), 40., 0.);
-            section = section.child(visible.render(|index| {
-                let task = group[index];
-                let mut section = column();
-                let key = task.key.clone();
-                let fork = t.board.space(&key.space).filter(|w| !w.parent.is_empty());
-                let path = task_path(
-                    &prefix,
-                    &key,
-                    listed_as(&task.status, &task.schedule),
-                    &t.path,
-                );
-                let open = small && t.work.get("row") == key.id;
-                let review = path.clone();
-                let info = task.waiting_on > 0 || matches!(task.status.as_str(), "cron" | "paused");
-                let two_lines = !wide && (info || fork.is_some());
-                let more = key.id.clone();
-                let swipe_id = more.clone();
-                let keyboard = key.clone();
-                let hovered = t.work.hovered_task.as_ref() == Some(&more);
-                let actions = || {
-                    let queue = if status == "notstarted" && task.status == "notstarted" {
-                        group
-                            .iter()
-                            .copied()
-                            .filter(|v| v.key.space == task.key.space)
-                            .collect()
+    let groups = task_list::sections(
+        &tasks,
+        &t.board.spaces,
+        &filter,
+        0..tasks.len(),
+        true,
+        !team.is_empty(),
+        chrono::Utc::now(),
+    );
+    let more = sections(&filter).iter().any(|&(id, allowed)| {
+        id != "recent"
+            && tasks
+                .iter()
+                .filter(|v| {
+                    if id == "pending" {
+                        v.pending
                     } else {
-                        Vec::new()
-                    };
-                    let spin = matches!(task.status.as_str(), "notstarted" | "blocked")
-                        && t.board
-                            .space(&key.space)
-                            .is_some_and(|s| s.parent.is_empty());
-                    task_list::row_actions(task, &queue, spin, open, "workspace-task", p, cx)
+                        allowed
+                            .split(',')
+                            .any(|s| s == listed_as(&v.status, &v.schedule))
+                    }
+                })
+                .count()
+                >= limit
+    });
+    if groups.is_empty() && !t.work.loading {
+        feed = feed.child(
+            text(
+                if t.connection.offline {
+                    "Server is offline."
+                } else {
+                    task_list::empty_label(&filter)
+                },
+                12.,
+                16.,
+                p.quiet,
+            )
+            .text_center()
+            .py(px(64.)),
+        );
+    }
+    let forks = t.board.spaces.iter().any(|s| s.parent == *root);
+    for g in groups {
+        let status = g.id;
+        let group: Vec<_> = g.rows.iter().map(|&i| &tasks[i]).collect();
+        let folded = t.task_folds.contains(status);
+        let mut section = column().flex_shrink_0().child(task_list::section_heading(
+            status,
+            g.title,
+            group.len(),
+            folded,
+            p,
+            cx,
+        ));
+        if folded {
+            feed = feed.child(section);
+            continue;
+        }
+        let visible = t
+            .sections
+            .rows(format!("workspace-{status}"), group.len(), 32., 0.);
+        section = section.child(visible.render(|index| {
+            let task = group[index];
+            let mut section = column();
+            let key = task.key.clone();
+            let space = t.board.space(&key.space);
+            let path = task_path(
+                &prefix,
+                &key,
+                listed_as(&task.status, &task.schedule),
+                &t.path,
+            );
+            let open = small && t.work.get("row") == key.id;
+            let review = path.clone();
+            let more = key.id.clone();
+            let swipe_id = more.clone();
+            let keyboard = key.clone();
+
+            let actions = || {
+                let queue = if status == "notstarted" && task.status == "notstarted" {
+                    group
+                        .iter()
+                        .copied()
+                        .filter(|v| v.key.space == task.key.space)
+                        .collect()
+                } else {
+                    Vec::new()
                 };
-                let picked = (*task).clone();
-                let fork_label = fork.map(|w| {
-                    row()
-                        .gap(px(4.))
-                        .child(icon(icons::FORK, 10., p.quiet))
-                        .child(hint(
-                            w.name.rsplit('-').next().unwrap_or("").to_lowercase(),
-                            p,
-                        ))
-                });
-                section = section.child(
-                    row()
-                        .id(format!("task-{more}"))
+                let spin = matches!(task.status.as_str(), "notstarted" | "blocked")
+                    && t.board
+                        .space(&key.space)
+                        .is_some_and(|s| s.parent.is_empty());
+                task_list::row_actions(task, &queue, spin, open, "workspace-task", p, cx)
+            };
+            let picked = (*task).clone();
+            section = section.child(
+                row()
+                    .id(format!("task-{more}"))
+                    .relative()
+                    .group("workspace-task")
+                    .when(open, |d| {
+                        d.on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                            t.work.close_row();
+                            cx.notify()
+                        }))
+                    })
+                    .min_h(px(32.))
+                    .gap(px(8.))
+                    .child(
+                        button(
+                            path.clone(),
+                            task.title.clone(),
+                            p.on(theme::Interaction::TaskRow),
+                            cx,
+                            move |t, _, _| {
+                                if open {
+                                    t.work.close_row();
+                                } else {
+                                    t.visit(path.clone());
+                                }
+                            },
+                        )
                         .relative()
-                        .group("workspace-task")
-                        .when(open, |d| {
-                            d.on_mouse_down_out(cx.listener(|t, _, _, cx| {
-                                t.work.close_row();
-                                cx.notify()
-                            }))
-                        })
-                        .when(!small && !readonly, |d| {
-                            let id = more.clone();
-                            d.on_hover(cx.listener(move |t, inside, _, cx| {
-                                if update_hover(&mut t.work.hovered_task, &id, *inside) {
+                        .when(small && !readonly, |d| {
+                            d.on_scroll(cx.listener(move |t, e: &gpui::ScrollEvent, _, cx| {
+                                let delta = e.delta.pixel_delta(px(16.));
+                                if delta.x.abs() > px(8.) && delta.x.abs() > delta.y.abs() {
+                                    t.work
+                                        .set("row", if delta.x < px(0.) { &swipe_id } else { "" });
+                                    cx.stop_propagation();
                                     cx.notify();
                                 }
                             }))
                         })
-                        .h(px(if two_lines {
-                            if small { 48. } else { 50. }
-                        } else {
-                            40.
-                        }))
-                        .gap(px(8.))
-                        .child(
-                            button(
-                                path.clone(),
-                                task.title.clone(),
-                                p.on(theme::Interaction::TaskRow),
-                                cx,
-                                move |t, _, _| {
-                                    if open {
-                                        t.work.close_row();
-                                    } else {
-                                        t.visit(path.clone());
-                                    }
-                                },
-                            )
-                            .relative()
-                            .when(small && !readonly, |d| {
-                                d.on_scroll(cx.listener(move |t, e: &gpui::ScrollEvent, _, cx| {
-                                    let delta = e.delta.pixel_delta(px(16.));
-                                    if delta.x.abs() > px(8.) && delta.x.abs() > delta.y.abs() {
-                                        t.work.set(
-                                            "row",
-                                            if delta.x < px(0.) { &swipe_id } else { "" },
-                                        );
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }
-                                }))
-                            })
-                            .when(!readonly, |d| {
-                                d.on_key_down(cx.listener(
-                                    move |t, e: &gpui::KeyDownEvent, _, cx| {
-                                        if e.keystroke.key == "f10"
-                                            && e.keystroke.modifiers
-                                                == (gpui::Modifiers {
-                                                    shift: true,
-                                                    ..Default::default()
-                                                })
-                                        {
-                                            t.selected = keyboard.clone();
-                                            t.picked = t.board.task(&keyboard).cloned();
-                                            t.popup = Some(Popup::Task);
-                                            cx.stop_propagation();
-                                            cx.notify();
-                                        }
-                                    },
-                                ))
-                                .on_mouse_down(
-                                    gpui::MouseButton::Right,
-                                    cx.listener(move |t, e: &gpui::MouseDownEvent, _, cx| {
-                                        t.selected = picked.key.clone();
-                                        t.picked = Some(picked.clone());
-                                        t.popup = Some(Popup::TaskContext(e.position));
-                                        cx.notify()
-                                    }),
-                                )
-                            })
-                            .min_w_0()
-                            .flex_1()
-                            .h_full()
-                            .when(two_lines && !open, |d| d.relative().pb(px(16.)))
-                            .when(open, |d| {
-                                d.justify_end()
-                                    .pr(px(28.))
-                                    .gap(px(8.))
-                                    .child(
-                                        text(
-                                            task_list::made_ago(task, true, chrono::Utc::now()),
-                                            11.,
-                                            16.,
-                                            p.quiet,
-                                        )
-                                        .min_w_0()
-                                        .truncate()
-                                        .font(ui::theme::tabular(500)),
-                                    )
-                                    .child(actions())
-                            })
-                            .when(!open, |d| {
-                                d.gap(px(if wide { 12. } else { 10. }))
-                                    .child(task_list::status_dot(
-                                        task,
-                                        task.status == "ongoing"
-                                            && !task.human
-                                            && t.board.space(&key.space).is_some_and(|s| s.asking),
-                                        t.dark,
-                                        p,
-                                    ))
-                                    .when(!small && !split, |d| {
-                                        d.child(
-                                            div()
-                                                .id("assignee")
-                                                .tooltip(ui::tooltip::title(if task.human {
-                                                    "Human"
-                                                } else {
-                                                    "Agent"
-                                                }))
-                                                .child(icon(
-                                                    if task.human {
-                                                        icons::PERSON
-                                                    } else {
-                                                        icons::AGENT
-                                                    },
-                                                    14.,
-                                                    p.quiet,
-                                                )),
-                                        )
-                                    })
-                                    // Keep metadata and answer controls fixed. Only the title
-                                    // gives way to the buttons, which stay in the tab order.
-                                    .child(
-                                        row()
-                                            .relative()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .gap(px(if wide { 12. } else { 10. }))
-                                            .child(
-                                                ui::typography::Style::Task
-                                                    .text(task.title.clone(), p)
-                                                    .when(task.status == "completed", |d| {
-                                                        d.text_color(rgb(if t.dark {
-                                                            p.muted
-                                                        } else {
-                                                            p.quiet
-                                                        }))
-                                                    })
-                                                    .when(task.status != "completed", |d| {
-                                                        d.group_hover("workspace-task", move |d| {
-                                                            d.text_color(rgb(p.accent))
-                                                        })
-                                                    })
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate(),
-                                            )
-                                            .when(!readonly && !small, |d| {
-                                                d.child(
-                                                    actions().when(!hovered, |bar| {
-                                                        bar.absolute().right_0()
-                                                    }),
-                                                )
-                                            }),
-                                    )
-                                    .when(wide && info, |d| d.child(task_list::row_info(task, p)))
-                                    .when(wide || two_lines, |d| {
-                                        if wide {
-                                            d.children(fork_label)
-                                        } else {
-                                            d.child(
-                                                row()
-                                                    .absolute()
-                                                    .left(px(16.))
-                                                    .bottom(px(6.))
-                                                    .right_0()
-                                                    .h(px(16.))
-                                                    .gap(px(8.))
-                                                    .children(fork_label)
-                                                    .when(info, |d| {
-                                                        d.child(task_list::row_info(task, p))
-                                                    }),
-                                            )
-                                        }
-                                    })
-                                    .child(if wide {
-                                        let age =
-                                            task_list::made_ago(task, false, chrono::Utc::now());
-                                        row()
-                                            .min_w(px(56.))
-                                            .flex_none()
-                                            .justify_end()
-                                            .font(ui::theme::tabular(500))
-                                            .child(ui::rows::tracked(
-                                                &age,
-                                                10.,
-                                                0.5,
-                                                p.quiet,
-                                                FontWeight::MEDIUM,
-                                            ))
-                                    } else {
-                                        text(
-                                            task_list::made_ago(task, true, chrono::Utc::now()),
-                                            11.,
-                                            16.,
-                                            p.quiet,
-                                        )
-                                        .flex_none()
-                                        .font(ui::theme::tabular(500))
-                                    })
-                            }),
-                        )
-                        .when(!readonly && small, |d| {
-                            d.child(
-                                button("more", "Task actions", p, cx, move |t, _, cx| {
+                        .when(!readonly, |d| {
+                            d.on_key_down(cx.listener(move |t, e: &gpui::KeyDownEvent, _, cx| {
+                                if e.keystroke.key == "f10"
+                                    && e.keystroke.modifiers
+                                        == (gpui::Modifiers {
+                                            shift: true,
+                                            ..Default::default()
+                                        })
+                                {
+                                    t.selected = keyboard.clone();
+                                    t.picked = t.board.task(&keyboard).cloned();
+                                    t.popup = Some(Popup::Task);
                                     cx.stop_propagation();
-                                    t.work.set("delete", "");
-                                    t.work.set("row", if open { "" } else { &more })
-                                })
-                                .occlude()
-                                .absolute()
-                                .right_0()
-                                .bg(rgb(p.stage))
-                                .p(px(5.))
-                                .opener(
-                                    open,
-                                    cx.listener(|t, _, _, cx| {
-                                        t.work.close_row();
-                                        cx.notify()
-                                    }),
-                                )
-                                .opacity(if open { 1. } else { 0. })
-                                .group_hover("workspace-task", |d| d.opacity(1.))
-                                .focus_visible(|d| d.opacity(1.))
-                                .child("⋯"),
+                                    cx.notify();
+                                }
+                            }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |t, e: &gpui::MouseDownEvent, _, cx| {
+                                    t.selected = picked.key.clone();
+                                    t.picked = Some(picked.clone());
+                                    t.popup = Some(Popup::TaskContext(e.position));
+                                    cx.notify()
+                                }),
                             )
+                        })
+                        .min_w_0()
+                        .flex_1()
+                        .when(open, |d| {
+                            d.h(px(48.)).justify_end().pr(px(28.)).child(actions())
+                        })
+                        .when(!open, |d| {
+                            d.child(task_list::task_line(
+                                t,
+                                task,
+                                space,
+                                small,
+                                !wide && !small,
+                                forks,
+                                (!small && !readonly).then(actions),
+                                p,
+                            ))
                         }),
-                );
-                if status == "pending"
-                    && !readonly
-                    && (task.proposal || task.permission.is_some())
-                    && t.board.space(&task.key.space).is_some_and(|w| w.connected)
-                {
-                    section = section.child(task_list::answer_row(task, review, p, cx));
-                }
-
-                section.into_any_element()
-            }));
-            if number == last && status != "recent" && total >= limit && team.is_empty() {
-                section = section.child(chip("Load More", false, p, cx, move |t, _, _| {
-                    t.work.set("limit", (limit + 10).to_string());
-                    t.work.refresh()
-                }))
+                    )
+                    .when(!readonly && small, |d| {
+                        d.child(
+                            button("more", "Task actions", p, cx, move |t, _, cx| {
+                                cx.stop_propagation();
+                                t.work.set("delete", "");
+                                t.work.set("row", if open { "" } else { &more })
+                            })
+                            .occlude()
+                            .absolute()
+                            .right_0()
+                            .bg(rgb(p.stage))
+                            .p(px(5.))
+                            .opener(
+                                open,
+                                cx.listener(|t, _, _, cx| {
+                                    t.work.close_row();
+                                    cx.notify()
+                                }),
+                            )
+                            .opacity(if open { 1. } else { 0. })
+                            .group_hover("workspace-task", |d| d.opacity(1.))
+                            .focus_visible(|d| d.opacity(1.))
+                            .child("⋯"),
+                        )
+                    }),
+            );
+            if filter == "pending"
+                && !t.connection.offline
+                && !readonly
+                && t.board.space(&task.key.space).is_some_and(|w| w.connected)
+            {
+                section = section.child(task_list::answer_row(task, review, p, cx));
             }
-            feed = feed.child(section)
-        }
+
+            section.into_any_element()
+        }));
+        feed = feed.child(section)
+    }
+    if more && team.is_empty() && !t.demo {
+        feed = feed.child(chip("Load More", false, p, cx, move |t, _, _| {
+            t.work.set("limit", (limit + 10).to_string());
+            t.work.refresh()
+        }));
     }
     if !split {
         return page.child(feed);

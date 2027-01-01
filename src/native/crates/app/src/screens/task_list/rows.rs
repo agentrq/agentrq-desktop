@@ -5,43 +5,86 @@
 //! Task row metadata, menu actions and inline permission previews.
 use super::*;
 
-pub(in crate::shell) fn made_ago(
-    task: &Task,
-    narrow: bool,
-    now: chrono::DateTime<chrono::Utc>,
-) -> String {
-    let age = if let Some(created) = task.created {
-        let elapsed = now.signed_duration_since(created);
-        if task.status == "cron" || elapsed.num_days() >= 7 {
-            let date = created
-                .with_timezone(&chrono::Local)
-                .format("%b %-d")
-                .to_string();
-            return if narrow { date } else { date.to_uppercase() };
-        }
-        if elapsed.num_minutes() < 1 {
-            return if narrow { "now" } else { "JUST NOW" }.into();
-        }
-        crate::records::relative(elapsed.num_seconds())
+pub(in crate::shell) fn made_ago(task: &Task, now: chrono::DateTime<chrono::Utc>) -> String {
+    if task.status == "paused" && !task.schedule.is_empty() {
+        return String::new();
+    }
+    if work::listed_as(&task.status, &task.schedule) == "cron" {
+        return task.run_label().to_lowercase();
+    }
+    let at = task.last_word.or(if task.status == "notstarted" {
+        task.created
     } else {
-        task.age.clone()
+        task.updated.or(task.created)
+    });
+    let Some(at) = at else {
+        return task.age.clone();
     };
-    if narrow || age.is_empty() {
-        age
-    } else {
-        format!("{} AGO", age.to_uppercase())
+    let age = now.signed_duration_since(at);
+    match age.num_seconds() {
+        ..=59 => "now".into(),
+        604800.. => at
+            .with_timezone(&chrono::Local)
+            .format("%b %-d")
+            .to_string(),
+        n => crate::records::relative(n),
     }
 }
 
-pub(in crate::shell) fn row_info(task: &Task, p: Palette) -> Div {
-    let clock = if p.stage == theme::DARK.stage {
-        p.muted
-    } else {
-        p.quiet
-    };
-    let mut info = row().gap(px(8.)).flex_none();
+fn said(task: &Task) -> String {
+    if let Some(q) = &task.permission {
+        return format!(
+            "Asks to use {}",
+            if q.tool.is_empty() { "a tool" } else { &q.tool }
+        );
+    }
+    if task.pending || (task.status == "notstarted" && task.human) {
+        return if task.status == "notstarted" {
+            "For you"
+        } else {
+            "Asks you"
+        }
+        .into();
+    }
+    if task.asks && !matches!(task.status.as_str(), "completed" | "rejected") {
+        return "Asks you".into();
+    }
+    if task.status == "rejected" {
+        return "Rejected".into();
+    }
+    if work::listed_as(&task.status, &task.schedule) == "cron" {
+        return task.cadence();
+    }
+    String::new()
+}
+
+/// The compact column below a split view keeps the fork. A phone omits it.
+pub(in crate::shell) fn task_line(
+    t: &Desktop,
+    task: &Task,
+    space: Option<&Space>,
+    narrow: bool,
+    split: bool,
+    forks: bool,
+    actions: Option<Div>,
+    p: Palette,
+) -> Div {
+    let small = narrow || split;
+    let fork = space.filter(|s| !s.parent.is_empty()).map(|s| {
+        let parent = t.board.space(&s.parent).map_or("", |w| &w.name);
+        s.name
+            .strip_prefix(parent)
+            .unwrap_or(&s.name)
+            .trim_start_matches('-')
+            .to_string()
+    });
+    let named = task
+        .permission
+        .as_ref()
+        .is_some_and(|q| q.tool.encode_utf16().count() <= 16);
+    let mut meta = row().when(named, |d| d.flex_none()).min_w_0().gap(px(6.));
     if let Some(tip) = blocker_hint(task) {
-        info = info.child(
+        meta = meta.child(
             row()
                 .id("waiting-on")
                 .gap(px(4.))
@@ -49,35 +92,146 @@ pub(in crate::shell) fn row_info(task: &Task, p: Palette) -> Div {
                 .child(icon(icons::WAITING_ICON, 12., p.quiet))
                 .child(text(
                     format!("Waiting on {}", task.waiting_on),
-                    10.,
-                    15.,
+                    11.,
+                    16.,
                     p.quiet,
                 )),
         );
     }
-    match task.status.as_str() {
-        "cron" if !task.schedule.is_empty() => info.child(
-            row()
-                .gap(px(6.))
-                .child(icon(
-                    r#"<path stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
-                    12.,
-                    clock,
-                ))
-                .child(text(task.run_label(), 9., 14., clock).font_weight(FontWeight::MEDIUM)),
-        ),
-        "paused" => info.child(text(
-            "PAUSED",
-            9.,
-            14.,
-            if p.stage == theme::DARK.stage {
-                0xff8904
-            } else {
-                0xf54900
-            },
-        )),
-        _ => info,
+    let said = said(task);
+    let second =
+        small && (!said.is_empty() || blocker_hint(task).is_some() || split && fork.is_some());
+    let fork_label = || {
+        row()
+            .gap(px(6.))
+            .min_w_0()
+            .when_some(fork.clone(), |d, name| {
+                d.child(icon(icons::FORK, 12., p.quiet))
+                    .child(text(name, if small { 11. } else { 12. }, 16., p.quiet).truncate())
+            })
+    };
+    if split && fork.is_some() {
+        meta = meta.child(fork_label())
     }
+    if !said.is_empty() {
+        let ink = if task.status == "rejected" {
+            if t.dark { 0xff6467 } else { 0xe7000b }
+        } else if task.pending || task.asks {
+            if t.dark { 0xffb900 } else { 0xbb4d00 }
+        } else {
+            p.quiet
+        };
+        meta = meta.child(
+            text(said.clone(), if small { 11. } else { 12. }, 16., ink)
+                .min_w_0()
+                .truncate()
+                .id("said")
+                .tooltip(ui::tooltip::title(said.clone())),
+        );
+    }
+    let mut title = row().flex_1().relative().min_w_0().gap(px(10.)).child(
+        text(
+            task.title.clone(),
+            13.,
+            20.,
+            if t.dark { 0xf4f4f5 } else { 0x1e2939 },
+        )
+        .font_weight(FontWeight::MEDIUM)
+        .min_w_0()
+        .truncate()
+        .when(!named && !small && !said.is_empty(), |d| {
+            d.max_w(gpui::relative(0.6)).flex_none()
+        }),
+    );
+    let second_line = if small {
+        second.then_some(meta)
+    } else {
+        title = title.child(meta);
+        None
+    };
+    if let Some(actions) = actions {
+        title = title.child(actions.absolute().right_0())
+    }
+    let mut line = row().gap(px(8.)).w_full().min_w_0().child(title);
+    if task.status == "paused" {
+        line = line.child(text(
+            "Paused",
+            11.,
+            16.,
+            if t.dark { 0xff8904 } else { 0xf54900 },
+        ))
+    }
+    if !t.team().is_empty() && !task.owner.is_empty() {
+        line = line.child(
+            row()
+                .id("owner")
+                .tooltip(ui::tooltip::title(task.owner.clone()))
+                .flex_none()
+                .gap(px(4.))
+                .child(ui::rows::avatar(
+                    &task.owner,
+                    p,
+                    16.,
+                    t.connection.picture(&t.profile, &task.owner_picture),
+                ))
+                .when(!small, |d| {
+                    d.w(px(128.))
+                        .child(text(task.owner.clone(), 12., 16., p.quiet).truncate())
+                }),
+        );
+    }
+    if !small && forks {
+        line = line.child(fork_label().w(px(160.)).flex_none())
+    }
+    let agent = row()
+        .w(px(16.))
+        .flex_none()
+        .justify_center()
+        .when(!task.agent.is_empty(), |d| {
+            d.child(
+                ui::agent_logo(&task.agent, 14., p, false, false, p.stage)
+                    .id("row-agent")
+                    .tooltip(ui::tooltip::title(task.agent.clone())),
+            )
+        });
+    let scheduled = work::listed_as(&task.status, &task.schedule) == "cron";
+    let now = chrono::Utc::now();
+    let when = text(made_ago(task, now), 11., 16., p.quiet)
+        .text_right()
+        .font(ui::theme::tabular(400))
+        .flex_none()
+        .when(!scheduled || !small, |d| {
+            d.w(px(if scheduled {
+                64.
+            } else if small {
+                28.
+            } else {
+                36.
+            }))
+        })
+        .truncate()
+        .id("when")
+        .when(
+            scheduled
+                && task.status != "paused"
+                && task.due(now) != chrono::DateTime::<chrono::Utc>::MAX_UTC,
+            |d| {
+                d.tooltip(ui::tooltip::title(format!(
+                    "Runs next {}",
+                    task.due(now)
+                        .with_timezone(&chrono::Local)
+                        .format("%b %-d, %H:%M")
+                )))
+            },
+        );
+    column()
+        .w_full()
+        .min_w_0()
+        .min_h(px(32.))
+        .py(px(4.))
+        .justify_center()
+        .child(line.child(agent).child(when))
+        .children(second_line)
 }
 
 #[derive(Clone, Copy)]
@@ -221,7 +375,18 @@ pub(in crate::shell) fn row_actions(
             .bg(rgb(p.stage))
             .children(bar)
     } else {
-        row().flex_none().gap(px(4.)).children(bar)
+        row()
+            .flex_none()
+            .gap(px(2.))
+            .pl(px(12.))
+            .bg(rgb(if p.stage == theme::DARK.stage {
+                0x1f1f22
+            } else {
+                0xf9fafb
+            }))
+            .opacity(0.)
+            .group_hover(group, |d| d.opacity(1.))
+            .children(bar)
     }
 }
 
@@ -367,56 +532,147 @@ fn rows_answer_only_for_an_agent_that_is_there() {
     assert!(!answers_here(&board, &task));
 }
 
+fn answer_id(task: &Task) -> String {
+    // GPUI carries pointer-down and keyboard focus across frames by element id.
+    // A replacement card, even in the same task, must have a fresh identity.
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    task.permission.hash(&mut h);
+    format!("{}:{}:{}", task.key.space, task.key.id, h.finish())
+}
+
 pub(in crate::shell) fn answer_row(
     task: &Task,
     path: String,
     p: Palette,
     cx: &Context<Desktop>,
 ) -> Div {
-    let mut detail = column().gap(px(6.)).pl(px(18.)).pb(px(12.));
-    let mut actions = row().gap(px(8.));
-    let mut allow = true;
-    if let Some(prompt) = &task.permission {
-        let (preview, can_allow) = permission_preview(prompt, p);
-        allow = can_allow;
-        detail = detail.child(preview);
-        if !allow {
-            actions = actions.child(review_permission(task, path, p, cx));
+    let mut line = row().w_full().gap(px(6.)).pb(px(4.));
+    let mut allow = task.proposal;
+    if let Some(q) = &task.permission {
+        let (input, whole) = compact_input(&q.input);
+        allow = q.whole && whole && !input.is_empty() && !q.tool.is_empty();
+        let mut preview = column().flex_1().min_w_0().gap(px(2.));
+        // Keep the full name in the command block, including when hover controls
+        // obscure the title line. Never truncate the text above a verdict.
+        preview = preview.child(
+            text(q.tool.clone(), 11., 16., p.ink)
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_normal(),
+        );
+        if !input.is_empty() {
+            preview = preview.child(
+                text(input, 11., 16., p.button)
+                    .font_family(ui::fonts::system_mono())
+                    .whitespace_normal(),
+            );
         }
+        if !allow {
+            preview = preview.child(
+                text(
+                    if q.input.is_empty() {
+                        "The agent did not send what it will do. Open the task to decide."
+                    } else {
+                        "This is not all of it. Open the task to read the rest."
+                    },
+                    11.,
+                    16.,
+                    p.quiet,
+                )
+                .whitespace_normal(),
+            );
+        }
+        if !q.description.is_empty() {
+            preview = preview.child(
+                text(
+                    format!("The agent's own words: {}", q.description),
+                    11.,
+                    16.,
+                    p.quiet,
+                )
+                .whitespace_normal(),
+            )
+        }
+        line = line
+            .items_start()
+            .p(px(6.))
+            .rounded(px(6.))
+            .bg(rgb(p.hover))
+            .child(preview);
+    } else {
+        line = line.justify_end()
     }
-    for (label, yes) in [
-        (
-            if task.permission.is_some() {
+    let id = answer_id(task);
+    let mut controls = row().flex_none().gap(px(2.));
+    if task.permission.is_some() || task.proposal {
+        for yes in [true, false] {
+            if yes && !allow {
+                continue;
+            }
+            let k = task.key.clone();
+            let request = task.permission.clone();
+            let label = if !yes {
+                "Deny"
+            } else if request.is_some() {
                 "Allow"
             } else {
                 "Assign to agent"
-            },
-            true,
-        ),
-        ("Deny", false),
-    ] {
-        if yes && !allow {
-            continue;
+            };
+            let svg = if yes {
+                r#"<path stroke-width="2" d="M5 12.5l4.5 4.5L19 7.5"/>"#
+            } else {
+                r#"<path stroke-width="2" d="M6 6l12 12M18 6L6 18"/>"#
+            };
+            let dark = p.stage == theme::DARK.stage;
+            let ink = match (dark, yes) {
+                (true, true) => 0x05df72,
+                (false, true) => 0x00a63e,
+                (true, false) => 0xff6467,
+                _ => 0xe7000b,
+            };
+            controls = controls.child(
+                answer(format!("{label}-{id}"), label, p, cx, move |t, _, cx| {
+                    cx.stop_propagation();
+                    if t.connection.offline
+                        || !t.team().is_empty()
+                        || t.board.archived.contains(&k.space)
+                    {
+                        return;
+                    }
+                    let Some(current) = t.board.task(&k) else {
+                        return;
+                    };
+                    if !current.pending
+                        || !answers_here(&t.board, current)
+                        || current.permission != request
+                    {
+                        return;
+                    }
+                    if let Some(q) = &request {
+                        let target = (q.message.clone(), q.request.clone());
+                        if t.connection.answering.get(&k) == Some(&target) {
+                            return;
+                        }
+                        t.connection.answering.insert(k.clone(), target);
+                        t.dispatch(Command::Permission(
+                            k.clone(),
+                            q.message.clone(),
+                            q.request.clone(),
+                            yes,
+                        ));
+                    } else if current.proposal {
+                        t.dispatch(Command::Change(k.clone(), Change::Proposal(yes)));
+                    }
+                })
+                .size(px(24.))
+                .justify_center()
+                .tooltip(ui::tooltip::title(label))
+                .child(icon(svg, 16., ink)),
+            );
         }
-        let k = task.key.clone();
-        let request = task
-            .permission
-            .as_ref()
-            .map(|q| (q.message.clone(), q.request.clone()));
-        actions = actions.child(
-            answer(format!("{label}-{}", k.id), label, p, cx, move |t, _, _| {
-                if let Some((id, req)) = &request {
-                    t.dispatch(Command::Permission(k.clone(), id.clone(), req.clone(), yes))
-                } else {
-                    t.dispatch(Command::Change(k.clone(), Change::Proposal(yes)))
-                }
-            })
-            .px(px(12.))
-            .py(px(6.))
-            .bg(rgb(if yes { p.ink } else { 0xb42318 }))
-            .text_color(rgb(if yes { p.stage } else { 0xffffff }))
-            .child(label),
-        )
     }
-    detail.child(actions)
+    line.child(controls.child(button(format!("review-{id}"),"Review",p,cx,move|t,_,cx|{
+        cx.stop_propagation();t.visit(path.clone())
+    }).size(px(24.)).justify_center().tooltip(ui::tooltip::title("Review"))
+      .child(icon(r#"<path stroke-width="2" d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.75" stroke-width="2"/>"#,16.,p.quiet))))
 }

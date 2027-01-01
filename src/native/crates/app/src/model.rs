@@ -125,7 +125,7 @@ pub struct Space {
     pub agent_client: String,
     pub agents: Vec<Agent>,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Permission {
     pub description: String,
     pub message: String,
@@ -136,6 +136,9 @@ pub struct Permission {
 }
 #[derive(Clone, Default)]
 pub struct Task {
+    pub last_word: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub asks: bool,
+    pub agent: String,
     pub permission: Option<Permission>,
     pub key: Key,
     pub title: String,
@@ -157,6 +160,13 @@ pub struct Task {
     pub chosen: String,
 }
 impl Task {
+    pub fn keep_last_word(&mut self, old: &Self) {
+        if self.last_word.is_none() && !self.asks && self.key == old.key {
+            self.last_word = old.last_word;
+            self.asks = old.asks;
+        }
+    }
+
     pub fn tone(&self) -> Tone {
         match self.status.as_str() {
             "ongoing" => Tone::Ongoing,
@@ -412,7 +422,10 @@ pub struct Board {
 impl Board {
     pub fn patch(&mut self, id: &str, task: Option<Task>) {
         match (self.tasks.binary_search_by(|v| id.cmp(&v.key.id)), task) {
-            (Ok(i), Some(task)) => self.tasks[i] = task,
+            (Ok(i), Some(mut task)) => {
+                task.keep_last_word(&self.tasks[i]);
+                self.tasks[i] = task;
+            }
             (Err(i), Some(task)) => self.tasks.insert(i, task),
             (Ok(i), None) => {
                 self.tasks.remove(i);

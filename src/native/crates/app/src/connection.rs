@@ -60,6 +60,7 @@ pub(super) struct Connection {
     pub team_name_field: Option<(String, bool, Entity<Editor>)>,
     pub pending_invitations: Option<usize>,
     pub team_tasks: Vec<Task>,
+    pub answering: HashMap<Key, (String, String)>,
     pub team_error: String,
     pub team_loaded: bool,
     pub team_spaces: Vec<Space>,
@@ -517,6 +518,7 @@ impl Desktop {
                 self.threads.clear();
                 self.registry.clear();
                 self.pages = Default::default();
+                self.connection.answering.clear();
                 self.board = Board::default();
                 self.families = Default::default();
                 self.picked = None;
@@ -568,6 +570,9 @@ impl Desktop {
                 self.families.invalidate();
                 let waiting = self.waiting_replies();
                 for (id, task) in changes {
+                    if task.as_ref().is_none_or(|t| t.permission.is_none()) {
+                        self.connection.answering.retain(|k, _| k.id != id);
+                    }
                     self.board.patch(&id, task);
                 }
                 waiting.iter().for_each(|k| self.drain_reply(k));
@@ -632,6 +637,9 @@ impl Desktop {
                 {
                     self.load_archive();
                 }
+                self.connection
+                    .answering
+                    .retain(|k, _| board.task(k).is_some_and(|t| t.permission.is_some()));
                 self.board = board;
                 self.families.invalidate();
                 waiting.iter().for_each(|k| self.drain_reply(k));
@@ -928,6 +936,11 @@ impl Desktop {
                             e.set_value("", cx)
                         })
                     }
+                }
+            }
+            Update::AnswerRefused(key, message, request) => {
+                if self.connection.answering.get(&key) == Some(&(message, request)) {
+                    self.connection.answering.remove(&key);
                 }
             }
             Update::Failed(k, error) => {

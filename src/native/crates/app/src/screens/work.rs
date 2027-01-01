@@ -59,7 +59,6 @@ pub(crate) use workspace_settings::{
 
 #[derive(Default)]
 pub(super) struct Pages {
-    hovered_task: Option<String>,
     pub(super) confirmation: std::cell::Cell<Option<Div>>,
     terminals: [terminal_text::TerminalText; 2],
     offered: terminal_text::OfferedTerminal,
@@ -185,7 +184,6 @@ impl Pages {
         (self.loading && self.retry_seconds == 0) || self.saving
     }
     pub(super) fn leave(&mut self) {
-        self.hovered_task = None;
         self.gift = None;
         self.launch_panel = None;
         self.signing_in = None;

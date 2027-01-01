@@ -27,35 +27,65 @@ fn elapsed_units() {
         assert_eq!(relative(s), want);
     }
 }
+pub(crate) fn list_messages<'a>(
+    task: &mut Task,
+    newest_first: impl Iterator<Item = &'a api::Message>,
+) {
+    let finished = matches!(task.status.as_str(), "completed" | "rejected");
+    task.pending = !finished && task.status == "notstarted" && task.human;
+    let mut found = false;
+    for m in newest_first {
+        let meta = m.metadata.as_ref().unwrap_or(&Value::Null);
+        let kind = meta["type"].as_str().unwrap_or_default();
+        let at = || {
+            m.created_at
+                .as_deref()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        };
+        if !found && matches!(kind, "" | "elicitation_request") {
+            task.last_word = at();
+            task.asks = !finished
+                && kind.is_empty()
+                && m.sender.as_deref() == Some("agent")
+                && m.text
+                    .as_deref()
+                    .is_some_and(|text| text.trim_end().ends_with('?'));
+            found = true;
+        }
+        if !finished && meta["status"] == "pending" {
+            match kind {
+                "permission_request" if task.permission.is_none() => {
+                    task.pending = true;
+                    task.permission = pending_permission(m);
+                }
+                "elicitation_request" => {
+                    let question = Message {
+                        metadata: meta.clone(),
+                        created: at(),
+                        ..Default::default()
+                    };
+                    task.pending |= !crate::questions::expired(&question);
+                }
+                _ => {}
+            }
+        }
+        if found && task.permission.is_some() {
+            break;
+        }
+    }
+}
+
 pub fn summary(t: api::Task) -> Option<Task> {
     let status = t.status.unwrap_or_default();
-    let pending = !matches!(status.as_str(), "completed" | "rejected")
-        && ((status == "notstarted" && t.assignee.as_deref() == Some("human"))
-            || t.messages
-                .iter()
-                .flatten()
-                .filter_map(|m| m.metadata.as_ref())
-                .any(|m| {
-                    m["status"] == "pending"
-                        && matches!(
-                            m["type"].as_str(),
-                            Some("permission_request" | "elicitation_request")
-                        )
-                }));
     let created = t
         .created_at
         .as_deref()
         .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok());
-    Some(Task {
-        permission: (!matches!(status.as_str(), "completed" | "rejected"))
-            .then(|| {
-                t.messages
-                    .iter()
-                    .flatten()
-                    .rev()
-                    .find_map(pending_permission)
-            })
-            .flatten(),
+    let mut task = Task {
+        agent: t.agent.unwrap_or_default(),
+        last_word: None,
+        asks: false,
+        permission: None,
         key: Key {
             space: t.workspace_id?,
             id: t.id?,
@@ -68,7 +98,7 @@ pub fn summary(t: api::Task) -> Option<Task> {
             && t.assignee.as_deref() == Some("human")
             && t.created_by.as_deref() == Some("agent"),
         status,
-        pending,
+        pending: false,
         human: t.assignee.as_deref() == Some("human"),
         yolo: t.allow_all_commands.unwrap_or_default(),
         chosen: t.chosen_agent.unwrap_or_default(),
@@ -111,7 +141,9 @@ pub fn summary(t: api::Task) -> Option<Task> {
             })
             .unwrap_or_default()
             .to_owned(),
-    })
+    };
+    list_messages(&mut task, t.messages.iter().flatten().rev());
+    Some(task)
 }
 /// Preserve the server's queue and recency order within each status.
 pub fn overview(item: api::GetTasksOverviewReplyWorkspacesItem) -> Option<(String, Overview)> {

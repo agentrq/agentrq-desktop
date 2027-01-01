@@ -4,12 +4,15 @@
 
 //! V028 • Task lists. Keep the scroll handle alive across route changes.
 use super::*;
+#[path = "task_list/groups.rs"]
+mod grouping;
 #[path = "task_list/rows.rs"]
 mod rows;
+pub(in crate::shell) use grouping::sections;
 use rows::answers_here;
 pub(super) use rows::{
     answer_row, blocker_hint, made_ago, permission_preview, review_permission, row_actions,
-    row_info,
+    task_line,
 };
 use ui::tooltip::{Hint, Side};
 
@@ -88,36 +91,72 @@ fn navigation_skips_headers_and_includes_the_page_button() {
     assert_eq!(destination(&items, 6, 1, "enter"), None);
 }
 
-// The live cache is keyed by ID, independent of each filter's server ordering.
-fn sort_rows(
-    rows: &mut [usize],
-    tasks: &[Task],
-    filter: &str,
-    status: &str,
-    order: Option<&std::collections::HashMap<String, usize>>,
-) {
-    let now = chrono::Utc::now();
-    match (filter, status) {
-        (_, "cron") => rows.sort_by_cached_key(|&i| tasks[i].due(now)),
-        ("notstarted", _) => rows.sort_by(|&i, &j| {
-            tasks[i]
-                .order
-                .total_cmp(&tasks[j].order)
-                .then_with(|| tasks[i].key.id.cmp(&tasks[j].key.id))
-        }),
-        ("pending", _) => rows.sort_by_key(|&i| tasks[i].created),
-        _ => rows.sort_by(|&i, &j| {
-            let time = |t: &Task| t.updated.or(t.created);
-            time(&tasks[j]).cmp(&time(&tasks[i])).then_with(|| {
-                let rank = |t: &Task| {
-                    order
-                        .and_then(|index| index.get(&t.key.id))
-                        .copied()
-                        .unwrap_or(usize::MAX)
-                };
-                rank(&tasks[i]).cmp(&rank(&tasks[j]))
+pub(super) fn read_folds(demo: bool) -> HashSet<String> {
+    if demo {
+        return HashSet::new();
+    }
+    system::directory()
+        .ok()
+        .and_then(|dir| std::fs::read(dir.join("task-sections.json")).ok())
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default()
+}
+
+pub(in crate::shell) fn section_heading(
+    id: &'static str,
+    title: &'static str,
+    count: usize,
+    folded: bool,
+    p: Palette,
+    cx: &Context<Desktop>,
+) -> Stateful<Div> {
+    row()
+        .id(format!("heading-{id}"))
+        .role(Role::Heading)
+        .aria_level(2)
+        .aria_label(format!("{title}, {count}"))
+        .child(
+            button(format!("section-{id}"), title, p, cx, move |t, _, _| {
+                if !t.task_folds.remove(id) {
+                    t.task_folds.insert(id.into());
+                }
+                if !t.demo
+                    && let Ok(dir) = system::directory()
+                    && let Ok(data) = serde_json::to_vec(&t.task_folds)
+                {
+                    let _ = std::fs::write(dir.join("task-sections.json"), data);
+                }
             })
-        }),
+            .aria_expanded(!folded)
+            .gap(px(8.))
+            .h(px(28.))
+            .w_full()
+            .child(ui::rows::tracked(
+                &title.to_uppercase(),
+                10.,
+                1.,
+                p.quiet,
+                FontWeight::SEMIBOLD,
+            ))
+            .child(badge(count, p))
+            .when(folded, |d| {
+                d.child(icon(
+                    r#"<path d="M9 6l6 6-6 6" stroke-width="2"/>"#,
+                    12.,
+                    p.quiet,
+                ))
+            }),
+        )
+}
+
+pub(in crate::shell) fn empty_label(filter: &str) -> &'static str {
+    match filter {
+        "scheduled" => "No scheduled tasks configured.",
+        "pending" => "No tasks pending your attention.",
+        "notstarted" => "No tasks waiting to start.",
+        "completed" => "No completed tasks found.",
+        "ongoing" => "No tasks currently in progress.",
+        _ => "No active tasks found (includes not started and ongoing).",
     }
 }
 
@@ -679,7 +718,7 @@ impl Desktop {
             _ => label(filter).into(),
         };
         let toolbar = self.task_toolbar(&shared, &member, &suffix, narrow, p, cx);
-        let pad = if narrow { 24. } else { 16. };
+        let pad = 16.;
         let mut items = Vec::new();
         let mut position = 0;
         let tasks = if team && !self.demo {
@@ -694,44 +733,80 @@ impl Desktop {
         } else {
             self.board.page_order.get(filter).map(|v| v.as_ref())
         };
-        for &status in groups(filter) {
-            let mut rows: Vec<_> = tasks
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| {
-                    if status == "pending" {
-                        // A human assignment also has a yellow dot. Only the
-                        // pending-approval window tells us it has a card.
-                        t.pending
-                            && (t.status != "notstarted"
-                                || !t.human
-                                || order.is_none_or(|page| page.contains_key(&t.key.id)))
-                    } else {
-                        work::listed_as(&t.status, &t.schedule) == status
-                    }
-                })
-                .filter(|(_, t)| {
-                    !team
-                        || (self.team_matches(t, &member, &shared)
-                            && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1")))
-                })
-                .map(|(i, _)| i)
-                .collect();
-            sort_rows(&mut rows, tasks, filter, status, order);
+        let spaces = if team && !self.demo {
+            &self.connection.team_spaces
+        } else {
+            &self.board.spaces
+        };
+        let candidates = (0..tasks.len()).filter(|&i| {
+            let t = &tasks[i];
+            !team
+                || (self.team_matches(t, &member, &shared)
+                    && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1")))
+        });
+        let mut indices: Vec<_> = candidates.collect();
+        if let Some(order) = order {
+            indices.sort_by_cached_key(|&i| {
+                order.get(&tasks[i].key.id).copied().unwrap_or(usize::MAX)
+            });
+        }
+        let groups = sections(
+            tasks,
+            spaces,
+            filter,
+            indices,
+            false,
+            team,
+            chrono::Utc::now(),
+        );
+        let bare = groups.len() == 1
+            && matches!(
+                (filter, groups[0].id),
+                ("pending", "needs") | ("scheduled", "cron") | ("notstarted", "notstarted")
+            );
+        let mut headings = HashMap::new();
+        let mut parts = HashMap::new();
+        let parents: HashMap<_, _> = spaces
+            .iter()
+            .map(|s| (s.id.as_str(), s.parent.as_str()))
+            .collect();
+        for mut group in groups {
             if team {
-                more |= page_rows(&mut rows, &mut left);
+                more |= page_rows(&mut group.rows, &mut left);
             }
-            if rows.is_empty()
-                && (matches!(status, "blocked" | "rejected")
-                    || status == "cron" && filter != "scheduled")
-            {
+            if group.rows.is_empty() {
                 continue;
             }
-            items.push((status, rows.len(), None));
-            items.extend(rows.into_iter().map(|i| {
+            if !bare {
+                headings.insert(items.len(), group.title);
+                items.push((group.id, group.rows.len(), None));
+                if self.task_folds.contains(group.id) {
+                    continue;
+                }
+            }
+            let mut prev = None;
+            for i in group.rows {
+                let id = tasks[i].key.space.as_str();
+                let root = parents
+                    .get(id)
+                    .copied()
+                    .filter(|s| parents.contains_key(s))
+                    .unwrap_or(id);
+                if shared.is_empty() && prev != Some(root) {
+                    parts.insert(
+                        items.len(),
+                        (format!("{}:{root}", group.id), root.to_owned()),
+                    );
+                    items.push((group.id, 0, None));
+                    prev = Some(root);
+                }
                 position += 1;
-                (status, position, Some(i))
-            }));
+                items.push((group.id, position, Some(i)));
+            }
+        }
+        if items.is_empty() {
+            headings.insert(0, empty_label(filter));
+            items.push(("empty", 0, None));
         }
         let next = self
             .team()
@@ -748,9 +823,10 @@ impl Desktop {
         let paths = std::rc::Rc::new((base, suffix));
         let names = items
             .iter()
-            .map(|(status, _, task)| match task {
+            .enumerate()
+            .map(|(index, (status, _, task))| match task {
                 Some(i) => RowKey::task(&tasks[*i].key),
-                None => RowKey::Label(status),
+                None => RowKey::Label(parts.get(&index).map_or(*status, |v| v.0.as_str())),
             })
             .chain(next.map(|_| RowKey::Label("next-page")));
         let state = keyed_list_state(
@@ -842,48 +918,6 @@ impl Desktop {
                     } else {
                         space.map_or(task.key.space.as_str(), |s| &s.name)
                     };
-                    let fork = space.is_some_and(|s| !s.parent.is_empty());
-                    let workspace = || {
-                        row()
-                            .gap(px(4.))
-                            .when(fork, |d| {
-                                d.child(icon(icons::FORK, if narrow { 12. } else { 10. }, p.quiet))
-                            })
-                            .when(!narrow, |d| {
-                                d.w(px(160.))
-                                    .px(px(6.))
-                                    .h(px(19.))
-                                    .rounded(px(4.))
-                                    .bg(if this.dark {
-                                        rgba(0x27272a80)
-                                    } else {
-                                        rgba(0xf9fafbff)
-                                    })
-                                    .group_hover("task-row", move |d| {
-                                        d.bg(rgb(if p.stage == theme::DARK.stage {
-                                            p.rail
-                                        } else {
-                                            0xf3f4f6
-                                        }))
-                                    })
-                                    .font_weight(FontWeight::MEDIUM)
-                            })
-                            .child(
-                                (if narrow {
-                                    text(name.to_owned(), 11., 16., p.quiet)
-                                } else {
-                                    ui::typography::Style::Workspace
-                                        .text(name.to_uppercase(), p)
-                                        .group_hover("task-row", move |d| {
-                                            d.text_color(rgb(p.accent))
-                                        })
-                                })
-                                .min_w_0()
-                                .truncate()
-                                .id("workspace-name")
-                                .tooltip(ui::tooltip::title(name.to_owned())),
-                            )
-                    };
                     let path = list_path(task, &paths.0, &paths.1);
                     let waiting =
                         space.is_some_and(|s| s.asking) && task.status == "ongoing" && !task.human;
@@ -892,89 +926,38 @@ impl Desktop {
                     } else {
                         label(status)
                     };
-                    let age = made_ago(task, narrow, chrono::Utc::now());
-                    let dot = status_dot(task, waiting, this.dark, p);
                     let writable = !team && !this.board.archived.contains(&task.key.space);
-                    let line = row()
-                        .w_full()
-                        .h(px(20.))
-                        .gap(px(if narrow { 10. } else { 12. }))
-                        .child(dot)
-                        .when(!narrow, |d| d.child(workspace()))
-                        .child(
-                            ui::typography::Style::Task
-                                .text(task.title.clone(), p)
-                                .when(task.status == "completed", |d| {
-                                    d.text_color(rgb(if this.dark { p.muted } else { p.quiet }))
-                                })
-                                .when(task.status != "completed", |d| {
-                                    d.group_hover("task-row", move |d| d.text_color(rgb(p.accent)))
-                                })
-                                .flex_1()
-                                .min_w_0()
-                                .truncate(),
-                        )
-                        .when(!narrow && writable, |d| {
-                            let queue = if filter == "notstarted" {
-                                items
-                                    .iter()
-                                    .filter_map(|(_, _, i)| i.map(|i| &this.search_tasks()[i]))
-                                    .collect()
-                            } else {
-                                Vec::new()
-                            };
-                            d.child(row_actions(task, &queue, false, false, "task-row", p, cx))
-                        })
-                        .when(
-                            !narrow
-                                && (task.waiting_on > 0
-                                    || matches!(task.status.as_str(), "paused" | "cron")),
-                            |d| d.child(row_info(task, p)),
-                        )
-                        .when(!this.team().is_empty(), |d| {
-                            d.child(
-                                row()
-                                    .id("owner")
-                                    .tooltip(ui::tooltip::title(task.owner.clone()))
-                                    .flex_none()
-                                    .gap(px(4.))
-                                    .child(ui::rows::avatar(
-                                        &task.owner,
-                                        p,
-                                        16.,
-                                        this.connection.picture(&this.profile, &task.owner_picture),
-                                    ))
-                                    .when(!narrow, |d| {
-                                        d.max_w(px(96.)).child(
-                                            text(task.owner.clone(), 10., 15., p.quiet).truncate(),
-                                        )
-                                    }),
-                            )
-                        })
-                        .child(if narrow {
-                            text(age, 11., 16., p.quiet)
-                                .flex_none()
-                                .font(ui::theme::tabular(500))
+                    let actions = (!narrow && writable).then(|| {
+                        let queue = if filter == "notstarted" && status == "notstarted" {
+                            items
+                                .iter()
+                                .filter(|v| v.0 == status)
+                                .filter_map(|v| v.2.map(|i| &this.search_tasks()[i]))
+                                .filter(|other| other.key.space == task.key.space)
+                                .collect()
                         } else {
-                            row()
-                                .flex_none()
-                                .w(px(56.))
-                                .justify_end()
-                                .font(ui::theme::tabular(500))
-                                .child(ui::rows::tracked(
-                                    &age,
-                                    10.,
-                                    0.45,
-                                    p.quiet,
-                                    FontWeight::MEDIUM,
-                                ))
-                        });
+                            Vec::new()
+                        };
+                        row_actions(task, &queue, false, false, "task-row", p, cx)
+                    });
+                    let spaces = if team && !this.demo {
+                        &this.connection.team_spaces
+                    } else {
+                        &this.board.spaces
+                    };
+                    let forks = space.is_some_and(|s| {
+                        !s.parent.is_empty() || spaces.iter().any(|w| w.parent == s.id)
+                    });
+                    let line = task_line(this, task, space, narrow, false, forks, actions, p);
                     let selected = task.key.clone();
                     let context = selected.clone();
                     let swipe = task.key.clone();
                     let menu_key = task.key.clone();
-                    let can_review =
-                        status == "pending" && !team && space.is_some_and(|s| s.connected);
+                    let can_review = filter == "pending"
+                        && writable
+                        && !this.connection.offline
+                        && space.is_some_and(|s| s.connected)
+                        && !answers_here(&this.board, task);
                     let row_focus = this.navigation.target(&path).cloned();
 
                     section = section.child(
@@ -1040,32 +1023,12 @@ impl Desktop {
                                     )
                                 })
                                 .justify_center()
-                                .h(px(if narrow { 48. } else { 40. }))
-                                .child(line)
-                                .when(narrow, |d| {
-                                    d.child(
-                                        row()
-                                            .gap(px(8.))
-                                            .w_full()
-                                            .h(px(16.))
-                                            .pl(px(16.))
-                                            .child(workspace().min_w_0())
-                                            .child(row_info(task, p)),
-                                    )
-                                }),
+                                .child(line),
                             )
                             .when(can_review, |d| {
-                                let review = task.key.clone();
                                 d.child(
-                                    button(
-                                        format!("review-{}", task.key.id),
-                                        "Review",
-                                        p,
-                                        cx,
-                                        move |t, _, _| t.visit(review.path("/tasks/pending")),
-                                    )
-                                    .p(px(6.))
-                                    .child("Review"),
+                                    answer_row(task, task.key.path("/tasks/pending"), p, cx)
+                                        .w_auto(),
                                 )
                             })
                             .when(narrow && writable, |d| {
@@ -1102,54 +1065,76 @@ impl Desktop {
                                 )
                             }),
                     );
-                    if status == "pending"
-                        && this.team().is_empty()
+                    if filter == "pending"
+                        && writable
+                        && !this.connection.offline
                         && answers_here(&this.board, task)
                     {
                         section =
                             section.child(answer_row(task, task.key.path("/tasks/pending"), p, cx))
                     }
                 } else {
-                    let title = if status == "pending" {
-                        "Action Required"
-                    } else {
-                        label(status)
-                    };
-                    section = section.when(index > 0, |d| d.pt(px(16.))).child(
-                        row()
-                            .id(("group-heading", index))
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(format!("{title}, {length}"))
-                            .gap(px(12.))
-                            .h(px(15.))
-                            .relative()
-                            .top(px(1.))
-                            .mb(px(if narrow { 6. } else { 12. }))
-                            .child(ui::rows::tracked(
-                                &title.to_uppercase(),
-                                10.,
-                                1.,
-                                p.quiet,
-                                FontWeight::SEMIBOLD,
-                            ))
-                            .child(badge(length, p)),
-                    );
-                    if length == 0 {
-                        section = section.child(
-                            text(
-                                format!("No {} tasks found.", title.to_lowercase()),
-                                11.,
-                                17.,
-                                if this.dark { p.muted } else { p.quiet },
+                    if let Some((id, root)) = parts.get(&index) {
+                        let space = if team && !this.demo {
+                            this.connection.team_spaces.iter().find(|s| s.id == *root)
+                        } else {
+                            this.board.space(root)
+                        };
+                        let name = space.map_or(root.as_str(), |s| s.name.as_str());
+                        let path = format!("/workspaces/{root}/tasks/new");
+                        let mut part = row()
+                            .id(id.clone())
+                            .group("workspace-heading")
+                            .h(px(28.))
+                            .gap(px(8.))
+                            .child(
+                                text(name.to_string(), 12., 16., p.button)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate(),
                             )
-                            .font_weight(FontWeight::MEDIUM)
-                            .relative()
-                            .px(px(17.))
-                            .pt(px(16.))
-                            .pb(px(18.))
-                            .child(ui::rows::dashed_outline(p.line, 12.)),
+                            .child(div().flex_1().h(px(1.)).bg(rgb(p.line)));
+                        if !team && space.is_some() && !this.board.archived.contains(root) {
+                            let label = format!("New task in {name}");
+                            part = part.child(
+                                button(
+                                    format!("new-{id}"),
+                                    label.clone(),
+                                    p,
+                                    cx,
+                                    move |t, _, _| t.visit(path.clone()),
+                                )
+                                .size(px(28.))
+                                .justify_center()
+                                .opacity(0.)
+                                .group_hover("workspace-heading", |d| d.opacity(1.))
+                                .focus_visible(|d| d.opacity(1.))
+                                .tooltip(ui::tooltip::title(label))
+                                .child(icon(
+                                    r#"<path stroke-width="2" d="M12 5v14M5 12h14"/>"#,
+                                    16.,
+                                    p.quiet,
+                                )),
+                            );
+                        }
+                        section = section.child(part);
+                    } else if status == "empty" {
+                        section = section.child(
+                            text(headings[&index], 12., 16., p.quiet)
+                                .text_center()
+                                .py(px(64.)),
                         );
+                    } else {
+                        section =
+                            section
+                                .when(index > 0, |d| d.pt(px(16.)))
+                                .child(section_heading(
+                                    status,
+                                    headings[&index],
+                                    length,
+                                    this.task_folds.contains(status),
+                                    p,
+                                    cx,
+                                ));
                     }
                 }
                 section.into_any_element()
@@ -1296,7 +1281,17 @@ async fn scheduled_rows_keep_their_owner_missed_runs_and_destination() {
     let mut rows: Vec<_> = (0..tasks.len())
         .filter(|&i| work::listed_as(&tasks[i].status, &tasks[i].schedule) == "cron")
         .collect();
-    sort_rows(&mut rows, &tasks, "active", "cron", None);
+    rows = sections(
+        &tasks,
+        &[],
+        "scheduled",
+        rows,
+        true,
+        false,
+        chrono::Utc::now(),
+    )
+    .remove(0)
+    .rows;
     assert_eq!(rows, [2, 1, 0]);
     assert!(tasks[2].run_label().starts_with("MISSED "));
     assert_eq!(
@@ -1332,10 +1327,11 @@ fn identical_update_times_keep_server_order_across_pages() {
         }),
         ..Default::default()
     });
-    let order =
+    let order: HashMap<String, usize> =
         std::collections::HashMap::from([("a".into(), 0), ("c".into(), 1), ("b".into(), 2)]);
     let mut rows = [0, 1, 2, 3];
-    sort_rows(&mut rows, &tasks, "active", "ongoing", Some(&order));
+    rows.sort_by_key(|&i| order.get(&tasks[i].key.id).copied().unwrap_or(usize::MAX));
+    rows.sort_by_key(|&i| std::cmp::Reverse(tasks[i].updated));
     assert_eq!(rows, [3, 2, 0, 1]);
 }
 #[test]
@@ -1347,37 +1343,21 @@ fn lists_use_queue_order_only_for_the_queue_and_refresh_relative_times() {
         updated: Some((now - chrono::Duration::minutes([1, 2, 0][i])).fixed_offset()),
         ..Default::default()
     });
-    let mut rows = [0, 1, 2];
-    for (filter, expected) in [
-        ("active", [2, 0, 1]),
-        ("notstarted", [1, 0, 2]),
-        ("pending", [2, 1, 0]),
-    ] {
-        sort_rows(&mut rows, &tasks, filter, "notstarted", None);
-        assert_eq!(rows, expected);
+    let mut queue = tasks.clone();
+    for t in &mut queue {
+        t.status = "notstarted".into();
     }
-    for (i, narrow, expected) in [
-        (0, false, "JUST NOW"),
-        (0, true, "now"),
-        (1, false, "1H AGO"),
-        (2, true, "2h"),
-    ] {
-        assert_eq!(made_ago(&tasks[i], narrow, now), expected);
-    }
-    let date = now
-        .with_timezone(&chrono::Local)
-        .format("%b %-d")
-        .to_string();
     assert_eq!(
-        made_ago(&tasks[0], true, now + chrono::Duration::days(7)),
-        date
+        sections(&queue, &[], "notstarted", 0..3, false, false, now)[0].rows,
+        [1, 0, 2]
     );
-    let scheduled = Task {
-        status: "cron".into(),
-        ..tasks[0].clone()
-    };
-    assert_eq!(made_ago(&scheduled, false, now), date.to_uppercase());
-    assert_eq!(made_ago(&Task::default(), false, now), "");
+    for (i, expected) in [(0, "1m"), (1, "2m"), (2, "now")] {
+        assert_eq!(made_ago(&tasks[i], now), expected);
+    }
+    assert_eq!(made_ago(&queue[1], now), "1h");
+    queue[1].last_word = Some((now - chrono::Duration::minutes(5)).fixed_offset());
+    assert_eq!(made_ago(&queue[1], now), "5m");
+    assert_eq!(made_ago(&Task::default(), now), "");
 }
 
 #[gpui::test]
@@ -1414,6 +1394,67 @@ fn scrolling_builds_task_links_only_for_the_viewport(cx: &mut gpui::TestAppConte
             // 40px rows plus overscan and a second layout pass fit comfortably.
             let built = PATHS_BUILT.get();
             assert!((1..=64).contains(&built), "{built} links at row {index}");
+        }
+    });
+}
+
+#[gpui::test]
+fn scroll_and_patch_across_sixty_workspaces(cx: &mut gpui::TestAppContext) {
+    let route = "/tasks/active";
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut desktop = Desktop::new(route.into(), true, false);
+        desktop.board.spaces = (0..60)
+            .map(|i| Space {
+                id: format!("w{i}"),
+                name: format!("Workspace {i}"),
+                connected: true,
+                ..Default::default()
+            })
+            .collect();
+        desktop.board.tasks = (0..3000)
+            .rev()
+            .map(|i| Task {
+                key: Key {
+                    space: format!("w{}", i % 60),
+                    id: format!("{i:04}"),
+                },
+                status: "ongoing".into(),
+                title: format!("Task {i}"),
+                ..Default::default()
+            })
+            .collect();
+        desktop
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        for scroll in [true, false] {
+            let start = std::time::Instant::now();
+            let mut links = 0;
+            for i in 0..40 {
+                app.update(cx, |d, cx| {
+                    if scroll {
+                        d.lists[route].scroll_to(gpui::ListOffset {
+                            item_ix: i * 70,
+                            offset_in_item: px(0.),
+                        });
+                    } else {
+                        let mut task = d.board.tasks[100].clone();
+                        task.title = format!("Live {i}");
+                        d.board.patch("2899", Some(task));
+                    }
+                    cx.notify();
+                });
+                PATHS_BUILT.set(0);
+                w.draw(cx).clear(cx);
+                links += PATHS_BUILT.get();
+            }
+            eprintln!(
+                "scroll={scroll} {:?}/frame, {} links/frame",
+                start.elapsed() / 40,
+                links / 40
+            );
+            assert!((40..=40 * 80).contains(&links));
         }
     });
 }

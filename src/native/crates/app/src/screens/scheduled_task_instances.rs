@@ -646,6 +646,17 @@ impl Task {
     pub(in crate::shell) fn due(&self, now: DateTime<Utc>) -> DateTime<Utc> {
         due_at(&self.schedule, &self.missed_at, now).unwrap_or(DateTime::<Utc>::MAX_UTC)
     }
+    pub(in crate::shell) fn cadence(&self) -> String {
+        if one_time(&self.schedule)
+            && let Some(next) = next_run(&self.schedule, Utc::now())
+        {
+            return format!(
+                "Once, {}",
+                next.with_timezone(&Local).format("%b %-d, %H:%M")
+            );
+        }
+        description(&self.schedule, false)
+    }
     pub(in crate::shell) fn run_label(&self) -> String {
         run_label(&self.schedule, &self.missed_at)
     }

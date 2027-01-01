@@ -719,6 +719,12 @@ pub(super) async fn online(
                     let k = key.clone();
                     let configure = matches!(cmd, Command::Configure(..));
                     let handoff = matches!(cmd, Command::Handoff(..));
+                    let request = match &cmd {
+                        Command::Permission(_, message, request, _) => {
+                            Some((message.clone(), request.clone()))
+                        }
+                        _ => None,
+                    };
                     let verdict = matches!(cmd, Command::AlwaysAllow(..) | Command::Permission(..));
                     let start = match &cmd {
                         Command::Handoff(_, pick, _, true) => Some(pick.agent.clone()),
@@ -762,6 +768,11 @@ pub(super) async fn online(
                             let _ = out.send(Update::Configured(k, Some(e.to_string()))).await;
                         }
                         Err(e) => {
+                            if let Some((message, request)) = request {
+                                let _ = out
+                                    .send(Update::AnswerRefused(k.clone(), message, request))
+                                    .await;
+                            }
                             let _ = out
                             .send(Update::Failed(handoff.then_some(k), if verdict {"Not sent: the server could not take your answer. Please answer again.".into()}else{e.to_string()}))
                             .await;
