@@ -287,7 +287,11 @@ impl Desktop {
                 let current = region.id == config.region;
                 let name = region.name.clone().unwrap_or_default();
                 if current {
-                    form = form.child(text(format!("Region: {name}"), 14., 20., p.ink))
+                    form = form.child(
+                        text(format!("Region: {name}"), 14., 20., p.ink)
+                            .id("current-region")
+                            .tooltip(ui::tooltip::title(name.clone())),
+                    )
                 } else if !self.connection.locked {
                     form = form.child(
                         button(
@@ -308,6 +312,7 @@ impl Desktop {
                                 t.probe_server(cx)
                             },
                         )
+                        .tooltip(ui::tooltip::title(name.clone()))
                         .child(format!(
                             "{} {name}",
                             if signup { "Sign up in" } else { "Sign in to" }

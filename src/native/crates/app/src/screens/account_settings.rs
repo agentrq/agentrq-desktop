@@ -311,6 +311,10 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         if let Some(value) = val.as_str() {
             b = b.child(p.heading(label)).child(
                 line(value.to_owned(), 14., 20., p.p.ink)
+                    .id(label)
+                    .when(label == "Region", |d| {
+                        d.tooltip(ui::tooltip::title(value.to_owned()))
+                    })
                     .p(px(10.))
                     .bg(rgb(p.p.hover))
                     .rounded(px(8.)),
