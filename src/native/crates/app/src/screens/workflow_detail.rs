@@ -101,6 +101,63 @@ fn keyboard_layout_keeps_nodes_on_the_canvas() {
     }
     assert_eq!(move_node(8., 8., "tab"), None);
 }
+type NodeDrag = (String, Point<Pixels>, Point<Pixels>, bool);
+
+fn drag_position(drag: &mut NodeDrag, pointer: Point<Pixels>) -> Option<Value> {
+    let (_, start, origin, moved) = drag;
+    let delta = pointer - *start;
+    if !*moved && ui::scale::units(delta.x).hypot(ui::scale::units(delta.y)) < 4. {
+        return None;
+    }
+    *moved = true;
+    let pos = *origin + delta;
+    let coordinate = |v| ui::scale::units(v).round().max(0.) as u32;
+    Some(json!({"x":coordinate(pos.x),"y":coordinate(pos.y)}))
+}
+
+// A fast drag may leave the chart before another mouse move arrives. Consume
+// the release once and use its position even when it lands outside the chart.
+fn drop_position(drag: &mut Option<NodeDrag>, pointer: Point<Pixels>) -> Option<(String, Value)> {
+    let mut drag = drag.take()?;
+    let position = drag_position(&mut drag, pointer)?;
+    Some((drag.0, position))
+}
+
+fn end_drag(o: &mut Ops, e: &MouseUpEvent, _: &mut Window, cx: &mut Cx) {
+    if let Some((key, position)) = drop_position(&mut o.drag, e.position) {
+        o.data["positions"][&key] = position;
+        persist(o, cx);
+        cx.notify()
+    }
+}
+
+#[std::prelude::v1::test]
+fn drag_uses_release_outside_chart_once_and_ignores_small_click_motion() {
+    let at = |x, y| point(px(x), px(y));
+    let start = || Some(("step:1".to_owned(), at(30., 50.), at(12., 20.), false));
+    let mut drag = start();
+    assert_eq!(drop_position(&mut drag, at(32., 52.)), None);
+    assert!(drag.is_none());
+
+    let mut drag = start();
+    let outside = at(1., 502.6);
+    assert_eq!(
+        drop_position(&mut drag, outside),
+        Some(("step:1".into(), json!({"x":0,"y":473})))
+    );
+    assert_eq!(drop_position(&mut drag, outside), None);
+
+    let mut drag = start();
+    assert_eq!(
+        drag_position(drag.as_mut().unwrap(), at(30., 54.)),
+        Some(json!({"x":12,"y":24}))
+    );
+    assert_eq!(
+        drop_position(&mut drag, at(31., 51.)),
+        Some(("step:1".into(), json!({"x":13,"y":21})))
+    );
+}
+
 fn persist(o: &mut Ops, cx: &mut Cx) {
     let patch = PatchWorkflowsIdBody {
         layout: Some(json!(o.data["positions"].to_string())),
@@ -503,28 +560,15 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             .child(chart)
             .on_mouse_move(cx.listener(|o, e: &MouseMoveEvent, _, cx| {
                 if e.dragging()
-                    && let Some((key, start, origin, moved)) = &mut o.drag
+                    && let Some(drag) = &mut o.drag
+                    && let Some(position) = drag_position(drag, e.position)
                 {
-                    let delta = e.position - *start;
-                    if delta.x.abs() + delta.y.abs() < px(4.) && !*moved {
-                        return;
-                    }
-                    *moved = true;
-                    let pos = *origin + delta;
-                    o.data["positions"][&*key] =
-                        json!({"x":ui::scale::units(pos.x).max(0.),"y":ui::scale::units(pos.y).max(0.)});
+                    o.data["positions"][&drag.0] = position;
                     cx.notify()
                 }
             }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|o, _, _, cx| {
-                    if let Some((_, _, _, true)) = o.drag.take() {
-                        persist(o, cx);
-                        cx.notify()
-                    }
-                }),
-            ),
+            .on_mouse_up(MouseButton::Left, cx.listener(end_drag))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(end_drag)),
     )
 }
 impl Ops {
