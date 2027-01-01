@@ -12,6 +12,8 @@ mod links;
 mod minimap;
 #[path = "task_detail/plan.rs"]
 mod plan;
+#[path = "task_detail/tools.rs"]
+pub(super) mod tools;
 #[path = "task_detail/trajectory.rs"]
 mod trajectory;
 #[path = "task_detail/usage.rs"]
@@ -433,7 +435,7 @@ impl Desktop {
         }
         let current = if self.trajectory {
             "Trajectory"
-        } else if total > 0 && thread.trace.chat_tools {
+        } else if total > 0 && !thread.trace.hide_tools {
             "Chat with tool calls"
         } else {
             "Chat"
@@ -448,7 +450,7 @@ impl Desktop {
                     if d.trajectory {
                         d.cancel_voice()
                     } else if let Some(t) = d.threads.get_mut(&target) {
-                        t.trace.chat_tools = id == "Chat with tool calls";
+                        t.trace.hide_tools = id != "Chat with tool calls";
                         t.list.remeasure_items(0..t.messages.len() + 1);
                     }
                 })
@@ -913,50 +915,14 @@ impl Desktop {
             }))
             .when(narrow && has_map, |d| d.pr(px(4.)))
             .w_full();
-        if i > 0 && thread.trace.chat_tools {
+        let activity = if !thread.trace.hide_tools && !thread.trace.calls.is_empty() {
             thread
                 .trace
                 .refresh(&thread.messages, &thread.trace.query.clone());
-            let at = |ix| {
-                thread
-                    .messages
-                    .get(ix)
-                    .and_then(|m: &Message| m.created)
-                    .map(|d| d.timestamp_millis())
-            };
-            let from = at(i - 1).unwrap_or(i64::MIN);
-            let until = at(i).unwrap_or(i64::MAX);
-            let rows = &thread.trace.rows;
-            let a = rows.partition_point(|e| e.time < from);
-            let b = rows.partition_point(|e| e.time < until);
-            if b > a {
-                let calls = rows[a..b].iter().filter(|e| e.tool).collect::<Vec<_>>();
-                if let Some(last) = calls.last() {
-                    let id = last.id.clone();
-                    let k = key.clone();
-                    let label = format!(
-                        "{} tool call{} · {}",
-                        calls.len(),
-                        if calls.len() == 1 { "" } else { "s" },
-                        last.preview
-                    );
-                    body = body.child(
-                        button(("trace-group", i), label.clone(), p, cx, move |d, _, _| {
-                            if let Some(t) = d.threads.get_mut(&k)
-                                && let Some(ix) = t.trace.rows.iter().position(|e| e.id == id)
-                            {
-                                t.trace.select(ix, true);
-                                d.trajectory = true;
-                            }
-                        })
-                        .my(px(6.))
-                        .gap(px(6.))
-                        .child(icon(WRENCH, 12., p.quiet))
-                        .child(text(label, 11., 16.5, p.quiet).truncate().min_w_0()),
-                    );
-                }
-            }
-        }
+            tools::view(thread, key, i, p, self.dark, cx)
+        } else {
+            None
+        };
         let Some(m) = thread.messages.get(i) else {
             if self.connection.resuming.contains(&key.id) {
                 return body.child(
@@ -1016,6 +982,7 @@ impl Desktop {
             return body;
         };
         if i == 0
+            && activity.is_none()
             && m.files.is_empty()
             && m.note.is_none()
             && m.text.is_empty()
@@ -1834,6 +1801,7 @@ impl Desktop {
                         )
                     })
             }))
+            .children(activity)
     }
     fn waiting_agent(
         &self,

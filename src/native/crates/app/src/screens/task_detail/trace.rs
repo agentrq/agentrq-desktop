@@ -337,7 +337,11 @@ pub fn build(messages: &[Message], calls: &[Arc<ToolCall>], earlier: bool) -> Ve
 
 #[derive(Default)]
 pub struct Trace {
-    pub chat_tools: bool,
+    pub hide_tools: bool,
+    pub groups: HashMap<usize, super::task_detail::tools::Group>,
+    pub folds: HashMap<String, bool>,
+    pub inspected: HashMap<String, String>,
+    pub split: HashSet<String>,
     pub received: bool,
     pub calls: Vec<Arc<ToolCall>>,
     pub older: Vec<Arc<ToolCall>>,
@@ -452,6 +456,7 @@ impl Trace {
                 .and_then(|i| self.rows.get(i))
                 .map(|e| e.id.clone());
             self.rows = build(messages, &calls, self.earlier > 0);
+            self.groups = super::task_detail::tools::groups(messages, &self.rows);
             self.counts = [0; 7];
             self.counts[ALL] = self.rows.len();
             for e in &self.rows {
