@@ -274,6 +274,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             } else {
                 name(m)
             };
+            let status = if online { "Online" } else { "Offline" };
             let mut card =
                 o.link("", format!("/machines/{}", id(m)), cx)
                     .aria_label(format!(
@@ -303,9 +304,13 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                     .child(
                                         line()
                                             .child(
-                                                div().size(px(8.)).flex_none().rounded_full().bg(
-                                                    rgb(if online { 0x00bc7d } else { p.rail }),
-                                                ),
+                                                div()
+                                                    .id("machine-status")
+                                                    .tooltip(ui::tooltip::title(status))
+                                                    .size(px(8.))
+                                                    .flex_none()
+                                                    .rounded_full()
+                                                    .bg(rgb(if online { 0x00bc7d } else { p.rail })),
                                             )
                                             .child(
                                                 text(title, 14., 20., p.ink)

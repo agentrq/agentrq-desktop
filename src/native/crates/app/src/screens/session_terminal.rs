@@ -77,6 +77,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let mut crumb = line().child(
         o.link("", machine.clone(), cx)
             .aria_label(machine_label.to_owned())
+            .tooltip(ui::tooltip::title(format!("Running on {machine_label}")))
             .px_0()
             .min_w_0()
             .flex_shrink(1.)
@@ -105,6 +106,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(
                 o.link("", ws.clone(), cx)
                     .aria_label(title.to_owned())
+                    .tooltip(ui::tooltip::title(format!("Open {title}")))
                     .min_w_0()
                     .child(name)
                     .h(px(28.))
@@ -125,7 +127,8 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .as_ref()
             .is_some_and(|t| t.read(cx).status() == Status::Ended);
     if !ended {
-        if o.busy && o.panel == "Restart" {
+        let restarting = o.busy && o.panel == "Restart";
+        if restarting {
             header = header.child(o.note("Restarting…"));
         }
         for label in ["Restart", "Stop"] {
@@ -143,6 +146,11 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     o.open(label, o.data["session"].clone())
                 })
                 .aria_label(format!("{label} this session"))
+                .tooltip(ui::tooltip::title(if restarting && label == "Restart" {
+                    "Restarting…".to_owned()
+                } else {
+                    format!("{label} this session")
+                }))
                 .px_0()
                 .justify_center()
                 .child(

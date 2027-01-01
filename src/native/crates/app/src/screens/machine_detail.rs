@@ -561,6 +561,7 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         for v in list(&data["custom"]["agents"]) {
             let agent = v.clone();
+            let command = command_line(&v["command"]);
             let label = if name(v).is_empty() { id(v) } else { name(v) };
             let action = |d: Row| {
                 d.opacity(0.)
@@ -591,7 +592,9 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
                                     }),
                             )
                             .child(
-                                text(command_line(&v["command"]), 11., 16.5, p.quiet)
+                                text(command.clone(), 11., 16.5, p.quiet)
+                                    .id(format!("agent-command-{}", id(v)))
+                                    .tooltip(ui::tooltip::title(command))
                                     .font_family(ui::fonts::system_mono())
                                     .truncate(),
                             ),
@@ -1794,6 +1797,7 @@ fn daemon_controls(o: &Ops, cx: &Cx, banner: bool) -> Div {
                 }
             },
         )
+        .tooltip(ui::tooltip::title(daemon_title(m)))
         .when(disabled, |d| d.opacity(0.5)),
     )
 }
