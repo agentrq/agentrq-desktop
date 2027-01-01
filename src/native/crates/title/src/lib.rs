@@ -153,7 +153,14 @@ mod tests {
                 let (events, _rx) = async_channel::unbounded();
                 let dir = cache::prepare("agentrq-native", &events).unwrap();
                 cache::intel_graph(&dir.join("onnx/model_q4.onnx")).unwrap();
-                println!("{answer}");
+                // Exercise another session after the queue has drained.
+                assert!(rx.recv_blocking().is_err());
+                let again = Model::load(&dir)
+                    .unwrap()
+                    .generate("Water the plants")
+                    .unwrap();
+                println!("{answer} / {again}");
+                assert!(again.to_lowercase().contains("plant"));
                 assert!(answer.to_lowercase().contains("login"));
                 break;
             }

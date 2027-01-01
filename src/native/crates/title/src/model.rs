@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use ort::{session::Session, value::Tensor};
-use std::path::Path;
+use std::{path::Path, sync::LazyLock};
 use tokenizers::{DecodeOptions, EncodeOptions, Tokenizer};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -20,13 +20,27 @@ pub struct Model {
     tokenizer: Tokenizer,
 }
 
+// ort accepts one environment per process, even after its last handle
+// is dropped. Only this configuration survives the worker, never a model.
+fn session_builder() -> Result<ort::session::builder::SessionBuilder> {
+    static ENV: LazyLock<ort::Result<ort::environment::Environment>> =
+        LazyLock::new(|| ort::init().with_telemetry(false).build());
+    Ok(Session::builder(ENV.as_ref().map_err(|e| e.to_string())?)?)
+}
+
+#[test]
+fn new_worker_can_start_after_idle() {
+    drop(session_builder().unwrap());
+    drop(session_builder().unwrap());
+}
+
 impl Model {
     pub fn load(dir: &Path) -> Result<Self> {
         let tokenizer = tokenizers::from_file(dir.join("tokenizer.json"))?;
         let graph = dir.join("onnx/model_q4.onnx");
         #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
         let graph = crate::cache::intel_graph(&graph)?;
-        let session = Session::builder(&ort::init().with_telemetry(false).build()?)?
+        let session = session_builder()?
             .with_intra_threads(4)
             .map_err(|e| e.to_string())?
             .commit_from_file(&graph)?;
