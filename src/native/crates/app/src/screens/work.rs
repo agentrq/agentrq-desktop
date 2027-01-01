@@ -55,6 +55,7 @@ pub(crate) use workspace_settings::{
 pub(super) struct Pages {
     terminals: [terminal_text::TerminalText; 2],
     reader: skills::Reader,
+    pub(super) gift: Option<skills::Gift>,
     launch_panel: Option<Entity<crate::agent_picker::Picker>>,
     machine_read: Rc<()>,
     pub(super) signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
@@ -109,6 +110,7 @@ impl Pages {
         }
     }
     pub(super) fn leave(&mut self) {
+        self.gift = None;
         self.launch_panel = None;
         self.signing_in = None;
         self.terminals = Default::default();

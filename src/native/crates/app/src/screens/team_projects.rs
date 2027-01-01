@@ -255,10 +255,15 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
         ))
 }
 pub(super) fn dialog(p: &Page, title: &'static str, body: View, _cx: &Ctx<Page>) -> View {
-    p.project_dialog.set(Some(title));
+    p.team_dialog.set(Some(title));
     col().gap(px(16.)).child(p.title(title)).child(body)
 }
 pub(super) fn dismiss(p: &mut Page, _cx: &mut Ctx<Page>) {
+    if p.mode == "invite-link" {
+        p.refresh();
+        p.message.clear();
+        return;
+    }
     if !p.busy && p.choices.remove("menu").is_none() && p.choices.remove("calendar").is_none() {
         p.set_mode("");
     }

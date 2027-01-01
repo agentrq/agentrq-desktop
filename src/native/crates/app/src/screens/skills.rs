@@ -1213,6 +1213,95 @@ fn discovering_never_imports_and_empty_selection_never_means_all() {
         json!({"url":"repo","skills":["a/b"],"overwrite":true})
     );
 }
+pub(in crate::shell) struct Gift {
+    skill: String,
+    workspace: String,
+    target: Entity<ui::forms::Select>,
+    single: Option<String>,
+}
+fn targets(teams: &[Value]) -> Vec<ui::forms::Choice> {
+    teams
+        .iter()
+        .filter_map(|t| {
+            let id = t["id"].as_str().filter(|id| !id.is_empty())?.to_owned();
+            let name = format!("{} · {}", string(t, "name"), string(t, "teamName"));
+            Some(ui::forms::Choice {
+                id,
+                name,
+                detail: String::new(),
+            })
+        })
+        .collect()
+}
+impl Gift {
+    fn new(
+        skill: String,
+        workspace: String,
+        teams: &[Value],
+        p: Palette,
+        cx: &mut Cx,
+    ) -> Option<Self> {
+        let items = targets(teams);
+        let id = items.first()?.id.clone();
+        let single = (items.len() == 1).then(|| items[0].name.replacen(" · ", " in ", 1));
+        let target = cx.new(|cx| {
+            ui::forms::Select::new(
+                ui::forms::SelectKind::Select,
+                "Team workspace",
+                items,
+                &id,
+                p,
+                cx,
+            )
+        });
+        Some(Self {
+            skill,
+            workspace,
+            target,
+            single,
+        })
+    }
+}
+impl Desktop {
+    pub(in crate::shell) fn give_skill_form(&self, p: Palette, cx: &Cx) -> Div {
+        let Some(gift) = &self.work.gift else {
+            return column();
+        };
+        let destination = gift
+            .single
+            .as_ref()
+            .map(|n| format!(" {n}"))
+            .unwrap_or_default();
+        column().gap(px(16.)).p(px(12.))
+            .child(text("Give to team",16.,22.,p.ink).font_weight(gpui::FontWeight::BOLD))
+            .child(hint(format!("{} moves out of your skills and belongs to the team workspace{destination}. Every teammate can then read and change it.",gift.skill),p))
+            .when(gift.single.is_none(),|d|d.child(caption("Team workspace",p)).child(gift.target.clone()))
+            .when(!self.work.error.is_empty(),|d|d.child(text(self.work.error.clone(),12.,18.,0xdc2626).id("give-error").role(Role::Alert)))
+            .child(actions().justify_end().child(chip("Cancel",false,p,cx,|t,_,_|t.dismiss()))
+                .child(chip(if self.work.saving{"Giving…"}else{"Give"},true,p,cx,|t,_,cx|{
+                    let Some(gift)=&t.work.gift else{return};
+                    let Some(choice)=gift.target.read(cx).selected() else{return};
+                    let team=choice.id.clone();
+                    let request=r::post_workspaces_id_skills_name_give(&gift.workspace,&gift.skill,&Default::default()).json(&json!({"teamWorkspaceId":team}));
+                    t.save(call!(request),|t,_,_|{
+                        if t.popup==Some(Popup::GiveSkill){t.dismiss()}
+                        t.toast=Some("Skill given to the team.".into())
+                    },cx)
+                })))
+    }
+}
+#[test]
+fn team_skill_destinations_use_ids_and_skip_incomplete_rows() {
+    let choices = targets(&[
+        json!({"id":"a","name":"API","teamName":"Sky"}),
+        json!({"id":"b","name":"API","teamName":"Lab"}),
+        json!({"name":"No destination"}),
+    ]);
+    assert_eq!(choices.len(), 2);
+    assert_eq!(choices[0].id, "a");
+    assert_eq!(choices[1].name, "API · Lab");
+}
+
 fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     let scope = s.clone();
     let Some(data) = t.load(demo(&s), move |api| read(api, scope), cx) else {
@@ -1242,57 +1331,6 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         }
         return t.pending(p);
     };
-    let giving = t.work.get("give-skill").to_string();
-    let teams = list(&data["team"], "teamWorkspaces");
-    if !giving.is_empty()
-        && !teams.is_empty()
-        && list(&data, "skills")
-            .iter()
-            .any(|skill| skill["name"] == giving)
-    {
-        let selected = t
-            .work
-            .or("give-target", string(&teams[0], "id"))
-            .to_string();
-        let mut dialog=card(p).id("give-skill").role(Role::Dialog).aria_label("Give to team").w_full().max_w(px(480.)).gap(px(16.)).p(px(24.))
-            .child(caption("Give to team",p)).child(hint(format!("{giving} moves out of your skills and belongs to the team workspace. Every teammate can then read and change it."),p));
-        for team in teams {
-            let id = string(team, "id").to_owned();
-            let title = format!("{} · {}", string(team, "name"), string(team, "teamName"));
-            dialog = dialog.child(chip(title, id == selected, p, cx, move |t, _, _| {
-                t.work.set("give-target", &id)
-            }));
-        }
-        let ws = s.ws.clone();
-        return column().items_center().child(
-            dialog.child(
-                actions()
-                    .child(chip("Cancel", false, p, cx, |t, _, _| {
-                        t.work.set("give-skill", "")
-                    }))
-                    .child(chip("Give", true, p, cx, move |t, _, cx| {
-                        if selected.is_empty() {
-                            return;
-                        }
-                        t.save(
-                            call!(
-                                r::post_workspaces_id_skills_name_give(
-                                    &ws,
-                                    &giving,
-                                    &Default::default()
-                                )
-                                .json(&json!({"teamWorkspaceId":selected}))
-                            ),
-                            |t, _, _| {
-                                t.work.set("give-skill", "");
-                                t.toast = Some("Skill given to the team.".into())
-                            },
-                            cx,
-                        )
-                    })),
-            ),
-        );
-    }
     let mut d = column().gap(px(16.)).flex_shrink_0();
     if !s.team.is_empty() {
         s.ws = string(&data, "workspace").into();
@@ -1407,9 +1445,15 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
             let teams = list(&data["team"], "teamWorkspaces");
             if !teams.is_empty() {
                 let name = name.to_owned();
-                tools = tools.child(chip("Give to team", false, p, cx, move |t, _, _| {
-                    t.work.set("give-skill", &name);
-                    t.work.set("give-target", "");
+                let targets = teams.to_vec();
+                let workspace = s.ws.clone();
+                tools = tools.child(chip("Give to team", false, p, cx, move |t, _, cx| {
+                    if let Some(gift) = Gift::new(name.clone(), workspace.clone(), &targets, p, cx)
+                    {
+                        t.work.gift = Some(gift);
+                        t.work.error.clear();
+                        t.popup = Some(Popup::GiveSkill);
+                    }
                 }));
             }
         }

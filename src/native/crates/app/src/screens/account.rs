@@ -43,7 +43,7 @@ pub(crate) struct Page {
     pub small: bool,
     pub(super) compact: bool,
     pub(super) tight: bool,
-    pub(super) project_dialog: std::cell::Cell<Option<&'static str>>,
+    pub(super) team_dialog: std::cell::Cell<Option<&'static str>>,
     dialog_focus: Option<(gpui::FocusHandle, Option<gpui::FocusHandle>)>,
     pub(super) narrow_filters: bool,
     pub path: String,
@@ -157,7 +157,7 @@ impl Page {
             small: false,
             compact: false,
             tight: false,
-            project_dialog: Default::default(),
+            team_dialog: Default::default(),
             project_submit: None,
             property_fields: Default::default(),
             dialog_focus: None,
@@ -221,8 +221,8 @@ impl Render for Page {
         }
         self.project_submit = None;
         let mut body = (self.draw)(self, cx);
-        let project_title = self.project_dialog.take();
-        let modal = if project_title.is_some() {
+        let team_title = self.team_dialog.take();
+        let modal = if team_title.is_some() {
             // A form shares the route's data and drafts. Keep the current view
             // behind it, including its filters and scroll position.
             let mode = std::mem::take(&mut self.mode);
@@ -249,7 +249,7 @@ impl Render for Page {
             let (focus, _) = self.dialog_focus.get_or_insert_with(|| {
                 let prev = window.focused(cx);
                 let handle = cx.focus_handle();
-                let field = project_title.and_then(|_| {
+                let field = team_title.and_then(|_| {
                     ["name", "title", "find-doc", "url", "body"]
                         .iter()
                         .find_map(|k| self.fields.get(*k))
@@ -283,7 +283,7 @@ impl Render for Page {
                     col()
                         .id("account-confirm")
                         .role(Role::Dialog)
-                        .when_some(project_title, |d, title| d.aria_label(title))
+                        .when_some(team_title, |d, title| d.aria_label(title))
                         .track_focus(focus)
                         .capture_key_down(cx.listener(|p, e: &gpui::KeyDownEvent, w, cx| {
                             if e.keystroke.key != "enter"
@@ -326,14 +326,14 @@ impl Render for Page {
                             }
                         }))
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .max_w(px(if project_title.is_some() { 672. } else { 512. }))
+                        .max_w(px(if team_title.is_some() { 672. } else { 512. }))
                         .max_h_full()
                         .overflow_y_scroll()
                         .bg(rgb(self.p.stage))
                         .rounded(px(12.))
                         .shadow_lg()
                         .p(px(24.))
-                        .when(project_title.is_some(), |d| {
+                        .when(team_title.is_some(), |d| {
                             d.gap(px(16.))
                                 .when(!self.error.is_empty(), |d| {
                                     d.child(
@@ -358,7 +358,7 @@ impl Render for Page {
             .size_full()
             .when(
                 !self.error.is_empty()
-                    && project_title.is_none()
+                    && team_title.is_none()
                     && !(matches!(id, "AV004" | "AV005") && self.data.get("detail").is_none()),
                 |d| {
                     d.child(
@@ -382,7 +382,7 @@ impl Render for Page {
                 )
             })
             .when(
-                self.data["detailConflict"] == true && project_title.is_none(),
+                self.data["detailConflict"] == true && team_title.is_none(),
                 |d| d.child(self.conflict_notice(cx)),
             )
             .when(
@@ -672,7 +672,7 @@ impl Page {
             && let Error::Http(status, body) = &error
             && let Some(title) = super::invitation_accept::refusal(*status as u16, body)
         {
-            self.data["refusal"] = json!({"title":title,"message":explain(error)});
+            self.data["refusal"] = json!({"title":title,"status":*status,"message":explain(error)});
             return;
         }
         if matches!(&error, Error::Http(409, body) if body["conflict"] == true) {

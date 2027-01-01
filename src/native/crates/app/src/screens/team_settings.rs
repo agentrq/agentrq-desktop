@@ -22,10 +22,11 @@ fn send(p: &mut Page, mail: String, cx: &mut Ctx<Page>) {
                 .json(&json!({"email":mail,"version":version}))
         ),
         move |p, v, _| {
-            p.refresh();
             if let Some(link) = v["link"].as_str() {
                 p.data["link"] = json!({"link":link,"email":mail,"sent":v["emailSent"]});
-                p.mode = "invite-link".into()
+                p.set_mode("invite-link");
+            } else {
+                p.refresh()
             }
         },
         cx,
@@ -207,32 +208,39 @@ fn invitation_note(i: &Value, members: &[Value], now: i64) -> String {
 }
 
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
-    if let Some(link) = p.data["link"]["link"].as_str() {
+    if p.mode == "invite-link"
+        && let Some(link) = p.data["link"]["link"].as_str()
+    {
         let email = s(&p.data["link"]["email"]);
-        let message = if p.data["link"]["sent"] == true {
+        let lead = if p.data["link"]["sent"] == true {
             format!("We emailed {email}. You can also share this link.")
         } else {
             format!("No email was sent. Share this link with {email}.")
         };
-        return p.center(
-            col().child(
-                col()
-                    .gap(px(16.))
-                    .id("invite-link")
-                    .role(Role::Dialog)
-                    .aria_label("Invitation link")
-                    .child(p.title("Invitation link"))
-                    .child(p.help(format!(
-                        "{message} It works once, for that email, for 7 days."
-                    )))
-                    .child(p.help(link.to_string()))
+        let form = col()
+            .gap(px(16.))
+            .child(p.help(format!("{lead} It works once, for that email, for 7 days.")))
+            .child(
+                row()
+                    .flex_nowrap()
                     .child(
-                        row()
-                            .child(p.copy("Copy link", link.into(), cx))
-                            .child(p.button("Done", cx, |p, _, _| p.refresh())),
-                    ),
-            ),
-        );
+                        line(link.to_owned(), 12., 18., p.p.ink)
+                            .truncate()
+                            .min_w_0()
+                            .flex_1()
+                            .border_1()
+                            .border_color(rgb(p.p.line))
+                            .rounded(px(6.))
+                            .p(px(10.)),
+                    )
+                    .child(p.copy("Copy link", link.into(), cx)),
+            )
+            .child(
+                row()
+                    .justify_end()
+                    .child(p.button("Done", cx, |p, _, cx| super::team_projects::dismiss(p, cx))),
+            );
+        return super::team_projects::dialog(p, "Invitation link", form, cx);
     }
     let team = p.segment(2);
     let Some(data) = p.read(

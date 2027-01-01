@@ -158,6 +158,7 @@ impl Popup {
             Self::Workspaces => "Workspaces",
             Self::Machines => "Machines",
             Self::Filters => "Task filters",
+            Self::GiveSkill => "Give to team",
             Self::CloneTask => "Clone to my workspace",
             Self::TeamFilter(task_list::Dimension::Member) => "Filter by member",
             Self::TeamFilter(task_list::Dimension::Workspace) => "Filter by workspace",

@@ -8,6 +8,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let panel=col().gap(px(16.)).child(row().child(ui::icons::icon(r#"<path stroke-width="2" d="M3 7L12 2L21 7V17L12 22L3 17ZM8 15L12 7L16 15M10 12H14"/>"#,28.,p.p.ink)).child(p.heading("AgentRQ")));
     if let Some(reason) = p.data.get("refusal") {
         let mut text = s(&reason["message"]).to_owned();
+        if reason["title"] == "Invitation not valid" && reason["status"] != 410 {
+            text = invalid(&p.data["preview"]);
+        }
         if reason["title"] == ORG_LIMIT {
             text.push_str(" You can accept the invitation once there is a place.")
         }
@@ -15,16 +18,31 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             panel
                 .child(p.title(s(&reason["title"]).to_owned()))
                 .child(p.help(text))
+                .when(reason["title"] == ORG_LIMIT, |d| {
+                    d.child(p.button("Try again", cx, |p, _, _| {
+                        p.refresh();
+                        p.message.clear()
+                    }))
+                })
+                .when(reason["title"] == TEAM_LIMIT, |d| {
+                    let url = pro_mail(s(&reason["message"]));
+                    d.child(
+                        p.button("Switch to Pro for more limits", cx, move |_, _, cx| {
+                            cx.open_url(&url)
+                        }),
+                    )
+                })
                 .child(p.link("Go to AgentRQ", "/", cx)),
         );
     }
     let token = p.path.split_once('#').map_or("", |(_, token)| token);
     if token.is_empty() && !p.demo {
-        return p.center(panel.child(p.title("Invitation not valid")).child(p.link(
-            "Go to AgentRQ",
-            "/",
-            cx,
-        )));
+        return p.center(
+            panel
+                .child(p.title("Invitation not valid"))
+                .child(p.help(invalid(&Value::Null)))
+                .child(p.link("Go to AgentRQ", "/", cx)),
+        );
     }
     let body = r::TeamInvitationTokenRequest {
         token: Some(token.into()),
@@ -36,7 +54,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         request!(r::post_invitations_preview(&body)),
         cx,
     ) else {
-        return p.wait(cx);
+        if p.error.is_empty() {
+            return p.center(panel.child(p.help("Reading the invitation…")));
+        }
+        return p.center(panel.child(p.button("Try again", cx, |p, _, _| p.error.clear())));
     };
 
     if preview["emailMatches"] == false {
@@ -45,7 +66,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 .child(p.title("This invitation is for another account"))
                 .child(p.help(format!(
                     "This invitation is for {}. Sign in with that account.",
-                    s(&preview["email"])
+                    preview["email"].as_str().filter(|v|!v.is_empty()).unwrap_or("another email")
                 )))
                 .child(p.link("Go to AgentRQ", "/", cx)),
         );
@@ -69,7 +90,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     }
     p.center(
         panel.child(row().child(p.link("Not now", "/", cx)).child(p.button(
-            "Accept",
+            if p.busy { "Joining…" } else { "Accept" },
             cx,
             move |p, _, cx| {
                 p.run(
@@ -81,13 +102,32 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         ))),
     )
 }
+fn invalid(preview: &Value) -> String {
+    let who = preview["invitedByName"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .unwrap_or("whoever invited you");
+    format!("This invitation is no longer valid. Ask {who} for a new one.")
+}
+fn pro_mail(message: &str) -> String {
+    let body = format!(
+        "Hi AgentRQ team,\n\nOur server limits how many teams one account may be in, and we would like more. Please tell us about AgentRQ Pro.\n\n{message}\n\nThanks!"
+    );
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("subject", "AgentRQ Pro: more teams per account")
+        .append_pair("body", &body)
+        .finish()
+        .replace('+', "%20");
+    format!("mailto:license@agentrq.com?{query}")
+}
+const TEAM_LIMIT: &str = "You are in as many teams as this server allows";
 const ORG_LIMIT: &str = "You have no place for one more team";
 pub(super) fn refusal(status: u16, body: &Value) -> Option<&'static str> {
     match body["reason"]
         .as_str()
         .or_else(|| body["error"]["reason"].as_str())
     {
-        Some("teamLimit") => Some("You are in as many teams as this server allows"),
+        Some("teamLimit") => Some(TEAM_LIMIT),
         Some("organizationLimit") => Some(ORG_LIMIT),
         _ => match status {
             403 => Some("This invitation is for another account"),
@@ -98,6 +138,11 @@ pub(super) fn refusal(status: u16, body: &Value) -> Option<&'static str> {
 }
 #[test]
 fn invitation_limits_and_expired_links() {
+    assert!(invalid(&Value::Null).contains("whoever invited you"));
+    assert!(invalid(&json!({"invitedByName":"Kai"})).contains("Ask Kai"));
+    let url = pro_mail("A & B");
+    assert!(url.starts_with("mailto:license@agentrq.com?"));
+    assert!(url.contains("A%20%26%20B"));
     assert_eq!(
         refusal(403, &json!({"reason":"organizationLimit"})),
         Some(ORG_LIMIT)

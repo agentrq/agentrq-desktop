@@ -89,6 +89,7 @@ enum Popup {
     Filters,
     TeamFilter(task_list::Dimension),
     CloneTask,
+    GiveSkill,
     Status,
     Help,
     Report,
@@ -592,6 +593,7 @@ impl Desktop {
         }
     }
     fn dismiss(&mut self) {
+        self.work.gift = None;
         self.dismiss_spin();
         self.agent_panel = None;
         self.new_hook_url = None;
@@ -1511,6 +1513,7 @@ impl Desktop {
                     }
                 }
             }
+            Popup::GiveSkill => panel = panel.w(px(480.)).child(self.give_skill_form(p, cx)),
             Popup::CloneTask => panel = panel.child(self.clone_form(p, cx)),
             Popup::TeamFilter(by) => {
                 panel = panel.child(self.team_options(by, p, cx));
