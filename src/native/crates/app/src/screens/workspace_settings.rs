@@ -1441,6 +1441,64 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
         _=>body
     }
 }
+// A push completes asynchronously and does not change the workspace stamp.
+// Keep the repository choices and the draft editors while status changes.
+fn refresh_sync(work: &mut Pages, sync: Value) {
+    let Some(data) = work.data.as_mut() else {
+        return;
+    };
+    let extra = &mut data["extra"];
+    for key in [
+        "enabled",
+        "provider",
+        "repo",
+        "branch",
+        "lastSyncedAt",
+        "lastCommit",
+        "lastUrl",
+        "lastError",
+    ] {
+        extra[key] = sync[key].clone();
+    }
+}
+
+#[tokio::test]
+async fn background_push_failure_and_recovery_preserve_the_picker() {
+    use super::test_server::{TestServer, reply};
+    let mut pages = Pages {
+        data: Some(
+            json!({"extra":{"github":{"enabled":true},"repositories":[{"repo":"qa/notes"}]}}),
+        ),
+        ..Default::default()
+    };
+    pages.set("picked", "qa/draft");
+    for response in [
+        json!({"enabled":true,"repo":"qa/notes","branch":"qa","lastError":"refused"}),
+        json!({"enabled":true,"repo":"qa/notes","branch":"qa","lastCommit":"abcdef1"}),
+        json!({"enabled":false}),
+    ] {
+        let body = response.to_string();
+        let server = TestServer::start(move |req| {
+            assert_eq!(req.method, "GET");
+            assert_eq!(req.target, "/api/v1/workspaces/w/git-sync");
+            reply("200 OK", &[], &body)
+        })
+        .await;
+        let status = r::get_workspaces_id_git_sync("w")
+            .send(&Api::new(&server.url).unwrap())
+            .await
+            .unwrap();
+        refresh_sync(&mut pages, json!(status));
+        let extra = &pages.data.as_ref().unwrap()["extra"];
+        for key in ["enabled", "lastError", "lastCommit", "repo", "branch"] {
+            assert_eq!(extra[key], response[key]);
+        }
+        assert_eq!(extra["github"]["enabled"], true);
+        assert_eq!(extra["repositories"][0]["repo"], "qa/notes");
+        assert_eq!(pages.get("picked"), "qa/draft");
+    }
+}
+
 fn refresh_shares(work: &mut Pages, shares: Value) {
     // A changed share also changes the version needed to edit it. Fetch
     // the team and its current permissions together before the next edit.
@@ -1517,8 +1575,32 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
     };
     let extra = &data["extra"];
     match tab {
-        "presets" => integrations::presets(t, id, extra, p, cx),
-        "git" => integrations::git(t, id, extra, p, cx),
+        "presets" => {
+            let ws = id.to_owned();
+            watch_list(
+                t,
+                cx,
+                move |api| async move { Ok(json!(r::get_workspaces_id_presets(&ws).send(&api).await?)) },
+                |pages, fresh| {
+                    if let Some(data) = pages.data.as_mut() {
+                        data["extra"] = fresh;
+                    }
+                },
+            );
+            integrations::presets(t, id, extra, p, cx)
+        }
+        "git" => {
+            let ws = id.to_owned();
+            watch_list(
+                t,
+                cx,
+                move |api| async move {
+                    Ok(json!(r::get_workspaces_id_git_sync(&ws).send(&api).await?))
+                },
+                refresh_sync,
+            );
+            integrations::git(t, id, extra, p, cx)
+        }
         "slack" => integrations::slack(t, id, &data["workspace"]["slack"], p, cx),
         "sharing" => {
             let ws = id.to_owned();

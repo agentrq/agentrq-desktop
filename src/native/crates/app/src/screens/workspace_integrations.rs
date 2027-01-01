@@ -28,7 +28,7 @@ pub(super) async fn load(api: &Api, id: &str, tab: &str) -> ApiResult<Value> {
 }
 pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let mut d=column().gap(px(16.))
-        .child(row().justify_between().child(caption("Presets",p)).child(text(format!("{} SAVED",list(data,"presets").len()),9.,14.,p.quiet).font_weight(FontWeight::BOLD).px(px(8.)).py(px(2.)).border_1().border_color(rgb(p.line)).bg(rgb(p.hover)).rounded(px(4.))))
+        .child(row().justify_between().child(section_title("Presets",p)).child(text(format!("{} SAVED",list(data,"presets").len()),9.,14.,p.quiet).font_weight(FontWeight::BOLD).px(px(8.)).py(px(2.)).border_1().border_color(rgb(p.line)).bg(rgb(p.hover)).rounded(px(4.))))
         .child(text("Type # and a preset's name in a task or reply, and its message takes the name's place.",11.,18.,p.muted).font_weight(FontWeight::MEDIUM).ml(px(4.)).whitespace_normal());
     if list(data, "presets").is_empty() {
         d = d.child(
@@ -78,7 +78,7 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
     } else {
         format!("Edit #{editing}")
     };
-    d.child(caption(title, p))
+    d.child(section(p).child(section_title(&title, p)))
         .child(
             column()
                 .gap(px(8.))
