@@ -628,7 +628,11 @@ impl Desktop {
         {
             return div()
                 .min_w_0()
-                .w(px(136.))
+                .w(px(155.))
+                .px(px(4.))
+                .border_1()
+                .border_color(rgb(p.ink))
+                .rounded(px(4.))
                 .child(editor.clone())
                 .capture_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
                     if e.keystroke.key == "escape" {

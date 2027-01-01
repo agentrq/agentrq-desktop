@@ -802,6 +802,7 @@ impl Desktop {
         let target = format!("{team}/settings?tab=workspaces");
         let clean = without_joined(&self.path);
         let offer = row()
+            .min_h(px(35.))
             .px(px(16.))
             .py(px(8.))
             .gap(px(12.))

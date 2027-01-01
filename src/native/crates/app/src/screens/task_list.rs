@@ -669,7 +669,9 @@ impl Desktop {
                         p.ink,
                     ))
                 }))
-                .child(div().size(px(16.)).children(self.filter_avatar(by, key, p)))
+                .when(by == Member, |d| {
+                    d.child(div().size(px(16.)).children(self.filter_avatar(by, key, p)))
+                })
                 .child(
                     text(name, 12., 16., p.ink)
                         .truncate()
@@ -678,7 +680,11 @@ impl Desktop {
                         } else {
                             FontWeight::MEDIUM
                         }),
-                ),
+                )
+                .when(by == Workspace, |d| {
+                    d.child(div().flex_1())
+                        .children(self.filter_avatar(by, key, p))
+                }),
             );
         }
         options
@@ -900,7 +906,11 @@ impl Desktop {
                         p.accent
                     }))
                     .when(narrow, |d| {
-                        d.w(px(32.)).px_0().bg(rgb(p.stage)).child(icon(
+                        let d = d.w(px(32.)).px_0().bg(rgb(p.stage));
+                        if let Some(avatar) = self.filter_avatar(by, selected, p) {
+                            return d.border_color(rgb(p.line)).child(avatar);
+                        }
+                        d.child(icon(
                             if by == Member {
                                 ui::icons::PERSON
                             } else {
