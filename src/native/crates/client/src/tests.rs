@@ -321,6 +321,8 @@ async fn pinned_guest_transfer() {
 
 #[macro_use]
 mod account_and_machines;
+mod action;
 mod automation;
 mod tasks;
+mod teams;
 mod workspaces;
