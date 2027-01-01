@@ -6,6 +6,36 @@
 use super::*;
 use ui::rows::{MemberRow, WorkspaceRow};
 use ui::tooltip::{Hint, Side};
+const STATUS_LINKS: [(&str, &str, &str); 5] = [
+    (
+        "Scheduled",
+        "/tasks/scheduled",
+        r#"<path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
+    ),
+    (
+        "Pending on Me",
+        "/tasks/pending",
+        r#"<path d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
+    ),
+    (
+        "Not Started",
+        "/tasks/notstarted",
+        r#"<path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>"#,
+    ),
+    (
+        "Ongoing",
+        "/tasks/ongoing",
+        r#"<path d="M13 10V3L4 14h7v7l9-11h-7z"/>"#,
+    ),
+    (
+        "Completed",
+        "/tasks/completed",
+        r#"<path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>"#,
+    ),
+];
+const TEAM: &str = r#"<path d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z"/>"#;
+const LOCK: &str = r#"<path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>"#;
+const TEAM_TIP: &str = "Teams is only available in the AgentRQ Pro edition";
 const DOWN: &str = r#"<path stroke-width="2" d="M6 9l6 6 6-6"/>"#;
 const EVENTS: &str = r#"<path stroke-linecap="round" stroke-linejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304-.002a3.75 3.75 0 010 5.304m-7.425 2.122a6.75 6.75 0 010-9.546m9.546.001a6.75 6.75 0 010 9.545m-11.667 2.121a9.75 9.75 0 010-13.788m13.788.001a9.75 9.75 0 010 13.787M12 12h.008v.008H12V12z" />"#;
 const FLOW: &str = ui::icons::WORKFLOW;
@@ -268,6 +298,9 @@ fn section(path: &str, target: &str) -> bool {
     }
     if let Some(prefix) = target.strip_suffix("/projects") {
         return path.strip_prefix(prefix).is_some_and(project_section);
+    }
+    if target.starts_with("/tasks/") {
+        return path == target;
     }
     within(target)
 }
@@ -617,41 +650,62 @@ impl Desktop {
         nav
     }
     pub(super) fn sidebar(&mut self, p: Palette, window: &Window, cx: &Context<Self>) -> Div {
-        let folded = self.collapsed && window.viewport_size().width >= px(1024.);
+        let folded = self.collapsed && !self.menu;
         let team_mode = !self.team().is_empty() && self.has_addon("teams");
         let team_projects = team_mode && self.team_page_enabled() && self.has_addon("projects");
-        let pro = !team_mode && pro_projects(self.connection.linked_addons.as_deref());
+        let linked = self.connection.linked_addons.as_deref();
+        let pro = !team_mode && pro_projects(linked);
+        let pro_team =
+            !self.has_addon("teams") && linked.is_some_and(|l| !l.iter().any(|a| a == "teams"));
+        let tips = folded && window.viewport_size().width >= px(1024.);
         let projects = || {
-            button(
-                "projects-pro",
-                "Projects",
-                p.on(theme::Interaction::Navigation),
-                cx,
-                |t, _, _| {
-                    t.popup = if t.popup == Some(Popup::Projects) {
-                        None
-                    } else {
-                        Some(Popup::Projects)
+            let active = self.popup == Some(Popup::Projects);
+            let bounds = self.pro_row.clone();
+            div()
+                .flex_none()
+                .mt(px(2.))
+                .on_children_prepainted(move |rows, _, _| {
+                    if let Some(row) = rows.first() {
+                        bounds.set(*row);
                     }
-                },
-            )
-            .aria_expanded(self.popup == Some(Popup::Projects))
-            .h(px(28.))
-            .px(px(8.))
-            .gap(px(10.))
-            .mt(px(2.))
-            .child(icon(TIMELINE, 16., p.quiet))
-            .when(!folded, |d| {
-                d.child("Projects").child(fill()).child(
-                    text("Pro", 9., 14., p.quiet)
-                        .border_1()
-                        .border_color(rgb(p.line))
-                        .px(px(4.)),
+                })
+                .child(
+                    button(
+                        "projects-pro",
+                        "Projects",
+                        p.on(theme::Interaction::Navigation),
+                        cx,
+                        |t, w, _| {
+                            t.pro_size = w.viewport_size();
+                            t.popup = if t.popup == Some(Popup::Projects) {
+                                None
+                            } else {
+                                Some(Popup::Projects)
+                            };
+                        },
+                    )
+                    .debug_selector(|| "projects-pro".into())
+                    .aria_expanded(active)
+                    .h(px(28.))
+                    .px(px(8.))
+                    .gap(px(10.))
+                    .when(active, |d| {
+                        d.bg(rgb(p.selected_fill())).text_color(rgb(p.accent))
+                    })
+                    .child(icon(TIMELINE, 16., if active { p.accent } else { p.quiet }))
+                    .when(!folded, |d| {
+                        d.child("Projects").child(fill()).child(
+                            text("Pro", 9., 14., p.quiet)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(if self.dark { p.idle } else { p.rail }))
+                                .px(px(4.)),
+                        )
+                    })
+                    .when(folded, |d| d.justify_center())
+                    .when(tips, |d| d.hint("Projects", Side::Right, p)),
                 )
-            })
-            .when(folded, |d| {
-                d.justify_center().hint("Projects", Side::Right, p)
-            })
         };
         let link = |name: &'static str, path: &str, svg: &'static str| {
             let active = section(&self.path, path);
@@ -677,84 +731,140 @@ impl Desktop {
             })
             .child(icon(svg, 16., if active { p.accent } else { p.quiet }))
             .when(!folded, |d| d.child(name))
-            .when(folded, |d| d.justify_center().hint(name, Side::Right, p))
+            .flex_none()
+            .when(folded, |d| d.justify_center())
+            .when(tips, |d| d.hint(name, Side::Right, p))
         };
         let project_path = format!("{}/projects", self.team());
         let project_link = || link("Projects", &project_path, TIMELINE);
+        let team_press = move |t: &mut Desktop, w: &mut Window, _: &mut Context<Desktop>| {
+            t.pro_size = w.viewport_size();
+            let popup = if pro_team {
+                Popup::ProTeam
+            } else {
+                Popup::More
+            };
+            t.popup = if t.popup == Some(popup) {
+                None
+            } else {
+                Some(popup)
+            };
+        };
         if folded {
-            let action =
-                |id: &'static str,
-                 label: &'static str,
-                 svg: &'static str,
-                 act: fn(&mut Desktop, &mut Window, &mut Context<Desktop>)| {
-                    button(id, label, p, cx, act)
+            let mut nav = column()
+                .id("folded-nav")
+                .role(Role::Navigation)
+                .aria_label("Workspace navigation")
+                .flex_1()
+                .min_h_0()
+                .mt(px(24.))
+                .overflow_y_scroll();
+            if team_mode {
+                nav = nav
+                    .child(link("Tasks", &format!("{}/tasks/active", self.team()), TASKS).mt_0())
+                    .child(link("Pano", &format!("{}/pano", self.team()), PANO))
+                    .when(team_projects, |d| d.child(project_link()));
+            } else {
+                nav = nav
+                    .child(
+                        button(
+                            "unfold",
+                            "Workspaces",
+                            p.on(theme::Interaction::Navigation),
+                            cx,
+                            |t, _, _| t.collapsed = false,
+                        )
+                        .flex_none()
+                        .h(px(28.))
                         .justify_center()
-                        .h(px(30.))
-                        .child(icon(svg, 16., p.quiet))
-                        .hint(label, Side::Right, p)
-                };
+                        .child(icon(VIEWS_ICON, 16., p.quiet))
+                        .when(tips, |d| d.hint("Workspaces", Side::Right, p)),
+                    )
+                    .child(link("Pano", "/pano", PANO))
+                    .when(pro, |d| d.child(projects()))
+                    .child(link("Tasks", "/tasks/active", TASKS))
+                    .child(link("Analytics", "/analytics", STATS));
+                for (name, path, svg) in STATUS_LINKS {
+                    nav = nav.child(link(name, path, svg));
+                }
+                nav = nav
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(18.))
+                            .h(px(17.))
+                            .border_t_1()
+                            .border_color(rgb(if self.dark { p.idle } else { p.line }))
+                            .opacity(0.5),
+                    )
+                    .child(link("Events", "/events", EVENTS))
+                    .child(link("Workflows", "/workflows", FLOW))
+                    .child(link("Machines", "/machines", MACHINE));
+            }
             return column()
                 .w(px(64.))
                 .h_full()
                 .flex_none()
-                .px(px(8.))
-                .py(px(16.))
-                .gap(px(8.))
-                .child(row().justify_center().child(icon(LOGO, 24., p.button)))
+                .p(px(16.))
+                .text_color(rgb(p.quiet))
+                .child(row().justify_center().flex_none().h(px(40.)).child(icon(
+                    LOGO,
+                    24.,
+                    if self.dark { p.button } else { 0x364153 },
+                )))
                 .child(
-                    action(
-                        "expand",
-                        "Expand sidebar",
-                        r#"<path stroke-width="1.5" d="m9 5 7 7-7 7"/>"#,
-                        |t, _, _| t.collapsed = false,
-                    )
-                    .debug_selector(|| "expand-sidebar".into()),
-                )
-                .child(
-                    column()
-                        .id("folded-nav")
-                        .role(Role::Navigation)
-                        .aria_label("Workspace navigation")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(action("unfold", "Workspaces", VIEWS_ICON, |t, _, _| {
-                            t.collapsed = false
-                        }))
-                        .when(self.has_addon("teams"), |d| {
-                            d.child(action("teams", "Teams menu", DOWN, |t, _, _| {
-                                t.popup = Some(Popup::More)
-                            }))
-                        })
-                        .child(link("Pano", &format!("{}/pano", self.team()), PANO))
-                        .when(pro, |d| d.child(projects()))
-                        .child(link(
-                            "Tasks",
-                            &format!("{}/tasks/active", self.team()),
-                            TASKS,
-                        ))
-                        .when(team_projects, |d| d.child(project_link()))
-                        .when(!team_mode, |d| {
-                            d.child(link("Analytics", "/analytics", STATS))
-                                .child(link("Events", "/events", EVENTS))
-                                .child(link("Workflows", "/workflows", FLOW))
-                                .child(link("Machines", "/machines", MACHINE))
-                        }),
-                )
-                .child(action(
-                    "report",
-                    "Report an issue",
-                    r#"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/>"#,
-                    |t, w, cx| t.open_report(ui::theme::palette(t.dark), w, cx),
-                ))
-                .child(
-                    button("account", "Account menu", p, cx, |t, _, _| {
-                        t.popup = Some(Popup::Profile)
+                    button("expand", "Expand sidebar", p, cx, |t, _, _| {
+                        t.collapsed = false
                     })
+                    .debug_selector(|| "expand-sidebar".into())
+                    .mt(px(8.))
+                    .mb(px(5.))
+                    .flex_none()
+                    .size(px(32.))
                     .justify_center()
-                    .h(px(28.))
-                    .child(self.account_avatar(16., p)),
-                );
+                    .tooltip(ui::tooltip::title("Expand sidebar"))
+                    .child(icon(
+                        r#"<path stroke-width="2" d="m9 6 6 6-6 6"/>"#,
+                        16.,
+                        p.quiet,
+                    )),
+                )
+                .when(self.has_addon("teams") || pro_team, |d| {
+                    d.child(
+                        button(
+                            "teams",
+                            if pro_team {
+                                "Team".to_string()
+                            } else if team_mode {
+                                format!("Team: {}", self.next_team().map_or("", |t| t.1.as_str()))
+                            } else {
+                                "Me".into()
+                            },
+                            p.on(theme::Interaction::Navigation),
+                            cx,
+                            team_press,
+                        )
+                        .aria_expanded(matches!(self.popup, Some(Popup::More | Popup::ProTeam)))
+                        .relative()
+                        .mt(px(12.))
+                        .flex_none()
+                        .h(px(28.))
+                        .justify_center()
+                        .when(team_mode, |d| d.bg(rgb(p.ink)))
+                        .child(icon(TEAM, 16., if team_mode { p.stage } else { p.quiet }))
+                        .when(pro_team, |d| {
+                            d.hint(TEAM_TIP, Side::Right, p).child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(2.))
+                                    .right_0()
+                                    .child(icon(LOCK, 10., p.quiet)),
+                            )
+                        }),
+                    )
+                })
+                .child(nav)
+                .child(self.sidebar_footer(true, tips, p, cx));
         }
         let group = |s| {
             row()
@@ -764,7 +874,7 @@ impl Desktop {
                 .font_weight(FontWeight::MEDIUM)
                 .child(s)
         };
-        let compact = window.viewport_size().width < px(1024.);
+        let compact = self.menu;
         let phone = window.viewport_size().width < px(768.);
         let brand = row()
             .when(compact, |d| d.justify_center().pl(px(4.)))
@@ -776,7 +886,7 @@ impl Desktop {
             .when(!compact, |d| {
                 d.child(fill()).child(
                     button("collapse", "Collapse sidebar", p, cx, |t, w, _| {
-                        if w.viewport_size().width < px(1024.) {
+                        if w.viewport_size().width < px(768.) {
                             t.menu = false
                         } else {
                             t.collapsed = true
@@ -1131,7 +1241,52 @@ impl Desktop {
                 .child(link("Workflows", "/workflows", FLOW))
                 .child(link("Machines", "/machines", MACHINE))
         });
-        let footer = column()
+        column()
+            .w(px(if compact { 280. } else { 256. }))
+            .when(compact, |d| {
+                d.bg(rgb(if self.dark { 0x09090b } else { 0xffffff }))
+                    .shadow(theme::shadow_2xl())
+            })
+            .h_full()
+            .flex_none()
+            .p(px(16.))
+            .text_color(rgb(p.quiet))
+            .child(brand)
+            .when(self.has_addon("teams"), |d| d.child(account))
+            .when(pro_team, |d| {
+                d.child(
+                    bar(p)
+                        .mt(px(17.))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(
+                            row()
+                                .px(px(12.))
+                                .h_full()
+                                .rounded(px(6.))
+                                .bg(rgb(selected))
+                                .text_color(rgb(p.accent))
+                                .shadow(theme::shadow_sm())
+                                .child("Me"),
+                        )
+                        .child(
+                            button("team-pro", "Team", p, cx, team_press)
+                                .h_full()
+                                .px(px(8.))
+                                .flex_1()
+                                .aria_expanded(self.popup == Some(Popup::ProTeam))
+                                .hint(TEAM_TIP, Side::Right, p)
+                                .child("Team")
+                                .child(fill())
+                                .child(icon(LOCK, 12., p.quiet)),
+                        ),
+                )
+            })
+            .child(nav)
+            .child(self.sidebar_footer(false, false, p, cx))
+    }
+    fn sidebar_footer(&self, folded: bool, tips: bool, p: Palette, cx: &Context<Self>) -> Div {
+        column().flex_none()
             .mt(px(16.)).gap(px(2.))
             .text_color(rgb(p.muted))
             .child(
@@ -1144,7 +1299,7 @@ impl Desktop {
                     16.,
                     p.muted,
                 ))
-                .child("Report an issue"),
+                .when(folded,|d|d.justify_center()).when(tips, |d|d.hint("Report an issue",Side::Right,p)).when(!folded, |d|d.child("Report an issue")),
             )
             .child(
                 button("guide", "Guidelines", p, cx, |_, _, cx| {
@@ -1158,19 +1313,18 @@ impl Desktop {
                     16.,
                     p.muted,
                 ))
-                .child("Guidelines")
+                .when(folded,|d|d.justify_center()).when(tips,|d|d.hint("Guidelines",Side::Right,p)).when(!folded,|d|d.child("Guidelines")
                 .child(fill())
                 .child(
                     text(concat!("v", env!("CARGO_PKG_VERSION")), 10., 14., p.muted)
                         .font_family(ui::fonts::system_mono()),
                 ),
-            )
+            ))
             .child(
-                div()
-                    .mt(px(6.))
+                div().when(!folded,|d|d.mt(px(6.))
                     .border_t_1()
                     .border_color(rgb(p.line))
-                    .pt(px(8.))
+                    .pt(px(8.)))
                     .child(
                         button("account", "Account menu", p, cx, |t, _, _| {
                             t.popup = Some(Popup::Profile)
@@ -1183,29 +1337,15 @@ impl Desktop {
                                 .bg(rgb(p.stage))
                                 .shadow(ui::theme::shadow_sm()),
                         )
-                        .child(text(self.account.clone(), 12., 16., p.button))
+                        .when(folded,|d|d.justify_center()).when(!folded,|d|d.child(text(self.account.clone(), 12., 16., p.button))
                         .child(fill())
                         .child(icon(
                             r#"<path d="m8 9 4-4 4 4m-8 6 4 4 4-4"/>"#,
                             14.,
                             p.muted,
-                        )),
+                        ))),
                     ),
-            );
-        column()
-            .w(px(if compact { 280. } else { 256. }))
-            .when(compact, |d| {
-                d.bg(rgb(if self.dark { 0x09090b } else { 0xffffff }))
-                    .shadow(theme::shadow_2xl())
-            })
-            .h_full()
-            .flex_none()
-            .p(px(16.))
-            .text_color(rgb(p.quiet))
-            .child(brand)
-            .when(self.has_addon("teams"), |d| d.child(account))
-            .child(nav)
-            .child(footer)
+            )
     }
 }
 use ui::icons::WORKSPACE_ICON as VIEWS_ICON;
@@ -1238,4 +1378,82 @@ fn mode_switch_uses_shared_sections_and_remembers_each_destination() {
     assert!(!app.team_page_enabled());
     app.connection.addons = vec!["projects".into()];
     assert!(!app.team_page_enabled());
+}
+
+fn note_position(left: f32, top: f32, width: f32, viewport: f32) -> (f32, f32, f32) {
+    if left + width + 256. <= viewport {
+        (left + width + 8., top, 240.)
+    } else {
+        (left, top + 32., width)
+    }
+}
+#[test]
+fn project_note_position_and_exact_status_routes() {
+    assert_eq!(note_position(16., 120., 224., 496.), (248., 120., 240.));
+    assert_eq!(note_position(24., 110., 232., 420.), (24., 142., 232.));
+    for (_, path, _) in STATUS_LINKS {
+        assert!(section(&format!("{path}?page=2"), path));
+        assert!(!section(&format!("{path}/w/t"), path));
+    }
+}
+impl Desktop {
+    pub(super) fn pro_note(
+        &self,
+        popup: Popup,
+        scope: &FocusHandle,
+        p: Palette,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let team = popup == Popup::ProTeam;
+        let (x, y, width) = if team {
+            if self.collapsed && !self.menu {
+                (64., 113., 240.)
+            } else if self.menu {
+                (16., 109., 248.)
+            } else {
+                (8., 109., 240.)
+            }
+        } else {
+            let b = self.pro_row.get();
+            let inset = if self.titlebar.mac {
+                px(40.)
+            } else if self.show_menus(w, cx) {
+                titlebar::menu_height()
+            } else {
+                px(0.)
+            };
+            note_position(
+                ui::scale::units(b.left()),
+                ui::scale::units(b.top() - inset),
+                ui::scale::units(b.size.width),
+                ui::scale::units(w.viewport_size().width),
+            )
+        };
+        let (note, topic) = if team {
+            (
+                "Teams and Projects are part of AgentRQ Pro: share workspaces, Pano docs and skills with your team, and plan its work in projects and issues.",
+                "teams%20and%20projects",
+            )
+        } else {
+            (
+                "Projects is part of AgentRQ Pro: plan your team's work in projects and issues.",
+                "projects",
+            )
+        };
+        column().absolute().inset_0().pl(px(x)).pt(px(y)).child(
+      column().id("pro-note").role(Role::Dialog).aria_label(popup.title()).track_focus(scope).occlude()
+        .w(px(width)).rounded(px(12.)).p(px(4.)).bg(rgb(p.stage)).border_1().border_color(rgb(if self.dark{0x343438}else{0xeaecf0}))
+        .shadow(vec![gpui::BoxShadow::new(px(0.),px(12.),rgba(if self.dark{0x00000099}else{0x0000002e}).into()).blur_radius(px(32.)).spread_radius(px(-8.))])
+        .on_mouse_down_out(cx.listener(move |t,e:&gpui::MouseDownEvent,_,cx|{
+            if !team && t.pro_row.get().contains(&e.position){return;}
+            t.popup=None;cx.notify();
+        }))
+        .child(text(note,12.,20.,if self.dark{0xd4d4d8}else{0x4a5565}).whitespace_normal().px(px(8.)).pt(px(6.)).pb(px(8.)))
+        .child(button("pro-mail","Ask about AgentRQ Pro",p,cx,move|t,_,cx|{
+            t.popup=None;
+            cx.open_url(&format!("mailto:license@agentrq.com?subject=AgentRQ%20Pro%3A%20{topic}&body=Hi%20AgentRQ%20team%2C%0A%0AWe%20would%20like%20to%20use%20{topic}%20on%20our%20server.%20Please%20tell%20us%20about%20AgentRQ%20Pro.%0A%0AThanks!"))
+        }).px(px(8.)).py(px(6.)).gap(px(8.)).font_weight(FontWeight::MEDIUM).text_color(rgb(p.ink)).child(icon(r#"<path stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>"#,14.,p.ink)).child("Ask about AgentRQ Pro"))
+    )
+    }
 }

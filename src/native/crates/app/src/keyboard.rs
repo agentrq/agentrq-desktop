@@ -163,6 +163,7 @@ impl Popup {
             Self::TeamFilter(task_list::Dimension::Workspace) => "Filter by workspace",
             Self::Status => "Task status",
             Self::Projects => "Projects",
+            Self::ProTeam => "Team",
             Self::Report => "Report an issue",
             Self::Help => "Keyboard shortcuts",
             Self::New => "New task",
