@@ -1020,7 +1020,7 @@ fn issue_row(
                 d.child(ui::agent_logo(agent, 14., p.p, false, false, p.p.stage))
             }),
     );
-    if !board && !p.small {
+    if !board {
         let updated = s(&i["updatedAt"]);
         end = end.child(
             p.help(issue_age(updated, chrono::Utc::now().timestamp()))
@@ -1055,10 +1055,10 @@ fn issue_row(
                 .h(px(36.))
                 .gap(px(12.))
                 .when(nested, |d| d.pl(px(26.)))
-                .child(meta)
+                .child(meta.min_w(px(if p.small { 74. } else { 76. })))
                 .child(status_mark(p, &status))
                 .child(title_line.flex_1().min_w_0().truncate())
-                .child(end),
+                .child(end.flex_none()),
         );
     }
     let drag = DragIssue {
@@ -1621,7 +1621,10 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             }
         }
     }
-    let mut lanes = div().flex().gap(px(16.)).when(!board, |d| d.flex_col());
+    let mut lanes = div()
+        .flex()
+        .gap(px(if board { 12. } else { 16. }))
+        .when(!board, |d| d.flex_col());
     let mut sets = vec![];
     let mut handles = vec![];
     for (key, name) in groups {
@@ -1688,7 +1691,14 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             .id(format!("lane-{key}"))
             .debug_selector(|| format!("issue-lane-{key}"))
             .flex_none()
-            .when(board, |d| d.w(px(172.)).min_h(px(104.)))
+            .when(board, |d| {
+                d.when_else(
+                    phone,
+                    |d| d.w(gpui::relative(0.82)),
+                    |d| d.flex_grow(1.).min_w(px(172.)),
+                )
+                .min_h(px(104.))
+            })
             .child(
                 control(p, format!("group-{key}"), name.clone(), cx, move |p, _| {
                     if !board {
@@ -1712,6 +1722,7 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                     ))
                 })
                 .when(!milestones, |d| d.child(status_mark(p, &key)))
+                .when(milestones && point.is_none(), |d| d.child(div().w(px(14.))))
                 .when_some(point, |d, m| d.child(milestone_icon(p, m)))
                 .child(section_title(p, &name, count))
                 .when_some(point, |d, m| {
@@ -2043,6 +2054,7 @@ fn open_property(p: &mut Page, key: &'static str, w: &mut Window, cx: &mut Ctx<P
         };
         let mut e = Editor::new(Mode::Field, placeholder, p.p, cx);
         e.placeholder = Some(placeholder);
+        e.unframed();
         e.inline = Some(Inline {
             size: 12.,
             weight: FontWeight::NORMAL,

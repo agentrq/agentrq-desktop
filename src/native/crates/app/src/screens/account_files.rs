@@ -362,11 +362,7 @@ impl Page {
         }
         let team = team.map(str::to_string);
         self.action(
-            if team.is_some() {
-                ui::forms::Action::Primary
-            } else {
-                ui::forms::Action::Export
-            },
+            ui::forms::Action::Export,
             false,
             if team.is_some() {
                 "Export the team"
@@ -870,7 +866,7 @@ impl Page {
                 .child(body.flex_1().min_w_0().gap(px(8.)))
                 .child(action)
         } else {
-            body.child(action.when(!team, |d| d.justify_end()))
+            body.child(action.justify_end())
         }
     }
 }

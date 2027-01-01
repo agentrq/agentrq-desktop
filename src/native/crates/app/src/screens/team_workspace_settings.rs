@@ -113,6 +113,7 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         );
         let field = &p.fields[key];
         field.update(cx, |e, _| {
+            e.unframed();
             e.inline = Some(ui::editor::Inline {
                 size: 14.,
                 line: 20.,

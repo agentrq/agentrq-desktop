@@ -20,6 +20,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         return p.wait(cx);
     };
     let first = list(&teams["teams"]).is_empty();
+    if !p.fields.contains_key("name") {
+        p.choices.insert("team-autofocus".into(), "name".into());
+    }
     let name = p.field("name", "Team name", "", cx);
     p.fields["name"].update(cx, |editor, _| editor.placeholder = Some("e.g. Core"));
     let import = p.import(true, cx);
@@ -55,9 +58,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             },
         )));
     let count = list(&invites["invitations"]).len();
-    let body=col().max_w(px(544.)).gap(px(16.)).child(form).child(p.card().child(p.heading("Import a team"))
+    let body=col().max_w(px(544.)).gap(px(16.)).child(form).child(p.card().gap(px(12.)).child(p.heading("Import a team").mb(px(-4.)))
  .child(ui::typography::Style::Help.text("Bring in a file that Export the team downloaded on another server. The best order to import is: the team, then your account, then the same team file once more. Your account is imported in Your Data, and that last import adds only what is missing. Nobody else comes in with a file, so invite your teammates afterwards. Imports take up to 16 MB.", p.p)).child(import))
- .child(if count==0{p.help("You have no invitations.")}else{p.link(&format!("Invitations ({count})"),"/invitations",cx)});
+ .child(if count==0{line("You have no invitations.",11.,16.5,p.p.quiet).ml(px(4.))}else{p.link(&format!("Invitations ({count})"),"/invitations",cx)});
     p.layout(if first{"Teams"}else{"Create a team"},"Teams let you see each other's workspaces and tasks, read-only. You choose which of yours to share.",body)
 }
 #[test]

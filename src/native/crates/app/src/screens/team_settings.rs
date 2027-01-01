@@ -323,6 +323,37 @@ fn team_version_check_ignores_stale_or_incomplete_reads() {
     assert!(!newer_team(&Value::Null, 3, &json!({"version":4})));
 }
 
+fn help_text(p: &Page, text: impl Into<String>) -> View {
+    line(text.into(), 11., 16.5, p.p.quiet).font_weight(FontWeight::MEDIUM)
+}
+fn danger_row(p: &Page, title: &str, note: &str, delete: bool, action: View) -> View {
+    let (edge, fill) = match (p.dark, delete) {
+        (true, true) => (0x561b22, 0x24191d),
+        (true, false) => (0x3d1b20, 0x23191d),
+        (false, true) => (0xffc9c9, 0xfef2f2),
+        (false, false) => (0xffe2e2, 0xfffbfb),
+    };
+    row()
+        .flex_nowrap()
+        .gap(px(24.))
+        .p(px(24.))
+        .border_1()
+        .border_color(rgb(edge))
+        .rounded(px(4.))
+        .bg(rgb(fill))
+        .shadow(ui::theme::shadow_sm())
+        .when(p.small, |d| d.flex_col().items_stretch())
+        .child(
+            col()
+                .gap(px(4.))
+                .when(!p.small, |d| d.flex_1().min_w_0())
+                .child(p.heading(title.to_owned()).when(delete, |d| {
+                    d.text_color(rgb(if p.dark { 0xfb2c36 } else { 0xe7000b }))
+                }))
+                .child(help_text(p, note)),
+        )
+        .child(action)
+}
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if p.mode == "invite-link"
         && let Some(link) = p.data["link"]["link"].as_str()
@@ -492,18 +523,36 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             }
         }
         "invitations" => {
-            b = b.child(
+            if !p.fields.contains_key("email") {
+                p.choices.insert("team-autofocus".into(), "email".into());
+            }
+            let field = p.submit_field("email", "Invite by email", "", cx, invite);
+            p.fields["email"].update(cx, |e, _| e.placeholder = Some("name@company.com"));
+            let send_button = ui::forms::Action::Primary.render(
+                "send-team-invitation",
+                "Send",
+                p.p,
+                p.busy,
+                cx.listener(|p, _, _, cx| {
+                    invite(p, cx);
+                    cx.notify()
+                }),
+            );
+            b = b.gap(px(20.)).child(
                 row()
                     .items_end()
-                    .child(
-                        p.submit_field("email", "Invite by email", "", cx, invite)
-                            .flex_1(),
-                    )
-                    .child(p.button("Send", cx, |p, _, cx| invite(p, cx))),
+                    .flex_nowrap()
+                    .when(p.tight, |d| d.flex_col().items_stretch())
+                    .child(field.when(!p.tight, |d| d.flex_1()))
+                    .child(send_button.when(p.tight, |d| d.w_full())),
             );
-
             if list(&pending["invitations"]).is_empty() {
-                b = b.child(p.help("No invitation waiting for an answer."))
+                b = b.child(line(
+                    "No invitation waiting for an answer.",
+                    11.,
+                    16.5,
+                    p.p.quiet,
+                ))
             }
             for i in list(&pending["invitations"]) {
                 let email = s(&i["email"]).to_owned();
@@ -636,40 +685,74 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         }
         "workspaces" => b = sharing(p, &team, v, cx),
         "data" => {
-            b = b
-                .child(p.heading("Export the team"))
-                .child(p.export(Some(&team), cx))
+            let off = list(&p.data["user"]["exportsOff"]);
+            let projects = off.iter().any(|k| k == "project");
+            b = b.gap(px(12.)).child(p.heading("Export the team"));
+            if !off.iter().any(|k| k == "team") {
+                let included = if projects {
+                    ""
+                } else {
+                    "its projects with all their issues, "
+                };
+                b=b.child(help_text(p,format!("Download the team as one file, to bring it to another server: {included}its team workspaces with their skills, and the names and email addresses of its members. Your teammates see in the activity that you did.")).max_w(px(430.)));
+                if projects {
+                    b=b.child(help_text(p,"The admin of this server has switched off exports of projects, so the team's projects and issues are not in the file."))
+                }
+                b=b.child(help_text(p,"Workspaces, tasks and Pano docs are in the export of whoever owns them. The file only says which of them the team works with, so export your account too.").max_w(px(430.)));
+            }
+            b = b.child(p.export(Some(&team), cx).justify_end())
         }
         _ => {
-            b = b
-                .child(p.heading("Leave team"))
-                .child(p.help(
-                    "Your shares to it are removed. The last member to leave deletes the team.",
-                ))
-                .child(p.confirm_with(
-                    "Leave",
-                    "leave",
-                    "Leave team",
-                    if members.len() <= 1 {
-                        format!("You are the last member: leaving deletes {name}.")
-                    } else {
-                        format!("Leave {name}? Your shares to it are removed.")
-                    },
-                    cx,
-                    move |p, cx| {
-                        p.run(
-                            request!(
-                                r::post_teams_team_id_leave(&p.segment(2), &Default::default())
-                                    .json(&json!({"version":v}))
-                            ),
-                            |p, _, cx| {
-                                p.refresh_teams(cx);
-                                p.go("/", cx)
-                            },
-                            cx,
-                        )
-                    },
-                ));
+            let leave = p.confirm_with(
+                "Leave team",
+                "leave",
+                "Leave team",
+                if members.len() <= 1 {
+                    format!("You are the last member: leaving deletes {name}.")
+                } else {
+                    format!("Leave {name}? Your shares to it are removed.")
+                },
+                cx,
+                move |p, cx| {
+                    p.run(
+                        request!(
+                            r::post_teams_team_id_leave(&p.segment(2), &Default::default())
+                                .json(&json!({"version":v}))
+                        ),
+                        |p, _, cx| {
+                            p.refresh_teams(cx);
+                            p.go("/", cx)
+                        },
+                        cx,
+                    )
+                },
+            );
+            b = b.child(danger_row(
+                p,
+                "Leave Team",
+                "Your shares to it are removed. The last member to leave deletes the team.",
+                false,
+                leave,
+            ));
+            let delete = ui::forms::Action::Danger
+                .render(
+                    "delete-team",
+                    "Delete team",
+                    p.p,
+                    p.busy,
+                    cx.listener(|p, _, _, cx| {
+                        p.set_mode("delete");
+                        cx.notify()
+                    }),
+                )
+                .when(p.small, |d| d.w_full());
+            b = b.child(danger_row(
+                p,
+                "Delete Team",
+                "Delete the team for everyone in it. This action is irreversible.",
+                true,
+                div().child(delete),
+            ));
             if p.mode == "delete" {
                 let prompt = ui::confirmation::Confirmation::new(
                     ui::confirmation::Variant::Danger,
@@ -722,13 +805,6 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         cx.listener(|p, _, _, cx| super::account_delete::dismiss(p, cx)),
                     ),
                 )));
-            } else {
-                b = b
-                    .child(p.heading("Delete Team"))
-                    .child(
-                        p.help("Delete the team for everyone in it. This action is irreversible."),
-                    )
-                    .child(p.choose("Delete team", "delete", cx))
             }
         }
     }
@@ -752,16 +828,25 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
-    let mut body = col().gap(px(12.)).child(p.help(format!(
-        "Teammates in {} see the workspaces you share here, and their tasks, read-only.",
-        s(&p.data["team"]["name"])
-    )));
-    let mut empty = true;
-    for w in list(&data["workspaces"])
+    let mut body = col().gap(px(12.)).child(help_text(
+        p,
+        format!(
+            "Teammates in {} see the workspaces you share here, and their tasks, read-only.",
+            s(&p.data["team"]["name"])
+        ),
+    ));
+    let mut spaces = list(&data["workspaces"])
         .iter()
         .filter(|w| w["archivedAt"].is_null())
-    {
-        empty = false;
+        .collect::<Vec<_>>();
+    spaces.sort_by_cached_key(|w| {
+        (
+            !(w["name"] == "supervisor" && s(&w["forkOfId"]).is_empty()),
+            s(&w["name"]).to_lowercase(),
+        )
+    });
+    let mut rows = col();
+    for (index, w) in spaces.iter().enumerate() {
         let id = s(&w["id"]).to_owned();
         let name = s(&w["name"]);
         let on = list(&shared["workspaces"])
@@ -823,15 +908,19 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
                     .aria_label(format!("Share {name}")),
             );
         }
-        body = body.child(item);
+        rows = rows.child(item.when(index > 0, |d| {
+            d.border_t_1()
+                .border_color(rgb(if p.dark { p.p.line } else { 0xf3f4f6 }))
+        }));
     }
-    if empty {
+    body = body.child(rows);
+    if spaces.is_empty() {
         body = body.child(p.help("You have no workspaces to share."))
     }
     let names = shared_names(&shared["workspaces"]);
     body = body
-        .child(p.heading("Team workspaces"))
-        .child(p.help("Open settings to edit the team’s mission, self-learning note and skills."));
+        .child(p.heading("Team workspaces").pt(px(16.)))
+        .child(help_text(p,"Each one's settings: the mission and self-learning strategy it gives the agents of the workspaces shared into it, and where its skills are pushed."));
     if names.is_empty() {
         body = body.child(p.help("No workspace is shared with the team yet."))
     }

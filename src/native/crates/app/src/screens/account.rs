@@ -247,6 +247,12 @@ impl Render for Page {
         }
         self.project_submit = None;
         let mut body = (self.draw)(self, cx);
+        if let Some(key) = self.choices.remove("team-autofocus")
+            && let Some(field) = self.fields.get(&key)
+        {
+            use gpui::Focusable;
+            window.focus(&field.focus_handle(cx), cx);
+        }
         if id == "V034" && super::webhooks::selected(&self.path) {
             super::webhooks::watch_fields(self, window, cx);
         }
@@ -938,6 +944,7 @@ impl Page {
                 .child(
                     self.card()
                         .my_auto()
+                        .when(self.path.starts_with("/invite"), |d| d.p(px(24.)))
                         .max_w(px(448.))
                         .rounded(px(12.))
                         .child(body),
@@ -1578,17 +1585,6 @@ impl Page {
             Some(v)
         }
     }
-    pub fn confirm(
-        &self,
-        label: &str,
-        id: &str,
-        cx: &Context<Self>,
-        act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> Div {
-        let title = "Copy workspace text";
-        let message = format!("{label}? This replaces the mission and self-learning loop note.");
-        self.confirm_with(label, id, title, message, cx, act)
-    }
     pub fn confirm_with(
         &self,
         label: &str,
@@ -1601,11 +1597,7 @@ impl Page {
         use ui::confirmation::{Confirmation, Variant};
         if self.mode == id {
             let key = id.to_owned();
-            let variant = if label.starts_with("Copy from ") {
-                Variant::Neutral
-            } else {
-                Variant::Danger
-            };
+            let variant = Variant::Danger;
             let prompt = Confirmation::new(variant, title, self.p, self.tight);
             let content = prompt.prompt(
                 message,
@@ -1624,6 +1616,22 @@ impl Page {
                 },
             );
             self.question.set(Some((title, content)));
+        }
+        if id == "leave" {
+            return div().child(
+                ui::forms::Action::Secondary
+                    .render(
+                        "leave-team",
+                        label,
+                        self.p,
+                        self.busy,
+                        cx.listener(|p, _, _, cx| {
+                            p.set_mode("leave");
+                            cx.notify()
+                        }),
+                    )
+                    .when(self.small, |d| d.w_full()),
+            );
         }
         self.choose(label, id, cx)
     }

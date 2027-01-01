@@ -4,8 +4,18 @@
 
 //! AV009 · Preview the token in the link fragment before joining.
 use super::{account::*, invitations};
+fn home(p: &Page, cx: &Ctx<Page>) -> View {
+    gpui::div().child(
+        super::team_projects::control(p, "return-home", "Go to AgentRQ", cx, |p, cx| p.go("/", cx))
+            .child(
+                ui::typography::Style::Button
+                    .text("GO TO AGENTRQ", p.p)
+                    .underline(),
+            ),
+    )
+}
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
-    let panel=col().gap(px(16.)).child(row().child(ui::icons::icon(r#"<path stroke-width="2" d="M3 7L12 2L21 7V17L12 22L3 17ZM8 15L12 7L16 15M10 12H14"/>"#,28.,p.p.ink)).child(p.heading("AgentRQ")));
+    let panel=col().gap(px(20.)).child(row().gap(px(10.)).child(ui::icons::icon(r#"<path stroke-width="2" d="M3 7L12 2L21 7V17L12 22L3 17ZM8 15L12 7L16 15M10 12H14"/>"#,24.,p.p.ink)).child(p.heading("AgentRQ")));
     if let Some(reason) = p.data.get("refusal") {
         let mut text = s(&reason["message"]).to_owned();
         if reason["title"] == "Invitation not valid" && reason["status"] != 410 {
@@ -17,7 +27,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         return p.center(
             panel
                 .child(p.title(s(&reason["title"]).to_owned()))
-                .child(p.help(text))
+                .child(line(text, 14., 20., p.p.quiet))
                 .when(reason["title"] == ORG_LIMIT, |d| {
                     d.child(p.button("Try again", cx, |p, _, _| {
                         p.refresh();
@@ -32,7 +42,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         }),
                     )
                 })
-                .child(p.link("Go to AgentRQ", "/", cx)),
+                .child(home(p, cx)),
         );
     }
     let token = p.path.split_once('#').map_or("", |(_, token)| token);
@@ -40,8 +50,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         return p.center(
             panel
                 .child(p.title("Invitation not valid"))
-                .child(p.help(invalid(&Value::Null)))
-                .child(p.link("Go to AgentRQ", "/", cx)),
+                .child(line(invalid(&Value::Null), 14., 20., p.p.quiet))
+                .child(home(p, cx)),
         );
     }
     let body = r::TeamInvitationTokenRequest {
@@ -68,7 +78,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     "This invitation is for {}. Sign in with that account.",
                     preview["email"].as_str().filter(|v|!v.is_empty()).unwrap_or("another email")
                 )))
-                .child(p.link("Go to AgentRQ", "/", cx)),
+                .child(home(p, cx)),
         );
     }
     let mut panel=panel.child(p.title(format!("{} invited you to {}",preview["invitedByName"].as_str().unwrap_or("Someone"),s(&preview["teamName"]))))
