@@ -4,6 +4,9 @@
 
 use super::*;
 
+#[path = "choices/settings.rs"]
+mod settings;
+
 fn activate_named(win: &mut VisualTestContext, name: &str) {
     let tree = opener_tree(win);
     assert!(focus(win, &tree, name), "{name}: {:?}", names(&tree, name));

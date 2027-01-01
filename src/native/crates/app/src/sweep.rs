@@ -31,6 +31,9 @@ struct Data {
     spaces: String,
     docs: String,
     project: Mutex<Value>,
+    issue: Mutex<Value>,
+    role: Mutex<String>,
+    dependency: Mutex<Option<&'static str>>,
 }
 impl Data {
     fn new(large: bool) -> Self {
@@ -54,6 +57,11 @@ impl Data {
             .map(|i| json!({"id":format!("w{i}"),"title":format!("{title} {i}"),"markdown":"Body"}))
             .collect();
         Self {
+            dependency: Mutex::new(None),
+            role: Mutex::new("member".into()),
+            issue: Mutex::new(
+                json!({"id":"i1","title":"Sample issue","identifier":"ST-1","projectId":"sample","projectName":"Studio","priority":"low","status":"backlog","version":3}),
+            ),
             project: Mutex::new(
                 json!({"id":"sample","name":"Studio","slug":"ST","version":1,"status":"ongoing"}),
             ),
@@ -105,8 +113,8 @@ impl Data {
                 json!({"project":*project,"milestones":[{"id":"ms","name":"Ready","version":1}]})
             }
             "teams/sample/workspaces" if state == Choices => json!({"workspaces":[
-                {"teamWorkspaceId":"sample","id":"ws1","name":"Alpha"},
-                {"teamWorkspaceId":"sample","id":"ws2","name":"Delta"},
+                {"teamWorkspaceId":"sample","id":"ws1","name":"Alpha","owner":{"userId":"u","name":"Tester"},"tasks":true},
+                {"teamWorkspaceId":"sample","id":"ws2","name":"Delta","owner":{"userId":"u","name":"Tester"},"tasks":true},
                 {"teamWorkspaceId":"b","name":"Beta"},{"teamWorkspaceId":"c","name":"Gamma"}]}),
             "workspaces/w1/presets" if state == Choices => json!({"presets":[
                 {"name":"alpha","body":"First template"},{"name":"beta","body":"Second template"},{"name":"gamma","body":"Third template"}]}),
@@ -115,8 +123,56 @@ impl Data {
             }
             "hooks" if state == Choices => json!({"hooks":[
                 {"id":"a","name":"Alpha","enabled":true},{"id":"b","name":"Beta","enabled":true},{"id":"c","name":"Gamma","enabled":true,"events":[{"name":"update"}]}]}),
+            "teams/sample/issues/i1/blockers" | "teams/sample/issues/i2/blockers"
+                if state == Choices =>
+            {
+                *self.dependency.lock().unwrap() = Some(if path.ends_with("i1/blockers") {
+                    "blockedBy"
+                } else {
+                    "blocks"
+                });
+                json!({})
+            }
+            "teams/sample/issues" | "teams/sample/issues/i1" | "teams/sample/issues/ST-1"
+                if state == Choices =>
+            {
+                let mut issue = self.issue.lock().unwrap();
+                if req.method == "PATCH" {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    issue
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(body.as_object().unwrap().clone());
+                }
+                let parent = json!({"id":"i2","identifier":"ST-2","title":"Planning","projectId":issue["projectId"],"status":"backlog","version":1});
+                if path.ends_with("/issues") {
+                    json!({"issues":[*issue,parent]})
+                } else {
+                    if issue["assigneeUserId"] == "b" {
+                        issue["assignee"] = json!({"userId":"b","name":"Robin"});
+                    }
+                    if issue["projectId"] == "other" {
+                        issue["projectName"] = json!("Launch");
+                    }
+                    issue["milestoneName"] = match issue["milestoneId"].as_str() {
+                        Some("m") => json!("Pilot"),
+                        Some("ms") => json!("Ready"),
+                        _ => Value::Null,
+                    };
+                    let mut detail = json!({"issue":*issue,"parent":(issue["parentId"]=="i2").then_some(&parent)});
+                    if let Some(key) = *self.dependency.lock().unwrap() {
+                        detail[key] = json!([parent]);
+                    }
+                    detail
+                }
+            }
+            "organization/members/b" if state == Choices => {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                *self.role.lock().unwrap() = body["role"].as_str().unwrap().into();
+                json!({})
+            }
             "organization" if state == Choices => {
-                json!({"organization":{"name":"QA","id":"qa","invitePeople":true,"people":2,"seats":4,"members":[{"userId":"u","name":"Tester","role":"admin","founder":true},{"userId":"b","name":"Robin","role":"member"}]}})
+                json!({"organization":{"name":"QA","id":"qa","invitePeople":true,"people":2,"seats":4,"members":[{"userId":"u","name":"Tester","role":"admin","founder":true},{"userId":"b","name":"Robin","role":*self.role.lock().unwrap()}]}})
             }
             "workspaces/w1/skills" if state == Choices => json!({"skills":[{"name":"review"}]}),
             "workspaces/w1/team-skills" if state == Choices => json!({"teamWorkspaces":[
@@ -1421,7 +1477,8 @@ fn pointer_sweep(cx: &mut TestAppContext) {
         ),
     ] {
         for state in [Forbidden, Offline, Normal] {
-            h.mode(Normal);
+            let loaded = if card == "issue-i1" { Choices } else { Normal };
+            h.mode(loaded);
             let (app, win, rx) = h.open(cx, path, h.board().unwrap());
             win.simulate_resize(gpui::size(px(1440.), px(950.)));
             let tree = h.settle(&app, win, &rx);
@@ -1430,7 +1487,9 @@ fn pointer_sweep(cx: &mut TestAppContext) {
                 .unwrap_or_else(|| panic!("{card}: {:?}", names(&tree, path)))
                 .center();
             let end = win.debug_bounds(lane).expect(lane).center();
-            *h.state.lock().unwrap() = (state, true);
+            if state != Normal {
+                *h.state.lock().unwrap() = (state, true);
+            }
             let from = h.count();
             win.simulate_mouse_move(start, None, Default::default());
             win.simulate_mouse_down(start, Left, Default::default());
@@ -1453,6 +1512,19 @@ fn pointer_sweep(cx: &mut TestAppContext) {
                 assert_eq!(body["status"], "ongoing");
                 assert_eq!(body["version"], 3);
                 assert!(body["sortOrder"].is_number());
+                let expected = if state == Normal {
+                    lane
+                } else {
+                    "issue-lane-backlog"
+                };
+                assert!(
+                    win.debug_bounds(expected)
+                        .unwrap()
+                        .contains(&win.debug_bounds(card).unwrap().center())
+                );
+                if state == Forbidden {
+                    assert!(tree.to_string().contains("Access denied"));
+                }
             }
             if state != Normal {
                 assert!(has_message(&tree), "{card} {state:?}");

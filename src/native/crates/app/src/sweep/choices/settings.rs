@@ -1,0 +1,331 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+use super::*;
+
+#[gpui::test]
+fn issue_edits_and_work_use_record_ids(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for edit in [true, false] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let path = "/teams/sample/issues/ST-1";
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1500.), px(1300.)));
+            h.settle(&app, win, &rx);
+            activate_named(
+                win,
+                if edit {
+                    "Edit issue"
+                } else {
+                    "Work on it in my workspace"
+                },
+            );
+            h.settle(&app, win, &rx);
+            if edit {
+                select(win, "Project", "Launch", 1, keyboard);
+                h.settle(&app, win, &rx);
+                select(win, "Milestone", "Pilot", 1, keyboard);
+                select(win, "Parent issue", "ST-2 · Planning", 1, keyboard);
+                select(win, "Status", "Blocked", 3, keyboard);
+                select(win, "Priority", "High", 1, keyboard);
+                select(win, "Assignee", "Robin", 2, keyboard);
+                choose_day(win, "Due date", keyboard);
+            } else {
+                select(
+                    win,
+                    "Workspace",
+                    "Delta · adds it to the project",
+                    1,
+                    keyboard,
+                );
+                pick_button(win, "Human", keyboard);
+            }
+            let from = h.count();
+            activate_named(win, if edit { "Save" } else { "Create task" });
+            let tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1, "{:?}", names(&tree, path));
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            if edit {
+                assert!(calls[0].target.ends_with("/issues/i1"));
+                for (key, value) in [
+                    ("projectId", "other"),
+                    ("milestoneId", "m"),
+                    ("parentId", "i2"),
+                    ("status", "blocked"),
+                    ("priority", "high"),
+                    ("assigneeUserId", "b"),
+                ] {
+                    assert_eq!(body[key], value, "{body}");
+                }
+                assert_eq!(
+                    body["dueDate"],
+                    chrono::Local::now().date_naive().to_string()
+                );
+                for label in [
+                    "Status Blocked",
+                    "Priority High",
+                    "Assignee Robin",
+                    "Parent ST-2",
+                    "Milestone Pilot",
+                    "Project Launch",
+                ] {
+                    assert!(
+                        names(&tree, path).contains(label),
+                        "{label}: {:?}",
+                        names(&tree, path)
+                    );
+                }
+            } else {
+                assert!(calls[0].target.ends_with("/issues/i1/work"));
+                assert_eq!(body["workspaceId"], "ws2", "{body}");
+                assert_eq!(body["assignee"], "human");
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn issue_properties_recover_from_refusals(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for (label, option, key, id, updated) in [
+            (
+                "Status Backlog",
+                "Blocked",
+                "status",
+                "blocked",
+                "Status Blocked",
+            ),
+            (
+                "Priority Low",
+                "Medium",
+                "priority",
+                "medium",
+                "Priority Medium",
+            ),
+            (
+                "Assignee Unassigned",
+                "Robin",
+                "assigneeUserId",
+                "b",
+                "Assignee Robin",
+            ),
+            (
+                "Milestone No milestone",
+                "Ready",
+                "milestoneId",
+                "ms",
+                "Milestone Ready",
+            ),
+            (
+                "Project Studio",
+                "Launch",
+                "projectId",
+                "other",
+                "Project Launch",
+            ),
+            (
+                "Parent No parent",
+                "ST-2 Planning",
+                "parentId",
+                "i2",
+                "Parent ST-2",
+            ),
+        ] {
+            for reject in [false, true] {
+                let h = Harness::new();
+                h.mode(Choices);
+                let (app, win, rx) = h.open(cx, "/teams/sample/issues/ST-1", h.board().unwrap());
+                win.simulate_resize(gpui::size(px(1500.), px(1200.)));
+                h.settle(&app, win, &rx);
+                pick_button(win, label, keyboard);
+                h.settle(&app, win, &rx);
+                let from = h.count();
+                if reject {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                pick_button(win, option, keyboard);
+                let tree = h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                assert_eq!(calls.len(), 1, "{option}");
+                assert!(calls[0].target.ends_with("/issues/i1"));
+                let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+                assert_eq!(body[key], id, "{body}");
+                assert!(
+                    names(&tree, label).contains(if reject { label } else { updated }),
+                    "{label} {reject} {:?}",
+                    names(&tree, label)
+                );
+                if reject {
+                    assert!(tree.to_string().contains("Access denied"), "{label}");
+                }
+                win.update(|w, _| w.remove_window());
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn issue_board_filters_and_moves(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for reject in [false, true] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let path = "/teams/sample/projects/sample?tab=issues&view=board";
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1600.), px(980.)));
+            h.settle(&app, win, &rx);
+            for (label, option) in [
+                ("Anyone", "Robin"),
+                ("Any priority", "High"),
+                ("Any milestone", "Ready"),
+            ] {
+                let from = h.count();
+                pick_button(win, label, keyboard);
+                pick_button(win, option, keyboard);
+                let tree = h.settle(&app, win, &rx);
+                assert!(
+                    names(&tree, path).contains(option),
+                    "{label}: {:?}",
+                    names(&tree, path)
+                );
+                assert!(win.debug_bounds("issue-i1").is_none(), "{label}");
+                pick_button(win, option, keyboard);
+                pick_button(win, label, keyboard);
+                h.settle(&app, win, &rx);
+                assert!(win.debug_bounds("issue-i1").is_some());
+                assert!(writes(&h, from).is_empty());
+            }
+            pick_button(win, "Move ST-1", keyboard);
+            let from = h.count();
+            if reject {
+                *h.state.lock().unwrap() = (Forbidden, true);
+            }
+            if keyboard {
+                win.simulate_keystrokes("home down enter");
+            } else {
+                pick_button(win, "Move to Ongoing", false);
+            }
+            let tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1, "{:?}", names(&tree, path));
+            assert!(calls[0].target.ends_with("/issues/i1"));
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            assert_eq!(body["status"], "ongoing");
+            let lane = if reject {
+                "issue-lane-backlog"
+            } else {
+                "issue-lane-ongoing"
+            };
+            assert!(
+                win.debug_bounds(lane)
+                    .unwrap()
+                    .contains(&win.debug_bounds("issue-i1").unwrap().center())
+            );
+            if reject {
+                assert!(tree.to_string().contains("Access denied"));
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn organization_member_role_is_reloaded(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for reject in [false, true] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let (app, win, rx) = h.open(
+                cx,
+                "/settings?tab=addon-authn-organization",
+                h.board().unwrap(),
+            );
+            win.simulate_resize(gpui::size(px(1280.), px(1100.)));
+            h.settle(&app, win, &rx);
+            let label = "Role of Robin";
+            let from = h.count();
+            if reject {
+                *h.state.lock().unwrap() = (Forbidden, true);
+            }
+            if keyboard {
+                let tree = opener_tree(win);
+                assert!(focus(win, &tree, label), "{:?}", names(&tree, label));
+                win.simulate_keystrokes("down end enter");
+            } else {
+                open_menu(win, label, false);
+                ui::rows::click_option(win, "Admin");
+            }
+            let tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1);
+            assert!(calls[0].target.ends_with("/organization/members/b"));
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            assert_eq!(body["role"], "admin");
+            let field = nodes(&tree).find(|a| a["label"] == label).unwrap();
+            assert_eq!(
+                field["value"],
+                if reject { "Member" } else { "Admin" },
+                "{field}"
+            );
+            if reject {
+                assert!(tree.to_string().contains("Access denied"));
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn issue_dependency_direction_and_due_date(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for (label, target, id) in [
+            ("Blocked by Add", "/issues/i1/blockers", "i2"),
+            ("Blocks Add", "/issues/i2/blockers", "i1"),
+            ("Due date No due date", "/issues/i1", ""),
+        ] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let (app, win, rx) = h.open(cx, "/teams/sample/issues/ST-1", h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1500.), px(1250.)));
+            h.settle(&app, win, &rx);
+            pick_button(win, label, keyboard);
+            h.settle(&app, win, &rx);
+            let from = h.count();
+            if id.is_empty() {
+                choose_day(win, "Due date", keyboard);
+                activate_named(win, "Save");
+            } else {
+                pick_button(win, "ST-2 · Planning · Backlog", keyboard);
+            }
+            let tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1, "{label}");
+            assert!(calls[0].target.ends_with(target), "{}", calls[0].target);
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            if id.is_empty() {
+                let now = chrono::Local::now();
+                assert_eq!(body["dueDate"], now.date_naive().to_string());
+                assert!(
+                    names(&tree, label).contains(&format!("Due date {}", now.format("%b %-d")))
+                );
+            } else {
+                assert_eq!(body["blockerId"], id);
+                let remove = if id == "i2" {
+                    "Remove ST-2 from blocked by"
+                } else {
+                    "Remove ST-2 from blocks"
+                };
+                assert!(
+                    names(&tree, label).contains(remove),
+                    "{:?}",
+                    names(&tree, label)
+                );
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
