@@ -1148,6 +1148,7 @@ pub(super) fn control(
     div()
         .id(id)
         .role(Role::Button)
+        .debug_selector(|| title.clone())
         .aria_label(title)
         .focusable()
         .tab_stop(true)

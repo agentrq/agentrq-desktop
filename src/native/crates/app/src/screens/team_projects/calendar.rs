@@ -151,6 +151,7 @@ fn date_control(
             }
         },
     )
+    .debug_selector(|| title.to_string())
     .opener(
         open,
         cx.listener(|p, _, _, cx| {

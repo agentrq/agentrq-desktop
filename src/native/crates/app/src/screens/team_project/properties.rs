@@ -186,6 +186,7 @@ pub(super) fn property_menu(
         .track_focus(&focus)
         .role(Role::ComboBox)
         .aria_label(label(key))
+        .debug_selector(|| label(key))
         .opener(
             open,
             cx.listener(|p, _, w, cx| close_property(p, None, w, cx)),

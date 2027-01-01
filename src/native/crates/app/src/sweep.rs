@@ -1483,3 +1483,253 @@ fn live_socket_sweep(cx: &mut TestAppContext) {
     );
     win.update(|w, _| w.remove_window());
 }
+
+fn opener_tree(win: &mut VisualTestContext) -> Value {
+    win.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
+    })
+}
+
+fn opener_label(selector: &str, name: &str) -> bool {
+    name == selector
+        || matches!(selector, "Start date" | "Target date") && name.starts_with(selector)
+        || matches!(selector, "Default" | "agent-chip") && name.starts_with("Agent:")
+}
+
+fn sweep_toggle(win: &mut VisualTestContext, label: &'static str, other: &'static str) {
+    let selector = match label {
+        "Color" => "Color-d0",
+        "Make it a task" => "Make it a task-d0",
+        _ => label,
+    };
+    let pos = win.debug_bounds(selector).expect(label).center();
+
+    let check = |win: &mut VisualTestContext, selector: &str, state: bool| {
+        let tree = opener_tree(win);
+        let mut found = false;
+        let open = nodes(&tree).any(|a| {
+            let name = a["label"].as_str().unwrap_or("");
+            if opener_label(selector, name) && a["expanded"].is_boolean() {
+                found = true;
+                a["expanded"] == true
+            } else {
+                false
+            }
+        });
+        assert!(found, "missing {selector} after {label}");
+        assert_eq!(open, state, "{selector} after {label}");
+    };
+    for state in [true, false, true] {
+        win.simulate_click(pos, Default::default());
+        check(win, label, state);
+    }
+    win.simulate_keystrokes("escape");
+    check(win, label, false);
+    // Activate without refocusing. This also checks Escape returned focus.
+    for key in ["enter", "space"] {
+        win.simulate_keystrokes(key);
+        win.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+        });
+        check(win, label, true);
+        win.simulate_keystrokes("escape");
+        check(win, label, false);
+    }
+    double_click(win, pos);
+    check(win, label, false);
+    win.simulate_click(pos, Default::default());
+    check(win, label, true);
+    let switch = win.debug_bounds(other).expect(other).center();
+    win.simulate_click(switch, Default::default());
+    check(win, label, false);
+    check(win, other, true);
+    win.simulate_keystrokes("escape");
+    check(win, other, false);
+    eprintln!("PASS {label} -> {other}");
+}
+
+#[gpui::test]
+fn opener_sweep(cx: &mut TestAppContext) {
+    const CASES: &[(&str, bool, f32, &[&str])] = &[
+        (
+            "/workspaces/w3/tasks/t3",
+            false,
+            1280.,
+            &["agent-chip", "Emoji", "Change Task Status", "React"],
+        ),
+        (
+            "/workspaces/w0/tasks/t0",
+            false,
+            1280.,
+            &["Wait for a task"],
+        ),
+        (
+            "/workspaces/w0/tasks/new",
+            false,
+            1280.,
+            &["Default", "Schedule", "Wait for", "On completion", "Fork"],
+        ),
+        (
+            "/tasks/active",
+            false,
+            1280.,
+            &[
+                "Account menu",
+                "Teams menu",
+                "File",
+                "Edit",
+                "View",
+                "Window",
+                #[cfg(not(target_os = "macos"))]
+                "Help",
+                "Observatory actions",
+            ],
+        ),
+        ("/tasks/active", true, 1280., &["More", "Kai Patel"]),
+        ("/tasks/active", false, 420., &["Filters", "Task actions"]),
+        ("/workspaces/w0", false, 420., &["Filters", "Task actions"]),
+        (
+            "/teams/sample/projects/sample",
+            false,
+            1280.,
+            &["Status", "Priority", "Lead", "Start date", "Target date"],
+        ),
+        (
+            "/teams/sample/projects/sample?tab=issues&view=board",
+            false,
+            1280.,
+            &["Anyone", "Any priority", "Any milestone", "Move DES-12"],
+        ),
+        (
+            "/pano",
+            false,
+            1280.,
+            &[
+                "Color",
+                "Make it a task",
+                "Schedule",
+                "Wait for",
+                "On completion",
+                "Default",
+            ],
+        ),
+        (
+            "/teams/sky/tasks/active",
+            false,
+            1280.,
+            &["All members", "All workspaces"],
+        ),
+    ];
+    for &(path, mac, width, labels) in CASES {
+        let (_, win) = cx.add_window_view(|_, cx| {
+            cx.set_global(system::channel().0);
+            let mut d = Desktop::new(path.into(), true, false);
+            if path == "/workspaces/w0/tasks/t0" {
+                d.board.tasks[0].status = "notstarted".into();
+            }
+            d.titlebar.mac = mac;
+            d
+        });
+        win.simulate_accessibility_activation();
+        win.simulate_resize(gpui::size(px(width), px(860.)));
+        let initial = opener_tree(win);
+        eprintln!("Opener sweep {path} at {width}px");
+        // A new expandable control on any fixture needs a click case. Repeated
+        // rows share one case. Inline disclosures do not own a popover.
+        for a in nodes(&initial).filter(|a| a["expanded"].is_boolean()) {
+            let name = a["label"].as_str().unwrap_or_default();
+            if matches!(
+                name,
+                "Archived"
+                    | "Menu"
+                    | "Expand task"
+                    | "Plan"
+                    | "Links"
+                    | "Read observations.csv"
+                    | "Searched for src"
+                    | "cargo test --test clock"
+                    | "Backlog"
+                    | "Not started"
+                    | "Ongoing"
+                    | "Blocked"
+                    | "Completed"
+                    | "Rejected"
+            ) || name.starts_with("Worked for ")
+                || name.starts_with("Observatory-") && name.ends_with(" actions")
+                || name.starts_with("Move DES-")
+                || cfg!(target_os = "macos") && name == system::PRODUCT
+            {
+                continue;
+            }
+            assert!(
+                CASES
+                    .iter()
+                    .any(|case| case.3.iter().any(|s| opener_label(s, name))),
+                "add {name} on {path} to the opener sweep"
+            );
+        }
+        for &label in labels {
+            let other = match (mac, label) {
+                (true, "More") => "Kai Patel",
+                (true, _) => "More",
+                (false, "File") => "Edit",
+                _ => "File",
+            };
+            sweep_toggle(win, label, other);
+        }
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn form_opener_sweep(cx: &mut TestAppContext) {
+    use ui::forms::{Choice, DateInput, Select, SelectKind};
+    struct Fields(Vec<(&'static str, gpui::AnyView)>);
+    impl gpui::Render for Fields {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            row()
+                .items_start()
+                .children(self.0.iter().map(|(name, view)| {
+                    div()
+                        .w(px(160.))
+                        .debug_selector(|| name.to_string())
+                        .child(view.clone())
+                }))
+        }
+    }
+    let labels = ["Agent", "Model", "Effort", "Choose date"];
+    let (_, win) = cx.add_window_view(|_, cx| {
+        let mut fields = vec![];
+        for (kind, name) in [SelectKind::Agent, SelectKind::Model, SelectKind::Select]
+            .into_iter()
+            .zip(labels)
+        {
+            let items = ["One", "Two"]
+                .into_iter()
+                .map(|name| Choice {
+                    id: name.into(),
+                    name: name.into(),
+                    detail: String::new(),
+                })
+                .collect();
+            fields.push((
+                name,
+                cx.new(|cx| Select::new(kind, name, items, "One", theme::LIGHT, cx))
+                    .into(),
+            ));
+        }
+        fields.push((
+            "Choose date",
+            cx.new(|cx| DateInput::new(None, 14., theme::LIGHT, cx))
+                .into(),
+        ));
+        Fields(fields)
+    });
+    win.simulate_accessibility_activation();
+    win.simulate_resize(gpui::size(px(850.), px(640.)));
+    opener_tree(win);
+    for (i, label) in labels.iter().enumerate() {
+        sweep_toggle(win, label, labels[(i + 1) % labels.len()]);
+    }
+}
