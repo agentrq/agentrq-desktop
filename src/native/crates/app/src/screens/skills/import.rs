@@ -474,9 +474,9 @@ pub(super) fn import_form(
                 )
                 .child(
                     ui::forms::Toggle::Switch
-                        .render(
+                        .control(
                             key.clone(),
-                            "",
+                            &format!("Import {name}"),
                             on,
                             p,
                             cx.processor(move |t, next: bool, _, cx| {
@@ -486,8 +486,7 @@ pub(super) fn import_form(
                                 }
                             }),
                         )
-                        .gap_0()
-                        .aria_label(format!("Import {name}")),
+                        .gap_0(),
                 ),
         );
     }

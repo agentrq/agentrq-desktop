@@ -219,6 +219,19 @@ impl Toggle {
         p: Palette,
         change: impl Fn(bool, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
+        self.control(id, label, on, p, change)
+            .child(text(label.to_owned(), 13., 20., p.ink))
+    }
+
+    /// The caption is drawn separately. Keep its accessible name on the control.
+    pub fn control(
+        self,
+        id: impl Into<ElementId>,
+        label: &str,
+        on: bool,
+        p: Palette,
+        change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
         let dark = p.stage == DARK.stage;
         let accent = if dark { p.accent } else { p.ink };
         let (role, control) = match self {
@@ -242,7 +255,6 @@ impl Toggle {
             .gap(px(8.))
             .min_h(px(28.))
             .child(control)
-            .child(text(label.to_owned(), 13., 20., p.ink))
     }
 }
 

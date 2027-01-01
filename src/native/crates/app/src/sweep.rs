@@ -30,6 +30,9 @@ struct Data {
     tasks: String,
     spaces: String,
     docs: String,
+    share: Mutex<Option<Value>>,
+    skill: Mutex<Value>,
+    preferences: Mutex<Value>,
     project: Mutex<Value>,
     issue: Mutex<Value>,
     role: Mutex<String>,
@@ -62,6 +65,11 @@ impl Data {
             .map(|i| json!({"id":format!("w{i}"),"title":format!("{title} {i}"),"markdown":"Body"}))
             .collect();
         Self {
+            share: Mutex::new(None),
+            skill: Mutex::new(
+                json!({"id":"review","name":"review","workspaceIds":["w1"],"enabled":true}),
+            ),
+            preferences: Mutex::new(json!({"display":{"timeFormat":"24h"}})),
             dependency: Mutex::new(None),
             workspace: Mutex::new(json!({"id":"w1","name":"North 1"})),
             presets: Mutex::new(vec![
@@ -188,10 +196,80 @@ impl Data {
                 }
                 json!({"project":*project,"milestones":[{"id":"ms","name":"Ready","version":1}]})
             }
-            "teams/sample/workspaces" if state == Choices => json!({"workspaces":[
+            "teams/sample/workspaces" if state == Choices => {
+                let mut rows = json!([
                 {"teamWorkspaceId":"sample","id":"ws1","name":"Alpha","owner":{"userId":"u","name":"Tester"},"tasks":true},
                 {"teamWorkspaceId":"sample","id":"ws2","name":"Delta","owner":{"userId":"u","name":"Tester"},"tasks":true},
-                {"teamWorkspaceId":"b","name":"Beta"},{"teamWorkspaceId":"c","name":"Gamma"}]}),
+                {"teamWorkspaceId":"b","name":"Beta"},{"teamWorkspaceId":"c","name":"Gamma"}]);
+                if self.share.lock().unwrap().is_some() {
+                    rows.as_array_mut()
+                        .unwrap()
+                        .push(json!({"id":"w1","name":"First space"}));
+                }
+                json!({"workspaces":rows})
+            }
+            "workspaces/w1/shares/sample" if state == Choices => {
+                let mut share = self.share.lock().unwrap();
+                if req.method == "DELETE" {
+                    *share = None;
+                    return reply("204 No Content", &[], "");
+                }
+                let mut body: Value = serde_json::from_slice(&req.body).unwrap();
+                body["teamId"] = json!("sample");
+                *share = Some(body.clone());
+                body
+            }
+            "workspaces/w1/shares" if state == Choices => {
+                json!({"shares":self.share.lock().unwrap().iter().cloned().collect::<Vec<_>>()})
+            }
+            "account/settings" if state == Choices => {
+                let mut settings = self.preferences.lock().unwrap();
+                if req.method == "PUT" {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    settings
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(body.as_object().unwrap().clone());
+                }
+                json!({"settings":*settings})
+            }
+            "skills/review" | "workspaces/w1/skills/review" | "workspaces/w2/skills/review"
+                if state == Choices =>
+            {
+                let mut skill = self.skill.lock().unwrap();
+                if req.method == "PATCH" {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    if path == "skills/review" {
+                        skill["enabled"] = body["enabled"].clone();
+                    } else if body["enabled"] == true {
+                        skill["workspaceIds"] = json!(["w1", "w2"]);
+                    }
+                }
+                json!({"skill":*skill})
+            }
+            "skills/import" | "teams/sample/team-workspaces/sample/skills/import"
+                if state == Choices =>
+            {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                if body["list"] == true {
+                    json!({"tooLarge":true,"candidates":[{"path":"docs/check","name":"review"},{"path":"docs/test","name":"test"}]})
+                } else {
+                    json!({"imported":[{"name":"review"}]})
+                }
+            }
+            "billing" | "billing/refresh" if matches!(state, Choices | Changed) => {
+                let offer = json!({"id":1,"name":"Studio","seatMonth":1200,"seatYear":12000,"agentMonth":400,"agentYear":4000,"agentsIncluded":2,"agentsMost":10});
+                if state == Changed {
+                    json!({"plan":offer,"seats":4,"people":3,"seatsMost":100,"status":"active","period":"month","billed":true,"seatAmount":1200,"agentAmount":400,"extraAgents":0,"paidUntil":"2027-02-01T12:00:00Z","offers":[offer]})
+                } else {
+                    json!({"status":"none","canSubscribe":true,"people":2,"seatsMost":100,"offers":[offer],"terms":{"url":"https://example.invalid/terms","version":"1.0"},"refunds":"No refunds.","renewals":{"month":"I agree to automatic monthly renewal.","year":"I agree to automatic yearly renewal."}})
+                }
+            }
+            "billing/checkout" => json!({"url":"https://example.invalid/checkout"}),
+            "billing/quote" => {
+                json!({"atOnce":true,"due":875,"from":"2027-02-01T12:00:00Z","recurring":48000,"revision":12})
+            }
+            "billing/change" => json!({"payUrl":"https://example.invalid/change"}),
             "workspaces/w1" if state == Choices => {
                 let mut workspace = self.workspace.lock().unwrap();
                 if req.method == "PATCH" {

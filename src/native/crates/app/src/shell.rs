@@ -1060,6 +1060,7 @@ impl Desktop {
 
     fn sync_guest(&mut self, w: &Window, cx: &mut Context<Self>) {
         if !self.panel || self.pending_file.is_some() {
+            self.panel_url = None;
             if let Some(panel) = self.guest.take() {
                 self.connection.drafts.browser_open(false);
                 panel.update(cx, |panel, cx| panel.close(cx));
@@ -1082,7 +1083,7 @@ impl Desktop {
                 .map(guest::Guest::Attachment)
                 .unwrap_or_else(|| {
                     guest::Guest::SidePanel(
-                        self.panel_url.take().unwrap_or_else(|| state.page.clone()),
+                        self.panel_url.clone().unwrap_or_else(|| state.page.clone()),
                     )
                 });
             let panel = cx.new(|cx| {
@@ -1103,6 +1104,7 @@ impl Desktop {
                     this.connection.drafts.browser_open(false);
                     this.guest = None;
                     this.panel = false;
+                    this.panel_url = None;
                     cx.notify();
                 }
             })

@@ -1021,10 +1021,11 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
             });
             item = item.child(
                 ui::forms::Toggle::Switch
-                    .render(key, "", on, p.p, move |_, w, cx| change(&(), w, cx))
+                    .control(key, &format!("Share {name}"), on, p.p, move |_, w, cx| {
+                        change(&(), w, cx)
+                    })
                     .min_h(px(24.))
-                    .gap(px(0.))
-                    .aria_label(format!("Share {name}")),
+                    .gap(px(0.)),
             );
         }
         rows = rows.child(item.when(index > 0, |d| {

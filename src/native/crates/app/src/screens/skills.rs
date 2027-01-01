@@ -271,9 +271,9 @@ fn access(t: &mut Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div
         );
     let name = s.name.clone();
     let on = skill["enabled"] != false;
-    let control = ui::forms::Toggle::Switch.render(
+    let control = ui::forms::Toggle::Switch.control(
         "available",
-        "",
+        "Available to agents",
         on,
         p,
         cx.processor(move |t, next: bool, _, cx| {
@@ -314,7 +314,7 @@ fn access(t: &mut Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div
                     .child(label("AVAILABLE TO AGENTS"))
                     .child(text(explanation, 11., 16.5, p.quiet)),
             )
-            .child(control.aria_label("Available to agents").gap_0()),
+            .child(control.gap_0()),
     );
     let mut choices = actions();
     let mut any = false;
@@ -330,9 +330,9 @@ fn access(t: &mut Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div
         let enabled = list(skill, "workspaceIds").iter().any(|v| *v == id);
         choices = choices.child(
             ui::forms::Toggle::CheckBox
-                .render(
+                .control(
                     format!("skill-{id}"),
-                    "",
+                    &format!("Turn on in {}", w.name),
                     enabled,
                     p,
                     cx.processor(move |t, next: bool, _, cx| {
@@ -352,7 +352,6 @@ fn access(t: &mut Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div
                         );
                     }),
                 )
-                .aria_label(format!("Turn on in {}", w.name))
                 .px(px(8.))
                 .py(px(4.))
                 .rounded(px(2.))
@@ -828,9 +827,9 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
             }
             tools = tools.child(
                 ui::forms::Toggle::Switch
-                    .render(
+                    .control(
                         format!("enable-{name}"),
-                        "",
+                        &format!("On in this workspace: {name}"),
                         enabled,
                         p,
                         cx.processor(move |t, next: bool, _, cx| {
@@ -849,7 +848,6 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                         }),
                     )
                     .gap_0()
-                    .aria_label(format!("On in this workspace: {name}"))
                     .opacity(if t.work.saving { 0.3 } else { 1. })
                     .tooltip(ui::tooltip::title(title)),
             );
@@ -958,9 +956,9 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
             skill["on"] == true,
         );
         let switch = ui::forms::Toggle::Switch
-            .render(
+            .control(
                 format!("team-skill-{id}"),
-                "",
+                &format!("On in this workspace: {name}"),
                 on,
                 p,
                 cx.processor(move |t, next: bool, _, cx| {
@@ -978,8 +976,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                     )
                 }),
             )
-            .gap_0()
-            .aria_label(format!("On in this workspace: {name}"));
+            .gap_0();
         let mut item = column()
             .id(format!("team-{}", string(skill, "id")))
             .py(px(12.))

@@ -519,3 +519,228 @@ fn preset_create_edit_delete(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn sharing_skill_access_and_news_recover_from_refusal(cx: &mut TestAppContext) {
+    for (path, control, target, expected, on) in [
+        (
+            "/teams/sample/settings?tab=workspaces",
+            "Share First space",
+            "workspaces/w1/shares/sample",
+            json!({"version":1}),
+            true,
+        ),
+        (
+            "/workspaces/w1/settings?tab=sharing",
+            "Share North 1 with North",
+            "workspaces/w1/shares/sample",
+            json!({"version":1}),
+            true,
+        ),
+        (
+            "/workspaces/w1/settings/skills/review",
+            "Available to agents",
+            "skills/review",
+            json!({"enabled":false}),
+            false,
+        ),
+        (
+            "/workspaces/w1/settings/skills/review",
+            "Turn on in Middle space",
+            "workspaces/w2/skills/review",
+            json!({"enabled":true}),
+            true,
+        ),
+        (
+            "/settings?tab=notifications",
+            "News about new features",
+            "account/settings",
+            json!({"email":{"news":"on"}}),
+            true,
+        ),
+    ] {
+        for keyboard in [false, true] {
+            let h = Harness::new();
+            h.mode(Choices);
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1440.), px(1350.)));
+            let tree = h.settle(&app, win, &rx);
+            assert!(
+                names(&tree, path).contains(control),
+                "{control} {:?}",
+                names(&tree, path)
+            );
+            for reject in [true, false] {
+                let from = h.count();
+                if reject {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                pick_button(win, control, keyboard);
+                let tree = h.settle(&app, win, &rx);
+                h.mode(Choices);
+                let calls = writes(&h, from);
+                assert_eq!(calls.len(), 1, "{control} {keyboard}");
+                assert!(calls[0].target.ends_with(target), "{}", calls[0].target);
+                let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+                assert_eq!(body, expected, "{control}");
+                let field = nodes(&tree)
+                    .find(|a| a["label"] == control)
+                    .unwrap_or_else(|| panic!("{control} {:?}", names(&tree, path)));
+                assert_eq!(
+                    field["toggled"],
+                    if on != reject { "True" } else { "False" },
+                    "{control} {field}"
+                );
+                if reject {
+                    assert!(tree.to_string().contains("Access denied"), "{control}");
+                }
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn skill_import_sends_only_the_selected_paths(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        for (path, target, overwrite) in [
+            (
+                "/workspaces/w1/settings?tab=skills",
+                "/skills/import",
+                "Overwrite skills you already have",
+            ),
+            (
+                "/teams/sample/skills?workspace=Alpha",
+                "/teams/sample/team-workspaces/sample/skills/import",
+                "Overwrite team skills of the same name",
+            ),
+        ] {
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1440.), px(1450.)));
+            let tree = h.settle(&app, win, &rx);
+            assert!(
+                focus_matching(win, &tree, "Repository URL", true),
+                "{:?}",
+                names(&tree, path)
+            );
+            let url = "https://github.com/qa/handbook";
+            win.simulate_input(url);
+            let from = h.count();
+            pick_button(win, "Discover", keyboard);
+            let tree = h.settle(&app, win, &rx);
+            assert!(
+                names(&tree, path).contains("Import review"),
+                "{:?}",
+                names(&tree, path)
+            );
+            pick_button(win, "Import review", keyboard);
+            pick_button(win, overwrite, keyboard);
+            pick_button(win, "Import 1", keyboard);
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 2);
+            for (i, call) in calls.iter().enumerate() {
+                assert!(call.target.ends_with(target), "{}", call.target);
+                let body: Value = serde_json::from_slice(&call.body).unwrap();
+                assert_eq!(body["url"], url);
+                if path.starts_with("/workspaces") {
+                    assert_eq!(body["workspaceIds"], json!(["w1"]));
+                }
+                if i == 0 {
+                    assert_eq!(body["list"], true);
+                } else {
+                    assert_eq!(body["skills"], json!(["docs/check"]));
+                    assert_eq!(body["overwrite"], true);
+                }
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn billing_stops_at_the_hosted_address(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for active in [false, true] {
+            let h = Harness::new();
+            h.mode(if active { Changed } else { Choices });
+            let path = "/billing";
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1440.), px(1750.)));
+            let tree = h.settle(&app, win, &rx);
+            let yearly = "Yearly, 2 months off";
+            assert!(
+                names(&tree, path).contains(yearly),
+                "{active} {:?}",
+                names(&tree, path)
+            );
+            pick_button(win, yearly, keyboard);
+            let from = h.count();
+            let address = if active {
+                pick_button(win, "Pay by the year", keyboard);
+                let tree = h.settle(&app, win, &rx);
+                assert!(
+                    names(&tree, path).contains("Change and pay $8.75"),
+                    "{:?}",
+                    names(&tree, path)
+                );
+                pick_button(win, "Change and pay $8.75", keyboard);
+                "https://example.invalid/change"
+            } else {
+                pick_button(
+                    win,
+                    "I agree to the Terms of Service (1.0). No refunds.",
+                    keyboard,
+                );
+                pick_button(win, "I agree to automatic yearly renewal.", keyboard);
+                pick_button(win, "Subscribe to Studio", keyboard);
+                "https://example.invalid/checkout"
+            };
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(
+                calls.len(),
+                if active { 2 } else { 1 },
+                "{:?}",
+                calls.iter().map(|c| &c.target).collect::<Vec<_>>()
+            );
+            for (i, call) in calls.iter().enumerate() {
+                let endpoint = if !active {
+                    "checkout"
+                } else if i == 0 {
+                    "quote"
+                } else {
+                    "change"
+                };
+                assert!(call.target.ends_with(&format!("/billing/{endpoint}")));
+                let body: Value = serde_json::from_slice(&call.body).unwrap();
+                assert_eq!(body["planId"], 1, "{body}");
+                assert_eq!(body["period"], "year", "{body}");
+                if active && i == 1 {
+                    assert_eq!(body["quote"]["revision"], 12);
+                }
+                if !active {
+                    assert_eq!(body["agreesToRenew"], true);
+                    assert_eq!(body["seatAmount"], 12000);
+                    assert_eq!(body["terms"]["version"], "1.0");
+                }
+            }
+            let from = h.count();
+            win.update(|_, cx| {
+                assert_eq!(app.read(cx).panel_url.as_deref(), Some(address));
+                app.update(cx, |d, cx| {
+                    d.close_guest(cx);
+                    cx.notify();
+                });
+            });
+            let tree = h.settle(&app, win, &rx);
+            assert!(!names(&tree, path).contains("Look again"));
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1);
+            assert!(calls[0].target.ends_with("/billing/refresh"));
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}

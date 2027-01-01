@@ -471,13 +471,12 @@ fn agreement(
         .gap(px(4.))
         .child(
             ui::forms::Toggle::CheckBox
-                .render(key.clone(), "", on, p.p, move |on, _, cx| {
+                .control(key.clone(), &sentence, on, p.p, move |on, _, cx| {
                     let _ = page.update(cx, |p, cx| {
                         p.choices.insert(key.clone(), on.to_string());
                         cx.notify()
                     });
                 })
-                .aria_label(sentence.clone())
                 .flex_none(),
         )
         .child(words.py(px(4.)).flex_1().min_w_0())

@@ -128,11 +128,6 @@ pub(crate) fn mount(
             })
             .detach();
         }
-        if page.data["gone"] == true && !owner.read(cx).account_panel_open() {
-            page.data["gone"] = Value::Null;
-            page.data["returned"] = json!(true);
-            cx.notify();
-        }
         page.dark = dark;
         page.p = theme::palette(dark);
         page.compact = window.viewport_size().width < px(1024.);
@@ -211,6 +206,15 @@ impl Page {
 }
 impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // During mount Desktop is still being rendered. Read its panel state
+        // here, once the parent has released its mutable borrow.
+        if self.data["gone"] == true
+            && let Some(owner) = self.desktop.upgrade()
+            && !owner.read(cx).account_panel_open()
+        {
+            self.data["gone"] = Value::Null;
+            self.data["returned"] = json!(true);
+        }
         self.serial.set(0);
         if self.choices.remove("focus-search").is_some()
             && let Some(field) = self.fields.get("q")

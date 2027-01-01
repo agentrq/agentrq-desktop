@@ -111,7 +111,7 @@ fn switch(
         }
     });
     Toggle::Switch
-        .render(id, "", checked, p, move |_, w, cx| click(&(), w, cx))
+        .control(id, &aria, checked, p, move |_, w, cx| click(&(), w, cx))
         .gap_0()
         .min_h(px(24.))
         .when(!label.is_empty(), |d| {
@@ -130,7 +130,6 @@ fn switch(
                 .font_weight(FontWeight::SEMIBOLD),
             )
         })
-        .aria_label(aria)
         .justify_start()
         .when(disabled, |d| {
             d.opacity(0.4).a11y_synthetic_children(ui::rows::disabled)

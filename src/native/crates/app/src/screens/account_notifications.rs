@@ -196,9 +196,11 @@ fn switch(
 ) -> View {
     let disabled = key == "news"
         && (p.busy || p.data["settings"].is_null() || p.data["settings"]["waiting"] == true);
+    let control = div().id(key);
+    #[cfg(test)]
+    let control = ui::rows::watch_target(control, name);
     col().child(
-        div()
-            .id(key)
+        control
             .role(Role::Switch)
             .aria_label(name)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
