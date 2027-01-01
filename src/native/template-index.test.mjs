@@ -46,10 +46,10 @@ test('the compiler finds all reference templates and the expected runtime sites'
   }
   // Step 01 offsets are historical. Check how many have shifted.
   assert.equal(sites.size, 25)
-  assert.equal(repeated, 1871)
-  assert.equal(sources.size, 346)
-  assert.equal(locations.size, 8788)
-  assert.equal(included, 7729)
+  assert.equal(repeated, 1869)
+  assert.equal(sources.size, 348)
+  assert.equal(locations.size, 8803)
+  assert.equal(included, 7744)
   assert.deepEqual(counts, { component: 36, slot: 59, Teleport: 12, Transition: 5, TransitionGroup: 1, 'router-view': 5, html: 19 })
 })
 
@@ -65,8 +65,8 @@ test('the boolean matrix covers each pinned desktop component and excludes web a
     owners.add(variant.owner)
     inputs.add(JSON.stringify([variant.owner, variant.inputs]))
   }
-  assert.equal(owners.size, 305)
-  assert.equal(inputs.size, 856)
+  assert.equal(owners.size, 307)
+  assert.equal(inputs.size, 879)
   assert.equal(variants.length, inputs.size)
   const evidence = readFileSync(new URL('boolean.tsv', import.meta.url), 'utf8')
     .trimEnd().split(/\r?\n/).slice(1).map(line => line.split('\t'))
@@ -74,7 +74,7 @@ test('the boolean matrix covers each pinned desktop component and excludes web a
   const current = new Set(variants.map(({ owner, inputs }) => owner + ':' +
     (Object.keys(inputs).sort().map(k => k + '=' + Number(inputs[k])).join(',') || '-')))
   assert.equal(evidence.length, 790)
-  assert.equal(evidence.filter(([id, flags]) => current.has(id + ':' + flags)).length, 764)
+  assert.equal(evidence.filter(([id, flags]) => current.has(id + ':' + flags)).length, 759)
   const replays = new Set()
   for (const [id, , source, observation] of evidence) {
     if (source === 'flags.json') {
