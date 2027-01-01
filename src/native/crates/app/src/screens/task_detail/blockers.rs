@@ -633,6 +633,7 @@ impl Desktop {
                 let menu = open.map(|list| {
                     let popup = column()
                         .id("blocker-menu")
+                        .debug_selector(|| "linked-task-menu".into())
                         .occlude()
                         .w(px(288.))
                         .max_w(w.viewport_size().width - px(16.))
@@ -649,7 +650,19 @@ impl Desktop {
                             cx.notify()
                         }))
                         .child(list);
-                    ui::Layer::offset(gpui::Anchor::TopLeft, gpui::point(px(-6.), px(29.)), popup)
+                    // A pinned panel hugs the right edge. Align to the
+                    // opener's right there and its left in the inline bar.
+                    let edge = if pinned {
+                        gpui::Anchor::TopRight
+                    } else {
+                        gpui::Anchor::TopLeft
+                    };
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .size_0()
+                        .when_else(pinned, |d| d.right_0(), |d| d.left_0())
+                        .child(ui::Layer::offset(edge, gpui::point(px(0.), px(8.)), popup))
                 });
                 let saving = rel.saving;
                 let toggle = button(
@@ -676,7 +689,6 @@ impl Desktop {
                 .px(px(6.))
                 .py(px(2.))
                 .h(px(21.))
-                .ml(px(-6.))
                 .when(saving, |d| d.opacity(0.5))
                 .child(icon(
                     r#"<path stroke-width="2" stroke-linecap="round" d="M12 5v14m-7-7h14"/>"#,
@@ -684,7 +696,8 @@ impl Desktop {
                     p.quiet,
                 ))
                 .child(text("Add a task", 11., 16.5, p.quiet).font_weight(FontWeight::MEDIUM));
-                section = section.child(div().relative().children(menu).child(row().child(toggle)));
+                section = section
+                    .child(row().child(div().relative().ml(px(-6.)).child(toggle).children(menu)));
             }
             panel = panel.child(section);
         }

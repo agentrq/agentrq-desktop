@@ -118,6 +118,15 @@ fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
                             ("status", "/status/value", "completed")
                         }
                         "Wait for a task" | "Add a task that needs this task" => {
+                            let opener = win.debug_bounds(control).unwrap();
+                            let menu = win.debug_bounds("linked-task-menu").unwrap();
+                            let links = win.debug_bounds("links-bar").unwrap();
+                            if links.size.width == px(208.) {
+                                assert_eq!(menu.right(), opener.right());
+                            } else {
+                                assert_eq!(menu.left(), opener.left());
+                            }
+                            assert_eq!(menu.top(), opener.bottom() + px(8.));
                             assert!(nodes(&tree).any(|a| a["role"] == "ListBoxOption"
                                 && a["label"].as_str().unwrap().starts_with("2 North")));
                             if keyboard {
