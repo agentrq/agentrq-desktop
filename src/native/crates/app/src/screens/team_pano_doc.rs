@@ -9,7 +9,7 @@ async fn get(api: &Api, team: &str, id: &str) -> Result<Doc> {
     team_pano::shared_note(response.doc.ok_or_else(missing)?)
 }
 impl Desktop {
-    pub(super) fn team_doc(&mut self, p: Palette, w: &Window, cx: &mut Cx) -> Div {
+    pub(super) fn team_doc(&mut self, p: Palette, w: &mut Window, cx: &mut Cx) -> Div {
         let key = base(&self.path).to_string();
         let team = self.team().trim_start_matches("/teams/").to_owned();
         let id = key.rsplit('/').next().unwrap_or_default().to_owned();

@@ -1277,7 +1277,7 @@ impl Desktop {
         }
         if let Some(doc) = doc {
             page = page.child(if editing {
-                self.note_editor(doc, width_for_page, p, cx)
+                self.note_editor(doc, width_for_page, p, w, cx)
             } else {
                 self.note_reader(doc, false, p, w, cx)
             })
@@ -1332,7 +1332,7 @@ impl Desktop {
             self.path = base(&self.path).into()
         }
     }
-    fn note_editor(&mut self, d: Doc, width: f32, p: Palette, cx: &mut Cx) -> Div {
+    fn note_editor(&mut self, d: Doc, width: f32, p: Palette, w: &mut Window, cx: &mut Cx) -> Div {
         let id = d.id.clone().unwrap_or_default();
         let a = self.article();
         let color = paper(&a.color);
@@ -1453,7 +1453,8 @@ impl Desktop {
                     &md.read(cx).value().to_owned(),
                     color,
                     p,
-                    None,
+                    Some(&d),
+                    Some(w),
                     cx,
                 ))
         } else {
@@ -1696,7 +1697,34 @@ impl Desktop {
             )
     }
 }
-fn markdown(source: &str, color: Paper, p: Palette, doc: Option<&Doc>, cx: &mut Cx) -> Div {
+// Documents cannot submit chat actions. Keep unsupported components as source,
+// including media until the document file resolver can supply them.
+fn note_surface(source: &str) -> Option<content::card::Surface> {
+    let messages: Vec<serde_json::Value> = serde_json::from_str(source).ok()?;
+    if messages.iter().any(|m| m["version"] != "1.0") {
+        return None;
+    }
+    let mut surface = crate::records::surface(&json!({"type":"a2ui","messages":messages}))?;
+    for node in &surface.components {
+        if !matches!(
+            node["component"].as_str()?,
+            "Text" | "Row" | "Column" | "Card" | "Tabs" | "Divider" | "Icon" | "Chart"
+        ) {
+            return None;
+        }
+    }
+    surface.status = content::card::Status::ReadOnly;
+    Some(surface)
+}
+
+fn markdown(
+    source: &str,
+    color: Paper,
+    p: Palette,
+    doc: Option<&Doc>,
+    mut window: Option<&mut Window>,
+    cx: &mut Cx,
+) -> Div {
     let host = cx.weak_entity();
     let mut md = source.to_owned();
     let files: Vec<_> = doc
@@ -1731,7 +1759,28 @@ fn markdown(source: &str, color: Paper, p: Palette, doc: Option<&Doc>, cx: &mut 
         }),
         cx,
     );
-    content::Document::parse(&md).view(&v)
+    content::Document::parse(&md).view_with_code(&v, |lang, code| {
+        if lang != "a2ui" {
+            return None;
+        }
+        let w = window.as_deref_mut()?;
+        Some(note_surface(code)?.compile().view(&v, w, cx))
+    })
+}
+
+#[test]
+fn pano_cards_are_read_only_and_unsupported_blocks_keep_their_source() {
+    let source = r#"[{"version":"1.0","createSurface":{"surfaceId":"m","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},{"version":"1.0","updateComponents":{"surfaceId":"m","components":[{"id":"root","component":"Text","text":"Ready"}]}}]"#;
+    let card = note_surface(source).unwrap();
+    assert_eq!(card.status, content::card::Status::ReadOnly);
+    assert_eq!(card.components[0]["text"], "Ready");
+    for bad in ["Button", "TextField", "Image", "Unknown"] {
+        assert!(note_surface(&source.replace("Text", bad)).is_none());
+    }
+    assert!(note_surface(&source.replace("1.0", "0.9")).is_none());
+    assert!(note_surface(&source.replace("root", "missing")).is_none());
+    assert!(note_surface("[]").is_none());
+    assert!(note_surface("invalid").is_none());
 }
 
 impl Desktop {
@@ -1740,7 +1789,7 @@ impl Desktop {
         d: Doc,
         team: bool,
         p: Palette,
-        w: &Window,
+        w: &mut Window,
         cx: &mut Cx,
     ) -> Div {
         let color = paper(d.color.as_deref().unwrap_or_default());
@@ -1821,8 +1870,15 @@ impl Desktop {
         for item in checks {
             if item.line > start {
                 sheet = sheet.child(
-                    markdown(&lines[start..item.line].join("\n"), color, p, Some(&d), cx)
-                        .mb(px(4.)),
+                    markdown(
+                        &lines[start..item.line].join("\n"),
+                        color,
+                        p,
+                        Some(&d),
+                        Some(w),
+                        cx,
+                    )
+                    .mb(px(4.)),
                 )
             }
             start = item.line + 1;
@@ -1832,7 +1888,14 @@ impl Desktop {
                         .items_start()
                         .gap(px(8.))
                         .child(check_mark(item.done, color, 14.))
-                        .child(fill().child(markdown(&item.title, color, p, Some(&d), cx))),
+                        .child(fill().child(markdown(
+                            &item.title,
+                            color,
+                            p,
+                            Some(&d),
+                            Some(w),
+                            cx,
+                        ))),
                 );
                 continue;
             }
@@ -1858,7 +1921,7 @@ impl Desktop {
                     .child(mark)
                     .into_any_element()
                 })
-                .child(fill().child(markdown(&item.title, color, p, Some(&d), cx)));
+                .child(fill().child(markdown(&item.title, color, p, Some(&d), Some(w), cx)));
             if item.assigned
                 && let Some((_, tail)) = lines[item.line].rsplit_once(" → [@")
                 && let Some((name, link)) = tail.split_once("](")
@@ -1929,7 +1992,14 @@ impl Desktop {
             )
         }
         if start < lines.len() {
-            sheet = sheet.child(markdown(&lines[start..].join("\n"), color, p, Some(&d), cx))
+            sheet = sheet.child(markdown(
+                &lines[start..].join("\n"),
+                color,
+                p,
+                Some(&d),
+                Some(w),
+                cx,
+            ))
         }
         let mut side = column()
             .gap(px(8.))
@@ -2286,6 +2356,7 @@ impl Desktop {
                                 ..PAPERS[0]
                             },
                             p,
+                            None,
                             None,
                             cx,
                         )

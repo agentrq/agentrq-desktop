@@ -404,6 +404,15 @@ impl Page<'_> {
 }
 impl Document {
     pub fn view(&self, v: &View) -> Div {
+        self.view_with_code(v, |_, _| None)
+    }
+
+    /// A host can render a fenced block in place. Unrecognized blocks stay copyable code.
+    pub fn view_with_code(
+        &self,
+        v: &View,
+        mut render: impl FnMut(&str, &str) -> Option<Div>,
+    ) -> Div {
         let p = v.palette;
         let id = Source::Markdown(self.id);
         let mut page = Page::new(v, id);
@@ -450,7 +459,10 @@ impl Document {
                 Kind::Code(lang) => {
                     top = 10.5;
                     after = top;
-                    row = page.code(i, lang, &b.line, b.formatted.as_ref())
+                    row = match render(lang, &b.line.text) {
+                        Some(card) => row.child(card.id(("embedded", i))),
+                        None => page.code(i, lang, &b.line, b.formatted.as_ref()),
+                    }
                 }
                 _ => {}
             }
