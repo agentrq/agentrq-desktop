@@ -183,13 +183,16 @@ impl Desktop {
         match self.popup {
             Some(Popup::Delete) => {
                 return menu
-                    .child("Permanently delete this task and its conversation?")
-                    .child(item("Delete task", Change::Delete))
+                    .child(format!(
+                        "Are you sure you want to delete {}? This action cannot be undone.",
+                        sidebar::sidebar_name(&task.title)
+                    ))
                     .child(
                         button("cancel-delete", "Cancel", p, cx, |t, _, _| t.dismiss())
                             .p(px(8.))
                             .child("Cancel"),
-                    );
+                    )
+                    .child(item("Delete", Change::Delete));
             }
             Some(Popup::Move) => {
                 for w in self.board.spaces.iter().filter(|w| w.id != key.space) {

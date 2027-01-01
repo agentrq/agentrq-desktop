@@ -642,8 +642,14 @@ fn confirm(
 ) -> Div {
     let key = id.to_owned();
     let mut line = actions().id(format!("confirm-{id}"));
-    if id == "delete" {
+    if matches!(id, "delete" | "archive" | "reset" | "reset-anyway") {
         use ui::forms::Action;
+        let action = match id {
+            "archive" => "Archive",
+            "reset" => "Reset ID",
+            "reset-anyway" => "Reset anyway",
+            _ => "Delete",
+        };
         if t.work.get("confirm") == id {
             line = line
                 .child(Action::Cancel.render(
@@ -657,8 +663,8 @@ fn confirm(
                     }),
                 ))
                 .child(Action::Danger.render(
-                    "confirm-delete",
-                    label,
+                    format!("confirm-{id}-action"),
+                    action,
                     p,
                     false,
                     cx.listener(move |t, _, _, cx| {
@@ -669,7 +675,7 @@ fn confirm(
                 ));
         } else {
             line = line.child(Action::QuietDanger.render(
-                "ask-delete",
+                format!("ask-{id}"),
                 label,
                 p,
                 false,

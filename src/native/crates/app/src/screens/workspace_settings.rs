@@ -620,6 +620,37 @@ fn storage(t: &mut Desktop, dev: &Value, p: Palette, cx: &mut Cx) -> Div {
         body.child(hint("No cached tasks found.", p))
     }
 }
+fn reset_result(
+    result: ApiResult<r::PostWorkspacesIdResetIdReply>,
+    skip: bool,
+) -> ApiResult<Value> {
+    match result {
+        Err(e @ client::api::Error::Http(409, _)) if !skip => {
+            Ok(json!({"error": failure(e), "copyFailed":true}))
+        }
+        other => Ok(json!(other?)),
+    }
+}
+
+#[test]
+fn only_failed_copies_offer_to_skip_files_once() {
+    let err = |status| Err(client::api::Error::Http(status, json!({})));
+    assert_eq!(reset_result(err(409), false).unwrap()["copyFailed"], true);
+    assert!(reset_result(err(409), true).is_err());
+    assert!(reset_result(err(403), false).is_err());
+    assert_eq!(
+        reset_result(
+            Ok(r::PostWorkspacesIdResetIdReply {
+                id: Some("new".into()),
+                ..Default::default()
+            }),
+            false
+        )
+        .unwrap()["id"],
+        "new"
+    );
+}
+
 fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
     let archived = !string(ws, "archivedAt").is_empty();
     let parent = string(ws, "forkOfId").to_owned();
@@ -641,10 +672,15 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
                 )
             }))
     }
+    let name = string(ws, "name");
+    let question = t.work.get("confirm");
+    if !archived && question == "archive" {
+        body = body.child(hint(format!("Are you sure you want to archive {}? It will be hidden from the active workspaces list, but you can still access it via direct link. Event triggers and workflow steps that create tasks in it are deleted, and unarchiving does not restore them.",sidebar::sidebar_name(name)),p));
+    }
     let key = id.to_owned();
     body = body.child(confirm(
         t,
-        "archive",
+        if archived { "unarchive" } else { "archive" },
         if archived {
             "Unarchive workspace"
         } else {
@@ -665,23 +701,49 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
         },
     ));
     let key = id.to_owned();
-    let skip = t.work.enabled("Skip uncopied files", false);
-    body=body.child(hint("Resetting the workspace ID invalidates existing links. Skipping uncopied files may lose data.",p))
-        .child(toggle(t,"Skip uncopied files",false,p,cx))
-        .child(confirm(t,"reset","Reset workspace ID",p,cx,move|t,cx|{
-            t.save(call!(r::post_workspaces_id_reset_id(&key,&Default::default()).json(&json!({"skipUncopiedFiles":skip}))),|t,data,_|{
-                if let Some(id)=data["id"].as_str(){t.visit(format!("/workspaces/{id}/settings"))}
-            },cx)
-        }));
-    let key = id.to_owned();
-    body.child(hint(
-        "Deleting this workspace permanently removes its tasks and messages.",
+    let skip = question == "reset-anyway";
+    if skip {
+        body = body.child(heading("Some Files Could Not Be Copied",true,p)).child(hint("Nothing was changed, so you can try again later. Resetting anyway revokes every MCP token and leaves those files out, along with any not yet tried if the storage stops answering: this workspace can no longer open them, though links copied earlier may still work.",p));
+    } else if question == "reset" {
+        body = body.child(hint(format!("Give '{name}' a new ID? Do this only if its MCP token has been compromised. Every token issued for it is revoked: a running agent stops working until you start it again, and links to this workspace and its tasks change too."),p));
+    }
+    body = body.child(confirm(
+        t,
+        if skip { "reset-anyway" } else { "reset" },
+        "Reset Workspace ID",
         p,
-    ))
-    .child(confirm(
+        cx,
+        move |t, cx| {
+            let req = r::post_workspaces_id_reset_id(
+                &key,
+                &r::PostWorkspacesIdResetIdBody {
+                    skip_uncopied_files: Some(skip),
+                    ..Default::default()
+                },
+            );
+            t.save(
+                move |api| async move { reset_result(req.send(&api).await, skip) },
+                |t, data, _| {
+                    if data["copyFailed"] == true {
+                        t.work.set("confirm", "reset-anyway");
+                        t.work.error = string(&data, "error").to_owned();
+                    } else if let Some(id) = data["id"].as_str() {
+                        t.visit(format!("/workspaces/{id}"));
+                        t.toast = Some("Workspace ID reset. Start its agent again.".into());
+                    }
+                },
+                cx,
+            )
+        },
+    ));
+    if question == "delete" {
+        body=body.child(hint(format!("Are you sure you want to permanently delete '{name}'? This will erase all tasks, messages, and configurations. This cannot be undone."),p));
+    }
+    let key = id.to_owned();
+    body.child(confirm(
         t,
         "delete",
-        "Delete workspace",
+        "Purge Workspace",
         p,
         cx,
         move |t, cx| {

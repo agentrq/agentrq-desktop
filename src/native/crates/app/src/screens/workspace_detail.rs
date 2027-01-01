@@ -271,28 +271,13 @@ fn menu(t: &Desktop, task: &Task, p: Palette, cx: &Cx) -> Div {
             }));
         }
     }
-    let k = key.clone();
-    let confirm = t.work.get("delete") == k.id;
-    d.child(chip(
-        if confirm { "Confirm delete" } else { "Delete" },
-        false,
-        p,
-        cx,
-        move |t, _, cx| {
-            if !confirm {
-                t.work.set("delete", &k.id);
-                return;
-            }
-            t.save(
-                call!(r::delete_workspaces_id_tasks_task_id(&k.space, &k.id)),
-                |t, _, _| {
-                    t.work.set("row", "");
-                    t.work.set("delete", "")
-                },
-                cx,
-            )
-        },
-    ))
+    let picked = task.clone();
+    d.child(chip("Delete", false, p, cx, move |t, _, _| {
+        t.selected = picked.key.clone();
+        t.picked = Some(picked.clone());
+        t.popup = Some(Popup::Delete);
+        t.work.set("row", "");
+    }))
 }
 fn task_path(team: &str, key: &Key, status: &str, path: &str) -> String {
     let mut to = if status == "cron" && !team.is_empty() {

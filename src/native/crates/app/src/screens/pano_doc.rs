@@ -76,7 +76,7 @@ pub(super) fn doc_action(
 fn classify(e: &Error) -> (bool, String) {
     match e{
  Error::Http(409,v) if v["error"]["reason"]=="filesBusy"||v["reason"]=="filesBusy"=>(false,"File processing is busy. Retry when ready.".into()),
- Error::Http(409,_)=>(true,"This note changed while you were editing. Your draft is still here. Copy it before loading the latest version.".into()),
+ Error::Http(409,_)=>(true,"This note changed while you were editing it, so your changes were not saved. Copy what you need from your draft, then load the latest version, which replaces it.".into()),
  Error::Http(404,_)=>(false,"This note does not exist or has expired.".into()),
  _=>(false,failure(e))
  }
