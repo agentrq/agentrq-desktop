@@ -151,7 +151,7 @@ impl Desktop {
     pub(in crate::shell) fn question_row(
         &self,
         agent: &str,
-        elapsed: Option<String>,
+        elapsed: Option<gpui::AnyElement>,
         narrow: bool,
         p: Palette,
         cx: &Cx,
@@ -161,9 +161,6 @@ impl Desktop {
         let mut label = format!("{agent} is waiting for you");
         if !narrow || session.is_none() {
             label.push_str(" in its terminal");
-        }
-        if let Some(time) = elapsed {
-            label.push_str(&format!(" · {time}"));
         }
         let ink = if self.dark {
             0xfdc700
@@ -195,6 +192,7 @@ impl Desktop {
                     .role(Role::Status)
                     .aria_label(label),
             )
+            .children(elapsed)
             .when_some(session, |d, s| {
                 d.child(
                     button(

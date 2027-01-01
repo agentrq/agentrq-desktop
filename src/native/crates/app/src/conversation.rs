@@ -77,6 +77,7 @@ fn offline_replies_respect_assignment_and_handoff() {
 
 #[derive(Default)]
 pub struct Chat {
+    pub worked: HashMap<usize, i64>,
     pub toolbar_focus: HashMap<String, gpui::FocusHandle>,
     pub reaction_for: Option<String>,
     pub map: minimap::Minimap,
@@ -140,6 +141,20 @@ impl Chat {
             plan.collect(messages);
         }
         self.map.rows.clear();
+        self.worked.clear();
+        let mut since = None;
+        for (i, m) in messages.iter().enumerate().skip(1) {
+            if m.mine {
+                since = m.created;
+            } else if !matches!(
+                m.metadata["type"].as_str(),
+                Some("agent_usage" | "agent_notice" | "agent_thought" | "agent_plan" | "draft")
+            ) && let (Some(start), Some(end)) = (since, m.created)
+                && (end - start).num_seconds() >= 1
+            {
+                self.worked.insert(i, (end - start).num_seconds());
+            }
+        }
         self.badges.clear();
         self.hidden.clear();
         let mut last = [None, None];
@@ -456,4 +471,166 @@ fn a_stop_holds_the_queue_until_send_now() {
     q.finish(true);
     assert_eq!(q.items.len(), 1);
     assert!(q.items[0].held);
+}
+
+pub(crate) fn agent_name(
+    space: Option<&crate::model::Space>,
+    registry: &[(String, String)],
+    id: &str,
+) -> String {
+    if id.is_empty() {
+        return "Agent".into();
+    }
+    space
+        .and_then(|s| s.agents.iter().find(|a| a.id == id || a.alias == id))
+        .filter(|a| !a.name.is_empty() && a.name != a.id)
+        .map(|a| a.name.clone())
+        .or_else(|| {
+            registry
+                .iter()
+                .find(|a| a.0 == id && !a.1.is_empty())
+                .map(|a| a.1.clone())
+        })
+        .unwrap_or_else(|| match id {
+            "claude-code" => "Claude Code".into(),
+            _ => id.to_owned(),
+        })
+}
+pub(crate) fn writer(
+    space: Option<&crate::model::Space>,
+    registry: &[(String, String)],
+    m: &Message,
+) -> String {
+    let Some(agent) = m.agent.as_deref().filter(|s| !s.is_empty()) else {
+        return "Agent".into();
+    };
+    let mut name = agent_name(space, registry, agent);
+    for s in ["agentModel", "agentEffort"]
+        .iter()
+        .filter_map(|k| m.metadata[k].as_str())
+        .filter(|s| !s.is_empty())
+    {
+        name.push_str(" · ");
+        name.push_str(s);
+    }
+    name
+}
+pub(crate) fn handoff(
+    space: Option<&crate::model::Space>,
+    registry: &[(String, String)],
+    m: &Message,
+) -> String {
+    let name = |id: &str| agent_name(space, registry, id);
+    let to = name(m.metadata["to"].as_str().unwrap_or_default());
+    let mut line = match m.metadata["from"].as_str().filter(|s| !s.is_empty()) {
+        Some(id) => format!("Handed off · {} → {to}", name(id)),
+        None => format!("Handed off · to {to}"),
+    };
+    for s in ["model", "effort"]
+        .iter()
+        .filter_map(|k| m.metadata[k].as_str())
+        .filter(|s| !s.is_empty())
+    {
+        line.push_str(" · ");
+        line.push_str(s);
+    }
+    line
+}
+pub(crate) fn working(
+    board: &Board,
+    key: &Key,
+    registry: &[(String, String)],
+    messages: &[Message],
+) -> String {
+    let chosen = board
+        .task(key)
+        .map(|t| t.chosen.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            messages
+                .iter()
+                .rev()
+                .filter(|m| !m.mine)
+                .find_map(|m| m.agent.as_deref().filter(|a| !a.is_empty()))
+        })
+        .unwrap_or_default();
+    agent_name(board.space(&key.space), registry, chosen)
+}
+pub(crate) fn active_since(messages: &[Message]) -> Option<i64> {
+    let parse = |s: &serde_json::Value| {
+        chrono::DateTime::parse_from_rfc3339(s.as_str()?)
+            .ok()
+            .map(|d| d.timestamp_millis())
+    };
+    let started = messages
+        .first()
+        .and_then(|m| m.metadata["transitions"].as_array())
+        .and_then(|v| v.iter().rev().find(|s| s["toState"] == "ongoing"))
+        .and_then(|s| parse(&s["createdAt"]));
+    let last = messages
+        .iter()
+        .skip(1)
+        .rev()
+        .find(|m| m.created.is_some() && (m.mine || m.metadata["type"].is_null()))
+        .and_then(|m| m.created)
+        .map(|t| t.timestamp_millis());
+    let footer = messages
+        .iter()
+        .rev()
+        .find(|m| m.metadata["type"] == "agent_usage")
+        .and_then(|m| parse(&m.metadata["turnStartedAt"]));
+    started.max(last).max(footer)
+}
+#[test]
+fn replies_keep_their_own_writer_and_time() {
+    use crate::model::{Agent, Space};
+    let mut space = Space::default();
+    space.agents.push(Agent {
+        id: "a".into(),
+        alias: "first".into(),
+        name: "Attached".into(),
+        ..Default::default()
+    });
+    let registry = vec![("b".to_string(), "Previous".to_string())];
+    let mut messages = vec![Message::default()];
+    for (at, agent, kind) in [
+        (1, "", ""),
+        (2, "first", ""),
+        (3, "a", "agent_thought"),
+        (5, "b", ""),
+        (8, "", ""),
+        (8, "a", ""),
+    ] {
+        let mut m = Message {
+            mine: agent.is_empty(),
+            agent: Some(agent.into()),
+            created: chrono::DateTime::from_timestamp(at, 0).map(|t| t.fixed_offset()),
+            metadata: serde_json::json!({"agentModel":"Large","agentEffort":"High"}),
+            ..Default::default()
+        };
+        if !kind.is_empty() {
+            m.metadata["type"] = kind.into()
+        }
+        messages.push(m);
+    }
+    let mut chat = Chat::default();
+    chat.fold(&messages);
+    assert_eq!(chat.worked, HashMap::from([(2, 1), (4, 4)]));
+    assert_eq!(
+        writer(Some(&space), &registry, &messages[2]),
+        "Attached · Large · High"
+    );
+    assert_eq!(
+        writer(Some(&space), &registry, &messages[4]),
+        "Previous · Large · High"
+    );
+    assert_eq!(writer(None, &registry, &messages[1]), "Agent");
+    assert_eq!(agent_name(None, &registry, "other"), "other");
+    assert_eq!(active_since(&messages), Some(8000));
+    messages[0].metadata = serde_json::json!({"to":"b","from":"a","effort":"High","transitions":[{"toState":"ongoing","createdAt":"1970-01-01T00:00:09Z"}]});
+    assert_eq!(
+        handoff(Some(&space), &registry, &messages[0]),
+        "Handed off · Attached → Previous · High"
+    );
+    assert_eq!(active_since(&messages), Some(9000));
 }

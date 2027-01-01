@@ -430,7 +430,25 @@ pub fn pending_permission(message: &api::Message) -> Option<Permission> {
 pub fn message(m: api::Message) -> Message {
     let text = m.text.unwrap_or_default();
     let id = m.id.unwrap_or_default();
-    let meta = metadata(m.metadata);
+    let mut meta = metadata(m.metadata);
+    for (key, value) in [
+        ("agentModel", m.agent_model),
+        ("agentEffort", m.agent_effort),
+        (
+            "personName",
+            m.additional
+                .get("personName")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        ),
+        ("sender", m.sender.clone().filter(|s| s == "slack")),
+    ] {
+        if let Some(value) = value
+            && (meta.is_object() || meta.is_null())
+        {
+            meta[key] = Value::String(value);
+        }
+    }
     let field = |key: &str, old: &str| {
         meta[key]
             .as_str()

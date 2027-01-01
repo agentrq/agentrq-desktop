@@ -876,18 +876,24 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     }
     if question {
         page = page.child(
-            t.question_row("Claude Code", None, small, p, cx)
-                .mx(px(if small { -24. } else { -16. }))
-                .mb(px(-16.))
-                .px(px(12.))
-                .py(px(8.))
-                .border_b_1()
-                .border_color(rgb(if t.dark { 0x733e0a } else { 0xfff085 }))
-                .bg(if t.dark {
-                    rgba(0x4320044d)
-                } else {
-                    rgba(0xfefce8ff)
-                }),
+            t.question_row(
+                &crate::conversation::agent_name(t.board.space(&id), &t.registry, "claude-code"),
+                None,
+                small,
+                p,
+                cx,
+            )
+            .mx(px(if small { -24. } else { -16. }))
+            .mb(px(-16.))
+            .px(px(12.))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(rgb(if t.dark { 0x733e0a } else { 0xfff085 }))
+            .bg(if t.dark {
+                rgba(0x4320044d)
+            } else {
+                rgba(0xfefce8ff)
+            }),
         );
     } else if let Some(sid) = data["session"]["id"].as_str().filter(|s| !s.is_empty()) {
         page = page.child(link("Open terminal", format!("/sessions/{sid}"), p, cx))

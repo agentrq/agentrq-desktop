@@ -716,6 +716,10 @@ async fn online(
     let clock = async { r::get_account_settings().send(api).await };
     tokio::pin!(clock);
     let mut reading_clock = true;
+    let registry = async { r::get_acp_registry_agents().send(api).await };
+    tokio::pin!(registry);
+    let mut reading_registry = true;
+    let mut agent_names = Vec::new();
     let mut identities = tokio::task::JoinSet::new();
     for other in profiles_store.other_sessions() {
         identities.spawn(async move {
@@ -742,6 +746,14 @@ async fn online(
         let cmd = tokio::select! {
             Some(result) = identities.join_next(), if !identities.is_empty() => {
                 if let Ok(Some(identity))=result {let _=out.send(identity).await;}
+                continue;
+            }
+            result=&mut registry,if reading_registry=>{
+                reading_registry=false;
+                if let Ok(reply)=result{
+                    agent_names=reply.agents.unwrap_or_default().into_iter().filter_map(|a|{let id=a.id?;Some((id.clone(),a.name.unwrap_or(id)))}).collect::<Vec<_>>();
+                    let _=out.send(Update::Registry(agent_names.clone())).await;
+                }
                 continue;
             }
             result = &mut clock, if reading_clock => {
@@ -849,12 +861,26 @@ async fn online(
                             &event.kind,
                             &event.payload,
                             &|id| {
-                                frame
-                                    .state
-                                    .workspaces
-                                    .get(id)
-                                    .and_then(|w| w.name.clone())
-                                    .unwrap_or_default()
+                                let ws = frame.state.workspaces.get(id);
+                                let name = ws.and_then(|w| w.name.clone()).unwrap_or_default();
+                                if event.kind == "reply.received"
+                                    && let Some(agent) = event.payload["messages"]
+                                        .as_array()
+                                        .and_then(|ms| ms.last())
+                                        .and_then(|m| m["agent"].as_str())
+                                        .filter(|s| !s.is_empty())
+                                {
+                                    let space = ws.and_then(|w| records::workspace((**w).clone()));
+                                    return format!(
+                                        "{} · {name}",
+                                        crate::conversation::agent_name(
+                                            space.as_ref(),
+                                            &agent_names,
+                                            agent
+                                        )
+                                    );
+                                }
+                                name
                             },
                             &muted,
                         );

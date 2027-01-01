@@ -455,8 +455,20 @@ impl Desktop {
                             t.list.scroll_to(anchor)
                         }
                         if Key::from_path(&self.path).as_ref() == Some(&key) {
-                            let updates =
+                            let mut updates =
                                 announcements(&t.messages[start..], &changes, t.activity.is_some());
+                            for (id, notice, _) in &mut updates {
+                                if let Some(m) =
+                                    changes.iter().find(|m| m.id == *id && m.agent.is_some())
+                                {
+                                    let who = crate::conversation::writer(
+                                        self.board.space(&key.space),
+                                        &self.registry,
+                                        m,
+                                    );
+                                    *notice = format!("{who}. {notice}");
+                                }
+                            }
                             if !updates.is_empty() {
                                 self.announcements = updates;
                             }

@@ -373,8 +373,7 @@ impl Desktop {
             });
         }
         if !thread.ticking
-            && (asking
-                || thread.silence.is_some()
+            && (thread.silence.is_some()
                 || thread.messages.iter().any(|m| {
                     crate::questions::deadline(m)
                         .is_some_and(|at| at > chrono::Utc::now().timestamp_millis())
@@ -389,7 +388,7 @@ impl Desktop {
             let k = key.clone();
             cx.spawn(async move |app, cx| {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_secs(if asking { 1 } else { 15 }))
+                    .timer(std::time::Duration::from_secs(15))
                     .await;
                 let _ = app.update(cx, |d, cx| {
                     if let Some(t) = d.threads.get_mut(&k) {
@@ -836,67 +835,53 @@ impl Desktop {
                         .aria_label("Resuming session…"),
                 );
             }
-            if self.work.task_question(&key.space) {
-                let chosen = self
-                    .board
-                    .task(key)
-                    .map(|t| t.chosen.as_str())
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| {
-                        thread
-                            .messages
-                            .iter()
-                            .rev()
-                            .filter(|m| !m.mine)
-                            .find_map(|m| m.agent.as_deref())
-                    })
-                    .unwrap_or("Agent");
-                let agent = self
-                    .board
-                    .space(&key.space)
-                    .and_then(|s| {
-                        s.agents
-                            .iter()
-                            .find(|a| a.id == chosen || a.alias == chosen)
-                    })
-                    .map_or(chosen, |a| a.name.as_str());
-                let since = thread.messages.iter().rev().find_map(|m| {
-                    if m.mine {
-                        m.created
-                    } else {
-                        m.metadata["turnStartedAt"]
-                            .as_str()
-                            .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-                    }
-                });
-                let elapsed = since.map_or(0, |start| {
-                    chrono::Utc::now().timestamp() - start.timestamp()
-                });
-                let agent = agent.to_owned();
-                return body.child(
-                    self.question_row(&agent, Some(busy_time(elapsed)), narrow, p, cx)
-                        .mb(px(24.))
-                        .mt(px(4.)),
+            let asking = self.work.task_question(&key.space);
+            if asking || (replies.can_send && thread.chat.queue.working) {
+                let agent = crate::conversation::working(
+                    &self.board,
+                    key,
+                    &self.registry,
+                    &thread.messages,
                 );
-            }
-            if replies.can_send && thread.chat.queue.working {
+                let since = crate::conversation::active_since(&thread.messages);
+                let ink = if asking {
+                    if self.dark { 0xfdc700 } else { 0xd08700 }
+                } else {
+                    p.quiet
+                };
+                let timer = w.use_keyed_state(
+                    format!("busy-{}-{}-{since:?}-{ink}", key.space, key.id),
+                    cx,
+                    |_, _| BusyClock {
+                        start: since.unwrap_or_else(|| chrono::Utc::now().timestamp_millis()),
+                        ink,
+                        armed: false,
+                    },
+                );
+                let clock = timer
+                    .cached(gpui::StyleRefinement::default().w(px(56.)).h(px(17.)))
+                    .into_any_element();
+                if asking {
+                    return body.child(
+                        self.question_row(&agent, Some(clock), narrow, p, cx)
+                            .mb(px(24.))
+                            .mt(px(4.)),
+                    );
+                }
+                let label = format!("{agent} is working");
                 body = body.child(
-                    text(
-                        if self.demo {
-                            "•••   Agent is working · 0s"
-                        } else {
-                            "•••   Agent is working"
-                        },
-                        11.,
-                        17.,
-                        p.quiet,
-                    )
-                    .id("working")
-                    .role(Role::ProgressIndicator)
-                    .aria_label("Agent is working")
-                    .mt(px(4.))
-                    .font_weight(FontWeight::MEDIUM),
-                )
+                    row()
+                        .gap(px(5.))
+                        .mt(px(4.))
+                        .id("working")
+                        .role(Role::Status)
+                        .aria_label(label.clone())
+                        .child(
+                            text(format!("•••   {label}"), 11., 17., p.quiet)
+                                .font_weight(FontWeight::MEDIUM),
+                        )
+                        .child(clock),
+                );
             }
             return body;
         };
@@ -911,12 +896,34 @@ impl Desktop {
         {
             return div();
         }
+        let space = self.board.space(&key.space);
+        if m.metadata["type"] == "agent_handoff" {
+            let line = crate::conversation::handoff(space, &self.registry, m);
+            let rule = || fill().h(px(1.)).bg(rgb(p.line));
+            return body.child(
+                row()
+                    .my(px(10.))
+                    .gap(px(12.))
+                    .child(rule())
+                    .child(
+                        text(line, 10., 15., p.quiet)
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(rule()),
+            );
+        }
         let sender = if i == 0 {
-            "Task"
+            "Task".into()
         } else if m.mine {
-            "You"
+            "You".into()
+        } else if m.metadata["type"] == "draft" {
+            format!(
+                "{} · writing…",
+                crate::conversation::working(&self.board, key, &self.registry, &thread.messages)
+            )
         } else {
-            "Agent"
+            crate::conversation::writer(space, &self.registry, m)
         };
         let label = if m.metadata["type"] == "permission_request" {
             format!(
@@ -950,7 +957,7 @@ impl Desktop {
                     .rounded_br(px(6.))
                     .bg(rgb(if self.dark { 0x1e1e21 } else { 0xf3f4f6 }));
             }
-            let who = if m.mine { "You" } else { "Agent" };
+            let who = sender;
             let label = if let Some(created) = m.created {
                 let age = message_age(
                     created.with_timezone(&chrono::Local).fixed_offset(),
@@ -966,7 +973,26 @@ impl Desktop {
                     .gap(px(6.))
                     .mb(px(5.))
                     .when(!m.mine, |d| d.child(icon(ui::icons::AGENT, 12., p.quiet)))
-                    .child(text(label, 9., 14., p.quiet).font_weight(FontWeight::SEMIBOLD)),
+                    .child(text(label, 9., 14., p.quiet).font_weight(FontWeight::SEMIBOLD))
+                    .when_some(
+                        thread.chat.worked.get(&i).filter(|_| !narrow),
+                        |d, seconds| {
+                            d.child(
+                                text(
+                                    format!("· worked for {}", busy_time(*seconds)),
+                                    9.,
+                                    14.,
+                                    p.muted,
+                                )
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .id(("worked", i))
+                                .tooltip(move |_, cx| {
+                                    cx.new(|_| Tip("Time since the message this answers".into(), p))
+                                        .into()
+                                }),
+                            )
+                        },
+                    ),
             );
         }
         let raw = thread.raw.contains(&m.id);
@@ -2006,7 +2032,7 @@ impl Desktop {
                     .mx(px(16.))
                     .gap(px(8.))
                     .child(text(
-                        "The agent is working. Messages are queued here and sent one at a time, each editable until its turn to go. Press stop to interrupt it.",
+                        format!("{} is working. Messages are queued here and sent one at a time, each editable until its turn to go. Press stop to interrupt it.",crate::conversation::working(&self.board,key,&self.registry,&self.threads[key].messages)),
                         11.,
                         18.,
                         p.quiet,
@@ -2437,6 +2463,50 @@ fn card_button(
 
 type Stamp = chrono::DateTime<chrono::FixedOffset>;
 
+// The virtual list owns the clock only while this line is mounted. Schedule
+// its next paint from the visible line, never from the desktop or transcript.
+struct BusyClock {
+    start: i64,
+    ink: u32,
+    armed: bool,
+}
+impl Render for BusyClock {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let elapsed = (chrono::Utc::now().timestamp_millis() - self.start) / 1000;
+        let entity = cx.weak_entity();
+        text(format!("· {}", busy_time(elapsed)), 11., 17., self.ink)
+            .font_weight(FontWeight::MEDIUM)
+            .relative()
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, w, cx| {
+                        if !w.content_mask().bounds.intersects(&bounds) {
+                            return;
+                        }
+                        let _ = entity.update(cx, |clock, cx| {
+                            if clock.armed {
+                                return;
+                            }
+                            clock.armed = true;
+                            cx.spawn(async move |clock, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(1))
+                                    .await;
+                                let _ = clock.update(cx, |c, cx| {
+                                    c.armed = false;
+                                    cx.notify()
+                                });
+                            })
+                            .detach();
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+}
 fn busy_time(seconds: i64) -> String {
     match seconds {
         3600.. => format!("{}h {:02}m", seconds / 3600, seconds / 60 % 60),
