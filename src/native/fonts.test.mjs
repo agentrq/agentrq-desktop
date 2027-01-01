@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 test('native text uses registered faces or named system monospace fonts', () => {
-  const allowed = new Set(['AgentRQ Inter', 'AgentRQ Mono', 'SF Mono', 'Menlo',
+  const allowed = new Set(['AgentRQ Inter', 'AgentRQ Mono', 'SF Mono', '.AppleSystemUIFontMonospaced', 'Menlo',
     'Consolas', 'Courier New', 'Liberation Mono', 'DejaVu Sans Mono'])
   for (const dir of ['crates', 'gallery/src', 'src']) {
     const root = join(import.meta.dirname, dir)
