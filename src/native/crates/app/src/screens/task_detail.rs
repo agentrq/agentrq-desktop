@@ -618,7 +618,7 @@ impl Desktop {
             });
         }
         if !thread.ticking
-            && ui::motion::foreground(w)
+            && ui::motion::presented(w)
             && (thread.silence.is_some()
                 || thread.messages.iter().any(|m| {
                     crate::questions::deadline(m)
@@ -638,7 +638,7 @@ impl Desktop {
                     .timer(std::time::Duration::from_secs(15))
                     .await;
                 let visible = window
-                    .update(cx, |_, w, _| ui::motion::foreground(w))
+                    .update(cx, |_, w, _| ui::motion::presented(w))
                     .unwrap_or(false);
                 let _ = app.update(cx, |d, cx| {
                     if let Some(t) = d.threads.get_mut(&k) {
@@ -3303,7 +3303,7 @@ thread_local! {
 }
 
 #[gpui::test]
-fn timeline_sleeps_after_losing_focus(cx: &mut gpui::TestAppContext) {
+fn timeline_sleeps_only_when_hidden(cx: &mut gpui::TestAppContext) {
     let path = "/tasks/active/w0/t0";
     let key = Key::from_path(path).unwrap();
     let (view, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
@@ -3317,10 +3317,13 @@ fn timeline_sleeps_after_losing_focus(cx: &mut gpui::TestAppContext) {
     cx.update(|w, _| w.activate_window());
     assert!(armed(cx));
     cx.deactivate_window();
+    assert!(armed(cx));
+    cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
     cx.run_until_parked();
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(16));
     assert!(!armed(cx));
+    cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
     cx.update(|w, _| w.activate_window());
     assert!(armed(cx));
 }
@@ -3365,7 +3368,13 @@ fn working_line_only_ticks_in_view(cx: &mut gpui::TestAppContext) {
     };
     assert_eq!(count(cx), (50, 5));
     cx.deactivate_window();
+    assert_eq!(
+        count(cx),
+        (if cfg!(target_os = "linux") { 5 } else { 50 }, 5)
+    );
+    cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
     assert_eq!(count(cx), (0, 0));
+    cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
     cx.update(|w, _| w.activate_window());
     app.update(cx, |d, cx| {
         d.threads[&key].list.scroll_to(gpui::ListOffset {

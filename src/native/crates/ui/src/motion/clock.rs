@@ -4,7 +4,7 @@
 
 //! Canvas and text can't use GPUI's retained sprite transformations. Share
 //! one timer per window, and keep only weak references to painted elements.
-use super::{FPS, foreground};
+use super::{FPS, foreground, rate};
 use gpui::{App, Bounds, Global, Pixels, WeakEntity, Window, WindowId};
 use std::{
     collections::{HashMap, HashSet},
@@ -23,7 +23,9 @@ impl Cadence {
     /// Register during paint. GPUI drops the state on the first frame that
     /// skips this element, including when the list recycles its row.
     pub fn phase(self, bounds: Bounds<Pixels>, w: &mut Window, cx: &mut App) -> u32 {
-        if !foreground(w)
+        let fps = rate(w);
+        if fps == 0
+            || (matches!(self, Self::Caret(_) | Self::Cursor(_)) && !foreground(w))
             || !w.content_mask().bounds.intersects(&bounds)
             || (cx.reduce_motion() && !matches!(self, Self::Seconds))
         {
@@ -37,7 +39,7 @@ impl Cadence {
             Self::Seconds => (("elapsed", 0), FPS),
         };
         let state = w.use_keyed_state(key, cx, |_, _| Tick { period, steps: 0 });
-        Clocks::subscribe(state.downgrade(), w, cx);
+        Clocks::subscribe(state.downgrade(), fps, w, cx);
         state.read(cx).steps / period
     }
 }
@@ -48,38 +50,55 @@ struct Tick {
 }
 
 impl Tick {
-    fn advance(&mut self, cx: &mut gpui::Context<Self>) {
-        self.steps = self.steps.wrapping_add(1);
-        if self.steps.is_multiple_of(self.period) {
+    fn advance(&mut self, fps: u32, cx: &mut gpui::Context<Self>) {
+        self.steps = self
+            .steps
+            .wrapping_add(if self.period == FPS { FPS / fps } else { 1 });
+        if fps == 1 || self.steps.is_multiple_of(self.period) {
             cx.notify();
         }
     }
 }
 
+struct Clock {
+    fps: u32,
+    listeners: HashSet<WeakEntity<Tick>>,
+    _timer: gpui::Task<()>,
+}
+
 #[derive(Default)]
-struct Clocks(HashMap<WindowId, HashSet<WeakEntity<Tick>>>);
+struct Clocks(HashMap<WindowId, Clock>);
 impl Global for Clocks {}
 
 impl Clocks {
-    fn subscribe(tick: WeakEntity<Tick>, w: &Window, cx: &mut App) {
+    fn subscribe(tick: WeakEntity<Tick>, fps: u32, w: &Window, cx: &mut App) {
         let window = w.window_handle();
         let id = window.window_id();
-        let listeners = cx.default_global::<Self>().0.entry(id).or_default();
-        if !listeners.insert(tick) || listeners.len() > 1 {
+        if let Some(clock) = cx.default_global::<Self>().0.get_mut(&id)
+            && clock.fps == fps
+        {
+            clock.listeners.insert(tick);
             return;
         }
-        cx.spawn(async move |cx| {
+        // Activation refreshes the scene. Replace the timer immediately so
+        // returning to the window never waits for a slow background tick.
+        let timer = cx.spawn(async move |cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(1000 / u64::from(FPS)))
+                    .timer(Duration::from_millis(1000 / u64::from(fps)))
                     .await;
-                let active = window.update(cx, |_, w, _| foreground(w)).unwrap_or(false);
+                let active = window.update(cx, |_, w, _| rate(w) == fps).unwrap_or(false);
                 let keep = cx.update_global::<Self, _>(|clocks, cx| {
-                    let Some(listeners) = clocks.0.get_mut(&id) else {
+                    let Some(clock) = clocks.0.get_mut(&id) else {
                         return false;
                     };
-                    listeners.retain(|weak| active && weak.update(cx, Tick::advance).is_ok());
-                    if listeners.is_empty() {
+                    if clock.fps != fps {
+                        return false;
+                    }
+                    clock.listeners.retain(|weak| {
+                        active && weak.update(cx, |tick, cx| tick.advance(fps, cx)).is_ok()
+                    });
+                    if clock.listeners.is_empty() {
                         clocks.0.remove(&id);
                         return false;
                     }
@@ -89,8 +108,15 @@ impl Clocks {
                     break;
                 }
             }
-        })
-        .detach();
+        });
+        cx.default_global::<Self>().0.insert(
+            id,
+            Clock {
+                fps,
+                listeners: HashSet::from([tick]),
+                _timer: timer,
+            },
+        );
     }
 }
 
@@ -165,5 +191,14 @@ fn count_idle_draws_for_five_seconds(cx: &mut gpui::TestAppContext) {
     cx.update(|w, _| w.refresh());
     assert_eq!(count(cx), 5 * FPS);
     cx.deactivate_window();
-    assert_eq!(count(cx), 0);
+    assert_eq!(
+        count(cx),
+        if cfg!(target_os = "linux") {
+            5
+        } else {
+            5 * FPS
+        }
+    );
+    cx.update(|w, _| w.activate_window());
+    assert_eq!(count(cx), 5 * FPS);
 }

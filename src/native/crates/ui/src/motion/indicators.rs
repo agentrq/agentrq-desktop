@@ -20,10 +20,53 @@ pub fn foreground(w: &Window) -> bool {
     w.is_window_active() && w.is_visible()
 }
 
+pub fn presented(w: &Window) -> bool {
+    #[cfg(windows)]
+    if COVERED.with(|windows| windows.borrow().contains(&w.window_handle().window_id())) {
+        return false;
+    }
+    w.is_visible()
+}
+
+#[cfg(windows)]
+thread_local! {
+    static COVERED: std::cell::RefCell<std::collections::HashSet<gpui::WindowId>> = Default::default();
+}
+
+#[cfg(windows)]
+pub fn set_covered(w: &mut Window, covered: bool) {
+    let id = w.window_handle().window_id();
+    if COVERED.with(|windows| {
+        let mut windows = windows.borrow_mut();
+        if covered {
+            windows.insert(id)
+        } else {
+            windows.remove(&id)
+        }
+    }) {
+        w.refresh();
+    }
+}
+
+pub(super) fn rate(w: &Window) -> u32 {
+    if !presented(w) {
+        0
+    } else if cfg!(target_os = "linux") && !w.is_window_active() {
+        1
+    } else {
+        FPS
+    }
+}
+
 // Decide when the element is mounted, including in a cached list. A window
 // refresh on activation or visibility change replaces the retained scene.
 #[derive(IntoElement)]
-pub struct Indicator(Svg, Option<TimedTransformation>);
+pub struct Indicator(Svg, Option<Motion>);
+
+enum Motion {
+    Spin,
+    Pulse(u64, f32),
+}
 
 impl From<Svg> for Indicator {
     fn from(svg: Svg) -> Self {
@@ -39,26 +82,31 @@ impl Styled for Indicator {
 
 impl RenderOnce for Indicator {
     fn render(self, w: &mut Window, _: &mut App) -> impl IntoElement {
-        match self.1 {
-            Some(timing) if foreground(w) => self
-                .0
-                .with_timed_transformation(timing.with_max_fps(FPS as f32)),
-            _ => self.0,
-        }
+        let fps = rate(w);
+        let Some(motion) = self.1.filter(|_| fps != 0) else {
+            return self.0;
+        };
+        // Sampling a one-second revolution once per second would look frozen.
+        let scale = u64::from(FPS / fps);
+        let timing = match motion {
+            Motion::Spin => {
+                TimedTransformation::rotation(Duration::from_secs(scale), Transformation::default())
+            }
+            Motion::Pulse(period, low) => {
+                TimedTransformation::new(Duration::from_millis(period * scale))
+                    .to(Transformation::alpha(low))
+                    .alternate()
+                    .with_easing(Easing::EaseInOut)
+            }
+        };
+        self.0
+            .with_timed_transformation(timing.with_max_fps(fps as f32))
     }
 }
 
 /// Animate an icon between the supplied minimum opacity and full opacity.
 pub fn pulse(svg: Svg, period_ms: u64, low: f32) -> Indicator {
-    Indicator(
-        svg,
-        Some(
-            TimedTransformation::new(Duration::from_millis(period_ms))
-                .to(Transformation::alpha(low))
-                .alternate()
-                .with_easing(Easing::EaseInOut),
-        ),
-    )
+    Indicator(svg, Some(Motion::Pulse(period_ms, low)))
 }
 
 /// Draw a pulsing circular status indicator.
@@ -76,13 +124,7 @@ pub fn pulse_dot(diameter: f32, color: u32) -> Indicator {
 
 /// Rotate an icon continuously while motion is enabled.
 pub fn spin(svg: Svg) -> Indicator {
-    Indicator(
-        svg,
-        Some(TimedTransformation::rotation(
-            Duration::from_secs(1),
-            Transformation::default(),
-        )),
-    )
+    Indicator(svg, Some(Motion::Spin))
 }
 
 /// Draw a loading spinner in the supplied color.
@@ -121,10 +163,10 @@ pub fn typing(color: u32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, w, cx| {
-            if !w.is_visible() || !w.content_mask().bounds.intersects(&bounds) {
+            if !presented(w) || !w.content_mask().bounds.intersects(&bounds) {
                 return;
             }
-            let moving = foreground(w) && !cx.reduce_motion();
+            let moving = !cx.reduce_motion();
             let phase = super::Cadence::Typing.phase(bounds, w, cx);
             let seconds = (phase % FPS) as f32 / FPS as f32;
             for i in 0..3 {

@@ -11,6 +11,8 @@ mod menus;
 mod panic_log;
 mod printing;
 pub use panic_log::install as install_panic_log;
+#[cfg(any(windows, test))]
+mod coverage;
 #[cfg(target_os = "linux")]
 pub mod graphics;
 mod tray;
@@ -27,6 +29,8 @@ use agentrq_desktop_core::{
     deep_link,
     notifications::{Notification, NotificationGate, SystemClock},
 };
+#[cfg(windows)]
+pub use coverage::observe_coverage;
 pub use instance::primary;
 pub use links::register_links;
 pub use menus::{Command, commands, install, menu_groups, set_menus};

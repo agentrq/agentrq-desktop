@@ -203,6 +203,8 @@ impl Desktop {
             .detach();
         // GPUI refreshes cached views on activation, but visibility (e.g.
         // another window covering this one) can change without a focus event.
+        #[cfg(windows)]
+        system::observe_coverage(w, cx, ui::motion::set_covered);
         w.observe_window_visibility(|_, w, _| w.refresh()).detach();
         cx.observe_window_activation(w, |_, w, cx| {
             if w.is_window_active() {
