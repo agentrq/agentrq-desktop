@@ -81,6 +81,12 @@ impl Desktop {
                         t.connection.busy = true;
                         t.dispatch(Command::ProbeMaintenance(server, body));
                     }
+                    Err(client::api::Error::Network(_) | client::api::Error::Timeout) => {
+                        t.toast = Some(
+                            "Could not reach the server. Check the address and your connection."
+                                .into(),
+                        )
+                    }
                     Err(err) => t.toast = Some(err.to_string()),
                 }
                 cx.notify()

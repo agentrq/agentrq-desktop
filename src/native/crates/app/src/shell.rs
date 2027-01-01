@@ -1804,6 +1804,7 @@ impl Render for Desktop {
             px(0.)
         };
         let mut frame = div().relative().flex().size_full();
+        let mut inline_error = false;
         let body = if !self.demo && !self.connection.signed {
             if let Some(login) = self.connection.login.take() {
                 let panel = cx.new(|cx| guest::Panel::sign_in(login, self.dark, w, cx));
@@ -1833,8 +1834,10 @@ impl Render for Desktop {
                     cx,
                 ))
             } else if self.connection.config.is_none() {
+                inline_error = true;
                 Some(self.server_form(p, cx))
             } else {
+                inline_error = true;
                 Some(self.sign_in(p, !compact, cx))
             }
         } else if self.demo && route.main == "V002" {
@@ -2299,9 +2302,8 @@ impl Render for Desktop {
         if let Some((path, _)) = &self.saved {
             frame = frame.child(Self::download_notice(path, height, p, cx));
         }
-        // The sign-in fields also read this message. Keep their validation
-        // state available across renders while the card counts down.
-        if let Some(message) = self.toast.as_ref() {
+        // The server and sign-in forms already announce the error inline.
+        if let Some(message) = self.toast.as_ref().filter(|_| !inline_error) {
             if !self
                 .toasts
                 .iter()

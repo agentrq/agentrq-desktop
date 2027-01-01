@@ -307,11 +307,7 @@ async fn run(
                             continue;
                         }
                         Err(e) => {
-                            let message = match e {
-                                Error::Invalid(guest::CANCELLED) => None,
-                                Error::Invalid(reason) => Some(reason.into()),
-                                _ => Some(e.to_string()),
-                            };
+                            let message = login_error(e);
                             let _ = out.send(Update::LoginEnded(message)).await;
                             continue;
                         }
@@ -485,6 +481,64 @@ fn provider_routes_are_bound_to_the_server() {
         "https://server.test/api/v1/auth/oauth2/company/login?region=eu"
     );
     assert!(provider_request(request, "https://elsewhere.test/").is_err());
+}
+fn login_error(error: Error) -> Option<String> {
+    match error {
+        Error::Invalid(guest::CANCELLED) => None,
+        Error::Invalid(reason) => Some(reason.into()),
+        Error::Network(_) | Error::Timeout => Some("Connection Error".into()),
+        Error::Http(429, _) => Some("Too many attempts. Try again later.".into()),
+        Error::Http(status, body) => Some(
+            body["error"]["message"]
+                .as_str()
+                .or_else(|| body["error"].as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(if status == 401 {
+                    "Invalid Token"
+                } else {
+                    "Sign-in failed."
+                })
+                .to_owned(),
+        ),
+        _ => Some(error.to_string()),
+    }
+}
+
+#[test]
+fn login_errors_keep_the_reason_without_the_response_envelope() {
+    use serde_json::json;
+    for (error, message) in [
+        (Error::Invalid(guest::CANCELLED), None),
+        (
+            Error::Invalid("Cancelled by server"),
+            Some("Cancelled by server"),
+        ),
+        (
+            Error::Network("request URL".into()),
+            Some("Connection Error"),
+        ),
+        (Error::Timeout, Some("Connection Error")),
+        (
+            Error::Http(401, json!({"error":"invalid root token"})),
+            Some("invalid root token"),
+        ),
+        (
+            Error::Http(403, json!({"error":{"message":"Access denied"}})),
+            Some("Access denied"),
+        ),
+        (Error::Http(401, json!({})), Some("Invalid Token")),
+        (
+            Error::Http(500, json!({"error":" "})),
+            Some("Sign-in failed."),
+        ),
+        (
+            Error::Http(429, json!({})),
+            Some("Too many attempts. Try again later."),
+        ),
+        (Error::Expired, Some("session expired")),
+    ] {
+        assert_eq!(login_error(error).as_deref(), message);
+    }
 }
 async fn login_user(
     p: &mut Profiles,
