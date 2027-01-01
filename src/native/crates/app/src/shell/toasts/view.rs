@@ -112,7 +112,8 @@ fn stack_contents(desktop: &Desktop, w: &mut Window, cx: &gpui::App) -> Vec<gpui
     })
 }
 
-const STEP: Duration = Duration::from_millis(50);
+// Each tick still replays the cached scene and presents the entire window.
+const STEP: Duration = Duration::from_millis(100);
 
 pub struct DesktopWindow(pub Entity<Desktop>);
 
@@ -315,7 +316,7 @@ fn countdown_only_draws_the_card_and_hover_holds_expiry(cx: &mut gpui::TestAppCo
         )
     });
     second(cx);
-    assert_eq!(second(cx), (0, 20));
+    assert_eq!(second(cx), (0, 10));
     cx.simulate_mouse_move(gpui::point(px(1000.), px(810.)), None, Default::default());
     // Allow the one-shot title tooltip to appear before counting idle draws.
     second(cx);
@@ -324,7 +325,7 @@ fn countdown_only_draws_the_card_and_hover_holds_expiry(cx: &mut gpui::TestAppCo
     }
     assert_eq!(desktop.read_with(cx, |d, _| d.toasts.len()), 1);
     cx.simulate_mouse_move(gpui::point(px(50.), px(80.)), None, Default::default());
-    assert_eq!(second(cx), (0, 20));
+    assert_eq!(second(cx), (0, 10));
     second(cx);
     assert!(desktop.read_with(cx, |d, _| d.toasts.is_empty()));
     assert_eq!(second(cx), (0, 0));

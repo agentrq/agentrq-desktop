@@ -28,6 +28,19 @@ pub(super) fn limited_title(s: &str) -> &str {
     s
 }
 
+pub(super) fn metrics(narrow: bool) -> (ui::editor::Inline, f32) {
+    let size = if narrow { 18. } else { 20. };
+    (
+        ui::editor::Inline {
+            size,
+            line: size * 1.25,
+            height: size * 1.25,
+            weight: FontWeight::BLACK,
+        },
+        -0.025 * size,
+    )
+}
+
 impl Desktop {
     pub(super) fn edit_title(
         &mut self,
@@ -42,12 +55,9 @@ impl Desktop {
         };
         let field = cx.new(|cx| {
             let mut editor = ui::editor::Editor::new(ui::editor::Mode::Field, "Task title", p, cx);
-            editor.inline = Some(ui::editor::Inline {
-                size: if narrow { 17. } else { 19. },
-                line: 25.,
-                height: 25.,
-                weight: FontWeight::BLACK,
-            });
+            let (style, spacing) = metrics(narrow);
+            editor.inline = Some(style);
+            editor.letter_spacing = spacing;
             editor.unframed();
             editor.set_value(&task.title, cx);
             editor.select_all(cx);
@@ -91,6 +101,15 @@ impl Desktop {
 }
 #[test]
 fn rename_window_and_input_limit_match_the_title_field() {
+    for (narrow, size) in [(true, 18.), (false, 20.)] {
+        let (style, tracking) = metrics(narrow);
+        assert_eq!(
+            (style.size, style.line, style.height),
+            (size, 1.25 * size, 1.25 * size)
+        );
+        assert_eq!(style.weight, FontWeight::BLACK);
+        assert!((tracking + size / 40.).abs() < 0.0001);
+    }
     let now = chrono::Utc::now();
     assert!(!title_open(None, now));
     let created = (now - chrono::Duration::days(7)).fixed_offset();

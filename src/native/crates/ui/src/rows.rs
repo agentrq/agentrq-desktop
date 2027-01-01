@@ -235,7 +235,7 @@ struct SpacedLine {
     spacing: f32,
 }
 
-fn space_line(line: &mut ShapedLine, spacing: f32) {
+pub(crate) fn space_line(line: &mut ShapedLine, spacing: f32) {
     // Detach the window's cached layout before moving any glyphs.
     let len = line.len();
     *line = std::mem::take(line).with_len(len);

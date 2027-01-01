@@ -63,6 +63,8 @@ pub struct View {
     /// Attachment names and server URLs belonging to the enclosing message.
     pub media: Vec<(String, String)>,
     pub conversation: bool,
+    /// Width of the enclosing page when displayed in a split pane.
+    pub container_width: Option<f32>,
     /// Use the 13px Markdown scale of the workspace memory and skill readers.
     pub workspace_document: bool,
     /// Body size override for compact panels, captions and file previews.
@@ -230,6 +232,7 @@ impl View {
             raw: Default::default(),
             zoom: Default::default(),
             conversation: false,
+            container_width: None,
             workspace_document: false,
             markdown_size: None,
             pano: false,
@@ -1133,7 +1136,20 @@ mod view_tests {
                     view.conversation = conversation;
                     One(view, Document::parse(&format!("```text\n{code}\n```")))
                 });
-                cx.run_until_parked();
+                for width in [577., 576., 420., 800.] {
+                    cx.simulate_resize(gpui::size(px(width), px(400.)));
+                    cx.update(|w, cx| w.draw(cx).clear(cx));
+                    let bounds = cx.debug_bounds("copy-button").unwrap();
+                    assert_eq!(bounds.size.width > px(32.), width > 576.);
+                    if width == 420. {
+                        cx.simulate_click(bounds.center(), Default::default());
+                        let copied = cx
+                            .read_from_clipboard()
+                            .and_then(|item| item.text())
+                            .unwrap();
+                        assert_eq!(copied.trim_end(), code);
+                    }
+                }
                 let numbers = cx.debug_bounds("code-numbers-0");
                 assert_eq!(numbers.is_some(), numbered, "{conversation} {code}");
                 let at = point(px(60.), px(65.));

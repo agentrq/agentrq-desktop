@@ -173,6 +173,19 @@ impl View {
         .child(label)
     }
 }
+// The rich toolbar follows its nearest page container (36 rem).
+#[derive(IntoElement)]
+struct CodeCopy(ui::copy::CopyButton, Option<f32>);
+
+impl RenderOnce for CodeCopy {
+    fn render(self, w: &mut Window, _: &mut App) -> impl IntoElement {
+        let width = self
+            .1
+            .unwrap_or_else(|| ui::scale::units(w.viewport_size().width));
+        self.0.when(width > 576., |b| b.caption("Copy"))
+    }
+}
+
 impl Page<'_> {
     pub(crate) fn code(
         &mut self,
@@ -269,15 +282,17 @@ impl Page<'_> {
                 },
             ))
         }
-        actions = actions.child(
+        actions = actions.child(CodeCopy(
             ui::copy::button(("copy", i), "Copy code", copy, p)
-                .caption("Copy")
-                .px(px(7.))
-                .py(px(5.))
+                .icon_size(14.)
+                .px(px(7.2))
+                .h(px(26.))
+                .font_weight(FontWeight::MEDIUM)
                 .text_size(px(12.))
                 .line_height(px(16.))
                 .text_color(rgb(p.quiet)),
-        );
+            v.container_width,
+        ));
         let actions = actions.children(expand);
         div()
             .w_full()

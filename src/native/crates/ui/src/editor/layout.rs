@@ -45,6 +45,7 @@ pub(super) fn rows(
     mode: super::Mode,
     code_face: Option<&'static str>,
     inline: Option<super::Inline>,
+    letter_spacing: f32,
     color: u32,
     w: &Window,
     cx: &App,
@@ -94,9 +95,16 @@ pub(super) fn rows(
                 underline: None,
                 strikethrough: None,
             };
-            let line = w
+            let mut line = w
                 .text_system()
                 .shape_line(part.to_string().into(), size, &[run], None);
+            // Move the glyphs before deriving caret stops and selection bounds.
+            if !multiline
+                && letter_spacing != 0.
+                && part.bytes().all(|c| c == b' ' || c.is_ascii_graphic())
+            {
+                crate::rows::space_line(&mut line, letter_spacing);
+            }
             let bidi = BidiInfo::new(part, None);
             let mut glyphs: Vec<_> = line
                 .runs

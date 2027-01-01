@@ -983,6 +983,7 @@ impl Desktop {
                 }),
             );
         }
+        let (title_style, spacing) = title::metrics(narrow);
         let rename_key = key.clone();
         let actions_key = key.clone();
         let status_key = key.clone();
@@ -1035,9 +1036,9 @@ impl Desktop {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .font_weight(FontWeight::BLACK)
-                        .text_size(px(if narrow { 18. } else { 20. }))
-                        .line_height(px(if narrow { 22.5 } else { 25. }))
+                        .font_weight(title_style.weight)
+                        .text_size(px(title_style.size))
+                        .line_height(px(title_style.line))
                         .debug_selector(|| "task-title".into())
                         .id("rename-task")
                         .role(Role::Heading)
@@ -1074,7 +1075,6 @@ impl Desktop {
                         // glyphs; any other title keeps the plain layout.
                         .map(|d| {
                             if title.is_ascii() {
-                                let spacing = if narrow { -0.45 } else { -0.5 };
                                 d.child(ui::rows::letterspaced(&title, spacing))
                             } else {
                                 d.child(title)
@@ -1832,6 +1832,7 @@ impl Desktop {
         });
         view.palette = p;
         view.conversation = true;
+        view.container_width = Some(layout.inner);
         view.palette.ink = if self.dark { 0xe4e4e7 } else { 0x1e2939 };
         // Text selected in an agent's message gets Quote and Copy.
         view.tools = !m.mine && m.metadata["type"] != "permission_request";

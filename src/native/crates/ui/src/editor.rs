@@ -63,6 +63,8 @@ pub struct Inline {
 
 pub struct Editor {
     pub inline: Option<Inline>,
+    /// Tracking for single-line ASCII labels, in logical pixels.
+    pub letter_spacing: f32,
     /// Line spacing for a framed, proportional textarea, in logical pixels.
     pub textarea_line_height: f32,
     handle: FocusHandle,
@@ -139,6 +141,7 @@ impl Editor {
             presets: vec![],
             code_face: None,
             inline: None,
+            letter_spacing: 0.,
             textarea_line_height: 22.75,
             disabled: false,
             masked: false,
@@ -787,6 +790,7 @@ impl Render for Editor {
             self.mode,
             self.code_face,
             self.inline,
+            self.letter_spacing,
             p.button,
             w,
             cx,
@@ -1291,6 +1295,7 @@ fn input_connection(cx: &mut TestAppContext) {
                     v.mode,
                     v.code_face,
                     v.inline,
+                    0.,
                     v.palette.button,
                     w,
                     cx
@@ -1312,11 +1317,26 @@ fn input_connection(cx: &mut TestAppContext) {
                 Mode::Field,
                 None,
                 v.inline,
+                0.,
                 v.palette.button,
                 w,
                 cx,
             );
             assert_eq!(shaped[0].line.font_size, px(24.));
+            let tracked = rows(
+                "Title",
+                px(300.),
+                Mode::Field,
+                None,
+                v.inline,
+                -0.5,
+                v.palette.button,
+                w,
+                cx,
+            );
+            let end = tracked[0].x(5);
+            assert_eq!(end, shaped[0].x(5) - px(2.5));
+            assert_eq!(tracked[0].hit(end), 5);
             v.inline = None;
             v.set_value("a\r\nb", cx);
             assert_eq!(v.value(), "a\nb");
