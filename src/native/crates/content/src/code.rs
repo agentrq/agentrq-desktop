@@ -108,6 +108,29 @@ pub(crate) fn pretty(lang: &str, text: &str) -> Option<Line> {
     }
     Some(highlight(lang, &result))
 }
+/// The frame around a code block or a table in a message, as the pinned
+/// `.rich-block` draws it: washes over whatever it lies on.
+pub(crate) struct Frame {
+    pub edge: Rgba,
+    pub fill: Rgba,
+    pub head: Rgba,
+    pub rule: Rgba,
+    pub label: Rgba,
+}
+pub(crate) fn frame(dark: bool) -> Frame {
+    let [edge, fill, head, rule, label] = if dark {
+        [0xffffff14, 0xffffff08, 0xffffff09, 0xffffff12, 0xffffff0f]
+    } else {
+        [0x18181b1a, 0x18181b08, 0x18181b09, 0x18181b14, 0x18181b0d]
+    };
+    Frame {
+        edge: rgba(edge),
+        fill: rgba(fill),
+        head: rgba(head),
+        rule: rgba(rule),
+        label: rgba(label),
+    }
+}
 impl View {
     /// A button that answers the agent: see [`ui::rows::once`].
     pub(crate) fn answer(
@@ -161,11 +184,14 @@ impl Page<'_> {
         let v = self.view;
         let p = v.palette;
         let dark = p.stage == ui::theme::DARK.stage;
+        let look = frame(dark);
         let modes = v.raw.clone();
         let show_raw = modes.borrow().contains(&i);
         let line = formatted.filter(|_| !show_raw).unwrap_or(raw);
         let copy = raw.text.clone();
-        let numbers = (1..=line.text.lines().count())
+        let lines = line.text.lines().count();
+        let numbered = lines > 1;
+        let numbers = (1..=lines)
             .map(|n| n.to_string())
             .collect::<Vec<_>>()
             .join("\n");
@@ -244,14 +270,14 @@ impl Page<'_> {
             .rounded(px(12.))
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(if dark { 0x303033 } else { 0xe2e2e2 }))
-            .bg(rgb(if !dark {
-                0xf8f8f8
-            } else if v.conversation {
-                0x111113
-            } else {
-                0x1f1f22
-            }))
+            .map(|d| {
+                if v.pano {
+                    d.border_color(rgb(if dark { 0x303033 } else { 0xe2e2e2 }))
+                        .bg(rgb(if dark { 0x1f1f22 } else { 0xf8f8f8 }))
+                } else {
+                    d.border_color(look.edge).bg(look.fill)
+                }
+            })
             .text_size(px(12.))
             .line_height(px(19.8))
             .child(
@@ -260,24 +286,27 @@ impl Page<'_> {
                     .items_center()
                     .justify_between()
                     .min_h(px(36.))
-                    .px(px(8.))
+                    .pl(px(10.))
+                    .pr(px(6.))
                     // GPUI clips to a rectangle, not to the frame's corners.
                     .rounded_t(px(11.))
-                    .bg(rgb(if !dark {
-                        0xf0f0f1
-                    } else if v.conversation {
-                        0x1a1a1d
-                    } else {
-                        0x27272a
-                    }))
+                    .map(|d| {
+                        if v.pano {
+                            d.bg(rgb(if dark { 0x27272a } else { 0xf0f0f1 }))
+                        } else {
+                            d.bg(look.head).border_b_1().border_color(look.rule)
+                        }
+                    })
                     .text_color(rgb(p.quiet))
                     .child(
                         div()
-                            .when(v.conversation, |d| {
+                            .when(!v.pano, |d| {
                                 d.rounded_full()
                                     .px(px(8.))
-                                    .bg(rgb(if dark { 0x27272a } else { 0xe3e3e3 }))
-                                    .text_size(px(10.))
+                                    .py(px(1.))
+                                    .bg(look.label)
+                                    .text_size(px(11.5))
+                                    .line_height(px(16.))
                                     .font_family(ui::fonts::system_mono())
                             })
                             .child(lang.to_owned()),
@@ -342,22 +371,28 @@ impl Page<'_> {
                         .id(("code", i))
                         .flex()
                         .overflow_x_scroll()
-                        .p(px(if v.conversation { 13. } else { 12. }))
-                        .gap(px(14.))
+                        .py(px(12.))
+                        .pr(px(16.))
+                        .pl(px(if numbered { 12. } else { 16. }))
+                        .gap(px(16.))
                         .whitespace_nowrap()
-                        .when(
-                            !v.conversation
-                                || show_raw && formatted.is_none() && line.text.lines().count() > 1,
-                            |d| {
-                                d.child(
-                                    div()
-                                        .font_family(ui::fonts::system_mono())
-                                        .text_color(rgb(p.muted))
-                                        .text_right()
-                                        .child(numbers),
-                                )
-                            },
-                        )
+                        // Beside the code and never in it, so that neither a
+                        // selection nor the copy button takes the numbers.
+                        .when(numbered, |d| {
+                            d.child(
+                                div()
+                                    .debug_selector(move || format!("code-numbers-{i}"))
+                                    .flex_none()
+                                    .font_family(ui::fonts::system_mono())
+                                    .text_color(if dark {
+                                        rgba(0xffffff4d)
+                                    } else {
+                                        rgba(0x18181b59)
+                                    })
+                                    .text_right()
+                                    .child(numbers),
+                            )
+                        })
                         .child(self.text(line, 400, p.ink, "\n")),
                 )
             })

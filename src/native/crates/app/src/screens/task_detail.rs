@@ -1023,7 +1023,7 @@ impl Desktop {
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::BLACK)
-                        .text_size(px(if narrow { 17. } else { 19. }))
+                        .text_size(px(if narrow { 18. } else { 20. }))
                         .line_height(px(if narrow { 22.5 } else { 25. }))
                         .debug_selector(|| "task-title".into())
                         .id("rename-task")
@@ -1057,7 +1057,16 @@ impl Desktop {
                                     )
                             },
                         )
-                        .child(title)
+                        // Letters are only moved in text without joined
+                        // glyphs; any other title keeps the plain layout.
+                        .map(|d| {
+                            if title.is_ascii() {
+                                let spacing = if narrow { -0.45 } else { -0.5 };
+                                d.child(ui::rows::letterspaced(&title, spacing))
+                            } else {
+                                d.child(title)
+                            }
+                        })
                         .into_any_element()
                 },
             )

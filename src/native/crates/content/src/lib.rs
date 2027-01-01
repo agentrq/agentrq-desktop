@@ -383,13 +383,8 @@ impl Page<'_> {
         let chat = self.view.conversation;
         let paper = self.view.pano && p.stage != ui::theme::DARK.stage;
         let dark = p.stage == ui::theme::DARK.stage;
-        let edge = if !chat {
-            p.line
-        } else if dark {
-            0x27272a
-        } else {
-            0xe0e0e0
-        };
+        let look = code::frame(dark);
+        let edge = if chat { look.rule } else { rgb(p.line) };
         let mut table = div()
             .when(paper, |d| {
                 d.rounded(px(12.))
@@ -402,8 +397,8 @@ impl Page<'_> {
                 d.rounded(px(12.))
                     .overflow_hidden()
                     .border_1()
-                    .border_color(rgb(edge))
-                    .bg(rgb(if dark { 0x111113 } else { 0xf8f8f8 }))
+                    .border_color(look.edge)
+                    .bg(look.fill)
             })
             .w_full()
             .min_w(px(widths.len() as f32 * 100.))
@@ -413,13 +408,11 @@ impl Page<'_> {
             let mut tr = div().flex().w_full().when(r == 0, |d| {
                 // GPUI clips to a rectangle, so the fill rounds its own corners
                 // inside the 1 px border.
-                d.when(chat, |d| d.rounded_t(px(11.))).bg(rgb(if !chat {
-                    p.hover
-                } else if dark {
-                    0x1a1a1d
+                d.when(chat, |d| d.rounded_t(px(11.))).bg(if chat {
+                    look.head
                 } else {
-                    0xefeff0
-                }))
+                    rgb(p.hover)
+                })
             });
             for (j, (line, width)) in row.iter().zip(&widths).enumerate() {
                 let mut td = div()
@@ -427,7 +420,7 @@ impl Page<'_> {
                     .min_w_0()
                     .px(px(0.9 * em))
                     .py(px(0.6 * em))
-                    .border_color(rgb(edge))
+                    .border_color(edge)
                     .when(j > 0, |d| d.border_l_1())
                     .when(r + 1 < rows.len(), |d| d.border_b_1());
                 td = td.child(self.text(
@@ -1125,6 +1118,32 @@ mod view_tests {
         assert!(cx.debug_bounds("selection-toolbar").is_none());
     }
 
+    #[gpui::test]
+    fn code_lines_are_numbered_outside_the_copied_text(cx: &mut TestAppContext) {
+        struct One(View, Document);
+        impl Render for One {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.1.view(&self.0))
+            }
+        }
+        for conversation in [true, false] {
+            for (code, numbered) in [("one", false), ("one\ntwo", true)] {
+                let (_, cx) = cx.add_window_view(|_, cx| {
+                    let mut view = View::new(ui::theme::DARK, Rc::new(|_, _, _| {}), cx);
+                    view.conversation = conversation;
+                    One(view, Document::parse(&format!("```text\n{code}\n```")))
+                });
+                cx.run_until_parked();
+                let numbers = cx.debug_bounds("code-numbers-0");
+                assert_eq!(numbers.is_some(), numbered, "{conversation} {code}");
+                let at = point(px(60.), px(65.));
+                cx.simulate_click(at, Default::default());
+                cx.simulate_keystrokes("ctrl-a ctrl-c");
+                let copied = cx.read_from_clipboard().and_then(|item| item.text());
+                assert_eq!(copied.as_deref().map(str::trim_end), Some(code));
+            }
+        }
+    }
     #[gpui::test]
     fn copy_takes_the_document_the_selection_is_in(cx: &mut TestAppContext) {
         struct Two(View, Document, Document);
