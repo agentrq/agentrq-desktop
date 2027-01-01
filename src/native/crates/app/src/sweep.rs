@@ -66,6 +66,21 @@ impl Data {
             .unwrap()
             .trim_start_matches("/api/v1/");
         let body = match path {
+            "organization" if state == Choices => {
+                json!({"organization":{"name":"QA","id":"qa","invitePeople":true,"people":2,"seats":4,"members":[{"userId":"u","name":"Tester","role":"admin","founder":true},{"userId":"b","name":"Robin","role":"member"}]}})
+            }
+            "workspaces/w1/skills" if state == Choices => json!({"skills":[{"name":"review"}]}),
+            "workspaces/w1/team-skills" if state == Choices => json!({"teamWorkspaces":[
+                {"id":"a","name":"Alpha","teamName":"QA"},{"id":"b","name":"Beta","teamName":"QA"},{"id":"c","name":"Gamma","teamName":"QA"}]}),
+            "teams/sample/projects" if state == Choices => json!({"projects":[
+                {"id":"sample","name":"Studio","status":"ongoing"},{"id":"other","name":"Launch","status":"ongoing"}]}),
+            "teams/sample/projects/other" if state == Choices => {
+                json!({"project":{"id":"other","name":"Launch"},"milestones":[{"id":"m","name":"Pilot"}]})
+            }
+            "teams/sample/members" if state == Choices => {
+                json!({"members":[{"you":true,"userId":"u","name":"Tester"},{"userId":"b","name":"Robin"}]})
+            }
+            "teams/sample/issue-key" if state == Choices => json!({"issueKey":"STU"}),
             "workspaces" if state == Choices => json!({"workspaces":[
                 {"id":"w1","name":"First space"},{"id":"w2","name":"Middle space"},{"id":"w3","name":"Last space"}]}),
             "events" if state == Choices => json!({"events":[
@@ -635,8 +650,13 @@ fn focus(cx: &mut VisualTestContext, tree: &Value, label: &str) -> bool {
     focus_matching(cx, tree, label, false)
 }
 fn focus_matching(cx: &mut VisualTestContext, tree: &Value, label: &str, input: bool) -> bool {
+    // A background filter may share its label with the form's select.
+    let form_select = !input
+        && nodes(tree)
+            .any(|a| a["label"] == label && a["role"] == "ComboBox" && a["value"].is_string());
     let matches = |a: &Value| {
         a["label"] == label
+            && (!form_select || a["value"].is_string())
             && a["role"].as_str().is_some_and(|r| {
                 if input {
                     r.ends_with("Input")

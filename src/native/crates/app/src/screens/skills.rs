@@ -467,6 +467,12 @@ impl Gift {
     }
 }
 impl Desktop {
+    pub(in crate::shell) fn choosing_skill_target(&self, cx: &Cx) -> bool {
+        self.work
+            .gift
+            .as_ref()
+            .is_some_and(|gift| gift.target.read(cx).is_open())
+    }
     pub(in crate::shell) fn give_skill_form(&self, p: Palette, cx: &Cx) -> Div {
         let Some(gift) = &self.work.gift else {
             return column();

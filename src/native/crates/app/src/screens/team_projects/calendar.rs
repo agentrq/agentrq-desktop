@@ -113,7 +113,10 @@ fn date_control(
         let (field, _) = p.input_editor(key, title, value, ui::editor::Mode::Field, cx);
         field.read(cx).value().trim().to_owned()
     };
-    let open = p.choices.get("calendar").is_some_and(|k| k == key);
+    // The underlying project and a milestone draft share a targetDate key.
+    // Only the inline calendar owns a version for immediate saves.
+    let open = p.choices.get("calendar").is_some_and(|k| k == key)
+        && inline == p.choices.contains_key("day-version");
     let selected = current.parse::<NaiveDate>().ok();
     let today = chrono::Local::now().date_naive();
     let day = p
@@ -151,7 +154,13 @@ fn date_control(
             }
         },
     )
-    .debug_selector(|| title.to_string())
+    .debug_selector(|| {
+        if inline {
+            title.to_string()
+        } else {
+            format!("form-{title}")
+        }
+    })
     .opener(
         open,
         cx.listener(|p, _, _, cx| {

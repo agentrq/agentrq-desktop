@@ -541,6 +541,10 @@ impl Desktop {
             .border_1()
             .border_color(rgb(p.line))
             .on_mouse_down_out(cx.listener(|this, _, w, cx| {
+                // The target list extends beyond the dialog. Let it own this click.
+                if this.popup == Some(Popup::GiveSkill) && this.choosing_skill_target(cx) {
+                    return;
+                }
                 this.close_menu(&(), w, cx);
                 this.dismiss();
             }));

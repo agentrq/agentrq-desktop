@@ -29,13 +29,20 @@ fn select(
     let tree = opener_tree(win);
     assert!(
         nodes(&tree).any(|a| a["role"] == "ListBoxOption" && a["label"] == option),
-        "{label} -> {option}: {:?}",
+        "{label} -> {option} keyboard={keyboard}: {:?}",
         names(&tree, label)
     );
     if keyboard {
-        win.simulate_keystrokes("home");
-        for _ in 0..index {
-            win.simulate_keystrokes("down");
+        if matches!(
+            label,
+            "Lead" | "Assignee" | "Parent issue" | "Milestone" | "Project"
+        ) {
+            win.simulate_input(option);
+        } else {
+            win.simulate_keystrokes("home");
+            for _ in 0..index {
+                win.simulate_keystrokes("down");
+            }
         }
         win.simulate_keystrokes("enter");
     } else {
@@ -43,7 +50,7 @@ fn select(
     }
     let tree = opener_tree(win);
     let field = nodes(&tree)
-        .find(|a| a["role"] == "ComboBox" && a["label"] == label)
+        .find(|a| a["role"] == "ComboBox" && a["label"] == label && a["value"].is_string())
         .expect(label);
     assert_eq!(field["expanded"], false, "{field}");
     assert_eq!(field["value"], option, "{field}");
@@ -234,5 +241,333 @@ fn scheduled_task_choices_reach_the_request(cx: &mut TestAppContext) {
             }
             win.update(|w, _| w.remove_window());
         }
+    }
+}
+
+#[gpui::test]
+fn project_and_issue_choices_reach_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for (path, open, save, field) in [
+        (
+            "/teams/sample/projects",
+            "New project",
+            "Create project",
+            "Name",
+        ),
+        (
+            "/teams/sample/projects/sample?tab=issues",
+            "New issue",
+            "Create issue",
+            "Title",
+        ),
+    ] {
+        for keyboard in [false, true] {
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1450.), px(1150.)));
+            h.settle(&app, win, &rx);
+            activate_named(win, open);
+            let tree = h.settle(&app, win, &rx);
+            assert!(
+                focus_matching(win, &tree, field, true),
+                "{open}: {:?}",
+                names(&tree, path)
+            );
+            win.simulate_input("Review");
+            if field == "Name" {
+                for (i, label) in [(3, "Blocked"), (0, "Backlog"), (5, "Rejected")] {
+                    select(win, "Status", label, i, keyboard);
+                }
+                select(win, "Lead", "Robin", 2, keyboard);
+                for name in ["Start date", "Target date"] {
+                    choose_day(win, name, keyboard);
+                }
+            } else {
+                select(win, "Project", "Launch", 1, keyboard);
+                h.settle(&app, win, &rx);
+                select(win, "Milestone", "Pilot", 1, keyboard);
+                select(win, "Parent issue", "ST-1 · Sample issue", 1, keyboard);
+                select(win, "Assignee", "Robin", 2, keyboard);
+            }
+            for (i, label) in [(2, "Medium"), (4, "No priority"), (0, "Urgent")] {
+                select(win, "Priority", label, i, keyboard);
+            }
+            let from = h.count();
+            activate_named(win, save);
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1, "{open}");
+            let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            assert_eq!(body["priority"], "urgent", "{body}");
+            if field == "Name" {
+                assert_eq!(body["status"], "rejected");
+                assert_eq!(body["leadUserId"], "b");
+                for name in ["startDate", "targetDate"] {
+                    assert_eq!(
+                        body[name],
+                        chrono::Local::now().date_naive().to_string(),
+                        "{body}"
+                    );
+                }
+            } else {
+                assert_eq!(body["assigneeUserId"], "b");
+                assert_eq!(body["parentId"], "i1");
+                assert_eq!(body["milestoneId"], "m");
+                assert_eq!(body["projectId"], "other");
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn launch_workspace_choices(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    let (app, win, rx) = h.open(cx, "/machines/w1#new-session", h.board().unwrap());
+    win.simulate_resize(gpui::size(px(1100.), px(700.)));
+    h.settle(&app, win, &rx);
+    for keyboard in [false, true] {
+        for (index, name) in ["First space", "Last space", "Middle space"]
+            .into_iter()
+            .enumerate()
+        {
+            open_menu(win, "Search workspaces", keyboard);
+            if keyboard {
+                for _ in 0..=index {
+                    win.simulate_keystrokes("down");
+                }
+                win.simulate_keystrokes("enter");
+            } else {
+                ui::rows::click_option(win, name);
+            }
+            let tree = opener_tree(win);
+            let field = nodes(&tree)
+                .find(|a| a["role"] == "ComboBox" && a["label"] == "Search workspaces")
+                .unwrap();
+            assert_eq!(field["value"], name);
+        }
+    }
+}
+
+fn choose_day(win: &mut VisualTestContext, name: &'static str, keyboard: bool) {
+    if keyboard {
+        let tree = opener_tree(win);
+        let label = format!("{name}: none");
+        if nodes(&tree).filter(|a| a["label"] == label).count() > 1 {
+            // From the milestone description, Tab reaches its own date,
+            // not the project date behind the dialog.
+            assert!(focus_matching(win, &tree, "Description", true));
+            win.simulate_keystrokes("tab");
+            opener_tree(win);
+            activate(win, 1);
+            opener_tree(win);
+        } else {
+            activate_named(win, &label);
+        }
+        win.simulate_keystrokes("enter");
+    } else {
+        let center = win
+            .debug_bounds(match name {
+                "Start date" => "form-Start date",
+                "Target date" => "form-Target date",
+                _ => unreachable!(),
+            })
+            .expect(name)
+            .center();
+        win.simulate_click(center, Default::default());
+        opener_tree(win);
+        open_menu(win, "Today", false);
+    }
+    let tree = opener_tree(win);
+    let title = format!("{name}: {}", chrono::Local::now().format("%b %-d, %Y"));
+    assert!(
+        nodes(&tree).any(|a| a["label"] == title),
+        "{title} {keyboard}"
+    );
+}
+
+#[gpui::test]
+fn milestone_date_reaches_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/teams/sample/projects/sample", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(1000.)));
+        h.settle(&app, win, &rx);
+        activate_named(win, "+ Add a milestone");
+        let tree = opener_tree(win);
+        assert!(focus_matching(win, &tree, "Name", true));
+        win.simulate_input("Review");
+        choose_day(win, "Target date", keyboard);
+        let from = h.count();
+        activate_named(win, "Add milestone");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        assert_eq!(calls.len(), 1);
+        let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+        assert_eq!(
+            body["targetDate"],
+            chrono::Local::now().date_naive().to_string(),
+            "{body}"
+        );
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn agent_launch_compaction(cx: &mut TestAppContext) {
+    let (_, win) = cx.add_window_view(|_, cx| {
+        cx.set_global(system::channel().0);
+        Desktop::new("/machines/m0#new-session".into(), true, false)
+    });
+    win.simulate_accessibility_activation();
+    win.simulate_resize(gpui::size(px(1280.), px(860.)));
+    search_choices(win, "Auto-compact", &["100k", "500k", "900k"]);
+}
+
+fn search_choices(win: &mut VisualTestContext, field: &'static str, options: &[&'static str]) {
+    for keyboard in [false, true] {
+        for &label in options {
+            if keyboard {
+                let tree = opener_tree(win);
+                assert!(focus(win, &tree, field));
+                win.simulate_keystrokes("down");
+            } else {
+                open_menu(win, field, false);
+            }
+            opener_tree(win);
+            win.simulate_input(label);
+            opener_tree(win);
+            if keyboard {
+                win.simulate_keystrokes("enter");
+            } else {
+                ui::rows::click_option(win, label);
+            }
+            let tree = opener_tree(win);
+            assert!(nodes(&tree).any(|a| a["label"] == field && a["value"] == label));
+        }
+    }
+}
+
+#[gpui::test]
+fn skill_destination_reaches_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/workspaces/w1/settings?tab=skills", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(960.)));
+        h.settle(&app, win, &rx);
+        activate_named(win, "Give review to the team");
+        for (i, name) in [(1, "Beta · QA"), (0, "Alpha · QA"), (2, "Gamma · QA")] {
+            select(win, "Team workspace", name, i, keyboard);
+        }
+        let from = h.count();
+        activate_named(win, "Give");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/skills/review/give"))
+            .expect("give");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["teamWorkspaceId"], "c");
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn blocker_reaches_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/new", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(960.)));
+        let tree = h.settle(&app, win, &rx);
+        assert!(focus_matching(win, &tree, "Instructions", true));
+        win.simulate_input("Review");
+        open_menu(win, "Wait for", keyboard);
+        let tree = h.settle(&app, win, &rx);
+        let rows: Vec<_> = nodes(&tree)
+            .filter(|a| a["role"] == "ListBoxOption")
+            .collect();
+        assert!(rows.len() >= 2, "{rows:?}");
+        if keyboard {
+            win.simulate_keystrokes("down enter");
+        } else {
+            let center = win.debug_bounds("blocker-option-1").unwrap().center();
+            win.simulate_mouse_move(center, None, Default::default());
+            let tree = opener_tree(win);
+            assert!(
+                nodes(&tree).any(|a| a["role"] == "ListBoxOption"
+                    && a["selected"] == true
+                    && a["label"].as_str().unwrap().starts_with("2 North")),
+                "{rows:?}"
+            );
+            win.simulate_click(center, Default::default());
+        }
+        win.simulate_keystrokes("escape");
+        let from = h.count();
+        activate_named(win, "Create task");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        let call = calls
+            .iter()
+            .find(|r| r.target.ends_with("/tasks"))
+            .expect("create task");
+        let body: Value = serde_json::from_slice(&call.body).unwrap();
+        assert_eq!(body["blockerTaskIds"], json!(["t2"]), "{body}");
+        win.update(|w, _| w.remove_window());
+    }
+}
+
+#[cfg(feature = "voice")]
+#[gpui::test]
+fn language_choices(cx: &mut TestAppContext) {
+    let (_, win) = cx.add_window_view(|_, cx| {
+        cx.set_global(system::channel().0);
+        Desktop::new("/workspaces/w0/settings?tab=input".into(), true, false)
+    });
+    win.simulate_accessibility_activation();
+    win.simulate_resize(gpui::size(px(1280.), px(860.)));
+    let items = voice::languages();
+    search_choices(
+        win,
+        "Voice Input Language",
+        &[
+            &items[items.len() / 2].1,
+            &items[0].1,
+            &items[items.len() - 1].1,
+        ],
+    );
+}
+
+#[gpui::test]
+fn organization_role_reaches_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        let (app, win, rx) = h.open(
+            cx,
+            "/settings?tab=addon-authn-organization",
+            h.board().unwrap(),
+        );
+        win.simulate_resize(gpui::size(px(1280.), px(1050.)));
+        let tree = h.settle(&app, win, &rx);
+        assert!(
+            focus_matching(win, &tree, "Invite by email", true),
+            "{:?}",
+            names(&tree, "organization")
+        );
+        win.simulate_input("qa@example.test");
+        select(win, "Role of who you invite", "Admin", 1, keyboard);
+        let from = h.count();
+        activate_named(win, "Invite");
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        assert_eq!(calls.len(), 1);
+        let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
+        assert_eq!(body["role"], "admin", "{body}");
+        win.update(|w, _| w.remove_window());
     }
 }
