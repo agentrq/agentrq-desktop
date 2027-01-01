@@ -172,21 +172,7 @@ impl Page<'_> {
         let mut actions = div().flex();
         let mut drawing = None;
         let mut expand = None;
-        if (!v.pano || pano_preview(lang, &raw.text))
-            && matches!(
-                lang,
-                "mmd"
-                    | "mermaid"
-                    | "math"
-                    | "tex"
-                    | "latex"
-                    | "katex"
-                    | "plantuml"
-                    | "dot"
-                    | "graphviz"
-                    | "d2"
-            )
-        {
+        if preview_language(lang, &raw.text, v.pano, v.workspace_document) {
             if !show_raw {
                 drawing = cached_diagram(lang, &raw.text);
             }
@@ -424,15 +410,30 @@ fn cached_diagram(lang: &str, source: &str) -> Option<Drawing> {
     })
 }
 
-fn pano_preview(lang: &str, text: &str) -> bool {
-    matches!(lang, "math" | "mermaid")
-        && !text.trim().is_empty()
-        && text.encode_utf16().count() <= 20_000
+fn preview_language(lang: &str, text: &str, pano: bool, workspace_document: bool) -> bool {
+    if lang == "math" && workspace_document {
+        return false;
+    }
+    if pano || lang == "math" {
+        return matches!(lang, "math" | "mermaid")
+            && !text.trim().is_empty()
+            && text.encode_utf16().count() <= 20_000;
+    }
+    matches!(
+        lang,
+        "mmd" | "mermaid" | "plantuml" | "dot" | "graphviz" | "d2"
+    )
 }
+
 #[::core::prelude::v1::test]
-fn pano_limits_drawings_to_supported_fences() {
-    assert!(pano_preview("math", "x"));
-    assert!(!pano_preview("math", " "));
-    assert!(!pano_preview("math", &"😀".repeat(10_001)));
-    assert!(!pano_preview("latex", "x"));
+fn only_math_fences_preview_formulas() {
+    for pano in [false, true] {
+        assert!(preview_language("math", "x", pano, false));
+        assert!(!preview_language("math", " ", pano, false));
+        assert!(!preview_language("math", &"😀".repeat(10_001), pano, false));
+        for lang in ["latex", "tex", "katex"] {
+            assert!(!preview_language(lang, "x", pano, false));
+        }
+    }
+    assert!(!preview_language("math", "x", false, true));
 }

@@ -141,23 +141,22 @@ impl Document {
         self.parse_with_breaks(source, true)
     }
     pub(crate) fn parse_with_breaks(&self, source: &str, breaks: bool) -> Self {
-        self.parse_links(source, breaks, true, &|_, _| None)
+        self.parse_links(source, breaks, &|_, _| None)
     }
     /// Allow a skill reader to resolve local links and known inline filenames.
     /// The normal URI allowlist still applies to every resolved destination.
     pub fn with_local_links(source: &str, resolve: impl Fn(&str, bool) -> Option<String>) -> Self {
-        Self::default().parse_links(source, true, true, &resolve)
+        Self::default().parse_links(source, true, &resolve)
     }
     /// Pano mounts its equation renderer over fenced math only. Dollar
     /// signs in prose (including prices) remain part of the paragraph.
     pub fn update_pano(&self, source: &str) -> Self {
-        self.parse_links(source, true, false, &|_, _| None)
+        self.update(source)
     }
     fn parse_links(
         &self,
         source: &str,
         breaks: bool,
-        dollar_math: bool,
         resolve: &dyn Fn(&str, bool) -> Option<String>,
     ) -> Self {
         if source == &*self.source {
@@ -186,13 +185,7 @@ impl Document {
         };
         for (e, r) in Parser::new_ext(
             &source[start..],
-            (if dollar_math {
-                Options::ENABLE_MATH
-            } else {
-                Options::empty()
-            }) | Options::ENABLE_TABLES
-                | Options::ENABLE_STRIKETHROUGH
-                | Options::ENABLE_TASKLISTS,
+            Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
         )
         .into_offset_iter()
         {
@@ -289,16 +282,6 @@ impl Document {
                 }
                 Event::Text(s) => block.line.prose(&s, &style),
                 Event::Html(s) | Event::InlineHtml(s) => block.line.push(&s, &style),
-                Event::InlineMath(s) | Event::DisplayMath(s) => {
-                    if matches!(block.kind, Kind::Table(_)) {
-                        block.line.push(&s, &style)
-                    } else {
-                        flush(&mut block, origin, &mut blocks);
-                        block.kind = Kind::Code("math".into());
-                        block.line = crate::code::highlight("math", &s);
-                        flush(&mut block, origin, &mut blocks);
-                    }
-                }
                 Event::Code(s) => block.line.push(
                     &s,
                     &Style {
@@ -372,9 +355,10 @@ fn rich() {
 #[test]
 fn formula_source() {
     let d = Document::parse("before $x^2$ after\n\n```mermaid\nA --> B\n```");
-    assert_eq!(d.blocks[1].1.line.text, "x^2");
-    assert!(matches!(&d.blocks[3].1.kind,Kind::Code(lang) if lang=="mermaid"));
-    assert_eq!(d.blocks[3].1.line.text, "A --> B");
+    assert_eq!(d.blocks.len(), 2);
+    assert_eq!(d.blocks[0].1.line.text, "before $x^2$ after");
+    assert!(matches!(&d.blocks[1].1.kind,Kind::Code(lang) if lang=="mermaid"));
+    assert_eq!(d.blocks[1].1.line.text, "A --> B");
 }
 
 #[test]
@@ -429,11 +413,77 @@ fn local_links_are_opt_in_and_checked() {
 }
 
 #[test]
-fn pano_math_requires_a_fence() {
+fn math_requires_a_fence() {
     let source = "Cost $5 and $7, $x$ and $$y$$.\n\n```math\nx^2\n```";
-    let doc = Document::default().update_pano(source);
+    for doc in [
+        Document::parse(source),
+        Document::default().update_pano(source),
+        Document::default().parse_with_breaks(source, false),
+    ] {
+        assert_eq!(doc.blocks.len(), 2);
+        assert_eq!(doc.blocks[0].1.line.text, "Cost $5 and $7, $x$ and $$y$$.");
+        assert_eq!(doc.blocks[1].1.kind, Kind::Code("math".into()));
+        assert_eq!(doc.blocks[1].1.line.text, "x^2");
+    }
+}
+
+#[test]
+fn prices_stay_in_the_paragraph_while_streaming() {
+    let source = "You still pay **$0** on January 14 ($700 minus $700).";
+    let partial = Document::parse("You still pay **$0** on January 14 ($7");
+    assert_eq!(partial.blocks.len(), 1);
+    assert_eq!(
+        partial.blocks[0].1.line.text,
+        "You still pay $0 on January 14 ($7"
+    );
+    let doc = partial.update(source);
+    assert_eq!(doc.blocks, Document::parse(source).blocks);
+    assert_eq!(doc.blocks.len(), 1);
+    let block = &doc.blocks[0].1;
+    assert_eq!(block.kind, Kind::Body);
+    let line = &block.line;
+    assert_eq!(
+        line.text,
+        "You still pay $0 on January 14 ($700 minus $700)."
+    );
+    assert_eq!(
+        line.runs
+            .iter()
+            .filter(|(_, style)| style.bold)
+            .map(|(range, _)| &line.text[range.clone()])
+            .collect::<String>(),
+        "$0"
+    );
+}
+
+#[test]
+fn dollar_signs_are_literal() {
+    for text in [
+        "Pay $1",
+        "Pay $1 or $2",
+        "Pay $1, $2 or $3",
+        "Use $$ here and $$ there",
+    ] {
+        for doc in [
+            Document::parse(text),
+            Document::with_local_links(text, |_, _| None),
+        ] {
+            assert_eq!(doc.blocks.len(), 1);
+            assert_eq!(doc.blocks[0].1.kind, Kind::Body);
+            assert_eq!(doc.blocks[0].1.line.text, text);
+        }
+    }
+}
+
+#[test]
+fn prices_in_lists_links_and_tables() {
+    let doc =
+        Document::parse("- $1 or [$2](https://example.org)\n\n| Price |\n|---|\n| $3 to $4 |");
     assert_eq!(doc.blocks.len(), 2);
-    assert_eq!(doc.blocks[0].1.line.text, "Cost $5 and $7, $x$ and $$y$$.");
-    assert_eq!(doc.blocks[1].1.kind, Kind::Code("math".into()));
-    assert_eq!(doc.blocks[1].1.line.text, "x^2");
+    let line = &doc.blocks[0].1.line;
+    assert_eq!(line.text, "- $1 or $2");
+    assert!(line.runs.iter().any(|(range, style)| style.link.as_deref()
+        == Some("https://example.org")
+        && &line.text[range.clone()] == "$2"));
+    assert!(matches!(&doc.blocks[1].1.kind, Kind::Table(rows) if rows[1][0].text == "$3 to $4"));
 }

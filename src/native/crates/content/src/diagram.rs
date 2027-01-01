@@ -29,7 +29,7 @@ pub fn raster(language: &str, source: &str) -> Option<Vec<u8>> {
             }
             svg
         }
-        "math" | "latex" | "tex" | "katex" => {
+        "math" => {
             let font = latex_rust::MathFont::stix_two_math().ok()?;
             // Fenced math is already in display mode. Bare dollar signs
             // are literal, including a second pair wrapped around a formula.
@@ -66,15 +66,15 @@ pub fn raster(language: &str, source: &str) -> Option<Vec<u8>> {
 #[test]
 fn diagrams_are_pixels_or_source() {
     for (lang, s) in [
-        ("tex", r"\frac{x^2}{2}"),
+        ("math", r"\frac{x^2}{2}"),
         ("mermaid", "flowchart LR\n A[Start] --> B{Done}"),
     ] {
         let png = raster(lang, s).unwrap_or_else(|| panic!("{lang}"));
         assert!(png.starts_with(b"\x89PNG"));
     }
     assert!(raster("d2", "a -> b").is_none());
-    assert!(raster("tex", &"x".repeat(65537)).is_none());
-    assert!(raster("tex", "").is_none());
+    assert!(raster("math", &"x".repeat(65537)).is_none());
+    assert!(raster("math", "").is_none());
 }
 
 #[test]
@@ -116,4 +116,5 @@ fn dollars_in_a_fence_are_visible_once() {
     assert_eq!(escape_dollars(r"$$a$$ + \$5"), r"\$\$a\$\$ + \$5");
     assert!(raster("math", r"\frac{1}{2}").is_some());
     assert!(raster("math", "$$a$$").is_some());
+    assert!(raster("tex", "x").is_none());
 }
