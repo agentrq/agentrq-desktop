@@ -510,7 +510,7 @@ impl Desktop {
                     if let Some(t) = d.threads.get_mut(&k) {
                         t.ticking = false;
                         if t.restart.is_none()
-                            && t.confirming.is_none()
+                            && t.confirming.as_ref().and_then(|v| v.upgrade()).is_none()
                             && t.session_action.is_none()
                             && t.silence.as_ref().is_some_and(|s| !s.session.is_empty())
                         {
@@ -3270,6 +3270,32 @@ fn silence_only_applies_to_the_named_active_agent_task() {
     b.spaces[0].connected = false;
     assert!(unanswered(&b, &key).is_none());
 }
+fn unanswered_prompt(name: &str, restart: bool) -> (&'static str, String) {
+    let cut = "Whatever it is doing is cut off, and its terminal is not kept.";
+    if restart {
+        (
+            "Start the agent again",
+            format!(
+                "{name} stops now and starts again as a new session. {cut} The task and its messages are kept; what the agent had in its head is not."
+            ),
+        )
+    } else {
+        ("Stop this session", format!("{name} stops now. {cut}"))
+    }
+}
+
+#[test]
+fn unanswered_stop_and_restart_explain_what_is_kept() {
+    let (title, body) = unanswered_prompt("The agent", false);
+    assert_eq!(title, "Stop this session");
+    assert!(body.starts_with("The agent stops now.") && body.ends_with("terminal is not kept."));
+    let (title, body) = unanswered_prompt("Claude Code", true);
+    assert_eq!(title, "Start the agent again");
+    assert!(
+        body.starts_with("Claude Code stops now and starts again")
+            && body.contains("messages are kept")
+    );
+}
 impl Desktop {
     fn no_answer(&mut self, key: &Key, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
         use client::routes as r;
@@ -3282,7 +3308,12 @@ impl Desktop {
         if state.silence != current {
             state.silence = current.clone();
             state.restart = None;
-            state.confirming = None;
+            state.session_kind.clear();
+            if let Some(dialog) = state.confirming.take().and_then(|v| v.upgrade())
+                && self.commands.as_ref() == Some(&dialog)
+            {
+                self.commands = None;
+            }
             state.session_action = None;
             if let Some(check) = current.clone() {
                 if !check.session.is_empty() && !self.demo {
@@ -3301,8 +3332,9 @@ impl Desktop {
                                 && session.id.as_ref() == expected.as_ref().map(|v| &v.session)
                                 && session.workspace_id.as_ref() == Some(&k.space)
                                 && session.machine_id.is_some_and(|s| !s.is_empty())
-                                && session.kind.is_some_and(|s| !s.is_empty())
+                                && let Some(kind) = session.kind.filter(|s| !s.is_empty())
                             {
+                                state.session_kind = kind;
                                 state.restart = Some(r::TerminalSize {
                                     rows: session.rows,
                                     cols: session.cols,
@@ -3333,85 +3365,83 @@ impl Desktop {
                 16.5,
                 if self.dark { 0xfdc700 } else { 0xa65f00 },
             ));
-        if let Some(action) = state.confirming {
-            let k = key.clone();
-            notice=notice.child(text(if action=="Start again"{"This agent stops now and starts again as a new session. Whatever it is doing is cut off, and its terminal is not kept. The task and its messages are kept; what the agent had in its head is not."}else{"This agent stops now. Whatever it is doing is cut off, and its terminal is not kept."},12.,18.,p.button))
-                .child(button("cancel-session","Cancel",p,cx,move|t,_,_|if let Some(thread)=t.threads.get_mut(&k){thread.confirming=None}).child("Cancel"));
-        }
+        let name = if state.session_kind == "claude-code" {
+            "Claude Code"
+        } else {
+            "The agent"
+        };
         for action in ["Interrupt (Esc)", "Stop", "Start again"] {
-            if state.confirming.is_some_and(|a| a != action) {
-                continue;
-            }
             let k = key.clone();
             let expected = silence.clone();
             let disabled = busy
                 || silence.session.is_empty()
                 || action == "Start again" && state.restart.is_none();
+            let run = move |t: &mut Desktop, cx: &mut Context<Desktop>| {
+                if unanswered(&t.board, &k).as_ref() != Some(&expected) || !t.team().is_empty() {
+                    return;
+                }
+                let Some(thread) = t.threads.get_mut(&k) else {
+                    return;
+                };
+                if thread.session_action.is_some() || thread.silence.as_ref() != Some(&expected) {
+                    return;
+                }
+                thread.session_action = Some(action);
+                let size = thread.restart.clone();
+                let session = expected.session.clone();
+                let done = k.clone();
+                let check = expected.clone();
+                boards::run(
+                    t.profile.clone(),
+                    cx,
+                    move |api| async move {
+                        match action {
+                            "Stop" => {
+                                r::delete_sessions_id(&session).send(&api).await?;
+                                Ok("Asked the machine to stop this agent")
+                            }
+                            "Start again" => {
+                                r::post_sessions_id_restart(
+                                    &session,
+                                    &size.ok_or(client::api::Error::Invalid("Missing session"))?,
+                                )
+                                .send(&api)
+                                .await?;
+                                Ok("Agent started again")
+                            }
+                            _ => {
+                                r::post_sessions_id_interrupt(&session).send(&api).await?;
+                                Ok("Asked the machine to send Esc")
+                            }
+                        }
+                    },
+                    move |t, result, _| {
+                        if let Some(thread) = t.threads.get_mut(&done)
+                            && thread.silence.as_ref() == Some(&check)
+                        {
+                            thread.session_action = None
+                        }
+                        t.toast = Some(result.map(String::from).unwrap_or_else(|e| e.to_string()));
+                    },
+                );
+                cx.notify()
+            };
+            let target = key.clone();
             notice = notice.child(ui::forms::Action::Secondary.render(
                 format!("no-answer-{action}"),
                 action,
                 p,
                 disabled,
-                cx.listener(move |t, _, _, cx| {
-                    if unanswered(&t.board, &k).as_ref() != Some(&expected) || !t.team().is_empty()
-                    {
+                cx.listener(move |t, _, w, cx| {
+                    if action == "Interrupt (Esc)" {
+                        run(t, cx);
                         return;
                     }
-                    let Some(thread) = t.threads.get_mut(&k) else {
-                        return;
-                    };
-                    if thread.session_action.is_some() || thread.silence.as_ref() != Some(&expected)
-                    {
-                        return;
+                    let (title, body) = unanswered_prompt(name, action == "Start again");
+                    t.ask(title, body, action, p, w, cx, run.clone());
+                    if let Some(thread) = t.threads.get_mut(&target) {
+                        thread.confirming = t.commands.as_ref().map(|dialog| dialog.downgrade());
                     }
-                    if action != "Interrupt (Esc)" && thread.confirming != Some(action) {
-                        thread.confirming = Some(action);
-                        cx.notify();
-                        return;
-                    }
-                    thread.confirming = None;
-                    thread.session_action = Some(action);
-                    let size = thread.restart.clone();
-                    let session = expected.session.clone();
-                    let done = k.clone();
-                    let check = expected.clone();
-                    boards::run(
-                        t.profile.clone(),
-                        cx,
-                        move |api| async move {
-                            match action {
-                                "Stop" => {
-                                    r::delete_sessions_id(&session).send(&api).await?;
-                                    Ok("Asked the machine to stop this agent")
-                                }
-                                "Start again" => {
-                                    r::post_sessions_id_restart(
-                                        &session,
-                                        &size.ok_or(client::api::Error::Invalid(
-                                            "Missing session",
-                                        ))?,
-                                    )
-                                    .send(&api)
-                                    .await?;
-                                    Ok("Agent started again")
-                                }
-                                _ => {
-                                    r::post_sessions_id_interrupt(&session).send(&api).await?;
-                                    Ok("Asked the machine to send Esc")
-                                }
-                            }
-                        },
-                        move |t, result, _| {
-                            if let Some(thread) = t.threads.get_mut(&done)
-                                && thread.silence.as_ref() == Some(&check)
-                            {
-                                thread.session_action = None
-                            }
-                            t.toast =
-                                Some(result.map(String::from).unwrap_or_else(|e| e.to_string()));
-                        },
-                    );
-                    cx.notify()
                 }),
             ));
         }
