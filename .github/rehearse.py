@@ -4,7 +4,10 @@ import base64, hashlib, http.server, json, os, pathlib, shutil, ssl, subprocess
 import sys, threading, time, traceback
 
 P = pathlib.Path
-run = subprocess.run
+def run(args, **kwargs):
+    print('running',args[0],flush=True)
+    kwargs.setdefault('timeout',35)
+    return subprocess.run(args,**kwargs)
 mac = sys.platform == 'darwin'
 win = sys.platform == 'win32'
 linux = sys.platform == 'linux'
@@ -110,7 +113,10 @@ def certs():
     if mac:
         run(['sudo','security','add-trusted-cert','-d','-r','trustRoot','-k','/Library/Keychains/System.keychain','ca.crt'],check=True)
     if win:
-        run(['certutil','-user','-addstore','Root','ca.crt'],check=True)
+        # A user-root import can block behind a Windows consent dialog.
+        # This is the disposable hosted VM's temporary local trust store.
+        assert os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+        run(['certutil','-f','-addstore','Root','ca.crt'],check=True)
 
 def seed(base):
     base.mkdir(parents=True,exist_ok=True)
@@ -174,6 +180,7 @@ def desktop():
     exe = app/'Contents/MacOS/agentrq-tauri' if mac else local/'AgentRQ/agentrq-tauri.exe'
     assert not prev.exists() and not native.exists() and not exe.exists()
     def install():
+        print('install',stage,flush=True)
         if mac:
             run(['ditto',bundle/'macos/AgentRQ.app',app],check=True)
         else:
@@ -208,6 +215,8 @@ Get-Process -Name agentrq-tauri -ErrorAction Ignore | Select-Object Id,Path,Main
 """])
     certs()
     serve()
+    run(['curl.exe','--fail','--max-time','8',url+'/latest-tauri.json'])
+    events.clear()
     seed(prev)
     install()
     identity()
@@ -230,10 +239,21 @@ Get-Process -Name agentrq-tauri -ErrorAction Ignore | Select-Object Id,Path,Main
             time.sleep(3)
             check('unchanged executable',digest(exe)==old)
     stage = 'next'
-    changed = wait(lambda:exe.is_file() and digest(exe) not in (None,old),65)
+    def replaced():
+        try:
+            return exe.is_file() and digest(exe) not in (None,old)
+        except OSError:
+            return False
+    changed = wait(replaced,65)
     check('replaced executable',changed)
     time.sleep(7)
     identity()
+    if not changed and win:
+        print('check direct NSIS migration separately')
+        run([next(assets.glob('*.exe')).resolve(),'/S'],timeout=150,check=True)
+        changed = digest(exe) not in (None,old)
+        check('manual NSIS replacement',changed)
+        identity()
     if changed:
         if not any(e[0]=='next' for e in events):
             print('launching installed replacement explicitly')

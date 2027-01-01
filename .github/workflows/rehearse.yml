@@ -2,7 +2,7 @@
 name: Desktop upgrade rehearsal
 on:
   push:
-    branches: [test/desktop-upgrade]
+    branches: [test/desktop-upgrade-windows]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-latest, arch: arm64, bundles: 'app,dmg'}
           - {os: windows-latest, arch: x64, bundles: nsis}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 145
@@ -65,7 +64,11 @@ jobs:
           node package.mjs ${{ matrix.arch }} --bundle
           node scripts/collect-artifacts.mjs --manifest --dir target/packages --tag v1.2.0
       - name: Exercise installed copies
-        run: python3 -u new/.github/rehearse.py
+        timeout-minutes: 15
+        run: |
+          mkdir -p evidence
+          python3 -u new/.github/rehearse.py 2>&1 | tee evidence/test.txt
+          exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
