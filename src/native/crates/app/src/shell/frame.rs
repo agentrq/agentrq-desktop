@@ -480,11 +480,29 @@ impl Desktop {
                                 14.,
                                 p.stage,
                             ))
-                            .child(if self.menu {
-                                "Close"
-                            } else {
-                                "Menu"
-                            }),
+                            .child(if self.menu { "Close" } else { "Menu" })
+                            .when_some(
+                                self.menu_organization(cx),
+                                |d, name| {
+                                    d.child(div().w(px(1.)).h(px(12.)).bg(rgba(if self.dark {
+                                        0x00000033
+                                    } else {
+                                        0xffffff40
+                                    })))
+                                    .child(
+                                        div()
+                                            .max_w(px(160.))
+                                            .truncate()
+                                            .font_weight(FontWeight::NORMAL)
+                                            .text_color(rgba(if self.dark {
+                                                0x00000099
+                                            } else {
+                                                0xffffffb3
+                                            }))
+                                            .child(name.to_owned()),
+                                    )
+                                },
+                            ),
                         ),
                 )
             }

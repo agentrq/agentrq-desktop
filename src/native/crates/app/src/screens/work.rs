@@ -1199,7 +1199,6 @@ fn warning(
         );
     }
     let (title, submit) = match key.as_str() {
-        "move-workspace" => ("Move this workspace?", label),
         "archive" => ("Archive Workspace", label),
         "purge" => ("Purge Workspace", label),
         "reset" => ("Reset Workspace ID", label),
@@ -1233,6 +1232,11 @@ fn warning(
             run(t, cx)
         },
     );
+    show_confirmation(t, title, content, p);
+    div()
+}
+
+fn show_confirmation(t: &Desktop, title: &'static str, content: Div, p: Palette) {
     t.work.confirmation.set(Some(
         div()
             .flex()
@@ -1257,7 +1261,6 @@ fn warning(
                     .child(content),
             )),
     ));
-    div()
 }
 impl Desktop {
     pub(super) fn cancel_work_confirmation(&mut self) {

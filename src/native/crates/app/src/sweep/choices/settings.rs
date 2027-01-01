@@ -1401,7 +1401,9 @@ fn organization_move_needs_confirmation_and_keeps_a_refused_workspace(cx: &mut T
         let (app, win, rx) = h.open(cx, path, h.board().unwrap());
         win.simulate_resize(gpui::size(px(1280.), px(1100.)));
         h.settle(&app, win, &rx);
-        select(win, "Move to another organization", "South", 0, reject);
+        win.update(|_, cx| assert_eq!(app.read(cx).menu_organization(cx), Some("North")));
+        let label = "Move to another organization";
+        select(win, label, "South", 0, reject);
         let from = h.count();
         activate_named(win, "Move workspace");
         activate_named(win, "Cancel");
@@ -1428,6 +1430,10 @@ fn organization_move_needs_confirmation_and_keeps_a_refused_workspace(cx: &mut T
             assert_eq!(calls.len(), 1);
             assert!(nodes(&tree).any(|a| a["role"] == "Alert" && a["label"] == "Access denied."));
             win.update(|_, cx| assert_eq!(app.read(cx).path, path));
+            assert!(nodes(&tree).any(|a| a["label"] == label && a["value"] == "South"));
+            select(win, label, "South", 0, false);
+            assert!(!nodes(&opener_tree(win)).any(|a| a["label"] == "Access denied."));
+            assert_eq!(writes(&h, from).len(), 1);
         } else {
             assert_eq!(calls.len(), 2);
             assert!(calls[1].target.ends_with("/auth/refresh/account"));

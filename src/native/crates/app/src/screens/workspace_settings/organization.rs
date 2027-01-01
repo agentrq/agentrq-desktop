@@ -34,6 +34,25 @@ pub(super) fn check(t: &mut Desktop, cx: &mut Cx) {
     );
 }
 
+impl Desktop {
+    fn current_place<'a>(&'a self, cx: &'a gpui::App) -> &'a str {
+        cx.try_global::<terminal::SessionClient>()
+            .and_then(|a| a.0.page_account())
+            .unwrap_or(&self.connection.user)
+    }
+
+    pub(in crate::shell) fn menu_organization(&self, cx: &gpui::App) -> Option<&str> {
+        let places = self.work.places.as_deref().filter(|v| v.len() > 1)?;
+        let here = self.current_place(cx);
+        places
+            .iter()
+            .find(|a| a.account_id.as_deref() == Some(here))?
+            .name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+    }
+}
+
 fn choices(places: &[r::Workplace], here: &str) -> Vec<Choice> {
     if here.is_empty() || !places.iter().any(|a| a.account_id.as_deref() == Some(here)) {
         return Vec::new();
@@ -152,10 +171,7 @@ pub(super) fn render(t: &mut Desktop, id: &str, workspace: &Value, p: Palette, c
             p,
         );
     }
-    let here = cx
-        .try_global::<terminal::SessionClient>()
-        .and_then(|a| a.0.page_account())
-        .unwrap_or(&t.connection.user);
+    let here = t.current_place(cx);
     let items = choices(t.work.places.as_deref().unwrap_or_default(), here);
     let account = t.work.get("destination").to_owned();
     let target = items
@@ -169,8 +185,11 @@ pub(super) fn render(t: &mut Desktop, id: &str, workspace: &Value, p: Palette, c
     } else {
         let picker = t.work.organization_picker.get_or_insert_with(|| {
             let picker = cx.new(|cx| {
-                Select::new(SelectKind::Select, label, items, &account, p, cx)
-                    .placeholder("Choose an organization")
+                let mut field = Select::new(SelectKind::Select, label, items, &account, p, cx)
+                    .paired_arrows()
+                    .placeholder("Choose an organization");
+                field.field_weight = FontWeight::NORMAL;
+                field
             });
             cx.subscribe(&picker, |t, _, pick: &Picked, cx| {
                 t.work.set("destination", &pick.0);
@@ -180,14 +199,22 @@ pub(super) fn render(t: &mut Desktop, id: &str, workspace: &Value, p: Palette, c
             .detach();
             picker
         });
+        let invalid = !t.work.error.is_empty();
+        picker.update(cx, |picker, cx| picker.set_invalid(invalid, cx));
         form = form.child(picker.clone());
     }
     if !t.work.error.is_empty() {
         form = form.child(
-            text(t.work.error.clone(), 12., 18., 0xef4444)
-                .id("move-error")
-                .role(gpui::Role::Alert)
-                .aria_label(t.work.error.clone()),
+            text(
+                t.work.error.clone(),
+                11.,
+                17.,
+                if t.dark { 0xff6467 } else { 0xe7000b },
+            )
+            .font_weight(FontWeight::BOLD)
+            .id("move-error")
+            .role(gpui::Role::Alert)
+            .aria_label(t.work.error.clone()),
         );
     }
     let disabled = target.is_none() || t.work.saving || t.connection.leaving;
@@ -202,26 +229,51 @@ pub(super) fn render(t: &mut Desktop, id: &str, workspace: &Value, p: Palette, c
         }),
     );
     let help = "The workspace goes with its tasks, messages, files, memory and forks, and is no longer in this organization. As here, only you see it there until you share it with a team.";
-    let mut body = column()
+    let body = column()
         .gap(px(24.))
-        .child(form.child(hint(help, p)))
+        .child(form.child(hint(help, p).pb(px(1.))))
         .child(row().justify_end().child(button));
     if let Some(name) = target
         && t.work.get("confirm") == "move-workspace"
     {
         let workspace = id.to_owned();
-        let message = format!(
-            "It moves to {name} with its forks.\n\nWhat belongs to this organization stays here: its machine, skills, Pano docs, event triggers, workflow steps, Slack channel, Git Sync, shared websites, teams and projects. Moving it back does not bring these back.\n\nAfterwards, connect its agent again and turn its browser notifications on again. Tasks its agent is working on start over."
-        );
-        body = body.child(warning(
-            t,
-            "move-workspace",
-            LABEL,
-            message,
-            p,
-            cx,
-            move |t, cx| submit(t, workspace.clone(), account.clone(), cx),
-        ));
+        use ui::confirmation::{Confirmation, Variant};
+        let title = "Move this workspace?";
+        let intro = "It moves to ";
+        let target = gpui::StyledText::new(format!("{intro}{name} with its forks."))
+            .with_highlights([(
+                intro.len()..intro.len() + name.len(),
+                gpui::HighlightStyle {
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    color: Some(rgb(if t.dark { 0xffffff } else { 0 }).into()),
+                    ..Default::default()
+                },
+            )]);
+        let message = column().gap(px(15.))
+            .child(div().child(target))
+            .child(div().child("What belongs to this organization stays here: its machine, skills, Pano docs, event triggers, workflow steps, Slack channel, Git Sync, shared websites, teams and projects. Moving it back does not bring these back."))
+            .child(div().child("Afterwards, connect its agent again and turn its browser notifications on again. Tasks its agent is working on start over."));
+        let content = Confirmation::new(Variant::Danger, title, p, t.work.compact)
+            .heading(ui::typography::Style::Dialog.text(title, p))
+            .icon(icon(
+                r#"<path stroke-width="2" d="M3 12h18m-4-4 4 4-4 4"/>"#,
+                20.,
+                if t.dark { 0xff6467 } else { 0xe7000b },
+            ))
+            .prompt(
+                message,
+                LABEL,
+                t.work.saving,
+                cx,
+                |t, _| t.work.set("confirm", ""),
+                move |t, cx| {
+                    if t.work.get("confirm") == "move-workspace" {
+                        t.work.set("confirm", "");
+                        submit(t, workspace.clone(), account.clone(), cx);
+                    }
+                },
+            );
+        show_confirmation(t, title, content, p);
     }
     body
 }

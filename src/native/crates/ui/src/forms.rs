@@ -1033,6 +1033,9 @@ pub struct Select {
     placeholder: Option<&'static str>,
     compact: bool,
     paired_arrows: bool,
+    invalid: bool,
+    /// Weight of a full-sized form field value.
+    pub field_weight: FontWeight,
     /// The text size of a select drawn as its value alone.
     bare: Option<f32>,
     kind: SelectKind,
@@ -1074,6 +1077,8 @@ impl Select {
         Self {
             compact: false,
             paired_arrows: false,
+            invalid: false,
+            field_weight: FontWeight::MEDIUM,
             placeholder: None,
             bare: None,
             kind,
@@ -1098,6 +1103,13 @@ impl Select {
     pub fn placeholder(mut self, text: &'static str) -> Self {
         self.placeholder = Some(text);
         self
+    }
+    /// Flag a rejected selection until the field is changed or resubmitted.
+    pub fn set_invalid(&mut self, invalid: bool, cx: &mut Context<Self>) {
+        if self.invalid != invalid {
+            self.invalid = invalid;
+            cx.notify();
+        }
     }
     /// Use the compact trigger layout.
     pub fn compact(mut self) -> Self {
@@ -1286,12 +1298,28 @@ impl Render for Select {
                         .gap(px(8.))
                 })
                 .when(form_field, |d| d.pr(px(14.)))
-                .when(focused, |d| {
+                .when(focused && !self.invalid, |d| {
                     d.border_color(rgb(if dark { 0xd4d4d8 } else { 0x101828 }))
                         .shadow(crate::theme::ring(
                             if dark { 0xffffff1a } else { 0x1018281a },
                             2.,
                         ))
+                })
+                .when(self.invalid, |d| {
+                    let edge = match (focused, dark) {
+                        (true, true) => 0xff6467,
+                        (true, false) => 0xe7000b,
+                        (false, true) => 0xb2262b,
+                        (false, false) => 0xfb2c36,
+                    };
+                    d.a11y_synthetic_children(crate::rows::invalid)
+                        .border_color(rgb(edge))
+                        .when(focused, |d| {
+                            d.shadow(crate::theme::ring(
+                                if dark { 0xfb2c3633 } else { 0xfb2c3626 },
+                                2.,
+                            ))
+                        })
                 })
                 .when(self.kind == SelectKind::Agent, |d| {
                     d.child(icon(AGENT, 16., p.quiet))
@@ -1309,7 +1337,7 @@ impl Render for Select {
                         if self.bare.is_some() { 15. } else { 20. },
                         p.ink,
                     )
-                    .when(form_field, |d| d.font_weight(FontWeight::MEDIUM))
+                    .when(form_field, |d| d.font_weight(self.field_weight))
                     .when(self.compact, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .when(self.bare.is_some(), |d| d.font_weight(FontWeight::NORMAL))
                     .when(self.bare.is_none(), |d| d.flex_1().truncate()),
