@@ -4,9 +4,12 @@
 
 //! V027 · One draft for the parent form. Only its delivery target changes.
 use super::*;
+use crate::shell::preferences::AccountClock;
 use chrono::Datelike;
 use chrono::{Local, TimeZone, Timelike};
-use ui::forms::{Choice, Schedule, SegmentStyle, Select, SelectKind, segmented};
+use ui::forms::{
+    Choice, ClockInput, Clocked, Schedule, SegmentStyle, Select, SelectKind, segmented,
+};
 use ui::tooltip::{Hint, Side};
 pub(super) const CHOICE: [(&str, &str); 4] = [
     ("Agent", "chosenAgent"),
@@ -120,16 +123,27 @@ fn frequency_line(
     };
     Some(format!("{minute} {tail}"))
 }
+/// The date and time typed for one run. A date picked before a time starts
+/// at midnight.
+fn one_time_value(date: &str, time: &str) -> String {
+    let time = if time.is_empty() { "00:00" } else { time };
+    format!("{date}T{time}")
+}
+#[test]
+fn a_date_alone_starts_at_midnight() {
+    assert_eq!(one_time_value("2027-01-02", ""), "2027-01-02T00:00");
+    assert_eq!(one_time_value("2027-01-02", "09:30"), "2027-01-02T09:30");
+    assert_eq!(one_time_value("", ""), "T00:00");
+}
 fn schedule_line(t: &Desktop, original: &Value, cx: &Cx) -> Option<String> {
     let saved = string(original, "cronSchedule");
     let form = base(&t.path);
     match t.work.get("schedule-mode") {
         "none" => Some(String::new()),
         "onetime" => {
-            let raw = format!(
-                "{}T{}",
-                t.work.value("Launch date", cx),
-                t.work.value("Launch time", cx)
+            let raw = one_time_value(
+                &t.work.value("Launch date", cx),
+                &t.work.value("Launch time", cx),
             );
             let date = chrono::NaiveDateTime::parse_from_str(&raw, "%Y-%m-%dT%H:%M").ok()?;
             if strategy(saved) == "onetime"
@@ -419,7 +433,14 @@ fn save(t: &mut Desktop, root: String, target: String, edit: String, mut body: V
         cx,
     )
 }
+/// Sends the form. What it refuses is said in a toast, as the web does.
 fn submit(t: &mut Desktop, cx: &mut Cx) {
+    send(t, cx);
+    if !t.work.error.is_empty() {
+        t.toast = Some(std::mem::take(&mut t.work.error))
+    }
+}
+fn send(t: &mut Desktop, cx: &mut Cx) {
     if !t.work.get("conflict").is_empty() {
         return;
     }
@@ -587,6 +608,59 @@ fn task_choice(t: &Desktop, space: &str, cx: &Cx) -> Pick {
         ..Default::default()
     }
 }
+/// Who the agent chip names and what it says of the choice: "Agent" and
+/// "Default" until one runs or is picked.
+fn chip_names(
+    live: Option<&crate::model::Agent>,
+    selection: &Pick,
+    registry: &[(String, String)],
+) -> (String, String) {
+    if let Some(a) = live {
+        return (
+            a.name.clone(),
+            crate::agent_picker::title(a, selection, true),
+        );
+    }
+    let name = match selection.agent.as_str() {
+        "" => "Agent".into(),
+        "claude-code" => "Claude Code".into(),
+        id => crate::agent_picker::name_in(registry, id).to_owned(),
+    };
+    let label = if selection.model.is_empty() {
+        "Default".into()
+    } else {
+        selection.model.clone()
+    };
+    (name, label)
+}
+#[test]
+fn the_chip_names_an_agent_that_is_not_running() {
+    let registry = [("codex-acp".to_owned(), "Codex".to_owned())];
+    let names = |agent: &str, model: &str| {
+        let pick = Pick {
+            agent: agent.into(),
+            model: model.into(),
+            ..Default::default()
+        };
+        chip_names(None, &pick, &registry)
+    };
+    assert_eq!(names("", ""), ("Agent".into(), "Default".into()));
+    assert_eq!(
+        names("claude-code", "opus"),
+        ("Claude Code".into(), "opus".into())
+    );
+    assert_eq!(names("codex-acp", ""), ("Codex".into(), "Default".into()));
+    assert_eq!(names("house-agent", "").0, "house-agent");
+    let running = crate::model::Agent {
+        id: "codex-acp".into(),
+        name: "Codex CLI".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        chip_names(Some(&running), &Pick::default(), &registry),
+        ("Codex CLI".into(), "Default".into())
+    );
+}
 fn preview_label(mut label: String) -> String {
     if let Some(rest) = label.get_mut(1..) {
         rest.make_ascii_lowercase();
@@ -601,6 +675,47 @@ fn relative_preview_keeps_short_time_units() {
     assert_eq!(preview_label(String::new()), "");
 }
 
+/// A schedule's time box, on the account's clock. The picked time is kept in
+/// the form's field of that name, as "HH:MM".
+fn clock_input(
+    t: &mut Desktop,
+    name: &'static str,
+    initial: &str,
+    size: f32,
+    p: Palette,
+    cx: &mut Cx,
+) -> Entity<ClockInput> {
+    let field = t.field(name, initial, 1, p, cx);
+    let clock24 = cx
+        .try_global::<AccountClock>()
+        .copied()
+        .unwrap_or_else(|| AccountClock::new("browser"))
+        .0;
+    let key = t.work.key(name);
+    if let Some(clock) = t.work.clocks.get(&key)
+        && clock.read(cx).clock24 == clock24
+    {
+        return clock.clone();
+    }
+    let time = chrono::NaiveTime::parse_from_str(field.read(cx).value(), "%H:%M").ok();
+    let clock = cx.new(|cx| ClockInput::new(time, clock24, size, p, cx));
+    cx.subscribe(&clock, move |t, _, picked: &Clocked, cx| {
+        field.update(cx, |field, cx| {
+            field.set_value(&picked.0.format("%H:%M").to_string(), cx)
+        });
+        // A time picked before a date is for today.
+        if name == "Launch time" && t.work.value("Launch date", cx).is_empty() {
+            let today = Local::now().format("%Y-%m-%d").to_string();
+            t.work.replace("Launch date", &today, cx)
+        }
+        // The pick was outside the popover, which closed it.
+        t.work.set("option", "Schedule");
+        cx.notify()
+    })
+    .detach();
+    t.work.clocks.insert(key, clock.clone());
+    clock
+}
 fn options(
     t: &mut Desktop,
     root: &str,
@@ -647,7 +762,7 @@ fn options(
                         "repeated" => 2,
                         _ => 0,
                     },
-                    SegmentStyle::Default,
+                    SegmentStyle::Stretch,
                     p,
                     move |index, _, cx| {
                         let _ = entity.update(cx, |d, cx| {
@@ -672,14 +787,35 @@ fn options(
                 };
                 let (date, time) = initial.split_once('T').unwrap_or(("", ""));
                 let date = t.field("Launch date", date, 1, p, cx);
-                let time = t.field("Launch time", time, 1, p, cx);
-                date.update(cx, |d, _| d.placeholder = Some("YYYY-MM-DD"));
-                time.update(cx, |d, _| d.placeholder = Some("HH:MM"));
-                fields = fields.child(caps("Launch Date/Time", p.quiet)).child(
-                    actions()
-                        .child(div().flex_1().child(date))
-                        .child(div().w(px(92.)).child(time)),
-                );
+                date.update(cx, |d, _| {
+                    d.placeholder = Some("YYYY-MM-DD");
+                    d.inline = Some(ui::editor::Inline {
+                        size: 12.,
+                        weight: FontWeight::SEMIBOLD,
+                        line: 16.,
+                        height: 16.,
+                    })
+                });
+                let clock = clock_input(t, "Launch time", time, 12., p, cx);
+                fields = fields
+                    .child(ui::rows::tracked(
+                        "LAUNCH DATE/TIME",
+                        9.,
+                        0.9,
+                        p.quiet,
+                        FontWeight::SEMIBOLD,
+                    ))
+                    .child(
+                        super::row()
+                            .gap(px(8.))
+                            .border_1()
+                            .border_color(rgb(p.line))
+                            .rounded(px(4.))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .child(div().flex_1().min_w_0().child(date))
+                            .child(clock),
+                    );
             } else if mode == "repeated" {
                 let key = base(&t.path).to_owned();
                 let stored = strategy(saved) == "repeated";
@@ -742,15 +878,7 @@ fn options(
                     preset.as_str(),
                     "15min" | "30min" | "hourly" | "2hour" | "saved"
                 ) {
-                    let clock = t.field("Repeat time", "09:00", 1, p, cx);
-                    clock.update(cx, |e, _| {
-                        e.inline = Some(ui::editor::Inline {
-                            size: 10.,
-                            weight: FontWeight::SEMIBOLD,
-                            line: 15.,
-                            height: 15.,
-                        })
-                    });
+                    let clock = clock_input(t, "Repeat time", "09:00", 10., p, cx);
                     line = line.child(
                         column()
                             .w(px(110.))
@@ -767,7 +895,8 @@ fn options(
                                     .border_1()
                                     .border_color(rgb(p.line))
                                     .rounded(px(4.))
-                                    .p(px(6.))
+                                    .px(px(8.))
+                                    .py(px(6.))
                                     .child(clock),
                             ),
                     );
@@ -925,7 +1054,7 @@ fn options(
                 "On completion",
                 vec!["Event".into(), "Workflow".into()],
                 usize::from(workflow),
-                SegmentStyle::Default,
+                SegmentStyle::Stretch,
                 p,
                 move |index, _, cx| {
                     let _ = entity.update(cx, |t, cx| {
@@ -993,23 +1122,6 @@ fn options(
                     14.,
                     p.muted,
                 ));
-            }
-        }
-        "Default" => {
-            for (name, k) in CHOICE {
-                panel = panel.child(field_row(t, name, string(original, k), 1, p, cx))
-            }
-            let clear = original["clearContext"] == true;
-            if offers_clear(data, target) {
-                row = row.child(toggle(t, "Clear context", clear, p, cx).hint(
-                    if t.work.enabled("Clear context", clear) {
-                        "Clear context: the agent will be sent /clear before it picks this task up"
-                    } else {
-                        "Start this task on a clean context — sends /clear to the agent first"
-                    },
-                    Side::Top,
-                    p,
-                ))
             }
         }
         _ => return div(),
@@ -1404,7 +1516,7 @@ fn task_tools(
         }
         toolbar = toolbar.child(group)
     }
-    if pano && agent && offers_clear(data, &target) {
+    if agent && offers_clear(data, &target) {
         let on = t
             .work
             .enabled("Clear context", original["clearContext"] == true);
@@ -1457,7 +1569,9 @@ fn task_tools(
         {
             continue;
         }
-        let on = if opt == "YOLO" {
+        let on = if opt == "Default" {
+            t.popup == Some(Popup::Agent)
+        } else if opt == "YOLO" {
             t.work.enabled(opt, original["allowAllCommands"] == true)
         } else {
             t.work.get("option") == opt
@@ -1471,6 +1585,9 @@ fn task_tools(
                     .or("schedule-mode", strategy(string(original, "cronSchedule")))
                     != "none";
         let (color, fill, border) = match (opt, active, t.dark) {
+            // The agent chip stays light while its picker is open.
+            ("Default", true, false) => (p.ink, 0xe5e7eb, p.line),
+            ("Default", true, true) => (p.ink, 0x3f3f46, p.line),
             ("Wait for", true, false) => (0xbb4d00, 0xfffbeb, 0xfee685),
             ("Wait for", true, true) => (0xffb900, 0x392415, 0x973c00),
             ("Schedule", true, false) => (0x1447e6, 0xeff6ff, 0xbedbff),
@@ -1512,29 +1629,23 @@ fn task_tools(
         let mut item = button(opt, opt, p, cx, move |t, _, cx| {
             if opt == "YOLO" {
                 t.work.set(opt, (!on).to_string())
-            } else {
-                if opt == "Default" {
-                    let draft = task_choice(t, &space, cx);
-                    t.open_agent_panel(
-                        space.clone(),
-                        crate::agent_picker::Purpose::Task,
-                        draft.clone(),
-                        draft,
-                        p,
-                        cx,
-                    );
-                }
-                t.work.set(
-                    "option",
-                    if on || pano && opt == "Default" {
-                        ""
-                    } else {
-                        opt
-                    },
+            } else if opt == "Default" {
+                t.work.set("option", "");
+                let draft = task_choice(t, &space, cx);
+                t.open_agent_panel(
+                    space.clone(),
+                    crate::agent_picker::Purpose::Task,
+                    draft.clone(),
+                    draft,
+                    p,
+                    cx,
                 )
+            } else {
+                t.work.set("option", if on { "" } else { opt })
             }
         })
-        .when_some(tip, |d, tip| d.hint(tip, Side::Top, p))
+        // The open popover says it, and the tooltip would lie over it.
+        .when_some(tip.filter(|_| !on), |d, tip| d.hint(tip, Side::Top, p))
         .h(px(28.))
         .min_w(px(28.))
         .gap(px(5.))
@@ -1548,21 +1659,13 @@ fn task_tools(
                 .board
                 .space(&target)
                 .and_then(|s| s.current(&selection.agent));
-            let label = live.map_or_else(
-                || {
-                    if selection.model.is_empty() {
-                        "Default".into()
-                    } else {
-                        selection.model.clone()
-                    }
-                },
-                |a| crate::agent_picker::title(a, &selection, true),
-            );
-            let name = live.map_or(selection.agent.as_str(), |a| a.name.as_str());
+            let (name, label) = chip_names(live, &selection, &t.registry);
+            let tip = format!("{name} · {label}");
             let anchor = t.agent_anchor.clone();
             item = item
-                .aria_label(format!("Agent: {name} · {label}"))
-                .aria_expanded(t.popup == Some(Popup::Agent))
+                .aria_label(format!("Agent: {tip}"))
+                .aria_expanded(on)
+                .when(!on, |d| d.hint(tip.clone(), Side::Top, p))
                 .child(
                     div()
                         .on_children_prepainted(move |children, _, _| {
@@ -2004,7 +2107,7 @@ pub(super) fn render(
     }
     box_ = box_
         .child(toolbar)
-        .when(matches!(t.work.get("option"), "Fork" | "Default"), |d| {
+        .when(t.work.get("option") == "Fork", |d| {
             d.child(options(t, &home, &target, &data, &original, p, cx))
         })
         .when(!small, |d| {

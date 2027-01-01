@@ -12,7 +12,7 @@ use crate::{
     rows::{button, text},
     theme::{DARK, Interaction, Palette},
 };
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use gpui::{prelude::*, *};
 use std::{rc::Rc, time::Instant};
 
@@ -319,6 +319,8 @@ pub enum SegmentStyle {
     Default,
     /// The smaller uppercase toggle of the task chat and its cards.
     Chat,
+    /// The app's pills in equal shares of their parent's width.
+    Stretch,
 }
 
 /// The entry an arrow, Home or End moves to, stepping over disabled ones.
@@ -443,6 +445,7 @@ pub fn segmented(
 ) -> Stateful<Div> {
     let dark = p.stage == DARK.stage;
     let chat = style == SegmentStyle::Chat;
+    let stretch = style == SegmentStyle::Stretch;
     let change = Rc::new(change);
     let choices = Rc::new(choices);
     div()
@@ -452,7 +455,7 @@ pub fn segmented(
         .flex()
         .flex_wrap()
         .flex_none()
-        .self_start()
+        .when_else(stretch, |d| d.self_stretch(), |d| d.self_start())
         .max_w_full()
         .gap(px(if chat { 2. } else { 0. }))
         .p(px(if chat { 2. } else { 4. }))
@@ -492,6 +495,7 @@ pub fn segmented(
             .role(Role::RadioButton)
             .aria_toggled(toggled(on))
             .justify_center()
+            .when(stretch, |d| d.flex_1())
             .px(px(if chat { 10. } else { 20. }))
             .py(px(if chat { 4. } else { 6. }))
             .rounded(px(6.))
@@ -580,6 +584,8 @@ pub struct Picked(pub String);
 impl EventEmitter<Picked> for Select {}
 pub struct Select {
     compact: bool,
+    /// The text size of a select drawn as its value alone.
+    bare: Option<f32>,
     kind: SelectKind,
     label: String,
     items: Vec<Choice>,
@@ -617,6 +623,7 @@ impl Select {
             .unwrap_or(items.len());
         Self {
             compact: false,
+            bare: None,
             kind,
             label: label.into(),
             items,
@@ -632,11 +639,25 @@ impl Select {
         self.compact = true;
         self
     }
+    /// The value alone, as text of this size in a box its owner draws. Typing
+    /// picks a choice, with no search field.
+    pub fn bare(mut self, size: f32) -> Self {
+        self.compact = true;
+        self.bare = Some(size);
+        self
+    }
     pub fn selected(&self) -> Option<&Choice> {
         self.items.get(self.picker.selected)
     }
+    /// Shows a choice its owner made: nothing is said back.
+    pub fn choose(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(i) = self.items.iter().position(|item| item.id == id) {
+            self.picker.selected = i;
+            cx.notify()
+        }
+    }
     fn searchable(&self) -> bool {
-        self.picker.searchable() || self.kind != SelectKind::Select
+        self.bare.is_none() && (self.picker.searchable() || self.kind != SelectKind::Select)
     }
     fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.picker.open {
@@ -717,7 +738,7 @@ impl Render for Select {
         let mut root = div()
             .id("select")
             .relative()
-            .w_full()
+            .when(self.bare.is_none(), |d| d.w_full())
             .capture_key_down(cx.listener(Self::key))
             .on_action(cx.listener(|v, _: &crate::Next, _, cx| {
                 v.picker.open = false;
@@ -740,34 +761,39 @@ impl Render for Select {
                 .role(Role::ComboBox)
                 .aria_expanded(self.picker.open)
                 .aria_value(self.picker.label())
-                .w_full()
-                .when_else(
-                    self.compact,
-                    |d| d.h(px(28.)).px(px(6.)).rounded(px(6.)).gap(px(2.)),
-                    |d| {
-                        d.h(px(42.))
-                            .px(px(12.))
-                            .border_1()
-                            .border_color(rgb(p.rail))
-                            .rounded(px(8.))
-                            .gap(px(8.))
-                    },
-                )
+                .when(self.bare.is_none(), |d| d.w_full())
+                .when(self.bare.is_some(), |d| d.h(px(15.)).rounded(px(2.)))
+                .when(self.compact && self.bare.is_none(), |d| {
+                    d.h(px(28.)).px(px(6.)).rounded(px(6.)).gap(px(2.))
+                })
+                .when(!self.compact, |d| {
+                    d.h(px(42.))
+                        .px(px(12.))
+                        .border_1()
+                        .border_color(rgb(p.rail))
+                        .rounded(px(8.))
+                        .gap(px(8.))
+                })
                 .when(self.kind == SelectKind::Agent, |d| {
                     d.child(icon(AGENT, 16., p.quiet))
                 })
                 .child(
                     text(
-                        self.picker.label(),
-                        if self.compact { 10. } else { 14. },
-                        20.,
+                        if self.bare.is_some() && self.selected().is_none() {
+                            "--".into()
+                        } else {
+                            self.picker.label()
+                        },
+                        self.bare.unwrap_or(if self.compact { 10. } else { 14. }),
+                        if self.bare.is_some() { 15. } else { 20. },
                         p.ink,
                     )
                     .when(self.compact, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .flex_1()
-                    .truncate(),
+                    .when(self.bare.is_none(), |d| d.flex_1().truncate()),
                 )
-                .child(icon(r#"<path d="M6 9l6 6 6-6"/>"#, 14., p.quiet)),
+                .when(self.bare.is_none(), |d| {
+                    d.child(icon(r#"<path d="M6 9l6 6 6-6"/>"#, 14., p.quiet))
+                }),
             )
             .child(
                 canvas(
@@ -793,7 +819,13 @@ impl Render for Select {
                 self.anchor,
                 Bounds::new(point(px(0.), px(0.)), w.viewport_size()),
                 size(
-                    px(if search { 320. } else { 180. }),
+                    px(if search {
+                        320.
+                    } else if self.bare.is_some() {
+                        72.
+                    } else {
+                        180.
+                    }),
                     px(16. + if search { 42. } else { 0. } + rows.len().max(1) as f32 * 38.),
                 ),
                 None,
@@ -884,6 +916,140 @@ impl Render for Select {
             ))
         }
         root
+    }
+}
+
+/// One part of a time of day changed. On a 12-hour clock the hour keeps its
+/// half of the day.
+pub fn time_part(time: NaiveTime, clock24: bool, part: &str, value: u32) -> NaiveTime {
+    match part {
+        "Minute" => time.with_minute(value),
+        "AM or PM" => time.with_hour(time.hour() % 12 + value * 12),
+        _ if clock24 => time.with_hour(value),
+        _ => time.with_hour(time.hour() / 12 * 12 + value % 12),
+    }
+    .unwrap_or(time)
+}
+/// The parts of a time on the account's clock: each one's name, its choices
+/// and the chosen one. No time yet chooses no hour and no minute.
+fn clock_parts(
+    time: Option<NaiveTime>,
+    clock24: bool,
+) -> Vec<(&'static str, Vec<Choice>, Option<u32>)> {
+    let choice = |value: u32, name: String| Choice {
+        id: value.to_string(),
+        name,
+        detail: String::new(),
+    };
+    let two = |value: u32| choice(value, format!("{value:02}"));
+    let hour = time.map(|time| match (clock24, time.hour() % 12) {
+        (true, _) => time.hour(),
+        (false, 0) => 12,
+        (false, hour) => hour,
+    });
+    let hours = if clock24 {
+        (0..24).map(two).collect()
+    } else {
+        std::iter::once(12).chain(1..12).map(two).collect()
+    };
+    let mut parts = vec![
+        ("Hour", hours, hour),
+        (
+            "Minute",
+            (0..60).map(two).collect(),
+            time.map(|time| time.minute()),
+        ),
+    ];
+    if !clock24 {
+        let halves = vec![choice(0, "AM".into()), choice(1, "PM".into())];
+        let half = time.map_or(0, |time| time.hour() / 12);
+        parts.push(("AM or PM", halves, Some(half)));
+    }
+    parts
+}
+/// A time of day picked on the account's clock: hour, minute and, on a
+/// 12-hour clock, AM or PM.
+pub struct ClockInput {
+    time: Option<NaiveTime>,
+    pub clock24: bool,
+    parts: Vec<Entity<Select>>,
+    size: f32,
+    p: Palette,
+}
+#[derive(Debug, PartialEq)]
+pub struct Clocked(pub NaiveTime);
+impl EventEmitter<Clocked> for ClockInput {}
+impl ClockInput {
+    pub fn new(
+        time: Option<NaiveTime>,
+        clock24: bool,
+        size: f32,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let parts = clock_parts(time, clock24)
+            .into_iter()
+            .map(|(label, choices, current)| {
+                let select = cx.new(|cx| {
+                    Select::new(
+                        SelectKind::Select,
+                        label,
+                        choices,
+                        &current.map_or_else(String::new, |value| value.to_string()),
+                        p,
+                        cx,
+                    )
+                    .bare(size)
+                });
+                cx.subscribe(&select, move |clock, _, picked: &Picked, cx| {
+                    if let Ok(value) = picked.0.parse() {
+                        let time =
+                            time_part(clock.time.unwrap_or_default(), clock.clock24, label, value);
+                        // A part picked first shows the rest of the time it makes.
+                        if clock.time.replace(time).is_none() {
+                            clock.show(cx)
+                        }
+                        cx.emit(Clocked(time));
+                        cx.notify()
+                    }
+                })
+                .detach();
+                select
+            })
+            .collect();
+        Self {
+            time,
+            clock24,
+            parts,
+            size,
+            p,
+        }
+    }
+    fn show(&mut self, cx: &mut Context<Self>) {
+        for (part, (_, _, current)) in self.parts.iter().zip(clock_parts(self.time, self.clock24)) {
+            if let Some(current) = current {
+                part.update(cx, |part, cx| part.choose(&current.to_string(), cx))
+            }
+        }
+    }
+}
+impl Render for ClockInput {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mut clock = div()
+            .id("clock")
+            .role(Role::Group)
+            .aria_label("Time")
+            .flex()
+            .items_center()
+            .gap(px(2.));
+        for (i, part) in self.parts.iter().enumerate() {
+            if i == 1 {
+                clock = clock
+                    .child(text(":", self.size, 15., self.p.ink).font_weight(FontWeight::SEMIBOLD));
+            }
+            clock = clock.child(div().when(i == 2, |d| d.ml(px(4.))).child(part.clone()));
+        }
+        clock
     }
 }
 
@@ -1081,7 +1247,36 @@ impl Render for ScheduleInput {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Invalid, NaiveDate, NaiveTime, Schedule, schedule};
+    use super::{Invalid, NaiveDate, NaiveTime, Schedule, Timelike, schedule};
+    use super::{clock_parts, time_part};
+    #[test]
+    fn a_time_is_picked_on_either_clock() {
+        let at = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let names = |time, clock24| {
+            clock_parts(time, clock24)
+                .into_iter()
+                .map(|(_, choices, current)| {
+                    current.map_or("--".into(), |current| {
+                        let mut choices = choices.into_iter();
+                        choices.find(|c| c.id == current.to_string()).unwrap().name
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Some(at(0, 5)), false), ["12", "05", "AM"]);
+        assert_eq!(names(Some(at(21, 30)), false), ["09", "30", "PM"]);
+        assert_eq!(names(Some(at(21, 30)), true), ["21", "30"]);
+        assert_eq!(names(None, false), ["--", "--", "AM"]);
+        assert_eq!(names(None, true), ["--", "--"]);
+        assert_eq!(clock_parts(None, false)[0].1[0].name, "12");
+        let midnight = time_part(at(12, 55), false, "AM or PM", 0);
+        assert_eq!(midnight.hour(), 0);
+        assert_eq!(time_part(midnight, false, "AM or PM", 1), at(12, 55));
+        assert_eq!(time_part(at(12, 55), false, "Hour", 1).hour(), 13);
+        assert_eq!(time_part(midnight, false, "Hour", 12), midnight);
+        assert_eq!(time_part(at(12, 55), true, "Hour", 1).hour(), 1);
+        assert_eq!(time_part(at(12, 55), true, "Minute", 9).minute(), 9);
+    }
     #[test]
     fn wall_time() {
         let today = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();

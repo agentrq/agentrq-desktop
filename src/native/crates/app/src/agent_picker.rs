@@ -250,6 +250,24 @@ fn incompatible(attached: &[Agent], id: &str) -> Option<&'static str> {
         None
     }
 }
+fn waits(purpose: Purpose, attached: &[Agent], live: &str, id: &str) -> bool {
+    !attached.iter().any(|a| a.id == id)
+        && (purpose == Purpose::Task || purpose == Purpose::Reply && id != live)
+}
+#[std::prelude::v1::test]
+fn only_a_running_agent_offers_a_task_its_models() {
+    let attached = [Agent {
+        id: "codex-acp".into(),
+        ..Default::default()
+    }];
+    for purpose in [Purpose::Task, Purpose::Reply] {
+        assert!(!waits(purpose, &attached, "", "codex-acp"));
+        assert!(waits(purpose, &attached, "", TERMINAL));
+    }
+    assert!(waits(Purpose::Task, &[], TERMINAL, TERMINAL));
+    assert!(!waits(Purpose::Reply, &[], TERMINAL, TERMINAL));
+    assert!(!waits(Purpose::Launch, &[], "", "codex-acp"));
+}
 fn groups(a: &Agent, q: &str) -> Vec<(String, Items)> {
     let mut result: Vec<(String, Items)> = vec![];
     let q = q.trim().to_lowercase();
@@ -708,6 +726,10 @@ impl Picker {
         if id == TERMINAL {
             a.name = "Claude Code".into()
         }
+        if self.waits(id) {
+            a.models = names(&[("", "Default")]);
+            return a;
+        }
         if a.models.is_empty() {
             let r = self.reports.get(id).unwrap_or(&Value::Null);
             let mut list = options(&r["models"]);
@@ -747,6 +769,11 @@ impl Picker {
             }
         }
         a
+    }
+    /// A task chosen for an agent that is not running here waits for it, and
+    /// has only its default to start on: a running one alone says its models.
+    fn waits(&self, id: &str) -> bool {
+        waits(self.purpose, &self.attached, &self.live.agent, id)
     }
     fn changed(&self, cx: &mut Context<Self>) {
         cx.emit(Event::Change(self.draft.clone()));

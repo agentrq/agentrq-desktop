@@ -8,7 +8,7 @@ use gpui::{
     App, Context, Entity, Subscription, Window, anchored, deferred, div, point, prelude::*, rgb,
 };
 use std::{cell::RefCell, rc::Rc};
-use ui::forms::{Choice, Select, SelectKind};
+use ui::forms::{Choice, Select, SelectKind, time_part};
 use ui::scale::px;
 use ui::{
     overlay::{Kind, Options, Outcome, Overlay},
@@ -50,29 +50,12 @@ fn parts(c: &V, today: NaiveDate) -> (NaiveDate, NaiveTime) {
             .unwrap_or_default(),
     )
 }
-fn time_part(time: NaiveTime, clock24: bool, part: &str, value: u32) -> NaiveTime {
-    match part {
-        "Minute" => time.with_minute(value),
-        "AM or PM" => time.with_hour(time.hour() % 12 + value * 12),
-        _ if clock24 => time.with_hour(value),
-        _ => time.with_hour(time.hour() / 12 * 12 + value % 12),
-    }
-    .unwrap_or(time)
-}
 fn allowed_day(c: &V, day: NaiveDate) -> bool {
     let bound = |key: &str| c[key].as_str()?.get(..10)?.parse::<NaiveDate>().ok();
     bound("min").is_none_or(|min| day >= min) && bound("max").is_none_or(|max| day <= max)
 }
 #[test]
-fn account_time_and_date_bounds() {
-    let noon = NaiveTime::from_hms_opt(12, 55, 0).unwrap();
-    let midnight = time_part(noon, false, "AM or PM", 0);
-    assert_eq!(midnight.hour(), 0);
-    assert_eq!(time_part(midnight, false, "AM or PM", 1), noon);
-    assert_eq!(time_part(noon, false, "Hour", 1).hour(), 13);
-    assert_eq!(time_part(midnight, false, "Hour", 12), midnight);
-    assert_eq!(time_part(noon, true, "Hour", 1).hour(), 1);
-    assert_eq!(time_part(noon, true, "Minute", 9).minute(), 9);
+fn date_bounds() {
     let c = json!({"min":"2028-02-29T01:15","max":"2028-03-01T22:59"});
     for (d, yes) in [
         ("2028-02-28", false),

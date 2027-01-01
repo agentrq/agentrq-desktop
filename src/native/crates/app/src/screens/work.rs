@@ -76,6 +76,7 @@ pub(super) struct Pages {
     files: HashMap<String, Vec<std::path::PathBuf>>,
     schedules: HashMap<String, Entity<ui::forms::Select>>,
     completions: HashMap<String, Entity<ui::forms::Select>>,
+    clocks: HashMap<(String, String), Entity<ui::forms::ClockInput>>,
     originals: HashMap<String, Value>,
     session: Rc<()>,
     route: String,
@@ -222,6 +223,7 @@ impl Pages {
                     self.set("schedule-mode", "");
                     for field in ["Launch date", "Launch time", "Repeat time"] {
                         self.fields.remove(&(scope.clone(), field.into()));
+                        self.clocks.remove(&(scope.clone(), field.into()));
                     }
                     "Cron (UTC)"
                 }
@@ -259,6 +261,7 @@ impl Pages {
         self.files.remove(path);
         self.schedules.remove(path);
         self.completions.remove(path);
+        self.clocks.retain(|(k, _), _| k != path);
         self.originals.remove(path);
         self.fields.retain(|(k, _), _| k != path);
         self.values.retain(|(k, _), _| k != path);
@@ -468,7 +471,10 @@ impl Desktop {
                             .role(gpui::Role::Alert)
                             .aria_label(self.work.error.clone()),
                     )
-                    .child(chip("Retry", false, p, cx, |t, _, _| t.work.refresh())),
+                    // A form that loaded is sent again by its own button.
+                    .when(id != "V027" || self.work.data.is_none(), |row| {
+                        row.child(chip("Retry", false, p, cx, |t, _, _| t.work.refresh()))
+                    }),
             );
         }
         if self.work.saving {
