@@ -34,6 +34,18 @@ fn issue_agent_choices_only_apply_to_explicit_agent_tasks() {
         json!({"chosenAgent":"test","chosenModel":"small","chosenEffort":""})
     );
 }
+/// One level: adding from a sub-issue adds beside it, under its parent.
+fn sub_parent(issue: &Value) -> &str {
+    match s(&issue["parentId"]) {
+        "" => s(&issue["id"]),
+        parent => parent,
+    }
+}
+#[test]
+fn a_sub_issue_adds_a_sibling() {
+    assert_eq!(sub_parent(&json!({"id":"a","parentId":""})), "a");
+    assert_eq!(sub_parent(&json!({"id":"b","parentId":"a"})), "a");
+}
 fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
     let team = p.segment(2);
     let Some(project) = p.read(
@@ -298,7 +310,13 @@ fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> V
             );
         }
         if key == "subIssues" {
-            b = b.child(secondary(p, "+  Add a sub-issue", "sub", cx));
+            let parent = s(&data["parent"]["identifier"]);
+            let label = if parent.is_empty() {
+                "+  Add a sub-issue".to_owned()
+            } else {
+                format!("+  Add to {parent}")
+            };
+            b = b.child(secondary(p, &label, "sub", cx));
             continue;
         }
         if p.mode == key {
@@ -486,7 +504,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         "sub" => {
             b = b.child(issue_form(
                 p,
-                json!({"projectId":issue["projectId"],"parentId":id}),
+                json!({"projectId":issue["projectId"],"parentId":sub_parent(issue)}),
                 cx,
             ))
         }
@@ -912,7 +930,8 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 options.extend(
                     list(&all["issues"])
                         .iter()
-                        .filter(|v| v["id"] != i["id"] && v["parentId"] != i["id"])
+                        // One level: only a top-level issue takes sub-issues.
+                        .filter(|v| v["id"] != i["id"] && s(&v["parentId"]).is_empty())
                         .map(|v| {
                             (
                                 s(&v["id"]).into(),

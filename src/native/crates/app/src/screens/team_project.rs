@@ -1471,7 +1471,11 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
     let issues = p.read(
         &format!("parents-{project}"),
         json!({"issues":[issue_example()]}),
-        request!(r::get_teams_team_issues(&team).query("project", &project)),
+        request!(
+            r::get_teams_team_issues(&team)
+                .query("project", &project)
+                .query("parent", "none")
+        ),
         cx,
     )?;
     let mut b = col().gap(px(8.));
@@ -1486,7 +1490,7 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
             options.push((String::new(), "None".into()));
         }
         for item in list(items) {
-            if key == "parentId" && item["id"] == source["id"] {
+            if !offered(key, item, source, current) {
                 continue;
             }
             let id = s(&item["id"]).to_owned();
@@ -1520,6 +1524,7 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
                         request!(
                             r::get_teams_team_issues(&team)
                                 .query("project", &project)
+                                .query("parent", "none")
                                 .query("cursor", &cursor)
                         ),
                         move |p, v, _| append(&mut p.data[page], "issues", v),
@@ -1530,6 +1535,30 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
         }
     }
     Some(b)
+}
+/// No archived project, and only another top-level issue as a parent.
+fn offered(key: &str, item: &Value, source: &Value, current: &str) -> bool {
+    match key {
+        "projectId" => item["status"] != "archived" || item["id"] == current,
+        "parentId" => item["id"] != source["id"] && s(&item["parentId"]).is_empty(),
+        _ => true,
+    }
+}
+#[test]
+fn relations_offered() {
+    let source = json!({"id":"a"});
+    let archived = json!({"id":"p","status":"archived"});
+    assert!(!offered("projectId", &archived, &source, ""));
+    assert!(offered("projectId", &archived, &source, "p"));
+    assert!(offered("parentId", &json!({"id":"b"}), &source, ""));
+    assert!(!offered("parentId", &json!({"id":"a"}), &source, ""));
+    assert!(!offered(
+        "parentId",
+        &json!({"id":"c","parentId":"b"}),
+        &source,
+        ""
+    ));
+    assert!(offered("milestoneId", &json!({"id":"m"}), &source, ""));
 }
 #[test]
 fn project_change_clears_only_dependent_selections() {

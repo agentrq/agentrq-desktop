@@ -194,7 +194,8 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
         let options = options
             .iter()
             .copied()
-            .filter(|v| !(issue && *v == "archived"))
+            // Nothing is created archived, and an issue has no such status.
+            .filter(|v| *v != "archived" || !issue && source["id"].is_string())
             .map(|v| (v.to_string(), label(v)))
             .collect();
         props = props.child(
@@ -205,6 +206,17 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
         );
     }
     let key = if issue { "assignee" } else { "lead" };
+    // A new project starts with you as its lead.
+    if !issue
+        && !source["id"].is_string()
+        && let Some(me) = p.data["user"]["id"].as_str()
+        && list(&p.data["roster"]["members"])
+            .iter()
+            .any(|m| m["userId"] == me)
+    {
+        let me = me.to_owned();
+        p.choices.entry("lead".into()).or_insert(me);
+    }
     let mut people = vec![(String::new(), "Unassigned".into())];
     for member in list(&p.data["roster"]["members"]) {
         people.push((s(&member["userId"]).into(), s(&member["name"]).into()));
