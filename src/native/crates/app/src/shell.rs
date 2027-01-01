@@ -151,7 +151,10 @@ pub struct Desktop {
     agent_anchor: std::rc::Rc<std::cell::Cell<(gpui::Pixels, gpui::Pixels)>>,
     registry: Vec<(String, String)>,
     commands: Option<Entity<ui::overlay::Overlay>>,
-    machines: Option<Vec<client::routes::MachineView>>,
+    machines: Option<Result<Vec<client::routes::MachineView>, String>>,
+    machine_search: Option<Entity<ui::editor::Editor>>,
+    machine_cursor: usize,
+    machine_scroll: ScrollHandle,
     pub(crate) toast: Option<String>,
     announcements: Vec<(String, String, bool)>,
     pub(crate) new_hook_url: Option<(String, String)>,
@@ -321,13 +324,10 @@ fn machine_links(machines: &[client::routes::MachineView], query: &str) -> Vec<(
                 return None;
             };
             let online = m.online == Some(true);
-            let status = if online { "Online" } else { "Offline" };
+
             Some((
                 (rank, !online),
-                (
-                    format!("{name} · {status}"),
-                    format!("/machines/{}", m.id.as_ref()?),
-                ),
+                (name.to_owned(), format!("/machines/{}", m.id.as_ref()?)),
             ))
         })
         .collect::<Vec<_>>();
@@ -541,6 +541,9 @@ impl Desktop {
             registry: vec![],
             commands: None,
             machines: None,
+            machine_search: None,
+            machine_cursor: 0,
+            machine_scroll: ScrollHandle::new(),
             toast: None,
             announcements: Vec::new(),
             new_hook_url: None,
@@ -864,11 +867,16 @@ impl Desktop {
             "?" | "f1" => self.popup = Some(Popup::Help),
             "/" if k.modifiers.shift => self.popup = Some(Popup::Help),
             "p" => self.visit("/pano".into()),
-            "m" if self.demo => self.visit("/machines".into()),
+
             "m" => {
                 self.machines = None;
                 self.popup = Some(Popup::Machines);
-                self.dispatch(Command::Machines)
+                self.machine_search = None;
+                if self.demo {
+                    self.machines=Some(Ok(serde_json::from_value(serde_json::json!([{"id":"m0","name":"Station","enabled":true,"online":true,"sessions":1}])).unwrap()));
+                } else {
+                    self.dispatch(Command::Machines)
+                }
             }
             "n" if self.path.starts_with("/workspaces/")
                 && self
@@ -891,7 +899,7 @@ impl Desktop {
     fn picker(&mut self, popup: Popup, p: Palette, w: &mut Window, cx: &mut Context<Self>) {
         use ui::overlay::{Kind, Options, Outcome, Overlay};
         let mut links = Vec::new();
-        let mut machine_rows = None;
+
         let title = match popup {
             Popup::Find => {
                 let names: HashMap<_, _> = self
@@ -910,12 +918,31 @@ impl Desktop {
                 "Find a task by title or ID"
             }
             Popup::Machines => {
-                let Some(machines) = self.machines.take() else {
-                    return;
-                };
-                links = machine_links(&machines, "");
-                machine_rows = Some(machines);
-                "Switch machine"
+                if self.machine_search.is_none() {
+                    use ui::editor::{Editor, Inline, Mode};
+                    let field = cx.new(|cx| {
+                        let mut e = Editor::new(Mode::Field, "Search machines by name", p, cx);
+                        e.placeholder = Some("Search machines by name");
+                        e.inline = Some(Inline {
+                            size: 14.,
+                            line: 21.,
+                            height: 21.,
+                            weight: FontWeight::NORMAL,
+                        });
+                        e
+                    });
+                    cx.subscribe(&field, |_, _, _, cx| cx.notify()).detach();
+                    let handle = field.focus_handle(cx);
+                    w.on_next_frame(move |w, cx| {
+                        if handle.is_rendered(w) {
+                            w.focus(&handle, cx)
+                        }
+                    });
+                    self.machine_search = Some(field);
+                    self.machine_cursor = 0;
+                    self.machine_scroll = ScrollHandle::new();
+                }
+                return;
             }
             Popup::New | Popup::Workspaces => {
                 if popup == Popup::New {
@@ -937,27 +964,6 @@ impl Desktop {
             actions,
         };
         let overlay = cx.new(|cx| Overlay::open(options, p, w, cx));
-        if let Some(rows) = machine_rows
-            && let Some(field) = overlay.read(cx).search_field().cloned()
-        {
-            field.update(cx, |e, _| e.placeholder = Some("Search machines by name"));
-            let paths = paths.clone();
-            let picker = overlay.downgrade();
-            cx.subscribe(
-                &field,
-                move |_, field, event: &ui::editor::EditorEvent, cx| {
-                    if matches!(event, ui::editor::EditorEvent::Changed) {
-                        let q = field.read(cx).value().to_owned();
-                        let (labels, routes) = machine_links(&rows, &q).into_iter().unzip();
-                        *paths.borrow_mut() = routes;
-                        let _ = picker.update(cx, |picker, cx| {
-                            picker.results(labels, format!("No machine matches “{q}”."), cx)
-                        });
-                    }
-                },
-            )
-            .detach();
-        }
         if matches!(popup, Popup::New | Popup::Workspaces) {
             let new = popup == Popup::New;
             overlay.update(cx, |menu, cx| {
@@ -1000,6 +1006,226 @@ impl Desktop {
         .detach();
         self.commands = Some(overlay);
     }
+    fn machine_switcher(&self, scope: &FocusHandle, p: Palette, cx: &Context<Self>) -> Div {
+        let field = self.machine_search.as_ref().unwrap();
+        let q = field.read(cx).value();
+        let machines = self
+            .machines
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let hits = machine_links(machines, q);
+        let count = if machines.is_empty() { 0 } else { hits.len() };
+        let active = if self.machine_cursor < count {
+            self.machine_cursor
+        } else {
+            0
+        };
+        let selected = hits.get(active).map(|h| h.1.clone());
+        let key = |s: &str| ui::rows::tracked(s, 9., 0.9, p.muted, FontWeight::BLACK);
+        let mut panel = column()
+            .id("machine-switcher")
+            .role(Role::Dialog)
+            .aria_label("Switch machine")
+            .track_focus(scope)
+            .occlude()
+            .w(gpui::relative(0.92))
+            .max_w(px(576.))
+            .rounded(px(12.))
+            .overflow_hidden()
+            .bg(rgb(p.stage))
+            .border_1()
+            .border_color(rgb(p.line))
+            .shadow(ui::theme::shadow_2xl())
+            .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                t.dismiss();
+                cx.notify()
+            }))
+            .capture_key_down(cx.listener(move |t, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => t.dismiss(),
+                    "up" | "down" if count > 0 => {
+                        t.machine_cursor = (active
+                            + if event.keystroke.key == "up" {
+                                count - 1
+                            } else {
+                                1
+                            })
+                            % count;
+                        t.machine_scroll.scroll_to_item(t.machine_cursor);
+                    }
+                    "enter" if count > 0 => {
+                        if let Some(path) = &selected {
+                            t.dismiss();
+                            t.visit(path.clone())
+                        }
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify()
+            }))
+            .child(
+                row()
+                    .px(px(16.))
+                    .py(px(12.))
+                    .gap(px(12.))
+                    .border_b_1()
+                    .border_color(rgb(p.line))
+                    .child(icon(icons::MACHINE_ICON, 16., p.muted))
+                    .child(div().flex_1().min_w_0().child(field.clone()))
+                    .child(
+                        row()
+                            .h(px(20.))
+                            .px(px(6.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(p.line))
+                            .child(key("ESC")),
+                    ),
+            );
+        let all = |label: &str, size| {
+            button("all-machines", label.to_owned(), p, cx, |t, _, _| {
+                t.dismiss();
+                t.visit("/machines".into())
+            })
+            .child(text(label.to_owned(), size, size * 1.5, p.muted))
+        };
+        if count == 0 {
+            let message = match &self.machines {
+                None => "Loading machines…".into(),
+                Some(Err(e)) => e.clone(),
+                Some(Ok(m)) if m.is_empty() => "No machines yet.".into(),
+                _ => format!("No machine matches “{q}”."),
+            };
+            let error = matches!(self.machines, Some(Err(_)));
+            panel = panel.child(
+                column()
+                    .items_center()
+                    .py(px(24.))
+                    .child(text(
+                        message,
+                        12.,
+                        18.,
+                        if error { 0xe7000b } else { p.quiet },
+                    ))
+                    .when(matches!(&self.machines,Some(Ok(v)) if v.is_empty()), |d| {
+                        d.child(all("Set one up from the machines page.", 12.).underline())
+                    }),
+            );
+        } else {
+            let mut rows = column()
+                .id("machine-hits")
+                .track_scroll(&self.machine_scroll)
+                .py(px(4.))
+                .max_h(px(320.))
+                .overflow_y_scroll();
+            for (i, (name, path)) in hits.into_iter().enumerate() {
+                let Some(m) = machines
+                    .iter()
+                    .find(|m| m.id.as_deref() == path.strip_prefix("/machines/"))
+                else {
+                    continue;
+                };
+                let online = m.online == Some(true);
+                let n = m.sessions.unwrap_or_default();
+                let current = self.path.split(['?', '#']).next() == Some(&path);
+                let status = if online { "Online" } else { "Offline" };
+                rows = rows.child(
+                    button(
+                        ("machine-result", i),
+                        format!("{name}, {status}"),
+                        p,
+                        cx,
+                        move |t, _, _| {
+                            t.dismiss();
+                            t.visit(path.clone())
+                        },
+                    )
+                    .on_hover(cx.listener(move |t, inside, _, cx| {
+                        if *inside && t.machine_cursor != i {
+                            t.machine_cursor = i;
+                            cx.notify()
+                        }
+                    }))
+                    .flex_none()
+                    .w_full()
+                    .h(px(39.5))
+                    .px(px(16.))
+                    .gap(px(12.))
+                    .when(i == active, |d| {
+                        d.bg(rgb(if self.dark { 0x27272a } else { 0xf9fafb }))
+                    })
+                    .child(
+                        div()
+                            .id(("machine-state", i))
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(rgb(if online {
+                                0x00bc7d
+                            } else if self.dark {
+                                0x52525c
+                            } else {
+                                0xd1d5dc
+                            }))
+                            .tooltip(ui::tooltip::title(status)),
+                    )
+                    .child(
+                        text(name, 13., 19.5, p.ink)
+                            .font_weight(FontWeight::MEDIUM)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .child(text(
+                        format!("{n} agent{}", if n == 1 { "" } else { "s" }),
+                        11.,
+                        16.5,
+                        p.muted,
+                    ))
+                    .when(m.enabled != Some(true), |d| {
+                        d.child(key("OFF").text_color(rgb(0xd97706)).opacity(0.7))
+                    })
+                    .when(current && m.enabled == Some(true), |d| {
+                        d.child(key("CURRENT"))
+                    }),
+                );
+            }
+            panel = panel.child(rows);
+        }
+        let n = machines.len();
+        panel = panel.child(
+            row()
+                .px(px(16.))
+                .py(px(8.))
+                .border_t_1()
+                .border_color(rgb(p.line))
+                .bg(if self.dark {
+                    rgba(0x27272a4d)
+                } else {
+                    rgba(0xf9fafb80)
+                })
+                .gap(px(16.))
+                .child(key("↑↓ NAVIGATE"))
+                .child(key("↵ OPEN"))
+                .child(div().flex_1())
+                .when(n > 0, |d| {
+                    d.child(all(
+                        &format!("All {n} machine{} →", if n == 1 { "" } else { "s" }),
+                        9.,
+                    ))
+                }),
+        );
+        column()
+            .absolute()
+            .inset_0()
+            .items_center()
+            .occlude()
+            .bg(rgba(0x10182899))
+            .pt(gpui::relative(0.12))
+            .child(panel)
+    }
     fn overlay(
         &self,
         popup: Popup,
@@ -1008,6 +1234,9 @@ impl Desktop {
         w: &Window,
         cx: &Context<Self>,
     ) -> Div {
+        if popup == Popup::Machines {
+            return self.machine_switcher(scope, p, cx);
+        }
         let mut panel = column()
             .id("popup")
             .role(Role::Dialog)
@@ -1965,7 +2194,8 @@ impl Render for Desktop {
             let layer = self.overlay(popup, &scope, p, w, cx);
             frame = if matches!(
                 popup,
-                Popup::RemoveProfile
+                Popup::Machines
+                    | Popup::RemoveProfile
                     | Popup::Merge
                     | Popup::Fork
                     | Popup::Report

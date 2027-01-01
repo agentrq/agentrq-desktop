@@ -102,7 +102,7 @@ pub enum Update {
     Sent(Key, bool),
     Registry(Vec<(String, String)>),
     Configured(Key, Option<String>),
-    Machines(Vec<r::MachineView>),
+    Machines(std::result::Result<Vec<r::MachineView>, String>),
     Yolo(Key, bool),
     Terminal(u64, String),
     Failed(Option<Key>, String),
@@ -1211,13 +1211,11 @@ async fn online(
                 }
                 Command::Activate(_) | Command::Add | Command::Logout => return Ok(Some(cmd)),
                 Command::Machines => {
-                    let machines = match r::get_machines().send(api).await {
-                        Ok(m) => m.machines.unwrap_or_default(),
-                        Err(e) => {
-                            let _ = out.send(Update::Notice(e.to_string())).await;
-                            vec![]
-                        }
-                    };
+                    let machines = r::get_machines()
+                        .send(api)
+                        .await
+                        .map(|m| m.machines.unwrap_or_default())
+                        .map_err(|e| e.to_string());
                     let _ = out.send(Update::Machines(machines)).await;
                 }
                 Command::Teams => {
