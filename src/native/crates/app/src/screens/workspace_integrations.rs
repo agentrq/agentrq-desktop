@@ -27,10 +27,9 @@ pub(super) async fn load(api: &Api, id: &str, tab: &str) -> ApiResult<Value> {
     })
 }
 pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
-    let mut d = column()
-        .gap(px(12.))
-        .child(actions().justify_between().child(caption("Presets",p)).child(caption(format!("{} Saved",list(data,"presets").len()),p)))
-        .child(hint("Type # and a preset's name in a task or reply, and its message takes the name's place.", p));
+    let mut d=column().gap(px(16.))
+        .child(row().justify_between().child(section_title("Presets",p)).child(text(format!("{} SAVED",list(data,"presets").len()),9.,14.,p.quiet).font_weight(FontWeight::BOLD).px(px(8.)).py(px(2.)).border_1().border_color(rgb(p.line)).bg(rgb(p.hover)).rounded(px(4.))))
+        .child(text("Type # and a preset's name in a task or reply, and its message takes the name's place.",11.,18.,p.muted).font_weight(FontWeight::MEDIUM).ml(px(4.)).whitespace_normal());
     if list(data, "presets").is_empty() {
         d = d.child(
             column()
@@ -53,28 +52,18 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
         let body = string(preset, "body").to_owned();
         let (ws, old) = (id.to_string(), name.clone());
         d = d.child(
-            actions()
-                .id(name.clone())
-                .child(
-                    column()
-                        .min_w_0()
-                        .flex_1()
-                        .gap(px(4.))
-                        .child(caption(format!("#{name}"), p))
-                        .child(hint(body.clone(), p).whitespace_normal()),
-                )
-                .child(chip("Edit", false, p, cx, move |t, _, cx| {
-                    t.work.set("editing", &name);
-                    t.work.replace("Preset name", &name, cx);
-                    t.work.replace("Preset text", &body, cx)
-                }))
-                .child(confirm(t, &old.clone(), "Remove", p, cx, move |t, cx| {
-                    t.save(
-                        call!(r::delete_workspaces_id_presets_name(&ws, &old)),
-                        saved,
-                        cx,
-                    )
-                })),
+            row().items_start().gap(px(4.)).p(px(16.)).border_1().border_color(rgb(if t.dark{p.line}else{0xf3f4f6})).bg(rgb(if t.dark{0x202023}else{0xf9fafb})).rounded(px(4.)).shadow(ui::theme::shadow_sm())
+                .child(column().min_w_0().flex_1().gap(px(4.)).child(text(format!("#{name}"),12.,16.,p.ink).font_weight(FontWeight::BOLD)).child(text(body.clone(),11.,17.,p.muted).font_weight(FontWeight::MEDIUM).whitespace_normal()))
+                .child(button(format!("edit-{name}"),format!("Edit #{name}"),p,cx,move|t,w,cx|{
+                    t.work.error.clear();
+                    t.work.set("editing",&name);
+                    t.work.replace("Preset name",&name,cx);
+                    t.work.replace("Preset text",&body,cx);
+                    if let Some(editor)=t.work.fields.get(&t.work.key("Preset text")) {w.focus(&editor.focus_handle(cx),cx)}
+                }).p(px(4.)).mt(px(-4.)).child(icon(r#"<path stroke-width="2" d="M15 5l4 4M4 20l5-1L21 7a3 3 0 00-4-4L5 15z"/>"#,14.,p.rail)))
+                .child(button(format!("remove-{old}"),format!("Remove #{old}"),p,cx,move|t,_,cx|{
+                    if !t.work.saving {t.save(call!(r::delete_workspaces_id_presets_name(&ws,&old)),saved,cx)}
+                }).p(px(4.)).mt(px(-4.)).child(icon(r#"<path stroke-width="2" d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/>"#,14.,p.rail)))
         )
     }
     let ws = id.to_string();
@@ -84,74 +73,74 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
     let disabled = t.work.saving
         || workspace_form::slug(name.read(cx).value()).is_empty()
         || msg.read(cx).value().trim().is_empty();
-    d.child(
-        caption(
-            if editing.is_empty() {
-                "Add a Preset".into()
-            } else {
-                format!("Edit #{editing}")
-            },
-            p,
+    let title = if editing.is_empty() {
+        "Add a Preset".into()
+    } else {
+        format!("Edit #{editing}")
+    };
+    d.child(section(p).child(section_title(&title, p)))
+        .child(
+            column()
+                .gap(px(8.))
+                .child(caption("Name", p))
+                .child(name)
+                .child(hint(
+                    "Lowercase letters and digits joined by hyphens, like skills.",
+                    p,
+                )),
         )
-        .pt(px(32.))
-        .border_t_1()
-        .border_color(rgb(p.line)),
-    )
-    .child(caption("Name", p))
-    .child(name)
-    .child(hint(
-        "Lowercase letters and digits joined by hyphens, like skills.",
-        p,
-    ))
-    .child(caption("Message", p))
-    .child(msg)
-    .child(
-        actions()
-            .justify_end()
-            .when(!editing.is_empty(), |d| {
-                d.child(chip("Cancel", false, p, cx, |t, _, _| t.work.clear()))
-            })
-            .child(Action::Primary.render(
-                "save-preset",
-                if editing.is_empty() {
-                    "Add Preset"
-                } else {
-                    "Save Preset"
-                },
-                p,
-                disabled,
-                cx.listener(move |t, _, _, cx| {
-                    let name = workspace_form::slug(&t.work.value("Preset name", cx));
-                    let body = t.work.value("Preset text", cx);
-                    let old = t.work.get("editing").to_owned();
-                    if name.trim().is_empty() || body.trim().is_empty() {
-                        t.work.error = "Enter a name and text.".into();
-                        return;
-                    }
-                    let payload = json!({"name":name,"body":body});
-                    let done = |t: &mut Desktop, _, _: &mut Cx| t.work.clear();
-                    if old.is_empty() {
-                        t.save(
-                            call!(
-                                r::post_workspaces_id_presets(&ws, &Default::default())
-                                    .json(&payload)
-                            ),
-                            done,
-                            cx,
-                        )
+        .child(column().gap(px(8.)).child(caption("Message", p)).child(msg))
+        .child(
+            actions()
+                .justify_end()
+                .when(!editing.is_empty(), |d| {
+                    d.child(chip("Cancel", false, p, cx, |t, _, _| t.work.clear()))
+                })
+                .child(Action::Primary.render(
+                    "save-preset",
+                    if editing.is_empty() {
+                        "Add Preset"
                     } else {
-                        t.save(
-                            call!(
-                                r::put_workspaces_id_presets_name(&ws, &old, &Default::default())
+                        "Save Preset"
+                    },
+                    p,
+                    disabled,
+                    cx.listener(move |t, _, _, cx| {
+                        let name = workspace_form::slug(&t.work.value("Preset name", cx));
+                        let body = t.work.value("Preset text", cx);
+                        let old = t.work.get("editing").to_owned();
+                        if name.trim().is_empty() || body.trim().is_empty() {
+                            t.work.error = "Enter a name and text.".into();
+                            return;
+                        }
+                        let payload = json!({"name":name,"body":body});
+                        let done = |t: &mut Desktop, _, _: &mut Cx| t.work.clear();
+                        if old.is_empty() {
+                            t.save(
+                                call!(
+                                    r::post_workspaces_id_presets(&ws, &Default::default())
+                                        .json(&payload)
+                                ),
+                                done,
+                                cx,
+                            )
+                        } else {
+                            t.save(
+                                call!(
+                                    r::put_workspaces_id_presets_name(
+                                        &ws,
+                                        &old,
+                                        &Default::default()
+                                    )
                                     .json(&payload)
-                            ),
-                            done,
-                            cx,
-                        )
-                    }
-                }),
-            )),
-    )
+                                ),
+                                done,
+                                cx,
+                            )
+                        }
+                    }),
+                )),
+        )
 }
 pub(crate) fn hosts(data: &Value) -> Vec<&'static str> {
     ["github", "gitlab"]
