@@ -118,7 +118,11 @@ fn a_reload_keeps_the_confirmation(cx: &mut gpui::TestAppContext) {
         )
     });
     page.update(cx, |page, cx| {
+        page.data = json!({"user":{"id":"u"}, "billing":{}, "teams":[]});
+        page.invalidate("billing");
+        assert_eq!(page.data, json!({"user":{"id":"u"}, "teams":[]}));
         page.refresh();
+        assert_eq!(page.data, json!({"user":{"id":"u"}}));
         let data = page.read("x", Value::Null, |_, _| async { Ok(Value::Null) }, cx);
         assert!(data.is_none());
         assert_eq!(page.message, "Saved");

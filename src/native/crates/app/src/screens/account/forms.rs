@@ -180,10 +180,7 @@ impl Page {
     pub fn refresh(&mut self) {
         self.team_changed = false;
         self.set_mode("");
-        self.data
-            .as_object_mut()
-            .unwrap()
-            .retain(|k, _| k == "user");
+        self.invalidate_reads();
         self.message = "Saved".into();
     }
     pub fn saved(p: &mut Self, _: Value, _: &mut Context<Self>) {

@@ -329,7 +329,7 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
             let body = body
                 .child(p.help("Subscriptions could not be verified."))
                 .child(p.button("Try again", cx, |p, _, _| {
-                    p.data.as_object_mut().unwrap().remove("subscriptions");
+                    p.invalidate("subscriptions");
                 }));
             return prompt.render(body, footer, cx.listener(|p, _, _, cx| dismiss(p, cx)));
         }
@@ -362,7 +362,7 @@ pub(super) fn render(p: &mut Page, org: Option<&Value>, cx: &mut Ctx<Page>) -> V
                         let offers=offers.clone();
                         p.run(move|api,account|cancel_offers(api,account,offers,several),|p,errors,_|{
                             // Keep the typed confirmation and refetch before offering a retry.
-                            p.data.as_object_mut().unwrap().remove("subscriptions");
+                            p.invalidate("subscriptions");
                             p.data["cancelErrors"]=errors;
                         },cx); if p.busy {p.pending_label=Some("cancel");}
                     }));

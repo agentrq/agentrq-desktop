@@ -1226,7 +1226,7 @@ pub(super) fn panel(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             .child(line(msg.to_owned(), 14., 24., 0xe7000b))
             .child(
                 p.action(Action::Secondary, false, "Try again", cx, |p, _, _| {
-                    p.data.as_object_mut().unwrap().remove("billing");
+                    p.invalidate("billing");
                 }),
             );
     }

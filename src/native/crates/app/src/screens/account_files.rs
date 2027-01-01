@@ -296,8 +296,8 @@ fn import_finished(data: &mut Value, status: &str, team: bool) -> bool {
     if status != "done" {
         return false;
     }
-    if team {
-        data.as_object_mut().unwrap().remove("teams");
+    if team && let Some(fields) = data.as_object_mut() {
+        fields.remove("teams");
     }
     true
 }
@@ -831,7 +831,7 @@ impl Page {
                     p.choices
                         .retain(|k, _| !k.starts_with("text-") && k != "texts");
                     p.upload_bytes = None;
-                    p.data.as_object_mut().unwrap().remove("import");
+                    p.invalidate("import");
                 },
                 move |p, cx| {
                     if !p.busy {
@@ -856,7 +856,7 @@ impl Page {
                     let _ = page.update(cx, |p, cx| {
                         p.data["followingImport"] = json!(false);
                         if !p.busy && p.upload_bytes.is_none() && p.error.is_empty() {
-                            p.data.as_object_mut().unwrap().remove("import");
+                            p.invalidate("import");
                         }
                         cx.notify()
                     });
@@ -865,7 +865,7 @@ impl Page {
             }
             body = body
                 .child(self.button("Refresh", cx, |p, _, _| {
-                    p.data.as_object_mut().unwrap().remove("import");
+                    p.invalidate("import");
                 }))
                 .when(!team && waiting > 0, |d| {
                     d.child(self.button("Stop fetching", cx, |p, _, cx| {

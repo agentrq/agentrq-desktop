@@ -884,6 +884,18 @@ impl Page {
             .child(self.help("Changed by someone else: reload to see it"))
             .child(self.button("Reload", cx, |p, _, _| p.reload_team()))
     }
+    pub(super) fn invalidate(&mut self, key: &str) {
+        if let Some(data) = self.data.as_object_mut() {
+            data.remove(key);
+        }
+    }
+
+    fn invalidate_reads(&mut self) {
+        if let Some(data) = self.data.as_object_mut() {
+            data.retain(|key, _| key == "user");
+        }
+    }
+
     pub(super) fn reload_team(&mut self) {
         self.team_changed = false;
         self.error.clear();
@@ -894,10 +906,7 @@ impl Page {
         {
             self.set_mode("");
         }
-        self.data
-            .as_object_mut()
-            .unwrap()
-            .retain(|k, _| k == "user");
+        self.invalidate_reads();
     }
     fn failed(&mut self, error: Error) {
         if super::webhooks::selected(&self.path) && matches!(error, Error::Http(429, _)) {
