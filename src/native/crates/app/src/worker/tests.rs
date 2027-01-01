@@ -690,3 +690,95 @@ async fn other_tasks_can_write_while_messages_and_permission_answers_keep_order(
         assert!(body.contains(word), "{body}");
     }
 }
+
+#[tokio::test]
+async fn preview_reopen_shares_one_transfer_until_the_task_closes() {
+    const PNG: &[u8] = include_bytes!("../../../../bundle/icons/32x32.png");
+    let server = TestServer::start(|r| {
+        if r.target.contains("/attachments/") {
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+                PNG.len()
+            );
+            return vec![
+                Step::Wait(700),
+                Step::Send(headers.into_bytes()),
+                Step::Send(PNG.to_vec()),
+            ];
+        }
+        config()
+    })
+    .await;
+    let mut start = std::time::Instant::now();
+    let mut seen = vec![];
+    drive(&server, vec![png(1)], |update, tx| {
+        match update {
+            Update::ShowTools(_) => {
+                start = std::time::Instant::now();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    tx.try_send(png(2)).unwrap();
+                });
+            }
+            Update::Preview(_, n, Ok(crate::attachment::Display::Panel(panel))) => {
+                eprintln!("file {n} {:?}", start.elapsed());
+                assert_eq!(&*panel.download(), PNG);
+                seen.push(n);
+                match n {
+                    2 => tx.try_send(png(3)).unwrap(),
+                    3 => {
+                        tx.try_send(Command::Open(None)).unwrap();
+                        tx.try_send(png(4)).unwrap();
+                    }
+                    4 => return true,
+                    _ => panic!("stale preview"),
+                }
+            }
+            _ => {}
+        }
+        false
+    })
+    .await;
+    assert_eq!(seen, [2, 3, 4]);
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.target.contains("/attachments/"))
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn preview_retries_when_a_new_attachment_is_not_ready() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = AtomicUsize::new(0);
+    let server = TestServer::start(move |r| {
+        if r.target.contains("/attachments/") {
+            let mut steps = match count.fetch_add(1, Ordering::SeqCst) {
+                0 => reply("404 Not Found", &[], ""),
+                1 => reply("403 Forbidden", &[], ""),
+                _ => config(),
+            };
+            steps.insert(0, Step::Wait(100));
+            return steps;
+        }
+        config()
+    })
+    .await;
+    drive(&server, vec![png(1)], |u, tx| {
+        if let Update::Preview(_, n, result) = u {
+            match n {
+                1 => assert_eq!(result.err(), Some("File no longer available")),
+                2 => assert_eq!(result.err(), Some("Could not load this file")),
+                3 => return result.is_ok(),
+                _ => panic!(),
+            }
+            tx.try_send(png(n + 1)).unwrap();
+        }
+        false
+    })
+    .await;
+}

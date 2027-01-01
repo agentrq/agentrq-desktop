@@ -28,6 +28,7 @@ pub(crate) use responses::{encode_files, launchable, machine, post, start_agent}
 mod profile_reads;
 use profile_reads::ProfileReads;
 mod dispatch;
+mod files;
 mod online;
 use online::online;
 #[cfg(test)]

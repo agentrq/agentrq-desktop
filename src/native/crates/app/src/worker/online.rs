@@ -43,7 +43,7 @@ pub(super) async fn online(
     let mut leaving = None;
     let mut team_list = tokio::task::JoinSet::<Result<Vec<r::Team>>>::new();
     let mut details = tokio::task::JoinSet::<(Key, Result<Box<r::TeamTaskDetail>>)>::new();
-    let mut files = tokio::task::JoinSet::<Update>::new();
+    let mut files = files::Files::default();
     let mut refresh = false;
     let mut next_overview = tokio::time::Instant::now();
     let mut latest: Option<Arc<Frame>> = None;
@@ -209,11 +209,8 @@ pub(super) async fn online(
                 }
                 continue;
             }
-            Some(result) = files.join_next(), if !files.is_empty() => {
-                match result {
-                    Ok(update) => { let _ = out.send(update).await; }
-                    Err(_) => eprintln!("An attachment could not be opened"),
-                }
+            Some(update) = files.next() => {
+                let _ = out.send(update).await;
                 continue;
             }
             result = directory.join_next(), if !directory.is_empty() => {
@@ -546,6 +543,7 @@ pub(super) async fn online(
                 }
                 Command::Team(id) => {
                     if state.team != id {
+                        files = files::Files::default();
                         details = tokio::task::JoinSet::new();
                     }
                     team_reads = tokio::task::JoinSet::new();
@@ -586,6 +584,7 @@ pub(super) async fn online(
                 }
                 Command::Page(filter, offset) => live.page(filter, offset),
                 Command::Open(key) => {
+                    files.select(key.as_ref());
                     details = tokio::task::JoinSet::new();
                     if let Some(previous) = state.current.take() {
                         live.close_task(&previous.id);
@@ -624,35 +623,7 @@ pub(super) async fn online(
                     });
                 }
                 Command::File(key, request, file) => {
-                    let (api, team) = (api.clone(), state.team.clone());
-                    files.spawn(async move {
-                        use crate::attachment::open;
-                        let bytes = match attachment_bytes(&api, &team, &key, &file.id).await {
-                            Ok(bytes) => bytes,
-                            Err(Error::Http(404, _)) => {
-                                return Update::Preview(
-                                    key,
-                                    request,
-                                    Err("File no longer available"),
-                                );
-                            }
-                            Err(_) => {
-                                return Update::Preview(
-                                    key,
-                                    request,
-                                    Err("Could not load this file"),
-                                );
-                            }
-                        };
-                        // Encoding a large one or drawing a diagram takes a while.
-                        let link = file.url.filter(|_| team.is_empty());
-                        let result = tokio::task::spawn_blocking(move || {
-                            open(file.filename, &file.mime, bytes).with_link(link)
-                        })
-                        .await
-                        .map_err(|_| "Could not open this file");
-                        Update::Preview(key, request, result)
-                    });
+                    files.fetch(api, &state.team, key, request, file);
                 }
                 Command::Machines
                 | Command::Terminal(..)
