@@ -1027,15 +1027,41 @@ pub(super) fn search_hint(p: Palette) -> Div {
 }
 pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool, cx: &Cx) -> Div {
     let space = t.board.space(id).cloned().unwrap_or_default();
-    let (color, status) = sidebar::dot(
-        &space,
-        space
-            .overview
-            .as_ref()
-            .and_then(|v| v.activity)
-            .unwrap_or(Tone::Idle),
-        p,
-    );
+    use gpui::{Animation, AnimationExt};
+    let activity = space
+        .overview
+        .as_ref()
+        .and_then(|v| v.activity)
+        .unwrap_or(Tone::Idle);
+    let (color, status) = sidebar::dot(&space, activity, p);
+    let moving = !space.asking && matches!(activity, Tone::Ongoing | Tone::Stalled);
+    let dot = div()
+        .size(px(if small { 8. } else { 10. }))
+        .rounded_full()
+        .bg(rgb(color))
+        .when(
+            space.connected || activity != Tone::Idle || space.asking,
+            |d| {
+                d.shadow(vec![
+                    gpui::BoxShadow::new(px(0.), px(0.), rgba((color << 8) | 0x66).into())
+                        .blur_radius(px(if moving { 4. } else { 3. })),
+                ])
+            },
+        )
+        .id("settings-agent-status")
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into(), p)).into());
+    let dot = if moving {
+        dot.with_animation(
+            "settings-activity",
+            Animation::new(std::time::Duration::from_secs(2))
+                .repeat()
+                .with_max_fps(24.),
+            |d, t| d.opacity(Tone::Stalled.frame((t * 2000.) as u32, false).1),
+        )
+        .into_any_element()
+    } else {
+        dot.into_any_element()
+    };
     let list = if space.parent.is_empty() {
         id
     } else {
@@ -1047,20 +1073,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
         .gap(px(12.))
         .min_w_0()
         .flex_1()
-        .child(
-            div()
-                .size(px(if small { 8. } else { 10. }))
-                .rounded_full()
-                .bg(rgb(color))
-                .when(space.connected, |d| {
-                    d.shadow(vec![
-                        gpui::BoxShadow::new(px(0.), px(0.), rgba((color << 8) | 0x66).into())
-                            .blur_radius(px(3.)),
-                    ])
-                })
-                .id("settings-agent-status")
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into(), p)).into()),
-        )
+        .child(dot)
         .child(
             button("back", "Back to workspace", p, cx, move |t, _, _| {
                 t.visit(path.clone())
@@ -1147,7 +1160,11 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             workspace_detail::STATS,
             format!("{home}/analytics"),
         ),
-        ("Settings", TABS[0].2, format!("/workspaces/{id}/settings")),
+        (
+            "Settings",
+            ui::icons::SETTINGS,
+            format!("/workspaces/{id}/settings"),
+        ),
     ];
     if page == "Analytics" {
         buttons.insert(
