@@ -176,14 +176,16 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 ),
         )
         .child(text(subtitle, 12., 16., p.quiet).mt(px(2.)).truncate());
-    let mut page = col()
-        .flex_none()
-        .gap(px(24.))
+    let tabs = o
+        .tabs(&["Configure", "Runs"], cx)
+        .debug_selector(|| "hook-tabs".to_owned());
+    let toolbar = line()
+        .items_center()
+        .when(o.narrow, |row| row.justify_between())
+        .child(tabs)
         .child(
             line()
-                .items_start()
-                .child(heading)
-                .when(!o.narrow, |d| d.child(o.tabs(&["Configure", "Runs"], cx)))
+                .gap(px(8.))
                 .child(
                     o.action("toggle", "", cx, move |o, cx| {
                         save!(
@@ -200,6 +202,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                         )
                     })
                     .role(Role::Switch)
+                    .debug_selector(|| "hook-switch".to_owned())
                     .aria_label("Receive requests")
                     .aria_toggled(if on { Toggled::True } else { Toggled::False })
                     .when(o.busy, |d| d.opacity(0.5))
@@ -230,8 +233,17 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     )
                 })
                 .child(o.delete(&reg, cx)),
-        )
-        .when(o.narrow, |d| d.child(o.tabs(&["Configure", "Runs"], cx)));
+        );
+    let header = if o.narrow {
+        col().gap(px(12.)).child(heading.flex_none()).child(toolbar)
+    } else {
+        line()
+            .items_start()
+            .gap(px(16.))
+            .child(heading)
+            .child(toolbar)
+    };
+    let mut page = col().flex_none().gap(px(24.)).child(header);
     match o.panel.as_str() {
         "Edit" => return page.child(o.registration(true, cx)),
         "Delete" => {
@@ -280,11 +292,25 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(o.action("retry-runs", "Try again", cx, Ops::reload));
         }
         let query = o.val("search", cx).to_lowercase();
-        page = page.child(wrap().child(col().flex_1().child(text("Requests",14.,20.,p.ink).font_weight(FontWeight::BOLD))
-            .child(o.note("What the provider sent, newest first. Your server keeps them for a while; a failed one can be replayed.")))
-            .child(o.search("requests",cx)));
+        let has_requests = !list(&o.data["deliveries"]).is_empty();
+        let help = "What the provider sent, newest first. Your server keeps them for a while; a failed one can be replayed.";
+        page = page.gap_0().child(
+            line()
+                .items_start()
+                .gap(px(12.))
+                .mt(px(24.))
+                .mb(px(12.))
+                .child(
+                    col()
+                        .flex_1()
+                        .gap(px(2.))
+                        .child(text("Requests", 14., 20., p.ink).font_weight(FontWeight::BOLD))
+                        .child(text(help, 12., 16., p.quiet)),
+                )
+                .when(has_requests, |d| d.child(o.search("requests", cx))),
+        );
         let deliveries = list(&o.data["deliveries"]);
-        if deliveries.is_empty() {
+        if !has_requests {
             return page.child(o.note("No requests yet."));
         }
         let groups = run_groups(
@@ -303,7 +329,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         if wide && !groups.is_empty() {
             page = page.child(
                 line()
-                    .pl(px(28.))
+                    .pl(px(24.))
                     .gap(px(12.))
                     .child(o.note("Request").flex_1())
                     .child(o.note("Took").w(px(56.)).text_right())
@@ -312,26 +338,30 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             );
         }
         for (label, items) in groups {
-            page = page.child(o.group_heading(
-                &label,
-                items.len(),
-                "",
-                Some(run_icon(s(&items[0]["status"]), p)),
-                cx,
-            ));
+            page = page.child(
+                o.group_heading(
+                    &label,
+                    items.len(),
+                    "",
+                    Some(run_icon(s(&items[0]["status"]), p)),
+                    cx,
+                )
+                .mt_0()
+                .mb_0(),
+            );
             if o.folded.contains(&label) {
                 continue;
             }
             let section = o
                 .sections
-                .rows(format!("deliveries-{label}"), items.len(), 44., 24.);
+                .rows(format!("deliveries-{label}"), items.len(), 40., 0.);
             page = page.child(section.render(|index| {
                 let d = items[index];
                 let key = id(d);
                 let label = request_label(d);
                 let duration = count(&d["durationMs"]);
                 line()
-                    .pl(px(28.))
+                    .pl(px(24.))
                     .gap(px(12.))
                     .min_h(px(40.))
                     .child(run_icon(s(&d["status"]), p))
@@ -514,4 +544,20 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(inputs)
             .child(routes),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Desktop, px};
+    #[gpui::test]
+    fn narrow_header_keeps_the_switch_beside_the_tabs(cx: &mut gpui::TestAppContext) {
+        let (_, cx) =
+            cx.add_window_view(|_, _| Desktop::new("/events/hooks/r0".into(), true, false));
+        cx.simulate_resize(gpui::size(px(504.), px(810.)));
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let tabs = cx.debug_bounds("hook-tabs").unwrap();
+        let toggle = cx.debug_bounds("hook-switch").unwrap();
+        assert!(toggle.left() >= tabs.right());
+        assert!(toggle.top() >= tabs.top() && toggle.bottom() <= tabs.bottom());
+    }
 }
