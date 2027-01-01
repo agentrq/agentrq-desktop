@@ -589,11 +589,16 @@ fn issue_row(
                 ))),
         );
     }
-    let card = control(
+    let card = control_with_hover(
         p,
         format!("issue-{id}"),
         format!("{key} {title}"),
         cx,
+        if board {
+            ui::theme::Interaction::Menu
+        } else {
+            ui::theme::Interaction::ProjectRow
+        },
         move |p, cx| p.go(&url, cx),
     )
     .track_focus(focus);
@@ -609,11 +614,15 @@ fn issue_row(
             card.w_full()
                 .h(px(36.))
                 .gap(px(12.))
-                .when(nested, |d| d.pl(px(26.)))
-                .child(meta.min_w(px(if p.small { 74. } else { 76. })))
+                .px(px(8.))
+                .when(nested, |d| d.pl(px(32.)))
+                .child(
+                    meta.debug_selector(|| format!("issue-start-{id}"))
+                        .min_w(px(if p.small { 74. } else { 76. })),
+                )
                 .child(status_mark(p, status))
                 .child(title_line.flex_1().min_w_0().truncate())
-                .child(end.flex_none()),
+                .child(end.debug_selector(|| format!("issue-end-{id}")).flex_none()),
         );
     }
     let drag = Rc::new(DragIssue {
@@ -1092,7 +1101,8 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                     }
                 })
                 .w_full()
-                .h(px(36.))
+                .h(px(if board { 36. } else { 32. }))
+                .when(!board, |d| d.px(px(8.)))
                 .tab_stop(!board)
                 .aria_expanded(!folded)
                 .when(!board, |d| {
@@ -1185,7 +1195,8 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     body.child(
         div()
             .id("issue-scroll")
-            .w_full()
+            // Extend the scroll viewport too, or it clips both hover edges.
+            .when_else(board, |d| d.w_full(), |d| d.mx(px(-8.)))
             .overflow_x_scroll()
             .child(lanes),
     )

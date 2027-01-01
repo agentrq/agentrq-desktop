@@ -143,6 +143,7 @@ pub(in crate::shell) fn section_heading(
         t.connection.drafts.toggle_section(id);
     })
     .aria_expanded(!folded)
+    .px(px(8.))
     .gap(px(8.)).h(px(32.))
     .when_some(tone, |d,tone| d.child(row().size(px(20.)).child(icons::mark(tone,p,0,false))))
     .when(id=="cron",|d|{
@@ -157,7 +158,7 @@ pub(in crate::shell) fn section_heading(
         .role(Role::Heading)
         .aria_level(2)
         .aria_label(format!("{title}, {count}"))
-        .gap(px(16.))
+        .gap(px(8.))
         .when(!folded, |d| d.mb(px(2.)))
         .child(toggle)
         .when(id == "stuck", |d| {
@@ -943,7 +944,7 @@ impl Desktop {
                 let mut section = column()
                     .w_full()
                     .min_w_0()
-                    .px(px(pad))
+                    .px(px(pad - 8.))
                     .when(narrow && index + 1 == count, |d| d.pb(px(80.)));
                 if let Some(i) = task {
                     let filter = crate::model::filter(&this.path);
@@ -1079,7 +1080,8 @@ impl Desktop {
                             .when(can_review, |d| {
                                 d.child(
                                     answer_row(task, task.key.path("/tasks/pending"), p, cx)
-                                        .w_auto(),
+                                        .w_auto()
+                                        .mr(px(8.)),
                                 )
                             })
                             .when(narrow && writable, |d| {
@@ -1101,7 +1103,7 @@ impl Desktop {
                                         cx.listener(Desktop::close_menu),
                                     )
                                     .absolute()
-                                    .right(px(if can_review { 62. } else { 0. }))
+                                    .right(px(if can_review { 70. } else { 8. }))
                                     .size(px(24.))
                                     .bg(rgb(p.stage))
                                     .opacity(0.)
@@ -1147,6 +1149,7 @@ impl Desktop {
                         let mut part = row()
                             .id(id.clone())
                             .group("workspace-heading")
+                            .px(px(8.))
                             .child(row().size(px(20.)).child(icon(
                                 icons::WORKSPACE_ICON,
                                 16.,

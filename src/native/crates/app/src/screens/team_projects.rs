@@ -630,9 +630,11 @@ fn project_row(
     let palette = p.p.on(ui::theme::Interaction::ProjectRow);
     let (fill, alpha) = palette.hover_layer();
     let lead = s(&project["lead"]["name"]);
-    div().child(
+    div().mx(px(-8.)).child(
         div()
             .id(path.clone())
+            .debug_selector(|| format!("project-{name}"))
+            .px(px(8.))
             .role(Role::Button)
             .aria_label(name.to_owned())
             .tooltip(ui::tooltip::title(name.to_owned()))
@@ -655,6 +657,7 @@ fn project_row(
                     .items_center()
                     .flex_1()
                     .min_w_0()
+                    .debug_selector(|| format!("project-start-{name}"))
                     .child(status_mark(p, s(&project["status"])).flex_none())
                     .child(project_icon(p, project, 14.).flex_none())
                     .child(
@@ -698,6 +701,7 @@ fn project_row(
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .debug_selector(|| format!("project-end-{name}"))
                     .w(px(if wide { 176. } else { 80. }))
                     .when(wide, |d| d.pl(px(12.)))
                     .child(
@@ -1145,7 +1149,18 @@ pub(super) fn control(
     cx: &Ctx<Page>,
     act: impl Fn(&mut Page, &mut Ctx<Page>) + 'static,
 ) -> gpui::Stateful<View> {
-    let hover = if p.dark { 0x27272a } else { 0xf3f4f6 };
+    control_with_hover(p, id, title, cx, ui::theme::Interaction::Menu, act)
+}
+
+pub(super) fn control_with_hover(
+    p: &Page,
+    id: impl Into<gpui::ElementId>,
+    title: impl Into<String>,
+    cx: &Ctx<Page>,
+    interaction: ui::theme::Interaction,
+    act: impl Fn(&mut Page, &mut Ctx<Page>) + 'static,
+) -> gpui::Stateful<View> {
+    let (hover, opacity) = p.p.on(interaction).hover_layer();
     let ring = p.p.ring;
     let title = title.into();
     let button = div().id(id);
@@ -1162,7 +1177,7 @@ pub(super) fn control(
         .items_center()
         .gap(px(8.))
         .rounded(px(6.))
-        .hover(move |d| d.bg(rgb(hover)))
+        .hover(move |d| d.bg(rgb(hover).alpha(opacity)))
         .focus_visible(move |d| d.shadow(ui::theme::ring(ring, 2.)))
         .on_click(cx.listener(move |p, _, _, cx| {
             if !p.busy {

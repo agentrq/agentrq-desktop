@@ -740,6 +740,9 @@ impl Data {
             "sessions/w1/restart" | "sessions/replacement" => {
                 json!({"session":{"id":"replacement","machineId":"w1","workspaceId":"w1","status":"running","kind":"agent"}})
             }
+            "workspaces/w1/session" if state == Choices => {
+                json!({"session":{"id":"w1","status":"running"}})
+            }
             "sessions/w1" => {
                 json!({"session":{"id":"w1","machineId":"w1","workspaceId":"w1","status":"running","kind":"agent"}})
             }
@@ -2334,7 +2337,13 @@ fn opener_sweep(cx: &mut TestAppContext) {
         ),
         ("/tasks/active", true, 1280., &["More", "Kai Patel"]),
         ("/tasks/active", false, 420., &["Filters", "Task actions"]),
-        ("/workspaces/w0", false, 420., &["Filters", "Task actions"]),
+        (
+            "/workspaces/w0",
+            false,
+            420.,
+            &["Filters", "Task actions", "Workspace actions"],
+        ),
+        ("/workspaces/w0", false, 1280., &["Agent mode"]),
         (
             "/teams/sample/projects/sample",
             false,

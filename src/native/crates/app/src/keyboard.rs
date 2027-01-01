@@ -170,6 +170,8 @@ impl Popup {
             Self::CloneTask => "Clone to my workspace",
             Self::TeamFilter(task_list::Dimension::Member, _) => "Filter by member",
             Self::TeamFilter(task_list::Dimension::Workspace, _) => "Filter by workspace",
+            Self::SessionActions(_, true) => "Workspace actions",
+            Self::SessionActions(_, false) => "Agent mode",
             Self::Status(..) => "Task status",
             Self::Projects => "Projects",
             Self::ProTeam => "Team",
