@@ -276,7 +276,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     };
     let mut page = scroll("instances")
         .px(px(16.))
-        .pt(px(8.))
+        .pt(px(16.))
         .pb(px(32.))
         .gap(px(4.));
     let back_button = button("back", "Back to tasks", p, cx, move |t, _, _| {
@@ -375,7 +375,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 button("body", "Expand description", p, cx, |t, _, _| {
                     t.work.set("show", "yes")
                 })
-                .child(text(body, 11., 16., p.quiet).truncate()),
+                .mt(px(4.))
+                .py(px(4.))
+                .child(text(body, 11., 16.5, p.quiet).truncate()),
             )
         } else {
             let raw = t.work.get("raw") == "yes";
@@ -426,10 +428,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .when(!list(task, "attachments").is_empty(), |d| d.child(files))
         .child(
             row()
-                .gap(px(8.))
-                .mt(px(32.))
+                .gap(px(12.))
+                .mt(px(28.))
                 .mb(px(28.))
-                .child(text("RECENT INSTANCES", 12., 16., p.ink).font_weight(FontWeight::BLACK))
+                .child(
+                    ui::rows::tracked("RECENT INSTANCES", 12., 1.2, p.ink, FontWeight::BLACK)
+                        .line_height(px(16.)),
+                )
                 .child(badge(items.len(), p)),
         );
     if items.is_empty() {
@@ -463,7 +468,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         4
     };
     for group in items.chunks(columns) {
-        let mut cards = row().gap(px(8.)).flex_none().mb(px(4.));
+        let first = string(group[0], "id").to_owned();
+        let mut cards = row()
+            .debug_selector(move || format!("runs-{first}"))
+            .gap(px(8.))
+            .flex_none()
+            .mb(px(4.));
         for item in group {
             let id = string(item, "id");
             let route = if team.is_empty() {
@@ -474,43 +484,49 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             let date = local_date(string(item, "createdAt"), full)
                 .replace(',', "")
                 .to_uppercase();
+            let selector = format!("run-{id}");
             let run = run_task(item);
             let status = &run.status;
             let dot = task_list::status_dot(&run, false, t.dark, p);
+            // Give filled and empty cells the same flex basis. Padding on a flex
+            // item itself would widen cards in the last, incomplete row.
             cards = cards.child(
-                button(
-                    route.clone(),
-                    format!("Open {id}, {status}, {date}"),
-                    p,
-                    cx,
-                    move |t, _, _| t.visit(route.clone()),
-                )
-                .flex_1()
-                .min_w_0()
-                .p(px(12.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(rgba(if t.dark { 0x27272a80 } else { 0xf3f4f6ff }))
-                .bg(rgba(if t.dark { 0x18181b4d } else { 0xf9fafb4d }))
-                .gap(px(8.))
-                .child(dot.size(px(8.)).mr(px(4.)))
-                .child(
-                    text(date, 11., 16.5, p.button)
-                        .font_weight(FontWeight::BOLD)
-                        .flex_1()
-                        .min_w_0()
-                        .truncate(),
-                )
-                .child(
-                    text(format!("#{}", run_suffix(id)), 9., 13.5, p.muted)
-                        .font_weight(FontWeight::BLACK)
-                        .flex_none(),
-                )
-                .child(icon(
-                    r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#,
-                    12.,
-                    p.rail,
-                )),
+                fill().child(
+                    button(
+                        route.clone(),
+                        format!("Open {id}, {status}, {date}"),
+                        p,
+                        cx,
+                        move |t, _, _| t.visit(route.clone()),
+                    )
+                    .debug_selector(move || selector.clone())
+                    .w_full()
+                    .min_w_0()
+                    .p(px(12.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgba(if t.dark { 0x27272a80 } else { 0xf3f4f6ff }))
+                    .bg(rgba(if t.dark { 0x18181b4d } else { 0xf9fafb4d }))
+                    .gap(px(8.))
+                    .child(dot.size(px(8.)).mr(px(4.)))
+                    .child(
+                        text(date, 11., 16.5, p.button)
+                            .font_weight(FontWeight::BOLD)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .child(
+                        text(format!("#{}", run_suffix(id)), 9., 13.5, p.muted)
+                            .font_weight(FontWeight::BLACK)
+                            .flex_none(),
+                    )
+                    .child(icon(
+                        r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#,
+                        12.,
+                        p.rail,
+                    )),
+                ),
             );
         }
         for _ in group.len()..columns {
@@ -519,6 +535,18 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         page = page.child(cards);
     }
     column().min_h_0().flex_1().child(page)
+}
+#[gpui::test]
+fn partial_row_keeps_the_full_grid_column_width(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = cx
+        .add_window_view(|_, _| Desktop::new("/tasks/active/w1/t1/instances".into(), true, false));
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let row = cx.debug_bounds("runs-t3").unwrap();
+    let first = cx.debug_bounds("run-t3").unwrap();
+    let second = cx.debug_bounds("run-t2").unwrap();
+    assert!((first.size.width * 4. + px(24.) - row.size.width).abs() <= px(2.));
+    assert_eq!(second.left() - first.right(), px(8.));
 }
 #[test]
 fn recent_run_cards() {
