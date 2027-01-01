@@ -72,11 +72,14 @@ fn existing_bounds_take_precedence_over_import() {
 pub fn restore(root: &Path, cx: &App) -> (WindowBounds, Option<gpui::DisplayId>) {
     let installed = super::installed_profiles();
     let s = initial_state(root, installed.as_deref().and_then(Path::parent));
-    let displays = cx
-        .displays()
-        .iter()
-        .map(|d| rect(d.visible_bounds()))
-        .collect::<Vec<_>>();
+    let primary = cx.primary_display().map(|d| d.visible_bounds());
+    let areas: Vec<_> = cx.displays().iter().map(|d| d.visible_bounds()).collect();
+    #[cfg(target_os = "linux")]
+    let (primary, areas) = primary
+        .and_then(x11_areas)
+        .map(|v| (v.first().copied(), v))
+        .unwrap_or((primary, areas));
+    let displays = areas.into_iter().map(rect).collect::<Vec<_>>();
     let p = state::clamp_to_displays(
         Some(state::Bounds {
             x: s.x,
@@ -89,9 +92,9 @@ pub fn restore(root: &Path, cx: &App) -> (WindowBounds, Option<gpui::DisplayId>)
     let dimensions = size(px(p.width as f32), px(p.height as f32));
     let b = match (p.x, p.y) {
         (Some(x), Some(y)) => Bounds::new(point(px(x as f32), px(y as f32)), dimensions),
-        _ => cx.primary_display().map_or_else(
+        _ => primary.map_or_else(
             || Bounds::centered(None, dimensions, cx),
-            |d| centered(d.visible_bounds(), dimensions),
+            |work| centered(work, dimensions),
         ),
     };
     // GPUI otherwise interprets explicit coordinates using the primary DPI.
@@ -111,6 +114,102 @@ pub fn restore(root: &Path, cx: &App) -> (WindowBounds, Option<gpui::DisplayId>)
     } else {
         (WindowBounds::Windowed(b), id)
     }
+}
+
+// GPUI exposes the whole X screen. Intersect its desktop work area
+// with the active monitors so a panel or a gap cannot hide the title bar.
+#[cfg(target_os = "linux")]
+fn x11_areas(screen: Bounds<Pixels>) -> Option<Vec<Bounds<Pixels>>> {
+    use x11rb::{
+        connection::Connection,
+        protocol::{
+            randr,
+            xproto::{AtomEnum, ConnectionExt},
+        },
+    };
+    let (conn, index) = x11rb::connect(None).ok()?;
+    let root = &conn.setup().roots[index];
+    let scale = screen.size.width.as_f32() / f32::from(root.width_in_pixels);
+    let bounds = |x: i32, y: i32, width: u32, height: u32| {
+        Bounds::new(
+            point(px(x as f32 * scale), px(y as f32 * scale)),
+            size(px(width as f32 * scale), px(height as f32 * scale)),
+        )
+    };
+    let read = |name: &[u8], offset, length| {
+        let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
+        if atom == 0 {
+            return None;
+        }
+        conn.get_property(false, root.root, atom, AtomEnum::CARDINAL, offset, length)
+            .ok()?
+            .reply()
+            .ok()
+    };
+    let desktop = read(b"_NET_CURRENT_DESKTOP", 0, 1)
+        .and_then(|v| v.value32()?.next())
+        .unwrap_or(0);
+    let work = read(b"_NET_WORKAREA", desktop.saturating_mul(4), 4)
+        .and_then(|v| {
+            let mut a = v.value32()?;
+            Some(
+                bounds(a.next()? as i32, a.next()? as i32, a.next()?, a.next()?).intersect(&screen),
+            )
+        })
+        .filter(|b| !b.is_empty())
+        .unwrap_or(screen);
+    let monitors = randr::get_monitors(&conn, root.root, true)
+        .ok()
+        .and_then(|v| v.reply().ok())
+        .map(|v| v.monitors)
+        .unwrap_or_default();
+    Some(monitor_areas(
+        work,
+        monitors.into_iter().map(|m| {
+            (
+                m.primary,
+                bounds(m.x.into(), m.y.into(), m.width.into(), m.height.into()),
+            )
+        }),
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn monitor_areas(
+    work: Bounds<Pixels>,
+    monitors: impl Iterator<Item = (bool, Bounds<Pixels>)>,
+) -> Vec<Bounds<Pixels>> {
+    let mut areas = Vec::new();
+    for (primary, monitor) in monitors {
+        let area = monitor.intersect(&work);
+        if !area.is_empty() {
+            areas.insert(if primary { 0 } else { areas.len() }, area);
+        }
+    }
+    if areas.is_empty() {
+        areas.push(work)
+    }
+    areas
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn x11_excludes_panels_and_absent_monitors_and_centers_on_the_primary() {
+    let work = Bounds::new(point(px(0.), px(40.)), size(px(2000.), px(800.)));
+    let monitor = |x| Bounds::new(point(px(x), px(0.)), size(px(1000.), px(840.)));
+    let areas = monitor_areas(
+        work,
+        [
+            (false, monitor(0.)),
+            (true, monitor(1000.)),
+            (false, monitor(2000.)),
+        ]
+        .into_iter(),
+    );
+    assert_eq!(areas.len(), 2);
+    assert_eq!(areas[0].origin, point(px(1000.), px(40.)));
+    assert_eq!(areas[1].size.height, px(800.));
+    assert_eq!(monitor_areas(work, std::iter::empty()), [work]);
 }
 
 fn centered(work: Bounds<Pixels>, requested: gpui::Size<Pixels>) -> Bounds<Pixels> {

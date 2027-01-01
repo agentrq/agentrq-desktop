@@ -38,6 +38,6 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAp
 
 [target.'cfg(target_os="linux")'.dependencies]
 pollster = "0.4.0"
-x11rb = "0.14.0"
+x11rb = { version = "0.14.0", features = ["randr"] }
 # The renderer's version and backends.
 wgpu = { version = "31.0.1", default-features = false, features = ["gles", "std", "vulkan"] }
