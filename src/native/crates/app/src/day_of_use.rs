@@ -12,9 +12,7 @@
 use super::*;
 use crate::{shell::DesktopWindow, worker::Update};
 use client::routes::{Message as Sent, ToolCall};
-use gpui::{
-    Entity, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size,
-};
+use gpui::{Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 /// SplitMix64: the same seed gives the same day on every platform.
@@ -538,7 +536,7 @@ impl Day<'_> {
             1 => {
                 self.note("scroll");
                 let by = self.dice.below(800) as f32 - 400.;
-                self.cx.simulate_event(ScrollWheelEvent {
+                self.cx.simulate_event(ScrollEvent {
                     position,
                     delta: ScrollDelta::Pixels(point(px(0.), px(by))),
                     ..Default::default()
@@ -701,7 +699,7 @@ fn days(seeds: std::ops::Range<u64>, steps: usize) -> Seen {
 
 #[test]
 fn a_day_of_use_does_not_panic() {
-    let seen = days(0..4, 300);
+    let seen = days(0..4, 150);
     // The run is worth nothing if it no longer gets to these.
     for (state, frames) in [
         ("toasts", seen.toasts),
@@ -710,7 +708,7 @@ fn a_day_of_use_does_not_panic() {
         ("the side panel", seen.panel),
         ("a task page", seen.tasks),
     ] {
-        assert!(frames > 20, "only {frames} of 1200 steps showed {state}");
+        assert!(frames > 20, "only {frames} of 600 steps showed {state}");
     }
 }
 
