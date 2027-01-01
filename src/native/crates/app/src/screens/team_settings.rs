@@ -79,8 +79,54 @@ fn invitation_link_and_resend_keep_the_next_address(cx: &mut gpui::TestAppContex
     });
 }
 
+fn invite_address(mail: &str) -> bool {
+    mail.split_once('@').is_some_and(|(user, host)| {
+        !user.is_empty()
+            && !host.is_empty()
+            && !host.contains('@')
+            && !mail.chars().any(char::is_whitespace)
+            && host.split('.').all(|value| {
+                !value.is_empty()
+                    && !value.starts_with('-')
+                    && !value.ends_with('-')
+                    && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            })
+    })
+}
+#[test]
+fn invitation_address_shape() {
+    assert!(invite_address("a+b@example.org"));
+    for value in [
+        "",
+        "a@",
+        "@test",
+        "a@@example.org",
+        "a b@example.org",
+        "a@.org",
+        "a@bad-.example",
+    ] {
+        assert!(!invite_address(value));
+    }
+}
+pub(super) fn normalize_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .take(3)
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+#[test]
+fn issue_key_edits() {
+    assert_eq!(normalize_key("a2b-cd"), "ABC");
+    assert_eq!(normalize_key("😀x"), "X");
+}
 fn invite(p: &mut Page, cx: &mut Ctx<Page>) {
     if let Some(mail) = p.required("email", cx) {
+        if !invite_address(&mail) {
+            p.error = "Enter a valid email address.".into();
+            return;
+        }
         send(p, mail, cx)
     }
 }
@@ -102,7 +148,8 @@ fn rename(p: &mut Page, cx: &mut Ctx<Page>) {
         ),
         |p, v, cx| {
             p.refresh_teams(cx);
-            Page::saved(p, v, cx)
+            Page::saved(p, v, cx);
+            p.notify("Team renamed".into(), cx)
         },
         cx,
     )
@@ -153,13 +200,16 @@ fn set_key(p: &mut Page, cx: &mut Ctx<Page>) {
 fn header(p: &mut Page, name: &str, count: usize, cx: &mut Ctx<Page>) -> View {
     let mut head = col().gap(px(2.));
     if p.mode == "rename" {
-        head = head
-            .child(p.submit_field("name", "Team name", name, cx, rename))
-            .child(row().child(p.choose("Cancel", "", cx)).child(p.button(
-                "Save",
-                cx,
-                |p, _, cx| rename(p, cx),
-            )));
+        head = head.child(
+            p.submit_field("name", "Team name", name, cx, rename)
+                .on_key_down(cx.listener(|p, e: &gpui::KeyDownEvent, _, cx| {
+                    if e.keystroke.key == "escape" && !p.busy {
+                        p.set_mode("");
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                })),
+        );
     } else {
         let name = name.to_owned();
         head = head.child(
@@ -178,7 +228,21 @@ fn header(p: &mut Page, name: &str, count: usize, cx: &mut Ctx<Page>) -> View {
                     }
                     p.mode = "rename".into();
                     p.submit_field("name", "Team name", &name, cx, rename);
-                    w.focus(&p.fields["name"].focus_handle(cx), cx);
+                    let focus = p.fields["name"].focus_handle(cx);
+                    let current = p.fields["name"].entity_id();
+                    cx.on_blur(&focus, w, move |p, _, cx| {
+                        if p.mode == "rename"
+                            && !p.busy
+                            && p.fields
+                                .get("name")
+                                .is_some_and(|f| f.entity_id() == current)
+                        {
+                            p.set_mode("");
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    w.focus(&focus, cx);
                     p.fields["name"].update(cx, |e, cx| e.select_all(cx));
                     cx.notify();
                 })),
@@ -196,7 +260,13 @@ fn header(p: &mut Page, name: &str, count: usize, cx: &mut Ctx<Page>) -> View {
                         p.submit_field("issueKey", "Issue key", &suggest_key(name), cx, set_key)
                             .w(px(90.)),
                     )
-                    .child(p.button("Set", cx, |p, _, cx| set_key(p, cx)))
+                    .child(p.action(
+                        ui::forms::Action::Primary,
+                        p.value("issueKey", cx).len() != 3,
+                        "Set",
+                        cx,
+                        |p, _, cx| set_key(p, cx),
+                    ))
                     .child(p.help("3 capital letters, as in ABC-1. It can never be changed.")),
             )
         } else {
@@ -480,11 +550,13 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 }),
                         )
                         .when(person["you"] != true, |d| {
+                            let removed=format!("{label} removed");
                             d.child(p.confirm_with(
                                 "Remove",
                                 &format!("remove-{id}"),"Remove member",format!("Remove {label} from {name}? Their shared workspaces leave {name} too."),
                                 cx,
                                 move |p, cx| {
+                                    let removed=removed.clone();
                                     p.run(
                                         request!(
                                             r::delete_teams_team_id_members_user_id(
@@ -493,7 +565,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                             )
                                             .query("version", v)
                                         ),
-                                        Page::saved,
+                                        move|p,_,cx|{p.refresh();p.notify(removed.clone(),cx)},
                                         cx,
                                     )
                                 },
@@ -526,11 +598,22 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             if !p.fields.contains_key("email") {
                 p.choices.insert("team-autofocus".into(), "email".into());
             }
+            let config = p.read(
+                "signup-config",
+                json!({}),
+                |api, _| async move { Ok(json!(r::get_auth_config().send(&api).await.ok())) },
+                cx,
+            );
+            if config.is_some_and(|c| c["signUpsOff"] == true) {
+                b = b.child(p.help(
+                    "This server takes no new accounts. Only people who already have one can join.",
+                ));
+            }
             let field = p.submit_field("email", "Invite by email", "", cx, invite);
             p.fields["email"].update(cx, |e, _| e.placeholder = Some("name@company.com"));
             let send_button = ui::forms::Action::Primary.render(
                 "send-team-invitation",
-                "Send",
+                if p.busy { "Sending…" } else { "Send" },
                 p.p,
                 p.busy,
                 cx.listener(|p, _, _, cx| {
@@ -703,6 +786,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             b = b.child(p.export(Some(&team), cx).justify_end())
         }
         _ => {
+            let left = format!("You left {name}");
             let leave = p.confirm_with(
                 "Leave team",
                 "leave",
@@ -714,14 +798,16 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 },
                 cx,
                 move |p, cx| {
+                    let notice = left.clone();
                     p.run(
                         request!(
                             r::post_teams_team_id_leave(&p.segment(2), &Default::default())
                                 .json(&json!({"version":v}))
                         ),
-                        |p, _, cx| {
+                        move |p, _, cx| {
                             p.refresh_teams(cx);
-                            p.go("/", cx)
+                            p.go("/", cx);
+                            p.notify(notice.clone(), cx)
                         },
                         cx,
                     )
@@ -858,6 +944,7 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
         if !s(&w["forkOfId"]).is_empty() {
             item = item.child(p.help("Shared with parent"));
         } else if p.mode == format!("unshare-{id}") {
+            let stopped = format!("Stopped sharing {name}");
             item = item.child(p.confirm_with(
                 "Stop sharing",
                 &format!("unshare-{id}"),
@@ -868,17 +955,22 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
                 ),
                 cx,
                 move |p, cx| {
+                    let notice = stopped.clone();
                     p.run(
                         request!(
                             r::delete_workspaces_id_shares_team_id(&id, &p.segment(2))
                                 .query("version", version)
                         ),
-                        Page::saved,
+                        move |p, _, cx| {
+                            p.refresh();
+                            p.notify(notice.clone(), cx)
+                        },
                         cx,
                     )
                 },
             ));
         } else {
+            let shared = format!("Shared {name}");
             let key = format!("share-{id}");
             let change = cx.listener(move |p, _: &(), _, cx| {
                 if p.busy {
@@ -887,6 +979,7 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
                 if on {
                     p.set_mode(&format!("unshare-{id}"))
                 } else {
+                    let notice = shared.clone();
                     p.run(
                         request!(
                             r::put_workspaces_id_shares_team_id(
@@ -896,7 +989,10 @@ fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
                             )
                             .json(&json!({"version":version}))
                         ),
-                        Page::saved,
+                        move |p, _, cx| {
+                            p.refresh();
+                            p.notify(notice.clone(), cx)
+                        },
                         cx,
                     );
                 }

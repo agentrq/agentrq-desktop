@@ -7,6 +7,19 @@ use super::account::*;
 use super::{missions::GROUPS, team_projects::control, team_skill_controls as team_ui};
 use gpui::{FontWeight, rgb};
 
+fn sync_time(raw: &str, clock24: bool) -> String {
+    let stamp = super::team_issue::moment(raw, clock24);
+    if stamp.is_empty() {
+        String::new()
+    } else {
+        format!("Last sync {stamp}.")
+    }
+}
+#[test]
+fn git_sync_hides_invalid_timestamps() {
+    assert!(sync_time("", false).is_empty());
+    assert!(sync_time("2025-01-10T08:12:00Z", true).starts_with("Last sync Jan "));
+}
 fn apply_mission(p: &mut Page, text: &str, cx: &mut Ctx<Page>) {
     let current = p.fields["mission"].read(cx).value().to_owned();
     if current == text {
@@ -213,7 +226,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             git["github"] = gh;
             git["gitlab"] = gl;
             let enabled = git["enabled"] == true;
-            body=body.child(p.heading("Git Sync")).child(p.help("Push the team workspace’s skills to a repository using your connection. Any member can change the destination. Sync stops if the member who set it up leaves the team."))
+            body=body.child(introduction(p,"Git Sync","Push this team workspace's skills to a branch of a repository, with your own connection. Any member can change it, and it stops pushing if the member who set it leaves the team. Every change to the skills is committed to its .agentrq/ folder within seconds, with a plugin.json that skill import reads."))
+                .when(!enabled,|d|d.child(col().gap(px(4.)).p(px(12.)).rounded(px(4.)).border_1().border_color(rgb(p.p.line))
+                    .children(["Connect GitHub or GitLab below, so AgentRQ can push for you.","Choose the repository. Click the Repository field to see the ones your connections can reach, or type to search them.","Name a branch if you like. The default is agentrq.","Choose Start syncing."].into_iter().enumerate().map(|(i,step)|line(format!("{}. {step}",i+1),11.,16.5,p.p.button)))))
                 .child(p.field("repo","Repository",s(&git["repo"]),cx))
                 .child(p.help("Choose a repository or enter owner/name."));
             let repo = p.value("repo", cx);
@@ -264,7 +279,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     "Pushing to {} on {}. {}",
                     s(&git["repo"]),
                     s(&git["branch"]),
-                    s(&git["lastSyncedAt"])
+                    sync_time(s(&git["lastSyncedAt"]),cx.try_global::<crate::shell::AccountClock>().is_some_and(|clock|clock.0))
                 )));
                 let url = s(&git["lastUrl"]).to_owned();
                 if url.starts_with("https://") {
@@ -278,7 +293,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     ))
                 }
                 if let Some(error) = git["lastError"].as_str().filter(|s| !s.is_empty()) {
-                    body = body.child(line(error.to_owned(), 12., 18., 0xef4444))
+                    body = body.child(line(format!("The last push failed. {error}"), 12., 18., 0xef4444))
                 }
             }
             body=body.child(p.action(ui::forms::Action::Primary,repo.is_empty()||v<1,if enabled{"Save"}else{"Start syncing"},cx,move|p,_,cx|{

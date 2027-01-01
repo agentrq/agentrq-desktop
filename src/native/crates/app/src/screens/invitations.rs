@@ -89,6 +89,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             .filter(|name| !name.is_empty())
             .unwrap_or("Someone");
         let team = s(&i["teamName"]);
+        let declined = format!("Declined {team}");
         let title = format!("{who} invited you to {team}");
         let end = title.len();
         let mut details = col()
@@ -153,9 +154,13 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                             "Decline",
                             cx,
                             move |p, _, cx| {
+                                let declined = declined.clone();
                                 p.run(
                                     request!(r::post_invitations_invitation_id_decline(&id)),
-                                    Page::saved,
+                                    move |p, _, cx| {
+                                        p.refresh();
+                                        p.notify(declined.clone(), cx)
+                                    },
                                     cx,
                                 )
                             },

@@ -200,17 +200,23 @@ fn project_link_kinds_and_addresses() {
 }
 fn link_form(p: &mut Page, visible: &[&Value], issue: bool, cx: &mut Ctx<Page>) -> View {
     let pano = p.choices.get("link-kind").is_none_or(|v| v == "pano");
-    let mut form = col().gap(px(12.)).child(
-        row()
-            .child(p.button("Pano doc", cx, |p, _, _| {
-                p.choices.remove("link-kind");
-                p.error.clear()
-            }))
-            .child(p.button("URL", cx, |p, _, _| {
-                p.choices.insert("link-kind".into(), "url".into());
-                p.error.clear()
-            })),
-    );
+    let choose = cx.listener(|p, i: &usize, _, cx| {
+        p.choices.insert(
+            "link-kind".into(),
+            if *i == 0 { "pano" } else { "url" }.into(),
+        );
+        p.error.clear();
+        cx.notify();
+    });
+    let mut form = col().gap(px(12.)).child(ui::forms::segmented(
+        "link-kind",
+        "Link type",
+        vec!["Pano doc".into(), "URL".into()],
+        usize::from(!pano),
+        ui::forms::SegmentStyle::Default,
+        p.p,
+        move |i, w, cx| choose(&i, w, cx),
+    ));
     if pano {
         let Some(mine) = p.read(
             "my-docs",
@@ -278,54 +284,59 @@ fn link_form(p: &mut Page, visible: &[&Value], issue: bool, cx: &mut Ctx<Page>) 
             form.child(p.field("url", "URL", "", cx))
                 .child(p.field("link_title", "Title", "", cx))
     }
-    form.child(
-        row()
-            .child(p.choose("Cancel", "", cx))
-            .child(p.project_action("Add", cx, move |p, cx| {
-                let body = if pano {
-                    let Some(doc) = p.choices.get("document") else {
-                        p.error = "Choose a Pano doc.".into();
-                        return;
-                    };
-                    json!({"docId":doc})
-                } else {
-                    let url = p.value("url", cx);
-                    if !valid_url(&url) {
-                        p.error = "Enter an HTTP or HTTPS URL.".into();
-                        return;
-                    }
-                    json!({"url":url,"title":p.value("link_title",cx)})
+    form.child(row().child(p.choose("Cancel", "", cx)).child(p.form_action(
+        "Add",
+        if pano {
+            !p.choices.contains_key("document")
+        } else {
+            !valid_url(&p.value("url", cx))
+        },
+        cx,
+        move |p, cx| {
+            let body = if pano {
+                let Some(doc) = p.choices.get("document") else {
+                    p.error = "Choose a Pano doc.".into();
+                    return;
                 };
-                let team = p.segment(2);
-                if issue {
-                    p.run(
-                        request!(
-                            r::post_teams_team_issues_id_links(
-                                &team,
-                                s(&p.data["detail"]["issue"]["id"]),
-                                &Default::default()
-                            )
-                            .json(&body)
-                        ),
-                        Page::saved,
-                        cx,
-                    )
-                } else {
-                    p.run(
-                        request!(
-                            r::post_teams_team_projects_id_links(
-                                &team,
-                                &p.segment(4),
-                                &Default::default()
-                            )
-                            .json(&body)
-                        ),
-                        Page::saved,
-                        cx,
-                    )
+                json!({"docId":doc})
+            } else {
+                let url = p.value("url", cx);
+                if !valid_url(&url) {
+                    p.error = "Enter an HTTP or HTTPS URL.".into();
+                    return;
                 }
-            })),
-    )
+                json!({"url":url,"title":p.value("link_title",cx)})
+            };
+            let team = p.segment(2);
+            if issue {
+                p.run(
+                    request!(
+                        r::post_teams_team_issues_id_links(
+                            &team,
+                            s(&p.data["detail"]["issue"]["id"]),
+                            &Default::default()
+                        )
+                        .json(&body)
+                    ),
+                    Page::saved,
+                    cx,
+                )
+            } else {
+                p.run(
+                    request!(
+                        r::post_teams_team_projects_id_links(
+                            &team,
+                            &p.segment(4),
+                            &Default::default()
+                        )
+                        .json(&body)
+                    ),
+                    Page::saved,
+                    cx,
+                )
+            }
+        },
+    )))
 }
 fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(8.)).child(section_title(
@@ -2124,7 +2135,7 @@ fn close_property(p: &mut Page, pick: Option<usize>, w: &mut Window, cx: &mut Ct
     }
 }
 
-fn property_mark(p: &Page, key: &str, value: &str, cx: &Ctx<Page>) -> View {
+pub(super) fn property_mark(p: &Page, key: &str, value: &str, cx: &Ctx<Page>) -> View {
     match key {
         "status" => div().child(status_mark(p, value)),
         "priority" => priority_mark(p, value),
@@ -2826,10 +2837,11 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
         .get("projectId")
         .map_or(s(&source["projectId"]), String::as_str)
         .to_owned();
+    let project_team = team.clone();
     let projects = p.read(
         "possible-projects",
         json!({"projects":[example()]}),
-        request!(r::get_teams_team_projects(&team)),
+        move |api, account| projects(api, account, project_team),
         cx,
     )?;
     let detail = p.read(
@@ -2841,11 +2853,7 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
     let issues = p.read(
         &format!("parents-{project}"),
         json!({"issues":[issue_example()]}),
-        request!(
-            r::get_teams_team_issues(&team)
-                .query("project", &project)
-                .query("parent", "none")
-        ),
+        move |api, account| load_all(api, account, team, project),
         cx,
     )?;
     let mut b = row().gap(px(16.)).items_start();
@@ -2890,35 +2898,6 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
                 ))
                 .child(form_choice(p, key, current, options, cx)),
         );
-        let (page, cursor) = match key {
-            "projectId" => ("possible-projects".to_owned(), s(&projects["nextCursor"])),
-            "parentId" => (format!("parents-{project}"), s(&issues["nextCursor"])),
-            _ => continue,
-        };
-        if !cursor.is_empty() {
-            let (cursor, team, project) = (cursor.to_owned(), team.clone(), project.clone());
-            b = b.child(p.button("Load more", cx, move |p, _, cx| {
-                let page = page.clone();
-                if key == "projectId" {
-                    p.run(
-                        request!(r::get_teams_team_projects(&team).query("cursor", &cursor)),
-                        move |p, v, _| append(&mut p.data[page], "projects", v),
-                        cx,
-                    )
-                } else {
-                    p.run(
-                        request!(
-                            r::get_teams_team_issues(&team)
-                                .query("project", &project)
-                                .query("parent", "none")
-                                .query("cursor", &cursor)
-                        ),
-                        move |p, v, _| append(&mut p.data[page], "issues", v),
-                        cx,
-                    )
-                }
-            }))
-        }
     }
     Some(b)
 }

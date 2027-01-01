@@ -112,10 +112,24 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
+    let workspace_label = |w: &Value| {
+        let mapped = list(&project["workspaces"])
+            .iter()
+            .any(|m| m["workspaceId"] == w["id"]);
+        format!(
+            "{} · {}",
+            s(&w["name"]),
+            if mapped {
+                "on this project"
+            } else {
+                "adds it to the project"
+            }
+        )
+    };
     b = b
         .child(p.heading("Workspace"))
         .child(if choices.len() == 1 {
-            p.help(s(&choices[0]["name"]).to_owned())
+            p.help(workspace_label(&choices[0]))
         } else {
             form_choice(
                 p,
@@ -123,7 +137,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
                 "",
                 choices
                     .iter()
-                    .map(|w| (s(&w["id"]).into(), s(&w["name"]).into()))
+                    .map(|w| (s(&w["id"]).into(), workspace_label(w)))
                     .collect(),
                 cx,
             )
@@ -153,19 +167,24 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
         .entry("assignee".into())
         .or_insert_with(|| "agent".into())
         .clone();
-    let mut who = row();
-    for (key, label) in [("agent", "Agent"), ("human", "Human")] {
-        who = who.child(p.action(
-            ui::forms::Action::Primary,
-            key == assignee,
-            label,
-            cx,
-            move |p, _, _| {
-                p.choices.insert("assignee".into(), key.into());
-            },
+    let choose = cx.listener(|p, i: &usize, _, cx| {
+        p.choices.insert(
+            "assignee".into(),
+            if *i == 0 { "agent" } else { "human" }.into(),
+        );
+        cx.notify();
+    });
+    b = b
+        .child(form_label(p, "Who works on it"))
+        .child(ui::forms::segmented(
+            "work-assignee",
+            "Who works on it",
+            vec!["Agent".into(), "Human".into()],
+            usize::from(assignee == "human"),
+            ui::forms::SegmentStyle::Default,
+            p.p,
+            move |i, w, cx| choose(&i, w, cx),
         ));
-    }
-    b = b.child(who);
     if assignee == "agent"
         && let Some(ws) = p.choices.get("workspaceId")
         && let Some(w) = list(&spaces["workspaces"]).iter().find(|v| v["id"] == *ws)
@@ -1035,6 +1054,28 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 } else {
                     key
                 };
+                let selected = if key == "assignee" {
+                    s(&i["assignee"]["userId"])
+                } else {
+                    s(&i[key])
+                } == value;
+                let mark = match key {
+                    "assignee" | "priority" | "status" => {
+                        super::team_project::property_mark(p, key, &value, cx)
+                    }
+                    "projectId" => div().when_some(
+                        list(&p.data["projects"]["projects"])
+                            .iter()
+                            .find(|pr| pr["id"] == value),
+                        |d, pr| d.child(project_icon(p, pr, 14.)),
+                    ),
+                    "milestoneId" if !value.is_empty() => div().child(ui::icons::icon(
+                        r#"<path stroke-width="2" d="M12 2L22 12L12 22L2 12Z"/>"#,
+                        14.,
+                        p.p.muted,
+                    )),
+                    _ => div(),
+                };
                 let mut patch = json!({(field):value,"version":i["version"]});
                 if key == "projectId" && i["projectId"] != value {
                     patch["milestoneId"] = json!("");
@@ -1064,8 +1105,24 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                     )
                     .on_key_down(ui::rows::tab_arrows(index, count))
                     .pl(px(88.))
-                    .h(px(26.))
-                    .child(p.help(name)),
+                    .h(px(32.))
+                    .pr(px(8.))
+                    .aria_selected(selected)
+                    .child(mark.w(px(16.)))
+                    .child(
+                        line(name, 12., 16., p.p.ink)
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD)),
+                    )
+                    .when(selected, |d| {
+                        d.child(ui::icons::icon(
+                            r#"<path stroke-width="2.5" d="M5 13l4 4L19 7"/>"#,
+                            14.,
+                            p.p.ink,
+                        ))
+                    }),
                 )
             }
         }

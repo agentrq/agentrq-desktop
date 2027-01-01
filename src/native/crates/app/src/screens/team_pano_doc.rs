@@ -59,16 +59,23 @@ impl Desktop {
             )
             .child(fill());
         if wide && a.doc.is_some() {
-            bar = bar.child(pano_doc::doc_action(
-                "enlarge",
-                if a.enlarged { "Reduce" } else { "Enlarge" },
-                p,
-                cx,
-                |t, _, _| {
-                    let a = t.pages.articles.entry(base(&t.path).into()).or_default();
-                    a.enlarged = !a.enlarged
-                },
-            ))
+            bar = bar.child(
+                pano_doc::doc_action(
+                    "enlarge",
+                    if a.enlarged { "Shrink" } else { "Enlarge" },
+                    p,
+                    cx,
+                    |t, _, _| {
+                        let a = t.pages.articles.entry(base(&t.path).into()).or_default();
+                        a.enlarged = !a.enlarged
+                    },
+                )
+                .aria_toggled(if a.enlarged {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                }),
+            )
         }
         let error = a.error.clone();
         let narrow = w.viewport_size().width < px(1024.);

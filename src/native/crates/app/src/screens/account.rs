@@ -600,39 +600,43 @@ impl Page {
         cx: &Context<Self>,
         submit: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Div {
+        let disabled = match label {
+            "Create issue" => self.value("title", cx).is_empty(),
+            "Save" | "Create project" if self.fields.contains_key("name") => {
+                self.value("name", cx).is_empty()
+            }
+            _ => false,
+        };
+        let disabled = disabled
+            || label == "Create project"
+                && self.fields.contains_key("issueKey")
+                && self.value("issueKey", cx).len() != 3;
+        self.form_action(label, disabled, cx, submit)
+    }
+    pub(super) fn form_action(
+        &mut self,
+        label: &str,
+        disabled: bool,
+        cx: &Context<Self>,
+        submit: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Div {
         let action: SubmitProject = std::rc::Rc::new(submit);
-        self.project_submit = Some(action.clone());
-        if matches!(label, "Create project" | "Save" | "Create issue")
-            && matches!(self.mode.as_str(), "edit" | "create" | "issue")
-            && (self.fields.contains_key("name") || label == "Create issue")
-        {
-            let disabled = self.busy
-                || self
-                    .value(
-                        if label == "Create issue" {
-                            "title"
-                        } else {
-                            "name"
-                        },
-                        cx,
-                    )
-                    .is_empty();
-            return div().flex().when(self.tight, |d| d.w_full()).child(
-                ui::forms::Action::Primary
-                    .render(
-                        "project-submit",
-                        label,
-                        self.p,
-                        disabled,
-                        cx.listener(move |p, _, _, cx| {
-                            action(p, cx);
-                            cx.notify()
-                        }),
-                    )
-                    .when(self.tight, |d| d.w_full()),
-            );
-        }
-        self.button(label, cx, move |p, _, cx| action(p, cx))
+        self.project_submit = (!disabled).then(|| action.clone());
+        let full = self.tight && matches!(label, "Create issue" | "Create project" | "Save");
+        div().flex().when(full, |d| d.w_full()).child(
+            ui::forms::Action::Primary
+                .render(
+                    "project-submit",
+                    label,
+                    self.p,
+                    disabled || self.busy,
+                    cx.listener(move |p, _, _, cx| {
+                        action(p, cx);
+                        cx.notify()
+                    }),
+                )
+                .when(full, |d| d.w_full()),
+        )
     }
     pub fn button(
         &self,
@@ -1418,6 +1422,18 @@ impl Page {
                 })
             })
             .clone();
+        if new && key == "issueKey" {
+            cx.subscribe(&editor, |_, editor, event, cx| {
+                if matches!(event, ui::editor::EditorEvent::Changed) {
+                    let key = super::team_settings::normalize_key(editor.read(cx).value());
+                    if editor.read(cx).value() != key {
+                        editor.update(cx, |e, cx| e.set_value(&key, cx));
+                    }
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         if new
             && matches!(
                 key,
@@ -1428,6 +1444,7 @@ impl Page {
                     | "find-issue"
                     | "find-doc"
                     | "mission"
+                    | "url"
                     | "property-search"
                     | "repo"
                     | "content"
@@ -1639,6 +1656,18 @@ impl Page {
                                 line(ch.to_string(), 10., 15., ink).font_weight(FontWeight::BOLD)
                             })),
                     )
+                    .when(id == "invitations", |d| {
+                        let count = list(&self.data["pending"]["invitations"]).len();
+                        d.when(count > 0, |d| {
+                            d.child(
+                                line(count.to_string(), 10., 16., ink)
+                                    .font_weight(FontWeight::BOLD)
+                                    .px(px(6.))
+                                    .rounded_full()
+                                    .bg(gpui::rgba(0x80808033)),
+                            )
+                        })
+                    })
                     .on_click(cx.listener(move |p, _, _, cx| p.go(&target, cx))),
             );
         }

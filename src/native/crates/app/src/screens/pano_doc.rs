@@ -1085,6 +1085,12 @@ impl Desktop {
         }
         let key = base(&self.path).to_owned();
         let team_id = team.id.unwrap_or_default();
+        let name = team.name.as_deref().unwrap_or("team");
+        let notice = if remove {
+            format!("Stopped sharing with {name}")
+        } else {
+            format!("Shared with {name}")
+        };
         if self.demo {
             let a = self.article();
             if remove {
@@ -1116,6 +1122,9 @@ impl Desktop {
                     a.busy = false;
                 }
                 t.reload_doc(&key);
+                if res.is_ok() {
+                    t.toast = Some(notice);
+                }
                 if let Err(e) = res {
                     t.toast = Some(if classify(&e).0 {
                         "Team membership changed. Review the latest settings.".into()
@@ -2393,6 +2402,12 @@ impl Desktop {
                         }
                     },
                 )
+                .role(gpui::Role::Switch)
+                .aria_toggled(if remove {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
                 .h(px(36.))
                 .child(text(title, 12., 16., p.button).font_weight(FontWeight::BOLD))
                 .child(fill())

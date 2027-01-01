@@ -1066,6 +1066,9 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
         .get("filter:projects")
         .map_or("active", String::as_str);
     let mut bar = div()
+        .id("project-filter")
+        .role(Role::RadioGroup)
+        .aria_label("Projects")
         .flex()
         .h(px(32.))
         .border_1()
@@ -1082,7 +1085,12 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
         bar = bar.child(
             div()
                 .id(key)
-                .role(Role::Button)
+                .role(Role::RadioButton)
+                .aria_toggled(if active {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
                 .aria_label(label)
                 .focusable()
                 .tab_stop(true)
@@ -1274,7 +1282,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             let key = super::team_settings::suggest_key(s(&info["name"]));
             b = b
                 .child(p.field("issueKey", "Your team’s issue key", &key, cx))
-                .child(p.help("Three capital letters. Once set, the key cannot be changed."))
+                .child(p.help(format!("3 capital letters, used in every issue’s identifier, like {}-1. It can never be changed.",match p.value("issueKey",cx).as_str(){""=>"ABC",key=>key})))
         }
         b = b.child(properties(p, &Value::Null, None, cx));
         let footer = form_footer(p, cx).child(p.project_action("Create project", cx, |p, cx| {
@@ -1459,6 +1467,17 @@ fn move_day(day: NaiveDate, key: &str) -> Option<NaiveDate> {
     }
 }
 fn set_day(p: &mut Page, key: &str, value: &str, cx: &mut Ctx<Page>) {
+    if p.mode == "create"
+        && matches!(key, "startDate" | "targetDate")
+        && !allowed_day(
+            &json!({"startDate":p.value("startDate",cx),"targetDate":p.value("targetDate",cx)}),
+            key,
+            value,
+        )
+    {
+        p.error = "Target date cannot be before the start date.".into();
+        return;
+    }
     if let Some(version) = p.choices.get("day-version").and_then(|v| v.parse().ok()) {
         if !allowed_day(&p.data["detail"]["project"], key, value) {
             return;
@@ -1655,6 +1674,11 @@ fn date_control(
             cx.stop_propagation();
         }
     }));
+    let limits = if project_form {
+        json!({"startDate":p.value("startDate",cx),"targetDate":p.value("targetDate",cx)})
+    } else {
+        Value::Null
+    };
     let mut body = col()
         .when(project_form, |d| {
             d.gap(px(6.)).child(form_caption(p, title, true))
@@ -1703,7 +1727,9 @@ fn date_control(
             let Some(date) = start.checked_add_days(Days::new(week * 7 + n)) else {
                 continue;
             };
-            if inline && !allowed_day(&p.data["detail"]["project"], key, &date.to_string()) {
+            if (inline && !allowed_day(&p.data["detail"]["project"], key, &date.to_string()))
+                || (project_form && !allowed_day(&limits, key, &date.to_string()))
+            {
                 days = days.child(
                     p.help(date.day().to_string())
                         .opacity(0.4)

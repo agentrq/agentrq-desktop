@@ -7,6 +7,27 @@ use super::account::*;
 fn valid(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 100
 }
+fn create(p: &mut Page, cx: &mut Ctx<Page>) {
+    let name = p.value("name", cx);
+    if !valid(&name) {
+        p.error = "Enter a team name of up to 100 characters.".into();
+        return;
+    }
+    p.run(
+        request!(r::post_teams(&r::TeamNameRequest {
+            name: Some(name),
+            ..Default::default()
+        })),
+        |p, v, cx| {
+            p.refresh_teams(cx);
+            p.go(
+                &format!("/teams/{}/settings?tab=invitations", s(&v["id"])),
+                cx,
+            )
+        },
+        cx,
+    )
+}
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let Some(teams) = p.read("teams", json!({"teams":[]}), request!(r::get_teams()), cx) else {
         return p.wait(cx);
@@ -23,7 +44,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if !p.fields.contains_key("name") {
         p.choices.insert("team-autofocus".into(), "name".into());
     }
-    let name = p.field("name", "Team name", "", cx);
+    let name = p.submit_field("name", "Team name", "", cx, create);
     p.fields["name"].update(cx, |editor, _| editor.placeholder = Some("e.g. Core"));
     let import = p.import(true, cx);
     let form = p
@@ -33,29 +54,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         .child(row().justify_end().child(p.action(
             ui::forms::Action::Primary,
             !valid(&p.value("name", cx)),
-            "Create",
+            if p.busy { "Creating…" } else { "Create" },
             cx,
-            |p, _, cx| {
-                let name = p.value("name", cx);
-                if !valid(&name) {
-                    p.error = "Enter a team name of up to 100 characters.".into();
-                    return;
-                }
-                p.run(
-                    request!(r::post_teams(&r::TeamNameRequest {
-                        name: Some(name),
-                        ..Default::default()
-                    })),
-                    |p, v, cx| {
-                        p.refresh_teams(cx);
-                        p.go(
-                            &format!("/teams/{}/settings?tab=invitations", s(&v["id"])),
-                            cx,
-                        )
-                    },
-                    cx,
-                )
-            },
+            |p, _, cx| create(p, cx),
         )));
     let count = list(&invites["invitations"]).len();
     let body=col().max_w(px(544.)).gap(px(16.)).child(form).child(p.card().gap(px(12.)).child(p.heading("Import a team").mb(px(-4.)))
