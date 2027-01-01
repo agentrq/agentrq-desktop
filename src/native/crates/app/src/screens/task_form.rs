@@ -483,17 +483,17 @@ fn options(
                 .clone();
             for (v, name) in [
                 ("none", "None"),
-                ("picker", "Date and time"),
+                ("picker", "Launch Date/Time"),
                 ("custom", "Cron"),
             ] {
                 row = row.child(choice(t, "schedule-mode", name, v, default_mode, p, cx))
             }
             for (label, s) in [
-                ("15 min", "*/15 * * * *"),
-                ("30 min", "*/30 * * * *"),
+                ("Every 15 mins", "*/15 * * * *"),
+                ("Every 30 mins", "*/30 * * * *"),
                 ("Hourly", "0 * * * *"),
-                ("2 hours", "0 */2 * * *"),
-                ("12 hours", "0 */12 * * *"),
+                ("Bi-hourly", "0 */2 * * *"),
+                ("Twice a day", "0 */12 * * *"),
                 ("Monthly", "0 9 1 * *"),
             ] {
                 row = row.child(chip(label, false, p, cx, move |t, _, cx| {
@@ -543,6 +543,9 @@ fn options(
             panel = panel.child(hint("Wait until these tasks finish.", p))
         }
         "On completion" => {
+            if t.work.get("trigger").starts_with("workflowId:") {
+                panel = panel.child(hint("Runs the whole pipeline, not just one event", p));
+            }
             row = row.child(choice(t, "trigger", "None", "none", "none", p, cx));
             for (list_key, key) in [("events", "eventId"), ("workflows", "workflowId")] {
                 for v in list(data, list_key) {
@@ -872,7 +875,11 @@ pub(super) fn render(
     let load_ws = ws.clone();
     let demo = json!({"task":if editing{json!({"title":"Compare nightly observations","body":"Check the northern field.","cronSchedule":"0 9 * * *","assignee":"agent"})}else{Value::Null},"presets":[{"name":"Review","body":"Check the observations."}],"events":[{"id":"e0","name":"Published"}]});
     let Some(data) = t.load(demo, move |api| read(api, load_ws, edit), cx) else {
-        return t.pending(p);
+        return if t.work.loading {
+            hint("Loading task…", p)
+        } else {
+            t.pending(p)
+        };
     };
     let form = base(&t.path).to_owned();
     let original=t.work.originals.entry(form.clone()).or_insert_with(||if editing{data["task"].clone()}else{json!({"allowAllCommands":data["workspace"]["allowAllCommands"],"clearContext":data["workspace"]["clearContextDefault"]})}).clone();
@@ -1186,7 +1193,7 @@ pub(super) fn render(
                 .child(fill().relative().ml(px(4.)).child(title.clone()).when(title.read(cx).value().is_empty(),|v|v.child(
                     text(if editing {"Task Title"}else{"Task Title (optional)"},13.,19.5,if t.dark {0x52525c}else{p.muted}).font_weight(FontWeight::BOLD).absolute().inset_0().truncate())))
                 .child(
-                    button("expand", "Expand", p, cx, move |t, _, cx| {
+                    button("expand", if expanded {"Restore editor size"}else{"Expand editor"}, p, cx, move |t, _, cx| {
                         let expanded = !t.work.enabled("expanded", false);
                         t.work.set("expanded", expanded.to_string());
                         t.work.form_size.width=None;
@@ -1280,6 +1287,19 @@ pub(super) fn render(
     }
     let cancel = back.clone();
     column()
+        .on_drop(cx.listener(|t, paths: &gpui::ExternalPaths, _, cx| {
+            if !t.work.saving {
+                t.work
+                    .files
+                    .entry(base(&t.path).to_owned())
+                    .or_default()
+                    .extend(paths.0.iter().filter(|p| p.is_file()).cloned());
+                cx.notify();
+            }
+        }))
+        .when(cx.has_active_drag(), |d| {
+            d.child(hint("Drop files to attach", p))
+        })
         .flex_1()
         .min_h_0()
         .pt(px(if small { 20. } else { 8. }))

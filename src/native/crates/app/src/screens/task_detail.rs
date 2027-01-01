@@ -287,9 +287,20 @@ impl Desktop {
             .clone();
         let disabled =
             thread.sending || self.board.replies(&key, thread.staged.is_some()).read_only;
-        if field.read(cx).palette.stage != p.stage || field.read(cx).disabled != disabled {
+        let send_label = if thread.staged.is_some() {
+            "Hand the task over"
+        } else if thread.chat.queue.working {
+            "Queue this message until the agent finishes"
+        } else {
+            "Send Message"
+        };
+        if field.read(cx).palette.stage != p.stage
+            || field.read(cx).disabled != disabled
+            || field.read(cx).send_label != send_label
+        {
             field.update(cx, |e, cx| {
                 e.disabled = disabled;
+                e.send_label = send_label;
                 e.palette = p;
                 cx.notify()
             });
@@ -411,6 +422,9 @@ impl Desktop {
                     .when(self.team().is_empty(), |d| {
                         d.role(Role::Button)
                             .aria_label(format!("Rename task, {title}"))
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| Tip("Click to rename".into(), p)).into()
+                            })
                             .focusable()
                             .tab_stop(true)
                             .focus_visible(ui::rows::focus_ring)
@@ -465,7 +479,7 @@ impl Desktop {
                     .when(self.team().is_empty(), |d| {
                         d.cursor_pointer()
                             .role(Role::Button)
-                            .aria_label("Task status")
+                            .aria_label("Change Task Status")
                             .aria_value(status.to_owned())
                             .focus_visible(ui::rows::focus_ring)
                             .focusable()
@@ -858,7 +872,7 @@ impl Desktop {
         let mut task_box = None;
         if i == 0 {
             let target = key.clone();
-            let copy = button("copy", "Copy task", p, cx, move |this, _, cx| {
+            let copy = button("copy", "Copy raw text", p, cx, move |this, _, cx| {
                 if let Some(m) = this.threads.get(&target).and_then(|t| t.messages.first()) {
                     cx.write_to_clipboard(ClipboardItem::new_string(m.text.clone()));
                 }
@@ -1003,7 +1017,7 @@ impl Desktop {
                     )
                     .child(mode)
                     .child(
-                        button(format!("copy-{i}"), "Copy", p, cx, move |_, _, cx| {
+                        button(format!("copy-{i}"), "Copy raw text", p, cx, move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                         })
                         .child(icon(ui::icons::COPY,12.,p.quiet)),
@@ -1030,7 +1044,7 @@ impl Desktop {
                         .child(
                             button(
                                 format!("fork-{i}"),
-                                "Fork from message",
+                                "Fork into a new task from here",
                                 p,
                                 cx,
                                 move |t, _, _| {
@@ -1422,8 +1436,10 @@ impl Desktop {
             .collect::<Vec<_>>()
             .join(" · ");
         let yolo = task.is_some_and(|t| t.yolo);
+        let paused = task.is_some_and(|t| t.status == "paused");
         let human = task.is_some_and(|t| t.human);
         let replies = self.board.replies(&key, staged.is_some());
+        let field_files_empty = field.read(cx).attachments.is_empty();
         let empty = field.read(cx).value().is_empty();
         let chip = if self.dark { 0x323236 } else { 0xf3f4f6 };
         let ink = if yolo { 0xffffff } else { p.muted };
@@ -1443,9 +1459,9 @@ impl Desktop {
         .justify_center()
         .child(icon(smile, 14., p.quiet));
         let hint = if yolo {
-            "Disable YOLO"
+            "YOLO Active: Agent will execute all commands without approval"
         } else {
-            "Enable YOLO and skip command approval"
+            "YOLO Mode: Skip approval for sensitive commands"
         };
         let approval = button("yolo", hint, p, cx, move |t, _, _| {
             if t.demo {
@@ -1456,6 +1472,7 @@ impl Desktop {
                 t.dispatch(Command::Yolo(key.clone(), !yolo))
             }
         })
+        .tooltip(move |_, cx| cx.new(|_| Tip(hint.into(), p)).into())
         .h(px(24.))
         .rounded(px(4.))
         .px(px(8.))
@@ -1589,8 +1606,11 @@ impl Desktop {
             }));
         #[cfg(feature = "voice")]
         let area = area.children(voice_status);
-        area.child(inner)
-            .when(replies.offline, |d| {
+        area.when(cx.has_active_drag(),|d|d.child(text("Drop files to attach",11.,17.,p.quiet)))
+            .when(!field_files_empty,|d|d.child(text("Files will be uploaded with your next message",11.,17.,p.quiet)))
+            .child(inner)
+            .when(paused, |d|d.child(text("Paused, since the person it was from left. An admin of the account can start it again.",11.,17.,p.pending)))
+            .when(!paused && replies.offline, |d| {
                 d.child(
                     row()
                         .mt(px(8.))
@@ -1614,7 +1634,7 @@ impl Desktop {
                 )
             })
             .when(
-                !replies.offline && !replies.read_only && !replies.can_send,
+                !paused && !replies.offline && !replies.read_only && !replies.can_send,
                 |d| {
                     d.child(
                         text(
@@ -1756,10 +1776,16 @@ impl Desktop {
                         p.quiet,
                     ))
                     .child(
-                        button("stop-turn", "Stop agent", p, cx, move |t, _, cx| {
-                            t.stop_turn(&k);
-                            cx.notify()
-                        })
+                        button(
+                            "stop-turn",
+                            "Stop the agent working on this task",
+                            p,
+                            cx,
+                            move |t, _, cx| {
+                                t.stop_turn(&k);
+                                cx.notify()
+                            },
+                        )
                         .child(text("Stop", 12., 18., p.button)),
                     ),
             );
@@ -2143,7 +2169,14 @@ fn card_button(
     cx: &Context<Desktop>,
 ) -> Stateful<Div> {
     let (k, id) = (key.clone(), id.to_owned());
-    button(format!("{label}-{id}"), label, p, cx, move |t, _, _| {
+    let hint = match label {
+        "Pin" => "Pin card under the timeline",
+        "Unpin" => "Unpin card",
+        "Expand" => "Expand card",
+        "Collapse" => "Collapse card",
+        _ => label,
+    };
+    button(format!("{label}-{id}"), hint, p, cx, move |t, _, _| {
         if let Some(thread) = t.threads.get_mut(&k) {
             let saved = thread.chat.toggle(&id, pin);
             t.connection.drafts.write(&Chat::storage(&k), &saved);
@@ -2153,6 +2186,7 @@ fn card_button(
             thread.list.remeasure_items(i..i + 1);
         }
     })
+    .tooltip(move |_, cx| cx.new(|_| Tip(hint.into(), p)).into())
     .child(text(label, 11., 16., p.quiet))
 }
 

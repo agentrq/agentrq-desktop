@@ -299,7 +299,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         p.muted,
     ));
     if task["status"] == "paused" {
-        meta = meta.child(link("Paused · Review paused work", "/tasks/paused", p, cx))
+        meta = meta.child(link(
+            "Paused, as somebody left the account. An admin can start it again.",
+            "/tasks/paused",
+            p,
+            cx,
+        ))
     } else {
         meta = meta.child(text(next.to_uppercase(), 9., 14., p.muted).font_weight(FontWeight::BOLD))
     }
@@ -376,7 +381,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                             .child(chip("MD", !raw, p, cx, move |t, _, _| {
                                 t.work.set("raw", if raw { "" } else { "yes" })
                             }))
-                            .child(chip("Copy", false, p, cx, move |_, _, cx| {
+                            .child(chip("Copy raw text", false, p, cx, move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
                             }))
                             .child(chip("Collapse", false, p, cx, |t, _, _| {

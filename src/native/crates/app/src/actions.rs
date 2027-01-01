@@ -15,6 +15,7 @@ use ui::editor::{Editor, Mode};
 pub(crate) enum Change {
     Rename(String),
     Move(String),
+    MoveToFork(String),
     Delete,
     Order(f64),
     Proposal(bool),
@@ -38,6 +39,28 @@ pub(crate) async fn submit(api: &Api, k: &Key, change: Change) -> Result<Option<
                 .json(&json!({"order":{"value":order}}))
                 .send(api)
                 .await?;
+        }
+        Change::MoveToFork(name) => {
+            let dest = r::post_workspaces_id_forks(
+                s,
+                &r::PostWorkspacesIdForksBody {
+                    name: Some(name),
+                    ..Default::default()
+                },
+            )
+            .send(api)
+            .await?
+            .workspace
+            .and_then(|w| w.id)
+            .ok_or(client::api::Error::Invalid("Missing fork id"))?;
+            r::patch_workspaces_id_tasks_task_id_workspace(s, id, &Default::default())
+                .json(&json!({"workspace":{"value":dest}}))
+                .send(api)
+                .await
+                .map_err(|e| {
+                    client::api::Error::Network(format!("Fork created, move failed. {e}"))
+                })?;
+            return Ok(Some(format!("/workspaces/{dest}/tasks/{id}")));
         }
         Change::Move(dest) => {
             r::patch_workspaces_id_tasks_task_id_workspace(s, id, &Default::default())
@@ -106,6 +129,18 @@ pub(crate) async fn submit(api: &Api, k: &Key, change: Change) -> Result<Option<
     }
     Ok(None)
 }
+fn fork_title(s: &str) -> String {
+    let name = sidebar::sidebar_name(s);
+    name[..name.len().min(128)]
+        .trim_end_matches('-')
+        .to_string()
+}
+#[test]
+fn fork_titles_are_nonempty_slugs_or_disabled() {
+    assert_eq!(fork_title(" Ship: now! "), "ship-now");
+    assert!(fork_title("!!!").is_empty());
+    assert_eq!(fork_title(&"x".repeat(140)).len(), 128);
+}
 fn step(tasks: &[&Task], key: &Key, direction: isize) -> Option<f64> {
     let i = tasks
         .iter()
@@ -157,6 +192,42 @@ impl Desktop {
             .or_else(|| self.picked.as_ref().filter(|t| t.key == *key))
     }
 
+    pub(super) fn move_dialog(
+        &mut self,
+        fork: bool,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = self
+            .record(&self.selected)
+            .map(|task| task.title.clone())
+            .unwrap_or_default();
+        let field = cx.new(|cx| {
+            let mut e = Editor::new(
+                Mode::Field,
+                if fork {
+                    "Fork name"
+                } else {
+                    "Search workspaces"
+                },
+                p,
+                cx,
+            );
+            if fork {
+                e.set_value(&fork_title(&title), cx)
+            } else {
+                e.placeholder = Some("Search workspaces");
+            }
+            e
+        });
+        cx.subscribe(&field, |_, _, _: &ui::editor::EditorEvent, cx| cx.notify())
+            .detach();
+        w.focus(&field.focus_handle(cx), cx);
+        self.rename = Some(field);
+        self.move_fork = fork;
+        self.popup = Some(Popup::Move);
+    }
     pub(super) fn task_menu(&self, p: Palette, cx: &Context<Self>) -> Div {
         let key = &self.selected;
         let Some(task) = self.record(key) else {
@@ -195,7 +266,64 @@ impl Desktop {
                     .child(item("Delete", Change::Delete));
             }
             Some(Popup::Move) => {
-                for w in self.board.spaces.iter().filter(|w| w.id != key.space) {
+                let Some(field) = self.rename.as_ref() else {
+                    return menu;
+                };
+                menu = menu
+                    .child(text(
+                        "Move this task to another workspace you own.",
+                        12.,
+                        18.,
+                        p.quiet,
+                    ))
+                    .child(field.clone());
+                let query = field.read(cx).value().trim();
+                if self.move_fork {
+                    let name = fork_title(query);
+                    let k = key.clone();
+                    return menu
+                        .child(
+                            button("fork-back", "Back", p, cx, move |t, w, cx| {
+                                t.move_dialog(false, p, w, cx)
+                            })
+                            .child("Back"),
+                        )
+                        .when(!name.is_empty(), |d| {
+                            d.child(
+                                answer("fork-move", "Fork and move", p, cx, move |t, _, _| {
+                                    t.dismiss();
+                                    t.dispatch(Command::Change(
+                                        k.clone(),
+                                        Change::MoveToFork(name.clone()),
+                                    ));
+                                })
+                                .p(px(8.))
+                                .child("Fork and move"),
+                            )
+                        });
+                }
+                let parent = self
+                    .board
+                    .space(&key.space)
+                    .is_some_and(|s| s.parent.is_empty());
+                if parent {
+                    menu = menu.child(
+                        button(
+                            "new-move-fork",
+                            "New fork of this workspace…",
+                            p,
+                            cx,
+                            move |t, w, cx| t.move_dialog(true, p, w, cx),
+                        )
+                        .p(px(8.))
+                        .child("New fork of this workspace…"),
+                    );
+                }
+                let mut count = 0;
+                for w in self.board.spaces.iter().filter(|w| {
+                    w.id != key.space && w.name.to_lowercase().contains(&query.to_lowercase())
+                }) {
+                    count += 1;
                     let (k, id) = (key.clone(), w.id.clone());
                     menu = menu.child(
                         button(
@@ -211,6 +339,18 @@ impl Desktop {
                         .p(px(8.))
                         .child(w.name.clone()),
                     )
+                }
+                if count == 0 && (!parent || !query.is_empty()) {
+                    menu = menu.child(text(
+                        if query.is_empty() {
+                            "No other workspaces available to move this task to.".into()
+                        } else {
+                            format!("No workspace matches “{query}”")
+                        },
+                        12.,
+                        18.,
+                        p.quiet,
+                    ))
                 }
                 return menu;
             }
@@ -295,8 +435,8 @@ impl Desktop {
             .child("Open terminal"),
         )
         .child(
-            button("move", "Move to workspace", p, cx, |t, _, _| {
-                t.popup = Some(Popup::Move)
+            button("move", "Move to workspace", p, cx, move |t, w, cx| {
+                t.move_dialog(false, p, w, cx)
             })
             .p(px(8.))
             .child("Move to workspace"),

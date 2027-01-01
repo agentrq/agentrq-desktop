@@ -62,6 +62,7 @@ pub struct Editor {
     pub error: Option<String>,
     /// A staged handoff may be submitted without a message.
     pub allow_empty: bool,
+    pub send_label: &'static str,
     buffer: Buffer,
     rows: Vec<Row>,
     bounds: Bounds<Pixels>,
@@ -92,6 +93,7 @@ impl Editor {
             disabled: false,
             error: None,
             allow_empty: false,
+            send_label: "Send",
             buffer: Buffer::default(),
             rows: vec![],
             bounds: Default::default(),
@@ -744,7 +746,7 @@ impl Render for Editor {
             let action = if enabled {
                 button(
                     "send",
-                    "Send",
+                    self.send_label,
                     p,
                     cx.listener(|this, _, _, cx| this.submit(cx)),
                 )
@@ -752,7 +754,7 @@ impl Render for Editor {
                 div()
                     .id("send")
                     .role(Role::Button)
-                    .aria_label("Send")
+                    .aria_label(self.send_label)
                     .aria_description("Disabled")
                     .a11y_synthetic_children(crate::rows::disabled)
                     .opacity(0.3)

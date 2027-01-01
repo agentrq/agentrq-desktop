@@ -1080,28 +1080,13 @@ impl Desktop {
         }
         if known {
             let key = k.clone();
+            let moving = t.clone();
             let choose_workspace =
                 move |t: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop>| {
                     cx.stop_propagation();
-                    let spaces: Vec<_> = t
-                        .board
-                        .spaces
-                        .iter()
-                        .filter(|s| s.id != key.space)
-                        .cloned()
-                        .collect();
-                    let k = key.clone();
-                    t.choose(
-                        "Move task to workspace",
-                        spaces.iter().map(|s| s.name.clone()).collect(),
-                        None,
-                        p,
-                        w,
-                        cx,
-                        move |t, i, _, cx| {
-                            t.change_card(k.clone(), Change::Move(spaces[i].id.clone()), cx)
-                        },
-                    )
+                    t.selected = key.clone();
+                    t.picked = Some(moving.clone());
+                    t.move_dialog(false, p, w, cx);
                 };
             let keyboard = choose_workspace.clone();
             item = item
