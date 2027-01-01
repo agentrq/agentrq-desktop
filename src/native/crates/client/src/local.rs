@@ -63,7 +63,44 @@ impl Default for Settings {
         }
     }
 }
+
+fn is_legacy_preference(key: &str, mine: bool) -> bool {
+    match key {
+        "theme"
+        | "agentrq:pano-chat-width"
+        | "agentrq:pano-enlarged"
+        | "agentrq.toolActivity.shown"
+        | "request_fullscreen" => true,
+        "agentrq.toastSilence" | "agentrq:lastLaunch" | "agentrq:lastAcpGateway" => mine,
+        _ if key.starts_with("local_cache_") || key.starts_with("stt_lang_") => true,
+        _ => mine && (key.starts_with("auto_title_") || key.starts_with("agentrq.cardPins.")),
+    }
+}
+
 impl Settings {
+    fn from_legacy(values: Values, mine: bool) -> Result<Self> {
+        let mut state = Self::default();
+        for (k, v) in values {
+            match k.as_str() {
+                "agentrq:tasks:view" if v == "kanban" => state.view = View::Board,
+                "agentrq:sidebarCollapsedForks" if mine => state.folded = serde_json::from_str(&v)?,
+                "agentrq:zoom" => state.zoom = v.parse().unwrap_or(100),
+                _ if is_legacy_preference(&k, mine) => {
+                    state.preferences.insert(k, v);
+                }
+                _ if mine => {
+                    if let Some(task) = k.strip_prefix("agentrq:queued:") {
+                        state.queues.insert(task.into(), serde_json::from_str(&v)?);
+                    } else if let Some(task) = k.strip_prefix("agentrq:draft:") {
+                        state.drafts.insert(task.into(), v);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(state)
+    }
+
     pub fn queued(&self, workspace: &str, task: &str) -> usize {
         self.queues
             .get(&format!("{workspace}:{task}"))
@@ -196,51 +233,12 @@ impl Local {
         } else {
             sqlite(&copy)?
         };
-        let mut state = Settings::default();
         let mine = values.get("agentrq:owner") == Some(&self.owner)
             && values
                 .get("agentrq:ownerAccount")
                 .map_or("", String::as_str)
                 == self.account;
-        for (k, v) in values {
-            match k.as_str() {
-                "agentrq:tasks:view" if v == "kanban" => state.view = View::Board,
-                "agentrq:sidebarCollapsedForks" if mine => state.folded = serde_json::from_str(&v)?,
-                "agentrq:zoom" => state.zoom = v.parse().unwrap_or(100),
-                "theme"
-                | "agentrq:pano-chat-width"
-                | "agentrq:pano-enlarged"
-                | "agentrq.toolActivity.shown"
-                | "request_fullscreen" => {
-                    state.preferences.insert(k, v);
-                }
-                _ if k.starts_with("local_cache_") || k.starts_with("stt_lang_") => {
-                    state.preferences.insert(k, v);
-                }
-                _ if mine && k.starts_with("agentrq:queued:") => {
-                    state.queues.insert(
-                        k["agentrq:queued:".len()..].into(),
-                        serde_json::from_str(&v)?,
-                    );
-                }
-                _ if mine && k.starts_with("agentrq:draft:") => {
-                    state.drafts.insert(k["agentrq:draft:".len()..].into(), v);
-                }
-                _ if mine
-                    && (k.starts_with("auto_title_")
-                        || k.starts_with("agentrq.cardPins.")
-                        || matches!(
-                            k.as_str(),
-                            "agentrq.toastSilence"
-                                | "agentrq:lastLaunch"
-                                | "agentrq:lastAcpGateway"
-                        )) =>
-                {
-                    state.preferences.insert(k, v);
-                }
-                _ => {}
-            }
-        }
+        let state = Settings::from_legacy(values, mine)?;
         if mine {
             write_private(&self.dir.join("owner-verified-v1"), b"1")?;
         }
@@ -427,6 +425,27 @@ mod tests {
         Local::open(root, "default", "http://localhost", owner, "").unwrap()
     }
     #[test]
+    fn legacy_queue_keeps_unknown_delivery_fields_only_for_its_owner() {
+        let queue = serde_json::json!([{"key":"c","delivered":false,"attachments":[{"id":"a"}]}]);
+        let values = Values::from([
+            ("agentrq:queued:w:t".into(), queue.to_string()),
+            ("agentrq:draft:w:t".into(), "next".into()),
+            ("agentrq:lastLaunch".into(), "old".into()),
+            ("theme".into(), "dark".into()),
+            ("stt_lang_x".into(), "en".into()),
+        ]);
+        let other = Settings::from_legacy(values.clone(), false).unwrap();
+        assert!(other.queues.is_empty() && other.drafts.is_empty());
+        assert!(!other.preferences.contains_key("agentrq:lastLaunch"));
+        assert_eq!(other.preferences["theme"], "dark");
+        assert_eq!(other.preferences["stt_lang_x"], "en");
+        let mine = Settings::from_legacy(values, true).unwrap();
+        assert_eq!(mine.preferences["agentrq:lastLaunch"], "old");
+        assert_eq!(mine.drafts["w:t"], "next");
+        assert_eq!(mine.queues["w:t"], *queue.as_array().unwrap());
+    }
+
+    #[test]
     fn a_store_is_kept_under_its_profile() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -477,6 +496,10 @@ mod tests {
         assert!(!a.import(&path, "app://localhost").unwrap());
         let a = open(root, "me");
         assert_eq!(a.settings.drafts["task"], "draft");
+        assert_eq!(
+            a.settings.queues["w:t"],
+            [serde_json::json!({"key":"k","text":"é"})]
+        );
         assert!(a.settings.zoom > 100);
         let url = "/api/v1/workspaces/w/tasks/t/attachments/a";
         assert!(!a.cache(
