@@ -519,6 +519,11 @@ pub(super) fn line(s: impl Into<gpui::SharedString>, size: f32, height: f32, col
     ui::rows::text(s, size, height, color)
 }
 impl Page {
+    pub(super) fn refresh_workspaces(&self, cx: &mut Context<Self>) {
+        let _ = self.desktop.update(cx, |d, _| {
+            d.dispatch(crate::worker::Command::ReloadWorkspaces)
+        });
+    }
     pub fn refresh_teams(&self, cx: &mut Context<Self>) {
         let _ = self
             .desktop

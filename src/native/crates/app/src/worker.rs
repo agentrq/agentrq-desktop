@@ -49,6 +49,7 @@ pub enum Command {
     Card(Key, serde_json::Value),
     File(Key, u64, Attachment),
     CardMedia(Key, String, Sender<Vec<u8>>),
+    ReloadWorkspaces,
     Teams,
     Team(String),
     Status(Key, String),
@@ -1562,6 +1563,7 @@ async fn online(
                         .map_err(|e| e.to_string());
                     let _ = out.send(Update::Machines(machines)).await;
                 }
+                Command::ReloadWorkspaces => live.reload(),
                 Command::Teams => {
                     if let Ok(reply) = r::get_teams().send(api).await {
                         let _ = out

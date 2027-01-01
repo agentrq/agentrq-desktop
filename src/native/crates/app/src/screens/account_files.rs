@@ -253,6 +253,43 @@ fn review_text(value: &str) -> String {
     }
 }
 
+// The status endpoint also returns the last finished import on every visit.
+// Only invalidate the lists for a transfer we actually saw in progress.
+fn import_finished(data: &mut Value, status: &str, team: bool) -> bool {
+    if matches!(status, "queued" | "running") {
+        data["importPending"] = json!(true);
+        return false;
+    }
+    if data["importPending"] != true {
+        return false;
+    }
+    data["importPending"] = json!(false);
+    if status != "done" {
+        return false;
+    }
+    if team {
+        data.as_object_mut().unwrap().remove("teams");
+    }
+    true
+}
+
+#[test]
+fn completed_transfer_refreshes_lists_once_without_reloading_a_review() {
+    let mut data = json!({"teams":{"teams":[]}});
+    assert!(!import_finished(&mut data, "done", true));
+    assert!(!import_finished(&mut data, "checked", true));
+    assert!(!import_finished(&mut data, "queued", true));
+    assert!(!import_finished(&mut data, "failed", true));
+    assert!(!import_finished(&mut data, "done", true));
+    assert!(!import_finished(&mut data, "running", false));
+    assert!(import_finished(&mut data, "done", false));
+    assert!(data.get("teams").is_some());
+    assert!(!import_finished(&mut data, "running", true));
+    assert!(import_finished(&mut data, "done", true));
+    assert!(data.get("teams").is_none());
+    assert!(!import_finished(&mut data, "done", true));
+}
+
 impl Page {
     fn review_work(&self, c: &Value, cx: &Ctx<Page>) -> View {
         let mut body = col().gap(px(6.));
@@ -430,6 +467,8 @@ impl Page {
                 }
                 p.choices
                     .retain(|k, _| !k.starts_with("text-") && k != "texts");
+                // A small import may already be done in the confirmation reply.
+                p.data["importPending"] = json!(p.upload_bytes.is_some());
                 p.upload_bytes = (v["import"]["status"] == "checked").then_some(saved);
                 p.data["import"] = v;
             },
@@ -455,6 +494,19 @@ impl Page {
             .min(MAX_LIMIT);
         let mut body = col().gap(px(12.));
         let status = s(&last["status"]);
+        if import_finished(&mut self.data, status, team) {
+            let page = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = page.update(cx, |p, cx| {
+                    if team {
+                        p.refresh_teams(cx);
+                    } else {
+                        p.refresh_workspaces(cx);
+                    }
+                    cx.notify();
+                });
+            });
+        }
         let c = &last["counts"];
         let lines = summary(c);
         let plan = self.upload_bytes.is_some();
