@@ -30,6 +30,7 @@ pub(super) struct Connection {
     locked: bool,
     pub(super) signup: bool,
     invited: bool,
+    region_step: login::RegionStep,
     pub(super) config: Option<client::routes::GetAuthConfigReply>,
     secret: Option<Entity<Editor>>,
     busy: bool,
@@ -234,6 +235,7 @@ impl Desktop {
                     self.connection.secret = None;
                     self.connection.signup = self.path == "/signup";
                     self.connection.invited = false;
+                    self.connection.region_step = Default::default();
                 }
                 self.connection.live.clear();
                 self.connection.profiles = profiles;
@@ -281,6 +283,7 @@ impl Desktop {
                 self.connection.secret = None;
                 self.connection.signup = false;
                 self.connection.invited = false;
+                self.connection.region_step = Default::default();
                 self.connection.addons = addons;
                 if landing.is_some() {
                     self.connection
@@ -454,6 +457,7 @@ impl Desktop {
                 self.connection.config = None;
                 self.connection.signup = false;
                 self.connection.invited = false;
+                self.connection.region_step = Default::default();
                 self.connection.secret = None;
                 if let Some(addr) = &self.connection.address {
                     addr.update(cx, |e, cx| e.set_value("", cx))

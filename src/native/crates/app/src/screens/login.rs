@@ -88,6 +88,98 @@ fn sign_in_explanations() {
     config.root_login_closed = Some(true);
     assert!(sign_in_notice(&config, true).is_none());
 }
+#[derive(Default, Debug, PartialEq)]
+pub(super) enum RegionStep {
+    #[default]
+    Initial,
+    Picking(String),
+    Confirmed,
+}
+impl RegionStep {
+    fn choosing(&self, signup: bool) -> bool {
+        match self {
+            Self::Initial => signup,
+            Self::Picking(_) => true,
+            Self::Confirmed => false,
+        }
+    }
+}
+
+#[test]
+fn only_signup_asks_before_showing_providers() {
+    for signup in [false, true] {
+        assert_eq!(RegionStep::default().choosing(signup), signup);
+        assert!(RegionStep::Picking("eu".into()).choosing(signup));
+        assert!(!RegionStep::Confirmed.choosing(signup));
+    }
+}
+
+impl Desktop {
+    fn continue_region(&mut self, cx: &mut Context<Self>) {
+        let c = &mut self.connection;
+        if c.busy || c.locked {
+            return;
+        }
+        let Some(config) = &c.config else { return };
+        let selected=config.regions.iter().flatten().find(|region|{
+            matches!(&c.region_step, RegionStep::Picking(id) if !id.is_empty() && region.id.as_ref()==Some(id))
+        });
+        let Some(region) = selected else {
+            self.toast = Some("Choose a region to continue.".into());
+            return;
+        };
+        self.toast = None;
+        if region.id == config.region {
+            c.region_step = RegionStep::Confirmed;
+            return;
+        }
+        let Some(url) = region
+            .app_url
+            .as_deref()
+            .filter(|url| url.starts_with("https://"))
+        else {
+            return;
+        };
+        let Some(addr) = &c.address else { return };
+        addr.update(cx, |e, cx| e.set_value(url, cx));
+        c.region_step = RegionStep::Confirmed;
+        c.invited = false;
+        c.config = None;
+        c.secret = None;
+        self.probe_server(cx);
+    }
+}
+#[cfg(test)]
+#[gpui::test]
+fn changing_region_requires_a_choice_and_an_unlocked_server(cx: &mut gpui::TestAppContext) {
+    let app = cx.new(|_| Desktop::new("/login".into(), false, false));
+    app.update(cx,|t,cx|{
+        let addr=cx.new(|cx|Editor::new(Mode::Field,"Server",ui::theme::LIGHT,cx));
+        t.connection.address=Some(addr.clone());
+        t.connection.config=Some(serde_json::from_value(serde_json::json!({"region":"eu","regions":[{"id":"eu"},{"id":"us","appUrl":"https://us.invalid"},{"id":"bad","appUrl":"http://bad.invalid"}]})).unwrap());
+        t.continue_region(cx);
+        assert_eq!(t.toast.as_deref(),Some("Choose a region to continue."));
+        t.connection.region_step=RegionStep::Picking("eu".into());
+        t.continue_region(cx);
+        assert_eq!(t.connection.region_step,RegionStep::Confirmed);
+        assert!(t.toast.is_none());
+        t.connection.region_step=RegionStep::Picking("bad".into());
+        t.continue_region(cx);
+        t.connection.locked=true;
+        t.connection.region_step=RegionStep::Picking("us".into());
+        t.continue_region(cx);
+        t.connection.locked=false;
+        t.connection.busy=true;
+        t.continue_region(cx);
+        assert!(addr.read(cx).value().is_empty());
+        t.connection.busy=false;
+        t.continue_region(cx);
+        assert_eq!(addr.read(cx).value(),"https://us.invalid");
+        assert!(t.connection.config.is_none());
+        t.continue_region(cx);
+    });
+}
+
 impl Desktop {
     pub(crate) fn sign_in(&mut self, p: Palette, wide: bool, cx: &mut Context<Self>) -> Div {
         let secret = self
@@ -264,6 +356,7 @@ impl Desktop {
                         if !t.connection.busy {
                             t.toast = None;
                             t.connection.secret = None;
+                            t.connection.region_step = RegionStep::Confirmed;
                             t.connection.signup = true;
                         }
                     })
@@ -278,49 +371,114 @@ impl Desktop {
                     .a11y_synthetic_children(ui::rows::alert),
             )
         }
-        if current.is_some()
-            && let Some(regions) = &config.regions
-        {
-            for region in regions {
-                let Some(url) = region.app_url.clone().filter(|s| s.starts_with("https://")) else {
+        let choosing = others
+            && (!shut || !signup)
+            && !no_account
+            && self.connection.region_step.choosing(signup);
+        if choosing {
+            let legend = if signup {
+                "Choose your region"
+            } else {
+                "Choose your account's region"
+            };
+            let mut choices = column()
+                .gap(px(8.))
+                .child(text(legend, 12., 16., p.ink).font_weight(FontWeight::BOLD));
+            for region in config.regions.iter().flatten() {
+                let Some(id) = region.id.clone().filter(|id| !id.is_empty()) else {
                     continue;
                 };
-                let current = region.id == config.region;
-                let name = region.name.clone().unwrap_or_default();
-                if current {
-                    form = form.child(
-                        text(format!("Region: {name}"), 14., 20., p.ink)
-                            .id("current-region")
-                            .tooltip(ui::tooltip::title(name.clone())),
-                    )
-                } else if !self.connection.locked {
-                    form = form.child(
-                        button(
-                            format!("region-{name}"),
-                            name.clone(),
-                            p,
-                            cx,
-                            move |t, _, cx| {
-                                if t.connection.busy {
-                                    return;
-                                }
-                                if let Some(addr) = &t.connection.address {
-                                    addr.update(cx, |e, cx| e.set_value(&url, cx))
-                                }
-                                t.connection.invited = false;
-                                t.connection.config = None;
-                                t.connection.secret = None;
-                                t.probe_server(cx)
-                            },
-                        )
-                        .tooltip(ui::tooltip::title(name.clone()))
-                        .child(format!(
-                            "{} {name}",
-                            if signup { "Sign up in" } else { "Sign in to" }
-                        )),
-                    )
+                if region.id != config.region
+                    && !region
+                        .app_url
+                        .as_deref()
+                        .is_some_and(|url| url.starts_with("https://"))
+                {
+                    continue;
                 }
+                let selected =
+                    matches!(&self.connection.region_step,RegionStep::Picking(value) if value==&id);
+                let name = region.name.clone().unwrap_or_else(|| id.clone());
+                choices = choices.child(
+                    button(
+                        format!("region-{id}"),
+                        name.clone(),
+                        p,
+                        cx,
+                        move |t, _, _| {
+                            if !t.connection.busy {
+                                t.connection.region_step = RegionStep::Picking(id.clone());
+                                t.toast = None;
+                            }
+                        },
+                    )
+                    .role(Role::RadioButton)
+                    .aria_toggled(if selected {
+                        gpui::Toggled::True
+                    } else {
+                        gpui::Toggled::False
+                    })
+                    .border_1()
+                    .rounded(px(8.))
+                    .border_color(rgb(if selected { p.ink } else { divider }))
+                    .gap(px(12.))
+                    .p(px(12.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(13.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(if selected { p.ink } else { p.quiet }))
+                            .p(px(2.))
+                            .when(selected, |d| {
+                                d.child(div().size_full().rounded_full().bg(rgb(p.ink)))
+                            }),
+                    )
+                    .child(
+                        text(name, 14., 20., p.ink)
+                            .font_weight(FontWeight::BOLD)
+                            .truncate(),
+                    ),
+                );
             }
+            form=form.child(choices)
+                .child(text(if signup{"Your account and its data stay in the region you choose. You can't move them to another one later."}else{"Your account is in the region you signed up in."},11.,16.5,p.quiet).font_weight(FontWeight::MEDIUM).whitespace_normal())
+                .child(button("continue-region","Continue",p,cx,|t,_,cx|t.continue_region(cx)).justify_center().h(px(56.)).bg(rgb(if dark{0x27272a}else{0x101828})).rounded(px(16.)).shadow(ui::theme::shadow_sm()).child(text("Continue",16.,24.,0xffffff).font_weight(FontWeight::BOLD)));
+        } else if let Some(region) = current
+            && others
+            && !closed
+        {
+            let name = region.name.clone().unwrap_or_default();
+            form = form.child(
+                row()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        row()
+                            .min_w_0()
+                            .child(text("Region: ", 14., 20., p.quiet))
+                            .child(
+                                text(name, 14., 20., p.ink)
+                                    .font_weight(FontWeight::BOLD)
+                                    .truncate(),
+                            ),
+                    )
+                    .child(
+                        button("change-region", "Change region", p, cx, |t, _, _| {
+                            if !t.connection.busy {
+                                t.connection.region_step = RegionStep::Picking(String::new());
+                                t.connection.secret = None;
+                                t.toast = None;
+                            }
+                        })
+                        .child(
+                            text("Change", 14., 20., p.ink)
+                                .font_weight(FontWeight::BOLD)
+                                .underline(),
+                        ),
+                    ),
+            );
         }
         let mut providers = Vec::new();
         if config
@@ -339,15 +497,54 @@ impl Desktop {
         }
         let any = !providers.is_empty();
         if signup && shut {
-            form = form.child(text(
-                "If you were invited before, continue with the address the invitation was sent to.",
-                14.,
-                20.,
-                p.quiet,
-            ));
+            let mut notice = column()
+                .border_1()
+                .border_color(rgb(divider))
+                .rounded(px(16.))
+                .p(px(16.))
+                .gap(px(4.))
+                .child(text(
+                    "This server takes no new accounts.",
+                    14.,
+                    20.,
+                    p.quiet,
+                ));
+            if let Some(url) = config
+                .sign_up_url
+                .clone()
+                .filter(|s| s.starts_with("https://"))
+            {
+                let label = format!("Sign up at {url}");
+                notice = notice.child(
+                    button("signup-site", label.clone(), p, cx, move |_, _, cx| {
+                        cx.open_url(&url)
+                    })
+                    .child(text(label, 14., 20., p.ink).underline()),
+                );
+            }
+            let message =
+                "If you were invited before, continue with the address the invitation was sent to.";
+            let body = div()
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .text_color(rgb(p.quiet))
+                .whitespace_normal();
             if closed {
-                form = form.child(
-                    button("invited", "Continue", p, cx, move |t, _, _| {
+                let start = "If you were invited before, ".len();
+                let label = gpui::StyledText::new(message).with_highlights([(
+                    start..start + "continue".len(),
+                    gpui::HighlightStyle {
+                        color: Some(rgb(p.ink).into()),
+                        font_weight: Some(FontWeight::BOLD),
+                        underline: Some(gpui::UnderlineStyle {
+                            thickness: px(1.),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                )]);
+                notice = notice.child(
+                    button("invited", "Continue", p, cx, |t, _, _| {
                         if !t.connection.busy {
                             t.connection.invited = true;
                             t.connection.secret = None;
@@ -361,11 +558,14 @@ impl Desktop {
                             }
                         }
                     })
-                    .child("Continue"),
-                )
+                    .child(body.child(label)),
+                );
+            } else {
+                notice = notice.child(body.child(message));
             }
+            form = form.child(notice);
         }
-        if !closed {
+        if !closed && !choosing {
             if let Some(notice) = sign_in_notice(&config, any) {
                 form = form.child(
                     text(notice, 14., 20., p.quiet)
@@ -470,6 +670,7 @@ impl Desktop {
         }
         if any
             && !closed
+            && !choosing
             && let Some(terms) = config
                 .terms_url
                 .clone()
@@ -504,14 +705,10 @@ impl Desktop {
             }
             form = form.child(line.child("."));
         }
-        if closed || (!signup && any && config.sign_ups_off == Some(true)) {
+        if !choosing && !signup && any && shut {
             let mut notice = column().gap(px(4.)).items_center().child(
                 text(
-                    if closed {
-                        "This server takes no new accounts."
-                    } else {
-                        "New to AgentRQ? This server takes no new accounts."
-                    },
+                    "New to AgentRQ? This server takes no new accounts.",
                     14.,
                     20.,
                     p.quiet,
@@ -545,6 +742,7 @@ impl Desktop {
                     t.toast = None;
                     t.connection.secret = None;
                     t.connection.invited = false;
+                    t.connection.region_step = RegionStep::Initial;
                     t.connection.signup = !signup;
                     if t.demo {
                         t.visit(if signup { "/login" } else { "/signup" }.into())
@@ -602,6 +800,7 @@ impl Desktop {
                         return;
                     }
                     t.connection.secret = None;
+                    t.connection.region_step = RegionStep::Initial;
                     t.connection.signup = false;
                     t.connection.config = None;
                     t.toast = None;
