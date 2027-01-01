@@ -46,6 +46,11 @@ pub(super) fn display_day(day: &str) -> String {
         .map(|d| d.format("%b %-d").to_string())
         .unwrap_or_default()
 }
+pub(super) fn target_title(day: &str) -> String {
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .map(|d| format!("Target {}", d.format("%a, %b %-d, %Y")))
+        .unwrap_or_else(|_| "No target date".into())
+}
 pub(super) fn label(key: &str) -> String {
     match key {
         "notstarted" => "Not started".into(),
@@ -535,13 +540,18 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
                     .justify_center()
                     .w(px(if wide { 40. } else { 24. }))
                     .when(!lead.is_empty(), |d| {
-                        d.child(p.avatar(&project["lead"], 16., cx))
+                        d.child(
+                            p.avatar(&project["lead"], 16., cx)
+                                .tooltip(ui::tooltip::title(format!("Lead: {lead}"))),
+                        )
                     }),
             )
             .when(wide, |d| {
                 d.child(avatars(p, &project["working"], cx).w(px(64.)))
                     .child(
                         p.help(display_day(s(&project["targetDate"])))
+                            .id("project-target")
+                            .tooltip(ui::tooltip::title(target_title(s(&project["targetDate"]))))
                             .w(px(96.))
                             .text_right(),
                     )
@@ -1006,6 +1016,9 @@ pub(super) fn primary(p: &Page, title: &str, mode: &'static str, cx: &Ctx<Page>)
         control(p, format!("primary-{mode}"), title, cx, move |p, _| {
             p.set_mode(mode)
         })
+        .when(mode == "issue", |d| {
+            d.tooltip(ui::tooltip::title("New issue (C)"))
+        })
         .h(px(32.))
         .flex_none()
         .px(px(12.))
@@ -1023,6 +1036,9 @@ pub(super) fn primary(p: &Page, title: &str, mode: &'static str, cx: &Ctx<Page>)
 }
 #[test]
 fn project_days_and_status_labels() {
+    assert_eq!(target_title("2027-01-15"), "Target Fri, Jan 15, 2027");
+    assert_eq!(target_title(""), "No target date");
+    assert_eq!(target_title("2027-02-29"), "No target date");
     assert_eq!(display_day("2027-01-04"), "Jan 4");
     assert_eq!(display_day("2027-02-29"), "");
     assert_eq!(label("notstarted"), "Not started");

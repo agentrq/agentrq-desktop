@@ -263,11 +263,19 @@ fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> V
             b = b.child(
                 row()
                     .child(status_mark(p, s(&i["status"])))
-                    .child(p.link(
-                        s(&i["identifier"]),
-                        format!("/teams/{}/issues/{other}", p.segment(2)),
-                        cx,
-                    ))
+                    .child(
+                        p.link(
+                            s(&i["identifier"]),
+                            format!("/teams/{}/issues/{other}", p.segment(2)),
+                            cx,
+                        )
+                        .id(format!("dependency-{key}-{other}"))
+                        .tooltip(ui::tooltip::title(format!(
+                            "{} {}",
+                            s(&i["identifier"]),
+                            s(&i["title"])
+                        ))),
+                    )
                     .child(p.help(s(&i["title"]).to_owned()))
                     .when(key != "subIssues", |d| {
                         d.child(p.confirm(
@@ -520,30 +528,45 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                         s(&t["workspace"]["workspaceId"])
                                     ),
                                     cx,
-                                ),
+                                )
+                                .id("linked-task-name")
+                                .tooltip(ui::tooltip::title(s(&t["title"]).to_owned())),
                             )
                             .when(!p.small, |d| {
-                                d.child(p.help(label(s(&t["status"]))))
-                                    .child(p.help(display_day(
+                                d.child(p.help(label(s(&t["status"])))).child(
+                                    p.help(display_day(
                                         s(&t["createdAt"]).get(..10).unwrap_or_default(),
-                                    )))
-                            })
-                            .child(p.confirm(
-                                "Unlink task",
-                                &format!("task-{task}"),
-                                cx,
-                                move |p, cx| {
-                                    p.run(
-                                        request!(r::delete_teams_team_issues_id_tasks_task(
-                                            &p.segment(2),
-                                            &issue,
-                                            &task
+                                    ))
+                                    .id("linked-task-date")
+                                    .tooltip(
+                                        ui::tooltip::title(moment(
+                                            s(&t["createdAt"]),
+                                            cx.try_global::<crate::shell::AccountClock>()
+                                                .is_some_and(|clock| clock.0),
                                         )),
-                                        Page::saved,
-                                        cx,
-                                    )
-                                },
-                            )),
+                                    ),
+                                )
+                            })
+                            .child(
+                                p.confirm(
+                                    "Unlink task",
+                                    &format!("task-{task}"),
+                                    cx,
+                                    move |p, cx| {
+                                        p.run(
+                                            request!(r::delete_teams_team_issues_id_tasks_task(
+                                                &p.segment(2),
+                                                &issue,
+                                                &task
+                                            )),
+                                            Page::saved,
+                                            cx,
+                                        )
+                                    },
+                                )
+                                .id("unlink-task")
+                                .tooltip(ui::tooltip::title("Unlink the task")),
+                            ),
                     ),
                 );
             }
@@ -763,7 +786,15 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         .min_w_0()
         .flex_1()
         .h(px(28.))
-        .tooltip(ui::tooltip::title(value.clone()))
+        .tooltip(ui::tooltip::title(if key == "created" {
+            moment(
+                s(&i["createdAt"]),
+                cx.try_global::<crate::shell::AccountClock>()
+                    .is_some_and(|clock| clock.0),
+            )
+        } else {
+            value.clone()
+        }))
         .when(key == "assignee" || key == "created", |d| {
             d.child(p.avatar(
                 &i[if key == "created" {

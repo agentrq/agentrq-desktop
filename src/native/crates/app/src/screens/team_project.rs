@@ -342,7 +342,11 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                     .child(line(s(&m["name"]).to_owned(), 13., 18., p.p.ink).truncate())
                     .tooltip(ui::tooltip::title(s(&m["description"]).to_owned())),
                 )
-                .child(p.help(display_day(s(&m["targetDate"]))))
+                .child(
+                    p.help(display_day(s(&m["targetDate"])))
+                        .id(format!("milestone-target-{key}"))
+                        .tooltip(ui::tooltip::title(target_title(s(&m["targetDate"])))),
+                )
                 .when(!p.small, |d| {
                     d.child(row().w(px(116.)).child(meter(
                         p,
@@ -637,12 +641,23 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
         ))
     }
     let mut end = row().flex_nowrap().justify_end();
-    if i["subIssues"].as_u64().unwrap_or(0) > 0 {
-        end = end.child(p.help(format!(
-            "{} / {}",
-            i["subIssuesCompleted"].as_u64().unwrap_or(0),
-            i["subIssues"]
-        )))
+    let subs = &i["subIssues"];
+    let total = subs["total"]
+        .as_u64()
+        .or_else(|| subs.as_u64())
+        .unwrap_or_default();
+    if total > 0 {
+        let done = subs["completed"]
+            .as_u64()
+            .or_else(|| i["subIssuesCompleted"].as_u64())
+            .unwrap_or_default();
+        end = end.child(
+            p.help(format!("{done} / {total}"))
+                .id("sub-issues")
+                .tooltip(ui::tooltip::title(format!(
+                    "{done} of {total} sub-issues completed"
+                ))),
+        )
     }
     if i["tasks"].as_u64().unwrap_or(0) > 1 {
         let total = i["tasks"].as_u64().unwrap_or(0);

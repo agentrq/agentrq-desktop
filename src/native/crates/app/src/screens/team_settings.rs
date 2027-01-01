@@ -119,6 +119,7 @@ fn header(p: &mut Page, name: &str, count: usize, cx: &mut Ctx<Page>) -> View {
                 .id("rename-team")
                 .role(Role::Button)
                 .aria_label(format!("Rename {name}"))
+                .tooltip(ui::tooltip::title(format!("Rename {name}")))
                 .tab_stop(true)
                 .focusable()
                 .cursor_pointer()
@@ -454,6 +455,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 b = b.child(
                     row()
                         .id(("team-activity", index))
+                        .tooltip(ui::tooltip::title(s(&i["createdAt"]).to_owned()))
                         .gap(px(6.))
                         .child(p.avatar(&i["actor"], 16., cx))
                         .child(p.help(format!(
