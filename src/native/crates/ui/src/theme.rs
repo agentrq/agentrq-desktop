@@ -45,6 +45,7 @@ pub fn tabular(weight: u16) -> Font {
 
 #[derive(Clone, Copy)]
 pub struct Palette {
+    pub interaction: Interaction,
     pub stage: u32,
     pub accent: u32,
     pub wash_opacity: f32,
@@ -96,7 +97,134 @@ fn stronger_text_and_outlines_in_both_themes() {
     assert_eq!(palette(true).line, DARK.line);
 }
 
+/// The same action can appear on different surfaces. Pick the interaction
+/// at the call site, without changing the resting palette or status color.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Interaction {
+    #[default]
+    Button,
+    Row,
+    Menu,
+    Navigation,
+    Tab,
+    Selected,
+    Danger,
+    Violet,
+    Card,
+    Running,
+    Blocked,
+    Completed,
+    Scheduled,
+    Waiting,
+}
+
+impl Interaction {
+    pub fn task(status: &str) -> Self {
+        match status {
+            "ongoing" => Self::Running,
+            "blocked" => Self::Blocked,
+            "completed" => Self::Completed,
+            "cron" => Self::Scheduled,
+            _ => Self::Waiting,
+        }
+    }
+}
+
 impl Palette {
+    pub fn on(self, interaction: Interaction) -> Self {
+        Self {
+            interaction,
+            ..self
+        }
+    }
+
+    pub fn hover_layer(self) -> (u32, f32) {
+        use Interaction::*;
+        let dark = self.stage == DARK.stage;
+        let pair = |light, night| if dark { night } else { light };
+        let status = |light, night| if dark { (night, 0.20) } else { (light, 1.) };
+        match self.interaction {
+            Button if self.hover != pair(LIGHT.hover, DARK.hover) => (self.hover, 1.),
+            // A translucent neutral on unclassified buttons leaves a colored
+            // fill visible. Explicit rows and menus have their own surfaces.
+            Button => (self.ink, if dark { 0.067 } else { 0.05 }),
+            Row => (pair(0xf9fafb, 0x27272a), if dark { 0.6 } else { 1. }),
+            Menu => (pair(0xf3f4f6, 0x27272a), 1.),
+            Navigation => (pair(0xe5e7eb, 0x3f3f46), 1.),
+            Selected | Tab => (self.ink, 0.),
+            Card => (self.ink, 0.035),
+            Danger => {
+                if dark {
+                    (0xfb2c36, 0.1)
+                } else {
+                    (0xfef2f2, 1.)
+                }
+            }
+            Violet => {
+                if dark {
+                    (0x8e51ff, 0.1)
+                } else {
+                    (0xf5f3ff, 1.)
+                }
+            }
+            Running => status(0xfefce8, 0x733e0a),
+            Blocked => status(0xfef2f2, 0x82181a),
+            Scheduled => status(0xf0f9ff, 0x024a70),
+            Completed => (pair(0xf3f4f6, 0x27272a), if dark { 0.8 } else { 1. }),
+            Waiting => (self.stage, if dark { 0.8 } else { 1. }),
+        }
+    }
+    pub fn hover_ink(self) -> u32 {
+        use Interaction::*;
+        let dark = self.stage == DARK.stage;
+        match self.interaction {
+            Danger => {
+                if dark {
+                    0xff6467
+                } else {
+                    0xe7000b
+                }
+            }
+            Violet => {
+                if dark {
+                    0xc4b4ff
+                } else {
+                    0x7008e7
+                }
+            }
+            Tab => {
+                if dark {
+                    0xd4d4d8
+                } else {
+                    0x364153
+                }
+            }
+            Selected => self.accent,
+            _ => self.ink,
+        }
+    }
+    pub fn press_ink(self) -> u32 {
+        if self.interaction == Interaction::Danger {
+            0xe7000b
+        } else {
+            self.ink
+        }
+    }
+    pub fn selected_fill(self) -> u32 {
+        if self.stage == DARK.stage {
+            0x27272a
+        } else {
+            0xe5e7eb
+        }
+    }
+    pub fn focus_edge(self) -> u32 {
+        if self.stage == DARK.stage {
+            0x71717b
+        } else {
+            0x99a1af
+        }
+    }
+
     pub fn wash_on(self, background: gpui::Rgba) -> gpui::Rgba {
         self.composite_wash(background, cfg!(target_os = "macos"))
     }
@@ -158,6 +286,7 @@ fn card_shadow_uses_half_css_blur() {
 }
 
 pub const LIGHT: Palette = Palette {
+    interaction: Interaction::Button,
     stage: 0xffffff,
     accent: 0,
     wash_opacity: 0.05,
@@ -174,6 +303,7 @@ pub const LIGHT: Palette = Palette {
     menu_hover: 0xd1d5dc99,
 };
 pub const DARK: Palette = Palette {
+    interaction: Interaction::Button,
     stage: 0x18181b,
     accent: 0xffffff,
     wash_opacity: 0.10,
@@ -333,4 +463,46 @@ mod tests {
         assert_eq!(Pending.color(LIGHT), 0xf0b100);
         assert_eq!(Idle.color(DARK), 0x52525c);
     }
+}
+
+#[test]
+fn hover_surfaces_keep_status_and_selection() {
+    use Interaction::*;
+    for (status, kind) in [
+        ("ongoing", Running),
+        ("blocked", Blocked),
+        ("cron", Scheduled),
+        ("completed", Completed),
+        ("not_started", Waiting),
+    ] {
+        assert_eq!(Interaction::task(status), kind);
+    }
+    for p in [LIGHT, DARK] {
+        assert_eq!(p.on(Selected).hover_layer().1, 0.);
+        assert_eq!(p.on(Tab).hover_layer().1, 0.);
+        assert_eq!(p.on(Selected).hover_ink(), p.accent);
+        assert_eq!(p.on(Danger).press_ink(), 0xe7000b);
+        assert_eq!(p.on(Navigation).press_ink(), p.ink);
+        assert_ne!(p.on(Running).hover_layer(), p.on(Blocked).hover_layer());
+        assert_ne!(p.on(Violet).hover_ink(), p.on(Danger).hover_ink());
+        assert_ne!(p.on(Tab).hover_ink(), p.on(Navigation).hover_ink());
+        assert_ne!(p.selected_fill(), p.focus_edge());
+        assert_eq!(
+            Palette {
+                hover: 0xfead02,
+                ..p
+            }
+            .hover_layer(),
+            (0xfead02, 1.)
+        );
+        for kind in [
+            Button, Row, Menu, Navigation, Danger, Violet, Card, Running, Blocked, Completed,
+            Scheduled, Waiting,
+        ] {
+            let (c, a) = p.on(kind).hover_layer();
+            assert!(c <= 0xffffff && a > 0. && a <= 1.);
+        }
+    }
+    assert_eq!(DARK.on(Row).hover_layer(), (0x27272a, 0.6));
+    assert_eq!(LIGHT.on(Navigation).hover_layer(), (0xe5e7eb, 1.));
 }

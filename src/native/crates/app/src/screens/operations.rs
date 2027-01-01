@@ -56,7 +56,7 @@ fn name(v: &Value) -> String {
 fn count(v: &Value) -> usize {
     v.as_u64().unwrap_or_default() as usize
 }
-fn run_icon(status: &str, p: Palette) -> Svg {
+fn run_icon(status: &str, p: Palette) -> Div {
     let frame = r#"<path d="M7 1.25 12.75 7 7 12.75 1.25 7Z"/>"#;
     let (color, shape, inner) = match status {
         "ongoing" | "processing" | "routed" => (
@@ -83,14 +83,26 @@ fn run_icon(status: &str, p: Palette) -> Svg {
         "ignored" | "duplicate" => (p.muted, frame, r#"<path d="M5 7h4"/>"#),
         _ => (p.muted, frame, ""),
     };
-    let xml = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round">{shape}{inner}</svg>"#
-    );
-    svg()
-        .data(xml.as_bytes())
-        .size(px(14.))
-        .flex_none()
-        .text_color(rgb(color))
+    let glyph = |shape: &str, inner: &str| {
+        let xml = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-linecap="round" stroke-linejoin="round">{shape}{inner}</svg>"#
+        );
+        svg()
+            .data(xml.as_bytes())
+            .size(px(14.))
+            .flex_none()
+            .text_color(rgb(color))
+    };
+    let mark = div().relative().flex_none().size(px(14.));
+    if matches!(status, "ongoing" | "processing" | "routed") {
+        mark.child(glyph(shape, "")).child(ui::motion::pulse(
+            glyph("", inner).absolute().inset_0(),
+            2400,
+            0.45,
+        ))
+    } else {
+        mark.child(glyph(shape, inner))
+    }
 }
 
 // Keep unknown statuses at the end in the order received. Within a
@@ -684,7 +696,7 @@ impl Ops {
         let key = key.into();
         let mut palette = self.p;
         if key == "Stop" || key == "delete" {
-            palette.hover = ui::forms::Action::QuietDanger.colors(self.p).hover;
+            palette.interaction = ui::theme::Interaction::Danger;
         } else if key.starts_with("primary-")
             || (self.key == "V011" && key == "copy")
             || (self.key == "V017"
@@ -995,7 +1007,7 @@ impl Ops {
     fn group(&self, label: &str, n: usize, hint: &str, cx: &Cx) -> Div {
         self.group_heading(label, n, hint, None, cx)
     }
-    fn group_heading(&self, label: &str, n: usize, hint: &str, mark: Option<Svg>, cx: &Cx) -> Div {
+    fn group_heading(&self, label: &str, n: usize, hint: &str, mark: Option<Div>, cx: &Cx) -> Div {
         let key = label.to_owned();
         let folded = self.folded.contains(label);
         line()
@@ -1391,6 +1403,10 @@ impl Render for Ops {
                 } else {
                     "Loading…"
                 })
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(ui::motion::spinner(self.p.muted))
                 .py(px(64.))
                 .text_center(),
             )

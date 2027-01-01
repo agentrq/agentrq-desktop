@@ -479,11 +479,16 @@ impl Ops {
                 _ => "The questions and answers sent with the event",
             };
             insert = insert.child(
-                button(token, what, self.p, move |_, w, cx| {
-                    cx.stop_propagation();
-                    editor.update(cx, |e, cx| e.replace_text_in_range(None, token, w, cx));
-                    w.focus(&editor.focus_handle(cx), cx)
-                })
+                button(
+                    token,
+                    what,
+                    self.p.on(ui::theme::Interaction::Violet),
+                    move |_, w, cx| {
+                        cx.stop_propagation();
+                        editor.update(cx, |e, cx| e.replace_text_in_range(None, token, w, cx));
+                        w.focus(&editor.focus_handle(cx), cx)
+                    },
+                )
                 .px(px(6.))
                 .py(px(2.))
                 .font_family(ui::fonts::system_mono())

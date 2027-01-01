@@ -438,9 +438,9 @@ impl Controls {
             }))
     }
 
-    fn sidebar(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
+    fn sidebar(&self, width: f32, cx: &Context<Self>) -> Div {
         let p = self.palette();
-        let time = self.started.map_or(0, |t| t.elapsed().as_millis() as u32);
+        let reduced = cx.reduce_motion() || self.state == "reduce";
         let mut glyphs = at(16., 576.).flex().gap(px(10.));
         for path in [AGENT, PERSON, AGENT] {
             glyphs = glyphs.child(icon(path, 14., p.ink))
@@ -451,11 +451,16 @@ impl Controls {
                     .id(("status", i))
                     .role(Role::Image)
                     .aria_label(tone.label())
-                    .child(mark(tone, p, time, self.state == "reduce")),
+                    .child(match (tone, self.started.is_some() && !reduced) {
+                        (crate::theme::Tone::Ongoing, true) => {
+                            crate::motion::spin(mark(tone, p, 0, false))
+                        }
+                        (crate::theme::Tone::Stalled, true) => {
+                            crate::motion::pulse(mark(tone, p, 0, false), 2000, 0.5)
+                        }
+                        _ => mark(tone, p, 0, reduced),
+                    }),
             );
-        }
-        if self.started.is_some() {
-            window.request_animation_frame()
         }
         let visible = metrics(width, false, self.hover_row, false).menu_visible;
         let menu = self
@@ -633,7 +638,7 @@ impl Render for Controls {
                 .child(self.form(w, cx))
                 .child(self.picker(false, w, cx))
                 .when(self.preview, |el| {
-                    el.child(self.sidebar(w.viewport_size().width.into(), w, cx))
+                    el.child(self.sidebar(w.viewport_size().width.into(), cx))
                 }),
         }
     }

@@ -1,0 +1,87 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! Paint behind the label. Never resize a button's hitbox or defer its action.
+use super::{CONTROL, MENU_EXIT, Tween};
+use crate::scale::px;
+use gpui::{
+    HitboxBehavior, MouseButton, MouseDownEvent, MouseUpEvent, canvas, fill, prelude::*, rgb,
+};
+use std::{cell::Cell, rc::Rc};
+
+struct Feedback {
+    hover: Tween,
+    press: Tween,
+    down: Rc<Cell<bool>>,
+}
+
+pub fn control(p: crate::theme::Palette, radius: f32) -> impl IntoElement {
+    let (color, alpha) = p.hover_layer();
+    layers(color, alpha, p.press_ink(), radius)
+}
+pub fn feedback(color: u32, alpha: f32, radius: f32) -> impl IntoElement {
+    layers(color, alpha, color, radius)
+}
+fn layers(color: u32, alpha: f32, pressed: u32, radius: f32) -> impl IntoElement {
+    canvas(
+        |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hit, w, cx| {
+            let hovered = hit.is_hovered(w) && !cx.has_active_drag() && !w.last_input_was_touch();
+            w.with_global_id("button-feedback".into(), |id, w| {
+                w.with_element_state(id, |state: Option<Option<Feedback>>, w| {
+                    let mut state = state.flatten();
+                    if hovered || state.is_some() {
+                        let f = state.get_or_insert_with(|| Feedback {
+                            hover: Tween::new(0.),
+                            press: Tween::new(0.),
+                            down: Default::default(),
+                        });
+                        if hovered {
+                            let down = f.down.clone();
+                            w.on_mouse_event(move |e: &MouseDownEvent, phase, w, _| {
+                                if phase.capture()
+                                    && e.button == MouseButton::Left
+                                    && hit.is_hovered(w)
+                                {
+                                    down.set(true);
+                                    w.refresh();
+                                }
+                            });
+                            let up = f.down.clone();
+                            w.on_mouse_event(move |e: &MouseUpEvent, phase, w, _| {
+                                if phase.capture()
+                                    && e.button == MouseButton::Left
+                                    && up.replace(false)
+                                {
+                                    w.refresh();
+                                }
+                            });
+                        } else {
+                            f.down.set(false)
+                        }
+                        let hover = f.hover.advance(f32::from(hovered), CONTROL, w, cx);
+                        let press = f.press.advance(f32::from(f.down.get()), MENU_EXIT, w, cx);
+                        if hover > 0. || press > 0. {
+                            w.paint_quad(
+                                fill(bounds.inset(px(press)), rgb(color).alpha(alpha * hover))
+                                    .corner_radii(px(radius)),
+                            );
+                            if press > 0. {
+                                w.paint_quad(
+                                    fill(bounds.inset(px(press)), rgb(pressed).alpha(press * 0.08))
+                                        .corner_radii(px(radius)),
+                                );
+                            }
+                        } else if !hovered {
+                            state = None
+                        }
+                    }
+                    ((), state)
+                });
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}

@@ -98,12 +98,13 @@ impl Action {
                 d.focusable()
                     .tab_stop(true)
                     .cursor_pointer()
-                    .hover(move |s| match self {
-                        Self::Primary => s.opacity(0.9),
-                        Self::Danger => s.bg(rgb(c.hover)).border_color(rgb(c.hover)),
-                        _ => s.bg(rgb(c.hover)),
+                    .hover(|s|s)
+                    .child(if self==Self::Primary {
+                        crate::motion::feedback(p.stage,0.1,4.)
+                    } else {
+                        crate::motion::feedback(c.hover,1.,4.)
                     })
-                    .active(|s| s.opacity(0.85))
+                    .active(|s| s.opacity(0.95))
                     .focus_visible(crate::rows::focus_ring)
                     .on_click(click)
             })
@@ -175,15 +176,10 @@ impl Toggle {
                     } else {
                         p.line
                     }))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(if on { 23. } else { 3. }))
-                            .top(px(3.))
-                            .rounded_full()
-                            .size(px(16.))
-                            .bg(rgb(if dark && !on { p.quiet } else { p.stage })),
-                    ),
+                    .child(crate::motion::Thumb(
+                        on,
+                        if dark && !on { p.quiet } else { p.stage },
+                    )),
             ),
             Self::CheckBox => (
                 Role::CheckBox,

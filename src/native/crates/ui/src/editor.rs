@@ -795,6 +795,15 @@ impl Render for Editor {
         } else {
             vec![]
         };
+        let amount = crate::motion::transition(
+            "field-focus",
+            f32::from(focus && !self.disabled),
+            crate::motion::CONTROL,
+            w,
+            cx,
+        );
+        let edge = if dark || !composer { p.rail } else { p.line };
+        let highlight = if composer { p.accent } else { p.focus_edge() };
         let mut root = div()
             .w_full()
             .min_w_0()
@@ -802,19 +811,7 @@ impl Render for Editor {
             .flex_col()
             .rounded(px(if composer { 4. } else { 8. }))
             .border_1()
-            .border_color(rgb(if focus && !self.disabled {
-                if composer {
-                    p.accent
-                } else if dark {
-                    0xd4d4d8
-                } else {
-                    p.ink
-                }
-            } else if dark || !composer {
-                p.rail
-            } else {
-                p.line
-            }))
+            .border_color(rgb(edge).blend(rgb(highlight).alpha(amount)))
             .bg(rgb(if dark && composer {
                 p.line
             } else if dark {
@@ -822,15 +819,12 @@ impl Render for Editor {
             } else {
                 p.stage
             }))
-            .when(
-                focus && !self.disabled && !composer && self.inline.is_none(),
-                |d| {
-                    d.shadow(crate::theme::ring(
-                        if dark { 0xffffff1a } else { 0x1018281a },
-                        2.,
-                    ))
-                },
-            )
+            .when(amount > 0. && !composer && self.inline.is_none(), |d| {
+                d.shadow(crate::theme::ring(
+                    if dark { 0xffffff1a } else { 0x1018281a },
+                    2. * amount,
+                ))
+            })
             .when(self.inline.is_some(), |d| d.border_0().bg(rgb(p.stage)))
             .when(self.disabled, |d| d.opacity(0.5))
             .child(

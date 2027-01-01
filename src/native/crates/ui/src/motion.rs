@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy)]
 pub struct Curve(f32, f32, f32, f32);
 
+mod feedback;
+pub use feedback::{control, feedback};
+mod indicators;
+pub use indicators::*;
 mod rows;
 pub use rows::Rows;
 
@@ -146,8 +150,12 @@ pub fn transition(
     w: &mut Window,
     cx: &mut App,
 ) -> f32 {
-    let tween = w.use_keyed_state(id, cx, |_, _| Tween::new(target));
-    tween.update(cx, |t, cx| t.advance(target, timing, w, cx))
+    w.with_global_id(id.into(), |id, w| {
+        w.with_element_state(id, |old: Option<Tween>, w| {
+            let mut tween = old.unwrap_or_else(|| Tween::new(target));
+            (tween.advance(target, timing, w, cx), tween)
+        })
+    })
 }
 
 #[cfg(test)]

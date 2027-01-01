@@ -270,7 +270,11 @@ impl Desktop {
                         } else {
                             label(id)
                         },
-                        p,
+                        p.on(if id == filter {
+                            theme::Interaction::Selected
+                        } else {
+                            theme::Interaction::Tab
+                        }),
                         cx,
                         move |t, _, _| t.visit(path.clone()),
                     )
@@ -655,9 +659,13 @@ impl Desktop {
                             .relative()
                             .flex_none()
                             .child(
-                                button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
-                                    t.visit(path.clone())
-                                })
+                                button(
+                                    path.clone(),
+                                    task.title.clone(),
+                                    p.on(theme::Interaction::task(&task.status)),
+                                    cx,
+                                    move |t, _, _| t.visit(path.clone()),
+                                )
                                 .when_some(row_focus, |d, h| d.track_focus(&h))
                                 .aria_description(format!("{name}, {activity}"))
                                 .on_key_down(navigate)

@@ -622,13 +622,19 @@ impl Desktop {
         let team_projects = team_mode && self.team_page_enabled() && self.has_addon("projects");
         let pro = !team_mode && pro_projects(self.connection.linked_addons.as_deref());
         let projects = || {
-            button("projects-pro", "Projects", p, cx, |t, _, _| {
-                t.popup = if t.popup == Some(Popup::Projects) {
-                    None
-                } else {
-                    Some(Popup::Projects)
-                }
-            })
+            button(
+                "projects-pro",
+                "Projects",
+                p.on(theme::Interaction::Navigation),
+                cx,
+                |t, _, _| {
+                    t.popup = if t.popup == Some(Popup::Projects) {
+                        None
+                    } else {
+                        Some(Popup::Projects)
+                    }
+                },
+            )
             .aria_expanded(self.popup == Some(Popup::Projects))
             .h(px(28.))
             .px(px(8.))
@@ -650,15 +656,25 @@ impl Desktop {
         let link = |name: &'static str, path: &str, svg: &'static str| {
             let active = section(&self.path, path);
             let path = path.to_owned();
-            button(format!("nav{path}"), name, p, cx, move |t, _, _| {
-                t.visit(path.clone())
-            })
+            button(
+                format!("nav{path}"),
+                name,
+                p.on(if active {
+                    theme::Interaction::Selected
+                } else {
+                    theme::Interaction::Navigation
+                }),
+                cx,
+                move |t, _, _| t.visit(path.clone()),
+            )
             .aria_selected(active)
             .gap(px(10.))
             .px(px(8.))
             .h(px(28.))
             .mt(px(2.))
-            .when(active, |d| d.bg(rgb(p.line)).text_color(rgb(p.accent)))
+            .when(active, |d| {
+                d.bg(rgb(p.selected_fill())).text_color(rgb(p.accent))
+            })
             .child(icon(svg, 16., if active { p.accent } else { p.quiet }))
             .when(!folded, |d| d.child(name))
             .when(folded, |d| d.justify_center().hint(name, Side::Right, p))
@@ -1051,7 +1067,13 @@ impl Desktop {
                         .when(fork && !phone && !team_mode, |d| {
                             d.group_hover("workspace-row", |s| s.opacity(0.))
                         })
-                        .child(icons::mark(*tone, p, 0, false)),
+                        .child(match tone {
+                            Tone::Ongoing => ui::motion::spin(icons::mark(*tone, p, 0, false)),
+                            Tone::Stalled => {
+                                ui::motion::pulse(icons::mark(*tone, p, 0, false), 2000, 0.5)
+                            }
+                            _ => icons::mark(*tone, p, 0, false),
+                        }),
                     cx.listener(move |t, _, _, cx| {
                         t.visit(path.clone());
                         cx.notify()

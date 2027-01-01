@@ -525,6 +525,11 @@ impl Desktop {
                     "The server is not available right now. Trying again…"
                 } else {
                     "Loading board…"
+                })
+                .when(!self.connection.offline, |d| {
+                    d.gap(px(12.)).children(
+                        (0..3).map(|_| ui::motion::placeholder(p.line).w(px(152.)).h(px(64.))),
+                    )
                 });
         }
         let mut lanes = row()
@@ -1011,7 +1016,7 @@ impl Desktop {
         let mut item = button(
             format!("card-{}", k.id),
             t.title.clone(),
-            p,
+            p.on(theme::Interaction::Card),
             cx,
             move |t, _, _| t.visit(path.clone()),
         )

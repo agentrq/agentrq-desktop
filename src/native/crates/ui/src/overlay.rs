@@ -390,7 +390,11 @@ impl Render for Overlay {
             button(
                 i,
                 label.clone(),
-                p,
+                p.on(if selected {
+                    crate::theme::Interaction::Selected
+                } else {
+                    crate::theme::Interaction::Menu
+                }),
                 cx.listener(move |v, _, w, cx| v.close(Outcome::Chosen(i), w, cx)),
             )
             .role(if menu { Role::MenuItem } else { Role::Button })

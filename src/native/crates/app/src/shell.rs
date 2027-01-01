@@ -400,7 +400,14 @@ fn pressable(
         .rounded(px(6.))
         .focusable()
         .tab_stop(true)
-        .hover(move |s| s.bg(rgb(p.hover)))
+        .hover(move |s| match p.interaction {
+            ui::theme::Interaction::Navigation
+            | ui::theme::Interaction::Tab
+            | ui::theme::Interaction::Violet
+            | ui::theme::Interaction::Danger => s.text_color(rgb(p.hover_ink())),
+            _ => s,
+        })
+        .child(ui::motion::control(p, 6.))
         .focus_visible(ui::rows::focus_ring)
 }
 // Text tracking for the short, uppercase control labels.

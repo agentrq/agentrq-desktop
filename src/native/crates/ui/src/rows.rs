@@ -85,7 +85,14 @@ pub fn button(
         .flex()
         .items_center()
         .rounded(px(RADIUS))
-        .hover(move |s| s.bg(rgb(p.hover)))
+        .hover(move |s| match p.interaction {
+            crate::theme::Interaction::Navigation
+            | crate::theme::Interaction::Tab
+            | crate::theme::Interaction::Violet
+            | crate::theme::Interaction::Danger => s.text_color(rgb(p.hover_ink())),
+            _ => s,
+        })
+        .child(crate::motion::control(p, RADIUS))
         .focus_visible(focus_ring)
         .on_click(click)
 }

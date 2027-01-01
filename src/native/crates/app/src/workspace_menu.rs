@@ -576,7 +576,8 @@ impl Desktop {
                     .focusable()
                     .tab_stop(true)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(p.hover)).text_color(rgb(p.accent)))
+                    .hover(move |s| s.text_color(rgb(p.accent)))
+                    .child(ui::motion::control(p.on(theme::Interaction::Row), 0.))
                     .when(state.keyboard, |d| d.focus(move |s| s.bg(rgb(p.hover))))
                     .focus_visible(move |s| s.bg(rgb(p.hover)))
                     .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
