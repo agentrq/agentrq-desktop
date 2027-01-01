@@ -316,13 +316,21 @@ impl Render for TargetPicker {
                     cx.listener(|v, _, w, cx| v.toggle(w, cx)),
                 )
                 .track_focus(&self.button)
+                .debug_selector(|| "Create in".to_owned())
                 .bg(rgb(if p.stage == ui::theme::DARK.stage {
                     0x09090b
                 } else {
                     p.stage
                 }))
                 .role(Role::ComboBox)
-                .opener(open, cx.listener(|v, _, w, cx| v.toggle(w, cx)))
+                .opener(
+                    open,
+                    cx.listener(|v, _, w, cx| {
+                        v.picker.open = false;
+                        w.focus(&v.button, cx);
+                        cx.notify()
+                    }),
+                )
                 .aria_value(label.clone())
                 .w_full()
                 .h(px(42.))

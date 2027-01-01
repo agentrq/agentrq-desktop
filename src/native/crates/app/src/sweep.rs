@@ -1527,7 +1527,13 @@ fn sweep_toggle(win: &mut VisualTestContext, label: &'static str, other: &'stati
     win.simulate_keystrokes("escape");
     check(win, label, false);
     // Activate without refocusing. This also checks Escape returned focus.
-    for key in ["enter", "space"] {
+    // The repository trigger is itself an editor. Down opens its suggestions.
+    let keys: &[&str] = if label == "Repository" {
+        &["down"]
+    } else {
+        &["enter", "space"]
+    };
+    for &key in keys {
         win.simulate_keystrokes(key);
         win.simulate_event(gpui::KeyUpEvent {
             keystroke: gpui::Keystroke::parse(key).unwrap(),
@@ -1558,6 +1564,31 @@ fn sweep_toggle(win: &mut VisualTestContext, label: &'static str, other: &'stati
 #[gpui::test]
 fn opener_sweep(cx: &mut TestAppContext) {
     const CASES: &[(&str, bool, f32, &[&str])] = &[
+        (
+            "/machines/m0#new-session",
+            false,
+            1280.,
+            &["Search workspaces", "Auto-compact"],
+        ),
+        ("/workflows/wf1", false, 1280., &["Start event"]),
+        (
+            "/workspaces/w0/settings?tab=git",
+            false,
+            1280.,
+            &["Repository"],
+        ),
+        (
+            "/events/e0?demo=target",
+            false,
+            1280.,
+            &["Create in", "When the task is completed, fire"],
+        ),
+        (
+            "/analytics",
+            false,
+            1280.,
+            &["From mm/dd/yyyy", "To mm/dd/yyyy"],
+        ),
         (
             "/workspaces/w3/tasks/t3",
             false,
@@ -1639,6 +1670,15 @@ fn opener_sweep(cx: &mut TestAppContext) {
         });
         win.simulate_accessibility_activation();
         win.simulate_resize(gpui::size(px(width), px(860.)));
+        if path == "/events/e0?demo=target" {
+            opener_tree(win);
+            win.simulate_keystrokes("escape");
+        }
+        if path == "/analytics" {
+            let tree = opener_tree(win);
+            assert!(focus(win, &tree, "CUST"));
+            activate(win, 1);
+        }
         let initial = opener_tree(win);
         eprintln!("Opener sweep {path} at {width}px");
         // A new expandable control on any fixture needs a click case. Repeated
@@ -1648,6 +1688,7 @@ fn opener_sweep(cx: &mut TestAppContext) {
             if matches!(
                 name,
                 "Archived"
+                    | "Add an agent"
                     | "Menu"
                     | "Expand task"
                     | "Plan"
@@ -1677,6 +1718,8 @@ fn opener_sweep(cx: &mut TestAppContext) {
         }
         for &label in labels {
             let other = match (mac, label) {
+                (_, "Create in") => "When the task is completed, fire",
+                (_, "When the task is completed, fire") => "Create in",
                 (true, "More") => "Kai Patel",
                 (true, _) => "More",
                 (false, "File") => "Edit",

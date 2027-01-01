@@ -445,7 +445,7 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
             cx.stop_propagation();
             cx.notify();
         })).gap(px(6.)).min_w_0().child(row().gap(px(4.)).child(caption("Repository",p)).child(text("*",12.,16.,0xfb2c36).font_weight(FontWeight::BOLD)))
-        .child(div().relative().id("repo-input").editable_opener(expanded,cx.listener(|t,_,_,cx|{t.work.set("repos-open","false");cx.notify()})).on_click(cx.listener(|t,_,_,cx|{t.work.set("repos-open","true");cx.notify()})).child(input)
+        .child(div().relative().id("repo-input").debug_selector(|| "Repository".to_owned()).editable_opener(expanded,cx.listener(|t,_,_,cx|{t.work.set("repos-open","false");cx.notify()})).on_click(cx.listener(|t,_,_,cx|{t.work.set("repos-open","true");cx.notify()})).child(input)
             .child(icon(host_mark(&provider),16.,p.quiet).absolute().left(px(12.)).top(px(13.))))
         .child(hint(format!("Pick one from the list, or type owner/name, like acme/agent-notes; a GitLab project's path on {} can have subgroups. A private repository works.",data["gitlab"]["host"].as_str().unwrap_or("GitLab")),p));
     if expanded {

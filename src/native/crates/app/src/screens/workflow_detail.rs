@@ -901,6 +901,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     o.picker = if open { String::new() } else { "start".into() }
                 })
                 .aria_label("Start event")
+                .debug_selector(|| "Start event".to_owned())
                 .opener(
                     open,
                     cx.listener(|o, _, _, cx| {

@@ -259,6 +259,7 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
         return form.child(
             frame
                 .id("pick-workspace")
+                .debug_selector(|| "Search workspaces".to_owned())
                 .role(Role::ComboBox)
                 .track_focus(&o.workspace_trigger)
                 .opener(
@@ -458,6 +459,8 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(
                 grow()
                     .id("workspace-query")
+                    .role(Role::ComboBox)
+                    .aria_label("Search workspaces")
                     .editable_opener(
                         true,
                         cx.listener(|o, _, w, cx| {

@@ -1210,8 +1210,16 @@ impl Render for Select {
                     cx.listener(|v, _, w, cx| v.toggle(w, cx)),
                 )
                 .track_focus(&self.handle)
+                .debug_selector(|| self.label.to_string())
                 .role(Role::ComboBox)
-                .opener(self.picker.open, cx.listener(|v, _, w, cx| v.toggle(w, cx)))
+                .opener(
+                    self.picker.open,
+                    cx.listener(|v, _, w, cx| {
+                        v.picker.open = false;
+                        w.focus(&v.handle, cx);
+                        cx.notify()
+                    }),
+                )
                 .aria_value(self.picker.label())
                 .when(self.bare.is_none(), |d| d.w_full())
                 .when(self.bare.is_some(), |d| d.h(px(15.)).rounded(px(2.)))
@@ -1284,6 +1292,8 @@ impl Render for Select {
                     },
                 )
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full(),
             );
         if self.picker.open {
