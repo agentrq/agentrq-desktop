@@ -161,7 +161,7 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
         let now: Value = serde_json::from_str(t.work.get("changed")).unwrap_or_default();
         return column()
             .gap(px(10.))
-            .child(hint("Choose before saving:",p))
+            .child(hint("Choose before saving:", p))
             .child(crate::screens::field_clash(
                 &key,
                 &now,
@@ -250,15 +250,24 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
                     d.w(gpui::relative(0.25)).pr(px(18.)).mr(px(-18.))
                 })
                 .child(
-                    field_row(
-                        t,
-                        "Workspace Name",
-                        string(base, "name"),
-                        1,
-                        field_palette,
-                        cx,
-                    )
-                    .gap(px(8.)),
+                    column()
+                        .child(caption("Workspace Name", p))
+                        .child(
+                            workspace_form::placeholder(
+                                t.field(
+                                    "Workspace Name",
+                                    string(base, "name"),
+                                    1,
+                                    field_palette,
+                                    cx,
+                                ),
+                                "e.g. project-redstone",
+                                field_palette,
+                                cx,
+                            )
+                            .flex_none(),
+                        )
+                        .gap(px(8.)),
                 ),
         );
     let directory = string(base, "workingDirectory");
@@ -807,6 +816,13 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
             .border_color(rgb(edge))
             .bg(rgb(fill))
             .p(px(24.))
+            .pb(px(if !notice.is_empty() {
+                26.
+            } else if t.work.narrow || purge {
+                25.
+            } else {
+                24.
+            }))
             .rounded(px(4.))
             .shadow(ui::theme::shadow_sm())
             .child(detail)
@@ -826,7 +842,7 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
     } else {
         let count = t.board.spaces.iter().filter(|s| s.parent == id).count();
         if count > 0 {
-            body=body.child(hint(format!("This workspace has {count} fork{}. Merge {} back before archiving or purging it.",if count==1{""}else{"s"},if count==1{"it"}else{"them"}),p))
+            body=body.child(text(format!("This workspace has {count} fork{}. Merge {} back before archiving or purging it.",if count==1{""}else{"s"},if count==1{"it"}else{"them"}),11.,16.5,if dark{0x9f9fa9}else{0x4a5565}).font_weight(FontWeight::MEDIUM).whitespace_normal().px(px(4.)).pb(px(1.)))
         }
         body = body.child(card(
             if archived {
@@ -850,7 +866,7 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
                     "Archive Workspace"
                 },
                 p,
-                t.work.saving || (!archived && count > 0),
+                t.work.saving,
                 cx.listener(move |t, _, _, cx| {
                     if archived {
                         t.save(call!(r::post_workspaces_id_unarchive(&key)), saved, cx)
@@ -861,7 +877,7 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
                 }),
             ),
         ));
-        if t.work.get("confirm") == "archive" && count == 0 {
+        if t.work.get("confirm") == "archive" && !archived {
             let key = id.to_owned();
             body=body.child(warning(t,"archive","Archive",format!("Are you sure you want to archive {}? It will be hidden from the active workspaces list, but you can still access it via direct link. Event triggers and workflow steps that create tasks in it are deleted, and unarchiving does not restore them.",workspace_form::slug(name)),p,cx,move|t,cx|{
                 t.save(call!(r::post_workspaces_id_archive(&key)),|t,_,_|t.visit("/tasks".into()),cx)
@@ -876,14 +892,14 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
                 "purge",
                 "Purge Permanent",
                 p,
-                t.work.saving || count > 0,
+                t.work.saving,
                 cx.listener(|t, _, _, cx| {
                     t.work.set("confirm", "purge");
                     cx.notify()
                 }),
             ),
         ));
-        if t.work.get("confirm") == "purge" && count == 0 {
+        if t.work.get("confirm") == "purge" {
             let key = id.to_owned();
             body=body.child(warning(t,"purge","Delete",format!("Are you sure you want to permanently delete '{name}'? This will erase all tasks, messages, and configurations. This cannot be undone."),p,cx,move|t,cx|{
                 let old=key.clone();
@@ -1020,7 +1036,9 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             .child(icon(SEARCH, 14., p.quiet)),
         );
     } else if !t.work.stack {
-        tools = tools.child(search_hint(p));
+        if page != "Settings" {
+            tools = tools.child(search_hint(p));
+        }
     }
     let mut views = bar(p);
     for (k, svg) in task_list::VIEWS {
@@ -1197,7 +1215,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         }
         let to = format!("{home}/settings?tab={k}");
         let selected = tab == k;
-        let color = if selected {
+        let color = if selected && k == "danger" {
+            0xffffff
+        } else if selected {
             p.stage
         } else if k == "danger" {
             0xff2028
@@ -1232,7 +1252,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .gap(px(12.))
             .rounded(px(4.))
             .when(selected, |d| {
-                d.bg(rgb(if k == "danger" { 0xdc2626 } else { p.ink }))
+                d.bg(rgb(if k == "danger" { 0xe7000b } else { p.ink }))
                     .shadow(ui::theme::shadow_sm())
             })
             .child(icon(svg, 16., color))

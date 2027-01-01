@@ -497,7 +497,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     page = page.children(show_filters);
     let offline = !readonly && !connected;
     let start = small && offline && query(&t.path, "start") == "agent";
-    let split = !small && !readonly && (!connected || list(&data, "tasks").is_empty() && !t.demo);
+    let fork_page = !parent.is_empty() && !readonly;
+    let split = fork_page
+        || !small && !readonly && (!connected || list(&data, "tasks").is_empty() && !t.demo);
     if start {
         let to = home.clone();
         return page.child(
@@ -766,6 +768,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 t.visit(to.clone())
             }))
     };
+    if fork_page {
+        return page.child(
+            scroll("fork-agent")
+                .p(px(if small { 8. } else { 32. }))
+                .child(side),
+        );
+    }
     page.child(
         div()
             .flex()
