@@ -5,26 +5,23 @@
 //! Attachment encoding, agent handoff and task responses.
 use super::*;
 
+/// Parse a preview using the file extension, preserving the original code language tag.
 pub fn preview(name: &str, bytes: &[u8]) -> Preview {
-    let kind = match name
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    let extension = name.rsplit('.').next().unwrap_or_default();
+    let kind = match extension.to_ascii_lowercase().as_str() {
         "md" | "markdown" => FileKind::Markdown,
         "csv" => FileKind::Csv,
         "json" => FileKind::Json,
-        "rs" | "js" | "py" | "go" => FileKind::Code(name.rsplit('.').next().unwrap().into()),
+        "rs" | "js" | "py" | "go" => FileKind::Code(extension.into()),
         _ => FileKind::Text,
     };
     Preview::parse(kind, bytes)
 }
 pub(crate) fn uploads(paths: Vec<PathBuf>) -> Result<Vec<r::Attachment>> {
-    encode_files(paths.into_iter().map(Upload::File).collect())
+    encode_files(paths.into_iter().map(Upload::File))
 }
-pub(crate) fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
+/// Read and encode a batch on a worker thread, sharing the upload limit across files.
+pub(crate) fn encode_files(paths: impl IntoIterator<Item = Upload>) -> Result<Vec<r::Attachment>> {
     let mut remaining = 32 * 1024 * 1024_u64;
     paths
         .into_iter()
@@ -38,14 +35,7 @@ pub(crate) fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
                     if size as u64 > remaining {
                         return Err(Error::TooLarge);
                     }
-                    return Ok(r::Attachment {
-                        id: Some(format!("file{i}")),
-                        filename: Some(filename),
-                        mime_type: Some(mime),
-                        data: Some(data.to_string()),
-                        ..Default::default()
-                    })
-                    .inspect(|_| remaining -= size as u64);
+                    (data.to_string(), mime, size)
                 }
                 Upload::Pasted(image) => {
                     if image.bytes.len() as u64 > remaining {
@@ -53,7 +43,7 @@ pub(crate) fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
                     }
                     (
                         STANDARD.encode(&image.bytes),
-                        image.format.mime_type(),
+                        image.format.mime_type().into(),
                         image.bytes.len(),
                     )
                 }
@@ -83,14 +73,14 @@ pub(crate) fn encode_files(paths: Vec<Upload>) -> Result<Vec<r::Attachment>> {
                         "md" => "text/markdown",
                         _ => "application/octet-stream",
                     };
-                    (STANDARD.encode(&data), mime, data.len())
+                    (STANDARD.encode(&data), mime.into(), data.len())
                 }
             };
             remaining -= size as u64;
             Ok(r::Attachment {
                 id: Some(format!("file{i}")),
                 filename: Some(filename),
-                mime_type: Some(mime.into()),
+                mime_type: Some(mime),
                 data: Some(bytes),
                 ..Default::default()
             })

@@ -793,6 +793,24 @@ mod tests {
     }
 
     #[test]
+    fn stored_upload_keeps_its_bytes_and_position_after_a_local_file() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let files = encode_files([
+            Upload::File(path),
+            Upload::Stored {
+                name: "note.txt".into(),
+                mime: "text/plain".into(),
+                data: "SGk=".into(),
+            },
+        ])
+        .unwrap();
+        assert_eq!(files[1].id.as_deref(), Some("file1"));
+        assert_eq!(files[1].filename.as_deref(), Some("note.txt"));
+        assert_eq!(files[1].mime_type.as_deref(), Some("text/plain"));
+        assert_eq!(files[1].data.as_deref(), Some("SGk="));
+    }
+
+    #[test]
     fn upload_reads_selected_file_and_rejects_directories() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         assert!(uploads(vec![root.clone()]).is_err());
