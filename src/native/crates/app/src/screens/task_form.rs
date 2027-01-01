@@ -2112,7 +2112,7 @@ pub(super) fn render(
             },
         ))
     }
-    let mut box_ = card(p)
+    let mut box_ = card(p).child(t.measure_agent_box())
         .border_color(rgb(p.ink)).shadow(ui::theme::shadow_lg()).relative()
         .child(
             row()

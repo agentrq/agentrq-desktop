@@ -2545,6 +2545,8 @@ impl Desktop {
             }
         })
         .hint(hint, Side::Top, p)
+        .border_1()
+        .border_color(gpui::transparent_black())
         .h(px(24.))
         .rounded(px(4.))
         .px(px(8.))
@@ -2575,10 +2577,7 @@ impl Desktop {
             },
         )
         .debug_selector(|| "agent-chip".into())
-        .opener(
-            self.popup == Some(Popup::Agent),
-            cx.listener(Desktop::close_menu),
-        )
+        .opener(picking, cx.listener(Desktop::close_menu))
         .when(sending, |d| d.opacity(0.4))
         .when(!picking, |d| d.tooltip(ui::tooltip::title(tip.clone())))
         .rounded(px(4.))
@@ -2668,6 +2667,7 @@ impl Desktop {
             working && !self.connection.offline && self.board.replies(&start_key, false).can_send;
         let inner = div()
             .debug_selector(|| "task-composer".into())
+            .child(self.measure_agent_box())
             .relative()
             .rounded(px(4.))
             .bg(rgb(if self.dark { p.line } else { p.stage }))

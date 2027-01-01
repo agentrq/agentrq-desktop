@@ -138,6 +138,14 @@ impl Desktop {
             .detach();
         }
     }
+    /// The chip can sit in the reply box, a task form or Pano. The menu
+    /// must stay inside that box even when the sidebar changes its width.
+    pub(super) fn measure_agent_box(&self) -> impl IntoElement + use<> {
+        let area = self.agent_box.clone();
+        gpui::canvas(move |bounds, _, _| area.set(bounds), |_, _, _, _| {})
+            .absolute()
+            .inset_0()
+    }
     pub(super) fn agent_menu(&self, panel: Stateful<Div>, w: &Window, cx: &Context<Self>) -> Div {
         let Some(picker) = &self.agent_panel else {
             return div();
@@ -145,8 +153,11 @@ impl Desktop {
         let mode = picker.read(cx).modes();
         let size = w.viewport_size();
         let (x, y) = self.agent_anchor.get();
-        let width = px(420.).min((size.width - px(32.)).max(px(80.)));
-        let left = (x - px(6.)).max(px(8.)).min(size.width - width - px(8.));
+        let area = self.agent_box.get();
+        let min = area.left().max(px(8.));
+        let max = area.right().min(size.width - px(8.));
+        let width = px(420.).min((max - min).max(px(80.)));
+        let left = (x - px(6.)).clamp(min, (max - width).max(min));
         let panel = panel
             .aria_label(if mode {
                 "Model, effort and mode"

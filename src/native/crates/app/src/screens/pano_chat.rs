@@ -179,8 +179,8 @@ impl Desktop {
         {
             area = area.children(self.voice_status(&field, &id, p, cx));
         }
-        area.child(column().relative().rounded(px(4.)).shadow_sm()
-            .capture_key_down(cx.listener(|t, e: &gpui::KeyDownEvent, _, cx| {
+        area.child(column().relative().rounded(px(4.)).shadow_sm().child(self.measure_agent_box())
+            .on_key_down(cx.listener(|t, e: &gpui::KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && t.close_pano_options() {
                     cx.stop_propagation();
                     cx.notify();

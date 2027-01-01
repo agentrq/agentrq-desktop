@@ -812,6 +812,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                         .id(format!("task-{more}"))
                         .relative()
                         .group("workspace-task")
+                        .when(open, |d| {
+                            d.on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                                t.work.close_row();
+                                cx.notify()
+                            }))
+                        })
                         .when(!small && !readonly, |d| {
                             let id = more.clone();
                             d.on_hover(cx.listener(move |t, inside, _, cx| {
@@ -888,6 +894,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                             .when(two_lines && !open, |d| d.relative().pb(px(16.)))
                             .when(open, |d| {
                                 d.justify_end()
+                                    .pr(px(28.))
                                     .gap(px(8.))
                                     .child(
                                         text(
@@ -1014,18 +1021,25 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                                     })
                             }),
                         )
-                        .when(!readonly && small && !open, |d| {
+                        .when(!readonly && small, |d| {
                             d.child(
                                 button("more", "Task actions", p, cx, move |t, _, cx| {
                                     cx.stop_propagation();
                                     t.work.set("delete", "");
                                     t.work.set("row", if open { "" } else { &more })
                                 })
+                                .occlude()
                                 .absolute()
                                 .right_0()
                                 .bg(rgb(p.stage))
                                 .p(px(5.))
-                                .aria_expanded(open)
+                                .opener(
+                                    open,
+                                    cx.listener(|t, _, _, cx| {
+                                        t.work.close_row();
+                                        cx.notify()
+                                    }),
+                                )
                                 .opacity(if open { 1. } else { 0. })
                                 .group_hover("workspace-task", |d| d.opacity(1.))
                                 .focus_visible(|d| d.opacity(1.))

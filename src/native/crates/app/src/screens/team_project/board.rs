@@ -647,6 +647,7 @@ fn issue_row(
             }
         },
     )
+    .occlude()
     .absolute()
     .right(px(6.))
     .top(px(6.))
