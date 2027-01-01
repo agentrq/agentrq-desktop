@@ -23,7 +23,10 @@ pub const DEEP_LINK_SCHEME_TAURI: &str = "agentrq-tauri";
 
 /// Top-level sections a link may address. These mirror the route table in
 /// `frontend/src/app.js`; a link outside them has no destination.
-pub const LINKABLE_SECTIONS: [&str; 12] = [
+pub const LINKABLE_SECTIONS: [&str; 15] = [
+    "teams",
+    "team",
+    "invitations",
     "workspaces",
     "tasks",
     "kanban",
@@ -89,7 +92,27 @@ pub fn parse_deep_link(url: &str, scheme: &str) -> Option<String> {
         {
             return None
         }
-        "analytics" | "settings" if !rest.is_empty() => return None,
+        "analytics" | "settings" | "invitations" if !rest.is_empty() => return None,
+        "team" if rest != ["new"] => return None,
+        "teams" => match rest {
+            [_] => {}
+            [_, page]
+                if matches!(
+                    page.as_str(),
+                    "analytics" | "settings" | "projects" | "pano" | "skills" | "kanban"
+                ) => {}
+            [_, page, _]
+                if matches!(
+                    page.as_str(),
+                    "tasks" | "projects" | "issues" | "workspaces" | "pano" | "skills"
+                ) => {}
+            [_, section, _, page] if section == "team-workspaces" && page == "settings" => {}
+            [_, section, _, _, _] if section == "tasks" => {}
+            [_, section, _, _, _, page] if section == "tasks" && page == "instances" => {}
+            [_, section, _, page, _] if section == "workspaces" && page == "tasks" => {}
+            [_, section, page, _, _] if section == "kanban" && page == "chat" => {}
+            _ => return None,
+        },
         "sessions" if rest.len() != 1 => return None,
         "machines" if rest.len() > 1 => return None,
         "kanban" => match rest {
@@ -233,7 +256,11 @@ mod tests {
     #[test]
     fn accepts_every_section_the_route_table_exposes() {
         for section in LINKABLE_SECTIONS {
-            let suffix = if section == "sessions" { "/id" } else { "" };
+            let suffix = match section {
+                "sessions" | "teams" => "/id",
+                "team" => "/new",
+                _ => "",
+            };
             assert_eq!(
                 parse(&format!("agentrq://{section}{suffix}")),
                 Some(format!("/{section}{suffix}"))
@@ -314,6 +341,56 @@ mod tests {
             parse("agentrq://machines/m#unknown").as_deref(),
             Some("/machines/m")
         );
+    }
+
+    #[test]
+    fn team_links_only_open_registered_pages() {
+        for path in [
+            "team/new",
+            "invitations",
+            "teams/t",
+            "teams/t/projects",
+            "teams/t/projects/p?tab=issues",
+            "teams/t/issues/ABC-1",
+            "teams/t/tasks/active",
+            "teams/t/tasks/all/w/a",
+            "teams/t/tasks/all/w/a/instances",
+            "teams/t/kanban",
+            "teams/t/kanban/chat/w/a",
+            "teams/t/workspaces/w",
+            "teams/t/workspaces/w/tasks/a",
+            "teams/t/settings?tab=invitations",
+            "teams/t/team-workspaces/w/settings?tab=skills",
+            "teams/t/analytics?workspace=North",
+            "teams/t/skills",
+            "teams/t/skills/name",
+            "teams/t/pano",
+            "teams/t/pano/d",
+        ] {
+            for scheme in [DEEP_LINK_SCHEME, DEEP_LINK_SCHEME_TAURI] {
+                assert_eq!(
+                    parse_deep_link(&format!("{scheme}://{path}"), scheme),
+                    Some(format!("/{path}"))
+                );
+            }
+        }
+        for path in [
+            "team",
+            "team/t",
+            "teams",
+            "teams/t/delete",
+            "teams/t/leave",
+            "invitations/i/accept",
+            "teams/t/projects/%2F",
+            "teams/t/settings/delete",
+            "teams/t/issues",
+            "teams/t/team-workspaces/w",
+            "teams/t/tasks/all/w/a/clone",
+            "teams/t/workspaces/w/other/a",
+            "teams/t/kanban/chat/w",
+        ] {
+            assert_eq!(parse(&format!("agentrq://{path}")), None, "{path}");
+        }
     }
 
     #[test]
