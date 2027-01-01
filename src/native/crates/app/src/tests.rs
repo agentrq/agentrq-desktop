@@ -1215,3 +1215,70 @@ fn a_staged_handoff_uses_the_chosen_agent_and_the_composer(cx: &mut TestAppConte
     assert!(k == key && pick.agent == "other" && pick.model == "test" && text == "next" && stopped);
     assert!(sent.next().is_none());
 }
+
+#[gpui::test]
+fn task_filters_open_empty_and_show_all_cached_rows_offline(cx: &mut TestAppContext) {
+    for (filter, status) in [
+        ("active", "ongoing"),
+        ("ongoing", "blocked"),
+        ("notstarted", "notstarted"),
+        ("pending", "ongoing"),
+        ("completed", "completed"),
+        ("completed", "rejected"),
+        ("scheduled", "cron"),
+    ] {
+        let path = format!("/tasks/{filter}");
+        let (app, cx) = cx.add_window_view(|_, _| {
+            let mut d = Desktop::new(path.clone(), true, false);
+            d.board.tasks.clear();
+            d
+        });
+        cx.simulate_resize(size(px(460.), px(740.)));
+        cx.simulate_accessibility_activation();
+        assert!(tree(cx).to_string().contains("Tasks, 0"), "empty {filter}");
+        cx.update(|_, cx| {
+            app.update(cx, |d, cx| {
+                d.connection.offline = true;
+                d.board.tasks = (0..5000)
+                    .map(|i| {
+                        let mut task = ongoing(&format!("Row {i}"), i as f64);
+                        task.status = status.into();
+                        task.pending = filter == "pending";
+                        task
+                    })
+                    .collect();
+                cx.notify()
+            })
+        });
+        assert!(
+            tree(cx).to_string().contains("Tasks, 5000"),
+            "offline {filter} {status}"
+        );
+        assert!(cx.debug_bounds("Filters").is_some());
+        cx.simulate_resize(size(px(1250.), px(780.)));
+        tree(cx);
+        assert!(cx.debug_bounds("Kanban board").is_some());
+        cx.update(|_, cx| assert_eq!(app.read(cx).path, path));
+    }
+}
+
+#[gpui::test]
+fn all_task_view_tabs_navigate_and_history_returns_to_the_previous_list(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    cx.simulate_resize(size(px(1360.), px(870.)));
+    for (label, path) in [
+        ("Not Started", "/tasks/notstarted"),
+        ("Pending on Me", "/tasks/pending"),
+        ("Ongoing", "/tasks/ongoing"),
+        ("Completed", "/tasks/completed"),
+        ("Active", "/tasks/active"),
+        ("Kanban board", "/kanban"),
+    ] {
+        click_task_button(cx, label);
+        cx.update(|_, cx| assert_eq!(app.read(cx).path, path, "{label}"));
+    }
+    cx.simulate_keystrokes("alt-left");
+    cx.update(|_, cx| assert_eq!(app.read(cx).path, "/tasks/active"));
+    cx.simulate_keystrokes("alt-right");
+    cx.update(|_, cx| assert_eq!(app.read(cx).path, "/kanban"));
+}
