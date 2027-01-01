@@ -1446,3 +1446,32 @@ fn agent_questions_offer_the_actions_for_their_mode(cx: &mut TestAppContext) {
         assert!(answers.next().is_none());
     }
 }
+
+#[gpui::test]
+fn status_menu_anchors_to_the_trigger_and_applies_the_choice(cx: &mut TestAppContext) {
+    for (width, menu_width) in [(420., 38.), (1280., 142.)] {
+        let (app, cx) = cx.add_window_view(|_, _| Desktop::new(ROUTE.into(), true, false));
+        cx.simulate_resize(size(px(width), px(860.)));
+        click_task_button(cx, "Change Task Status");
+        let trigger = cx.debug_bounds("Change Task Status").unwrap();
+        let first = cx.debug_bounds("notstarted").unwrap();
+        assert_eq!(first.size.width, px(menu_width));
+        assert_eq!(
+            first.right(),
+            trigger.right() - px(if width < 500. { 5. } else { 9. })
+        );
+        assert!(first.top() > trigger.bottom());
+        click_task_button(cx, "rejected");
+        cx.update(|_, cx| {
+            let d = app.read(cx);
+            assert!(d.popup.is_none());
+            assert_eq!(
+                d.board
+                    .task(&Key::from_path(ROUTE).unwrap())
+                    .unwrap()
+                    .status,
+                "rejected"
+            );
+        });
+    }
+}

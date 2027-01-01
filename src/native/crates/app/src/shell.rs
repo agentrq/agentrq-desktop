@@ -94,7 +94,7 @@ enum Popup {
     TeamFilter(task_list::Dimension),
     CloneTask,
     GiveSkill,
-    Status,
+    Status(gpui::Point<gpui::Pixels>, bool),
     Help,
     Report,
     Projects,
@@ -1581,18 +1581,30 @@ impl Desktop {
                         panel.child(link("Manage team".into(), format!("/teams/{id}/settings")));
                 }
             }
-            Popup::Status => {
+            Popup::Status(at, narrow) => {
+                let width = px(if narrow { 48. } else { 160. });
+                let pad = px(if narrow { 4. } else { 8. });
+                panel = panel
+                    .role(Role::Menu)
+                    .w(width)
+                    .p(pad)
+                    .gap(px(0.))
+                    .rounded(px(16.))
+                    .shadow(theme::shadow_xl())
+                    .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
+                    .on_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
+                        if matches!(e.keystroke.key.as_str(), "up" | "down") {
+                            t.navigation.step(e.keystroke.key == "up", w, cx);
+                            cx.stop_propagation();
+                        }
+                    }));
                 if let Some(key) = Key::from_path(&self.path) {
-                    let target = key.clone();
-                    panel = panel.child(
-                        button("task-actions", "Task actions", p, cx, move |t, _, _| {
-                            t.selected = target.clone();
-                            t.popup = Some(Popup::Task)
-                        })
-                        .p(px(8.))
-                        .child("Task actions…"),
-                    );
-                    for status in ["notstarted", "ongoing", "completed", "rejected"] {
+                    for (status, tone) in [
+                        ("notstarted", Tone::NotStarted),
+                        ("ongoing", Tone::Ongoing),
+                        ("completed", Tone::Completed),
+                        ("rejected", Tone::Blocked),
+                    ] {
                         let key = key.clone();
                         panel = panel.child(
                             button(status, status, p, cx, move |t, _, _| {
@@ -1608,12 +1620,43 @@ impl Desktop {
                                     t.dispatch(Command::Status(key.clone(), status.into()));
                                 }
                             })
-                            .px(px(8.))
-                            .h(px(32.))
-                            .child(caps(status, p.button)),
+                            .role(Role::MenuItem)
+                            .w_full()
+                            .flex_none()
+                            .px(px(12.))
+                            .gap(px(12.))
+                            .rounded(px(12.))
+                            .h(px(if narrow { 32. } else { 31. }))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(8.))
+                                    .rounded_full()
+                                    .bg(rgb(tone.color(p))),
+                            )
+                            .when_else(
+                                narrow,
+                                |d| d.justify_center().tooltip(ui::tooltip::title(status)),
+                                |d| {
+                                    d.child(ui::rows::tracked(
+                                        &status.to_uppercase(),
+                                        10.,
+                                        1.,
+                                        p.ink,
+                                        FontWeight::BOLD,
+                                    ))
+                                },
+                            ),
                         );
                     }
                 }
+                let (left, top) = workspace_menu::context_position(
+                    gpui::point(at.x - width, at.y + px(8.)),
+                    w.viewport_size(),
+                    width,
+                    px(if narrow { 138. } else { 142. }),
+                );
+                return div().absolute().left(left).top(top).child(panel);
             }
             Popup::GiveSkill => panel = panel.w(px(480.)).child(self.give_skill_form(p, cx)),
             Popup::CloneTask => panel = panel.child(self.clone_form(p, cx)),

@@ -12,7 +12,7 @@ use client::{
 use gpui::{MouseButton, MouseDownEvent, Pixels, Point};
 use ui::editor::{Editor, EditorEvent, Mode};
 
-fn context_position(
+pub(super) fn context_position(
     anchor: Point<Pixels>,
     viewport: gpui::Size<Pixels>,
     width: Pixels,

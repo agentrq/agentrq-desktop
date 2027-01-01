@@ -673,9 +673,18 @@ impl Desktop {
         }
         let rename_key = key.clone();
         let actions_key = key.clone();
+        let status_key = key.clone();
+        // The right edge follows the task pane when the side panel is resized.
+        let anchor = std::rc::Rc::new(std::cell::Cell::new(gpui::Point::default()));
+        let measured_status = anchor.clone();
         let chat_route = router::resolve(&self.path).chat == Some("V026");
         let split = chat_route && w.viewport_size().width >= px(1024.);
         let header = row()
+            .on_children_prepainted(move |children, _, _| {
+                if let Some(bounds) = children.last() {
+                    measured_status.set(bounds.bottom_right());
+                }
+            })
             .flex_none()
             .px(px(pad))
             .pt(px(if narrow { 20. } else { 12. }))
@@ -776,8 +785,8 @@ impl Desktop {
                     )
                 },
             )
-            .when(split || !self.panel, |d| {
-                d.child(if split {
+            .when(split, |d| {
+                d.child({
                     let page = format!("{}/workspaces/{}/tasks/{}", self.team(), key.space, key.id);
                     button("task-expand", "Open full task", p, cx, move |t, _, _| {
                         t.visit(page.clone())
@@ -792,7 +801,10 @@ impl Desktop {
                     .border_color(rgb(p.line))
                     .bg(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
                     .child(icon(EXPAND, 14., p.quiet))
-                } else {
+                })
+            })
+            .when(!self.panel, |d| {
+                d.child({
                     button("panel", "Side panel", p, cx, |t, _, _| {
                         t.panel = true;
                     })
@@ -831,6 +843,7 @@ impl Desktop {
             .child(
                 bar(p)
                     .id("status")
+                    .debug_selector(|| "Change Task Status".to_string())
                     .when(!archived && self.team().is_empty(), |d| {
                         d.cursor_pointer()
                             .role(Role::Button)
@@ -840,8 +853,17 @@ impl Desktop {
                             .focus_visible(ui::rows::focus_ring)
                             .focusable()
                             .tab_stop(true)
-                            .on_click(cx.listener(|t, _, _, cx| {
-                                t.popup = Some(Popup::Status);
+                            .aria_expanded(matches!(self.popup, Some(Popup::Status(..))))
+                            .on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
+                                if e.keystroke.key == "f10" && e.keystroke.modifiers.shift {
+                                    t.selected = status_key.clone();
+                                    t.popup = Some(Popup::Task);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                            }))
+                            .on_click(cx.listener(move |t, _, _, cx| {
+                                t.popup = Some(Popup::Status(anchor.get(), narrow));
                                 cx.notify()
                             }))
                     })
@@ -850,11 +872,21 @@ impl Desktop {
                     .px(px(10.))
                     .child(ui::rows::task_dot(task.map_or(Tone::Idle, Task::tone), p))
                     .when(!narrow, |d| {
-                        d.child(caps(status, p.button).font_weight(FontWeight::BOLD))
+                        d.child(ui::rows::tracked(
+                            &status.to_uppercase(),
+                            10.,
+                            1.,
+                            p.button,
+                            FontWeight::BOLD,
+                        ))
                     })
                     .when(self.team().is_empty(), |d| {
                         d.child(icon(
-                            r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+                            if matches!(self.popup, Some(Popup::Status(..))) {
+                                r#"<path stroke-width="2" d="M19 15l-7-7-7 7"/>"#
+                            } else {
+                                r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#
+                            },
                             10.,
                             p.muted,
                         ))

@@ -517,6 +517,7 @@ impl Desktop {
             let e = cx.new(|cx| {
                 let mut e = Editor::new(mode, k, p, cx);
                 if key.0 == "/workspaces/new" && matches!(k, "Name" | "Working directory") {
+                    e.leading_icon = true;
                     e.inline = Some(ui::editor::Inline {
                         size: 14.,
                         line: 20.,

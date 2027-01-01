@@ -131,28 +131,10 @@ pub(super) fn placeholder(input: Entity<Editor>, label: &'static str, p: Palette
     let empty = input.read(cx).value().is_empty();
     let is_name = label == "my-saas-backend";
     let is_path = label.starts_with('/') || label.starts_with("C:");
-    let inset = input.read(cx).inline.is_some() && (is_name || is_path);
+    let inset = input.read(cx).leading_icon;
     let focus = input.focus_handle(cx);
-    let field = if inset {
-        fill().relative().child(
-            row()
-                .w_full()
-                .h(px(42.))
-                .pl(px(40.))
-                .pr(px(12.))
-                .bg(rgb(p.stage))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(p.rail))
-                .id(label)
-                .in_focus(move |d| d.border_color(rgb(p.ink)))
-                .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| w.focus(&focus, cx))
-                .child(input),
-        )
-    } else {
-        fill().relative().child(input)
-    };
-    field.when(empty || inset, |d| {
+    fill().relative().when(inset, |d| d.on_mouse_down(gpui::MouseButton::Left,move |_,w,cx| w.focus(&focus,cx)))
+        .child(input).when(empty || inset, |d| {
         let mut prompt = row().absolute().top(px(11.)).left(px(13.)).right(px(10.)).gap(px(12.));
         if is_name || is_path {
             let shape = if is_name {

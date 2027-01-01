@@ -105,6 +105,8 @@ pub struct Editor {
     pub(crate) readonly: bool,
     pub(crate) toolbar: bool,
     pub(crate) compact: bool,
+    /// Keep the field border and reserve the left inset for a leading icon.
+    pub leading_icon: bool,
     mac: bool,
     manual_scroll: bool,
 }
@@ -153,6 +155,7 @@ impl Editor {
             readonly: false,
             toolbar: false,
             compact: false,
+            leading_icon: false,
             mac: cfg!(target_os = "macos"),
             manual_scroll: false,
         }
@@ -833,9 +836,10 @@ impl Render for Editor {
             })
             // The outer field already paints its focus border. A shadow on
             // the transparent text canvas fills it with the focus colour.
-            .when(self.inline.is_some() && !self.compact, |d| {
-                d.bg(rgb(p.stage)).focus_visible(crate::rows::focus_ring)
-            })
+            .when(
+                self.inline.is_some() && !self.compact && !self.leading_icon,
+                |d| d.bg(rgb(p.stage)).focus_visible(crate::rows::focus_ring),
+            )
             .aria_value(display)
             .when(!self.disabled, |d| {
                 d.key_context("NativeEditor")
@@ -936,7 +940,14 @@ impl Render for Editor {
             cx,
         );
         let edge = if dark || !composer { p.rail } else { p.line };
-        let highlight = if composer { p.accent } else { p.focus_edge() };
+        let highlight = if self.leading_icon {
+            p.ink
+        } else if composer {
+            p.accent
+        } else {
+            p.focus_edge()
+        };
+        let borderless = self.inline.is_some() && !self.leading_icon;
         let mut root = div()
             .w_full()
             .min_w_0()
@@ -952,20 +963,21 @@ impl Render for Editor {
             } else {
                 p.stage
             }))
-            .when(amount > 0. && !composer && self.inline.is_none(), |d| {
+            .when(amount > 0. && !composer && !borderless, |d| {
                 d.shadow(crate::theme::ring(
                     if dark { 0xffffff1a } else { 0x1018281a },
                     2. * amount,
                 ))
             })
-            .when(self.inline.is_some(), |d| d.border_0().bg(rgb(p.stage)))
+            .when(borderless, |d| d.border_0().bg(rgb(p.stage)))
             .when(self.disabled && self.inline.is_none(), |d| d.opacity(0.5))
             .child(
                 div()
                     .px(px(if composer { 14. } else { 12. }))
                     .pt(px(if composer { 12. } else { 10. }))
                     .pb(px(if composer { 6. } else { 10. }))
-                    .when(self.inline.is_some(), |d| d.p_0())
+                    .when(borderless, |d| d.p_0())
+                    .when(self.leading_icon, |d| d.pl(px(40.)))
                     .child(field),
             );
         let mut menu = None;
