@@ -137,7 +137,10 @@ impl Highlights {
         let scroll = handle.clone();
         let range = self.hits[i].range.clone();
         let layout = text.layout().clone();
+        // A block child is measured at the viewport width even when its
+        // glyphs overflow. Keep the whole line in the scrollable content.
         div()
+            .flex()
             .w_full()
             .whitespace_nowrap()
             .on_children_prepainted(move |_, w, _| {
@@ -159,7 +162,7 @@ impl Highlights {
             .id("find-title")
             .overflow_x_scroll()
             .track_scroll(handle)
-            .child(text)
+            .child(div().flex_none().child(text))
             .into_any_element()
     }
 
@@ -183,6 +186,54 @@ impl Highlights {
                 )
             })
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[::core::prelude::v1::test]
+fn a_match_beyond_the_title_ellipsis_is_painted() {
+    struct Title(ScrollHandle);
+    impl Render for Title {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let title = format!("{}quartz", "observations ".repeat(8));
+            let mut hits = Vec::new();
+            Text::Plain("title", title.clone()).matches(&Regex::new("quartz").unwrap(), &mut hits);
+            let highlights = Highlights {
+                hits: hits.into(),
+                active: Some(0),
+                horizontal: Some(self.0.clone()),
+                ..Default::default()
+            };
+            div().size_full().flex().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(25.))
+                    .text_size(px(20.))
+                    .line_height(px(25.))
+                    .child(highlights.title(title)),
+            )
+        }
+    }
+    let mut cx = ui::headless::context();
+    let window = cx
+        .open_window(size(px(260.), px(32.)), |_, cx| {
+            cx.new(|_| Title(ScrollHandle::new()))
+        })
+        .unwrap();
+    cx.simulate_window_scale_factor_change(window.into(), 1.);
+    cx.update_window(window.into(), |_, w, cx| {
+        for _ in 0..3 {
+            w.draw(cx).clear(cx);
+        }
+        let frame = w.render_to_image().unwrap();
+        assert!(
+            frame
+                .pixels()
+                .any(|p| p.0[..3] == background(true).to_be_bytes()[1..]),
+            "active highlight is outside the title"
+        );
+    })
+    .unwrap();
 }
 
 pub(super) fn background(current: bool) -> u32 {
