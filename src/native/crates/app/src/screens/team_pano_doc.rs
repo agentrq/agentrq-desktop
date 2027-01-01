@@ -77,7 +77,6 @@ impl Desktop {
                 }),
             )
         }
-        let error = a.error.clone();
         let narrow = w.viewport_size().width < px(1024.);
         let mut page = column()
             .p(px(if narrow { 24. } else { 16. }))
@@ -87,7 +86,7 @@ impl Desktop {
             .child(bar);
         if let Some(d) = a.doc.clone() {
             page = page.child(self.note_reader(d, true, p, w, cx))
-        } else if let Some(msg) = error {
+        } else if let Some(msg) = &a.error {
             page = page.child(chip("retry", format!("{msg}   Retry"), p, cx, |t, _, _| {
                 t.pages.refresh()
             }))

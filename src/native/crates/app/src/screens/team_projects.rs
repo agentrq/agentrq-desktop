@@ -409,23 +409,29 @@ fn team_membership_can_differ_from_the_signed_in_user() {
     assert_eq!(my_member(&json!({"user":{"id":"personal"}})), "");
 }
 pub(super) fn roster(p: &mut Page, cx: &mut Ctx<Page>) -> bool {
-    p.read(
-        "roster",
-        {
-            let mut members = people();
-            members[0]["you"] = json!(true);
-            json!({"members":members})
-        },
-        request!(r::get_teams_team_id_members(&p.segment(2))),
-        cx,
-    )
-    .is_some()
+    p.data.get("roster").is_some()
+        || p.read(
+            "roster",
+            {
+                let mut members = people();
+                members[0]["you"] = json!(true);
+                json!({"members":members})
+            },
+            request!(r::get_teams_team_id_members(&p.segment(2))),
+            cx,
+        )
+        .is_some()
 }
-pub(super) fn append(page: &mut Value, key: &str, next: Value) {
-    if let Some(items) = page[key].as_array_mut() {
-        items.extend_from_slice(list(&next[key]))
+pub(super) fn append(page: &mut Value, key: &str, mut next: Value) {
+    if let Some(items) = page[key].as_array_mut()
+        && let Some(chunk) = next.get_mut(key).and_then(Value::as_array_mut)
+    {
+        items.append(chunk);
     }
-    page["nextCursor"] = next["nextCursor"].clone()
+    page["nextCursor"] = next
+        .get_mut("nextCursor")
+        .map(Value::take)
+        .unwrap_or_default();
 }
 const GROUPS: &[(&str, &str)] = &[
     ("ongoing", "Ongoing"),
@@ -498,9 +504,9 @@ pub(super) async fn projects(
         } else {
             request.account(&account)
         };
-        let next = serde_json::to_value(request.send(&api).await?)?;
+        let mut next = serde_json::to_value(request.send(&api).await?)?;
         if next["caps"].is_object() {
-            result["caps"] = next["caps"].clone();
+            result["caps"] = next["caps"].take();
         }
         append(&mut result, "projects", next);
         if s(&result["nextCursor"]).is_empty() {

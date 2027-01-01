@@ -258,19 +258,24 @@ fn link_form(p: &mut Page, visible: &[&Value], issue: bool, cx: &mut Ctx<Page>) 
         let mut seen = std::collections::HashSet::new();
         let mut shown = 0;
         for doc in list(&mine["docs"]).iter().chain(list(&shared["docs"])) {
-            let id = s(&doc["id"]).to_string();
+            let id = s(&doc["id"]);
             let title = doc["title"]
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .unwrap_or("Untitled");
-            if id.is_empty() || !seen.insert(id.clone()) || !title.to_lowercase().contains(&q) {
+            if id.is_empty()
+                || !seen.insert(id)
+                || (!q.is_empty() && !title.to_lowercase().contains(&q))
+            {
                 continue;
             }
             shown += 1;
             let linked = visible.iter().any(|l| doc_id(l) == id);
-            let selected = p.choices.get("document") == Some(&id);
+            let selected = p.choices.get("document").is_some_and(|v| v == id);
             let owned = list(&mine["docs"]).iter().any(|v| v["id"] == id);
-            let already_shared = list(&shared["docs"]).iter().any(|v| v["id"] == id);
+            let already_shared =
+                selected && owned && list(&shared["docs"]).iter().any(|v| v["id"] == id);
+            let id = id.to_owned();
             form = form.child(p.action(
                 ui::forms::Action::Cancel,
                 linked,

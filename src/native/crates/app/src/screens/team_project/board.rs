@@ -62,8 +62,8 @@ async fn load_issues(
     let mut data = json!({"issues":[]});
     let mut seen = std::collections::HashSet::new();
     loop {
-        let cursor = s(&data["nextCursor"]).to_owned();
-        if !seen.insert(cursor.clone()) {
+        let cursor = s(&data["nextCursor"]);
+        if !seen.insert(cursor.to_owned()) {
             return Err(Error::Invalid("Repeated issue cursor"));
         }
         let mut req = r::get_teams_team_issues(&team).query("cursor", cursor);
@@ -842,20 +842,26 @@ fn issue_toolbar(
 }
 
 pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
-    let team = p.segment(2);
-    let id = p.segment(4);
     if !roster(p, cx) {
         return p.wait(cx);
     }
     let worked = p.choices.get("filter:who").is_some_and(|x| x == "worked");
-    let Some(all) = p.read(
-        if worked { "worked-issues" } else { "issues" },
-        project_issues(),
-        move |api, account| load_issues(api, account, team, id, worked),
-        cx,
-    ) else {
-        return p.wait(cx);
-    };
+    let key = if worked { "worked-issues" } else { "issues" };
+    // Page::read returns an owned copy. Borrow the cached list after setting up the toolbar.
+    if p.data.get(key).is_none() {
+        let team = p.segment(2);
+        let id = p.segment(4);
+        if p.read(
+            key,
+            project_issues(),
+            move |api, account| load_issues(api, account, team, id, worked),
+            cx,
+        )
+        .is_none()
+        {
+            return p.wait(cx);
+        }
+    }
     let query = p.query("view");
     let demo = p.demo;
     let view = p.choices.entry("filter:view".into()).or_insert_with(|| {
@@ -934,7 +940,8 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     };
     let priority = get("filter:priority");
     let milestone = get("filter:milestone");
-    let mut entries: Vec<_> = list(&all["issues"])
+    let all = list(&p.data[key]["issues"]);
+    let mut entries: Vec<_> = all
         .iter()
         .filter(|i| {
             (blocked != "no" || i["blockedByOpen"].as_u64().unwrap_or(0) == 0)
@@ -945,7 +952,7 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let body = col().gap(px(16.)).child(toolbar);
     if entries.is_empty() {
         return body.child(
-            p.help(if list(&all["issues"]).is_empty() {
+            p.help(if all.is_empty() {
                 "No issues yet"
             } else {
                 "No issues match."
@@ -1014,7 +1021,9 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             !milestones && matches!(key.as_str(), "completed" | "rejected"),
             p.choices.get(&state).map(String::as_str),
         );
-        let rows = if board {
+        let rows = if visible == 0 {
+            Vec::new()
+        } else if board {
             items
                 .into_iter()
                 .take(visible)
