@@ -80,14 +80,12 @@ pub mod upstream;
 #[cfg(test)]
 mod tests;
 
-#[allow(dead_code)]
 mod cookie_jar;
 pub mod live;
 pub mod local;
 pub mod session;
 mod vault;
 
-#[allow(dead_code)]
 mod cookie_transfer;
 /// Temporary guest sign-in and verified transfer into a profile.
 pub mod sign_in;

@@ -2,64 +2,41 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! What a finished sign-in, and a Log Out, do with a webview's cookies.
-//!
-//! The flow's decisions are core's `SignInFlow`, and the window is lib.rs's.
-//! Electron's sign-in window shares the profile's partition, so the cookie is
-//! simply there afterwards. Here the profile's session is the Rust jar, so the
-//! sign-in window's cookies are read once it is done and moved into the jar.
+//! Transfer the session from a temporary sign-in store to a profile.
+//! Keep path-scoped refresh cookies as well as the access cookie.
 
-use agentrq_desktop_core::auth::{AUTH_COOKIE, Cookie, cookie_domain_matches, find_auth_cookie};
+use agentrq_desktop_core::auth::{AUTH_COOKIE, cookie_domain_matches};
 use cookie_store::RawCookie;
 use url::Url;
 
 use crate::cookie_jar::ProfileJar;
 
-/// A webview's cookie as core sees it.
-pub fn to_core(cookie: &RawCookie<'_>) -> Cookie {
-    Cookie {
-        name: cookie.name().to_string(),
-        value: cookie.value().to_string(),
-        domain: cookie.domain().map(str::to_string),
-        path: cookie.path().map(str::to_string),
-        expires: cookie.expires_datetime().map(|at| at.unix_timestamp()),
-    }
-}
-
-/// Move a sign-in's session from its webview into the profile's jar.
-///
-/// Every cookie the webview holds for the server's host goes, not only `at`:
-/// the refresh cookie, scoped to `/api/v1/auth/refresh`, is what keeps the
-/// session past a day, and Electron's partition keeps both. Returns whether
-/// the jar now holds the `at` the webview had, which is what success means,
-/// and the cookies taken, for the caller to delete from the webview. With no
-/// jar nothing is kept, and the cookies are only handed back.
+/// Return whether the jar accepted an access cookie and all matching
+/// cookies, including those that still need to be removed from the guest.
 pub fn take_session(
     cookies: Vec<RawCookie<'static>>,
     server_url: &str,
     jar: Option<&ProfileJar>,
 ) -> (bool, Vec<RawCookie<'static>>) {
-    let Some((server, host)) = Url::parse(server_url)
-        .ok()
-        .and_then(|url| Some((url.clone(), url.host_str()?.to_string())))
-    else {
+    let Ok(server) = Url::parse(server_url) else {
         return (false, Vec::new());
     };
-    let core: Vec<Cookie> = cookies.iter().map(to_core).collect();
-    let found = find_auth_cookie(&core, server_url).is_some();
+    let Some(host) = server.host_str() else {
+        return (false, Vec::new());
+    };
     let taken: Vec<RawCookie<'static>> = cookies
         .into_iter()
-        .filter(|c| c.domain().is_some_and(|d| cookie_domain_matches(d, &host)))
+        .filter(|c| c.domain().is_some_and(|d| cookie_domain_matches(d, host)))
         .collect();
     let Some(jar) = jar else {
         return (false, taken);
     };
     let mut kept_at = false;
     for cookie in &taken {
-        let kept = jar.adopt(&for_jar(cookie, &host), &server);
+        let kept = jar.adopt(&for_jar(cookie, host), &server);
         kept_at |= kept && cookie.name() == AUTH_COOKIE;
     }
-    (found && kept_at, taken)
+    (kept_at, taken)
 }
 
 /// The cookie as the jar should keep it. The webview reports a domain with
@@ -81,9 +58,10 @@ fn for_jar(cookie: &RawCookie<'_>, host: &str) -> RawCookie<'static> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::vault::{Vault, random_key};
+    use agentrq_desktop_core::auth::Cookie;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -98,6 +76,17 @@ pub(crate) mod tests {
         /// Every cookie in the store: `cookies()`, never `cookies_for_url` (WP0 S4).
         fn cookies(&self) -> Vec<RawCookie<'static>>;
         fn delete_cookie(&self, cookie: RawCookie<'static>);
+    }
+
+    /// A webview's cookie as core sees it.
+    pub fn to_core(cookie: &RawCookie<'_>) -> Cookie {
+        Cookie {
+            name: cookie.name().to_string(),
+            value: cookie.value().to_string(),
+            domain: cookie.domain().map(str::to_string),
+            path: cookie.path().map(str::to_string),
+            expires: cookie.expires_datetime().map(|at| at.unix_timestamp()),
+        }
     }
 
     /// What to hand `delete_cookie` for one cookie the webview reported.

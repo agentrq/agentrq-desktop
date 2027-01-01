@@ -150,9 +150,9 @@ impl SignIn {
         });
         let accepted = session_cookies(live, host)?;
         let temporary = Arc::new(ProfileJar::open(Default::default(), None));
-        if !take_session(accepted.clone(), base, Some(&temporary)).0 {
+        let (true, accepted) = take_session(accepted, base, Some(&temporary)) else {
             return Err(Error::Invalid(auth::REASON_INCOMPLETE));
-        }
+        };
         let api = Api::build(
             base,
             reqwest::Client::builder().cookie_provider(temporary.clone()),

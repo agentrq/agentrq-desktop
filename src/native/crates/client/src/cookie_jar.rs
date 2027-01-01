@@ -112,11 +112,6 @@ impl ProfileJar {
         self.lock().matches(url).iter().any(|c| c.name() == name)
     }
 
-    #[cfg(test)]
-    pub fn is_memory_only(&self) -> bool {
-        self.vault.is_none()
-    }
-
     pub(crate) fn retire(&self) {
         let mut store = self.lock();
         self.retired.store(true, Ordering::Relaxed);
@@ -149,12 +144,15 @@ impl reqwest::cookie::CookieStore for ProfileJar {
     }
 
     fn cookies(&self, url: &Url) -> Option<HeaderValue> {
-        let header = self
-            .lock()
-            .get_request_values(url)
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect::<Vec<_>>()
-            .join("; ");
+        let mut header = String::new();
+        for (name, value) in self.lock().get_request_values(url) {
+            if !header.is_empty() {
+                header.push_str("; ");
+            }
+            header.push_str(name);
+            header.push('=');
+            header.push_str(value);
+        }
         if header.is_empty() {
             return None;
         }
