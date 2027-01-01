@@ -1094,22 +1094,8 @@ impl Desktop {
                 );
                 pinned = Some(
                     column()
+                        .relative()
                         .mx(px(pad))
-                        .child(
-                            row()
-                                .gap(px(10.))
-                                .justify_end()
-                                .child(card_button(
-                                    &key,
-                                    i,
-                                    &fold,
-                                    false,
-                                    if collapsed { "Expand" } else { "Collapse" },
-                                    p,
-                                    cx,
-                                ))
-                                .child(card_button(&key, i, &m.id, true, "Unpin", p, cx)),
-                        )
                         .child(
                             div()
                                 .id("pinned-card")
@@ -1120,6 +1106,32 @@ impl Desktop {
                                     |d| d.overflow_y_scroll(),
                                 )
                                 .child(card.view(view, w, cx)),
+                        )
+                        .child(
+                            row()
+                                .absolute()
+                                .top(px(6.))
+                                .right(px(6.))
+                                .gap(px(2.))
+                                .rounded(px(6.))
+                                .bg(rgb(p.stage).alpha(0.9))
+                                .child(
+                                    card_button(
+                                        &key,
+                                        i,
+                                        &fold,
+                                        false,
+                                        if collapsed { "Expand" } else { "Collapse" },
+                                        p,
+                                        12.,
+                                        cx,
+                                    )
+                                    .p(px(4.)),
+                                )
+                                .child(
+                                    card_button(&key, i, &m.id, true, "Unpin", p, 12., cx)
+                                        .p(px(4.)),
+                                ),
                         ),
                 );
             }
@@ -1496,6 +1508,15 @@ impl Desktop {
                                 .tooltip(ui::tooltip::title("Time since the message this answers")),
                             )
                         },
+                    )
+                    // A progress card folds to its top: the title and bar.
+                    .when(
+                        m.metadata["type"] == "a2ui" && !thread.raw.contains(&m.id),
+                        |d| {
+                            let folded = thread.chat.collapsed.contains(&m.id);
+                            let label = if folded { "Expand" } else { "Collapse" };
+                            d.child(card_button(key, i, &m.id, false, label, p, 12., cx))
+                        },
                     ),
             );
         }
@@ -1658,34 +1679,6 @@ impl Desktop {
             let reaction_key = key.clone();
             let reaction_id = m.id.clone();
             tools=Some(actions().h(px(36.)).gap(px(8.))
-                    .when(m.metadata["type"] == "a2ui", |d| {
-                        d.child(card_button(
-                            key,
-                            i,
-                            &m.id,
-                            true,
-                            if thread.chat.pinned.as_ref() == Some(&m.id) {
-                                "Unpin"
-                            } else {
-                                "Pin"
-                            },
-                            p,
-                            cx,
-                        ))
-                        .child(card_button(
-                            key,
-                            i,
-                            &m.id,
-                            false,
-                            if thread.chat.collapsed.contains(&m.id) {
-                                "Expand"
-                            } else {
-                                "Collapse"
-                            },
-                            p,
-                            cx,
-                        ))
-                    })
                     .when(
                         thread.chat.latest == Some(i)
                             && self.connection.team_id.is_empty()
@@ -1704,6 +1697,11 @@ impl Desktop {
                     .child(
                         ui::copy::button(format!("copy-{i}"), "Copy raw text", copy, p).size(px(18.)),
                     )
+                    .when(m.metadata["type"] == "a2ui", |d| {
+                        let pinned = thread.chat.pinned.as_ref() == Some(&m.id);
+                        let label = if pinned { "Unpin" } else { "Pin" };
+                        d.child(card_button(key, i, &m.id, true, label, p, 10., cx))
+                    })
                     .when(!readonly, |d| {
                         d.child(
                             button(
@@ -2846,7 +2844,7 @@ impl Desktop {
                 bubble = bubble.child(text(file.name(), 11., 16., p.quiet));
             }
             if !sending {
-                let mut buttons = row().gap(px(10.)).justify_end();
+                let mut buttons = row().gap(px(8.)).justify_end();
                 let actions: &[&'static str] = if item.editor.is_some() {
                     &["Cancel", "Save"]
                 } else if !can_send {
@@ -2856,72 +2854,79 @@ impl Desktop {
                 };
                 for &label in actions {
                     let k = key.clone();
-                    buttons = buttons.child(
-                        button(
-                            format!("queue-{label}-{i}"),
-                            label,
-                            p,
-                            cx,
-                            move |t, w, cx| {
-                                let Some(thread) = t.threads.get_mut(&k) else {
-                                    return;
-                                };
-                                let q = &mut thread.chat.queue;
-                                if (i == 0 && q.sending) || i >= q.items.len() {
-                                    return;
-                                }
-                                match label {
-                                    "Delete" => {
-                                        q.items.remove(i);
-                                    }
-                                    "Edit" => {
-                                        let editor = cx.new(|cx| {
-                                            let mut e = Editor::new(
-                                                Mode::TextArea(60),
-                                                "Queued message",
-                                                p,
-                                                cx,
-                                            );
-                                            e.set_value(&q.items[i].text, cx);
-                                            e
-                                        });
-                                        w.focus(&editor.focus_handle(cx), cx);
-                                        q.items[i].editor = Some(editor);
+                    let drawing = match label {
+                        "Delete" => Some(
+                            r#"<path stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>"#,
+                        ),
+                        "Edit" => Some(
+                            r#"<path stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>"#,
+                        ),
+                        _ => None,
+                    };
+                    let primary = matches!(label, "Send Now" | "Save");
+                    let act = move |t: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop>| {
+                        let Some(thread) = t.threads.get_mut(&k) else {
+                            return;
+                        };
+                        let q = &mut thread.chat.queue;
+                        if (i == 0 && q.sending) || i >= q.items.len() {
+                            return;
+                        }
+                        match label {
+                            "Delete" => {
+                                q.items.remove(i);
+                            }
+                            "Edit" => {
+                                let editor = cx.new(|cx| {
+                                    let mut e =
+                                        Editor::new(Mode::TextArea(60), "Queued message", p, cx);
+                                    e.set_value(&q.items[i].text, cx);
+                                    e
+                                });
+                                w.focus(&editor.focus_handle(cx), cx);
+                                q.items[i].editor = Some(editor);
+                                return;
+                            }
+                            "Cancel" => q.items[i].editor = None,
+                            "Save" => {
+                                if let Some(e) = &q.items[i].editor {
+                                    let value = e.read(cx).value().to_owned();
+                                    if value.trim().is_empty() && q.items[i].files.is_empty() {
                                         return;
                                     }
-                                    "Cancel" => q.items[i].editor = None,
-                                    "Save" => {
-                                        if let Some(e) = &q.items[i].editor {
-                                            let value = e.read(cx).value().to_owned();
-                                            if value.trim().is_empty()
-                                                && q.items[i].files.is_empty()
-                                            {
-                                                return;
-                                            }
-                                            q.items[i].rewrite(value);
-                                        }
-                                    }
-                                    _ => {
-                                        q.promote(i);
-                                        if q.working {
-                                            t.keep_queue(&k);
-                                            // Not a Stop: that would hold it back.
-                                            t.dispatch(Command::Change(k.clone(), Change::EndTurn));
-                                            return;
-                                        }
-                                    }
+                                    q.items[i].rewrite(value);
                                 }
-                                t.keep_queue(&k);
-                                t.drain_reply(&k);
-                            },
+                            }
+                            _ => {
+                                q.promote(i);
+                                if q.working {
+                                    t.keep_queue(&k);
+                                    // Not a Stop: that would hold it back.
+                                    t.dispatch(Command::Change(k.clone(), Change::EndTurn));
+                                    return;
+                                }
+                            }
+                        }
+                        t.keep_queue(&k);
+                        t.drain_reply(&k);
+                    };
+                    buttons = buttons.child(
+                        ui::forms::chat_button(
+                            format!("queue-{label}-{i}"),
+                            label,
+                            drawing,
+                            primary,
+                            p,
+                            cx.listener(move |t, _, w, cx| {
+                                act(t, w, cx);
+                                cx.notify()
+                            }),
                         )
-                        .when(matches!(label, "Delete" | "Edit"), |d| {
-                            d.hint(label, Side::Top, p)
-                        })
+                        .debug_selector(move || label.to_owned())
+                        .when(drawing.is_some(), |d| d.hint(label, Side::Top, p))
                         .when(label == "Send Now", |d| {
                             d.tooltip(ui::tooltip::title("Stop the agent and send this next"))
-                        })
-                        .child(text(label, 12., 18., p.button)),
+                        }),
                     );
                 }
                 bubble = bubble.child(buttons);
@@ -3221,6 +3226,7 @@ fn card_button(
     pin: bool,
     label: &'static str,
     p: Palette,
+    size: f32,
     cx: &Context<Desktop>,
 ) -> Stateful<Div> {
     let (k, id) = (key.clone(), id.to_owned());
@@ -3231,7 +3237,15 @@ fn card_button(
         "Collapse" => "Collapse card",
         _ => label,
     };
-    button(format!("{label}-{id}"), hint, p, cx, move |t, _, _| {
+    let drawing = match label {
+        "Expand" => r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#,
+        "Collapse" => r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#,
+        _ => {
+            r#"<path stroke="none" fill="black" d="M16 3H8v2h1v6l-2 3v2h4.2v5h1.6v-5H17v-2l-2-3V5h1z"/>"#
+        }
+    };
+    let ink = if label == "Unpin" { p.button } else { p.muted };
+    let control = button(format!("{label}-{id}"), hint, p, cx, move |t, _, _| {
         if let Some(thread) = t.threads.get_mut(&k) {
             let saved = thread.chat.toggle(&id, pin);
             t.connection.drafts.write(&Chat::storage(&k), &saved);
@@ -3241,8 +3255,20 @@ fn card_button(
             thread.list.remeasure_items(i..i + 1);
         }
     })
+    .flex_none()
+    .p(px(2.))
+    .rounded(px(4.))
     .tooltip(ui::tooltip::title(hint))
-    .child(text(label, 11., 16., p.quiet))
+    .child(icon(drawing, size, ink));
+    if pin {
+        control.aria_toggled(if label == "Unpin" {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+    } else {
+        control.aria_expanded(label == "Collapse")
+    }
 }
 
 type Stamp = chrono::DateTime<chrono::FixedOffset>;

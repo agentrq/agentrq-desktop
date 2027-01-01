@@ -636,6 +636,44 @@ pub fn toggles(
         }))
 }
 
+/// The small capital buttons of the task chat. With a drawing it is a chip
+/// of it alone, as tall as the words beside it, and the label is its name.
+pub fn chat_button(
+    id: impl Into<ElementId>,
+    label: &str,
+    drawing: Option<&'static str>,
+    primary: bool,
+    p: Palette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (fill, ink, edge) = if primary {
+        (p.accent, p.stage, p.accent)
+    } else {
+        (p.stage, p.ink, p.rail)
+    };
+    button(id, label.to_owned(), p, click)
+        .flex_none()
+        .justify_center()
+        .px(px(10.))
+        .py(px(4.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(edge))
+        .bg(rgb(fill))
+        .child(match drawing {
+            Some(path) => div()
+                .h(px(15.))
+                .flex()
+                .items_center()
+                .child(icon(path, 12., ink)),
+            None => crate::rows::letterspaced(&label.to_uppercase(), 1.)
+                .text_color(rgb(ink))
+                .text_size(px(10.))
+                .line_height(px(15.))
+                .font_weight(FontWeight::BOLD),
+        })
+}
+
 /// The browser's radio or check box, 14 pixels.
 pub fn mark(on: bool, multi: bool, disabled: bool, p: Palette) -> Div {
     let dark = p.stage == DARK.stage;
