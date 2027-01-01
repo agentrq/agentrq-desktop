@@ -598,6 +598,7 @@ impl Desktop {
             .or_else(|| self.board.task(&key));
         let title = task.map_or_else(|| key.id.clone(), |t| t.title.clone());
         let status = task.map_or("", |t| t.status.as_str());
+        let pending = task.is_some_and(|t| t.pending);
 
         let pad = if narrow { 14. } else { 16. };
         let mut tabs = bar(p)
@@ -870,7 +871,14 @@ impl Desktop {
                     .h(px(29.))
                     .gap(px(6.))
                     .px(px(10.))
-                    .child(ui::rows::task_dot(task.map_or(Tone::Idle, Task::tone), p))
+                    .child(ui::rows::task_dot(
+                        if status == "rejected" {
+                            Tone::Blocked
+                        } else {
+                            task.map_or(Tone::Idle, Task::tone)
+                        },
+                        p,
+                    ))
                     .when(!narrow, |d| {
                         d.child(ui::rows::tracked(
                             &status.to_uppercase(),
@@ -899,7 +907,7 @@ impl Desktop {
             .flex_none()
             .child(header)
             .children(notice)
-            .child(self.message(&key, 0, p, narrow, false, w, cx));
+            .child(self.message(&key, 0, p, narrow, false, pending, w, cx));
         let width = ui::scale::units(w.viewport_size().width);
         let compact_composer =
             width < 640. || (width >= 1024. && router::resolve(&self.path).chat.is_some());
@@ -1059,7 +1067,7 @@ impl Desktop {
                 if index == 0 {
                     return div().h(px(0.)).into_any_element();
                 }
-                let row = this.message(&key, index, p, narrow, pos.shown, w, cx);
+                let row = this.message(&key, index, p, narrow, pos.shown, false, w, cx);
                 if let Some(message) = this.threads[&key].messages.get(index) {
                     motion
                         .row(index, &message.text, row, w, cx)
@@ -1143,6 +1151,7 @@ impl Desktop {
         p: Palette,
         narrow: bool,
         has_map: bool,
+        pending: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -2140,7 +2149,7 @@ impl Desktop {
             })
             .detach();
         }
-        body.when(i == 0, |d| d.child(timeline(m, p, narrow, clock)))
+        body.when(i == 0, |d| d.child(timeline(m, p, narrow, pending, clock)))
             .children(tools.map(|items| {
                 row()
                     .relative()
@@ -3369,7 +3378,30 @@ fn transition_dates_use_local_calendar_days() {
     assert_eq!(transition_time(now, now, AccountClock(false)), "12:00 AM");
 }
 
-fn timeline(m: &Message, p: Palette, narrow: bool, clock: AccountClock) -> Div {
+// A task can be waiting on its assignee before the server records a
+// needsinput transition. Keep the recorded states for duration totals.
+fn timeline_state(state: &str, current: bool, pending: bool) -> &str {
+    if current && pending && !matches!(state, "completed" | "rejected") {
+        "pending"
+    } else {
+        state
+    }
+}
+
+#[test]
+fn pending_only_recolors_the_current_open_segment() {
+    assert_eq!(timeline_state("notstarted", true, true), "pending");
+    assert_eq!(timeline_state("ongoing", false, true), "ongoing");
+    assert_eq!(timeline_state("needsinput", false, false), "needsinput");
+    for state in ["completed", "rejected", "notstarted"] {
+        assert_eq!(timeline_state(state, true, false), state);
+    }
+    for state in ["completed", "rejected"] {
+        assert_eq!(timeline_state(state, true, true), state);
+    }
+}
+
+fn timeline(m: &Message, p: Palette, narrow: bool, pending: bool, clock: AccountClock) -> Div {
     let Some(states) = m.metadata["transitions"]
         .as_array()
         .filter(|a| !a.is_empty())
@@ -3411,17 +3443,27 @@ fn timeline(m: &Message, p: Palette, narrow: bool, clock: AccountClock) -> Div {
         }
         let current = i + 1 == times.len();
         let closed = matches!(*state, "completed" | "rejected");
-        let color = match *state {
+        let state = timeline_state(state, current, pending);
+        let dark = p.stage == theme::DARK.stage;
+        let color = match state {
             "ongoing" | "completed" => 0x00c950,
             "blocked" | "rejected" => 0xfb2c36,
             "pending" | "needsinput" => 0xfdc700,
-            "cron" => 0x00d3f2,
+            "cron" => 0x53eafd,
+            "paused" if dark => 0xff8904,
+            "paused" => 0xffb86a,
             _ => p.rail,
         };
-        let ink = match *state {
+        let ink = match state {
+            "blocked" if dark => 0xff6467,
             "blocked" => 0xe7000b,
             "needsinput" | "pending" => p.pending,
             _ => p.quiet,
+        };
+        let label_color = if current && ink == p.quiet {
+            p.button
+        } else {
+            ink
         };
         let dot = row()
             .justify_center()
@@ -3436,7 +3478,19 @@ fn timeline(m: &Message, p: Palette, narrow: bool, clock: AccountClock) -> Div {
                     .size(px(if current { 10. } else { 8. }))
                     .bg(rgb(color)),
             );
-        let bar = || div().flex_1().min_w(px(4.)).h(px(1.)).bg(rgb(p.line));
+        let bar = || {
+            let rule = div().flex_1().min_w(px(4.));
+            match state {
+                "blocked" => rule
+                    .h(px(2.))
+                    .bg(rgba(if dark { 0xfb2c3699 } else { 0xff6467b3 })),
+                "needsinput" | "pending" => {
+                    rule.h(px(2.))
+                        .bg(rgba(if dark { 0xfdc70099 } else { 0xfdc700cc }))
+                }
+                _ => rule.h(px(1.)).bg(rgb(if dark { p.rail } else { p.line })),
+            }
+        };
         let mut segment = row().h(px(16.)).child(dot);
         if !current {
             segment = segment.child(bar());
@@ -3451,7 +3505,7 @@ fn timeline(m: &Message, p: Palette, narrow: bool, clock: AccountClock) -> Div {
         if !current && !narrow {
             segment = segment.child(bar());
         }
-        let name = match *state {
+        let name = match state {
             "needsinput" | "pending" => "Needs input",
             "paused" => "Paused",
             state => label(state),
@@ -3482,7 +3536,7 @@ fn timeline(m: &Message, p: Palette, narrow: bool, clock: AccountClock) -> Div {
                         &name.to_uppercase(),
                         9.,
                         0.45,
-                        ink,
+                        label_color,
                         FontWeight::BOLD,
                     ))
                     .child(text(time, 9., 11.25, p.muted).whitespace_nowrap())

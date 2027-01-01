@@ -1634,13 +1634,11 @@ impl Desktop {
                             .gap(px(12.))
                             .rounded(px(12.))
                             .h(px(if narrow { 32. } else { 31. }))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(8.))
-                                    .rounded_full()
-                                    .bg(rgb(tone.color(p))),
-                            )
+                            .child(div().flex_none().size(px(8.)).rounded_full().when_else(
+                                tone == Tone::Ongoing,
+                                |d| d.child(ui::motion::pulse_dot(8., tone.color(p))),
+                                |d| d.bg(rgb(tone.color(p))),
+                            ))
                             .when_else(
                                 narrow,
                                 |d| d.justify_center().tooltip(ui::tooltip::title(status)),
@@ -1676,7 +1674,7 @@ impl Desktop {
                     .task_switcher("", board, p, cx)
                     .track_focus(scope)
                     .occlude()
-                    .border_color(rgb(if self.dark { p.accent } else { p.ink }))
+                    .border_color(rgb(if self.dark { p.line } else { p.ink }))
                     .shadow(theme::shadow_xl())
                     .on_mouse_down_out(cx.listener(|t, _, _, cx| {
                         t.popup = None;
