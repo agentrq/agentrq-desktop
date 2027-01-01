@@ -211,6 +211,71 @@ fn invitation_note(i: &Value, members: &[Value], now: i64) -> String {
     note
 }
 
+// Invitation changes advance the team version without a team stream event.
+// Check only the mounted settings page. Reuse the stream refresh path so an
+// in-progress edit or confirmation can finish against its original version.
+fn watch_team(p: &mut Page, cx: &mut Ctx<Page>) {
+    if p.demo || p.watching_team {
+        return;
+    }
+    p.watching_team = true;
+    let team = p.segment(2);
+    cx.spawn(async move |view, cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            let Ok(check) = view.update(cx, |p, cx| {
+                if p.busy || p.team_changed || !p.mode.is_empty() || !p.error.is_empty() {
+                    return None;
+                }
+                let api = cx.try_global::<terminal::SessionClient>()?.0.clone();
+                let account = s(&p.data["user"]["accountId"]).to_owned();
+                Some((api, account, p.data["team"]["version"].as_i64()?))
+            }) else {
+                break;
+            };
+            let Some((api, account, version)) = check else {
+                continue;
+            };
+            let read = request!(r::get_teams_team_id(&team));
+            let result: Result<Value, Error> = cx
+                .background_executor()
+                .spawn(async move {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?
+                        .block_on(read(api, account))
+                })
+                .await;
+            if let Ok(latest) = result {
+                let _ = view.update(cx, |p, cx| {
+                    if newer_team(&p.data["team"], version, &latest) {
+                        p.team_changed = true;
+                        cx.notify();
+                    }
+                });
+            }
+        }
+    })
+    .detach();
+}
+
+fn newer_team(current: &Value, requested: i64, latest: &Value) -> bool {
+    current["version"] == requested && latest["version"].as_i64().is_some_and(|v| v > requested)
+}
+
+#[test]
+fn team_version_check_ignores_stale_or_incomplete_reads() {
+    let team = json!({"version":3});
+    assert!(newer_team(&team, 3, &json!({"version":4})));
+    assert!(!newer_team(&team, 3, &team));
+    assert!(!newer_team(&team, 3, &json!({"version":2})));
+    assert!(!newer_team(&team, 2, &team));
+    assert!(!newer_team(&team, 3, &Value::Null));
+    assert!(!newer_team(&Value::Null, 3, &json!({"version":4})));
+}
+
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     if p.mode == "invite-link"
         && let Some(link) = p.data["link"]["link"].as_str()
@@ -298,6 +363,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 p.data.as_object_mut().unwrap().remove("team");
             }));
     };
+    watch_team(p, cx);
     let name = s(&data["name"]).to_owned();
     let selected = p.query("tab");
     let tab = TABS
