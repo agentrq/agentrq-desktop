@@ -801,11 +801,19 @@ impl Ops {
                     e.set_value(initial, cx);
                     e
                 });
-                cx.subscribe(&editor, |o, _, event, cx| {
-                    if matches!(event, EditorEvent::Changed) {
+                let named = key == "name";
+                cx.subscribe(&editor, move |o, _, event, cx| match event {
+                    EditorEvent::Changed => {
                         o.selected = 0;
                         cx.notify()
                     }
+                    // Enter in the name sends the form, as on the web.
+                    EditorEvent::Submit(_) if named && !o.busy => match o.panel.as_str() {
+                        "New event" => events::create(o, cx),
+                        "New workflow" | "Edit workflow" => workflows::submit(o, cx),
+                        _ => {}
+                    },
+                    _ => {}
                 })
                 .detach();
                 editor

@@ -330,11 +330,22 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .find(|e| e["id"] == *target)
                 .map(name)
                 .unwrap_or_else(|| s(target).into());
-            routes = routes.child(line().child(grow().child(event.clone())).child(o.link(
+            let mut route = line().child(grow().child(event.clone())).child(o.link(
                 label,
                 format!("/events/{}", s(target)),
                 cx,
-            )))
+            ));
+            if list(&reg["allowAllCommandsEvents"])
+                .iter()
+                .any(|from| from == event.as_str())
+            {
+                route = route.child(hooks::risky(
+                    format!("risky-{event}"),
+                    "An event with a trigger in YOLO mode, which runs every command",
+                    o.p,
+                ))
+            }
+            routes = routes.child(route)
         }
         if map.is_empty() {
             routes = routes.child(o.note("No events routed."))

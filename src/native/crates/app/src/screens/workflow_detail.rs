@@ -150,7 +150,11 @@ fn step_form(o: &mut Ops, cx: &mut Cx) -> Div {
     )
 }
 fn step_buttons(o: &Ops, step: &Value, cx: &Cx) -> Div {
-    let mut row = line().gap_0().mr(px(-4.));
+    // A press on a button is not one on the card, which would edit the step.
+    let mut row = line()
+        .gap_0()
+        .mr(px(-4.))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     for (title, glyph, panel) in [
         (
             "Stop firing",
@@ -164,6 +168,7 @@ fn step_buttons(o: &Ops, step: &Value, cx: &Cx) -> Div {
             continue;
         }
         let v = step.clone();
+        let found = format!("{panel}-{}", id(step));
         row = row.child(
             o.action(format!("{panel}-{}", id(step)), "", cx, move |o, _| {
                 o.open(panel, v.clone())
@@ -182,6 +187,7 @@ fn step_buttons(o: &Ops, step: &Value, cx: &Cx) -> Div {
                 o.p,
             )
             .child(icon(glyph, 14., o.p.muted))
+            .debug_selector(move || found.clone())
             .size(px(24.))
             .px_0(),
         )
@@ -326,6 +332,7 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             node.label.clone()
         };
         let key = node.key.clone();
+        let step = node.task.clone().filter(|_| !node.external);
         let tip = node.tooltip(s(&o.data["workflow"]["startEventId"]));
         let mut card = col()
             .flex_none()
@@ -396,8 +403,11 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
             let origin = point(px(node.x), px(node.y));
             let id = key.clone();
             let (x, y) = (node.x, node.y);
+            let pressed = key.clone();
+            let found = key.clone();
             let movable = card
                 .id(format!("position-{key}"))
+                .debug_selector(move || found.clone())
                 .hint(tip, Side::Top, p)
                 .role(Role::Group)
                 .aria_label(format!("Move {title}"))
@@ -426,11 +436,35 @@ fn graph_view(o: &mut Ops, g: &Graph, cx: &mut Cx) -> Div {
                     cx.listener(move |o, e: &MouseDownEvent, _, _| {
                         o.drag = Some((key.clone(), e.position, origin, false));
                     }),
+                )
+                // Released where it was pressed, without moving: a click.
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |o, _, _, cx| {
+                        if let Some(step) = &step
+                            && matches!(&o.drag, Some((k, _, _, false)) if *k == pressed)
+                        {
+                            o.drag = None;
+                            o.open("Step", step.clone());
+                            cx.notify()
+                        }
+                    }),
                 );
             chart = chart.child(movable);
             continue;
         }
-        chart = chart.child(card.id(format!("node-{key}")).hint(tip, Side::Top, p))
+        let mut card = card
+            .id(format!("node-{key}"))
+            .debug_selector(move || key.clone());
+        if let Some(step) = step {
+            card = card
+                .cursor_pointer()
+                .on_click(cx.listener(move |o, _, _, cx| {
+                    o.open("Step", step.clone());
+                    cx.notify()
+                }));
+        }
+        chart = chart.child(card.hint(tip, Side::Top, p))
     }
     div().child(
         div()

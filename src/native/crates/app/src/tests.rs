@@ -554,6 +554,102 @@ fn event_dialog_returns_to_new_event(cx: &mut TestAppContext) {
     assert_eq!(focused_label(cx), "New event");
 }
 
+#[gpui::test]
+fn enter_in_a_name_sends_the_form(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/events".into(), true, false));
+    cx.simulate_resize(size(px(1220.), px(820.)));
+    cx.simulate_accessibility_activation();
+    let count = tree(cx)["frame"]["tab_stop_count"].as_u64().unwrap();
+    for _ in 0..count {
+        cx.simulate_keystrokes("tab");
+        if focused_label(cx) == "New event" {
+            break;
+        }
+    }
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    tree(cx);
+    cx.simulate_input("deploy_done");
+    cx.simulate_keystrokes("enter");
+    // The demo answers a create with its first event.
+    cx.update(|_, cx| assert_eq!(app.read(cx).path, "/events/e0"));
+}
+
+#[gpui::test]
+fn hooks_that_run_every_command_are_marked(cx: &mut TestAppContext) {
+    for path in ["/events/hooks", "/events/hooks/r0"] {
+        let (_, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+        cx.simulate_resize(size(px(1220.), px(820.)));
+        cx.simulate_accessibility_activation();
+        tree(cx);
+        let nodes = tree(cx);
+        assert!(
+            nodes["nodes"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|node| node["aria"]["label"] == "Runs all commands"),
+            "{path}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_click_on_a_step_card_edits_it(cx: &mut TestAppContext) {
+    fn dialog(cx: &mut gpui::VisualTestContext) -> bool {
+        tree(cx)["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|node| node["aria"]["role"] == "Dialog")
+    }
+    /// The step form, which starts with its title field.
+    fn titled(cx: &mut gpui::VisualTestContext) -> bool {
+        tree(cx)["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|node| node["aria"]["label"] == "Title")
+    }
+    for width in [1220., 460.] {
+        let (_, cx) = cx.add_window_view(|_, _| Desktop::new("/workflows/wf0".into(), true, false));
+        cx.simulate_resize(size(px(width), px(820.)));
+        cx.simulate_accessibility_activation();
+        tree(cx);
+        assert!(!dialog(cx));
+        let card = cx.debug_bounds("step:s0").unwrap();
+        // Below the buttons, on the title.
+        let title = gpui::point(card.left() + px(30.), card.bottom() - px(14.));
+        if width > 700. {
+            // A drag moves the card and opens nothing.
+            let away = gpui::point(title.x + px(40.), title.y + px(30.));
+            cx.simulate_mouse_down(title, gpui::MouseButton::Left, Default::default());
+            cx.simulate_mouse_move(away, gpui::MouseButton::Left, Default::default());
+            cx.simulate_mouse_up(away, gpui::MouseButton::Left, Default::default());
+            assert!(!dialog(cx), "a drag opened the step");
+        }
+        tree(cx);
+        let card = cx.debug_bounds("step:s0").unwrap();
+        cx.simulate_click(
+            gpui::point(card.left() + px(30.), card.bottom() - px(14.)),
+            Default::default(),
+        );
+        assert!(dialog(cx), "at {width}");
+        assert!(titled(cx), "at {width}");
+        cx.simulate_keystrokes("escape");
+        tree(cx);
+        // A button on the card does its own work, not the card's.
+        let remove = cx.debug_bounds("Remove-s0").unwrap();
+        cx.simulate_click(remove.center(), Default::default());
+        assert!(dialog(cx) && !titled(cx), "remove at {width}");
+    }
+}
+
 fn ongoing(id: &str, order: f64) -> Task {
     Task {
         title: id.into(),

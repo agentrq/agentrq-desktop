@@ -11,6 +11,25 @@ fn svg_bytes(uri: &str) -> Option<Vec<u8>> {
         .decode(encoded)
         .ok()
 }
+/// The amber mark of a registration that reaches a trigger in YOLO mode.
+pub(super) fn risky(id: impl Into<ElementId>, tip: &'static str, p: Palette) -> Stateful<Div> {
+    let amber = if p.stage == ui::theme::DARK.stage {
+        0xffb900
+    } else {
+        0xbb4d00
+    };
+    line()
+        .id(id)
+        .flex_none()
+        .role(Role::Image)
+        .aria_label("Runs all commands")
+        .tooltip(ui::tooltip::title(tip))
+        .child(icon(
+            r#"<path stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>"#,
+            14.,
+            amber,
+        ))
+}
 pub(super) fn tile(hook: &Value, label: &str, small: bool, p: Palette) -> Div {
     let size = if small { 16. } else { 32. };
     let tile = line()
@@ -45,7 +64,7 @@ pub(super) fn tile(hook: &Value, label: &str, small: bool, p: Palette) -> Div {
     }
 }
 pub(super) fn demo(_: &str) -> Value {
-    json!({"allowUserHooks":true,"hooks":[{"id":"h0","name":"Alerts","builtIn":true,"events":[{"name":"alert","description":"An observation is ready"}],"inputs":[{"name":"secret","label":"Signing secret","secret":true,"required":true}]}],"registrations":[{"id":"r0","name":"Night watch","hookId":"h0","hookName":"Alerts","enabled":true,"routes":{"alert":"e0"},"secretsSet":["secret"],"url":"https://example.org/hooks/night","lastDelivery":{"status":"published"}}]})
+    json!({"allowUserHooks":true,"hooks":[{"id":"h0","name":"Alerts","builtIn":true,"events":[{"name":"alert","description":"An observation is ready"}],"inputs":[{"name":"secret","label":"Signing secret","secret":true,"required":true}]}],"registrations":[{"id":"r0","name":"Night watch","hookId":"h0","hookName":"Alerts","enabled":true,"routes":{"alert":"e0"},"secretsSet":["secret"],"allowAllCommandsEvents":["alert"],"url":"https://example.org/hooks/night","lastDelivery":{"status":"published"}}]})
 }
 pub(super) async fn load(api: Api, _: &str) -> Result<Value> {
     let (regs, hooks) =
@@ -178,6 +197,17 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name(v)),
                     )
+                    // Kept when empty, so a mark arriving moves nothing.
+                    .child(line().w(px(14.)).flex_none().justify_center().when(
+                        !list(&v["allowAllCommandsEvents"]).is_empty(),
+                        |d| {
+                            d.child(risky(
+                                format!("risky-{}", id(v)),
+                                "Routes to an event with a trigger that runs every command",
+                                p,
+                            ))
+                        },
+                    ))
                     .when(!o.narrow, |r| {
                         r.child(o.note(s(&v["hookName"]).to_owned()).w(px(128.)).truncate())
                     })
