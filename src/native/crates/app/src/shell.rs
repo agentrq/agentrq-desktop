@@ -161,6 +161,7 @@ pub struct Desktop {
     picked: Option<Task>,
     report: Option<report_issue::Report>,
     rename: Option<Entity<ui::editor::Editor>>,
+    title_edit: Option<task_detail::TitleEdit>,
     moving: actions::Moving,
     agent_panel: Option<Entity<crate::agent_picker::Picker>>,
     agent_anchor: std::rc::Rc<std::cell::Cell<(gpui::Pixels, gpui::Pixels)>>,
@@ -600,6 +601,7 @@ impl Desktop {
             picked: None,
             report: None,
             rename: None,
+            title_edit: None,
             moving: Default::default(),
             agent_panel: None,
             agent_anchor: Default::default(),
@@ -694,6 +696,7 @@ impl Desktop {
         self.preview = None;
         self.popup = None;
         self.rename = None;
+        self.title_edit = None;
         self.report = None;
         self.machines = None;
         self.toast = None;
@@ -1968,13 +1971,13 @@ impl Render for Desktop {
                 ))
             } else if self.connection.config.is_none() {
                 inline_error = true;
-                Some(self.server_form(p, cx))
+                Some(self.server_form(p, w, cx))
             } else {
                 inline_error = true;
                 Some(self.sign_in(p, !compact, w, cx))
             }
         } else if self.demo && route.main == "V002" {
-            Some(self.server_form(p, cx))
+            Some(self.server_form(p, w, cx))
         } else if self.demo && route.main == "V016" {
             Some(self.sign_in(p, !compact, w, cx))
         } else if public && let Outlet::Account(draw) = screens::renderer(route.main) {

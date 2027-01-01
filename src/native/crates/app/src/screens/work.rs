@@ -462,6 +462,19 @@ impl Desktop {
                 w.focus(&name.focus_handle(cx), cx);
             }
         }
+        if id == "V034" && query(&self.path, "tab") == "git" {
+            let focused = self
+                .work
+                .fields
+                .get(&self.work.key("Repository"))
+                .is_some_and(|e| e.focus_handle(cx).is_focused(w));
+            if self.work.enabled("repo-focus", false) != focused {
+                self.work.set("repo-focus", focused.to_string());
+                if focused {
+                    self.work.set("repos-open", "true");
+                }
+            }
+        }
         let mut page = column().size_full().min_w_0();
         let memory_read_failed =
             id == "V034" && query(&self.path, "tab") == "memories" && self.work.data.is_none();
@@ -533,6 +546,9 @@ impl Desktop {
                         e.code_face = Some(ui::fonts::system_mono());
                     }
                 }
+                if k == "Repository" && key.0.contains("/settings") {
+                    e.leading_icon = true;
+                }
                 e.placeholder = match k {
                     "Repository" => Some("Search, or type owner/name"),
                     "Branch" => Some("agentrq"),
@@ -552,6 +568,7 @@ impl Desktop {
                         t.work.set("url-error", "");
                     }
                     if key.1 == "Repository" {
+                        t.work.set("repo-index", "0");
                         t.work.set("repos-open", "true");
                     }
                     if matches!(key.1.as_str(), "Name" | "Workspace Name") {

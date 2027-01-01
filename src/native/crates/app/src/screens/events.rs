@@ -60,8 +60,9 @@ pub(super) fn create(o: &mut Ops, cx: &mut Cx) {
         payload_guidelines: Some(o.val("guidelines", cx)),
         ..Default::default()
     });
-    save!(o, cx, req, |o, d, cx| o.go(
+    save!(o, cx, req, |o, d, cx| o.created(
         format!("/events/{}", d["event"]["id"].as_str().unwrap_or("e0")),
+        s(&d["event"]["name"]),
         cx
     ));
 }
@@ -94,6 +95,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.panel == "New event" {
         let hint = |label| text(label, 11., 16.5, p.quiet);
         let label = |name| text(name, 12., 16., p.button).font_weight(FontWeight::BOLD);
+        let error = o.name_error();
         let mut field = |key, label, placeholder: &'static str, lines| {
             let input = o.field(key, label, "", lines, cx);
             let empty = input.read(cx).value().is_empty();
@@ -112,7 +114,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .gap(px(6.))
             .child(text("Agents and hooks fire it by name. Its triggers turn it into tasks.", 12.,16.,p.quiet).mb(px(14.)))
             .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
-            .child(field("name", "Name", "deploy_done", 1))
+            .child(field("name", "Name", "deploy_done", 1)).children(error)
             .child(hint("Lowercase letters, digits and underscores. Spaces turn into underscores as you type.").mb(px(17.)))
             .child(line().justify_between().child(label("Payload guidelines")).child(text("Optional",11.,16.,p.muted)))
             .child(field("guidelines", "Payload guidelines", "The commit SHA, the failing job's name and a link to its log.", 4))

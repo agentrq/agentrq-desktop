@@ -28,7 +28,7 @@ pub(super) fn editor(o: &mut Ops, cx: &mut Cx) -> Div {
         .when(!edit, |d| d.child(text("A task set to run it fires its start event on completion. From there, each step turns an event into a task in a workspace.",12.,16.,p.quiet)))
         .child(col().gap(px(6.))
             .child(line().gap(px(3.)).child(label("Name")).child(text("*",12.,16.,0xfb2c36)))
-            .child(o.field("name","Name",s(&w["name"]),1,cx))
+            .child(o.field("name","Name",s(&w["name"]),1,cx)).children(o.name_error())
             .child(help("Lowercase letters, digits and underscores.")))
         .child(col().gap(px(6.))
             .child(line().justify_between().child(label("Description")).child(text("Optional",11.,16.,p.muted)))
@@ -94,11 +94,12 @@ pub(super) fn submit(o: &mut Ops, cx: &mut Cx) {
             o,
             cx,
             post_workflows(&Default::default()).json(&fields),
-            |o, d, cx| o.go(
+            |o, d, cx| o.created(
                 format!(
                     "/workflows/{}",
                     d["workflow"]["id"].as_str().unwrap_or("wf0")
                 ),
+                s(&d["workflow"]["name"]),
                 cx
             )
         )

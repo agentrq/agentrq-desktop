@@ -891,6 +891,23 @@ impl Ops {
             self.reload(cx)
         }
     }
+    fn created(&self, path: String, name: &str, cx: &mut Cx) {
+        let _ = self.owner.update(cx, |d, cx| {
+            d.visit(path);
+            d.toast = Some(format!("Created {name}"));
+            cx.notify();
+        });
+    }
+
+    fn name_error(&self) -> Option<Div> {
+        (!self.error.is_empty()
+            && matches!(
+                self.panel.as_str(),
+                "New event" | "New workflow" | "Edit workflow"
+            ))
+        .then(|| text(self.error.clone(), 12., 18., 0xe7000b).whitespace_normal())
+    }
+
     fn go(&self, path: String, cx: &mut Cx) {
         let _ = self.owner.update(cx, |d, cx| {
             d.visit(path);
@@ -1053,6 +1070,7 @@ impl Ops {
                 let gateway = key == "program";
                 cx.subscribe(&editor, move |o, _, event, cx| match event {
                     EditorEvent::Changed => {
+                        if named && o.name_error().is_some(){o.error.clear();}
                         o.selected = 0;
                         cx.notify()
                     }
@@ -1531,7 +1549,7 @@ impl Ops {
                     .pt(px(8.))
                     .pb(px(if self.narrow { 24. } else { 28. })),
             );
-        if !self.error.is_empty() {
+        if !self.error.is_empty() && self.name_error().is_none() {
             dialog = dialog.child(
                 text(self.error.clone(), 13., 20., 0xef4444)
                     .px(px(24.))

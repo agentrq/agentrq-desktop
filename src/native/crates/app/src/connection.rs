@@ -85,8 +85,8 @@ impl Desktop {
         cx.subscribe(&address, |desktop, _, event, cx| {
             if matches!(event, ui::editor::EditorEvent::Submit(_)) {
                 desktop.probe_server(cx);
-                cx.notify();
             }
+            cx.notify();
         })
         .detach();
         self.connection.address = Some(address);

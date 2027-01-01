@@ -6,7 +6,15 @@
 use super::*;
 pub(super) async fn load(api: &Api, id: &str, tab: &str) -> ApiResult<Value> {
     Ok(match tab {
-        "presets" => json!(r::get_workspaces_id_presets(id).send(api).await?),
+        "presets" => {
+            let (presets, skills) = tokio::join!(
+                r::get_workspaces_id_presets(id).send(api),
+                r::get_workspaces_id_skills(id).send(api)
+            );
+            let mut result = json!(presets?);
+            result["skills"] = json!(skills.ok().and_then(|s| s.skills));
+            result
+        }
         "git" => {
             let mut sync = json!(r::get_workspaces_id_git_sync(id).send(api).await?);
             sync["github"] = json!(r::get_github().send(api).await.ok());
@@ -25,6 +33,34 @@ pub(super) async fn load(api: &Api, id: &str, tab: &str) -> ApiResult<Value> {
             "teams":r::get_teams().send(api).await?.teams,"peers":r::get_workspaces_id_teammate_memories(id).send(api).await.ok().and_then(|v|v.teammates)}),
         _ => Value::Null,
     })
+}
+fn save_preset(t: &mut Desktop, ws: &str, cx: &mut Cx) {
+    if t.work.saving {
+        return;
+    }
+    let ws = ws.to_owned();
+    let name = workspace_form::slug(&t.work.value("Preset name", cx));
+    let body = t.work.value("Preset text", cx);
+    let old = t.work.get("editing").to_owned();
+    if name.trim().is_empty() || body.trim().is_empty() {
+        t.work.error = "Enter a name and text.".into();
+        return;
+    }
+    let payload = json!({"name":name,"body":body});
+    let done = |t: &mut Desktop, _, _: &mut Cx| t.work.clear();
+    if old.is_empty() {
+        t.save(
+            call!(r::post_workspaces_id_presets(&ws, &Default::default()).json(&payload)),
+            done,
+            cx,
+        )
+    } else {
+        t.save(
+            call!(r::put_workspaces_id_presets_name(&ws, &old, &Default::default()).json(&payload)),
+            done,
+            cx,
+        )
+    }
 }
 pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let mut d=column().gap(px(16.))
@@ -70,6 +106,18 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
     let editing = t.work.get("editing").to_owned();
     let name = t.field("Preset name", "", 1, p, cx);
     let msg = t.field("Preset text", "", 4, p, cx);
+    let preset_ws = ws.clone();
+    let skills = list(data, "skills")
+        .iter()
+        .filter(|v| v["enabled"] != false && !string(v, "name").is_empty())
+        .map(|v| format!("/{}", string(v, "name")))
+        .collect::<Vec<_>>();
+    if msg.read(cx).candidates != skills {
+        msg.update(cx, |e, cx| {
+            e.candidates = skills;
+            cx.notify();
+        });
+    }
     let disabled = t.work.saving
         || workspace_form::slug(name.read(cx).value()).is_empty()
         || msg.read(cx).value().trim().is_empty();
@@ -83,7 +131,19 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
             column()
                 .gap(px(8.))
                 .child(caption("Name", p))
-                .child(name)
+                .child(
+                    div()
+                        .capture_key_down(cx.listener(move |t, e: &gpui::KeyDownEvent, _, cx| {
+                            if e.keystroke.key == "enter" {
+                                if !disabled {
+                                    save_preset(t, &preset_ws, cx);
+                                }
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
+                        .child(name),
+                )
                 .child(hint(
                     "Lowercase letters and digits joined by hyphens, like skills.",
                     p,
@@ -106,38 +166,7 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
                     p,
                     disabled,
                     cx.listener(move |t, _, _, cx| {
-                        let name = workspace_form::slug(&t.work.value("Preset name", cx));
-                        let body = t.work.value("Preset text", cx);
-                        let old = t.work.get("editing").to_owned();
-                        if name.trim().is_empty() || body.trim().is_empty() {
-                            t.work.error = "Enter a name and text.".into();
-                            return;
-                        }
-                        let payload = json!({"name":name,"body":body});
-                        let done = |t: &mut Desktop, _, _: &mut Cx| t.work.clear();
-                        if old.is_empty() {
-                            t.save(
-                                call!(
-                                    r::post_workspaces_id_presets(&ws, &Default::default())
-                                        .json(&payload)
-                                ),
-                                done,
-                                cx,
-                            )
-                        } else {
-                            t.save(
-                                call!(
-                                    r::put_workspaces_id_presets_name(
-                                        &ws,
-                                        &old,
-                                        &Default::default()
-                                    )
-                                    .json(&payload)
-                                ),
-                                done,
-                                cx,
-                            )
-                        }
+                        save_preset(t, &ws, cx);
                     }),
                 )),
         )
@@ -298,6 +327,38 @@ fn git_target_follows_remote_edits_unless_either_field_has_a_draft() {
     assert!(changed_target(&mut work, "", "", ("qa/three", "c")));
 }
 
+// The provider marks from the pinned GitRepoInput, rendered as native masks.
+fn host_mark(host: &str) -> &'static str {
+    if host == "gitlab" {
+        r#"<path stroke="none" fill="black" d="m23.6 9.593-.034-.086L20.3.981a.851.851 0 0 0-.336-.405.875.875 0 0 0-1 .054.875.875 0 0 0-.29.44l-2.206 6.748H7.538L5.332.97a.857.857 0 0 0-.29-.441.875.875 0 0 0-1-.054.859.859 0 0 0-.336.405L.433 9.502l-.032.086a6.066 6.066 0 0 0 2.012 7.01l.011.009.03.021 4.976 3.727 2.462 1.863 1.5 1.132a1.009 1.009 0 0 0 1.219 0l1.5-1.132 2.461-1.863 5.006-3.749.013-.01a6.068 6.068 0 0 0 2.009-7.003z"/>"#
+    } else {
+        r#"<path stroke="none" fill="black" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>"#
+    }
+}
+
+fn choose_repo(t: &mut Desktop, name: &str, host: &str, cx: &mut Cx) {
+    t.work.set("provider", host);
+    t.work.set("picked", name);
+    t.work.replace("Repository", name, cx);
+    t.work.set("repos-open", "false");
+    t.work.set("repo-index", "0");
+}
+fn repo_step(current: usize, n: usize, down: bool) -> usize {
+    if n == 0 {
+        0
+    } else if down {
+        (current + 1) % n
+    } else {
+        (current + n - 1) % n
+    }
+}
+#[test]
+fn repository_selection_wraps_even_after_filtering() {
+    assert_eq!(repo_step(0, 0, true), 0);
+    assert_eq!(repo_step(0, 3, false), 2);
+    assert_eq!(repo_step(2, 3, true), 0);
+    assert_eq!(repo_step(1, 3, false), 0);
+}
 pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let enabled = data["enabled"] == true;
     let mut d=column().gap(px(24.)).child(column().gap(px(4.)).child(section_title("Git Sync",p))
@@ -325,16 +386,52 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
     let input = t.field("Repository", remote, 1, p, cx);
     let repo = t.work.value("Repository", cx).trim().to_owned();
     let provider = provider(data, &repo, t.work.get("picked"), t.work.get("provider"));
-    let mut repository=column().gap(px(6.)).min_w_0().child(row().gap(px(4.)).child(caption("Repository",p)).child(text("*",12.,16.,0xfb2c36).font_weight(FontWeight::BOLD)))
-        .child(div().on_mouse_down(gpui::MouseButton::Left,cx.listener(|t,_,_,cx|{t.work.set("repos-open","true");cx.notify()})).child(input))
+    let expanded = t.work.enabled("repos-open", false);
+    let hits = if expanded {
+        matches(data, &repo)
+    } else {
+        vec![]
+    };
+    let count = hits.len().min(50);
+    let index = t
+        .work
+        .get("repo-index")
+        .parse::<usize>()
+        .unwrap_or(0)
+        .min(count.saturating_sub(1));
+    let selected = hits.get(index).cloned();
+    let mut repository=column().id("repo-picker").role(Role::ComboBox).aria_label("Repository").aria_expanded(expanded)
+        .on_mouse_down_out(cx.listener(|t,_,_,cx|{
+            if t.work.enabled("repos-open",false) { t.work.set("repos-open","false");cx.notify(); }
+        }))
+        .capture_key_down(cx.listener(move |t,e:&gpui::KeyDownEvent,_,cx|{
+            match e.keystroke.key.as_str(){
+                "up"|"down"=>{
+                    let next=if expanded {repo_step(index,count,e.keystroke.key=="down")}else{0};
+                    t.work.set("repos-open","true");
+                    t.work.set("repo-index",next.to_string());
+                    if let Some(scroll)=t.scrolls.get("git-repos"){scroll.scroll_to_item(next);}
+                }
+                "enter" if expanded=>if let Some((name,host))=&selected{choose_repo(t,name,host,cx)},
+                "escape" if expanded=>t.work.set("repos-open","false"),
+                "tab" if expanded=>{t.work.set("repos-open","false");cx.notify();return;}
+                _=>return,
+            }
+            cx.stop_propagation();
+            cx.notify();
+        })).gap(px(6.)).min_w_0().child(row().gap(px(4.)).child(caption("Repository",p)).child(text("*",12.,16.,0xfb2c36).font_weight(FontWeight::BOLD)))
+        .child(div().relative().id("repo-input").on_click(cx.listener(|t,_,_,cx|{t.work.set("repos-open","true");cx.notify()})).child(input)
+            .child(icon(host_mark(&provider),16.,p.quiet).absolute().left(px(12.)).top(px(13.))))
         .child(hint(format!("Pick one from the list, or type owner/name, like acme/agent-notes; a GitLab project's path on {} can have subgroups. A private repository works.",data["gitlab"]["host"].as_str().unwrap_or("GitLab")),p));
-    if t.work.enabled("repos-open", false) {
-        let hits = matches(data, &repo);
+    if expanded {
         let mut menu = column()
             .id("repositories")
-            .max_h(px(200.))
+            .role(Role::ListBox)
+            .aria_label("Repositories")
+            .track_scroll(t.scrolls.entry("git-repos".to_owned()).or_default())
+            .max_h(px(256.))
             .overflow_y_scroll()
-            .gap(px(4.));
+            .gap_0();
         if hits.is_empty() {
             let hint_text = if !list(data, "repositories").is_empty() {
                 "None of your repositories matches. A repository typed in full as owner/name works too."
@@ -350,22 +447,41 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
             menu = menu.child(hint(hint_text, p));
         }
         let more = hits.len().saturating_sub(50);
-        for (name, host) in hits.into_iter().take(50) {
-            menu = menu.child(chip(
-                format!(
-                    "{} · {name}",
-                    if host == "gitlab" { "GitLab" } else { "GitHub" }
+        for (i, (name, host)) in hits.into_iter().take(50).enumerate() {
+            let label = format!(
+                "{} · {name}",
+                if host == "gitlab" { "GitLab" } else { "GitHub" }
+            );
+            let mark = host_mark(&host);
+            let repo_name = name.clone();
+            menu = menu.child(
+                button(
+                    format!("repo-{i}"),
+                    label.clone(),
+                    p,
+                    cx,
+                    move |t, _, cx| choose_repo(t, &name, &host, cx),
+                )
+                .role(Role::ListBoxOption)
+                .aria_selected(i == index)
+                .px(px(8.))
+                .h(px(28.))
+                .flex_none()
+                .when(i == index, |d| d.bg(rgb(p.hover)))
+                .gap(px(8.))
+                .on_mouse_move(cx.listener(move |t, _, _, cx| {
+                    if index != i {
+                        t.work.set("repo-index", i.to_string());
+                        cx.notify();
+                    }
+                }))
+                .child(icon(mark, 14., p.quiet))
+                .child(
+                    text(repo_name, 12., 16., p.button)
+                        .font_family(ui::fonts::system_mono())
+                        .truncate(),
                 ),
-                false,
-                p,
-                cx,
-                move |t, _, cx| {
-                    t.work.set("provider", &host);
-                    t.work.set("picked", &name);
-                    t.work.replace("Repository", &name, cx);
-                    t.work.set("repos-open", "false")
-                },
-            ));
+            );
         }
         repository = repository.child(menu);
         if more > 0 {

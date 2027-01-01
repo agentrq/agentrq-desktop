@@ -94,7 +94,12 @@ impl Desktop {
         })
         .detach()
     }
-    pub(crate) fn server_form(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn server_form(
+        &mut self,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let addr = self
             .connection
             .address
@@ -102,6 +107,19 @@ impl Desktop {
                 cx.new(|cx| Editor::new(Mode::Field, "https://app.agentrq.com", p, cx))
             })
             .clone();
+        if !self.connection.locked && !self.connection.busy {
+            let editor = addr.clone();
+            w.use_keyed_state("server-url-initial", cx, move |w, cx| {
+                editor.update(cx, |e, cx| {
+                    if e.value().is_empty() {
+                        e.set_value("https://app.agentrq.com", cx);
+                    }
+                    e.select_all(cx);
+                });
+                w.focus(&editor.focus_handle(cx), cx);
+            });
+        }
+        let disabled = self.connection.busy || addr.read(cx).value().trim().is_empty();
         if addr.read(cx).error != self.toast {
             addr.update(cx, |field, cx| {
                 field.error = self.toast.clone();
@@ -130,25 +148,34 @@ impl Desktop {
             )
         }
         card = card.child(
-            button("connect", "Connect", p, cx, |t, _, cx| t.probe_server(cx))
-                .mt(px(16.))
-                .h(px(56.))
-                .rounded(px(16.))
-                .justify_center()
-                .bg(rgb(if self.dark { p.line } else { p.ink }))
-                .child(
-                    text(
-                        if self.connection.busy {
-                            "Connecting..."
-                        } else {
-                            "Connect"
-                        },
-                        16.,
-                        24.,
-                        0xffffff,
-                    )
-                    .font_weight(FontWeight::BOLD),
-                ),
+            button("connect", "Connect", p, cx, move |t, _, cx| {
+                if !disabled {
+                    t.probe_server(cx)
+                }
+            })
+            .when(disabled, |d| {
+                d.opacity(0.5)
+                    .cursor_default()
+                    .a11y_synthetic_children(ui::rows::disabled)
+            })
+            .mt(px(16.))
+            .h(px(56.))
+            .rounded(px(16.))
+            .justify_center()
+            .bg(rgb(if self.dark { p.line } else { p.ink }))
+            .child(
+                text(
+                    if self.connection.busy {
+                        "Connecting..."
+                    } else {
+                        "Connect"
+                    },
+                    16.,
+                    24.,
+                    0xffffff,
+                )
+                .font_weight(FontWeight::BOLD),
+            ),
         );
         if self.connection.can_cancel {
             card = card.child(
@@ -193,4 +220,30 @@ impl Desktop {
             .child(card.my_auto().flex_shrink_0()),
         )
     }
+}
+
+#[gpui::test]
+fn server_form_prefills_selects_and_respects_a_cleared_address(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/connection".into(), true, false));
+    cx.simulate_resize(gpui::size(px(800.), px(680.)));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let field = app.read(cx).connection.address.as_ref().unwrap().read(cx);
+        assert_eq!(field.value(), "https://app.agentrq.com");
+        assert_eq!(field.selection(), 0..field.value().len());
+    });
+    cx.simulate_keystrokes("backspace");
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let d = app.read(cx);
+        assert!(
+            d.connection
+                .address
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .value()
+                .is_empty()
+        );
+    });
 }

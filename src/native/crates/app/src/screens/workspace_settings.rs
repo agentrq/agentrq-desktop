@@ -1625,7 +1625,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
                 move |api| async move { Ok(json!(r::get_workspaces_id_presets(&ws).send(&api).await?)) },
                 |pages, fresh| {
                     if let Some(data) = pages.data.as_mut() {
-                        data["extra"] = fresh;
+                        data["extra"]["presets"] = fresh["presets"].clone();
                     }
                 },
             );
