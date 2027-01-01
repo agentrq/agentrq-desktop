@@ -1405,6 +1405,26 @@ fn an_empty_list_explains_itself_in_a_centred_column(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_machine_page_goes_on_after_a_lost_poll(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Normal);
+    let (app, win, rx) = h.open(cx, "/machines", h.board().unwrap());
+    h.settle(&app, win, &rx);
+    // Lost ones are passed over and asked again, a refusal is shown and ends it.
+    for (state, shown) in [(Failure, false), (Offline, false), (Forbidden, true)] {
+        h.mode(state);
+        for poll in 1..3 {
+            let start = h.count();
+            win.executor()
+                .advance_clock(std::time::Duration::from_secs(7));
+            let tree = h.settle(&app, win, &rx);
+            let alert = nodes(&tree).any(|a| a["role"] == "Alert");
+            assert_eq!(alert, shown, "{state:?} {poll}");
+            assert_eq!(h.count() > start, !shown || poll == 1, "{state:?} {poll}");
+        }
+    }
+}
+#[gpui::test]
 fn write_sweep(cx: &mut TestAppContext) {
     let h = Harness::new();
     let mut covered = Vec::new();
