@@ -883,6 +883,43 @@ pub(super) fn save_guidelines(o: &mut Ops, cx: &mut Cx) {
     )
 }
 
+fn trigger_delete_message(data: &Value, trigger: &Value) -> String {
+    let (what, places, field) = if trigger["targetKind"] == "project" {
+        ("an issue", "projects", "targetId")
+    } else {
+        ("a task", "workspaces", "workspaceId")
+    };
+    let place = list(&data[places])
+        .iter()
+        .find(|w| w["id"] == trigger[field])
+        .map(|w| format!(" in {}", name(w)))
+        .unwrap_or_default();
+    format!(
+        "Delete the trigger “{}”? Firing {} no longer makes {what}{place}.",
+        s(&trigger["title"]),
+        name(&data["event"])
+    )
+}
+
+#[std::prelude::v1::test]
+fn trigger_delete_names_only_visible_destinations() {
+    let data = json!({"event":{"name":"done"},"projects":[{"id":"p","name":"Sky"}],"workspaces":[{"id":"w","name":"Air"}]});
+    for (mut trigger, result) in [
+        (
+            json!({"targetKind":"project","targetId":"p"}),
+            "an issue in Sky",
+        ),
+        (json!({"workspaceId":"w"}), "a task in Air"),
+        (json!({}), "a task"),
+    ] {
+        trigger["title"] = json!("Check");
+        assert_eq!(
+            trigger_delete_message(&data, &trigger),
+            format!("Delete the trigger “Check”? Firing done no longer makes {result}.")
+        );
+    }
+}
+
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let event = o.data["event"].clone();
     if event.is_null() {
@@ -909,18 +946,19 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             .child(header)
             .when(o.narrow, |d| d.child(tabs())),
     );
-    if o.panel == "Delete" {
-        let trigger = o.item["workspaceId"].is_string() || o.item["targetKind"].is_string();
+    if matches!(o.panel.as_str(), "Delete" | "Delete trigger") {
+        // Losing access to a trigger's destination must never turn its delete into an event delete.
+        let trigger = o.panel == "Delete trigger";
         return page.child(o.form(
             if trigger {
                 "Delete trigger"
             } else {
-                "Delete event"
+                "Delete Event"
             },
             o.note(if trigger {
-                "Future events will no longer create this task."
+                trigger_delete_message(&o.data, &o.item)
             } else {
-                "This also deletes its triggers and removes it from workflows."
+                delete_detail(s(&event["name"]))
             }),
             "Delete",
             cx,
@@ -1092,7 +1130,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                                     ),
                                 )
                             })
-                            .child(o.delete(v, cx)),
+                            .child(o.delete_button(v, "Delete trigger", cx)),
                     )
                 }
             }

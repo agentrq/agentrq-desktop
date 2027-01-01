@@ -688,12 +688,23 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
             let remove = o.panel == "Remove";
             return page.child(o.form(
                 if remove {
-                    "Remove step?"
+                    "Remove Step"
                 } else {
                     "Stop firing this event?"
                 },
-                o.note(s(&o.item["title"]).to_owned()),
-                "Confirm",
+                o.note(if remove {
+                    let workspace = list(&o.data["workspaces"])
+                        .iter()
+                        .find(|w| w["id"] == o.item["workspaceId"]);
+                    delete_detail(
+                        workspace
+                            .map(|w| s(&w["name"]))
+                            .unwrap_or("(deleted workspace)"),
+                    )
+                } else {
+                    s(&o.item["title"]).to_owned()
+                }),
+                if remove { "Delete" } else { "Confirm" },
                 cx,
                 move |o, cx| {
                     let key = id(&o.item);

@@ -20,6 +20,32 @@ fn fires(reg: &Value, event: &Value) -> bool {
         .as_object()
         .is_some_and(|r| r.values().any(|v| v == &event["id"]))
 }
+fn delete_message(event: &Value) -> String {
+    let mut message = format!(
+        "Delete the event {}?{}",
+        name(event),
+        dependent_deletion(count(&event["triggerCount"]), "trigger")
+    );
+    let n = count(&event["workflowCount"]);
+    if n > 0 {
+        message.push_str(&format!(
+            " It is taken out of {}.",
+            count_tip(n, "", "", "workflow")
+        ));
+    }
+    message
+}
+#[std::prelude::v1::test]
+fn event_delete_impact() {
+    assert_eq!(
+        delete_message(&json!({"name":"done"})),
+        "Delete the event done?"
+    );
+    assert_eq!(
+        delete_message(&json!({"name":"done","triggerCount":1,"workflowCount":2})),
+        "Delete the event done? Its trigger goes with it. It is taken out of 2 workflows."
+    );
+}
 pub(super) fn create(o: &mut Ops, cx: &mut Cx) {
     let Some(name) = identifier(&o.val("name", cx)) else {
         o.error = "Start with a letter and use up to 129 characters.".into();
@@ -91,12 +117,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     } else if o.panel == "Delete" {
         page = page.child(o.form(
             "Delete event",
-            o.note(format!(
-                "Delete {} and its {} triggers? It will be removed from {} workflows.",
-                name(&o.item),
-                count(&o.item["triggerCount"]),
-                count(&o.item["workflowCount"])
-            )),
+            o.note(delete_message(&o.item)),
             "Delete",
             cx,
             |o, cx| {

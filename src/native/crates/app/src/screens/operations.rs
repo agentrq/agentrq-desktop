@@ -56,6 +56,35 @@ fn name(v: &Value) -> String {
 fn count(v: &Value) -> usize {
     v.as_u64().unwrap_or_default() as usize
 }
+fn delete_detail(title: &str) -> String {
+    let slug = title
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    format!("Are you sure you want to delete {slug}? This action cannot be undone.")
+}
+
+fn dependent_deletion(n: usize, noun: &str) -> String {
+    match n {
+        0 => String::new(),
+        1 => format!(" Its {noun} goes with it."),
+        _ => format!(" Its {n} {noun}s go with it."),
+    }
+}
+
+#[std::prelude::v1::test]
+fn delete_subject_and_dependents() {
+    assert_eq!(
+        delete_detail(" A__B.c! "),
+        "Are you sure you want to delete a-b-c? This action cannot be undone."
+    );
+    assert_eq!(dependent_deletion(0, "step"), "");
+    assert_eq!(dependent_deletion(1, "step"), " Its step goes with it.");
+    assert_eq!(dependent_deletion(2, "step"), " Its 2 steps go with it.");
+}
+
 fn run_icon(status: &str, p: Palette) -> Div {
     let frame = r#"<path d="M7 1.25 12.75 7 7 12.75 1.25 7Z"/>"#;
     let (color, shape, inner) = match status {
@@ -1098,19 +1127,23 @@ impl Ops {
             })
     }
     fn delete(&self, v: &Value, cx: &Cx) -> Row {
+        self.delete_button(v, "Delete", cx)
+    }
+    fn delete_button(&self, v: &Value, panel: &'static str, cx: &Cx) -> Row {
         let item = v.clone();
-        self.action(format!("delete-{}", id(v)), "", cx, move |o, _| {
-            o.open("Delete", item.clone())
-        })
-        .aria_label("Delete")
-        .tooltip(ui::tooltip::title(match self.key {
-            "V006" if v.get("eventId").is_some() => "Delete trigger",
+        let label = match self.key {
+            "V006" if panel == "Delete trigger" => "Delete trigger",
             "V006" | "V007" => "Delete event",
             "V029" | "V030" => "Delete workflow",
             "V011" => "Delete registration",
             "V012" => "Delete hook",
             _ => "Delete",
-        }))
+        };
+        self.action(format!("delete-{}", id(v)), "", cx, move |o, _| {
+            o.open(panel, item.clone())
+        })
+        .aria_label(label)
+        .tooltip(ui::tooltip::title(label))
         .w(px(32.))
         .child(icon(BIN, 14., self.p.muted))
     }
@@ -1124,7 +1157,7 @@ impl Ops {
     ) -> Div {
         let p = self.p;
         let title = title.into();
-        let danger = matches!(submit, "Stop" | "Delete" | "Remove" | "Clear");
+        let danger = matches!(submit, "Stop" | "Delete" | "Remove" | "Clear" | "Rotate");
         let session = matches!(self.panel.as_str(), "Stop" | "Restart");
         let dark = p.stage == ui::theme::DARK.stage;
         let event = self.panel == "New event";

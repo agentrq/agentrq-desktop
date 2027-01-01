@@ -105,11 +105,20 @@ fn preserve_other_edits_and_allow_clearing_start() {
 }
 pub(super) fn remove(o: &Ops, cx: &Cx) -> Div {
     o.form(
-        "Delete workflow",
-        o.note(format!(
-            "Delete {} and its steps? Tasks already created will remain.",
-            name(&o.item)
-        )),
+        if o.key == "V029" {
+            "Delete Workflow"
+        } else {
+            "Delete workflow"
+        },
+        o.note(if o.key == "V029" {
+            delete_detail(s(&o.item["name"]))
+        } else {
+            format!(
+                "Delete the workflow {}?{} The tasks its runs made stay.",
+                name(&o.item),
+                dependent_deletion(count(&o.item["stepCount"]), "step")
+            )
+        }),
         "Delete",
         cx,
         |o, cx| {
@@ -182,7 +191,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                 .child(grow().pl(px(26.)).child("Name"))
                 .children(
                     [
-                        ("Start event", 160.),
+                        ("Starts on", 160.),
                         ("Steps", 56.),
                         ("Workspaces", 96.),
                         ("Updated", 64.),

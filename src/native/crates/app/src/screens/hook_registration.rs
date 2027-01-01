@@ -145,7 +145,10 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         "Delete" => {
             return page.child(o.form(
                 "Delete registration",
-                o.note("Requests to this URL will stop working."),
+                o.note(format!(
+                    "Delete {}? Its URL stops working and the requests it got are deleted.",
+                    name(&reg)
+                )),
                 "Delete",
                 cx,
                 |o, cx| {
@@ -156,9 +159,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         }
         "Rotate" => {
             return page.child(o.form(
-                "Rotate token",
-                o.note("The existing token will immediately stop working."),
-                "Rotate token",
+                "Rotate the hook token?",
+                o.note("The current URL stops working at once. Until you give the provider the new URL, its requests get 404 and are not saved."),
+                "Rotate",
                 cx,
                 |o, cx| {
                     save!(
