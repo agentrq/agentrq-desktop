@@ -703,6 +703,17 @@ fn refresh_skips_versioned_editors_and_run_pages() {
         assert!(can_refresh_tab(page, tab, false));
     }
 }
+/// A poll the connection or a busy server lost, not one the page must report.
+fn passing(error: &client::api::Error) -> bool {
+    use client::api::Error;
+    matches!(
+        error,
+        Error::Network(_)
+            | Error::Timeout
+            | Error::Maintenance(_)
+            | Error::Http(429 | 500..=599, _)
+    )
+}
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
     match key {
         // Fetch page
@@ -801,6 +812,8 @@ impl Ops {
                 }
                 match result {
                     Ok(data) if quiet && unchanged_poll(o.key, &o.data, &data) => return,
+                    // The next poll asks again, which an error would stop.
+                    Err(e) if quiet && passing(&e) => return,
                     Ok(data) => done(o, data, cx),
                     Err(client::api::Error::Network(_) | client::api::Error::Timeout) => {
                         o.error = "Offline. Check your connection and try again.".into()
