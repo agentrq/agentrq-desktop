@@ -362,7 +362,6 @@ pub fn segmented(
             .rounded(px(6.))
             .border_1()
             .border_color(rgba(0))
-            .hover(|s| s)
             .when(on, |d| {
                 d.bg(rgb(if dark { p.line } else { p.stage }))
                     .border_color(rgb(if chat { p.stage } else { p.line }))
