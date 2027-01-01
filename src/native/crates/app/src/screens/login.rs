@@ -193,13 +193,13 @@ fn changing_region_requires_a_choice_and_an_unlocked_server(cx: &mut gpui::TestA
 }
 
 impl Desktop {
-    pub(crate) fn sign_in(
+    fn token_field(
         &mut self,
         p: Palette,
         wide: bool,
         w: &Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let secret = self
             .connection
             .secret
@@ -225,8 +225,7 @@ impl Desktop {
         });
         let focus = secret.focus_handle(cx);
         let dark = self.dark;
-        let divider = if dark { 0x27272a } else { 0xf3f4f6 };
-        let password = ui::scale::target(row(), "token")
+        ui::scale::target(row(), "token")
             .justify_center()
             .bg(rgb(if dark {
                 if wide { 0x18181b } else { 0x202023 }
@@ -260,17 +259,31 @@ impl Desktop {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(secret);
-        let config =
-            self.connection
-                .config
-                .clone()
-                .unwrap_or_else(|| client::routes::GetAuthConfigReply {
-                    root_login_enabled: Some(true),
-                    github_login_enabled: Some(true),
-                    google_login_enabled: Some(true),
-                    ..Default::default()
-                });
+            .child(secret)
+    }
+
+    pub(crate) fn sign_in(
+        &mut self,
+        p: Palette,
+        wide: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let password = self.token_field(p, wide, w, cx);
+        let dark = self.dark;
+        let divider = if dark { 0x27272a } else { 0xf3f4f6 };
+        let fallback;
+        let config = if let Some(config) = &self.connection.config {
+            config
+        } else {
+            fallback = client::routes::GetAuthConfigReply {
+                root_login_enabled: Some(true),
+                github_login_enabled: Some(true),
+                google_login_enabled: Some(true),
+                ..Default::default()
+            };
+            &fallback
+        };
         let signup = if self.demo {
             self.path.starts_with("/signup")
         } else {
@@ -561,9 +574,12 @@ impl Desktop {
         if config.github_login_enabled == Some(true) {
             providers.push(("github".to_owned(), "GitHub".to_owned()))
         }
-        for item in config.oauth2_providers.clone().unwrap_or_default() {
-            if let Some(id) = item.id {
-                providers.push((format!("oauth2/{id}"), item.name.unwrap_or(id)))
+        for item in config.oauth2_providers.iter().flatten() {
+            if let Some(id) = &item.id {
+                providers.push((
+                    format!("oauth2/{id}"),
+                    item.name.as_ref().unwrap_or(id).clone(),
+                ))
             }
         }
         let any = !providers.is_empty();
@@ -681,7 +697,7 @@ impl Desktop {
             form = form.child(notice);
         }
         if !closed && !choosing {
-            if let Some(notice) = sign_in_notice(&config, any) {
+            if let Some(notice) = sign_in_notice(config, any) {
                 form = form.child(
                     text(notice, 14., 20., p.quiet)
                         .p(px(16.))
@@ -830,7 +846,12 @@ impl Desktop {
                 )
                 .text_center(),
             );
-            if let Some(url) = config.sign_up_url.filter(|s| s.starts_with("https://")) {
+            if let Some(url) = config
+                .sign_up_url
+                .as_ref()
+                .filter(|s| s.starts_with("https://"))
+                .cloned()
+            {
                 let label = format!("Sign up at {url}");
                 notice = notice.child(
                     button("signup-site", label.clone(), p, cx, move |_, _, cx| {
@@ -892,7 +913,7 @@ impl Desktop {
             .line_height(px(16.5))
             .text_color(rgb(if dark { 0x71717b } else { 0x6a7282 }));
         let mut links = row().gap(px(16.));
-        for (label, url) in legal_links(config.terms_url, config.privacy_url) {
+        for (label, url) in legal_links(config.terms_url.clone(), config.privacy_url.clone()) {
             if let Some(url) = url.filter(|s| s.starts_with("https://")) {
                 links = links.child(
                     button(label, label, p, cx, move |_, _, cx| cx.open_url(&url)).child(label),
