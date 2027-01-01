@@ -115,8 +115,9 @@ pub(super) fn patch(
     current: &Value,
     draft: &Value,
     sparse: bool,
-) -> Result<Value, String> {
+) -> Result<Value, Vec<&'static str>> {
     let mut out = json!({});
+    let mut conflicts = vec![];
     for key in [
         "name",
         "description",
@@ -131,14 +132,18 @@ pub(super) fn patch(
     ] {
         if let Some(value) = draft.get(key).filter(|v| **v != base[key]) {
             if current[key] != base[key] && current[key] != *value {
-                return Err(key.to_owned());
+                conflicts.push(key);
             }
             out[key] = value.clone()
         } else if !sparse && let Some(value) = current.get(key) {
             out[key] = value.clone()
         }
     }
-    Ok(out)
+    if conflicts.is_empty() {
+        Ok(out)
+    } else {
+        Err(conflicts)
+    }
 }
 async fn save_settings(api: Api, id: String, base: Value, draft: Value) -> ApiResult<Value> {
     let latest = r::get_workspaces_id(&id).send(&api).await?;
@@ -149,7 +154,13 @@ async fn save_settings(api: Api, id: String, base: Value, draft: Value) -> ApiRe
         &draft,
         latest.updates_keep_omitted == Some(true),
     ) {
-        Err(k) => Ok(json!({"conflict":k,"current":current})),
+        Err(keys) => {
+            let mut conflicts = json!({});
+            for key in keys {
+                conflicts[key] = current[key].clone();
+            }
+            Ok(json!({"conflicts":conflicts}))
+        }
         Ok(body) => {
             if body != json!({}) {
                 r::patch_workspaces_id(&id, &Default::default())
@@ -198,20 +209,93 @@ async fn each_workspace_form_sends_just_its_changes_and_never_replays_a_refusal(
     }
 }
 
-fn commit(t: &mut Desktop, id: String, base: Value, draft: Value, cx: &mut Cx) {
-    t.save(
-        move |api| save_settings(api, id, base, draft),
-        |t, data, cx| {
-            if let Some(k) = data["conflict"].as_str() {
-                t.work.set("conflict", k);
-                t.work.set("changed", data["current"][k].to_string());
-            } else {
-                t.work.clear();
-                saved(t, data, cx)
+const UPDATED: &str = "Workspace settings updated";
+
+fn device_save(
+    t: &mut Desktop,
+    key: &'static str,
+    prefs: Value,
+    cx: &mut Cx,
+    done: impl FnOnce(&mut Desktop, usize) + 'static,
+) {
+    if t.work.enabled(key, false) {
+        return;
+    }
+    if t.demo {
+        done(t, 0);
+        return;
+    }
+    let pending = t.work.key(key);
+    let session = t.work.session.clone();
+    t.work.set(key, "true");
+    let (send, recv) = async_channel::bounded(1);
+    t.dispatch(Command::SaveDevice(prefs, send));
+    cx.spawn(async move |this, cx| {
+        let result = recv
+            .recv()
+            .await
+            .unwrap_or_else(|_| Err("Device storage unavailable".into()));
+        let _ = this.update(cx, |t, cx| {
+            if !Rc::ptr_eq(&session, &t.work.session) {
+                return;
             }
-        },
-        cx,
-    )
+            t.work.values.remove(&pending);
+            if t.work.scope() != pending.0 {
+                return;
+            }
+            match result {
+                Ok(n) => done(t, n),
+                Err(e) => t.toast = Some(e),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn commit(t: &mut Desktop, id: String, base: Value, draft: Value, cx: &mut Cx) {
+    let changed = draft
+        .as_object()
+        .is_some_and(|fields| fields.iter().any(|(k, v)| base[k] != *v));
+    let spoken = t.work.get("voice-language").to_owned();
+    let voice_changed = !spoken.is_empty() && spoken != t.work.get("voice-saved");
+    if !changed && !voice_changed {
+        t.toast = Some("No changes to save".into());
+        return;
+    }
+    let workspace = id.clone();
+    let finish = move |t: &mut Desktop, data: Value, cx: &mut Cx| {
+        if let Some(conflicts) = data["conflicts"].as_object() {
+            t.work.conflicts.insert(t.work.scope(), conflicts.clone());
+            return;
+        }
+        if voice_changed {
+            device_save(
+                t,
+                "voice-saving",
+                json!({format!("stt_lang_{id}"):spoken}),
+                cx,
+                move |t, _| {
+                    #[cfg(feature = "voice")]
+                    t.voice_languages.insert(id, spoken);
+                    t.work.clear();
+                    t.toast = Some(UPDATED.into());
+                },
+            );
+        } else {
+            t.work.clear();
+            t.toast = Some(UPDATED.into());
+        }
+    };
+    if changed {
+        t.save(
+            move |api| save_settings(api, workspace, base, draft),
+            finish,
+            cx,
+        )
+    } else {
+        finish(t, Value::Null, cx)
+    }
 }
 fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &Cx) -> Div {
     let mut line = actions()
@@ -227,31 +311,48 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
         })
         .gap(px(12.))
         .when(t.work.compact, |d| d.flex_col_reverse().items_stretch());
-    let key = t.work.get("conflict").to_owned();
-    if !key.is_empty() {
-        let now: Value = serde_json::from_str(t.work.get("changed")).unwrap_or_default();
-        return column()
+    if let Some(conflicts) = t
+        .work
+        .conflicts
+        .get(&t.work.scope())
+        .filter(|fields| !fields.is_empty())
+    {
+        let mut choices = column()
             .gap(px(10.))
-            .child(hint("Choose before saving:", p))
-            .child(crate::screens::field_clash(
-                &key,
-                &now,
-                &draft[&key],
-                p,
-                t.work.compact,
-            ))
-            .child(
-                line.children([("Keep mine", false), ("Use the saved one", true)].map(
-                    |(label, replace)| {
-                        chip(label, !replace, p, cx, move |t, _, _| {
-                            let saved =
-                                serde_json::from_str(t.work.get("changed")).unwrap_or_default();
-                            t.work.resolve(saved, replace);
+            .child(hint("Choose before saving:", p));
+        for (key, now) in conflicts {
+            choices = choices
+                .child(crate::screens::field_clash(
+                    key,
+                    now,
+                    &draft[key],
+                    p,
+                    t.work.compact,
+                ))
+                .child(actions().children(
+                    [("Keep mine", false), ("Use the saved one", true)].map(|(label, replace)| {
+                        let key = key.clone();
+                        button(format!("{label}-{key}"), label, p, cx, move |t, _, _| {
+                            if let Some(saved) = t
+                                .work
+                                .conflicts
+                                .get_mut(&t.work.scope())
+                                .and_then(|remaining| remaining.remove(&key))
+                            {
+                                t.work.resolve_field(key.clone(), saved, replace);
+                            }
                         })
-                    },
-                )),
-            );
+                        .px(px(12.))
+                        .h(px(32.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .child(caps(label, p.ink))
+                    }),
+                ));
+        }
+        return choices;
     }
+    let saving = t.work.saving || t.work.enabled("voice-saving", false);
     let id = id.to_owned();
     line = line
         .child(
@@ -271,6 +372,9 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
                 },
                 cx,
                 move |t, _, cx| {
+                    if saving {
+                        return;
+                    }
                     if draft
                         .get("name")
                         .is_some_and(|v| v.as_str().unwrap_or_default().trim().is_empty())
@@ -287,7 +391,7 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
             .bg(rgb(p.accent))
             .rounded(px(4.))
             .child(ui::rows::tracked(
-                if t.work.saving {
+                if saving {
                     "SAVING…"
                 } else {
                     "UPDATE WORKSPACE"
@@ -369,7 +473,44 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
         column()
             .when(!stack, |d| d.flex_1())
             .child(caption("Working Directory", p))
-            .child(hint(directory.to_owned(), p))
+            .gap(px(8.))
+            .min_w_0()
+            .child(
+                row()
+                    .id("fork-directory")
+                    .role(Role::TextInput)
+                    .aria_label("Working Directory")
+                    .aria_description("Read only")
+                    .h(px(42.))
+                    .px(px(12.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(px(4.))
+                    .bg(rgb(p.hover))
+                    .child(
+                        text(
+                            if directory.is_empty() {
+                                "Made on the first launch"
+                            } else {
+                                directory
+                            }
+                            .to_owned(),
+                            14.,
+                            20.,
+                            p.muted,
+                        )
+                        .font_family(ui::fonts::system_mono())
+                        .truncate(),
+                    )
+                    .when(!directory.is_empty(), |d| {
+                        d.child(ui::copy::button(
+                            "copy-fork-directory",
+                            "Copy working directory",
+                            directory.to_owned(),
+                            p,
+                        ))
+                    }),
+            )
             .child(hint(
                 "Made by the machine for this fork. Merging leaves it where it is.",
                 p,
@@ -505,6 +646,7 @@ fn switch_track(on: bool, p: Palette) -> Div {
 fn delivery_button(
     label: &'static str,
     enabled: bool,
+    disabled: bool,
     p: Palette,
     cx: &Cx,
     act: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
@@ -522,7 +664,18 @@ fn delivery_button(
         (_, false, _, _) => (0xf0fdf4, 0xdcfce7, 0x008236),
         _ => (0x172a20, 0x163828, 0x05df72),
     };
-    button(label,label,p,cx,act)
+    let control = if disabled {
+        row()
+            .id(label)
+            .role(if email { Role::CheckBox } else { Role::Button })
+            .aria_label(label)
+            .aria_description("Disabled")
+            .a11y_synthetic_children(ui::rows::disabled)
+            .opacity(0.6)
+    } else {
+        button(label, label, p, cx, act)
+    };
+    control
         .h(px(38.)).px(px(16.)).gap(px(12.)).flex_shrink_0().rounded(px(4.))
         .border_1().border_color(rgb(border)).bg(rgb(fill)).shadow(ui::theme::shadow_sm())
         .when(email,|b| b.role(gpui::Role::CheckBox)
@@ -532,7 +685,7 @@ fn delivery_button(
                 .bg(rgb(if enabled {0x4f39f6} else {p.stage}))
                 .when(enabled,|d|d.child(icon(r#"<path stroke-width="3" d="M5 12l4 4L19 6"/>"#,14.,0xffffff)))))
         .when(desktop,|b| b.child(icon(r#"<path stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>"#,14.,if enabled {ink} else {p.muted})))
-        .child(ui::rows::tracked(&label.to_uppercase(),10.,1.,ink,FontWeight::BOLD))
+        .child(ui::rows::tracked(&if disabled && desktop { "...".to_owned() } else {label.to_uppercase()},10.,1.,ink,FontWeight::BOLD))
 }
 
 fn preference_row(
@@ -594,7 +747,7 @@ fn preference_row(
     let border = match (dark, warning) {
         (true, true) => 0x402226,
         (false, true) => 0xffe2e2,
-        (true, false) => 0x3f3f46,
+        (true, false) => 0x27272a,
         _ => 0xf3f4f6,
     };
     let fill = match (dark, warning) {
@@ -618,9 +771,9 @@ fn preference_row(
                 .justify_center()
                 .size(px(if automation { 42. } else { 34. }))
                 .rounded(px(4.))
-                .bg(rgb(p.stage))
+                .bg(rgb(if dark { p.line } else { p.stage }))
                 .border_1()
-                .border_color(rgb(border))
+                .border_color(rgb(if dark { 0x3f3f46 } else { border }))
                 .shadow(ui::theme::shadow_sm())
                 .child(icon(
                     &format!(r#"<path stroke-width="2" d="{path}"/>"#),
@@ -797,7 +950,7 @@ fn remote_workspace_edits_update_only_untouched_fields(cx: &mut gpui::TestAppCon
         let original=&t.work.originals[&t.work.scope()];
         assert_eq!(original["name"],"after");
         assert_eq!(original["inputSendDelaySeconds"],1);
-        assert_eq!(patch(original,&fresh,&json!({"description":"my draft"}),true),Err("description".into()));
+        assert_eq!(patch(original,&fresh,&json!({"description":"my draft"}),true),Err(vec!["description"]));
     });
 }
 
@@ -824,11 +977,27 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 "Desktop Alerts Off"
             },
             on,
+            t.work.enabled("alerts-saving", false),
             p,
             cx,
-            move |t, _, _| {
-                t.work.set("desktop", (!on).to_string());
-                t.dispatch(Command::Device(json!({(key.clone()):(!on).to_string()})))
+            move |t, _, cx| {
+                device_save(
+                    t,
+                    "alerts-saving",
+                    json!({(key.clone()):(!on).to_string()}),
+                    cx,
+                    move |t, _| {
+                        t.work.set("desktop", (!on).to_string());
+                        t.toast = Some(
+                            if on {
+                                "Desktop alerts muted"
+                            } else {
+                                "Desktop alerts enabled"
+                            }
+                            .into(),
+                        );
+                    },
+                )
             },
         ));
     }
@@ -839,71 +1008,49 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             .voice_languages
             .get(id)
             .map_or(string(dev, &key), String::as_str);
-        let choices = voice::languages();
-        let &(selected, ref name) = choices
-            .iter()
-            .find(|(code, _)| *code == saved)
-            .unwrap_or(&choices[0]);
-        let open = t.work.enabled("voice-menu", false);
-        let mut selector = column()
-            .gap(px(8.))
-            .child(caption("Voice Input Language", p))
-            .child(
-                button(
-                    "voice-language",
-                    "Voice Input Language",
-                    p,
-                    cx,
-                    move |t, _, _| {
-                        t.work.set("voice-menu", (!open).to_string());
-                    },
-                )
-                .max_w(px(320.))
-                .h(px(42.))
-                .px(px(12.))
-                .border_1()
-                .border_color(rgb(p.line))
-                .child(text(name.clone(), 14., 20., p.ink).flex_1())
-                .child(icon(
-                    r#"<path stroke-width="2" d="M6 9l6-6 6 6M6 15l6 6 6-6"/>"#,
-                    14.,
-                    p.quiet,
-                )),
-            );
-        if open {
-            let mut menu = column()
-                .id("voice-languages")
-                .max_w(px(320.))
-                .max_h(px(210.))
-                .overflow_y_scroll();
-            for &(code, ref name) in choices {
-                let key = key.clone();
-                let id = id.to_owned();
-                menu = menu.child(
-                    button(
-                        format!("voice-lang-{code}"),
-                        name.clone(),
+        use ui::forms::{Choice, Select, SelectKind};
+        let saved = if saved.is_empty() { "auto" } else { saved };
+        t.work.set("voice-saved", saved);
+        let scope = t.work.scope();
+        let language = t
+            .work
+            .languages
+            .entry(scope)
+            .or_insert_with(|| {
+                let items = voice::languages()
+                    .iter()
+                    .map(|(code, name)| Choice {
+                        id: code.to_string(),
+                        name: name.clone(),
+                        detail: String::new(),
+                    })
+                    .collect();
+                let select = cx.new(|cx| {
+                    Select::new(
+                        SelectKind::Select,
+                        "Voice Input Language",
+                        items,
+                        saved,
                         p,
                         cx,
-                        move |t, _, _| {
-                            t.work.set("voice-menu", "false");
-                            if t.demo {
-                                t.voice_languages.insert(id.clone(), code.into());
-                            } else {
-                                t.dispatch(Command::Device(json!({(key.clone()):code})));
-                            }
-                        },
                     )
-                    .flex_none()
-                    .h(px(28.))
-                    .px(px(12.))
-                    .when(selected == code, |d| d.bg(rgb(p.line)))
-                    .child(text(name.clone(), 13., 18., p.ink)),
-                );
-            }
-            selector = selector.child(menu);
-        }
-        body = body.child(selector.child(hint("The language you speak when using the mic.", p)));
+                });
+                cx.subscribe(&select, |t, _, choice, cx| {
+                    t.work.set("voice-language", choice.0.clone());
+                    cx.notify();
+                })
+                .detach();
+                select
+            })
+            .clone();
+        body = body.child(
+            column()
+                .gap(px(8.))
+                .max_w(px(320.))
+                .child(caption("Voice Input Language", p))
+                .child(language)
+                .child(hint("The language you speak when using the mic.", p)),
+        );
         match dictation::model() {
             Ok(model) if model.installed() => {
                 body = body.child(chip(
@@ -946,18 +1093,50 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 }
                 tools.push(tool);
                 let (tool_name, pattern) = allowed_tool(name);
-                let mut item = actions()
-                    .justify_between()
+                let dark = t.dark;
+                let mut item = row()
+                    .gap(px(16.))
                     .p(px(16.))
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(p.line))
+                    .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
+                    .bg(rgb(if t.dark { 0x202023 } else { 0xf9fafb }))
+                    .shadow(ui::theme::shadow_sm())
+                    .hover(move |d| d.border_color(rgb(if dark { 0xffffff } else { 0x101828 })))
                     .child(
-                        column().gap(px(2.)).child(caps(tool_name, p.muted)).child(
-                            text(pattern.to_owned(), 12., 16., p.ink)
-                                .font_weight(FontWeight::BOLD)
-                                .whitespace_normal(),
-                        ),
+                        row()
+                            .size(px(34.))
+                            .flex_none()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(if t.dark { 0x3f3f46 } else { 0xf3f4f6 }))
+                            .bg(rgb(if t.dark { p.line } else { p.stage }))
+                            .shadow(ui::theme::shadow_sm())
+                            .child(icon(
+                                r#"<path stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>"#,
+                                16.,
+                                if t.dark { 0xffffff } else { 0 },
+                            )),
+                    )
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(ui::rows::tracked(
+                                &tool_name.to_uppercase(),
+                                9.,
+                                0.9,
+                                p.quiet,
+                                FontWeight::BOLD,
+                            ))
+                            .child(
+                                text(pattern.to_owned(), 12., 16., p.ink)
+                                    .font_family(ui::fonts::system_mono())
+                                    .font_weight(FontWeight::BOLD)
+                                    .whitespace_normal(),
+                            ),
                     );
                 if !fork {
                     item = item.child(button(format!("remove-{name}"),format!("Remove {name}"),p,cx,move |t,_,_| t.work.set(&k, "true"))
@@ -1015,24 +1194,10 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             let mut channels = list(&events, "channels").to_vec();
             let email = channels.contains(&json!("email"));
             let enabled = t.work.enabled("Email Delivery", email);
-            let email_choice = if fork {
-                div().child(hint(
-                    if enabled {
-                        "Email Delivery On"
-                    } else {
-                        "Email Delivery Off"
-                    },
-                    p,
-                ))
-            } else {
-                div().child(delivery_button(
-                    "Email Delivery",
-                    enabled,
-                    p,
-                    cx,
-                    move |t, _, _| t.work.set("Email Delivery", (!enabled).to_string()),
-                ))
-            };
+            let email_choice =
+                delivery_button("Email Delivery", enabled, fork, p, cx, move |t, _, _| {
+                    t.work.set("Email Delivery", (!enabled).to_string())
+                });
             body = body.child(triggers).child(
                 section(p)
                     .gap(px(16.))
@@ -1051,6 +1216,7 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                                         "Setup Slack"
                                     },
                                     active,
+                                    false,
                                     p,
                                     cx,
                                     move |t, _, _| t.visit(path.clone()),
@@ -1078,14 +1244,18 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 .as_i64()
                 .unwrap_or_default()
                 .to_string();
-            let mut options = actions();
-            for n in [0, 3, 5, 10, 15, 30, 60] {
-                let label = if n == 0 {
+            let mut options = actions()
+                .id("send-delay")
+                .role(Role::RadioGroup)
+                .aria_label("Message Send Delay");
+            const DELAYS: [&str; 7] = ["0", "3", "5", "10", "15", "30", "60"];
+            for (index, n) in DELAYS.into_iter().enumerate() {
+                let label = if n == "0" {
                     "Off".into()
                 } else {
                     format!("{n}s")
                 };
-                let selected = t.work.or("delay", &delay) == n.to_string();
+                let selected = t.work.or("delay", &delay) == n;
                 let option = row()
                     .gap(px(6.))
                     .px(px(10.))
@@ -1126,6 +1296,20 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                             t.work.set("delay", n.to_string())
                         })
                         .role(gpui::Role::RadioButton)
+                        .on_key_down(cx.listener(move |t, e: &KeyDownEvent, w, cx| {
+                            let key = match e.keystroke.key.as_str() {
+                                "left" => "up",
+                                "right" => "down",
+                                k => k,
+                            };
+                            if e.keystroke.modifiers == gpui::Modifiers::default()
+                                && let Some(next) = adjacent(&DELAYS, n, key)
+                            {
+                                ui::rows::tab_arrows(index, DELAYS.len())(e, w, cx);
+                                t.work.set("delay", next);
+                                cx.notify();
+                            }
+                        }))
                         .aria_toggled(if selected {
                             gpui::Toggled::True
                         } else {
@@ -1145,7 +1329,7 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
         }
         _ => (body, draft) = general(t, &base, fork, p, cx),
     }
-    if fork && tab != "general" {
+    if fork && tab != "general" && !(tab == "input" && cfg!(feature = "voice")) {
         return body;
     }
     let pad = if t.work.compact { 16. } else { 32. };
@@ -1155,6 +1339,44 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             .mb(px(-pad)),
     )
 }
+fn format_bytes(bytes: u64) -> String {
+    let mut n = bytes as f64;
+    for unit in ["B", "KB", "MB", "GB"] {
+        if n < 1024. || unit == "GB" {
+            return if n < 10. && unit != "B" {
+                format!("{:.1} {unit}", (n * 10.).round() / 10.)
+            } else {
+                format!("{} {unit}", n.round())
+            };
+        }
+        n /= 1024.;
+    }
+    unreachable!()
+}
+fn cleared(bytes: usize) -> String {
+    if bytes == 0 {
+        "There was nothing stored on this device".into()
+    } else {
+        format!("Local copy cleared, freeing {}", format_bytes(bytes as u64))
+    }
+}
+#[test]
+fn storage_units_and_clear_results() {
+    for (n, label) in [
+        (0, "0 B"),
+        (1023, "1023 B"),
+        (1024, "1.0 KB"),
+        (1280, "1.3 KB"),
+        (10752, "11 KB"),
+        (1 << 20, "1.0 MB"),
+        (1 << 40, "1024 GB"),
+    ] {
+        assert_eq!(format_bytes(n), label);
+    }
+    assert_eq!(cleared(0), "There was nothing stored on this device");
+    assert_eq!(cleared(1536), "Local copy cleared, freeing 1.5 KB");
+}
+
 fn storage(t: &mut Desktop, id: &str, dev: &Value, p: Palette, cx: &mut Cx) -> Div {
     let cache = format!("cache:{id}");
     let retention = format!("retention:{id}");
@@ -1200,27 +1422,45 @@ fn storage(t: &mut Desktop, id: &str, dev: &Value, p: Palette, cx: &mut Cx) -> D
             .child(hint("Counted from the last time you opened a task, not from when it was written — so anything you keep coming back to stays.",p)));
     }
     let ws = id.to_owned();
+    let clearing = t.work.enabled("clearing", false);
     body = body.child(
         actions()
             .pt(px(12.))
             .border_t_1()
             .border_color(rgb(p.line))
             .justify_between()
-            .child(hint(
-                format!(
-                    "This device is storing {} bytes of tasks across all workspaces.",
-                    dev["bytes"].as_u64().unwrap_or(0)
-                ),
-                p,
-            ))
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap(px(3.))
+                    .child(hint("This device is storing", p))
+                    .child(
+                        hint(format_bytes(dev["bytes"].as_u64().unwrap_or(0)), p)
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(p.ink)),
+                    )
+                    .child(hint("across all workspaces.", p)),
+            )
             .child(Action::Secondary.render(
                 "clear",
-                "Clear this workspace",
+                if clearing {
+                    "Clearing"
+                } else {
+                    "Clear this workspace"
+                },
                 p,
-                false,
+                clearing,
                 cx.listener(move |t, _, _, cx| {
-                    t.dispatch(Command::Device(json!({"clearWorkspace":ws})));
-                    t.work.refresh();
+                    device_save(
+                        t,
+                        "clearing",
+                        json!({"clearWorkspace":ws}),
+                        cx,
+                        |t, bytes| {
+                            t.work.refresh();
+                            t.toast = Some(cleared(bytes));
+                        },
+                    );
                     cx.notify()
                 }),
             )),
@@ -1322,9 +1562,28 @@ fn reset(t: &mut Desktop, id: String, skip: bool, cx: &mut Cx) {
     )
 }
 
+fn archive_done(t: &mut Desktop, archived: bool) {
+    t.work.set("confirm", "");
+    // Live saves invalidate the settings query. Offline previews have no server
+    // to read back from, so keep the new state with the workspace.
+    if t.demo {
+        t.work.set("demo-archived", archived.to_string());
+    }
+    t.toast = Some(
+        if archived {
+            "Workspace archived"
+        } else {
+            "Workspace restored"
+        }
+        .into(),
+    );
+}
+
 fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
     let name = string(ws, "name");
-    let archived = !string(ws, "archivedAt").is_empty();
+    let archived = t
+        .work
+        .enabled("demo-archived", !string(ws, "archivedAt").is_empty());
     let parent = string(ws, "forkOfId");
     let dark = t.dark;
     let mut body = column().gap(px(16.));
@@ -1436,7 +1695,11 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
                 t.work.saving,
                 cx.listener(move |t, _, _, cx| {
                     if archived {
-                        t.save(call!(r::post_workspaces_id_unarchive(&key)), saved, cx)
+                        t.save(
+                            call!(r::post_workspaces_id_unarchive(&key)),
+                            |t, _, _| archive_done(t, false),
+                            cx,
+                        )
                     } else {
                         t.work.set("confirm", "archive");
                         cx.notify()
@@ -1447,7 +1710,7 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
         if t.work.get("confirm") == "archive" && !archived {
             let key = id.to_owned();
             body=body.child(warning(t,"archive","Archive",format!("Are you sure you want to archive {}? It will be hidden from the active workspaces list, but you can still access it via direct link. Event triggers and workflow steps that create tasks in it are deleted, and unarchiving does not restore them.",workspace_form::slug(name)),p,cx,move|t,cx|{
-                t.save(call!(r::post_workspaces_id_archive(&key)),|t,_,_|t.visit("/tasks".into()),cx)
+                t.save(call!(r::post_workspaces_id_archive(&key)),|t,_,_|archive_done(t,true),cx)
             }));
         }
         body = body.child(card(
@@ -1470,7 +1733,7 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
             let key = id.to_owned();
             body=body.child(warning(t,"purge","Delete",format!("Are you sure you want to permanently delete '{name}'? This will erase all tasks, messages, and configurations. This cannot be undone."),p,cx,move|t,cx|{
                 let old=key.clone();
-                t.save(move|api|async move{ r::delete_workspaces_id(&old).send(&api).await?;Ok(json!({"clearWorkspace":old}))},|t,_,_|t.visit("/tasks".into()),cx)
+                t.save(move|api|async move{ r::delete_workspaces_id(&old).send(&api).await?;Ok(json!({"clearWorkspace":old}))},|t,_,_|{t.visit("/tasks".into()); t.toast=Some("Workspace purged".into());},cx)
             }));
         }
     }
@@ -2075,9 +2338,7 @@ pub(super) fn render(
         .when(!small, |d| d.flex_1())
         .p(px(if t.work.compact { 16. } else { 32. }))
         .child(panel);
-    // The desktop renderer reserves a six-pixel scrollbar gutter.
     let panels = div()
-        .pr(px(6.))
         .flex()
         .flex_shrink_0()
         .gap(px(32.))
@@ -2094,6 +2355,155 @@ pub(super) fn render(
         .child(scroll(&t.path).child(panels))
 }
 
+#[gpui::test]
+fn desktop_alerts_toggle_on_the_device(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        Desktop::new(
+            "/workspaces/w0/settings?tab=notifications".into(),
+            true,
+            true,
+        )
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(900.)));
+    for (label, on) in [("Desktop Alerts On", false), ("Desktop Alerts Off", true)] {
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let button = cx.debug_bounds(label).unwrap().center();
+        cx.simulate_click(button, Default::default());
+        cx.update(|_, cx| assert_eq!(app.read(cx).work.get("desktop"), on.to_string()));
+    }
+}
+
+#[tokio::test]
+async fn simultaneous_conflicts_are_returned_together_before_any_write() {
+    use super::test_server::{TestServer, reply};
+    let server=TestServer::start(|_|reply("200 OK",&[],r#"{"workspace":{"id":"w","name":"saved","description":"saved"},"updatesKeepOmitted":true}"#)).await;
+    let data = save_settings(
+        Api::new(&server.url).unwrap(),
+        "w".into(),
+        json!({"name":"old","description":"old"}),
+        json!({"name":"mine","description":"mine"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        data,
+        json!({"conflicts":{"name":"saved","description":"saved"}})
+    );
+    let requests = server.seen.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "GET");
+}
+
+#[gpui::test]
+fn delay_keys_move_selection_and_wrap(cx: &mut gpui::TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        Desktop::new("/workspaces/w0/settings?tab=input".into(), true, false)
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(880.)));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let first = cx.debug_bounds("Off").unwrap().center();
+    cx.simulate_click(first, Default::default());
+    for (key, value) in [
+        ("left", "60"),
+        ("down", "0"),
+        ("right", "3"),
+        ("end", "60"),
+        ("home", "0"),
+    ] {
+        cx.simulate_keystrokes(key);
+        cx.update(|_, cx| assert_eq!(app.read(cx).work.get("delay"), value, "{key}"));
+    }
+}
+#[gpui::test]
+fn settings_feedback_and_archive_keep_the_workspace(cx: &mut gpui::TestAppContext) {
+    let route = "/workspaces/w0/settings?tab=danger";
+    let app = cx.new(|_| Desktop::new(route.into(), true, false));
+    app.update(cx, |t, cx| {
+        t.work.route = route.into();
+        let base = json!({"name":"One"});
+        commit(t, "w0".into(), base.clone(), base.clone(), cx);
+        assert_eq!(t.toast.as_deref(), Some("No changes to save"));
+        commit(t, "w0".into(), base, json!({"name":"Two"}), cx);
+        assert_eq!(t.toast.as_deref(), Some(UPDATED));
+        for (on, label) in [(true, "Workspace archived"), (false, "Workspace restored")] {
+            t.work.set("confirm", "archive");
+            archive_done(t, on);
+            assert_eq!(t.path, route);
+            assert_eq!(t.work.get("confirm"), "");
+            assert_eq!(t.work.enabled("demo-archived", false), on);
+            assert_eq!(t.toast.as_deref(), Some(label));
+        }
+    });
+}
+
+#[cfg(feature = "voice")]
+#[gpui::test]
+fn language_stays_local_and_waits_for_update(cx: &mut gpui::TestAppContext) {
+    let app = cx.new(|_| Desktop::new("/workspaces/w0/settings?tab=input".into(), true, false));
+    let select = app.update(cx, |t, cx| {
+        t.work.route = t.path.clone();
+        let _ = settings(
+            t,
+            "w0",
+            "input",
+            &json!({"workspace":{},"device":{}}),
+            ui::theme::LIGHT,
+            cx,
+        );
+        t.work.languages[&t.work.scope()].clone()
+    });
+    select.update(cx, |_, cx| cx.emit(ui::forms::Picked("de".into())));
+    let rx = app.update(cx, |t, cx| {
+        assert_eq!(t.work.get("voice-language"), "de");
+        assert!(t.voice_languages.is_empty());
+        let rx = t.connection.record_commands();
+        t.demo = false;
+        commit(t, "w0".into(), json!({}), json!({}), cx);
+        assert!(t.work.enabled("voice-saving", false));
+        rx
+    });
+    let Command::SaveDevice(values, reply) = rx.try_recv().unwrap() else {
+        panic!("expected a device-only write")
+    };
+    assert_eq!(values, json!({"stt_lang_w0":"de"}));
+    reply.try_send(Ok(0)).unwrap();
+    cx.run_until_parked();
+    app.update(cx, |t, _| {
+        assert_eq!(t.voice_languages["w0"], "de");
+        assert_eq!(t.toast.as_deref(), Some(UPDATED));
+        assert!(!t.work.enabled("voice-saving", false));
+    });
+}
+
+#[gpui::test]
+fn device_write_waits_for_confirmation_and_recovers_after_failure(cx: &mut gpui::TestAppContext) {
+    let app = cx.new(|_| Desktop::new("/workspaces/w0/settings?tab=storage".into(), false, false));
+    let rx = app.update(cx, |t, _| {
+        t.work.route = t.path.clone();
+        t.connection.record_commands()
+    });
+    for result in [Err("disk full".to_string()), Ok(1024)] {
+        app.update(cx, |t, cx| {
+            for _ in 0..2 {
+                device_save(t, "clearing", json!({"clearWorkspace":"w0"}), cx, |t, n| {
+                    t.toast = Some(cleared(n))
+                });
+            }
+            assert!(t.work.enabled("clearing", false));
+        });
+        let Command::SaveDevice(_, reply) = rx.try_recv().unwrap() else {
+            panic!("expected one write")
+        };
+        assert!(rx.is_empty());
+        let expected = result.clone().map(cleared).unwrap_or_else(|e| e);
+        reply.try_send(result).unwrap();
+        cx.run_until_parked();
+        app.update(cx, |t, _| {
+            assert_eq!(t.toast.as_ref(), Some(&expected));
+            assert!(!t.work.enabled("clearing", false));
+        });
+    }
+}
 #[test]
 fn concurrent_workspace_edits() {
     let base = json!({"name":"One","description":"A"});
@@ -2109,7 +2519,16 @@ fn concurrent_workspace_edits() {
     );
     assert_eq!(
         patch(&base, &latest, &json!({"name":"Three"}), true).unwrap_err(),
-        "name"
+        vec!["name"]
+    );
+    assert_eq!(
+        patch(
+            &base,
+            &json!({"name":"Two","description":"B"}),
+            &json!({"name":"Three","description":"C"}),
+            true
+        ),
+        Err(vec!["name", "description"])
     );
     assert!(patch(&base, &latest, &json!({"name":"Two"}), true).is_ok());
 }

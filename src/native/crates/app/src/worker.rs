@@ -28,6 +28,10 @@ pub enum Command {
     Workspace(u64, String, WorkspaceRequest),
     Change(Key, crate::shell::actions::Change),
     Device(serde_json::Value),
+    SaveDevice(
+        serde_json::Value,
+        Sender<std::result::Result<usize, String>>,
+    ),
     /// Keep the chat's tool calls choice on this device, without a notice.
     ShowTools(bool),
     FindCached(Sender<Option<Vec<r::Task>>>),
@@ -1550,16 +1554,35 @@ async fn online(
                         }
                     }
                 }
+                Command::SaveDevice(prefs, reply) => {
+                    let result = if let Some(local) = &mut local {
+                        match device::write(local, prefs) {
+                            Ok((ids, freed)) => {
+                                muted = ids;
+                                #[cfg(feature = "voice")]
+                                let _ = out.send(voice_languages(local)).await;
+                                Ok(freed)
+                            }
+                            Err(e) => Err(e.to_string()),
+                        }
+                    } else {
+                        Err("Device storage unavailable".into())
+                    };
+                    let _ = reply.try_send(result);
+                }
                 Command::Device(prefs) => {
+                    let quiet = prefs.get("clearWorkspace").is_some();
                     if let Some(local) = &mut local {
                         match device::update(local, prefs) {
                             Ok(ids) => {
                                 muted = ids;
                                 #[cfg(feature = "voice")]
                                 let _ = out.send(voice_languages(local)).await;
-                                let _ = out
-                                    .send(Update::Notice("Device settings saved".into()))
-                                    .await;
+                                if !quiet {
+                                    let _ = out
+                                        .send(Update::Notice("Device settings saved".into()))
+                                        .await;
+                                }
                             }
                             Err(e) => {
                                 let _ = out.send(Update::Notice(e.to_string())).await;

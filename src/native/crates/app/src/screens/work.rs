@@ -76,9 +76,12 @@ pub(super) struct Pages {
     charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
     files: HashMap<String, Vec<std::path::PathBuf>>,
     schedules: HashMap<String, Entity<ui::forms::Select>>,
+    #[cfg(feature = "voice")]
+    languages: HashMap<String, Entity<ui::forms::Select>>,
     completions: HashMap<String, Entity<ui::forms::Select>>,
     clocks: HashMap<(String, String), Entity<ui::forms::ClockInput>>,
     originals: HashMap<String, Value>,
+    conflicts: HashMap<String, serde_json::Map<String, Value>>,
     session: Rc<()>,
     route: String,
     fields: HashMap<(String, String), Entity<Editor>>,
@@ -213,6 +216,10 @@ impl Pages {
     // against its own original value, even after choosing Keep mine.
     fn resolve(&mut self, saved: Value, use_saved: bool) {
         let key = self.get("conflict").to_owned();
+        self.resolve_field(key, saved, use_saved);
+        self.set("conflict", "");
+    }
+    fn resolve_field(&mut self, key: String, saved: Value, use_saved: bool) {
         let scope = self.scope();
         if let Some(base) = self.originals.get_mut(&scope) {
             base[&key] = saved;
@@ -260,7 +267,6 @@ impl Pages {
             self.fields.remove(&self.key(field));
             self.values.remove(&self.key(field));
         }
-        self.set("conflict", "");
     }
     fn clear(&mut self) {
         let scope = self.scope();
@@ -268,8 +274,11 @@ impl Pages {
         self.files.remove(path);
         self.schedules.remove(path);
         self.completions.remove(path);
+        #[cfg(feature = "voice")]
+        self.languages.remove(path);
         self.clocks.retain(|(k, _), _| k != path);
         self.originals.remove(path);
+        self.conflicts.remove(path);
         self.fields.retain(|(k, _), _| k != path);
         self.values.retain(|(k, _), _| k != path);
     }

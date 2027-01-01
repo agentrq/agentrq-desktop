@@ -105,7 +105,13 @@ pub fn languages() -> &'static [(&'static str, String)] {
             })
             .collect::<Vec<_>>();
         options.sort_by(|a, b| a.1.cmp(&b.1));
-        options.insert(0, ("auto", "Use system language".into()));
+        let system = language("auto", &sys_locale::get_locale().unwrap_or_default());
+        let name = options
+            .iter()
+            .find(|(code, _)| *code == system)
+            .and_then(|(_, label)| label.split_once(" ("))
+            .map_or(system, |(name, _)| name);
+        options.insert(0, ("auto", format!("Use System Language ({name})")));
         options
     })
 }
@@ -164,6 +170,7 @@ mod tests {
     fn workspace_then_system_then_english() {
         let choices = languages();
         assert_eq!(choices[0].0, "auto");
+        assert!(choices[0].1.starts_with("Use System Language ("));
         assert!(
             choices
                 .iter()

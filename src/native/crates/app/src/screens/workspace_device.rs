@@ -35,6 +35,13 @@ fn keep(stamp: i64, days: i64, now: i64) -> bool {
     days == 0 || stamp >= now.saturating_sub(days.saturating_mul(86400))
 }
 pub(crate) fn update(local: &mut Local, values: Value) -> Result<Vec<String>> {
+    write(local, values).map(|(muted, _)| muted)
+}
+
+// Report only the payload bytes removed from the requested workspace.
+// Retention cleanup can also remove unrelated entries during the same write.
+pub(crate) fn write(local: &mut Local, values: Value) -> Result<(Vec<String>, usize)> {
+    let mut freed = 0;
     let prefs = &mut local.settings.preferences;
     for (key, value) in values.as_object().into_iter().flatten() {
         if key != "clearWorkspace"
@@ -60,7 +67,11 @@ pub(crate) fn update(local: &mut Local, values: Value) -> Result<Vec<String>> {
             .and_then(|s| s.parse().ok())
             .filter(|n| matches!(n, 7 | 30 | 90))
             .unwrap_or(0);
-        if values["clearWorkspace"].as_str() == Some(id)
+        let clear = values["clearWorkspace"].as_str() == Some(id);
+        if clear {
+            freed += raw.len();
+        }
+        if clear
             || setting("cache") != Some("true")
             || !entry["time"].as_i64().is_some_and(|s| keep(s, days, now))
         {
@@ -79,7 +90,7 @@ pub(crate) fn update(local: &mut Local, values: Value) -> Result<Vec<String>> {
         })
         .collect();
     local.save()?;
-    Ok(muted)
+    Ok((muted, freed))
 }
 pub(crate) fn cache_enabled(local: &Local) -> bool {
     local
@@ -175,7 +186,17 @@ fn task_cache_is_opt_in_and_scoped() {
     other.id = Some("other".into());
     other.workspace_id = Some("x".into());
     remember(&mut local, &other).unwrap();
-    update(&mut local, json!({"clearWorkspace":"w"})).unwrap();
+    let before = snapshot(&local)["bytes"].as_u64().unwrap();
+    let (_, freed) = write(&mut local, json!({"clearWorkspace":"w"})).unwrap();
+    assert_eq!(
+        snapshot(&local)["bytes"].as_u64().unwrap() + freed as u64,
+        before
+    );
+    assert!(freed > 0);
+    assert_eq!(
+        write(&mut local, json!({"clearWorkspace":"w"})).unwrap().1,
+        0
+    );
     let snap = snapshot(&local);
     assert_eq!(snap["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(snap["tasks"][0]["workspaceId"], "x");
