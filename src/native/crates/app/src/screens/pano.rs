@@ -180,6 +180,14 @@ impl Notes {
             .or_insert_with(|| {
                 let e = cx.new(|cx| {
                     let mut e = Editor::new(mode, label, p, cx);
+                    if key == "board" {
+                        e.inline = Some(ui::editor::Inline {
+                            size: 12.,
+                            weight: FontWeight::NORMAL,
+                            line: 16.,
+                            height: 32.,
+                        });
+                    }
                     e.set_value(initial, cx);
                     e
                 });
@@ -314,6 +322,11 @@ impl Paper {
         Palette {
             stage: self.bg,
             ink: self.body,
+            quiet: if shell.stage == theme::DARK.stage {
+                0xa1a1aa
+            } else {
+                0x71717a
+            },
             // Page theme still controls the table rules on light paper.
             line: if shell.stage == ui::theme::DARK.stage {
                 self.bg
@@ -1408,13 +1421,19 @@ impl Desktop {
                         .border_1()
                         .border_color(rgb(p.rail))
                         .overflow_hidden()
-                        .child(div().mt(px(-5.)).child(field))
+                        .bg(rgb(p.stage))
+                        .child(div().px(px(12.)).child(field))
                         .when(query.is_empty(), |d| {
                             d.child(
-                                text("Filter by title", 12., 16., p.muted)
-                                    .absolute()
-                                    .left(px(12.))
-                                    .top(px(9.)),
+                                text(
+                                    "Filter by title",
+                                    12.,
+                                    16.,
+                                    if dark { p.idle } else { p.muted },
+                                )
+                                .absolute()
+                                .left(px(12.))
+                                .top(px(9.)),
                             )
                         }),
                 )
@@ -1659,7 +1678,8 @@ fn code_and_table_headers_follow_the_paper_surface() {
         let day = paper.markdown_palette(light);
         assert_eq!(day.hover, ui::motion::tint(paper.bg, 0x18181b, 0.03));
         assert_eq!(day.line, ui::motion::tint(paper.bg, 0x18181b, 0.08));
-        assert_eq!(colors.quiet, light.quiet);
+        assert_eq!(colors.quiet, 0xa1a1aa);
+        assert_eq!(day.quiet, 0x71717a);
     }
     let comment = Paper {
         bg: dark.stage,

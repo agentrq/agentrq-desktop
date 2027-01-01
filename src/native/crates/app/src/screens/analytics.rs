@@ -124,7 +124,7 @@ fn panel(title: &str, subtitle: &str, color: u32, p: Palette) -> Div {
             row()
                 .gap(px(8.))
                 .child(div().size(px(8.)).rounded_full().bg(rgb(color)))
-                .child(tag(title, 11., p.ink).h(px(17.)))
+                .child(tag(title, 11., p.ink))
                 .child(fill())
                 .child(tag(subtitle, 9., p.muted)),
         )
@@ -233,6 +233,17 @@ fn share(ws: &Value, busiest: u64) -> f32 {
         (100. * activity(ws) as f64 / busiest as f64).round() as f32 / 100.
     }
 }
+fn metric_label(label: &str, p: Palette) -> Div {
+    tag(
+        label,
+        10.,
+        if p.stage == theme::DARK.stage {
+            p.quiet
+        } else {
+            p.muted
+        },
+    )
+}
 fn tag(label: &str, size: f32, color: u32) -> Div {
     ui::rows::tracked(
         &label.to_uppercase(),
@@ -268,7 +279,7 @@ fn breakdown(data: &Value, color: u32, compact: bool, p: Palette, cx: &Cx) -> Di
     let mut rows = column().child(
         line()
             .pb(px(8.))
-            .child(tag("Workspace", 9., p.muted).h(px(14.)).flex_1())
+            .child(tag("Workspace", 9., p.muted).flex_1())
             .children(
                 ["Completed", "Messages"].map(|s| tag(s, 9., p.muted).w(px(80.)).justify_end()),
             )
@@ -279,7 +290,7 @@ fn breakdown(data: &Value, color: u32, compact: bool, p: Palette, cx: &Cx) -> Di
         let name = string(ws, "name");
         let deleted = name.is_empty();
         let line = line()
-            .h(px(42.))
+            .h(px(41.5))
             .w_full()
             .child(
                 row()
@@ -654,7 +665,6 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
         "Task latency",
         [("p50", "P50"), ("min", "MIN"), ("max", "MAX")],
         t.work.or("aggregate", "p50"),
-        204.,
         p,
         cx,
     );
@@ -715,11 +725,11 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
                                 // Keep the arrow with Start while allowing Close to wrap.
                                 row().min_w_0().flex_1().flex_wrap().gap_x(px(3.)).children(
                                     ["Start →", "Close"].map(|s| {
-                                        tag(s, 10., p.muted).line_height(px(12.5)).flex_none()
+                                        metric_label(s, p).line_height(px(12.5)).flex_none()
                                     }),
                                 )
                             } else {
-                                tag(label, 10., p.muted).line_height(px(12.5)).min_w_0()
+                                metric_label(label, p).line_height(px(12.5)).min_w_0()
                             }),
                     )
                     .child(
@@ -769,7 +779,6 @@ fn stats_tabs<const N: usize>(
     label: &str,
     items: [(&'static str, &'static str); N],
     selected: &str,
-    width: f32,
     p: Palette,
     cx: &Cx,
 ) -> gpui::Stateful<Div> {
@@ -782,7 +791,7 @@ fn stats_tabs<const N: usize>(
             .iter()
             .position(|(id, _)| *id == selected)
             .unwrap_or(0),
-        ui::forms::SegmentStyle::Stretch,
+        ui::forms::SegmentStyle::Default,
         p,
         move |index, _, cx| {
             let _ = weak.update(cx, |t, cx| {
@@ -800,7 +809,6 @@ fn stats_tabs<const N: usize>(
             });
         },
     )
-    .w(px(width))
     .flex_nowrap()
     .max_w_full()
     .h(px(39.))
@@ -870,7 +878,7 @@ fn date_input(t: &Desktop, field: &'static str, p: Palette, cx: &Cx) -> Div {
         button(field,format!("{field} {label}"),p,cx,move|t,_,_|{
             t.work.set("calendar",if active {""} else {field});
             t.work.set("cursor-date",date.to_string());
-        }).w_full().h(px(26.)).justify_between()
+        }).w_full().h(px(24.)).justify_between()
         .child(text(label,10.,15.,p.ink).font_weight(FontWeight::BLACK))
         .child(ui::icons::icon(r#"<g stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M7 3v4m10-4v4"/></g>"#,13.,p.quiet)));
     if !active {
@@ -1014,7 +1022,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
     read: impl FnOnce(Api, Range) -> F + Send + 'static,
 ) -> Div {
     let selected = t.work.or("range", "7d").to_owned();
-    let tabs = stats_tabs("range", "Range", RANGES, &selected, 368., p, cx);
+    let tabs = stats_tabs("range", "Range", RANGES, &selected, p, cx);
     let filters = actions()
         .gap(px(8.))
         .child(tabs)
@@ -1114,7 +1122,7 @@ pub(super) fn report<F: Future<Output = ApiResult<Value>> + Send + 'static>(
                         row()
                             .gap(px(6.))
                             .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
-                            .child(tag(label, 10., p.muted).flex_none()),
+                            .child(metric_label(label, p).flex_none()),
                     )
                     .child(
                         text(grouped(number(&data["summary"], key)), 30., 30., p.ink)

@@ -2057,11 +2057,13 @@ impl Desktop {
                 )
             }
             start = item.line + 1;
+            // 0.55em margin plus the space after the checkbox in Markdown.
+            let check_gap = px(11.);
             if team {
                 sheet = sheet.child(
                     row()
                         .items_start()
-                        .gap(px(8.))
+                        .gap(check_gap)
                         .child(check_mark(item.done, color, 14.))
                         .child(fill().child(markdown(
                             &item.title,
@@ -2082,7 +2084,7 @@ impl Desktop {
             let mark = check_mark(item.done, color, 14.);
             let mut check = row()
                 .group("item")
-                .gap(px(8.))
+                .gap(check_gap)
                 .items_start()
                 .child(if item.follows {
                     held_mark(("check", item.line), mark).into_any_element()
@@ -2408,35 +2410,23 @@ impl Desktop {
                 } else {
                     gpui::Toggled::False
                 })
-                .h(px(36.))
-                .child(text(title, 12., 16., p.button).font_weight(FontWeight::BOLD))
-                .child(fill())
+                .h(px(40.))
+                .mt(px(-6.))
                 .child(
-                    row()
-                        .w(px(44.))
-                        .h(px(24.))
-                        .px(px(4.))
-                        .rounded_full()
-                        .bg(rgb(if remove {
-                            p.accent
-                        } else if p.stage == ui::theme::DARK.stage {
-                            0x3f3f46
+                    text(
+                        title,
+                        12.,
+                        18.,
+                        if p.stage == ui::theme::DARK.stage {
+                            0xd4d4d8
                         } else {
-                            p.line
-                        }))
-                        .when(remove, |s| s.justify_end())
-                        .child(
-                            div()
-                                .size(px(16.))
-                                .rounded_full()
-                                .bg(rgb(if p.stage == ui::theme::DARK.stage {
-                                    if remove { 0x18181b } else { 0x9f9fa9 }
-                                } else {
-                                    0xffffff
-                                }))
-                                .shadow(ui::theme::shadow_sm()),
-                        ),
-                ),
+                            0x364153
+                        },
+                    )
+                    .font_weight(FontWeight::BOLD),
+                )
+                .child(fill())
+                .child(ui::forms::switch_track(remove, p)),
             )
         }
         side

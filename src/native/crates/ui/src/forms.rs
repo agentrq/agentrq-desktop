@@ -169,6 +169,36 @@ fn danger_is_solid_only_at_confirmation() {
 fn toggled(on: bool) -> Toggled {
     if on { Toggled::True } else { Toggled::False }
 }
+/// The same switch face for a standalone toggle and a clickable settings row.
+pub fn switch_track(on: bool, p: Palette) -> Div {
+    let dark = p.stage == DARK.stage;
+    let accent = if dark { p.accent } else { p.ink };
+    div()
+        .relative()
+        .w(px(44.))
+        .h(px(24.))
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(if on {
+            accent
+        } else if dark {
+            p.idle
+        } else {
+            p.rail
+        }))
+        .bg(rgb(if on {
+            accent
+        } else if dark {
+            p.rail
+        } else {
+            p.line
+        }))
+        .child(crate::motion::Thumb(
+            on,
+            if dark && !on { p.quiet } else { p.stage },
+        ))
+}
+
 pub enum Toggle {
     Switch,
     CheckBox,
@@ -185,33 +215,7 @@ impl Toggle {
         let dark = p.stage == DARK.stage;
         let accent = if dark { p.accent } else { p.ink };
         let (role, control) = match self {
-            Self::Switch => (
-                Role::Switch,
-                div()
-                    .relative()
-                    .w(px(44.))
-                    .h(px(24.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(if on {
-                        accent
-                    } else if dark {
-                        p.idle
-                    } else {
-                        p.rail
-                    }))
-                    .bg(rgb(if on {
-                        accent
-                    } else if dark {
-                        p.rail
-                    } else {
-                        p.line
-                    }))
-                    .child(crate::motion::Thumb(
-                        on,
-                        if dark && !on { p.quiet } else { p.stage },
-                    )),
-            ),
+            Self::Switch => (Role::Switch, switch_track(on, p)),
             Self::CheckBox => (
                 Role::CheckBox,
                 div()

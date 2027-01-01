@@ -498,9 +498,17 @@ impl Page<'_> {
             .join("\n");
         div()
             .relative()
+            .group("markdown-table")
             .child(div().id(("table", i)).overflow_x_scroll().child(table))
             .child(
-                ui::copy::button(("copy-table", i), "Copy table", value, p)
+                div()
+                    .id(("table-actions", i))
+                    .opacity(0.)
+                    .group_hover("markdown-table", |s| s.opacity(1.))
+                    .in_focus(|s| s.opacity(1.))
+                    .child(
+                        ui::copy::button(("copy-table", i), "Copy table", value, p).size(px(24.)),
+                    )
                     .absolute()
                     .right(px(5.))
                     .top(px(4.))
