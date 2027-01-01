@@ -24,7 +24,7 @@ pub(crate) fn open(profile: &str, api: &Api, user: &r::AuthenticatedUser) -> Res
         .and_then(Value::as_str)
         .unwrap_or_default();
     Local::open(
-        &system::directory()?.join("workspace-pages"),
+        &system::directory()?.join(client::local::PAGES),
         profile,
         api.server(),
         owner,

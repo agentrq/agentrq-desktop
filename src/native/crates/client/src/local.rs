@@ -26,6 +26,13 @@ use std::{
 };
 
 const VERSION: u32 = 1;
+/// The folder, under the native root, of the task pages' store.
+pub const PAGES: &str = "workspace-pages";
+/// Everything [Local] keeps for one profile under `root`: drafts, queued
+/// messages, cached tasks and attachments. Removing the profile deletes it.
+pub(crate) fn profile_dirs(root: &Path, profile: &str) -> [PathBuf; 2] {
+    [root.to_owned(), root.join(PAGES)].map(|root| root.join("local").join(profile))
+}
 #[derive(Default, Serialize, Deserialize, Debug, PartialEq)]
 pub enum View {
     #[default]
@@ -86,7 +93,15 @@ impl Local {
             return Err(Error::Invalid("missing owner or profile"));
         }
         let scope = serde_json::to_string(&(profile, server, owner, account))?;
-        let dir = root.join("local").join(digest(&scope));
+        let name = digest(&scope);
+        let mine = root.join("local").join(profile);
+        let dir = mine.join(&name);
+        // A store from before they were kept by profile.
+        let flat = root.join("local").join(&name);
+        if !dir.try_exists()? && flat.try_exists()? {
+            fs::create_dir_all(mine)?;
+            fs::rename(flat, &dir)?;
+        }
         let settings: Settings = match fs::read(dir.join("state.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
@@ -410,6 +425,21 @@ mod tests {
     use super::*;
     fn open(root: &Path, owner: &str) -> Local {
         Local::open(root, "default", "http://localhost", owner, "").unwrap()
+    }
+    #[test]
+    fn a_store_is_kept_under_its_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut local = open(root, "me");
+        local.settings.drafts.insert("w:t".into(), "kept".into());
+        local.save().unwrap();
+        let [dir, _] = profile_dirs(root, "default");
+        assert!(local.dir.starts_with(&dir));
+        // One made before the profile folders moves into its profile's.
+        let flat = root.join("local").join(local.dir.file_name().unwrap());
+        fs::rename(&local.dir, &flat).unwrap();
+        assert_eq!(open(root, "me").settings.drafts["w:t"], "kept");
+        assert!(local.dir.exists() && !flat.exists());
     }
     #[test]
     fn import_database_on_copy_and_scope_cache() {

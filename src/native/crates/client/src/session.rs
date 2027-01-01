@@ -83,9 +83,12 @@ impl Profiles {
                 child::panel_data_dir, permission_store::PermissionStore,
             };
             PermissionStore::new(&self.root, id).forget();
+            let [drafts, pages] = crate::local::profile_dirs(&self.root, id);
             for dir in [
                 self.root.join("sessions").join(id),
                 self.root.join("guests").join(panel_data_dir(id)),
+                drafts,
+                pages,
             ] {
                 if let Err(e) = fs::remove_dir_all(dir)
                     && e.kind() != io::ErrorKind::NotFound
@@ -316,11 +319,22 @@ mod tests {
         let guest = root.join("guests").join(format!("panel-{other}"));
         fs::create_dir_all(&guest).unwrap();
         fs::write(guest.join("cookies"), "secret").unwrap();
+        // Drafts and the task pages' cache, of each profile.
+        let stores = |profile: &str| {
+            [root.clone(), root.join(crate::local::PAGES)].map(|at| {
+                let local = crate::local::Local::open(&at, profile, &server.url, "a", "").unwrap();
+                local.save().unwrap();
+                at.join("local").join(profile)
+            })
+        };
+        let (kept, gone) = (stores(&first.id), stores(&other));
         p.activate(&first.id).unwrap();
         assert_eq!(p.other_sessions()[0].id, other);
         assert_eq!(p.list().active_profile_id, first.id);
         assert_eq!(p.remove(&other, &first.id).unwrap().profiles.len(), 1);
         assert!(!guest.exists());
+        assert!(gone.iter().all(|dir| !dir.exists()));
+        assert!(kept.iter().all(|dir| dir.exists()));
         assert!(p.other_sessions().is_empty());
         let url = server.url.parse().unwrap();
         assert!(second.jar.sent_to(&url).is_empty());
