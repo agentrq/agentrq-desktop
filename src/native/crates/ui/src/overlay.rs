@@ -44,6 +44,7 @@ pub struct Overlay {
     query: Option<Entity<Editor>>,
     matches: Vec<usize>,
     icons: Vec<Option<&'static str>>,
+    dots: Vec<(u32, &'static str)>,
     active: usize,
     scroll: ListState,
 }
@@ -65,6 +66,8 @@ impl Overlay {
             let field = cx.new(|cx| {
                 let mut field = Editor::new(Mode::Field, options.title.clone(), p, cx);
                 field.placeholder = Some(match options.title.as_str() {
+                    "New task in workspace" => "New task in which workspace?",
+                    "Switch workspace" => "Search workspaces by name",
                     "Application menu" => "Search commands",
                     "Find a task by title or ID" => "Task ID, or part of a recent title",
                     _ => "Search",
@@ -94,6 +97,7 @@ impl Overlay {
             scroll: ListState::new(matches.len(), ListAlignment::Top, px(42.)),
             matches,
             icons: Vec::new(),
+            dots: Vec::new(),
             query,
             p,
             options,
@@ -116,6 +120,21 @@ impl Overlay {
         self.active = 0;
         self.scroll.reset(self.matches.len());
         cx.notify();
+    }
+    /// Include context rows without selecting them ahead of the first hit.
+    pub fn grouped_results(
+        &mut self,
+        labels: Vec<String>,
+        empty: String,
+        first: usize,
+        dots: Vec<(u32, &'static str)>,
+        icons: Vec<Option<&'static str>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.results(labels, empty, cx);
+        self.dots = dots;
+        self.icons = icons;
+        self.active = first.min(self.matches.len().saturating_sub(1));
     }
     /// Keep selection and scroll stable while more matches arrive.
     pub fn append(&mut self, actions: Vec<String>, cx: &mut Context<Self>) {
@@ -364,6 +383,21 @@ impl Render for Overlay {
                     .border_color(rgb(if selected { p.ink } else { p.line }))
             })
             .when(selected, |d| d.bg(p.wash_on(rgb(p.stage))))
+            .when_some(this.dots.get(i).copied(), |d, (color, status)| {
+                d.aria_description(status)
+                    .gap(px(8.))
+                    .when(this.icons.get(i).is_some_and(Option::is_some), |d| {
+                        d.pl(px(40.))
+                    })
+                    .child(
+                        div()
+                            .id(("status", i))
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(rgb(color))
+                            .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into())).into()),
+                    )
+            })
             .when_some(this.icons.get(i).copied().flatten(), |d, svg| {
                 d.gap(px(12.)).child(crate::icons::icon(svg, 16., p.muted))
             })

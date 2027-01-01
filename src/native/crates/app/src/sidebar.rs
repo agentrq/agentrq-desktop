@@ -17,6 +17,289 @@ pub(super) fn sidebar_name(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
+pub(super) fn dot(space: &Space, activity: Tone, p: Palette) -> (u32, &'static str) {
+    let dark = p.stage == theme::DARK.stage;
+    match activity {
+        _ if space.asking => (0xfdc700, "Waiting for you in its terminal"),
+        Tone::Pending => (0xfdc700, "Waiting on you"),
+        Tone::Blocked => (0xfb2c36, "Blocked"),
+        Tone::Stalled | Tone::Ongoing if !space.connected => (0xfb2c36, "Task ongoing"),
+        Tone::Ongoing | Tone::Stalled => (0x00c950, "Task ongoing"),
+        _ if space.connected => (if dark { 0x05df72 } else { 0x00c950 }, "Agent Online"),
+        _ => (if dark { 0x52525c } else { p.rail }, "Agent Offline"),
+    }
+}
+
+pub(super) fn short_name(space: &Space, parent: &Space) -> String {
+    let name = sidebar_name(&space.name);
+    let prefix = sidebar_name(&parent.name);
+    if prefix.is_empty() {
+        return name;
+    }
+    name.strip_prefix(&format!("{prefix}-"))
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&name)
+        .to_owned()
+}
+
+fn hits(spaces: &[Space], query: &str) -> Vec<(usize, bool, bool)> {
+    let q = query.trim().to_lowercase();
+    let mut ranked = Vec::new();
+    let mut by_id = HashMap::new();
+    for (i, space) in spaces.iter().enumerate() {
+        by_id.insert(space.id.as_str(), i);
+        let name = space.name.to_lowercase();
+        let rank = if q.is_empty() || name == q {
+            0
+        } else if name.starts_with(&q) {
+            1
+        } else if name.contains(&q) {
+            2
+        } else if q.len() == 11 && space.id.eq_ignore_ascii_case(&q) {
+            3
+        } else {
+            continue;
+        };
+        ranked.push((rank, i));
+    }
+    ranked.sort_unstable();
+    let mut groups = Vec::<(usize, bool, Vec<usize>)>::new();
+    for (_, i) in ranked {
+        let parent = by_id.get(spaces[i].parent.as_str()).copied().unwrap_or(i);
+        let index = groups
+            .iter()
+            .position(|g| g.0 == parent)
+            .unwrap_or_else(|| {
+                groups.push((parent, false, Vec::new()));
+                groups.len() - 1
+            });
+        if i == parent {
+            groups[index].1 = true
+        } else {
+            groups[index].2.push(i);
+        }
+    }
+    groups
+        .into_iter()
+        .flat_map(|(i, hit, forks)| {
+            std::iter::once((i, false, hit)).chain(forks.into_iter().map(|f| (f, true, true)))
+        })
+        .take(10)
+        .collect()
+}
+#[test]
+fn nested_results_keep_the_parent_and_rank_exact_names() {
+    let mut spaces = vec![
+        Space {
+            id: "12345678901".into(),
+            name: "Sky".into(),
+            ..Default::default()
+        },
+        Space {
+            id: "2".into(),
+            name: "Sky-north".into(),
+            parent: "12345678901".into(),
+            ..Default::default()
+        },
+        Space {
+            id: "3".into(),
+            name: "North".into(),
+            ..Default::default()
+        },
+    ];
+    assert_eq!(short_name(&spaces[1], &spaces[0]), "north");
+    assert_eq!(
+        hits(&spaces, " NORTH "),
+        vec![(2, false, true), (0, false, false), (1, true, true)]
+    );
+    assert_eq!(hits(&spaces, "12345678901"), vec![(0, false, true)]);
+    assert!(hits(&spaces, "123").is_empty());
+    spaces.extend((4..20).map(|n| Space {
+        id: n.to_string(),
+        ..Default::default()
+    }));
+    assert_eq!(hits(&spaces, "").len(), 10);
+    let p = theme::LIGHT;
+    assert_eq!(dot(&spaces[0], Tone::Idle, p).1, "Agent Offline");
+    assert_eq!(dot(&spaces[0], Tone::Ongoing, p).0, 0xfb2c36);
+    spaces[0].asking = true;
+    assert_eq!(
+        dot(&spaces[0], Tone::Blocked, p).1,
+        "Waiting for you in its terminal"
+    );
+}
+
+pub(super) fn populate(
+    board: &Board,
+    query: &str,
+    new: bool,
+    p: Palette,
+    menu: &mut ui::overlay::Overlay,
+    paths: &mut Vec<String>,
+    cx: &mut Context<ui::overlay::Overlay>,
+) {
+    let mut labels = vec![];
+    let mut marks = vec![];
+    let mut icons = vec![];
+    paths.clear();
+    let rows = hits(&board.spaces, query);
+    let first = rows.iter().position(|v| v.2).unwrap_or(0);
+    for (idx, fork, _) in rows {
+        let w = &board.spaces[idx];
+        let label = if fork {
+            short_name(w, board.space(&w.parent).unwrap())
+        } else {
+            w.name.clone()
+        };
+        labels.push(label);
+        marks.push(dot(
+            w,
+            w.overview
+                .as_ref()
+                .and_then(|v| v.activity)
+                .unwrap_or(Tone::Idle),
+            p,
+        ));
+        icons.push(fork.then_some(ui::icons::FORK));
+        paths.push(if new {
+            work::new_task(&w.id, &w.parent)
+        } else {
+            format!("/workspaces/{}", w.id)
+        });
+    }
+    let empty = if board.spaces.is_empty() {
+        "No workspaces yet. Create one from the overview to switch between them.".into()
+    } else {
+        format!("No workspace matches “{query}”.")
+    };
+    menu.grouped_results(labels, empty, first, marks, icons, cx);
+}
+
+fn family<'a>(board: &'a Board, id: &str) -> Vec<&'a Space> {
+    let Some(current) = board.space(id) else {
+        return vec![];
+    };
+    let root = board.space(&current.parent).unwrap_or(current);
+    let mut result = vec![root];
+    result.extend(board.spaces.iter().filter(|w| w.parent == root.id));
+    result[1..].sort_by_cached_key(|w| w.name.to_lowercase());
+    result
+}
+
+#[test]
+fn family_tab_order() {
+    let mut board = Board::default();
+    assert!(family(&board, "none").is_empty());
+    for (id, parent) in [("z", "a"), ("b", "a"), ("a", ""), ("x", "missing")] {
+        board.spaces.push(Space {
+            id: id.into(),
+            name: id.into(),
+            parent: parent.into(),
+            ..Default::default()
+        });
+    }
+    assert_eq!(
+        family(&board, "z")
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a", "b", "z"]
+    );
+    assert_eq!(family(&board, "x").len(), 1);
+}
+
+impl Desktop {
+    pub(super) fn workspace_tabs(&self, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let id = self
+            .path
+            .strip_prefix("/workspaces/")?
+            .split(['/', '?', '#'])
+            .next()?;
+        let spaces = family(&self.board, id);
+        let root = *spaces.first()?;
+        let mut bar = row()
+            .id("workspace-family")
+            .role(Role::TabList)
+            .aria_label("Workspace and its forks")
+            .h(px(40.))
+            .pt(px(8.))
+            .gap(px(4.))
+            .flex_none()
+            .overflow_x_scroll();
+        for space in spaces {
+            let active = space.id == id;
+            let fork = !space.parent.is_empty();
+            let label = if fork && root.id != space.id {
+                short_name(space, root)
+            } else {
+                space.name.clone()
+            };
+            let (color, status) = dot(
+                space,
+                space
+                    .overview
+                    .as_ref()
+                    .and_then(|o| o.activity)
+                    .unwrap_or(Tone::Idle),
+                p,
+            );
+            let title = format!("{} · {status}", space.name);
+            let dest = format!("/workspaces/{}", space.id);
+            bar = bar.child(
+                button(
+                    format!("workspace-tab-{}", space.id),
+                    title.clone(),
+                    p,
+                    cx,
+                    move |t, _, _| {
+                        if !active {
+                            t.visit(dest.clone())
+                        }
+                    },
+                )
+                .role(Role::Tab)
+                .aria_selected(active)
+                .h(px(if active { 32. } else { 28. }))
+                .flex_none()
+                .max_w(px(192.))
+                .px(px(12.))
+                .gap(px(6.))
+                .when(active, |d| {
+                    d.rounded_t(px(6.))
+                        .border_1()
+                        .border_b_0()
+                        .border_color(rgb(p.line))
+                        .bg(rgb(p.stage))
+                })
+                .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+                .when(fork, |d| d.child(icon(icons::FORK, 12., p.muted)))
+                .child(
+                    text(label, 12., 16., if active { p.ink } else { p.quiet })
+                        .truncate()
+                        .when(active, |d| d.font_weight(FontWeight::SEMIBOLD)),
+                )
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(title.clone(), p)).into()),
+            );
+        }
+        if root.parent.is_empty() {
+            let id = root.id.clone();
+            bar = bar.child(
+                button(
+                    "new-fork-tab",
+                    format!("Fork {}", root.name),
+                    p,
+                    cx,
+                    move |t, _, cx| t.fork_from_tab(&id, cx),
+                )
+                .size(px(28.))
+                .justify_center()
+                .child(icon(ui::icons::ADD, 14., p.muted)),
+            );
+        }
+        Some(bar)
+    }
+}
+
 fn member_path(w: &Space, task: Option<&Task>) -> String {
     if let Some(t) = task {
         return format!("/workspaces/{}/tasks/{}", w.id, t.key.id);
@@ -237,26 +520,7 @@ impl Desktop {
                     .as_ref()
                     .and_then(|o| o.activity)
                     .unwrap_or(children[0].2);
-                let dot = match activity {
-                    _ if parent.asking || activity == Tone::Pending => 0xfdc700,
-                    Tone::Blocked | Tone::Stalled => 0xfb2c36,
-                    Tone::Ongoing if !parent.connected => 0xfb2c36,
-                    Tone::Ongoing => 0x00c950,
-                    _ if parent.connected => {
-                        if self.dark {
-                            0x05df72
-                        } else {
-                            0x00c950
-                        }
-                    }
-                    _ => {
-                        if self.dark {
-                            0x52525c
-                        } else {
-                            p.rail
-                        }
-                    }
-                };
+                let (dot, status) = dot(parent, activity, p);
                 let leader = div()
                     .relative()
                     .size(px(12.))
@@ -270,7 +534,11 @@ impl Desktop {
                             .rounded_full()
                             .border_2()
                             .border_color(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
-                            .bg(rgb(dot)),
+                            .bg(rgb(dot))
+                            .id(format!("dot-{id}"))
+                            .role(Role::Status)
+                            .aria_label(status)
+                            .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into(), p)).into()),
                     );
                 let header = WorkspaceRow {
                     name: &name,
@@ -294,6 +562,15 @@ impl Desktop {
                 .when(parent.queued > 0, |d| {
                     d.child(
                         ui::rows::badge(parent.queued, p)
+                            .id(format!("queued-{id}"))
+                            .aria_label(format!("{} queued for the agent", parent.queued))
+                            .tooltip({
+                                let n = parent.queued;
+                                move |_, cx| {
+                                    cx.new(|_| Tooltip(format!("{n} queued for the agent"), p))
+                                        .into()
+                                }
+                            })
                             .when(phone && !team_mode, |d| d.mr(px(20.)))
                             .when(!phone && !team_mode, |d| {
                                 d.group_hover("workspace-row", |s| s.opacity(0.))
@@ -365,12 +642,9 @@ impl Desktop {
                 }
                 let path = member_path(w, *task);
                 let fork = w.id != parent.id;
-                let label = sidebar_name(&w.name);
+                let label = short_name(w, parent);
                 let member = MemberRow {
-                    name: label
-                        .strip_prefix(&format!("{name}-"))
-                        .filter(|v| !v.is_empty())
-                        .unwrap_or(&label),
+                    name: &label,
                     task: task.map_or("", |t| &t.title),
                     tone: *tone,
                     queued: if fork { w.queued } else { 0 },

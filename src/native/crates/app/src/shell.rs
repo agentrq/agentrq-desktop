@@ -835,19 +835,8 @@ impl Desktop {
                 "Switch machine"
             }
             Popup::New | Popup::Workspaces => {
-                for space in &self.board.spaces {
-                    let suffix = if popup == Popup::New {
-                        "/tasks/new"
-                    } else {
-                        ""
-                    };
-                    links.push((
-                        space.name.clone(),
-                        format!("/workspaces/{}{suffix}", space.id),
-                    ));
-                }
                 if popup == Popup::New {
-                    "Choose a workspace for the new task"
+                    "New task in workspace"
                 } else {
                     "Switch workspace"
                 }
@@ -880,6 +869,35 @@ impl Desktop {
                         *paths.borrow_mut() = routes;
                         let _ = picker.update(cx, |picker, cx| {
                             picker.results(labels, format!("No machine matches “{q}”."), cx)
+                        });
+                    }
+                },
+            )
+            .detach();
+        }
+        if matches!(popup, Popup::New | Popup::Workspaces) {
+            let new = popup == Popup::New;
+            overlay.update(cx, |menu, cx| {
+                sidebar::populate(&self.board, "", new, p, menu, &mut paths.borrow_mut(), cx)
+            });
+            let field = overlay.read(cx).search_field().unwrap().clone();
+            let picker = overlay.downgrade();
+            let paths = paths.clone();
+            cx.subscribe(
+                &field,
+                move |this, field, event: &ui::editor::EditorEvent, cx| {
+                    if matches!(event, ui::editor::EditorEvent::Changed) {
+                        let value = field.read(cx).value().to_owned();
+                        let _ = picker.update(cx, |menu, cx| {
+                            sidebar::populate(
+                                &this.board,
+                                &value,
+                                new,
+                                p,
+                                menu,
+                                &mut paths.borrow_mut(),
+                                cx,
+                            )
                         });
                     }
                 },
@@ -1482,6 +1500,14 @@ impl Render for Desktop {
                 page = column()
                     .size_full()
                     .child(banner)
+                    .child(page.flex_1().min_h_0());
+            }
+            if cfg!(target_os = "macos")
+                && let Some(tabs) = self.workspace_tabs(p, cx)
+            {
+                page = column()
+                    .size_full()
+                    .child(tabs)
                     .child(page.flex_1().min_h_0());
             }
             if !compact && route.chat.is_some() {

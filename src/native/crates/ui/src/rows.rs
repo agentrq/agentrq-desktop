@@ -646,7 +646,17 @@ impl MemberRow<'_> {
                     },
                     color,
                 ))
-                .when(self.queued > 0, |d| d.child(badge(self.queued, p)))
+                .when(self.queued > 0, |d| {
+                    let label = format!("{} queued for the agent", self.queued);
+                    d.child(
+                        badge(self.queued, p)
+                            .id("queued")
+                            .aria_label(label.clone())
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| crate::overlay::Tooltip(label.clone())).into()
+                            }),
+                    )
+                })
                 .child(mark),
             )
     }
