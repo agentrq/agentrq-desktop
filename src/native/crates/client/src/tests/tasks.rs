@@ -15,9 +15,9 @@ action!(
 );
 action!(
     counts,
-    get_workspaces_id_tasks_counts("w"),
+    get_workspaces_id_tasks_counts("w").query("withForks", true),
     "GET",
-    "workspaces/w/tasks/counts",
+    "workspaces/w/tasks/counts?withForks=true",
     json!(null),
     json!({"notstarted":2,"scheduled":1,"pending":0})
 );

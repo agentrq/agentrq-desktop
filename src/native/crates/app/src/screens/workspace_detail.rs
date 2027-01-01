@@ -50,6 +50,35 @@ fn scheduled_groups_keep_paused_tasks_and_custom_times() {
     assert_eq!(listed_as("paused", "0 * * * *"), "cron");
     assert_eq!(listed_as("ongoing", ""), "ongoing");
 }
+fn feed_count(counts: &Value, status: &str, filter: &str, loaded: usize) -> usize {
+    let key = match status {
+        "cron" if filter == "scheduled" => return loaded,
+        "cron" => "scheduled",
+        "recent" => "completed",
+        key => key,
+    };
+    counts[key]
+        .as_u64()
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(loaded)
+}
+#[test]
+fn feed_counts_cover_unloaded_pages_and_keep_schedule_buckets_separate() {
+    let counts = json!({"ongoing":5000,"scheduled":19,"completed":200,"pending":0});
+    for (status, filter, loaded, total) in [
+        ("ongoing", "active", 10, 5000),
+        ("ongoing", "active", 20, 5000),
+        ("recent", "active", 3, 200),
+        ("cron", "active", 10, 19),
+        ("cron", "scheduled", 4, 4),
+        ("pending", "pending", 0, 0),
+        ("notstarted", "active", 8, 8),
+    ] {
+        assert_eq!(feed_count(&counts, status, filter, loaded), total)
+    }
+    assert_eq!(feed_count(&Value::Null, "ongoing", "active", 10), 10);
+}
+
 fn sections(filter: &str) -> &'static [(&'static str, &'static str)] {
     match filter {
         "pending" => &[("pending", "pending")],
@@ -86,6 +115,13 @@ async fn read(
         .as_ref()
         .filter(|v| !v.is_empty())
         .unwrap_or(&id);
+    // A page contains at most ten more rows, while the heading covers the
+    // whole family. A failed count must not hide an otherwise readable feed.
+    let counts = r::get_workspaces_id_tasks_counts(parent)
+        .query("withForks", true)
+        .send(&api)
+        .await
+        .ok();
     let mut tasks = Vec::new();
     for (group, status) in sections(&filter) {
         let request = r::get_workspaces_id_tasks(parent)
@@ -112,7 +148,7 @@ async fn read(
     } else {
         None
     };
-    Ok(json!({"workspace":ws,"tasks":tasks,"session":session,"machines":machines}))
+    Ok(json!({"workspace":ws,"tasks":tasks,"session":session,"machines":machines,"counts":counts}))
 }
 fn available(m: &Value) -> bool {
     m["enabled"] == true && m["online"] == true && m["needsConfirmation"] != true
@@ -1119,7 +1155,10 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     .gap(px(12.))
                     .mb(px(if wide { 12. } else { 6. }))
                     .child(caps(title, p.quiet).font_weight(FontWeight::SEMIBOLD))
-                    .child(badge(group.len(), p)),
+                    .child(badge(
+                        feed_count(&data["counts"], status, &filter, group.len()),
+                        p,
+                    )),
             );
             if group.is_empty() {
                 section = section.child(
@@ -1363,7 +1402,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 section.into_any_element()
             }));
             if number == last && status != "recent" && total >= limit && team.is_empty() {
-                section = section.child(chip("Load more", false, p, cx, move |t, _, _| {
+                section = section.child(chip("Load More", false, p, cx, move |t, _, _| {
                     t.work.set("limit", (limit + 10).to_string());
                     t.work.refresh()
                 }))
