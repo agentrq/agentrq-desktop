@@ -8,7 +8,7 @@ use super::child::{Queue, ask};
 use agentrq_desktop_core::side_panel::platform_permissions::{security_origin_url, wk_media_ask};
 use block2::Block;
 use objc2::{
-    Message, msg_send,
+    msg_send,
     rc::Retained,
     runtime::{AnyObject, Imp, Sel},
     sel,
@@ -16,6 +16,27 @@ use objc2::{
 use objc2_foundation::NSString;
 use std::{cell::RefCell, collections::HashMap};
 use wry::WebViewExtMacOS;
+
+/// Whether typing goes to this page: it, or a view inside it, is the window's
+/// first responder.
+pub fn holds_keyboard(view: &AnyObject) -> bool {
+    // SAFETY: both selectors take no arguments and return a borrowed object or
+    // nil. AppKit calls are made on the main thread, which owns every web view.
+    unsafe {
+        let window: *mut AnyObject = msg_send![view, window];
+        let Some(window) = window.as_ref() else {
+            return false;
+        };
+        let mut responder: *mut AnyObject = msg_send![window, firstResponder];
+        while let Some(current) = responder.as_ref() {
+            if std::ptr::eq(current, view) {
+                return true;
+            }
+            responder = msg_send![current, nextResponder];
+        }
+    }
+    false
+}
 
 // Restrict the local key monitor to this web view and its responder chain.
 // The page gets no script bridge, including for private sign-in.
@@ -32,18 +53,10 @@ impl PageKeys {
                 if code == 97
                     && flags & (0x7 << 18) == 0
                     && let Some(view) = view.load()
+                    && holds_keyboard(&view)
                 {
-                    let window: *mut AnyObject = msg_send![&*view, window];
-                    if let Some(window) = window.as_ref() {
-                        let mut responder: *mut AnyObject = msg_send![window, firstResponder];
-                        while let Some(current) = responder.as_ref() {
-                            if std::ptr::eq(current, (&*view as *const _ as *const AnyObject)) {
-                                let _ = tx.send(super::Event::Toolbar);
-                                return std::ptr::null_mut();
-                            }
-                            responder = msg_send![current, nextResponder];
-                        }
-                    }
+                    let _ = tx.send(super::Event::Toolbar);
+                    return std::ptr::null_mut();
                 }
                 event
             });

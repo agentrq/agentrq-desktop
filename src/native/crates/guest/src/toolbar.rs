@@ -249,14 +249,6 @@ impl Panel {
                 .min_w_0()
                 .flex_1()
                 .when(self.invalid, |el| el.border_1().border_color(rgb(0xff6467)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, _| {
-                        if let Some(c) = &this.child {
-                            c.return_focus()
-                        }
-                    }),
-                )
                 .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                     if e.keystroke.key == "enter" {
                         // Otherwise the field takes it as a typed character.
@@ -599,6 +591,7 @@ impl Render for Panel {
             );
         } else {
             let bounds = self.bounds.clone();
+            let page = cx.weak_entity();
             panel = panel.child(
                 canvas(
                     move |b, w, _| {
@@ -614,7 +607,20 @@ impl Render for Panel {
                             .into(),
                         }))
                     },
-                    |_, _, _, _| {},
+                    move |_, _, w, _| {
+                        // A click that arrives here missed the page, which still
+                        // holds the keyboard. Take it back before any control
+                        // consumes the click.
+                        w.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                            if phase.capture() {
+                                let _ = page.update(cx, |this, _| {
+                                    if let Some(c) = &this.child {
+                                        c.return_focus()
+                                    }
+                                });
+                            }
+                        });
+                    },
                 )
                 .w_full()
                 .flex_1(),

@@ -315,6 +315,11 @@ impl Panel {
     pub fn focus_page(&self) {
         self.child.as_ref().unwrap().web.focus().unwrap();
     }
+    #[cfg(all(feature = "preview", target_os = "macos"))]
+    pub fn page_holds_keyboard(&self) -> bool {
+        use wry::WebViewExtMacOS;
+        macos::holds_keyboard(&self.child.as_ref().unwrap().web.webview())
+    }
     pub fn contains_focus(&self, w: &Window, cx: &App) -> bool {
         self.focus.contains_focused(w, cx)
     }

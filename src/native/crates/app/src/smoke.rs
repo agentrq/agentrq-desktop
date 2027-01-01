@@ -212,6 +212,32 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                     }
                     capture(name, cx).await;
                     if name == "browser" {
+                        // A click beside the page brings the keyboard back.
+                        #[cfg(target_os = "macos")]
+                        {
+                            assert!(view!(|_, _, cx| panel.read(cx).page_holds_keyboard()));
+                            cx.update(|w, cx| {
+                                let position = gpui::point(px(8.), px(300.));
+                                w.dispatch_event(
+                                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                        position,
+                                        click_count: 1,
+                                        ..Default::default()
+                                    }),
+                                    cx,
+                                );
+                                w.dispatch_event(
+                                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                        position,
+                                        click_count: 1,
+                                        ..Default::default()
+                                    }),
+                                    cx,
+                                );
+                            })
+                            .unwrap();
+                            assert!(!view!(|_, _, cx| panel.read(cx).page_holds_keyboard()));
+                        }
                         key!("f10");
                         assert!(view!(|d, _, _| d.commands.is_some()));
                         while !view!(|_, _, cx| panel.read(cx).smoke_ready(false)) {
