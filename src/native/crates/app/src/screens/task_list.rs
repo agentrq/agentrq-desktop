@@ -841,57 +841,8 @@ impl Desktop {
                         && this.team().is_empty()
                         && (task.proposal || task.permission.is_some())
                     {
-                        let mut detail = column().gap(px(6.)).pl(px(18.)).pb(px(12.));
-                        let mut actions = row().gap(px(8.));
-                        let mut allow = true;
-                        if let Some(prompt) = &task.permission {
-                            let (preview, can_allow) = permission_preview(prompt, p);
-                            allow = can_allow;
-                            detail = detail.child(preview);
-                            if !allow {
-                                let path = task.key.path("/tasks/pending");
-                                actions = actions.child(review_permission(task, path, p, cx));
-                            }
-                        }
-                        for (label, yes) in [("Allow", true), ("Deny", false)] {
-                            if yes && !allow {
-                                continue;
-                            }
-                            let k = task.key.clone();
-                            let request = task
-                                .permission
-                                .as_ref()
-                                .map(|q| (q.message.clone(), q.request.clone()));
-                            actions = actions.child(
-                                answer(
-                                    format!("{label}-{}", k.id),
-                                    label,
-                                    p,
-                                    cx,
-                                    move |t, _, _| {
-                                        if let Some((id, req)) = &request {
-                                            t.dispatch(Command::Permission(
-                                                k.clone(),
-                                                id.clone(),
-                                                req.clone(),
-                                                yes,
-                                            ))
-                                        } else {
-                                            t.dispatch(Command::Change(
-                                                k.clone(),
-                                                Change::Proposal(yes),
-                                            ))
-                                        }
-                                    },
-                                )
-                                .px(px(12.))
-                                .py(px(6.))
-                                .bg(rgb(if yes { p.ink } else { 0xb42318 }))
-                                .text_color(rgb(if yes { p.stage } else { 0xffffff }))
-                                .child(label),
-                            )
-                        }
-                        section = section.child(detail.child(actions))
+                        section =
+                            section.child(answer_row(task, task.key.path("/tasks/pending"), p, cx))
                     }
                 } else {
                     let title = if status == "pending" {
@@ -1041,7 +992,7 @@ pub(super) const VIEWS: [(&str, &str); 6] = [
     ),
 ];
 
-fn blocker_hint(t: &Task) -> Option<String> {
+pub(super) fn blocker_hint(t: &Task) -> Option<String> {
     if !matches!(t.status.as_str(), "notstarted" | "cron" | "paused") || t.waiting_on <= 0 {
         return None;
     }
@@ -1067,4 +1018,53 @@ fn only_waitable_tasks_show_blockers() {
     assert!(blocker_hint(&t).unwrap().contains("2 tasks"));
     t.status = "completed".into();
     assert_eq!(blocker_hint(&t), None);
+}
+
+pub(super) fn answer_row(task: &Task, path: String, p: Palette, cx: &Context<Desktop>) -> Div {
+    let mut detail = column().gap(px(6.)).pl(px(18.)).pb(px(12.));
+    let mut actions = row().gap(px(8.));
+    let mut allow = true;
+    if let Some(prompt) = &task.permission {
+        let (preview, can_allow) = permission_preview(prompt, p);
+        allow = can_allow;
+        detail = detail.child(preview);
+        if !allow {
+            actions = actions.child(review_permission(task, path, p, cx));
+        }
+    }
+    for (label, yes) in [
+        (
+            if task.permission.is_some() {
+                "Allow"
+            } else {
+                "Assign to agent"
+            },
+            true,
+        ),
+        ("Deny", false),
+    ] {
+        if yes && !allow {
+            continue;
+        }
+        let k = task.key.clone();
+        let request = task
+            .permission
+            .as_ref()
+            .map(|q| (q.message.clone(), q.request.clone()));
+        actions = actions.child(
+            answer(format!("{label}-{}", k.id), label, p, cx, move |t, _, _| {
+                if let Some((id, req)) = &request {
+                    t.dispatch(Command::Permission(k.clone(), id.clone(), req.clone(), yes))
+                } else {
+                    t.dispatch(Command::Change(k.clone(), Change::Proposal(yes)))
+                }
+            })
+            .px(px(12.))
+            .py(px(6.))
+            .bg(rgb(if yes { p.ink } else { 0xb42318 }))
+            .text_color(rgb(if yes { p.stage } else { 0xffffff }))
+            .child(label),
+        )
+    }
+    detail.child(actions)
 }

@@ -17,6 +17,38 @@ pub(super) fn active(path: &str) -> &str {
         }
     }
 }
+const FREQUENCIES: [(&str, &str); 7] = [
+    ("*/15 * * * *", "Every 15 mins"),
+    ("*/30 * * * *", "Every 30 mins"),
+    ("0 * * * *", "Hourly"),
+    ("0 0 * * *", "Daily"),
+    ("0 0 * * 0", "Weekly"),
+    ("0 0 1 * *", "Monthly"),
+    ("", "Other"),
+];
+fn frequency(schedule: &str) -> usize {
+    FREQUENCIES
+        .iter()
+        .position(|(expr, _)| *expr == schedule)
+        .unwrap_or(FREQUENCIES.len() - 1)
+}
+fn listed_as<'a>(status: &'a str, schedule: &str) -> &'a str {
+    match status {
+        "paused" if schedule.is_empty() => "notstarted",
+        "paused" => "cron",
+        _ => status,
+    }
+}
+#[test]
+fn scheduled_groups_keep_paused_tasks_and_custom_times() {
+    for (i, (expr, _)) in FREQUENCIES.iter().enumerate() {
+        assert_eq!(frequency(expr), i)
+    }
+    assert_eq!(frequency("15 8 * * *"), 6);
+    assert_eq!(listed_as("paused", ""), "notstarted");
+    assert_eq!(listed_as("paused", "0 * * * *"), "cron");
+    assert_eq!(listed_as("ongoing", ""), "ongoing");
+}
 fn sections(filter: &str) -> &'static [(&'static str, &'static str)] {
     match filter {
         "pending" => &[("pending", "pending")],
@@ -1029,9 +1061,11 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .iter()
             .filter(|task| {
                 if status == "pending" {
-                    task.pending || (!t.demo && team.is_empty())
+                    task.pending
                 } else {
-                    allowed.split(',').any(|s| task.status == s)
+                    allowed
+                        .split(',')
+                        .any(|s| listed_as(&task.status, string(detail(task), "cronSchedule")) == s)
                 }
             })
             .collect::<Vec<_>>();
@@ -1047,163 +1081,226 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     group.truncate(3);
                 }
             }
-            "ongoing" => group.sort_by(|a, b| b.order.total_cmp(&a.order)),
+            "ongoing" | "pending" => group.sort_by(|a, b| b.order.total_cmp(&a.order)),
             "notstarted" => group.sort_by(|a, b| a.order.total_cmp(&b.order)),
+            "cron" if filter == "scheduled" => group.sort_by(|a, b| a.order.total_cmp(&b.order)),
             "cron" => group.sort_by_cached_key(|task| scheduled_task_instances::due(detail(task))),
             _ => {}
         }
-        let mut section = column().flex_shrink_0().child(
-            row()
-                .gap(px(12.))
-                .mb(px(6.))
-                .child(
-                    caps(
-                        if status == "recent" {
-                            "Recently Completed"
-                        } else {
-                            label(status)
-                        },
-                        p.quiet,
-                    )
-                    .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(badge(group.len(), p)),
-        );
-        if group.is_empty() {
-            section = section.child(
-                card(p)
-                    .bg(rgba(0))
-                    .shadow_none()
-                    .border_dashed()
-                    .p(px(16.))
-                    .child(hint(
-                        format!("No {} tasks found.", label(status).to_lowercase()),
-                        p,
-                    )),
-            )
-        }
-        let visible = t
-            .sections
-            .rows(format!("workspace-{status}"), group.len(), 40., 0.);
-        section = section.child(visible.render(|index| {
-            let task = group[index];
-            let mut section = column();
-            let key = task.key.clone();
-            let fork = t.board.space(&key.space).filter(|w| !w.parent.is_empty());
-            let path = task_path(&prefix, &key, &task.status, &t.path);
-            let open = t.work.get("row") == key.id;
-            let more = key.id.clone();
-            let picked = (*task).clone();
-            let fork_label = fork.map(|w| {
-                row()
-                    .gap(px(4.))
-                    .child(icon(icons::FORK, 10., p.quiet))
-                    .child(hint(
-                        w.name.rsplit('-').next().unwrap_or("").to_lowercase(),
-                        p,
-                    ))
-            });
-            section = section.child(
-                row()
-                    .id(format!("task-{more}"))
-                    .relative()
-                    .group("workspace-task")
-                    .h(px(if task.status == "cron" || small && fork.is_some() {
-                        48.
-                    } else {
-                        40.
-                    }))
-                    .gap(px(8.))
-                    .child(
-                        button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
-                            t.visit(path.clone())
-                        })
-                        .when(!readonly, |d| {
-                            d.on_mouse_down(
-                                gpui::MouseButton::Right,
-                                cx.listener(move |t, _, _, cx| {
-                                    t.selected = picked.key.clone();
-                                    t.picked = Some(picked.clone());
-                                    t.popup = Some(Popup::Task);
-                                    cx.notify()
-                                }),
-                            )
-                        })
-                        .min_w_0()
-                        .flex_1()
-                        .gap(px(10.))
-                        .child(div().size(px(6.)).rounded_full().bg(rgb(
-                            if task.status == "cron" {
-                                0x22d3ee
-                            } else {
-                                task.tone().color(p)
-                            },
-                        )))
-                        .child(
-                            div()
-                                .flex()
-                                .when(small || task.status == "cron", |d| d.flex_col())
-                                .when(!small && task.status != "cron", |d| {
-                                    d.items_center().gap(px(12.))
-                                })
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    text(
-                                        task.title.clone(),
-                                        13.,
-                                        20.,
-                                        if status == "recent" {
-                                            p.quiet
-                                        } else {
-                                            p.button
-                                        },
-                                    )
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .truncate()
-                                    .when(!small && task.status != "cron", |d| d.flex_1()),
-                                )
-                                .when(task.status == "cron", |d| {
-                                    d.child(text(
-                                        scheduled_task_instances::relative_due(detail(task)),
-                                        9.,
-                                        14.,
-                                        p.quiet,
-                                    ))
-                                })
-                                .children(fork_label),
-                        )
-                        .child(hint(task.age.to_lowercase(), p)),
-                    )
-                    .when(!readonly, |d| {
-                        d.child(
-                            button("more", "Task actions", p, cx, move |t, _, _| {
-                                t.work.set("delete", "");
-                                t.work.set("row", if open { "" } else { &more })
-                            })
-                            .absolute()
-                            .right_0()
-                            .bg(rgb(p.stage))
-                            .p(px(5.))
-                            .opacity(0.)
-                            .group_hover("workspace-task", |d| d.opacity(1.))
-                            .focus_visible(|d| d.opacity(1.))
-                            .child("⋯"),
-                        )
-                    }),
-            );
-            if open && !readonly {
-                section = section.child(menu(task, p, cx))
+        let total = group.len();
+        let groups = if filter == "scheduled" && total > 0 {
+            let mut buckets: [Vec<&Task>; 7] = Default::default();
+            for task in group {
+                buckets[frequency(string(detail(task), "cronSchedule"))].push(task);
             }
-            section.into_any_element()
-        }));
-        if status != "recent" && group.len() >= limit && team.is_empty() {
-            section = section.child(chip("Load more", false, p, cx, move |t, _, _| {
-                t.work.set("limit", (limit + 10).to_string());
-                t.work.refresh()
-            }))
+            buckets
+                .into_iter()
+                .enumerate()
+                .filter(|(_, tasks)| !tasks.is_empty())
+                .map(|(i, tasks)| (FREQUENCIES[i].1, tasks))
+                .collect::<Vec<_>>()
+        } else {
+            let title = match status {
+                "pending" => "Action Required",
+                "recent" => "Recently Completed",
+                _ => label(status),
+            };
+            vec![(title, group)]
+        };
+        let last = groups.len() - 1;
+        for (number, (title, group)) in groups.into_iter().enumerate() {
+            let mut section = column().flex_shrink_0().child(
+                row()
+                    .gap(px(12.))
+                    .mb(px(6.))
+                    .child(caps(title, p.quiet).font_weight(FontWeight::SEMIBOLD))
+                    .child(badge(group.len(), p)),
+            );
+            if group.is_empty() {
+                section = section.child(
+                    card(p)
+                        .bg(rgba(0))
+                        .shadow_none()
+                        .border_dashed()
+                        .p(px(16.))
+                        .child(hint(format!("No {} tasks found.", title.to_lowercase()), p)),
+                )
+            }
+            let visible =
+                t.sections
+                    .rows(format!("workspace-{status}-{number}"), group.len(), 40., 0.);
+            section = section.child(visible.render(|index| {
+                let task = group[index];
+                let mut section = column();
+                let key = task.key.clone();
+                let fork = t.board.space(&key.space).filter(|w| !w.parent.is_empty());
+                let path = task_path(&prefix, &key, &task.status, &t.path);
+                let open = t.work.get("row") == key.id;
+                let review = path.clone();
+                let wait = task_list::blocker_hint(task);
+                let more = key.id.clone();
+                let picked = (*task).clone();
+                let fork_label = fork.map(|w| {
+                    row()
+                        .gap(px(4.))
+                        .child(icon(icons::FORK, 10., p.quiet))
+                        .child(hint(
+                            w.name.rsplit('-').next().unwrap_or("").to_lowercase(),
+                            p,
+                        ))
+                });
+                section = section.child(
+                    row()
+                        .id(format!("task-{more}"))
+                        .relative()
+                        .group("workspace-task")
+                        .h(px(if task.status == "cron" || small && fork.is_some() {
+                            48.
+                        } else {
+                            40.
+                        }))
+                        .gap(px(8.))
+                        .child(
+                            button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
+                                t.visit(path.clone())
+                            })
+                            .when(!readonly, |d| {
+                                d.on_mouse_down(
+                                    gpui::MouseButton::Right,
+                                    cx.listener(move |t, _, _, cx| {
+                                        t.selected = picked.key.clone();
+                                        t.picked = Some(picked.clone());
+                                        t.popup = Some(Popup::Task);
+                                        cx.notify()
+                                    }),
+                                )
+                            })
+                            .min_w_0()
+                            .flex_1()
+                            .gap(px(10.))
+                            .child(div().size(px(6.)).rounded_full().bg(rgb(
+                                if task.status == "cron" {
+                                    0x22d3ee
+                                } else {
+                                    task.tone().color(p)
+                                },
+                            )))
+                            .when(!small && !split, |d| {
+                                d.child(
+                                    div()
+                                        .id("assignee")
+                                        .tooltip(ui::tooltip::title(if task.human {
+                                            "Human"
+                                        } else {
+                                            "Agent"
+                                        }))
+                                        .child(icon(
+                                            if task.human {
+                                                icons::PERSON
+                                            } else {
+                                                icons::AGENT
+                                            },
+                                            14.,
+                                            p.quiet,
+                                        )),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .when(small || task.status == "cron", |d| d.flex_col())
+                                    .when(!small && task.status != "cron", |d| {
+                                        d.items_center().gap(px(12.))
+                                    })
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        text(
+                                            task.title.clone(),
+                                            13.,
+                                            20.,
+                                            if status == "recent" {
+                                                p.quiet
+                                            } else {
+                                                p.button
+                                            },
+                                        )
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .truncate()
+                                        .when(!small && task.status != "cron", |d| d.flex_1()),
+                                    )
+                                    .when(task.status == "cron", |d| {
+                                        d.child(text(
+                                            scheduled_task_instances::relative_due(detail(task)),
+                                            9.,
+                                            14.,
+                                            p.quiet,
+                                        ))
+                                    })
+                                    .when_some(wait, |d, tip| {
+                                        d.child(
+                                            row()
+                                                .id("waiting-on")
+                                                .gap(px(4.))
+                                                .tooltip(ui::tooltip::title(tip))
+                                                .child(icon(icons::WAITING_ICON, 12., p.quiet))
+                                                .child(text(
+                                                    format!("Waiting on {}", task.waiting_on),
+                                                    10.,
+                                                    15.,
+                                                    p.quiet,
+                                                )),
+                                        )
+                                    })
+                                    .when(task.status == "paused", |d| {
+                                        d.child(text(
+                                            "PAUSED",
+                                            9.,
+                                            13.5,
+                                            if t.dark { 0xff8904 } else { 0xf54900 },
+                                        ))
+                                    })
+                                    .children(fork_label),
+                            )
+                            .child(hint(task.age.to_lowercase(), p)),
+                        )
+                        .when(!readonly, |d| {
+                            d.child(
+                                button("more", "Task actions", p, cx, move |t, _, _| {
+                                    t.work.set("delete", "");
+                                    t.work.set("row", if open { "" } else { &more })
+                                })
+                                .absolute()
+                                .right_0()
+                                .bg(rgb(p.stage))
+                                .p(px(5.))
+                                .opacity(0.)
+                                .group_hover("workspace-task", |d| d.opacity(1.))
+                                .focus_visible(|d| d.opacity(1.))
+                                .child("⋯"),
+                            )
+                        }),
+                );
+                if status == "pending"
+                    && !readonly
+                    && (task.proposal || task.permission.is_some())
+                    && t.board.space(&task.key.space).is_some_and(|w| w.connected)
+                {
+                    section = section.child(task_list::answer_row(task, review, p, cx));
+                }
+                if open && !readonly {
+                    section = section.child(menu(task, p, cx))
+                }
+                section.into_any_element()
+            }));
+            if number == last && status != "recent" && total >= limit && team.is_empty() {
+                section = section.child(chip("Load more", false, p, cx, move |t, _, _| {
+                    t.work.set("limit", (limit + 10).to_string());
+                    t.work.refresh()
+                }))
+            }
+            feed = feed.child(section)
         }
-        feed = feed.child(section)
     }
     if !split {
         return page.child(feed);
