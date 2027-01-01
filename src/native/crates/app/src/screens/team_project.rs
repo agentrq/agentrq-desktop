@@ -2164,24 +2164,35 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     },
                 ))
             })
-            .child(p.action(
-                Action::Danger,
-                false,
-                "Delete project",
-                cx,
-                move |p, _, cx| {
-                    if p.mode == "delete" {
-                        p.run(
-                            request!(
-                                r::delete_teams_team_projects_id(&p.segment(2), &p.segment(4))
-                                    .query("version", version)
-                            ),
-                            |p, _, cx| p.go(&format!("/teams/{}/projects", p.segment(2)), cx),
-                            cx,
-                        )
-                    }
-                },
-            ));
+            .child(
+                Action::Danger
+                    .render(
+                        "submit-form",
+                        "Delete project",
+                        p.p,
+                        p.busy,
+                        cx.listener(move |p, _, _, cx| {
+                            cx.stop_propagation();
+                            if p.mode == "delete" && !p.busy {
+                                p.run(
+                                    request!(
+                                        r::delete_teams_team_projects_id(
+                                            &p.segment(2),
+                                            &p.segment(4)
+                                        )
+                                        .query("version", version)
+                                    ),
+                                    |p, _, cx| {
+                                        p.go(&format!("/teams/{}/projects", p.segment(2)), cx)
+                                    },
+                                    cx,
+                                );
+                                cx.notify()
+                            }
+                        }),
+                    )
+                    .debug_selector(|| "confirmation-submit".into()),
+            );
         p.question.set(Some((
             "Delete project",
             prompt.render(
