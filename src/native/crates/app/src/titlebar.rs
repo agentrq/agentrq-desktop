@@ -187,7 +187,10 @@ impl Desktop {
                 .iter()
                 .position(|t| Some(t.id.as_str()) == current)
                 .unwrap();
-            let key = (family[active].id.clone(), active, width - left);
+            // Keep the 80 pt traffic-light inset fixed while scrolling. The
+            // other end reserves three 28 pt controls, their gaps and padding.
+            let strip_width = (width - left - px(3. * (28. + 12.) + 12.)).max(px(0.));
+            let key = (family[active].id.clone(), active, strip_width);
             if self.titlebar.active.as_ref() != Some(&key) {
                 self.titlebar.scroll.scroll_to_item(active);
                 self.titlebar.active = Some(key);
@@ -204,6 +207,7 @@ impl Desktop {
                 .aria_label("Workspace and its forks")
                 .min_w_0()
                 .overflow_x_scroll()
+                .overflow_y_hidden()
                 .track_scroll(&self.titlebar.scroll)
                 .gap(px(4.))
                 .items_end()
@@ -238,7 +242,7 @@ impl Desktop {
                     scroll.scroll_to_item(index);
                     w.refresh();
                 })
-                .max_w(px(192.))
+                .max_w(px(192.).min(strip_width))
                 .px(px(12.))
                 .gap(px(6.))
                 .text_color(rgb(ink))
@@ -592,6 +596,37 @@ mod tests {
         assert_eq!(lone.len(), 1);
         assert!(lone[0].fork && lone[0].title.ends_with("Agent Offline"));
         assert_eq!(lone[0].label, "observatory-2");
+    }
+
+    #[gpui::test]
+    fn narrow_tabs_keep_the_open_fork_between_window_controls(cx: &mut gpui::TestAppContext) {
+        let (app, cx) = cx.add_window_view(|_, _| {
+            let mut t = Desktop::new("/tasks/active/w3/t3".into(), true, false);
+            t.titlebar.mac = true;
+            t.board
+                .spaces
+                .iter_mut()
+                .find(|s| s.id == "w3")
+                .unwrap()
+                .name = "Observatory-West-with-a-very-long-workspace-name".into();
+            t
+        });
+        for width in [420., 360., 420.] {
+            cx.simulate_resize(gpui::size(px(width), px(680.)));
+            cx.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                let bar = &app.read(cx).titlebar;
+                let scroll = &bar.scroll;
+                let strip = scroll.bounds();
+                let active = scroll
+                    .bounds_for_item(bar.active.as_ref().unwrap().1)
+                    .unwrap();
+                assert!(strip.left() >= gpui::px(80.));
+                assert!(strip.right() <= px(width - 132.));
+                assert!(active.left() + scroll.offset().x >= strip.left());
+                assert!(active.right() + scroll.offset().x <= strip.right());
+            });
+        }
     }
 
     #[gpui::test]
