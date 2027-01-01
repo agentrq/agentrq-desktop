@@ -52,6 +52,7 @@ pub use sign_in::{CANCELLED, NO_ACCOUNT, Outcome, SIGNUPS_OFF, SignIn};
 mod file_bar;
 mod toolbar;
 pub use file_bar::FileBar;
+pub use toolbar::resize_grip;
 #[cfg(target_os = "windows")]
 mod windows;
 use agentrq_desktop_core::side_panel::{

@@ -13,6 +13,27 @@ use wry::dpi::{PhysicalPosition, PhysicalSize};
 fn row() -> Div {
     div().flex().items_center().gap(px(4.))
 }
+fn divider_color(p: Palette) -> u32 {
+    // The desktop divider uses zinc-700 on every platform. Keep contrast overrides.
+    if p.rail == ui::theme::DARK.rail {
+        0x3f3f47
+    } else {
+        p.rail
+    }
+}
+
+/// Shared by the Pano and browser dividers inside their panel-divider hover group.
+pub fn resize_grip(p: Palette, dragging: bool) -> Div {
+    div()
+        .w(px(4.))
+        .h(px(40.))
+        .rounded_full()
+        .bg(rgb(if dragging { p.quiet } else { divider_color(p) }))
+        .when(!dragging, |d| {
+            d.group_hover("panel-divider", move |s| s.bg(rgb(p.muted)))
+        })
+}
+
 fn button(
     label: &'static str,
     svg: &'static str,
@@ -605,23 +626,14 @@ impl Render for Panel {
                                 .w(px(1.))
                                 .when(self.drag_origin.is_some(), |d| d.bg(rgb(p.muted)))
                                 .when(self.drag_origin.is_none(), |d| {
-                                    d.group_hover("panel-divider", move |s| s.bg(rgb(p.rail)))
+                                    d.group_hover("panel-divider", move |s| {
+                                        s.bg(rgb(divider_color(p)))
+                                    })
                                 }),
                         )
                         .child(
-                            div()
-                                .debug_selector(|| "panel-grip".into())
-                                .w(px(4.))
-                                .h(px(40.))
-                                .rounded_full()
-                                .bg(rgb(if self.drag_origin.is_some() {
-                                    p.quiet
-                                } else {
-                                    p.rail
-                                }))
-                                .when(self.drag_origin.is_none(), |d| {
-                                    d.group_hover("panel-divider", move |s| s.bg(rgb(p.muted)))
-                                }),
+                            resize_grip(p, self.drag_origin.is_some())
+                                .debug_selector(|| "panel-grip".into()),
                         )
                         .on_mouse_down(
                             MouseButton::Left,

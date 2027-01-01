@@ -275,6 +275,7 @@ impl Desktop {
         let room = ui::scale::units(w.viewport_size().width);
         let handle = row()
             .id("chat-splitter")
+            .group("panel-divider")
             .role(Role::Slider)
             .aria_label("Resize the chat")
             .aria_numeric_value(width as f64)
@@ -310,12 +311,8 @@ impl Desktop {
             .cursor_col_resize()
             .tooltip(ui::tooltip::title("Drag to resize · double-click to reset"))
             .child(
-                div()
-                    .debug_selector(|| "chat-grip".into())
-                    .w(px(4.))
-                    .h(px(40.))
-                    .rounded_full()
-                    .bg(rgb(p.rail)),
+                guest::resize_grip(p, self.pages.sizing_chat.is_some())
+                    .debug_selector(|| "chat-grip".into()),
             )
             .on_mouse_down(
                 MouseButton::Left,
