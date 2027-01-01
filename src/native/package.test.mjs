@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import test from 'node:test'
-import { macProcesses } from './scripts/smoke-processes.mjs'
+import { macProcesses, socketTicks } from './scripts/smoke-processes.mjs'
 import { licenses } from './scripts/licenses.mjs'
 import { packagePlan, phases, previewConfig, stageBundle, windowsResource } from './package.mjs'
 
@@ -134,4 +134,15 @@ test('Mac shutdown checks every observed PID, even if a different page opened la
   assert.deepEqual(sample([gpu]), [gpu])
   assert.deepEqual(sample([desktop, page, gpu, other], true), [page, gpu])
   assert.deepEqual(sample([other], true), [])
+})
+
+test('socket probe counts sends, including split and coalesced frames', () => {
+  const events = []
+  const read = socketTicks(n => events.push(n), () => events.push('closed'))
+  const frame = Buffer.from([0x81, 0x82, 1, 2, 3, 4, 49 ^ 1, 50 ^ 2])
+  read(frame.subarray(0, 3))
+  assert.deepEqual(events, [])
+  read(Buffer.concat([frame.subarray(3), frame, Buffer.from([0x88, 0x80, 0, 0, 0, 0])]))
+  assert.deepEqual(events, [12, 12, 'closed'])
+  assert.throws(() => socketTicks(() => {}, () => {})(Buffer.from([0x81, 1])))
 })

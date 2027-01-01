@@ -4,7 +4,7 @@
 
 // Run outside the application so an abort, early exit or stalled UI fails CI.
 import assert from 'node:assert/strict'
-import { macProcesses } from './scripts/smoke-processes.mjs'
+import { macProcesses, socketTicks } from './scripts/smoke-processes.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -39,9 +39,9 @@ const focus = new Set()
 // Prove each page is active first. Its close marker is written by the UI
 // thread immediately after dropping the engine, before any process sampling.
 const probes = {
-  timer: "setInterval(() => fetch('/tick/timer', {cache:'no-store'}), 250)",
+  timer: "setInterval(() => fetch('/tick/timer?' + Date.now(), {cache:'no-store'}), 250)",
   socket: `const ws = new WebSocket('ws://' + location.host + '/live')
-    ws.onopen = () => setInterval(() => ws.send('tick'), 250)`,
+    ws.onopen = () => setInterval(() => ws.send(String(Date.now())), 250)`,
   audio: `const ctx = new AudioContext(), tone = ctx.createOscillator(), gain = ctx.createGain()
     gain.gain.value = 0.01
     tone.connect(gain).connect(ctx.destination)
@@ -51,20 +51,32 @@ const probes = {
     setInterval(() => {
       if (ctx.state === 'running' && ctx.currentTime > last) {
         last = ctx.currentTime
-        fetch('/tick/audio', {cache:'no-store'})
+        fetch('/tick/audio?' + Date.now(), {cache:'no-store'})
       }
     }, 250)`
 }
 const ticks = new Map()
 const late = new Set()
 let connected = false
-function tick(name) {
-  if (existsSync(name + '.closed')) late.add(name)
+// Synchronous screenshots can delay delivery on the test server. Compare
+// the time the page sent the probe, and reject all traffic after teardown.
+const gone = new Set()
+function tick(name, sent) {
+  const received = Date.now()
+  assert(Number.isSafeInteger(sent) && sent > 0)
+  const marker = name + '.closed'
+  const closed = existsSync(marker) ? Number(readFileSync(marker, 'utf8')) : null
+  log(name + ' sent=' + sent + ' received=' + received + ' closed=' + closed + '\n')
+  if (gone.has(name) || (closed !== null && sent >= closed)) late.add(name)
   ticks.set(name, (ticks.get(name) || 0) + 1)
 }
 const server = createServer(async (req, res) => {
   const path = req.url
   log(req.method + ' ' + path + '\n')
+  if (path.startsWith('/tick/')) {
+    const [name, sent] = path.slice(6).split('?')
+    tick(name, Number(sent))
+  }
   let body = ''
   for await (const chunk of req) body += chunk
   if (path === '/focus' || path === '/blur' || path === '/input') focus.add(path)
@@ -73,7 +85,6 @@ const server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'text/html')
     return res.end(`<h1>${probe}</h1><script>${probes[probe]}</script>`)
   }
-  if (path.startsWith('/tick/')) tick(path.slice(6))
   if (path === '/browser' || path === '/provider') {
     res.setHeader('Content-Type', 'text/html')
     return res.end(path === '/browser' ? `<h1>Side panel</h1><input autofocus>
@@ -114,10 +125,7 @@ server.on('upgrade', (req, socket) => {
     '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
   connected = true
-  socket.on('data', bytes => {
-    if ((bytes[0] & 15) === 8) return socket.end(Buffer.from([0x88, 0]))
-    tick('socket')
-  })
+  socket.on('data', socketTicks(sent => tick('socket', sent), () => socket.end(Buffer.from([0x88, 0]))))
   socket.on('error', err => log(err.message + '\n'))
   socket.on('close', () => { connected = false })
 })
@@ -195,6 +203,8 @@ try {
           if (name.startsWith('after-') || name === 'provider') {
             await sleep(1500)
             await drained(sample, name)
+            gone.add(name.slice('after-'.length))
+            log(name + ' drained=' + Date.now() + '\n')
             assert(!connected, 'WebSocket survived close')
             assert.deepEqual([...late], [], 'activity after close')
             log('released ' + name + ' ' + JSON.stringify(Object.fromEntries(ticks)) + '\n')

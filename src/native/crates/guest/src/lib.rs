@@ -264,7 +264,12 @@ impl Panel {
             return;
         }
         self.dismiss();
-        self.child = None;
+        // Focus changes and removal from the view hierarchy can autorelease
+        // references to the page. Drain them before announcing Closed.
+        #[cfg(target_os = "macos")]
+        objc2::rc::autoreleasepool(|_| drop(self.child.take()));
+        #[cfg(not(target_os = "macos"))]
+        drop(self.child.take());
         self.login.take();
         #[cfg(target_os = "linux")]
         if gtk::is_initialized_main_thread() {

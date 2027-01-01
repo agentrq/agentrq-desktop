@@ -214,8 +214,17 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
                         assert!(view!(|d, _, _| d.commands.is_none()));
                     }
                     view!(|d, _, cx| d.close_guest(cx));
-                    fs::write(format!("{name}.closed"), "closed").unwrap();
+                    let now = || {
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_millis()
+                    };
+                    let closed = now();
+                    fs::write(format!("{name}.closing"), closed.to_string()).unwrap();
+                    fs::rename(format!("{name}.closing"), format!("{name}.closed")).unwrap();
                     released(cx).await;
+                    eprintln!("{name} closed={closed} released={}", now());
                     capture(&format!("after-{name}"), cx).await;
                 }
                 // Leave room on a 1024x768 runner for the title bar, menu and dock.
