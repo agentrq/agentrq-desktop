@@ -288,6 +288,9 @@ impl Desktop {
                         cx.notify()
                     }),
                 )
+                .when(parent.asking, |d| {
+                    d.aria_label(format!("{name}, Waiting for you in its terminal"))
+                })
                 .when(parent.queued > 0, |d| {
                     d.child(
                         ui::rows::badge(parent.queued, p)
@@ -395,6 +398,18 @@ impl Desktop {
                         cx.notify()
                     }),
                 )
+                .when(w.asking, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .id(format!("asking-{}", w.id))
+                            .role(Role::Status)
+                            .aria_label(format!(
+                                "{label}, {}, Waiting for you in its terminal",
+                                task.map_or("", |t| &t.title)
+                            )),
+                    )
+                })
                 .mt(px(0.));
                 let member = if team_mode {
                     member

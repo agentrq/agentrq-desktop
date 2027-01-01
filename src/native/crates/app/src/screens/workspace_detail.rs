@@ -319,6 +319,9 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .unwrap_or_else(|| space.map_or("", |s| s.parent.as_str()));
     let root = if parent.is_empty() { &id } else { parent };
     let connected = space.map_or(ws["agentConnected"] == true, |s| s.connected);
+    let asking = team.is_empty() && space.map_or(ws["agentAsking"] == true, |s| s.asking);
+    let question = asking && !t.work.task_question(&id);
+    t.watch_terminal(&id, false, question, team.is_empty() && !connected, cx);
     let name = ws["name"]
         .as_str()
         .unwrap_or_else(|| space.map_or(id.as_str(), |s| s.name.as_str()));
@@ -333,11 +336,27 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .gap(px(12.))
         .min_w_0()
         .flex_1()
-        .child(div().size(px(10.)).rounded_full().bg(rgb(if connected {
-            0x00c950
-        } else {
-            p.muted
-        })))
+        .child(
+            div()
+                .size(px(10.))
+                .rounded_full()
+                .id("workspace-status")
+                .role(Role::Status)
+                .aria_label(if asking {
+                    "Waiting for you in its terminal"
+                } else if connected {
+                    "Agent Online"
+                } else {
+                    "Agent Offline"
+                })
+                .bg(rgb(if asking {
+                    p.pending
+                } else if connected {
+                    0x00c950
+                } else {
+                    p.muted
+                })),
+        )
         .child(heading(name.to_lowercase(), small, p));
     if !parent.is_empty() {
         title = title.child(link("Parent", &home, p, cx))
@@ -489,8 +508,24 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 .child(launcher(t, &id, &data, p, cx)),
         );
     }
-    if let Some(sid) = data["session"]["id"].as_str() {
+    if question {
+        page = page.child(
+            t.question_row("Claude Code", None, small, p, cx)
+                .px(px(12.))
+                .py(px(8.))
+                .border_b_1()
+                .border_color(rgb(if t.dark { 0x733e0a } else { 0xfff085 }))
+                .bg(if t.dark {
+                    rgba(0x4320044d)
+                } else {
+                    rgba(0xfefce8ff)
+                }),
+        );
+    } else if let Some(sid) = data["session"]["id"].as_str().filter(|s| !s.is_empty()) {
         page = page.child(link("Open terminal", format!("/sessions/{sid}"), p, cx))
+    }
+    if !connected && !question {
+        page = page.children(terminal_text::last_screen(t, p, cx));
     }
     let mut feed = scroll(&t.path)
         .track_scroll(t.scrolls.entry(t.path.clone()).or_default())

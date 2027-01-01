@@ -35,6 +35,8 @@ mod skills;
 mod task_form;
 #[path = "team_analytics.rs"]
 mod team_analytics;
+#[path = "task_detail/terminal_text.rs"]
+mod terminal_text;
 #[path = "workspace_analytics.rs"]
 mod workspace_analytics;
 #[path = "workspace_detail.rs"]
@@ -46,6 +48,7 @@ mod workspace_settings;
 
 #[derive(Default)]
 pub(super) struct Pages {
+    terminals: [terminal_text::TerminalText; 2],
     form_size: task_form::FormSize,
     stack: bool,
     compact: bool,
@@ -72,7 +75,11 @@ fn base(path: &str) -> &str {
         .trim_end_matches('/')
 }
 impl Pages {
+    pub(super) fn task_question(&self, id: &str) -> bool {
+        self.terminals[1].asking(id)
+    }
     pub(super) fn leave(&mut self) {
+        self.terminals = Default::default();
         self.set("confirm", "");
         self.refresh();
         self.route.clear();

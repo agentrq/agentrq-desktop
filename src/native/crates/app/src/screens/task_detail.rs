@@ -12,6 +12,28 @@ mod minimap;
 #[path = "task_detail/plan.rs"]
 mod plan;
 
+fn waiting_for_terminal(board: &Board, key: &Key, thread: &Thread) -> bool {
+    board.space(&key.space).is_some_and(|s| {
+        s.asking && s.connected && (!s.supports_stop || thread.turn_active(true, s.ends_turns))
+    }) && board
+        .task(key)
+        .is_some_and(|t| t.status == "ongoing" && !t.human)
+}
+#[test]
+fn terminal_question_is_for_the_active_agent_only() {
+    let mut board = Board::demo();
+    let key = board.tasks[3].key.clone();
+    let thread = Thread::default();
+    assert!(waiting_for_terminal(&board, &key, &thread));
+    board.tasks[3].human = true;
+    assert!(!waiting_for_terminal(&board, &key, &thread));
+    board.tasks[3].human = false;
+    board.spaces[3].connected = false;
+    assert!(!waiting_for_terminal(&board, &key, &thread));
+    board.spaces[3].connected = true;
+    board.spaces[3].asking = false;
+    assert!(!waiting_for_terminal(&board, &key, &thread));
+}
 struct Tip(String, Palette);
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -169,6 +191,10 @@ impl Desktop {
                 Thread::default()
             }
         });
+        let asking =
+            self.connection.team_id.is_empty() && waiting_for_terminal(&self.board, &key, thread);
+        self.watch_terminal(&key.space, true, asking, false, cx);
+        let thread = self.threads.get_mut(&key).unwrap();
         let field = thread
             .editor
             .get_or_insert_with(|| {
@@ -246,17 +272,18 @@ impl Desktop {
             });
         }
         if !thread.ticking
-            && thread
-                .messages
-                .first()
-                .and_then(|m| m.metadata["transitions"].as_array())
-                .is_some_and(|a| !a.is_empty())
+            && (asking
+                || thread
+                    .messages
+                    .first()
+                    .and_then(|m| m.metadata["transitions"].as_array())
+                    .is_some_and(|a| !a.is_empty()))
         {
             thread.ticking = true;
             let k = key.clone();
             cx.spawn(async move |app, cx| {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_secs(15))
+                    .timer(std::time::Duration::from_secs(if asking { 1 } else { 15 }))
                     .await;
                 let _ = app.update(cx, |d, cx| {
                     if let Some(t) = d.threads.get_mut(&k) {
@@ -684,6 +711,52 @@ impl Desktop {
             .when(narrow && has_map, |d| d.pr(px(4.)))
             .w_full();
         let Some(m) = thread.messages.get(i) else {
+            if self.work.task_question(&key.space) {
+                let chosen = self
+                    .board
+                    .task(key)
+                    .map(|t| t.chosen.as_str())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        thread
+                            .messages
+                            .iter()
+                            .rev()
+                            .filter(|m| !m.mine)
+                            .find_map(|m| m.agent.as_deref())
+                    })
+                    .unwrap_or("Agent");
+                let agent = self
+                    .board
+                    .space(&key.space)
+                    .and_then(|s| {
+                        s.agents
+                            .iter()
+                            .find(|a| a.id == chosen || a.alias == chosen)
+                    })
+                    .map_or(chosen, |a| a.name.as_str());
+                let since = thread.messages.iter().rev().find_map(|m| {
+                    if m.mine {
+                        m.created
+                    } else {
+                        m.metadata["turnStartedAt"]
+                            .as_str()
+                            .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+                    }
+                });
+                let elapsed = if self.demo {
+                    0
+                } else {
+                    since.map_or(0, |start| {
+                        chrono::Utc::now().timestamp() - start.timestamp()
+                    })
+                };
+                let agent = agent.to_owned();
+                return body.child(
+                    self.question_row(&agent, Some(duration(elapsed)), narrow, p, cx)
+                        .mt(px(4.)),
+                );
+            }
             if replies.can_send && thread.chat.queue.working {
                 body = body.child(
                     text(

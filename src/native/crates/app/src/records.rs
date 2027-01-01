@@ -411,6 +411,7 @@ pub fn message(m: api::Message) -> Message {
     let surface = surface(&meta).or_else(|| crate::questions::form(&meta));
     let card = surface.as_ref().map(Surface::compile);
     Message {
+        agent: m.agent,
         id,
         created: m
             .created_at

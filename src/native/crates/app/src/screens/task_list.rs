@@ -440,11 +440,21 @@ impl Desktop {
                             )
                     };
                     let path = task.key.path(&format!("{}/tasks/{filter}", this.team()));
+                    let waiting =
+                        space.is_some_and(|s| s.asking) && task.status == "ongoing" && !task.human;
+                    let activity = if waiting {
+                        "Waiting for you in its terminal"
+                    } else {
+                        label(status)
+                    };
                     let line = row()
                         .w_full()
                         .h(px(20.))
                         .gap(px(if narrow { 10. } else { 12. }))
-                        .child(ui::rows::task_dot(task.tone(), p))
+                        .child(ui::rows::task_dot(
+                            if waiting { Tone::Pending } else { task.tone() },
+                            p,
+                        ))
                         .when(!narrow, |d| d.child(workspace()))
                         .child(
                             ui::typography::Style::Task
@@ -502,7 +512,7 @@ impl Desktop {
                             // stay with it when the list moves.
                             .id(gpui::SharedString::from(format!("task-row{path}")))
                             .role(Role::ListItem)
-                            .aria_label(format!("{}, {}, {}", task.title, name, label(status)))
+                            .aria_label(format!("{}, {}, {}", task.title, name, activity))
                             .aria_size_of_set(total)
                             .aria_position_in_set(length)
                             .group("task-row")
@@ -513,7 +523,7 @@ impl Desktop {
                                     t.visit(path.clone())
                                 })
                                 .when_some(row_focus, |d, h| d.track_focus(&h))
-                                .aria_description(format!("{name}, {}", label(status)))
+                                .aria_description(format!("{name}, {activity}"))
                                 .on_key_down(navigate)
                                 .flex_col()
                                 .min_w_0()

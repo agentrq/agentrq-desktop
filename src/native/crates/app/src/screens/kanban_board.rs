@@ -1520,7 +1520,16 @@ impl Desktop {
                             .flex_none()
                             .size(px(if narrow { 8. } else { 10. }))
                             .rounded_full()
-                            .bg(rgb(workspace_color(&self.board, id, p))),
+                            .bg(rgb(workspace_color(&self.board, id, p)))
+                            .id("board-workspace-status")
+                            .role(Role::Status)
+                            .aria_label(if space.is_some_and(|s| s.asking) {
+                                "Waiting for you in its terminal"
+                            } else if space.is_some_and(|s| s.connected) {
+                                "Agent Online"
+                            } else {
+                                "Agent Offline"
+                            }),
                     )
                     .child(
                         text(

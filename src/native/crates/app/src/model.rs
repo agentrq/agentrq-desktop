@@ -148,6 +148,7 @@ pub struct Attachment {
 
 #[derive(Default)]
 pub struct Message {
+    pub agent: Option<String>,
     pub created: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub id: String,
     pub request: String,
