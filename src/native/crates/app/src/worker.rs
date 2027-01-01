@@ -28,6 +28,7 @@ pub enum Command {
     Workspace(u64, String, WorkspaceRequest),
     Change(Key, crate::shell::actions::Change),
     Device(serde_json::Value),
+    FindCached(Sender<Option<Vec<r::Task>>>),
     Login(String, String),
     Browser(String, String),
     Activate(String),
@@ -925,6 +926,33 @@ async fn online(
                 }
             }
             Input::Request(cmd) => match cmd {
+                Command::FindCached(reply) => {
+                    let tasks = local
+                        .as_ref()
+                        .filter(|store| {
+                            store
+                                .settings
+                                .preferences
+                                .get("cache")
+                                .is_some_and(|v| v == "true")
+                        })
+                        .map(|store| {
+                            let mut rows: Vec<_> = store
+                                .settings
+                                .preferences
+                                .iter()
+                                .filter(|(k, _)| k.starts_with("task:"))
+                                .filter_map(|(_, v)| {
+                                    serde_json::from_str::<serde_json::Value>(v).ok()
+                                })
+                                .collect();
+                            rows.sort_by_key(|r| std::cmp::Reverse(r["time"].as_i64()));
+                            rows.into_iter()
+                                .filter_map(|r| serde_json::from_value(r).ok())
+                                .collect()
+                        });
+                    let _ = reply.try_send(tasks);
+                }
                 Command::Device(prefs) => {
                     if let Some(local) = &mut local {
                         match device::update(local, prefs) {

@@ -108,6 +108,15 @@ impl Overlay {
     pub fn search_field(&self) -> Option<&Entity<Editor>> {
         self.query.as_ref()
     }
+    /// Results ranked by the caller, including hits in fields not in the label.
+    pub fn results(&mut self, actions: Vec<String>, empty: String, cx: &mut Context<Self>) {
+        self.options.actions = actions;
+        self.options.description = empty;
+        self.matches = (0..self.options.actions.len()).collect();
+        self.active = 0;
+        self.scroll.reset(self.matches.len());
+        cx.notify();
+    }
     /// Keep selection and scroll stable while more matches arrive.
     pub fn append(&mut self, actions: Vec<String>, cx: &mut Context<Self>) {
         let Some(query) = &self.query else { return };
@@ -273,6 +282,11 @@ impl Render for Overlay {
                 .max_h(viewport.height * 0.8),
             _ => card.w((viewport.width - px(32.)).max(px(0.)).min(px(448.))),
         };
+        let empty = if palette && !self.options.description.is_empty() {
+            self.options.description.clone()
+        } else {
+            "No results".into()
+        };
         if let Some(query) = &self.query {
             // No total: it grows while results are still being read, and each
             // change would read the same selection out again. The options
@@ -280,7 +294,7 @@ impl Render for Overlay {
             let status = self
                 .matches
                 .get(self.active)
-                .map_or("No results".into(), |&i| self.options.actions[i].clone());
+                .map_or(empty.clone(), |&i| self.options.actions[i].clone());
             card = card
                 .child(crate::rows::status_message("selection", status, false))
                 .child(div().p(px(12.)).child(query.clone()))
@@ -322,7 +336,7 @@ impl Render for Overlay {
                 d.flex_wrap().justify_end().gap(px(8.)).p(px(16.))
             });
         if palette && self.matches.is_empty() {
-            actions = actions.child(text("No results", 12., 16., p.quiet).p(px(16.)))
+            actions = actions.child(text(empty, 12., 16., p.quiet).p(px(16.)))
         }
         let action = move |this: &mut Self, pos: usize, _: &mut Window, cx: &mut Context<Self>| {
             let i = this.matches[pos];

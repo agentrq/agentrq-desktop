@@ -38,6 +38,8 @@ mod connection;
 use crate::worker::Command;
 #[path = "screens/boards.rs"]
 mod boards;
+#[path = "screens/task_detail/finder.rs"]
+mod finder;
 #[path = "page_url.rs"]
 mod page_url;
 #[path = "sidebar.rs"]
@@ -787,26 +789,8 @@ impl Desktop {
             actions,
         };
         let overlay = cx.new(|cx| Overlay::open(options, p, w, cx));
-        if popup == Popup::Find
-            && !self.demo
-            && self.team().is_empty()
-            && let Some(field) = overlay.read(cx).search_field().cloned()
-        {
-            let mut paths = Some(paths.clone());
-            let picker = overlay.downgrade();
-            cx.subscribe(
-                &field,
-                move |this, field, event: &ui::editor::EditorEvent, cx| {
-                    if matches!(event, ui::editor::EditorEvent::Changed)
-                        && !field.read(cx).value().trim().is_empty()
-                        && let Some(paths) = paths.take()
-                    {
-                        let known = paths.borrow().iter().cloned().collect();
-                        this.search_page(picker.clone(), paths, known, 0, cx);
-                    }
-                },
-            )
-            .detach();
+        if popup == Popup::Find && !self.demo && self.team().is_empty() {
+            self.find_tasks(&overlay, paths.clone(), cx);
         }
         cx.subscribe_in(&overlay, w, move |t, _, event, _, cx| {
             t.commands = None;
@@ -817,63 +801,6 @@ impl Desktop {
         })
         .detach();
         self.commands = Some(overlay);
-    }
-    // The list endpoint has no title/ID search. Read further pages only
-    // after typing, keep just picker labels and links, stop on dismissal.
-    fn search_page(
-        &self,
-        overlay: gpui::WeakEntity<ui::overlay::Overlay>,
-        paths: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
-        mut known: HashSet<String>,
-        offset: usize,
-        cx: &mut Context<Self>,
-    ) {
-        boards::run(
-            self.profile.clone(),
-            cx,
-            move |api| async move {
-                let tasks = client::routes::get_tasks()
-                    .query("offset", offset)
-                    .query("limit", 50)
-                    .send(&api)
-                    .await?
-                    .tasks
-                    .unwrap_or_default();
-                let more = tasks.len() == 50;
-                let rows = tasks
-                    .into_iter()
-                    .filter_map(|task| {
-                        Some((task.workspace_id?, task.id?, task.title.unwrap_or_default()))
-                    })
-                    .collect::<Vec<_>>();
-                Ok((rows, more))
-            },
-            move |this, result, cx| {
-                let Some(menu) = overlay.upgrade() else {
-                    return;
-                };
-                let (rows, more) = match result {
-                    Ok(v) => v,
-                    Err(e) => {
-                        this.toast = Some(e.to_string());
-                        return;
-                    }
-                };
-                let mut actions = Vec::new();
-                for (space, id, title) in rows {
-                    let path = format!("/tasks/active/{space}/{id}");
-                    if known.insert(path.clone()) {
-                        let name = this.board.space(&space).map_or("", |s| s.name.as_str());
-                        actions.push(format!("{title}  ·  {name}  ·  {id}"));
-                        paths.borrow_mut().push(path);
-                    }
-                }
-                menu.update(cx, |m, cx| m.append(actions, cx));
-                if more {
-                    this.search_page(overlay, paths, known, offset + 50, cx);
-                }
-            },
-        );
     }
     fn overlay(
         &self,
