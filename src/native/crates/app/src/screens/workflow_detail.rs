@@ -756,7 +756,7 @@ fn workflow_text(o: &mut Ops, cx: &mut Cx) -> Div {
     );
     let focus = o.p.accent;
     panel.child(line().items_start().gap(px(16.))
-        .child(text("Two spaces per level. Every item is - agent:name or - event:name, alternating: an event is consumed by agents, and each agent may emit one event.",11.,15.5,o.p.muted).flex_1().min_w_0())
+        .child(example(&[("Two spaces per level. Every item is ",false),("- agent:name",true),(" or ",false),("- event:name",true),(", alternating: an event is consumed by agents, and each agent may emit one event.",false)],11.,15.125,o.p.muted).flex_1().min_w_0())
         .child(line().flex_none().child(discard).child(save)))
         .when(!o.error.is_empty() && o.panel.is_empty(), |d|d.child(text(o.error.clone(),12.,18.,0xfb2c36).id("workflow-error").role(Role::Alert).aria_label(o.error.clone())))
         .child(div().id("workflow-source").bg(rgb(o.p.stage)).border_1().border_color(rgb(if o.p.stage == ui::theme::DARK.stage {o.p.rail} else {o.p.line}))
@@ -977,10 +977,33 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     let ends = dead_ends(&o.data);
     if !ends.is_empty() {
         let p = o.p;
-        page = page.child(o.card().py(px(12.)).gap(px(4.))
-            .bg(rgb(if p.stage==ui::theme::DARK.stage {0x18181b} else {0xf9fafb}))
-            .child(ui::rows::tracked("DEAD ENDS",11.,1.1,p.quiet,FontWeight::BOLD))
-            .child(text(format!("Nothing in this workflow consumes {}. That is fine if the run should stop there.", ends.join(", ")),12.,18.,p.quiet)));
+        page = page.child(
+            o.card()
+                .py(px(12.))
+                .gap(px(4.))
+                .bg(rgb(if p.stage == ui::theme::DARK.stage {
+                    0x18181b
+                } else {
+                    0xf9fafb
+                }))
+                .child(ui::rows::tracked(
+                    "DEAD ENDS",
+                    11.,
+                    1.1,
+                    p.quiet,
+                    FontWeight::BOLD,
+                ))
+                .child(example(
+                    &[
+                        ("Nothing in this workflow consumes ", false),
+                        (&ends.join(", "), true),
+                        (". That is fine if the run should stop there.", false),
+                    ],
+                    12.,
+                    16.,
+                    p.quiet,
+                )),
+        );
     }
     page
 }

@@ -32,6 +32,31 @@ const PENCIL: &str = r#"<path stroke-width="2" d="M16.862 4.487l1.687-1.688a1.87
 const BIN: &str = r#"<path stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />"#;
 const PLUS: &str = r#"<path d="M12 4v16m8-8H4" stroke-width="3"/>"#;
 
+/// Shape the examples with their surrounding prose so both wrap as one paragraph.
+fn example(parts: &[(&str, bool)], size: f32, height: f32, color: u32) -> Div {
+    let mut words = String::new();
+    let mut runs = Vec::with_capacity(parts.len());
+    for &(part, code) in parts {
+        words.push_str(part);
+        runs.push(gpui::TextRun {
+            len: part.len(),
+            font: gpui::font(if code {
+                ui::fonts::system_mono()
+            } else {
+                ui::fonts::SANS
+            }),
+            color: rgb(color).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    div()
+        .text_size(px(size))
+        .line_height(px(height))
+        .child(StyledText::new(words).with_runs(runs))
+}
+
 fn col() -> Div {
     div().flex().flex_col().min_w_0()
 }

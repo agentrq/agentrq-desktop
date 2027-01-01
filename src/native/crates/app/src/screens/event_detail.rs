@@ -1013,9 +1013,33 @@ impl Ops {
             }
         }
         if !made && !has_tasks {
-            return rows.child(col().items_center().py(px(50.)).gap(px(4.))
-                .child(text("No runs yet",14.,20.,self.p.ink).font_weight(FontWeight::SEMIBOLD))
-                .child(self.note(if self.key=="V029"{"A run begins when the start event fires; the task each step makes is listed here."}else{"Each time this event fires, what its triggers make is listed here. A hook fires it when its service calls; an agent fires it with workspace publishEvent."}).line_height(px(20.)).text_center().max_w(px(448.))));
+            let message = if self.key == "V029" {
+                self.note("A run begins when the start event fires; the task each step makes is listed here.")
+            } else {
+                example(
+                    &[
+                        (
+                            "Each time this event fires, what its triggers make is listed here. A hook fires it when its service calls; an agent fires it with ",
+                            false,
+                        ),
+                        ("workspace publishEvent", true),
+                        (".", false),
+                    ],
+                    12.,
+                    20.,
+                    self.p.quiet,
+                )
+            };
+            return rows.child(
+                col()
+                    .items_center()
+                    .py(px(50.))
+                    .gap(px(4.))
+                    .child(
+                        text("No runs yet", 14., 20., self.p.ink).font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(message.line_height(px(20.)).text_center().max_w(px(448.))),
+            );
         }
         rows
     }
