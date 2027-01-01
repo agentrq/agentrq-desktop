@@ -4,7 +4,7 @@
 
 //! V013. The scope of a board and the workspace that owns a card can differ.
 use super::*;
-use gpui::{MouseButton, Render};
+use gpui::{AnimationExt, MouseButton, Render};
 use ui::editor::{Editor, Mode};
 
 const LANES: [(&str, &str, u32); 5] = [
@@ -374,6 +374,10 @@ impl Render for Drag {
             .bg(rgb(self.2.hover))
             .rounded(px(12.))
             .shadow(ui::theme::shadow_md())
+            .with_animation("lift", ui::motion::MENU.animation(), |d, t| {
+                d.w(ui::motion::zoom(px(180.), 0.96, t))
+                    .opacity(0.8 + 0.2 * t)
+            })
     }
 }
 impl Desktop {
@@ -546,12 +550,9 @@ impl Desktop {
                 })
                 .collect();
             names.resize(count, String::new());
-            let handle = keyed_list_state(
-                &mut self.lists,
-                &mut self.list_rows,
-                format!("board/{}/{}/{i}", scope.team, scope.workspace),
-                names,
-            );
+            let lane_id = format!("board/{}/{}/{i}", scope.team, scope.workspace);
+            let handle =
+                keyed_list_state(&mut self.lists, &mut self.list_rows, lane_id.clone(), names);
             let head = row()
                 .id(("lane-heading", i))
                 .role(Role::Heading)
@@ -577,10 +578,12 @@ impl Desktop {
                 )
                 .child(fill())
                 .child(badge(cards.len(), p));
+            let motion = self.list_rows[&lane_id].motion.clone();
+            let leaving = motion.frame(cx, p, 16.);
             let lane_scope = scope.clone();
             let list = gpui::list(
                 handle.clone(),
-                cx.processor(move |this, index: usize, _, cx| {
+                cx.processor(move |this, index: usize, w, cx| {
                     let slot = column()
                         .w_full()
                         .min_w_0()
@@ -590,14 +593,16 @@ impl Desktop {
                             d.pb(px(if floating_menu { 48. } else { 12. }))
                         });
                     if let Some(&card) = cards.get(index) {
-                        slot.child(this.card(
+                        let item = slot.child(this.card(
                             &this.pages.board.cards[card],
                             p,
                             &lane_scope,
                             (handle.clone(), index),
                             cx,
-                        ))
-                        .into_any_element()
+                        ));
+                        motion
+                            .row(index, &this.pages.board.cards[card].task.title, item, w, cx)
+                            .into_any_element()
                     } else if index == 0 {
                         slot.child(
                             text("No tasks", 11., 16.5, p.muted)
@@ -636,7 +641,14 @@ impl Desktop {
                     .h_full()
                     .rounded(px(12.))
                     .child(head)
-                    .child(list)
+                    .child(
+                        column()
+                            .relative()
+                            .min_h_0()
+                            .flex_1()
+                            .child(list)
+                            .children(leaving),
+                    )
                     .when(i > 0 && scope.team.is_empty(), |d| {
                         d.drag_over::<Drag>(move |style, _, _, _| style.bg(rgb(p.hover)))
                             .on_drop(

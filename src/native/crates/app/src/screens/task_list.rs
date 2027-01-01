@@ -437,7 +437,7 @@ impl Desktop {
         let names = items
             .iter()
             .map(|(status, _, task)| match task {
-                Some(i) => format!("{status}/{}/{}", tasks[*i].key.space, tasks[*i].key.id),
+                Some(i) => format!("{}/{}", tasks[*i].key.space, tasks[*i].key.id),
                 None => (*status).to_owned(),
             })
             .chain(next.map(|_| "next-page".into()))
@@ -448,9 +448,11 @@ impl Desktop {
             self.path.clone(),
             names,
         );
+        let motion = self.list_rows[&self.path].motion.clone();
+        let leaving = motion.frame(cx, p, pad + 16.);
         let list = list(
             state,
-            cx.processor(move |this, index: usize, _, cx| {
+            cx.processor(move |this, index: usize, w, cx| {
                 let stops = stops.clone();
                 let navigate = cx.listener(move |t, e: &KeyDownEvent, w, cx| {
                     if e.keystroke.modifiers != gpui::Modifiers::default() {
@@ -812,7 +814,8 @@ impl Desktop {
                         );
                     }
                 }
-                section.into_any_element()
+                let label = task.map_or("", |i| this.search_tasks()[i].title.as_str());
+                motion.row(index, label, section, w, cx)
             }),
         )
         .min_h_0()
@@ -845,7 +848,9 @@ impl Desktop {
                     .aria_label(format!("Tasks, {total}"))
                     .flex_1()
                     .min_h_0()
-                    .child(list),
+                    .relative()
+                    .child(list)
+                    .children(leaving),
             )
     }
 }

@@ -428,6 +428,12 @@ impl Desktop {
                     if end != start || !changes.is_empty() {
                         let anchor =
                             (!t.list.is_following_tail()).then(|| t.list.logical_scroll_top());
+                        t.motion.change(
+                            &t.list,
+                            start,
+                            t.messages[start..].iter().map(|m| m.id.as_str()),
+                            changes.iter().map(|m| m.id.as_str()),
+                        );
                         t.list.splice(start..end, changes.len());
                         if let Some(anchor) = anchor {
                             t.list.scroll_to(anchor)

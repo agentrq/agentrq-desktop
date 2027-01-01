@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy)]
 pub struct Curve(f32, f32, f32, f32);
 
+mod rows;
+pub use rows::Rows;
+
 pub const DEFAULT: Curve = Curve(0.4, 0., 0.2, 1.);
 pub const IN: Curve = Curve(0.4, 0., 1., 1.);
 pub const OUT: Curve = Curve(0., 0., 0.2, 1.);

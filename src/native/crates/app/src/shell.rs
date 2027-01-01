@@ -105,7 +105,7 @@ pub struct Desktop {
     threads: HashMap<Key, Thread>,
     scrolls: HashMap<String, ScrollHandle>,
     lists: HashMap<String, gpui::ListState>,
-    list_rows: HashMap<String, Vec<String>>,
+    list_rows: HashMap<String, ListRows>,
     /// Fork and merge requests not yet answered, with the name to tell of.
     workspace_writes: HashMap<u64, String>,
     sections: ui::virtual_list::Sections,
@@ -153,18 +153,24 @@ pub struct Desktop {
     request: u64,
     guest: Option<Entity<guest::Panel>>,
 }
+#[derive(Default)]
+struct ListRows {
+    keys: Vec<String>,
+    motion: ui::motion::Rows,
+}
 /// [`list_state`] for rows with names: rows arriving or leaving above the
 /// scrolled place leave what is on screen where it was. At the very top, new
 /// rows show.
 fn keyed_list_state(
     lists: &mut HashMap<String, gpui::ListState>,
-    shown: &mut HashMap<String, Vec<String>>,
+    shown: &mut HashMap<String, ListRows>,
     key: String,
     rows: Vec<String>,
 ) -> gpui::ListState {
-    let old = shown.insert(key.clone(), rows);
-    let rows = &shown[&key];
-    let Some((old, state)) = old.zip(lists.get(&key).cloned()) else {
+    let records = shown.entry(key.clone()).or_default();
+    let old = std::mem::replace(&mut records.keys, rows);
+    let rows = &records.keys;
+    let Some(state) = lists.get(&key).cloned() else {
         return list_state(lists, key, rows.len());
     };
     if old.len() != state.item_count() {
@@ -181,6 +187,12 @@ fn keyed_list_state(
         .zip(rows[head..].iter().rev())
         .take_while(|(a, b)| a == b)
         .count();
+    records.motion.change(
+        &state,
+        head,
+        old[head..].iter().map(String::as_str),
+        rows[head..].iter().map(String::as_str),
+    );
     state.splice(head..old.len() - tail, rows.len() - head - tail);
     if top.item_ix > 0 || top.offset_in_item > px(0.) {
         let places: HashMap<&String, usize> = rows.iter().zip(0..).collect();
@@ -1662,7 +1674,11 @@ impl Render for Desktop {
                         ),
                         Outlet::Boards => self.board_page(id, p, compact, w, cx),
                         Outlet::Connect | Outlet::Login => self.tasks(p, narrow, cx),
-                        Outlet::Tasks => self.tasks(p, narrow, cx),
+                        Outlet::Tasks => self.tasks(
+                            p,
+                            width - sidebar_width - if compact { 0. } else { 18. } < 768.,
+                            cx,
+                        ),
                         Outlet::Conversation => self.conversation(p, narrow, w, cx),
                         Outlet::Page(render) => render(&Screen {
                             client: &self.client,

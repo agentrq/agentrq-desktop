@@ -720,14 +720,22 @@ impl Desktop {
                 t.chat.map.cancel_jump()
             }
         }));
+        let motion = self.threads[&key].motion.clone();
+        let leaving = motion.frame(cx, p, pad);
         let feed = list(
             list_state.clone(),
             cx.processor(move |this, index, w, cx| {
                 if index == 0 {
                     return div().h(px(0.)).into_any_element();
                 }
-                this.message(&key, index, p, narrow, pos.shown, w, cx)
-                    .into_any_element()
+                let row = this.message(&key, index, p, narrow, pos.shown, w, cx);
+                if let Some(message) = this.threads[&key].messages.get(index) {
+                    motion
+                        .row(index, &message.text, row, w, cx)
+                        .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             }),
         )
         .flex_1()
@@ -771,6 +779,7 @@ impl Desktop {
                     .flex_1()
                     .relative()
                     .child(feed)
+                    .children(leaving)
                     .children(map)
                     .children(overlay),
             )

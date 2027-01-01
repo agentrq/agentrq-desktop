@@ -211,6 +211,7 @@ pub struct Thread {
     pub sending: bool,
     pub empty: bool,
     pub messages: Vec<Message>,
+    pub motion: ui::motion::Rows,
     pub list: ListState,
     pub editor: Option<gpui::Entity<ui::editor::Editor>>,
     pub staged: Option<Pick>,
@@ -244,6 +245,7 @@ impl Default for Thread {
             sending: false,
             empty: true,
             messages: vec![Message::default()],
+            motion: Default::default(),
             editor: None,
             uploads: vec![],
             staged: None,
@@ -253,6 +255,12 @@ impl Default for Thread {
 impl Thread {
     pub fn append(&mut self, message: Message) {
         let i = self.messages.len();
+        self.motion.change(
+            &self.list,
+            i,
+            std::iter::empty(),
+            std::iter::once(message.id.as_str()),
+        );
         self.messages.push(message);
         self.list.splice(i..i, 1);
     }
