@@ -24,6 +24,38 @@ pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
         Err(e) => Err(e),
     }
 }
+// The daemon can remove a failed session immediately. Only the stream
+// carries the failure reason, and only the read carries workspace names.
+pub(super) fn apply_end(data: &mut Value, key: &str, change: &Value) -> bool {
+    if key.is_empty()
+        || change["id"] != key
+        || !matches!(
+            s(&change["status"]),
+            "failed" | "killed" | "exited" | "ended"
+        )
+    {
+        return false;
+    }
+    for field in ["id", "machineId", "status", "error", "exitCode", "kind"] {
+        if !change[field].is_null() && change[field] != "" {
+            data["session"][field] = change[field].clone();
+        }
+    }
+    true
+}
+
+pub(super) fn apply_read(data: &mut Value, mut reply: Value) {
+    if reply["session"].is_null() && !data["session"].is_null() {
+        if machine_detail::live(&data["session"]) {
+            data["session"]["status"] = json!("ended");
+        }
+        return;
+    }
+    let previous = &data["session"];
+    apply_end(&mut reply, &id(previous), previous);
+    *data = reply;
+}
+
 fn reason(v: &Value) -> String {
     if v.is_null() {
         return "This session has ended and is no longer on the machine.".into();
@@ -323,6 +355,43 @@ pub(super) fn prepare(o: &mut Ops, w: &mut Window, cx: &mut Cx) {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn end_events_and_reads_preserve_the_reason_and_return_links_in_either_order() {
+        use serde_json::json;
+        let running = json!({"session":{"id":"s","workspaceId":"w","machineId":"m","kind":"agent","status":"running"}});
+        let failed = json!({"id":"s","status":"failed","error":"Missing key","kind":""});
+        let gone = json!({"session":null});
+        let mut data = gone.clone();
+        assert!(!super::apply_end(&mut data, "other", &failed));
+        assert!(!super::apply_end(&mut data, "s", &running["session"]));
+        assert_eq!(data, gone);
+        for event_first in [true, false] {
+            let mut data = serde_json::Value::Null;
+            if !event_first {
+                super::apply_read(&mut data, running.clone());
+            }
+            assert!(super::apply_end(&mut data, "s", &failed));
+            super::apply_read(&mut data, running.clone());
+            super::apply_read(&mut data, gone.clone());
+            assert_eq!(data["session"]["kind"], "agent");
+            assert_eq!(data["session"]["workspaceId"], "w");
+            assert_eq!(
+                super::reason(&data["session"]),
+                "This agent failed to start: Missing key"
+            );
+        }
+        super::apply_read(&mut data, running);
+        super::apply_read(&mut data, gone);
+        assert_eq!(data["session"]["status"], "ended");
+        assert!(super::apply_end(
+            &mut data,
+            "s",
+            &json!({"id":"s","status":"killed"})
+        ));
+        assert_eq!(super::reason(&data["session"]), "This session was stopped.");
+        assert_eq!(data["session"]["machineId"], "m");
+    }
+
     #[test]
     fn explains_exit() {
         for (v, expected) in [

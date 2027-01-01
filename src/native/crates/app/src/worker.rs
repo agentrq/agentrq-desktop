@@ -111,6 +111,7 @@ pub enum Update {
     Configured(Key, Option<String>),
     Machines(std::result::Result<Vec<r::MachineView>, String>),
     MachineChanged(serde_json::Value),
+    SessionChanged(serde_json::Value),
     Yolo(Key, bool),
     Terminal(u64, String),
     Failed(Option<Key>, String),
@@ -1246,6 +1247,11 @@ async fn online(
                 let mut changes = HashMap::new();
                 for event in &frame.events {
                     let space = event.payload["workspaceId"].as_str().unwrap_or_default();
+                    if event.kind == "session.updated" {
+                        let _ = out
+                            .send(Update::SessionChanged(event.payload.clone()))
+                            .await;
+                    }
                     if event.kind == "machine.updated" {
                         let _ = out
                             .send(Update::MachineChanged(event.payload.clone()))

@@ -23,6 +23,9 @@ use ui::{
     theme::Palette,
 };
 
+pub(crate) struct SessionChanged(pub Value);
+impl EventEmitter<SessionChanged> for Desktop {}
+
 type Cx<'a> = Context<'a, Ops>;
 type Row = Stateful<Div>;
 const PENCIL: &str = r#"<path stroke-width="2" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" />"#;
@@ -423,6 +426,13 @@ pub(crate) fn page(
             page.item=json!({"workspaceId":choice.workspace,"agent":choice.draft.agent,"consentFor":choice.draft.agent,"consent":consent,"openSignIn":true,"spin":path.contains("?spin#"),"workspaceLaunch":path.contains("?launch#")});
             machine_detail::attach_picker(&mut page,picker,cx);
         }
+        if key == "V024" && !demo && let Some(owner) = page.owner.upgrade() {
+            cx.subscribe(&owner, |o, _, change: &SessionChanged, cx| {
+                if session_terminal::apply_end(&mut o.data, &o.id, &change.0) {
+                    cx.notify();
+                }
+            }).detach();
+        }
         page.reload(cx);
         if demo && key=="V006" && crate::screens::account::query(path,"demo")=="target"{
             page.tab="Triggers".into();
@@ -775,7 +785,13 @@ impl Ops {
             self.request(
                 cx,
                 move |api| async move { load(key, api, &id).await },
-                |o, d, _| o.data = d,
+                |o, d, _| {
+                    if o.key == "V024" {
+                        session_terminal::apply_read(&mut o.data, d)
+                    } else {
+                        o.data = d;
+                    }
+                },
             )
         }
     }

@@ -721,6 +721,9 @@ impl Desktop {
                     self.visit(format!("/sessions/{id}"));
                 }
             }
+            Update::SessionChanged(change) => {
+                cx.emit(crate::screens::operations::SessionChanged(change))
+            }
             Update::Machines(machines) => self.machines = Some(machines),
             Update::MachineChanged(machine) => self.refresh_launch_machine(&machine, cx),
             Update::Registry(agents) => {
