@@ -45,7 +45,7 @@ pub fn plan_static(pathname: &str, exists: bool) -> StaticPlan {
 /// what can reintroduce a dangerous character: `%00` becomes a NUL, `%2e%2e`
 /// becomes `..`.
 ///
-/// Beyond [`traverses`], every segment must be a plain name, because the path
+/// Beyond [`super::traverses`], every segment must be a plain name, because the path
 /// ends up joined onto a directory on a platform whose rules this code does not
 /// choose: no `\` (a separator on Windows, at any decoding level), no `:` (a
 /// drive letter, `\\?\`, an alternate stream), and no empty segment (`//` is

@@ -329,7 +329,7 @@ fn prune_stale(map: &mut HashMap<String, u64>, window_ms: u64, at: u64) {
 /// A time window rather than a one-shot latch consumed by the next event: a
 /// genuine, later agent reply on the same task must still notify, and an
 /// unrelated event of a different type arriving first must not use up the mute
-/// before the actual echo of this action arrives; see [`SELF_ECHO_TYPES`].
+/// before the actual echo of this action arrives. See `SELF_ECHO_TYPES`.
 ///
 /// Pruned on every call, not just a matching one: `mark_self` fires on every
 /// reply/respond regardless of what (if anything) the stream echoes back for

@@ -2,10 +2,10 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! Give the guest only [Start]. Create a fresh temporary side panel store
+//! Give the guest only [Start](crate::sign_in::Start). Create a fresh temporary side panel store
 //! for each attempt. Once the server sets `at`, read all cookies (including
 //! path-scoped `rt`) and destroy the temporary store on every exit.
-//! Keep [SignIn] on the profile worker. Dropping it abandons the attempt.
+//! Keep [SignIn](crate::sign_in::SignIn) on the profile worker. Dropping it abandons the attempt.
 use crate::{
     api::{Api, Error, Result},
     auth,
