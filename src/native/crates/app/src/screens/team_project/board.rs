@@ -5,6 +5,7 @@
 //! Issue groups, board cards, filters and keyboard navigation.
 
 use super::*;
+use std::rc::Rc;
 
 pub(in crate::screens) fn project_issues() -> Value {
     let mut out = vec![];
@@ -114,6 +115,7 @@ fn order_between(before: Option<f64>, after: Option<f64>) -> f64 {
 }
 #[derive(Clone)]
 struct DragIssue {
+    status: String,
     id: String,
     version: i64,
     title: String,
@@ -398,7 +400,7 @@ fn open_move(p: &mut Page, id: &str, status: &str) {
         card_target(status, 0, "home").to_string(),
     );
 }
-fn card_menu(p: &Page, drag: &DragIssue, status: &str, cx: &Ctx<Page>) -> View {
+fn card_menu(p: &Page, drag: &Rc<DragIssue>, cx: &Ctx<Page>) -> View {
     let active = p
         .choices
         .get("move-target")
@@ -422,9 +424,9 @@ fn card_menu(p: &Page, drag: &DragIssue, status: &str, cx: &Ctx<Page>) -> View {
             cx.notify()
         }));
     for (index, &value) in STATUS[..6].iter().enumerate() {
-        let here = value == status;
+        let here = value == drag.status;
         let text = format!("Move to {}", label(value));
-        let drag = drag.clone();
+        let drag = Rc::clone(drag);
         menu = menu.child(
             control(
                 p,
@@ -615,24 +617,21 @@ fn issue_row(
                 .child(end.flex_none()),
         );
     }
-    let drag = DragIssue {
+    let drag = Rc::new(DragIssue {
+        status: status.to_owned(),
         id: id.to_owned(),
         title: title.to_owned(),
         team: p.segment(2),
         project: p.segment(4),
         version: i["version"].as_i64().unwrap_or_default(),
         palette: p.p,
-    };
+    });
     let open = p.choices.get("moving").is_some_and(|v| v == id);
-    let menu = open.then(|| card_menu(p, &drag, status, cx));
-    let target = drag.clone();
-    let here = status.to_owned();
-    let pointer = id.to_owned();
-    let current = status.to_owned();
-    let clicked = id.to_owned();
-    let initial = status.to_owned();
-    let id = id.to_owned();
-    let status = status.to_owned();
+    let menu = open.then(|| card_menu(p, &drag, cx));
+    let target = Rc::clone(&drag);
+    let pointer = Rc::clone(&drag);
+    let clicked = Rc::clone(&drag);
+    let destination = Rc::clone(&drag);
     let more = header_action(
         p,
         &format!("Move {key}"),
@@ -643,7 +642,7 @@ fn issue_row(
             if open {
                 p.choices.remove("moving");
             } else {
-                open_move(p, &clicked, &initial)
+                open_move(p, &clicked.id, &clicked.status)
             }
         },
     )
@@ -658,10 +657,10 @@ fn issue_row(
         .on_mouse_down(
             gpui::MouseButton::Right,
             cx.listener(move |p, _, w, cx| {
-                if let Some(handle) = p.issue_handles.get(&pointer) {
+                if let Some(handle) = p.issue_handles.get(&pointer.id) {
                     w.focus(handle, cx)
                 }
-                open_move(p, &pointer, &current);
+                open_move(p, &pointer.id, &pointer.status);
                 cx.stop_propagation();
                 cx.notify();
             }),
@@ -669,7 +668,7 @@ fn issue_row(
         .capture_key_down(cx.listener(move |p, e: &gpui::KeyDownEvent, w, cx| {
             let key = e.keystroke.key.as_str();
             if key == "contextmenu" || key == "f10" && e.keystroke.modifiers.shift {
-                open_move(p, &target.id, &here);
+                open_move(p, &target.id, &target.status);
             } else if open {
                 let selected = p
                     .choices
@@ -687,13 +686,13 @@ fn issue_row(
                     "up" | "down" | "home" | "end" => {
                         p.choices.insert(
                             "move-target".into(),
-                            card_target(&here, selected, key).to_string(),
+                            card_target(&target.status, selected, key).to_string(),
                         );
                     }
                     "space" | "enter" => {
                         p.choices.remove("moving");
                         if let Some(&next) = STATUS.get(selected)
-                            && next != here
+                            && next != target.status
                         {
                             drop_issue(p, &target, next, None, cx);
                         }
@@ -729,9 +728,9 @@ fn issue_row(
                 .child(end.w_full().min_h(px(16.)))
                 .cursor_grab()
                 .debug_selector(|| format!("issue-{}", drag.id))
-                .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
-                .on_drop(cx.listener(move |p, d: &DragIssue, _, cx| {
-                    drop_issue(p, d, &status, Some(&id), cx)
+                .on_drag(drag, |d, _, _, cx| cx.new(|_| d.as_ref().clone()))
+                .on_drop(cx.listener(move |p, d: &Rc<DragIssue>, _, cx| {
+                    drop_issue(p, d, &destination.status, Some(&destination.id), cx)
                 })),
         )
         .child(more)
@@ -1051,8 +1050,8 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         }
         sets.push((key, name, state, count, rows))
     }
-    let handles = std::rc::Rc::new(handles);
-    let lengths = std::rc::Rc::new(
+    let handles = Rc::new(handles);
+    let lengths = Rc::new(
         sets.iter()
             .map(|(_, _, _, _, rows)| rows.len())
             .collect::<Vec<_>>(),
@@ -1168,11 +1167,11 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 );
             }
             let bg = p.p.hover;
-            lane = lane
-                .drag_over::<DragIssue>(move |d, _, _, _| d.bg(rgb(bg)))
-                .on_drop(
-                    cx.listener(move |p, d: &DragIssue, _, cx| drop_issue(p, d, &key, None, cx)),
-                );
+            lane =
+                lane.drag_over::<Rc<DragIssue>>(move |d, _, _, _| d.bg(rgb(bg)))
+                    .on_drop(cx.listener(move |p, d: &Rc<DragIssue>, _, cx| {
+                        drop_issue(p, d, &key, None, cx)
+                    }));
         }
         lanes = lanes.child(lane);
     }
