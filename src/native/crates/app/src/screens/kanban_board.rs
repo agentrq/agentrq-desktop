@@ -335,22 +335,29 @@ async fn change(api: &Api, k: &Key, action: Change) -> Result<()> {
             let fork = r::post_workspaces_id_forks(
                 s,
                 &r::PostWorkspacesIdForksBody {
-                    name: Some(name),
+                    name: Some(name.clone()),
                     ..Default::default()
                 },
             )
             .send(api)
-            .await?
+            .await
+            .map_err(|e| Error::Network(format!("Could not fork the workspace: {e}")))?
             .workspace
             .and_then(|w| w.id)
             .ok_or(Error::Invalid("Missing fork id"))?;
-            move_to(api, k, &fork)
-                .await
-                .map_err(|e| Error::Network(format!("Fork created, move failed. {e}")))?;
+            move_to(api, k, &fork).await.map_err(|e| {
+                Error::Network(format!(
+                    "Forked {name}, but could not move the task into the fork: {e}"
+                ))
+            })?;
             r::post_workspaces_id_agent(&fork, &launch)
                 .send(api)
                 .await
-                .map_err(|e| Error::Network(format!("Task moved, launch failed. {e}")))?;
+                .map_err(|e| {
+                    Error::Network(format!(
+                        "Forked {name}, but could not start the agent in the fork: {e}"
+                    ))
+                })?;
         }
     }
     Ok(())
@@ -632,12 +639,46 @@ impl Desktop {
     }
 }
 
-struct LaunchForm(Vec<Entity<Editor>>);
+struct LaunchForm(Vec<Entity<Editor>>, String, String, Palette);
+fn fork_issue(machine: &r::MachineView) -> Option<String> {
+    let version = machine
+        .version
+        .as_deref()
+        .filter(|v| !v.is_empty())
+        .unwrap_or("of no known version");
+    if crate::screens::operations::version_at_least(version, [0, 9, 3]) == Some(true) {
+        return None;
+    }
+    let name = machine.name.as_deref().unwrap_or("This machine");
+    Some(format!(
+        "{name} runs agentrqd {version}, and a fork needs 0.9.3 or newer."
+    ))
+}
+#[std::prelude::v1::test]
+fn forks_require_remote_control() {
+    let mut m = r::MachineView::default();
+    assert!(fork_issue(&m).unwrap().contains("of no known version"));
+    m.version = Some("0.9.3-rc1".into());
+    assert!(fork_issue(&m).is_some());
+    m.version = Some("0.9.3".into());
+    assert!(fork_issue(&m).is_none());
+}
 impl Render for LaunchForm {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = self.0[0].read(cx).value();
         column()
             .px(px(16.))
             .gap(px(6.))
+            .child(text(
+                format!(
+                    "Forks {} as {name}, moves this task into it and starts an agent there.",
+                    self.1
+                ),
+                11.,
+                16.5,
+                self.3.quiet,
+            ))
+            .child(text(self.2.clone(), 11., 16.5, self.3.quiet))
             .children(self.0.iter().cloned())
     }
 }
@@ -675,84 +716,151 @@ impl Desktop {
             self.toast = Some("No online machines available".into());
             return;
         }
-        self.choose(
-            "Spin up in a fork",
-            machines
-                .iter()
-                .map(|m| m.name.clone().unwrap_or_default())
-                .collect(),
-            None,
-            p,
-            w,
-            cx,
-            move |t, i, w, cx| {
-                let machine_id = machines[i].id.clone();
-                let mut fields = vec![];
-                for label in [
-                    "Fork name",
-                    "ACP agent (blank for default)",
-                    "Model",
-                    "Effort",
-                    "Mode",
-                    "Autocompact",
-                ] {
-                    fields.push(cx.new(|cx| Editor::new(Mode::Field, label, p, cx)))
-                }
-                let name = title
-                    .split(|c: char| !c.is_alphanumeric())
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("-")
-                    .to_lowercase()
-                    .chars()
-                    .take(48)
-                    .collect::<String>();
-                fields[0].update(cx, |e, cx| e.set_value(&name, cx));
-                let form = cx.new(|_| LaunchForm(fields.clone()));
-                let key = key.clone();
+        let Some(space) = self.board.space(&key.space) else {
+            return;
+        };
+        if space.directory.is_empty() {
+            let path = format!("/workspaces/{}/settings", key.space);
+            self.choose(
+                &format!(
+                    "{} has no working directory, so there is no folder to make the fork's from.",
+                    space.name
+                ),
+                vec!["Cancel".into(), "Set one in workspace settings".into()],
+                None,
+                p,
+                w,
+                cx,
+                move |t, i, _, _| {
+                    if i == 1 {
+                        t.visit(path.clone())
+                    }
+                },
+            );
+            return;
+        }
+        let parent = space.name.clone();
+        let only = machines.len() == 1;
+        let names = machines
+            .iter()
+            .map(|m| {
+                m.name
+                    .clone()
+                    .or_else(|| m.hostname.clone())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        let select = move |t: &mut Desktop, i: usize, w: &mut Window, cx: &mut Context<Desktop>| {
+            let machine = &machines[i];
+            let machine_id = machine.id.clone();
+            if let Some(reason) = fork_issue(machine) {
+                let path = format!("/machines/{}", machine_id.unwrap_or_default());
                 t.choose(
-                    "Start agent",
-                    vec!["Cancel".into(), "Spin up".into()],
-                    Some(form.into()),
+                    &reason,
+                    vec!["Cancel".into(), "Update it".into()],
+                    None,
                     p,
                     w,
                     cx,
-                    move |t, i, _, cx| {
-                        if i == 0 {
-                            return;
+                    move |t, i, _, _| {
+                        if i == 1 {
+                            t.visit(path.clone())
                         }
-                        let value = |j: usize| {
-                            Some(fields[j].read(cx).value().trim().to_string())
-                                .filter(|v| !v.is_empty())
-                        };
-                        let Some(name) = value(0) else {
-                            t.toast = Some("Enter a fork name".into());
-                            return;
-                        };
-                        let launch = r::LaunchAgent {
-                            machine_id: machine_id.clone(),
-                            kind: Some(
-                                if value(1).is_some() {
-                                    "acp-gateway"
-                                } else {
-                                    "claude-code"
-                                }
-                                .into(),
-                            ),
-                            agent: value(1),
-                            model: value(2),
-                            effort: value(3),
-                            mode: value(4),
-                            autocompact: value(5),
-                            cols: Some(100),
-                            rows: Some(30),
-                            ..Default::default()
-                        };
-                        t.change_card(key.clone(), Change::Spin(name, launch), cx)
                     },
-                )
-            },
-        )
+                );
+                return;
+            }
+            let machine_name = machine
+                .name
+                .as_deref()
+                .or(machine.hostname.as_deref())
+                .unwrap_or_default();
+            let note = if only {
+                format!("On {machine_name}, your only machine that is online.")
+            } else {
+                format!("On {machine_name}.")
+            };
+            let mut fields = vec![];
+            for label in [
+                "Fork name",
+                "ACP agent (blank for default)",
+                "Model",
+                "Effort",
+                "Mode",
+                "Autocompact",
+            ] {
+                fields.push(cx.new(|cx| Editor::new(Mode::Field, label, p, cx)))
+            }
+            let name = title
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("-")
+                .to_lowercase()
+                .chars()
+                .take(48)
+                .collect::<String>();
+            fields[0].update(cx, |e, cx| {
+                e.set_value(if name.is_empty() { "spin-up" } else { &name }, cx)
+            });
+            let form = cx.new(|cx| {
+                cx.observe(&fields[0], |_, _, cx| cx.notify()).detach();
+                LaunchForm(fields.clone(), parent.clone(), note, p)
+            });
+            let key = key.clone();
+            t.choose(
+                "Start agent",
+                vec!["Cancel".into(), "Spin up".into()],
+                Some(form.into()),
+                p,
+                w,
+                cx,
+                move |t, i, _, cx| {
+                    if i == 0 {
+                        return;
+                    }
+                    let value = |j: usize| {
+                        Some(fields[j].read(cx).value().trim().to_string())
+                            .filter(|v| !v.is_empty())
+                    };
+                    let Some(name) = value(0) else {
+                        t.toast = Some("Enter a fork name".into());
+                        return;
+                    };
+                    let launch = r::LaunchAgent {
+                        machine_id: machine_id.clone(),
+                        kind: Some(
+                            if value(1).is_some() {
+                                "acp-gateway"
+                            } else {
+                                "claude-code"
+                            }
+                            .into(),
+                        ),
+                        agent: value(1),
+                        model: value(2),
+                        effort: value(3),
+                        mode: value(4),
+                        autocompact: value(5),
+                        cols: Some(100),
+                        rows: Some(30),
+                        ..Default::default()
+                    };
+                    if t.board.task(&key).is_some_and(|v| v.status == "ongoing") {
+                        t.toast = Some(
+                            "An agent has already started on this task, so it stays here.".into(),
+                        );
+                        return;
+                    }
+                    t.change_card(key.clone(), Change::Spin(name, launch), cx)
+                },
+            )
+        };
+        if only {
+            select(self, 0, w, cx)
+        } else {
+            self.choose("Pick a machine", names, None, p, w, cx, select)
+        }
     }
     fn card(
         &self,

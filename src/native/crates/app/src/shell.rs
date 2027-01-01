@@ -126,7 +126,7 @@ pub struct Desktop {
     pick: Pick,
     registry: Vec<(String, String)>,
     commands: Option<Entity<ui::overlay::Overlay>>,
-    machines: Option<Vec<(String, String)>>,
+    machines: Option<Vec<client::routes::MachineView>>,
     toast: Option<String>,
     announcements: Vec<(String, String, bool)>,
     pub(crate) new_hook_url: Option<(String, String)>,
@@ -258,6 +258,69 @@ fn rows_arriving_above_a_scrolled_list_do_not_move_it() {
     assert_eq!(show("x y").item_count(), 2);
 }
 
+fn machine_links(machines: &[client::routes::MachineView], query: &str) -> Vec<(String, String)> {
+    if machines.is_empty() {
+        return vec![(
+            "No machines yet. Set one up from the machines page.".into(),
+            "/machines".into(),
+        )];
+    }
+    let q = query.trim().to_lowercase();
+    let mut rows = machines
+        .iter()
+        .filter_map(|m| {
+            let host = m.hostname.as_deref().unwrap_or_default();
+            let name = m.name.as_deref().filter(|v| !v.is_empty()).unwrap_or(host);
+            let label = name.to_lowercase();
+            let rank = if q.is_empty() || label == q {
+                0
+            } else if label.starts_with(&q) {
+                1
+            } else if label.contains(&q) {
+                2
+            } else if host.to_lowercase().contains(&q) {
+                3
+            } else {
+                return None;
+            };
+            let online = m.online == Some(true);
+            let status = if online { "Online" } else { "Offline" };
+            Some((
+                (rank, !online),
+                (
+                    format!("{name} · {status}"),
+                    format!("/machines/{}", m.id.as_ref()?),
+                ),
+            ))
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|v| v.0);
+    rows.into_iter().take(10).map(|v| v.1).collect()
+}
+#[std::prelude::v1::test]
+fn switch_machine_ranking() {
+    let machines: Vec<client::routes::MachineView> = serde_json::from_value(serde_json::json!([
+    {"id":"a","name":"Other","hostname":"BOX","online":true},
+    {"id":"b","name":"Box","online":false},
+    {"id":"c","hostname":"Box 1","online":true},
+    {"id":"d","name":"The Box","online":true}
+    ]))
+    .unwrap();
+    let paths = |q| {
+        machine_links(&machines, q)
+            .into_iter()
+            .map(|v| v.1)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths(" BOX "),
+        ["/machines/b", "/machines/c", "/machines/d", "/machines/a"]
+    );
+    assert_eq!(paths("")[0], "/machines/a");
+    assert!(paths("unknown").is_empty());
+    assert_eq!(machine_links(&[], "")[0].1, "/machines");
+    assert_eq!(machine_links(&vec![machines[0].clone(); 12], "").len(), 10);
+}
 fn personal_page(path: &str, board: &Board) -> String {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     match path.split('/').nth(1) {
@@ -745,6 +808,7 @@ impl Desktop {
     fn picker(&mut self, popup: Popup, p: Palette, w: &mut Window, cx: &mut Context<Self>) {
         use ui::overlay::{Kind, Options, Outcome, Overlay};
         let mut links = Vec::new();
+        let mut machine_rows = None;
         let title = match popup {
             Popup::Find => {
                 let names: HashMap<_, _> = self
@@ -766,8 +830,8 @@ impl Desktop {
                 let Some(machines) = self.machines.take() else {
                     return;
                 };
-                links.extend(machines);
-                links.push(("All machines".into(), "/machines".into()));
+                links = machine_links(&machines, "");
+                machine_rows = Some(machines);
                 "Switch machine"
             }
             Popup::New | Popup::Workspaces => {
@@ -801,6 +865,27 @@ impl Desktop {
             actions,
         };
         let overlay = cx.new(|cx| Overlay::open(options, p, w, cx));
+        if let Some(rows) = machine_rows
+            && let Some(field) = overlay.read(cx).search_field().cloned()
+        {
+            field.update(cx, |e, _| e.placeholder = Some("Search machines by name"));
+            let paths = paths.clone();
+            let picker = overlay.downgrade();
+            cx.subscribe(
+                &field,
+                move |_, field, event: &ui::editor::EditorEvent, cx| {
+                    if matches!(event, ui::editor::EditorEvent::Changed) {
+                        let q = field.read(cx).value().to_owned();
+                        let (labels, routes) = machine_links(&rows, &q).into_iter().unzip();
+                        *paths.borrow_mut() = routes;
+                        let _ = picker.update(cx, |picker, cx| {
+                            picker.results(labels, format!("No machine matches “{q}”."), cx)
+                        });
+                    }
+                },
+            )
+            .detach();
+        }
         if popup == Popup::Find && !self.demo && self.team().is_empty() {
             self.find_tasks(&overlay, paths.clone(), cx);
         }

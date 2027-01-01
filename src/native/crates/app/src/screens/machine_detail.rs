@@ -1566,7 +1566,7 @@ fn summary(v: &Value, held: bool) -> String {
 fn supports_control(version: &str) -> Option<bool> {
     version_at_least(version, [0, 9, 3])
 }
-pub(super) fn version_at_least(version: &str, min: [u64; 3]) -> Option<bool> {
+pub(crate) fn version_at_least(version: &str, min: [u64; 3]) -> Option<bool> {
     let (core, pre) = version.split_once('-').unwrap_or((version, ""));
     if version.ends_with('-') || !pre.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.') {
         return None;

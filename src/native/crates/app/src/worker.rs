@@ -90,7 +90,7 @@ pub enum Update {
     Suggestions(Key, Vec<String>),
     Sent(Key, bool),
     Registry(Vec<(String, String)>),
-    Machines(Vec<(String, String)>),
+    Machines(Vec<r::MachineView>),
     Yolo(Key, bool),
     Terminal(u64, String),
     Failed(Option<Key>, String),
@@ -993,12 +993,7 @@ async fn online(
                 Command::Activate(_) | Command::Add | Command::Logout => return Ok(Some(cmd)),
                 Command::Machines => {
                     let machines = match r::get_machines().send(api).await {
-                        Ok(m) => m
-                            .machines
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter_map(|m| Some((m.name?, format!("/machines/{}", m.id?))))
-                            .collect(),
+                        Ok(m) => m.machines.unwrap_or_default(),
                         Err(e) => {
                             let _ = out.send(Update::Notice(e.to_string())).await;
                             vec![]

@@ -228,6 +228,7 @@ mod hook_registration;
 mod hooks;
 #[path = "machine_detail.rs"]
 mod machine_detail;
+pub(crate) use machine_detail::version_at_least;
 #[path = "machines.rs"]
 mod machines;
 #[path = "session_terminal.rs"]
