@@ -84,6 +84,7 @@ struct Tooltip {
     side: Option<Side>,
     target: Bounds<Pixels>,
     dismissed: bool,
+    _keyboard: Option<gpui::Subscription>,
 }
 
 fn show(
@@ -95,19 +96,24 @@ fn show(
 ) -> AnyView {
     let dismissed = cx.has_active_drag();
     cx.new(|cx: &mut Context<Tooltip>| {
-        cx.observe_keystrokes(|this, _, _, cx| {
-            if !this.dismissed {
-                this.dismissed = true;
-                cx.notify();
-            }
-        })
-        .detach();
+        // Observe before editors or shortcuts consume the key. The subscription
+        // lives exactly as long as the tooltip and never consumes input.
+        let owner = cx.weak_entity();
+        let keyboard = cx.intercept_keystrokes(move |_, _, cx| {
+            let _ = owner.update(cx, |this, cx| {
+                if !this.dismissed {
+                    this.dismissed = true;
+                    cx.notify();
+                }
+            });
+        });
         Tooltip {
             label,
             dark,
             side,
             target,
             dismissed,
+            _keyboard: Some(keyboard),
         }
     })
     .into()
@@ -200,16 +206,19 @@ impl RenderOnce for FocusHint {
             side: Some(self.side),
             target: Bounds::default(),
             dismissed: false,
+            _keyboard: None,
         };
         let dismiss = move |w: &mut Window| {
             if !dismissed.replace(true) {
                 w.refresh()
             }
         };
+        let modifier = dismiss.clone();
         let click = dismiss.clone();
         let scroll = dismiss.clone();
         target
             .on_key_down(move |_, w, _| dismiss(w))
+            .on_modifiers_changed(move |_, w, _| modifier(w))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -326,10 +335,18 @@ fn anchors_flip_clamp_and_center() {
 
 #[gpui::test]
 fn immediate_delayed_and_dismissed(cx: &mut gpui::TestAppContext) {
-    struct Sample;
+    struct Sample {
+        focus: gpui::FocusHandle,
+        handled: bool,
+    }
     impl Render for Sample {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, cx| {
+                    this.handled = true;
+                    cx.stop_propagation();
+                }))
                 .child(
                     div()
                         .id("one")
@@ -339,7 +356,14 @@ fn immediate_delayed_and_dismissed(cx: &mut gpui::TestAppContext) {
                 .child(div().id("two").size(px(60.)).tooltip(title("Name")))
         }
     }
-    let (_, cx) = cx.add_window_view(|_, _| Sample);
+    let (sample, cx) = cx.add_window_view(|w, cx| {
+        let focus = cx.focus_handle();
+        w.focus(&focus, cx);
+        Sample {
+            focus,
+            handled: false,
+        }
+    });
     let visible = |cx: &mut gpui::VisualTestContext| {
         cx.run_until_parked();
         cx.update(|w, cx| w.draw(cx).clear(cx));
@@ -351,13 +375,32 @@ fn immediate_delayed_and_dismissed(cx: &mut gpui::TestAppContext) {
     cx.simulate_mouse_move(first, None, Default::default());
     cx.cx.dispatcher.advance_clock(Duration::from_millis(1));
     assert_eq!(visible(cx).unwrap().left(), px(72.));
-    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("a");
+    assert!(cx.update(|_, cx| sample.read(cx).handled));
     assert!(visible(cx).is_none());
     cx.simulate_mouse_move(second, None, Default::default());
     assert!(visible(cx).is_none());
     cx.cx.dispatcher.advance_clock(Duration::from_secs(1));
     assert!(visible(cx).is_some());
     cx.simulate_click(second, Default::default());
+    assert!(visible(cx).is_none());
+    cx.simulate_mouse_move(first, None, Default::default());
+    cx.cx.dispatcher.advance_clock(Duration::from_millis(1));
+    assert!(visible(cx).is_some());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: first,
+        delta: gpui::ScrollDelta::Lines(point(0., -1.)),
+        ..Default::default()
+    });
+    assert!(visible(cx).is_none());
+    cx.simulate_mouse_move(second, None, Default::default());
+    cx.cx.dispatcher.advance_clock(Duration::from_secs(1));
+    assert!(visible(cx).is_some());
+    cx.simulate_modifiers_change(gpui::Modifiers {
+        shift: true,
+        ..Default::default()
+    });
+    cx.simulate_modifiers_change(Default::default());
     assert!(visible(cx).is_none());
 }
 
