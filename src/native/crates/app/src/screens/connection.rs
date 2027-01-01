@@ -53,6 +53,7 @@ impl Desktop {
             cx.notify()
         });
         cx.spawn(async move |view, cx| {
+            let server = url.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
@@ -74,6 +75,12 @@ impl Desktop {
                 });
                 match result {
                     Ok(config) => t.connection.config = Some(config),
+                    Err(client::api::Error::Maintenance(body))
+                        if body["error"]["reason"] == "maintenance" =>
+                    {
+                        t.connection.busy = true;
+                        t.dispatch(Command::ProbeMaintenance(server, body));
+                    }
                     Err(err) => t.toast = Some(err.to_string()),
                 }
                 cx.notify()

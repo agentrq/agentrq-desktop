@@ -124,6 +124,9 @@ pub struct Desktop {
     menu: bool,
     collapsed: bool,
     help_scroll: ScrollHandle,
+    maintenance: Option<client::routes::MaintenanceNotice>,
+    maintenance_focus: Option<(FocusHandle, Option<FocusHandle>)>,
+    banners: Banners,
     sidebar_initialized: bool,
     pro_row: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pro_size: gpui::Size<gpui::Pixels>,
@@ -512,6 +515,9 @@ impl Desktop {
             menu: false,
             collapsed: false,
             help_scroll: Default::default(),
+            banners: Default::default(),
+            maintenance: None,
+            maintenance_focus: None,
             sidebar_initialized: false,
             pro_row: Default::default(),
             pro_size: Default::default(),
@@ -676,6 +682,10 @@ impl Desktop {
         screens::account::team_path(&self.path)
     }
     fn key(&mut self, event: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.maintenance.is_some() {
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.key != "tab"
             && self
                 .guest
@@ -1923,6 +1933,22 @@ impl Render for Desktop {
                     };
                     page = page.child(body)
                 }
+                if !self.banners.grace.is_empty() || self.banners.show_closed(&self.path) {
+                    page = column()
+                        .size_full()
+                        .overflow_hidden()
+                        .bg(rgb(surface))
+                        .when(!compact, |d| {
+                            d.border_1().border_color(rgb(p.line)).rounded(px(4.))
+                        })
+                        .when(!self.banners.grace.is_empty(), |d| {
+                            d.child(self.account_status(false, p, cx))
+                        })
+                        .when(self.banners.show_closed(&self.path), |d| {
+                            d.child(self.account_status(true, p, cx))
+                        })
+                        .child(page.flex_1().min_h_0().border_0());
+                }
                 if let Some(reason) = cx
                     .try_global::<terminal::SessionClient>()
                     .and_then(|s| s.0.account_refusal())
@@ -2028,6 +2054,7 @@ impl Render for Desktop {
                     panel.layout(
                         inset,
                         self.popup.is_some()
+                            || self.maintenance.is_some()
                             || self.menu
                             || self.commands.is_some()
                             || self.preview.is_some(),
@@ -2276,7 +2303,21 @@ impl Render for Desktop {
         if let Some(layer) = self.spin_layer(p, w, cx) {
             frame = frame.child(layer)
         }
-        frame.children(self.commands.clone())
+        frame = frame.children(self.commands.clone());
+        if let Some(notice) = &self.maintenance {
+            let (scope, _) = self
+                .maintenance_focus
+                .get_or_insert_with(|| (cx.focus_handle(), w.focused(cx)));
+            if !scope.is_focused(w) {
+                w.focus(scope, cx);
+            }
+            frame = frame.child(maintenance_page(notice, scope, p, cx));
+        } else if let Some((_, Some(previous))) = self.maintenance_focus.take()
+            && previous.is_rendered(w)
+        {
+            w.focus(&previous, cx);
+        }
+        frame
     }
 }
 #[gpui::test]
@@ -2881,4 +2922,176 @@ impl Desktop {
                     ),
             )
     }
+}
+
+#[derive(Default)]
+pub(crate) struct Banners {
+    grace: String,
+    closed: String,
+    pub(crate) pages: Vec<String>,
+}
+impl Banners {
+    pub(crate) fn from_user(user: &client::routes::AuthenticatedUser) -> Self {
+        let mut result = Self::default();
+        if let Some(license) = user
+            .additional
+            .get("license")
+            .filter(|v| v.is_object() && v["locked"] != true)
+        {
+            result.grace = license["message"].as_str().unwrap_or_default().into();
+            if let Some(date) = license["locksAt"]
+                .as_str()
+                .and_then(|s| s.parse::<chrono::DateTime<chrono::Local>>().ok())
+            {
+                let locale = sys_locale::get_locale().unwrap_or_default();
+                let fmt = if locale.starts_with("en-US") || locale.is_empty() {
+                    "%-m/%-d/%Y"
+                } else if locale.starts_with("ja") || locale.starts_with("zh") {
+                    "%Y/%m/%d"
+                } else {
+                    "%d/%m/%Y"
+                };
+                result
+                    .grace
+                    .push_str(&format!(" The server locks on {}.", date.format(fmt)));
+            }
+        }
+        if let Some(closed) = user.additional.get("closed") {
+            result.closed = closed["message"].as_str().unwrap_or_default().into();
+            result.pages = closed["pages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.as_str())
+                .filter(|p| p.starts_with('/') && !p.starts_with("//"))
+                .map(str::to_owned)
+                .collect();
+        }
+        result
+    }
+    fn show_closed(&self, path: &str) -> bool {
+        let path = path.split(['?', '#']).next().unwrap_or_default();
+        !self.pages.is_empty()
+            && !self.pages.iter().any(|page| {
+                path == page || path.strip_prefix(page).is_some_and(|s| s.starts_with('/'))
+            })
+    }
+}
+impl Desktop {
+    fn account_status(&self, closed: bool, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let label = if closed {
+            &self.banners.closed
+        } else {
+            &self.banners.grace
+        };
+        let ink = if self.dark { 0xfee685 } else { 0x973c00 };
+        row()
+            .id(if closed {
+                "closed-account"
+            } else {
+                "license-grace"
+            })
+            .role(Role::Status)
+            .aria_label(label.clone())
+            .flex_wrap()
+            .flex_none()
+            .justify_center()
+            .gap_x(px(12.))
+            .gap_y(px(4.))
+            .px(px(16.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(if self.dark {
+                rgba(0xfe9a004d)
+            } else {
+                rgba(0xfee685ff)
+            })
+            .bg(if self.dark {
+                rgba(0xfe9a001a)
+            } else {
+                rgba(0xfffbebff)
+            })
+            .child(
+                text(label.clone(), 12., 16., ink)
+                    .whitespace_normal()
+                    .max_w_full()
+                    .when(!closed, |d| d.text_center()),
+            )
+            .when(closed, |d| {
+                d.child(
+                    button("continue-closed", "Continue", p, cx, |t, _, _| {
+                        if let Some(page) = t.banners.pages.first() {
+                            t.visit(page.clone());
+                        }
+                    })
+                    .child(
+                        text("Continue", 12., 16., ink)
+                            .underline()
+                            .font_weight(FontWeight::BOLD),
+                    ),
+                )
+            })
+    }
+}
+fn expected_end(raw: &str, clock24: bool, now: chrono::DateTime<chrono::Local>) -> Option<String> {
+    let at = raw.parse::<chrono::DateTime<chrono::Local>>().ok()?;
+    (at > now).then(|| {
+        at.format(if clock24 {
+            "%a, %b %-d, %H:%M"
+        } else {
+            "%a, %b %-d, %-I:%M %p"
+        })
+        .to_string()
+    })
+}
+fn maintenance_page(
+    notice: &client::routes::MaintenanceNotice,
+    scope: &FocusHandle,
+    p: Palette,
+    cx: &Context<Desktop>,
+) -> Stateful<Div> {
+    let dark = p.stage == theme::DARK.stage;
+    let ink = if dark { 0xd4d4d8 } else { 0x4a5565 };
+    let title = "AgentRQ is in maintenance";
+    let end = notice.ends_at.as_deref().and_then(|s| {
+        expected_end(
+            s,
+            cx.try_global::<AccountClock>()
+                .copied()
+                .unwrap_or_else(|| AccountClock::new(""))
+                .0,
+            chrono::Local::now(),
+        )
+    });
+    column().absolute().inset_0().id("maintenance").track_focus(scope).occlude().overflow_y_scroll().p(px(16.))
+        .bg(rgb(if dark{0x09090b}else{0xfafafa})).items_center().child(
+            column().id("maintenance-card").role(Role::Alert).aria_label(title).flex_none().my_auto().w_full().max_w(px(448.))
+                .bg(rgb(p.stage)).border_1().border_color(rgb(p.line)).rounded(px(12.)).shadow(theme::shadow_sm())
+                .text_center().p(px(32.)).whitespace_normal()
+                .child(text(title,18.,28.,if dark{p.button}else{p.ink}).font_weight(FontWeight::BLACK))
+                .when_some(notice.message.clone().filter(|m|!m.is_empty()),|d,message|d.child(text(message,14.,20.,ink).mt(px(8.))))
+                .when_some(end,|d,end|d.child(text(format!("Expected to end: {end}"),14.,20.,ink).mt(px(8.))))
+                .child(text("Nothing is lost, and you stay signed in. This page goes on by itself once it is over.",12.,16.,p.quiet).mt(px(16.))))
+}
+#[test]
+fn server_notices_respect_boundaries_and_deadlines() {
+    let user=serde_json::from_value(serde_json::json!({"license":{"message":"Expiring.","locksAt":"2031-01-15T12:00:00Z"},"closed":{"pages":["/billing","/no-plan","//example.org"],"message":"Closed."}})).unwrap();
+    let banners = Banners::from_user(&user);
+    assert!(banners.grace.starts_with("Expiring. The server locks on "));
+    assert_eq!(banners.pages.len(), 2);
+    for path in ["/billing", "/billing/settings", "/no-plan?tab=1"] {
+        assert!(!banners.show_closed(path));
+    }
+    assert!(banners.show_closed("/billing-other") && banners.show_closed("/settings"));
+    let locked =
+        serde_json::from_value(serde_json::json!({"license":{"locked":true,"message":"Expired"}}))
+            .unwrap();
+    assert!(Banners::from_user(&locked).grace.is_empty());
+    let now = "2027-01-02T01:00:00Z".parse().unwrap();
+    assert!(expected_end("unknown", true, now).is_none());
+    assert!(expected_end("2027-01-02T01:00:00Z", true, now).is_none());
+    assert_ne!(
+        expected_end("2027-01-02T02:00:00Z", true, now),
+        expected_end("2027-01-02T02:00:00Z", false, now)
+    );
 }

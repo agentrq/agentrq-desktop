@@ -650,6 +650,7 @@ impl Desktop {
         nav
     }
     pub(super) fn sidebar(&mut self, p: Palette, window: &Window, cx: &Context<Self>) -> Div {
+        let closed = !self.banners.pages.is_empty();
         let folded = self.collapsed && !self.menu;
         let team_mode = !self.team().is_empty() && self.has_addon("teams");
         let team_projects = team_mode && self.team_page_enabled() && self.has_addon("projects");
@@ -759,12 +760,12 @@ impl Desktop {
                 .min_h_0()
                 .mt(px(24.))
                 .overflow_y_scroll();
-            if team_mode {
+            if !closed && team_mode {
                 nav = nav
                     .child(link("Tasks", &format!("{}/tasks/active", self.team()), TASKS).mt_0())
                     .child(link("Pano", &format!("{}/pano", self.team()), PANO))
                     .when(team_projects, |d| d.child(project_link()));
-            } else {
+            } else if !closed {
                 nav = nav
                     .child(
                         button(
@@ -829,7 +830,7 @@ impl Desktop {
                         p.quiet,
                     )),
                 )
-                .when(self.has_addon("teams") || pro_team, |d| {
+                .when(!closed && (self.has_addon("teams") || pro_team), |d| {
                     d.child(
                         button(
                             "teams",
@@ -897,6 +898,17 @@ impl Desktop {
                     .child(icon(BACK, 16., p.quiet)),
                 )
             });
+        if closed {
+            return column()
+                .w(px(if compact { 280. } else { 256. }))
+                .h_full()
+                .flex_none()
+                .p(px(16.))
+                .text_color(rgb(p.quiet))
+                .child(brand)
+                .child(fill())
+                .child(self.sidebar_footer(false, false, p, cx));
+        }
         let selected = if self.dark { p.rail } else { p.stage };
         let team_name = self
             .next_team()

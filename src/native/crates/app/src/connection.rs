@@ -93,6 +93,11 @@ impl Desktop {
         }));
     }
     pub(super) fn route_changed(&mut self) {
+        if self.banners.show_closed(&self.path)
+            && self.path.split(['?', '#']).next() != Some("/settings")
+        {
+            self.path = self.banners.pages[0].clone();
+        }
         self.announcements.clear();
         self.navigation = Default::default();
         self.cancel_voice();
@@ -165,6 +170,21 @@ impl Desktop {
     }
     fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
         match event {
+            Update::RetryProbe => {
+                self.connection.busy = false;
+                self.probe_server(cx);
+            }
+            Update::Maintenance(notice) => {
+                self.maintenance = notice;
+                if self.maintenance.is_none() && self.connection.signed {
+                    self.pages.refresh();
+                    self.dispatch(Command::Open(
+                        Key::from_path(&self.path)
+                            .filter(|_| router::resolve(&self.path).main == "V026"),
+                    ));
+                }
+            }
+            Update::Banners(banners) => self.banners = banners,
             Update::Workspace(serial, reply) => self.workspace_reply(serial, reply),
             Update::Profiles(url, profiles, locked) => {
                 if self
@@ -313,6 +333,8 @@ impl Desktop {
             Update::StreamToast(toast) => self.add_toast(toast, cx),
             Update::Presence(id, old, new, muted) => self.presence(id, old, new, muted, cx),
             Update::SignedOut(expired) => {
+                self.banners = Default::default();
+                self.maintenance = None;
                 self.toasts.clear();
                 self.disconnects.clear();
                 self.toast = None;

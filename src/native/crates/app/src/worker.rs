@@ -22,6 +22,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use crate::shell::workspace_menu::{Reply as WorkspaceReply, Request as WorkspaceRequest};
 
 pub enum Command {
+    ProbeMaintenance(String, serde_json::Value),
     People(Key),
     Picture((String, String)),
     Workspace(u64, String, WorkspaceRequest),
@@ -54,6 +55,9 @@ pub enum Command {
     Terminal(Key, String, u64),
 }
 pub enum Update {
+    RetryProbe,
+    Maintenance(Option<r::MaintenanceNotice>),
+    Banners(crate::shell::Banners),
     StreamToast(ui::overlay::Toast),
     Presence(String, Option<bool>, bool, bool),
     People(Vec<r::GetWorkspacesIdTasksTaskIdPeopleReplyPeopleItem>),
@@ -236,7 +240,15 @@ async fn run(
         let _ = out.send(Update::CanCancel(adding.is_some())).await;
         let login = if restore {
             restore = false;
-            profiles_store.identify().await.ok()
+            match profiles_store.identify().await {
+                Err(Error::Maintenance(body)) if body["error"]["reason"] == "maintenance" => {
+                    let session = profiles_store.active()?;
+                    wait_for_service(&session.api, body, &out).await;
+                    restore = true;
+                    continue;
+                }
+                result => result.ok(),
+            }
         } else {
             None
         };
@@ -245,6 +257,13 @@ async fn run(
         } else {
             let Ok(cmd) = rx.recv().await else { break };
             match cmd {
+                Command::ProbeMaintenance(url, body) => {
+                    if let Ok(api) = Api::new(&url) {
+                        wait_for_service(&api, body, &out).await;
+                        let _ = out.send(Update::RetryProbe).await;
+                    }
+                    continue;
+                }
                 Command::Add => {
                     adding = Some(Adding::start(&mut profiles_store)?);
                     continue;
@@ -274,6 +293,15 @@ async fn run(
                 Command::Login(..) | Command::Browser(..) => {
                     match login_user(&mut profiles_store, cmd, &out).await {
                         Ok(u) => u,
+                        Err(Error::Maintenance(body))
+                            if body["error"]["reason"] == "maintenance" =>
+                        {
+                            let _ = out.send(Update::LoginEnded(None)).await;
+                            let session = profiles_store.active()?;
+                            wait_for_service(&session.api, body, &out).await;
+                            restore = true;
+                            continue;
+                        }
                         Err(e) => {
                             let message = match e {
                                 Error::Invalid(guest::CANCELLED) => None,
@@ -314,6 +342,9 @@ async fn run(
         let local = device::open(&session.id, &session.api, &user).ok();
         crate::screens::account_notifications::restore(&session.id, local.as_ref());
         let landing = crate::screens::account::landing(&user);
+        let banners = crate::shell::Banners::from_user(&user);
+        let closed = !banners.pages.is_empty();
+        let _ = out.send(Update::Banners(banners)).await;
         let mut links = Index::default();
         links
             .origins
@@ -339,17 +370,23 @@ async fn run(
                 user.linked_addons,
             ))
             .await;
-        let next = online(
-            &mut profiles_store,
-            &session,
-            &rx,
-            &out,
-            notifications.as_ref(),
-            local,
-            links,
-            teams,
-        )
-        .await?;
+        let next = if closed {
+            // Settings, billing and switching profiles remain available, but
+            // a closed account cannot read a board or open a workspace stream.
+            restricted(&session, &rx, &out, local).await
+        } else {
+            online(
+                &mut profiles_store,
+                &session,
+                &rx,
+                &out,
+                notifications.as_ref(),
+                local,
+                links,
+                teams,
+            )
+            .await?
+        };
         let _ = out.send(Update::SignedOut(next.is_none())).await;
         match next {
             Some(Command::Activate(id)) => {
@@ -764,6 +801,96 @@ async fn team_tasks(api: Api, team: String) -> (String, Result<Vec<Task>>) {
     (team, result)
 }
 
+fn maintenance_notice(value: serde_json::Value) -> r::MaintenanceNotice {
+    r::MaintenanceNotice {
+        active: Some(true),
+        message: value["message"].as_str().map(str::to_owned),
+        ends_at: value["endsAt"].as_str().map(str::to_owned),
+        ..Default::default()
+    }
+}
+fn poll_delay() -> std::time::Duration {
+    std::time::Duration::from_millis(10000 + getrandom::u64().unwrap_or_default() % 10000)
+}
+fn schedule_check(
+    checks: &mut tokio::task::JoinSet<Result<r::MaintenanceNotice>>,
+    api: &Api,
+    delay: std::time::Duration,
+) {
+    if !checks.is_empty() {
+        return;
+    }
+    let api = api.clone();
+    checks.spawn(async move {
+        tokio::time::sleep(delay).await;
+        r::get_maintenance().send(&api).await
+    });
+}
+async fn wait_for_service(api: &Api, body: serde_json::Value, out: &Sender<Update>) {
+    let mut notice = maintenance_notice(body["maintenance"].clone());
+    loop {
+        if out
+            .send(Update::Maintenance(Some(notice.clone())))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        tokio::time::sleep(poll_delay()).await;
+        if let Ok(next) = r::get_maintenance().send(api).await {
+            if next.active == Some(false) {
+                break;
+            }
+            if next.active == Some(true) {
+                notice = next;
+            }
+        }
+    }
+    let _ = out.send(Update::Maintenance(None)).await;
+}
+async fn restricted(
+    session: &Session,
+    rx: &Receiver<Command>,
+    out: &Sender<Update>,
+    mut local: Option<client::local::Local>,
+) -> Option<Command> {
+    let mut notices = session.api.page_notices();
+    loop {
+        tokio::select! {
+            Ok(())=notices.changed()=>{
+                let notice=notices.borrow_and_update().clone();
+                if let Some(client::api::PageNotice::Maintenance(value))=notice{
+                    wait_for_service(&session.api,serde_json::json!({"maintenance":value}),out).await;
+                }
+            }
+            cmd=rx.recv()=>match cmd.ok()?{
+                cmd @ (Command::Activate(_)|Command::Logout|Command::Add)=>return Some(cmd),
+                Command::Open(_)=>match r::get_auth_user().send(&session.api).await{
+                    Ok(user)=>{
+                        let banners=crate::shell::Banners::from_user(&user);
+                        if banners.pages.is_empty(){return Some(Command::Activate(session.id.clone()));}
+                        let _=out.send(Update::Banners(banners)).await;
+                    }
+                    Err(Error::Expired)=>return None,
+                    Err(_)=>{}
+                },
+                Command::Device(values)=>if let Some(local)=&mut local{let _=device::update(local,values);},
+                _=>{}
+            }
+        }
+    }
+}
+#[test]
+fn maintenance_read_tolerates_partial_bodies() {
+    let mut active = maintenance_notice(serde_json::Value::Null);
+    assert_eq!(active.active, Some(true));
+    assert!(active.message.take().is_none());
+    let notice =
+        maintenance_notice(serde_json::json!({"message":"Moving","endsAt":"2027-01-05T00:00:00Z"}));
+    assert_eq!(notice.message.as_deref(), Some("Moving"));
+    assert!(notice.ends_at.is_some());
+    assert!((10000..20000).contains(&poll_delay().as_millis()));
+}
 async fn online(
     profiles_store: &mut Profiles,
     session: &Session,
@@ -775,6 +902,9 @@ async fn online(
     teams: bool,
 ) -> Result<Option<Command>> {
     let api = &session.api;
+    let mut notices = api.page_notices();
+    let mut checks = tokio::task::JoinSet::new();
+    let mut maintenance = false;
     let live = Live::paged(api.clone())?;
     let mut events = live.subscribe();
     let mut state = Stream::default();
@@ -826,6 +956,37 @@ async fn online(
         .unwrap_or_default();
     loop {
         let cmd = tokio::select! {
+            Ok(())=notices.changed()=>{
+                let notice=notices.borrow_and_update().clone();
+                match notice{
+                    Some(client::api::PageNotice::Maintenance(value))=>{
+                        let _=out.send(Update::Maintenance(Some(maintenance_notice(value)))).await;
+                        maintenance=true;
+                        schedule_check(&mut checks,api,poll_delay());
+                    }
+                    Some(client::api::PageNotice::Closed{..})=>{
+                        // Read the complete list of allowed pages for this account.
+                        return Ok(Some(Command::Activate(session.id.clone())));
+                    }
+                    None=>{}
+                }
+                continue;
+            }
+            Some(result)=checks.join_next(),if !checks.is_empty()=>{
+                if let Ok(Ok(notice))=result {
+                    if notice.active==Some(true){
+                        maintenance=true;
+                        let _=out.send(Update::Maintenance(Some(notice))).await;
+                    }else if maintenance && notice.active==Some(false){
+                        maintenance=false;
+                        let _=out.send(Update::Maintenance(None)).await;
+                        live.reload();
+                        refresh=true;
+                    }
+                }
+                if maintenance{schedule_check(&mut checks,api,poll_delay());}
+                continue;
+            }
             Some(result)=team_reads.join_next(),if !team_reads.is_empty()=>{
                 if let Ok((id,result))=result && id==state.team{
                     let update=match result{Ok(tasks)=>Update::Team(id,tasks),Err(e)=>Update::TeamError(id,format!("{e}"))};
@@ -893,6 +1054,22 @@ async fn online(
         };
         match cmd {
             Input::Live(frame) => {
+                if frame
+                    .events
+                    .iter()
+                    .any(|event| event.kind == "server.maintenance")
+                    || (frame.state.status == Status::Maintenance
+                        && last_status != Status::Maintenance
+                        && !maintenance)
+                {
+                    checks = tokio::task::JoinSet::new();
+                    let jitter = if maintenance {
+                        getrandom::u64().unwrap_or_default() % 5000
+                    } else {
+                        0
+                    };
+                    schedule_check(&mut checks, api, std::time::Duration::from_millis(jitter));
+                }
                 refresh |= frame.state.status == Status::Online
                     && (last_status != Status::Online
                         || frame.events.iter().any(|e| {
@@ -1192,7 +1369,7 @@ async fn online(
                         }
                     }
                 }
-                Command::CancelAdd => {}
+                Command::ProbeMaintenance(..) | Command::CancelAdd => {}
                 Command::Remove(id) => {
                     if id != session.id && profiles_store.list().profiles.iter().any(|p| p.id == id)
                     {
