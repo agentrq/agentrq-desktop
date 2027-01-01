@@ -51,7 +51,8 @@ pub fn save(
     Ok(())
 }
 
-#[cfg(test)]
+// AppKit refuses to start on a test thread.
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
     use gpui::{AppContext, Empty, px, size};
