@@ -525,107 +525,444 @@ fn machine_key(o: &Ops) -> String {
         o.id.clone()
     }
 }
+#[derive(Default, PartialEq, Debug)]
+struct Prompt {
+    link: String,
+    code: String,
+    paste: bool,
+    enter: bool,
+}
+fn read_prompt(output: &str) -> Prompt {
+    use std::sync::LazyLock;
+    static LINK: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r#"https?://[^\s"'<>]+"#).unwrap());
+    static CODE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\b[A-Z0-9]{4,5}-[A-Z0-9]{4,5}\b").unwrap());
+    static PASTE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)\b(paste|enter)\b[^.]*\bcode\b").unwrap());
+    let mut prompt = Prompt::default();
+    for line in output.lines() {
+        let line = line
+            .trim_start_matches(|c: char| c.is_whitespace() || ('⠁'..='⣿').contains(&c))
+            .trim_start_matches("[auth]")
+            .trim();
+        if [
+            "[acp-gateway]",
+            "agentrqd: ",
+            "npm ",
+            "Running terminal login",
+            "Complete the login in your terminal",
+            "Logging in with",
+        ]
+        .iter()
+        .any(|p| line.starts_with(p))
+        {
+            continue;
+        }
+        if let Some(m) = LINK.find(line) {
+            let link = m
+                .as_str()
+                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
+            if prompt.link.is_empty()
+                && let Ok(url) = url::Url::parse(link)
+                && !matches!(
+                    url.host_str(),
+                    None | Some("localhost" | "127.0.0.1" | "[::1]")
+                )
+            {
+                prompt.link = link.to_owned()
+            }
+        } else if let Some(m) = CODE.find(line) {
+            prompt.code = m.as_str().to_owned()
+        }
+        prompt.enter |= line.to_ascii_lowercase().contains("press enter once");
+        prompt.paste |= PASTE.is_match(line);
+    }
+    prompt.paste &= prompt.code.is_empty();
+    prompt
+}
+#[std::prelude::v1::test]
+fn login_prompts() {
+    let p = read_prompt(
+        "npm https://example.org\nhttp://localhost:8000/\n[auth] https://login.example.com/ABCD-1234).\nPaste your code",
+    );
+    assert_eq!(p.link, "https://login.example.com/ABCD-1234");
+    assert!(p.paste);
+    assert!(p.code.is_empty());
+    let p = read_prompt("Enter this code: ABCD-12345\nPress Enter once done");
+    assert!(!p.paste);
+    assert!(p.enter);
+    assert_eq!(p.code, "ABCD-12345");
+    assert_eq!(
+        read_prompt("file:///abc\nhttp://[::1]/test"),
+        Prompt::default()
+    );
+}
+
+// The receiver belongs to the dialog. Closing it, changing methods or leaving
+// the page also cancels a session that was still being created.
+pub(super) struct AgentLogin {
+    _cancel: std::sync::mpsc::Sender<()>,
+    _listener: gpui::Task<()>,
+    term: Option<Entity<terminal::Terminal>>,
+    checking: bool,
+}
+enum LoginEvent {
+    Started(String),
+    Done,
+    Failed(String),
+}
+fn begin_login(o: &mut Ops, cx: &mut Cx) {
+    let Some(api) = o.api.clone() else { return };
+    let space = s(&o.item["workspaceId"]).to_owned();
+    if space.is_empty() {
+        o.error = "No workspace selected.".into();
+        return;
+    }
+    let body = StartAgentSignInRequest {
+        machine_id: Some(machine_key(o)),
+        agent: Some(s(&o.item["agent"]).into()),
+        way: Some(id(&o.item["way"])),
+        allow_unverified: Some(consented(o)),
+        cols: Some(1000),
+        rows: Some(40),
+        ..Default::default()
+    };
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    o.error.clear();
+    let (cancel, closed) = std::sync::mpsc::channel::<()>();
+    let client = api.clone();
+    std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        rt.block_on(async move {
+            let result = post_workspaces_id_agent_sign_in(&space, &body)
+                .send(&api)
+                .await;
+            let key = match result {
+                Ok(reply) => reply.session.and_then(|v| v.id).unwrap_or_default(),
+                Err(e) => {
+                    let _ = tx.send(LoginEvent::Failed(e.to_string()));
+                    return;
+                }
+            };
+            if key.is_empty() {
+                let _ = tx.send(LoginEvent::Failed(
+                    "The machine did not start a sign-in.".into(),
+                ));
+                return;
+            }
+            let _ = tx.send(LoginEvent::Started(key.clone()));
+            loop {
+                if closed
+                    .try_recv()
+                    .is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected)
+                {
+                    let _ = delete_sessions_id(&key).send(&api).await;
+                    return;
+                }
+                match get_sessions_id(&key).send(&api).await {
+                    Ok(reply) => {
+                        if let Some(v) = reply.session {
+                            match v.status.as_deref() {
+                                Some("exited") if v.exit_code == Some(0) => {
+                                    let _ = tx.send(LoginEvent::Done);
+                                    return;
+                                }
+                                Some("killed" | "failed" | "exited") => {
+                                    let _ = tx.send(LoginEvent::Failed(
+                                        v.additional
+                                            .get("error")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                    ));
+                                    return;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Err(client::api::Error::Http(404, _)) => {
+                        let _ = tx.send(LoginEvent::Failed(String::new()));
+                        return;
+                    }
+                    Err(_) => {}
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        });
+    });
+    let listener = cx.spawn(async move |weak, cx| {
+        loop {
+            let event = events.recv().await;
+            if !weak
+                .update(cx, |o, cx| {
+                    let Some(login) = o.agent_login.as_mut() else {
+                        return false;
+                    };
+                    match event {
+                        Some(LoginEvent::Started(key)) => {
+                            let term =
+                                cx.new(|cx| terminal::Terminal::login(client.clone(), key, cx));
+                            cx.observe(&term, |_, _, cx| cx.notify()).detach();
+                            login.term = Some(term);
+                        }
+                        Some(LoginEvent::Done) => {
+                            o.item["done"] = json!(true);
+                            o.agent_login = None;
+                        }
+                        Some(LoginEvent::Failed(error)) => {
+                            o.error = format!("The sign-in did not finish. {error}");
+                            o.agent_login = None;
+                        }
+                        None => {
+                            o.error = "The sign-in did not finish.".into();
+                            o.agent_login = None;
+                        }
+                    }
+                    cx.notify();
+                    o.agent_login.is_some()
+                })
+                .unwrap_or(false)
+            {
+                break;
+            }
+        }
+    });
+    o.agent_login = Some(AgentLogin {
+        _cancel: cancel,
+        _listener: listener,
+        term: None,
+        checking: false,
+    });
+}
+fn choose_way(o: &mut Ops, v: Value, cx: &mut Cx) {
+    o.agent_login = None;
+    o.secrets.clear();
+    o.fields.remove("login-code");
+    o.error.clear();
+    o.item["replace"] = json!(false);
+    o.item["way"] = v;
+    if o.item["way"]["kind"] == "link" {
+        begin_login(o, cx)
+    }
+}
 pub(super) fn sign_in(o: &mut Ops, cx: &mut Cx) {
-    let agent = s(&o.item["agent"]);
+    let agent = s(&o.item["agent"]).to_owned();
     if agent.is_empty() {
         o.error = "Select an agent.".into();
         return;
     }
+    o.panel = "Sign in".into();
+    o.data["signIn"] = Value::Null;
+    o.item["done"] = json!(false);
     save!(
         o,
         cx,
-        get_machines_id_agent_sign_in(&machine_key(o)).query("agent", agent),
-        |o, d, _| {
-            o.panel = "Sign in".into();
-            o.data["signIn"] = d
+        get_machines_id_agent_sign_in(&machine_key(o)).query("agent", &agent),
+        |o, d, cx| {
+            let first = d["ways"][0].clone();
+            o.data["signIn"] = d;
+            choose_way(o, first, cx)
         }
     )
 }
-pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
-    let mut panel = o.card().child("Sign in");
-    let ways = list(&o.data["signIn"]["ways"]).to_vec();
-    if ways.is_empty() {
-        panel = panel.child(o.note("No sign-in methods available."))
+fn save_key(o: &mut Ops, remove: bool, cx: &mut Cx) {
+    let way = id(&o.item["way"]);
+    let key = if remove {
+        String::new()
+    } else {
+        o.secrets[&way].1.trim().to_owned()
+    };
+    if !remove && key.is_empty() {
+        return;
     }
-    for v in ways {
-        let way = id(&v);
-        let agent = s(&o.item["agent"]).to_owned();
-        panel = panel.child(name(&v));
-        if v["kind"] == "key" {
-            let link = s(&v["keyLink"]).to_owned();
-            if link.starts_with("https://") {
-                panel = panel.child(
-                    o.action(format!("link-{way}"), "Get key", cx, move |_, cx| {
-                        cx.open_url(&link)
-                    }),
-                )
-            }
-            panel = panel.child(o.secret(
-                way.clone(),
-                v["keyLabel"].as_str().unwrap_or("API key"),
-                false,
-                cx,
-            ));
-            for remove in [false, true] {
-                if remove && v["saved"] != true {
-                    continue;
+    let body = SaveAgentKeyRequest {
+        agent: Some(s(&o.item["agent"]).into()),
+        way: Some(way.clone()),
+        key: Some(key),
+        ..Default::default()
+    };
+    save!(
+        o,
+        cx,
+        put_machines_id_agent_sign_in_key(&machine_key(o), &body),
+        move |o, _, _| {
+            o.secrets.clear();
+            o.item["done"] = json!(!remove);
+            o.item["way"]["saved"] = json!(!remove);
+            if let Some(rows) = o.data["signIn"]["ways"].as_array_mut() {
+                for v in rows {
+                    if id(v) == way {
+                        v["saved"] = json!(!remove)
+                    }
                 }
-                let way = way.clone();
-                let agent = agent.clone();
-                panel = panel.child(o.action(
-                    format!("key-{way}-{remove}"),
-                    if remove { "Remove key" } else { "Save key" },
-                    cx,
-                    move |o, cx| {
-                        let key = if remove {
-                            String::new()
-                        } else {
-                            o.secrets[&way].1.trim().into()
-                        };
-                        if !remove && key.is_empty() {
-                            o.error = "Enter a key.".into();
-                            return;
-                        }
-                        let body = SaveAgentKeyRequest {
-                            agent: Some(agent.clone()),
-                            key: Some(key),
-                            way: Some(way.clone()),
-                            ..Default::default()
-                        };
-                        save!(
-                            o,
-                            cx,
-                            put_machines_id_agent_sign_in_key(&machine_key(o), &body),
-                            Ops::saved
-                        )
-                    },
-                ))
             }
-        } else if v["kind"] == "link" {
-            panel =
-                panel.child(
-                    o.action(format!("login-{way}"), "Start sign-in", cx, move |o, cx| {
-                        let body = StartAgentSignInRequest {
-                            machine_id: Some(machine_key(o)),
-                            agent: Some(agent.clone()),
-                            way: Some(way.clone()),
-                            allow_unverified: Some(consented(o)),
-                            ..Default::default()
-                        };
-                        save!(
-                            o,
-                            cx,
-                            post_workspaces_id_agent_sign_in(s(&o.item["workspaceId"]), &body),
-                            opened
-                        )
-                    }),
-                )
+        }
+    )
+}
+fn submit_login(o: &mut Ops, paste: bool, cx: &mut Cx) {
+    let line = if paste {
+        o.val("login-code", cx)
+    } else {
+        String::new()
+    };
+    if paste && line.is_empty() {
+        return;
+    }
+    if let Some(login) = o.agent_login.as_mut() {
+        if login
+            .term
+            .as_ref()
+            .is_some_and(|t| t.read(cx).submit_login(&line))
+        {
+            login.checking = true;
+            o.error.clear();
+            o.fields.remove("login-code");
+        } else {
+            o.error = "Reconnecting to the machine. Try again in a moment.".into()
         }
     }
-    panel.child(o.action("close", "Cancel", cx, |o, _| {
-        o.panel.clear();
-        o.secrets.clear()
-    }))
+}
+pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
+    let machine = if o.key == "V024" {
+        s(&o.item["machineName"]).to_owned()
+    } else {
+        name(&o.data["machine"])
+    };
+    let agent = s(&o.item["agent"]).to_owned();
+    let way = o.item["way"].clone();
+    let done = o.item["done"] == true;
+    let mut panel = o
+        .card()
+        .child(format!("Sign in to {agent}"))
+        .child(o.note(format!(
+            "On {machine}, for every workspace that runs {agent} there."
+        )));
+    let ways = list(&o.data["signIn"]["ways"]);
+    if done {
+        panel = panel.child(if way["kind"] == "key" {
+            format!("{agent} uses this key from its next start.")
+        } else {
+            format!("{agent} is signed in on {machine}.")
+        });
+    } else if o.data["signIn"].is_null() && o.busy {
+        panel = panel.child(o.note(format!("Asking {machine} how {agent} signs in…")))
+    } else if ways.is_empty() {
+        if !o.error.is_empty() {
+            panel = panel.child(o.action("retry-login", "Try again", cx, sign_in))
+        } else {
+            panel=panel.child(o.note(format!("{agent} has no sign-in that can be finished from another device. Sign it in on {machine} itself.")))
+        }
+    } else {
+        if ways.len() > 1 {
+            let mut tabs = wrap();
+            for v in ways {
+                let value = v.clone();
+                let selected = id(&way) == id(v);
+                let label = if !name(v).is_empty() {
+                    name(v)
+                } else if v["kind"] == "key" {
+                    "API key".into()
+                } else {
+                    "Account".into()
+                };
+                tabs = tabs.child(
+                    o.action(format!("way-{}", id(v)), label, cx, move |o, cx| {
+                        if !selected {
+                            choose_way(o, value.clone(), cx)
+                        }
+                    })
+                    .when(selected, |d| d.bg(rgb(o.p.hover))),
+                );
+            }
+            panel = panel.child(tabs)
+        }
+        if way["kind"] == "key" {
+            if way["saved"] == true && o.item["replace"] != true {
+                panel = panel.child(format!("A key is saved on {machine}.")).child(
+                    wrap()
+                        .child(o.action("remove-key", "Remove", cx, |o, cx| save_key(o, true, cx)))
+                        .child(o.action("replace-key", "Replace", cx, |o, _| {
+                            o.item["replace"] = json!(true)
+                        })),
+                )
+            } else {
+                let link = s(&way["keyLink"]).to_owned();
+                if link.starts_with("https://") {
+                    panel = panel.child(
+                        o.action("get-key", "Get a key", cx, move |_, cx| cx.open_url(&link)),
+                    )
+                }
+                panel=panel.child(o.secret(id(&way),way["keyLabel"].as_str().unwrap_or("API key"),false,cx))
+ .child(o.note(format!("Kept on {machine} in a file only you can read. AgentRQ passes it on and never stores it.")))
+ .child(o.primary("Save key",cx,|o,cx|save_key(o,false,cx)).when(o.secrets[&id(&way)].1.trim().is_empty(),|d|d.opacity(0.5)))
+            }
+        } else if let Some(login) = &o.agent_login {
+            let prompt = login
+                .term
+                .as_ref()
+                .map(|t| read_prompt(&t.read(cx).login_prompt()))
+                .unwrap_or_default();
+            if prompt.link.is_empty() {
+                panel = panel.child(o.note(format!("Getting a sign-in link from {machine}…")))
+            } else {
+                panel = panel
+                    .child("Open the sign-in page and sign in")
+                    .child(
+                        o.action("open-link", "Open sign-in page", cx, move |_, cx| {
+                            cx.open_url(&prompt.link)
+                        }),
+                    );
+                if !prompt.code.is_empty() {
+                    panel = panel.child("Enter this code there").child(
+                        wrap().child(prompt.code.clone()).child(o.copy(
+                            "Device code",
+                            prompt.code,
+                            cx,
+                        )),
+                    );
+                    if !prompt.enter {
+                        panel = panel.child(
+                            o.note(format!("{agent} finishes here on its own once you have.")),
+                        )
+                    }
+                }
+                if login.checking {
+                    panel = panel.child("Signing in…")
+                } else if prompt.paste {
+                    panel = panel
+                        .child(o.input("login-code", "Paste the code the page shows", "", 1, cx))
+                        .child(o.primary("Sign in", cx, |o, cx| submit_login(o, true, cx)))
+                } else if prompt.enter {
+                    panel = panel
+                        .child(o.primary("I've signed in", cx, |o, cx| submit_login(o, false, cx)))
+                } else {
+                    panel = panel.child(o.note("Waiting for you…"))
+                }
+            }
+        } else {
+            panel = panel.child(o.action("retry-login", "Try again", cx, begin_login))
+        }
+    }
+    panel.child(o.action(
+        "close-login",
+        if done { "Done" } else { "Cancel" },
+        cx,
+        |o, _| {
+            o.agent_login = None;
+            o.secrets.clear();
+            o.fields.remove("login-code");
+            o.panel.clear();
+            o.error.clear();
+            o.data["signIn"] = Value::Null;
+        },
+    ))
 }
 fn consented(o: &Ops) -> bool {
     o.item["consent"] == true && o.item["consentFor"] == o.item["agent"]

@@ -266,6 +266,7 @@ pub(crate) fn page(
             panel: String::new(),
             item: Value::Null,
             term: None,
+            agent_login: None,
             auth: false,
             drag: None,
             secrets: HashMap::new(),
@@ -364,6 +365,7 @@ struct Ops {
     panel: String,
     item: Value,
     term: Option<Entity<terminal::Terminal>>,
+    agent_login: Option<machine_detail::AgentLogin>,
     auth: bool,
     drag: Option<(String, Point<Pixels>, Point<Pixels>, bool)>,
     secrets: HashMap<String, (FocusHandle, String, bool)>,
@@ -604,6 +606,7 @@ impl Ops {
         });
     }
     fn close(&mut self) {
+        self.agent_login = None;
         self.picker.clear();
         self.panel.clear();
         self.secrets.clear();
@@ -1263,7 +1266,15 @@ impl Render for Ops {
                 _ => unreachable!(),
             })
         } else if self.busy {
-            page = page.child(self.note("Loading…").py(px(64.)).text_center())
+            page = page.child(
+                self.note(if self.key == "V018" {
+                    "Loading machines…"
+                } else {
+                    "Loading…"
+                })
+                .py(px(64.))
+                .text_center(),
+            )
         }
         let panel = self.modal.take();
         let scope = self.navigation.dialog(panel.is_some(), window, cx);

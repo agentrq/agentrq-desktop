@@ -781,22 +781,39 @@ fn socket_url(server: &str, id: &str, ticket: &str) -> Option<String> {
     Some(url.into())
 }
 impl Terminal {
+    /// A login uses a private terminal with no visible grid. Keep long links intact.
+    pub fn login(api: client::api::Api, id: String, cx: &mut Context<Self>) -> Self {
+        let term = Self::with_ticket(api, id, false, cx);
+        let _ = term.tx.send(Command::Size(40, 1000));
+        term
+    }
+    pub fn login_prompt(&self) -> String {
+        selected(&self.frame, ((0, 0), (usize::MAX, usize::MAX)))
+    }
+    pub fn submit_login(&self, line: &str) -> bool {
+        self.status() == Status::Live
+            && !line.contains(char::is_control)
+            && self.tx.send(Command::Input(format!("{line}\r"))).is_ok()
+    }
+    fn with_ticket(api: client::api::Api, id: String, dark: bool, cx: &mut Context<Self>) -> Self {
+        Self::connect(
+            dark,
+            move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .ok()?;
+                let result = rt
+                    .block_on(client::routes::post_sessions_id_terminal_ticket(&id).send(&api))
+                    .ok()?;
+                socket_url(api.server(), &id, result.ticket.as_deref()?)
+            },
+            cx,
+        )
+    }
     pub fn session(id: String, dark: bool, demo: bool, cx: &mut Context<Self>) -> Self {
         if !demo && let Some(SessionClient(api)) = cx.try_global::<SessionClient>().cloned() {
-            return Self::connect(
-                dark,
-                move || {
-                    let runtime = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .ok()?;
-                    let result = runtime
-                        .block_on(client::routes::post_sessions_id_terminal_ticket(&id).send(&api))
-                        .ok()?;
-                    socket_url(api.server(), &id, result.ticket.as_deref()?)
-                },
-                cx,
-            );
+            return Self::with_ticket(api, id, dark, cx);
         }
         Self::offline(dark, demo, cx)
     }

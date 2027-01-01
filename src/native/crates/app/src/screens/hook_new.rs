@@ -47,7 +47,10 @@ impl Ops {
             .secrets
             .entry(key.clone())
             .or_insert_with(|| (cx.focus_handle().tab_stop(true), String::new(), false));
-        let shown = if *reveal {
+        let agent_key = self.panel == "Sign in";
+        let shown = if agent_key && value.is_empty() {
+            "Paste it here".into()
+        } else if *reveal {
             value.clone()
         } else {
             "•".repeat(value.chars().count())
@@ -97,7 +100,13 @@ impl Ops {
         let k = key.clone();
         let mut controls = wrap().child(field).child(self.action(
             format!("show-{k}"),
-            if show { "Hide" } else { "Show" },
+            if agent_key {
+                if show { "Hide key" } else { "Show key" }
+            } else if show {
+                "Hide"
+            } else {
+                "Show"
+            },
             cx,
             move |o, _| o.secrets.get_mut(&k).unwrap().2 = !show,
         ));
