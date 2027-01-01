@@ -259,7 +259,19 @@ pub(super) fn texts(
                 .when(!stack, |d| d.flex_1())
                 .gap(px(6.))
                 .child(title)
-                .child(field)
+                .child(
+                    placeholder(
+                        field,
+                        if label == "Mission" {
+                            "What are we building? Describe the mission of this workspace..."
+                        } else {
+                            "Upon completing the task, evaluate your execution path..."
+                        },
+                        p,
+                        cx,
+                    )
+                    .flex_none(),
+                )
                 .child(hint(help, p)),
         )
     }
@@ -332,8 +344,17 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .py(px(12.))
         .when(small, |d| d.flex_col_reverse())
         .when(!small, |d| {
-            d.items_center()
-                .child(hint(shortcut_hint!("", enter, " to create"), p).flex_1())
+            d.items_center().child(
+                hint(
+                    if cfg!(target_os = "macos") {
+                        "Cmd ⌘ + Enter to create"
+                    } else {
+                        "Ctrl + Enter to create"
+                    },
+                    p,
+                )
+                .flex_1(),
+            )
         })
         .child(link("CANCEL", "/", p, cx).h(px(38.)).border_0())
         .child(

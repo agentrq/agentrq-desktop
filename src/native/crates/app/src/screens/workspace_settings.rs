@@ -344,9 +344,9 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
         let on = t.work.enabled("desktop", string(dev, &key) != "false");
         body = body.child(chip(
             if on {
-                "✓ Desktop notifications"
+                "Desktop Alerts On"
             } else {
-                "○ Desktop notifications"
+                "Desktop Alerts Off"
             },
             on,
             p,
@@ -463,7 +463,8 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
     }
     match tab {
         "automations" => {
-            body = body.child(caption("Auto-allowed tools", p));
+            body = body.child(actions().justify_between().child(caption("Auto-Allow List", p)))
+                .child(hint("These tools will execute autonomously without requiring manual confirmation. Trusted tools speed up execution significantly.",p));
             let mut tools = vec![];
             for tool in list(&base, "autoAllowedTools") {
                 let name = tool.as_str().unwrap_or_default();
@@ -480,8 +481,11 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                     move |t, _, _| t.work.set(&k, "true"),
                 ))
             }
+            body = body.child(caption(format!("{} Active", tools.len()), p));
             if tools.is_empty() {
-                body = body.child(hint("No tools auto-allowed.", p))
+                body=body.child(column().items_center().p(px(32.)).gap(px(8.)).rounded(px(4.)).border_1().border_dashed().border_color(rgb(p.rail))
+                    .child(caption("No tools auto-approved",p))
+                    .child(hint("Tools appear here when you select 'Allow All' during a task execution.",p)))
             }
             if tools.len() != list(&base, "autoAllowedTools").len() {
                 draft["autoAllowedTools"] = json!(tools)
@@ -490,7 +494,12 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 ("allowAllCommands", "YOLO Mode (Execute All)"),
                 ("clearContextDefault", "Clear context before each task"),
             ] {
-                body = body.child(toggle(t, label, base[k] == true, p, cx));
+                let on = t.work.enabled(label, base[k] == true);
+                let yolo = k == "allowAllCommands";
+                body=body.child(column().p(px(24.)).gap(px(4.)).border_1().border_color(rgb(p.line)).rounded(px(4.))
+                    .child(ui::forms::Toggle::Switch.render(k,label,on,p,cx.processor(move|t,value:bool,_,cx|{t.work.set(label,value.to_string());cx.notify()})))
+                    .child(if yolo {text("Warning: Agent will not ask for permission",10.,15.,if t.dark{0xff6467}else{0xe7000b}).font_weight(FontWeight::BOLD)}
+                        else {hint("New tasks start with this on. Before handing a task over, AgentRQ sends /clear to the agent's terminal, so it reads the task without the previous one still in its context. Ignored when this workspace has no running Claude Code session.",p)}));
                 if !t.work.get(label).is_empty() {
                     draft[k] = json!(t.work.enabled(label, false))
                 }
@@ -498,11 +507,16 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
         }
         "notifications" => {
             body = body.child(link(
-                "Setup Slack",
+                if base["slack"]["installed"] == true {
+                    "Slack Active"
+                } else {
+                    "Setup Slack"
+                },
                 format!("/workspaces/{id}/settings?tab=slack"),
                 p,
                 cx,
             ));
+            body = body.child(caption("Event Triggers", p));
             let mut events = base["notificationSettings"].clone();
             if !events.is_object() {
                 events = json!({})
@@ -515,7 +529,13 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             }
             let mut channels = list(&events, "channels").to_vec();
             let email = channels.contains(&json!("email"));
-            body = body.child(toggle(t, "Email Delivery", email, p, cx));
+            body = body.child(caption("Delivery Channels", p)).child(toggle(
+                t,
+                "Email Delivery",
+                email,
+                p,
+                cx,
+            ));
             if t.work.enabled("Email Delivery", email) != email {
                 if email {
                     channels.retain(|c| c != "email")
@@ -547,7 +567,13 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                     cx,
                 ))
             }
-            body = body.child(caption("Message Send Delay", p)).child(options);
+            body = body
+                .child(caption("Message Send Delay", p))
+                .child(options)
+                .child(hint(
+                    "Hold sent messages for a countdown before delivery, with a chance to cancel.",
+                    p,
+                ));
             if let Ok(n) = t.work.get("delay").parse::<i64>() {
                 draft["inputSendDelaySeconds"] = json!(n)
             }
@@ -574,7 +600,7 @@ fn storage(t: &mut Desktop, id: &str, dev: &Value, p: Palette, cx: &mut Cx) -> D
         .unwrap_or("0");
     let mut body = column().p(px(24.)).gap(px(16.)).border_1().border_color(rgb(p.rail)).rounded(px(4.))
         .child(caption("This device only",p))
-        .child(ui::forms::Toggle::Switch.render("cache","Keep a copy on this device",on,p,cx.listener(move |t, next, _, cx|{
+        .child(ui::forms::Toggle::Switch.render("cache","Keep a copy on this device",on,p,cx.processor(move |t, next:bool, _, cx|{
             t.work.set("cache",next.to_string());
             t.dispatch(Command::Device(json!({(cache.clone()):next.to_string()})));
             t.work.refresh();cx.notify()
@@ -905,7 +931,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         },
         cx,
     ) else {
-        return t.pending(p);
+        return if t.work.loading {hint("Loading settings…",p)}else{t.pending(p)};
     };
     if let Some(features) = data.get("features") {
         t.work.features = Some(features.clone())
@@ -1121,7 +1147,25 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .map_or("general", |entry| entry.0);
     let home = format!("/workspaces/{id}");
     let header = header(t, &id, "Settings", p, small, cx);
-    let panel = panel(t, &id, tab, p, cx);
+    let mut panel = panel(t, &id, tab, p, cx);
+    let parent = t
+        .board
+        .space(&id)
+        .map(|s| s.parent.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            t.work
+                .data
+                .as_ref()
+                .and_then(|v| v["workspace"]["forkOfId"].as_str())
+                .filter(|s| !s.is_empty())
+        });
+    if let Some(parent) = parent {
+        let name = t.board.space(parent).map_or(parent, |s| s.name.as_str());
+        panel=column().gap(px(24.)).child(column().p(px(16.)).border_1().border_color(rgb(p.line)).rounded(px(4.)).bg(rgb(p.hover))
+            .child(actions().child(hint("Settings, memory and skills are inherited from",p)).child(link(name,format!("/workspaces/{parent}/settings"),p,cx)))
+            .child(hint("Change settings there. Memory and skills are the same ones, so what is saved here is saved there.",p))).child(panel);
+    }
     let mut nav = column()
         .gap(px(4.))
         .flex_shrink_0()

@@ -159,7 +159,7 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
             } else if m["enabled"] == false {
                 "Disabled"
             } else {
-                "Needs confirmation"
+                "Confirm the machine"
             };
             options = options.child(link(
                 format!("{} · {why}", string(m, "name")),
@@ -309,7 +309,11 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     let (i, s, f) = (id.clone(), team.clone(), filter.clone());
     let demo = json!({"machines":[{"id":"m0","name":"Observatory","online":true}]});
     let Some(data) = t.load(demo, move |api| read(api, i, s, f, limit), cx) else {
-        return t.pending(p);
+        return if t.work.loading {
+            hint("Loading workspace context…", p)
+        } else {
+            t.pending(p)
+        };
     };
     let ws = &data["workspace"];
     let owned = t.board.space(&id).cloned();
@@ -743,6 +747,11 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     }
     let side = if offline {
         launcher(t, &id, &data, p, cx)
+    } else if !tasks.is_empty() {
+        column().items_center().gap(px(8.))
+            .child(text("Select a task",20.,28.,p.button).font_weight(FontWeight::BLACK))
+            .child(text("Choose a task from the list to view its details, conversation history, and take actions.",14.,22.75,p.quiet)
+                .max_w(px(420.)).text_center().whitespace_normal().font_weight(FontWeight::MEDIUM))
     } else {
         let to = new_task(&id, parent);
         column()
