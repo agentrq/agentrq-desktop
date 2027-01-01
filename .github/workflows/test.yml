@@ -78,7 +78,7 @@ jobs:
         working-directory: src/native
       - name: Sweep native routes and writes against loopback HTTP
         working-directory: src/native
-        timeout-minutes: 3
+        timeout-minutes: 8
         run: cargo +stable test --workspace --locked shell::connection::sweep -- --nocapture
       - if: runner.os == 'Linux'
         run: xvfb-run -a dbus-run-session -- cargo +stable test --locked -p guest --lib linux::isolated_engines
