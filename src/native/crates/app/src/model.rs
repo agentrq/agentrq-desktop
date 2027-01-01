@@ -400,6 +400,7 @@ impl Families {
 }
 
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Board {
     pub page_order: client::live::PageOrder,
     pub pages: std::collections::HashMap<String, Option<usize>>,
