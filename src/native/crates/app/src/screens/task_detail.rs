@@ -1390,6 +1390,34 @@ impl Desktop {
         });
         view.palette = p;
         view.conversation = true;
+        // Text selected in an agent's message gets Quote and Copy.
+        view.tools = !m.mine && m.metadata["type"] != "permission_request";
+        // Asked only of the message with the toolbar: it scans the task list.
+        view.quote = thread
+            .editor
+            .clone()
+            .filter(|_| view.offering() && !readonly && self.board.replies(key, false).can_send)
+            .map(|editor| {
+                let desktop = cx.weak_entity();
+                let quote: content::Quote = std::rc::Rc::new(move |text, w, cx| {
+                    let eol = if cfg!(windows) { "\r\n" } else { "\n" };
+                    editor.update(cx, |editor, cx| {
+                        use gpui::EntityInputHandler;
+                        let draft = editor.value();
+                        let quoted = content::quote_text(&text, eol);
+                        let added = content::appended_quote(draft, quoted, eol);
+                        let end = draft.encode_utf16().count();
+                        editor.replace_text_in_range(Some(end..end), &added, w, cx);
+                        w.focus(&editor.focus_handle(cx), cx);
+                    });
+                    let _ = desktop.update(cx, |t, cx| t.finder_event("ui_selection_quote", cx));
+                });
+                quote
+            });
+        let desktop = cx.weak_entity();
+        view.copied = Some(std::rc::Rc::new(move |cx| {
+            let _ = desktop.update(cx, |t, cx| t.finder_event("ui_selection_copy", cx));
+        }));
         let mut task_box = None;
         if i == 0 {
             let copy = ui::copy::button("copy", "Copy raw text", m.text.clone(), p)

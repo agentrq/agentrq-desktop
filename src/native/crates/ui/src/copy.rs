@@ -28,6 +28,8 @@ pub struct CopyButton {
     color: u32,
     inline: bool,
     hover: u32,
+    glyph: Option<f32>,
+    then: Option<Box<dyn Fn(&mut App)>>,
 }
 
 impl Styled for CopyButton {
@@ -63,6 +65,8 @@ pub fn button(
         color: p.quiet,
         inline: false,
         hover: p.hover,
+        glyph: None,
+        then: None,
     }
 }
 impl CopyButton {
@@ -72,6 +76,16 @@ impl CopyButton {
     }
     pub fn ink(mut self, color: u32) -> Self {
         self.color = color;
+        self
+    }
+    /// The icon's own size, where a toolbar draws it larger.
+    pub fn icon_size(mut self, size: f32) -> Self {
+        self.glyph = Some(size);
+        self
+    }
+    /// What else happens once the text is on the clipboard.
+    pub fn then(mut self, then: impl Fn(&mut App) + 'static) -> Self {
+        self.then = Some(Box::new(then));
         self
     }
     pub fn inline(mut self) -> Self {
@@ -105,6 +119,9 @@ impl RenderOnce for CopyButton {
             })
             .on_click(move |_, _, cx| {
                 write(self.value.clone(), cx);
+                if let Some(then) = &self.then {
+                    then(cx)
+                }
                 state.update(cx, |timer, cx| {
                     let delay = cx.background_executor().timer(Duration::from_millis(1500));
                     *timer = Some(cx.spawn(async move |weak, cx| {
@@ -120,7 +137,7 @@ impl RenderOnce for CopyButton {
             })
             .child(icon(
                 if copied { COPIED } else { COPY },
-                if self.inline { 13. } else { 12. },
+                self.glyph.unwrap_or(if self.inline { 13. } else { 12. }),
                 self.color,
             ));
         if let Some(label) = self.caption {

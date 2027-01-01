@@ -12,9 +12,11 @@ pub mod diff;
 mod icons;
 mod markdown;
 pub mod preview;
+mod toolbar;
 use gpui::{prelude::*, *};
 pub use markdown::*;
 use std::{cell::RefCell, ops::Range, rc::Rc};
+pub use toolbar::{Quote, appended_quote, quote_text};
 use ui::scale::px;
 use ui::theme::{Palette, face};
 
@@ -53,6 +55,12 @@ pub struct View {
     pub clock24: bool,
     pub audio: Option<Rc<dyn Fn(&str, Palette) -> Option<AnyElement>>>,
     pub poster: Option<Rc<dyn Fn(&str) -> Option<AnyElement>>>,
+    /// Whether selected text gets a toolbar to copy it, and `quote` to reply
+    /// with it.
+    pub tools: bool,
+    pub quote: Option<Quote>,
+    /// Told when the toolbar copied the selection.
+    pub copied: Option<Rc<dyn Fn(&mut App)>>,
     focus: FocusHandle,
     selection: Rc<RefCell<Selection>>,
 }
@@ -72,14 +80,90 @@ struct Selection {
     /// are in this one, and so is the text a copy takes.
     document: Option<Source>,
     text: Rc<Copyable>,
+    /// Where a finished selection ends, from the document's own corner, and
+    /// how tall that line is: the toolbar goes under it. None while dragging.
+    tools: Option<(Point<f32>, f32)>,
+}
+/// Where each line of a document was drawn, by the offset it starts at.
+type Layouts = Rc<Vec<(usize, TextLayout)>>;
+thread_local! {
+    /// The view whose selection is the page's one: another view's is not shown.
+    static SELECTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+fn select_in(view: &Rc<RefCell<Selection>>) {
+    SELECTED.set(Rc::as_ptr(view) as usize)
+}
+fn selected_in(view: &Rc<RefCell<Selection>>) -> bool {
+    SELECTED.get() == Rc::as_ptr(view) as usize
 }
 /// A drawn document's text, and the ranges of it that are controls.
 #[derive(Default)]
 struct Copyable {
     plain: String,
     controls: Vec<Range<usize>>,
+    /// The lines as they were drawn, and the document's own corner.
+    lines: Layouts,
+    corner: Rc<std::cell::Cell<Point<Pixels>>>,
 }
 impl Selection {
+    /// Puts the toolbar under the end of a finished selection.
+    fn offer(&mut self) {
+        self.tools = None;
+        let range = self.range();
+        if selected_text(&self.text.plain, range.clone(), &self.text.controls)
+            .trim()
+            .is_empty()
+        {
+            return;
+        }
+        let last = self.text.lines.iter().filter(|(at, _)| *at < range.end);
+        let Some((start, layout)) = last.max_by_key(|l| l.0) else {
+            return;
+        };
+        let end = (range.end - start).min(layout.len());
+        let origin = self.text.corner.get();
+        if let Some(at) = layout.position_for_index(end) {
+            let end = point(
+                ui::scale::units(at.x - origin.x),
+                ui::scale::units(at.y - origin.y),
+            );
+            self.tools = Some((end, ui::scale::units(layout.line_height())));
+        }
+    }
+    /// Moves the free end of the selection as an arrow key does.
+    fn step(&mut self, key: &str, word: bool) -> bool {
+        let text = &self.text.plain;
+        let at = text.floor_char_boundary(self.end.min(text.len()));
+        let next = |i: usize| text[i..].chars().next().map(|c| i + c.len_utf8());
+        let previous = |i: usize| text[..i].chars().next_back().map(|c| i - c.len_utf8());
+        let mut to = match key {
+            "left" => previous(at),
+            "right" => next(at),
+            "home" => Some(0),
+            "end" => Some(text.len()),
+            _ => return false,
+        }
+        .unwrap_or(at);
+        if word && matches!(key, "left" | "right") {
+            let forward = key == "right";
+            let blank = |i: usize| {
+                let c = if forward {
+                    text[i..].chars().next()
+                } else {
+                    text[..i].chars().next_back()
+                };
+                c.map(|c| c.is_whitespace())
+            };
+            // Over the spaces, then to the end of the word.
+            for spaces in [true, false] {
+                while blank(to) == Some(spaces) {
+                    to = if forward { next(to) } else { previous(to) }.unwrap_or(to);
+                }
+            }
+        }
+        self.end = to;
+        true
+    }
     fn extend(&mut self, at: usize, cx: &App) {
         let end = ui::editor::click_range(&self.text.plain, at, self.clicks);
         (self.anchor, self.end) = if end.start < self.origin.start {
@@ -119,6 +203,9 @@ impl View {
             clock24: true,
             audio: None,
             poster: None,
+            tools: false,
+            quote: None,
+            copied: None,
             image: Rc::new(|_| None),
             media: vec![],
             focus: cx.focus_handle(),
@@ -539,6 +626,10 @@ impl Document {
     }
 }
 impl View {
+    /// Whether the selected text this view offers its toolbar on is here.
+    pub fn offering(&self) -> bool {
+        selected_in(&self.selection) && self.selection.borrow().tools.is_some()
+    }
     /// Give the literal parts of a message the same selection behavior as its rendered body.
     pub fn plain(&self, part: &'static str, text: &str, ink: u32) -> Div {
         let id = Source::Plain(part);
@@ -552,7 +643,7 @@ impl<'a> Page<'a> {
         let selection = view.selection.borrow();
         Self {
             view,
-            selected: if selection.document == Some(id) {
+            selected: if selection.document == Some(id) && selected_in(&view.selection) {
                 selection.range()
             } else {
                 0..0
@@ -565,13 +656,18 @@ impl<'a> Page<'a> {
     fn selectable(self, id: Source, root: Div) -> Div {
         let v = self.view;
         let layouts = Rc::new(self.layouts);
+        // The document's own corner, which the toolbar is placed from.
+        let corner = Rc::new(std::cell::Cell::new(Point::<Pixels>::default()));
         let text = Rc::new(Copyable {
             plain: self.plain,
             controls: self.controls,
+            lines: layouts.clone(),
+            corner: corner.clone(),
         });
+        let drawn_lines = layouts.clone();
         let hit = move |pos: Point<Pixels>| {
             let mut nearest = (f32::MAX, 0);
-            for (start, l) in layouts.iter() {
+            for (start, l) in drawn_lines.iter() {
                 let b = l.bounds();
                 let dx = (b.left() - pos.x).max(pos.x - b.right()).max(px(0.));
                 let dy = (b.top() - pos.y).max(pos.y - b.bottom()).max(px(0.));
@@ -591,68 +687,146 @@ impl<'a> Page<'a> {
         let drag = s.clone();
         let up = s.clone();
         let out = s.clone();
+        let away = s.clone();
         let begin = hit.clone();
-        root.on_mouse_down(MouseButton::Left, move |e, w, cx| {
-            focus.focus(w, cx);
-            let anchor = begin(e.position);
-            let origin = ui::editor::click_range(&text.plain, anchor, e.click_count);
-            let mut selection = down.borrow_mut();
-            *selection = Selection {
-                anchor,
-                end: anchor,
-                clicks: e.click_count,
-                origin,
-                drag: true,
-                document: Some(id),
-                text: text.clone(),
-            };
-            selection.extend(anchor, cx);
-            w.refresh()
-        })
-        .on_mouse_move(move |e, w, cx| {
-            let mut selection = drag.borrow_mut();
-            if selection.drag
-                && selection.document == Some(id)
-                && e.pressed_button == Some(MouseButton::Left)
-            {
-                selection.extend(hit(e.position), cx);
+        let quoting = v.quote.is_some();
+        let drawn = corner.clone();
+        let mut root = root
+            .relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| drawn.set(bounds.origin),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                focus.focus(w, cx);
+                let anchor = begin(e.position);
+                let origin = ui::editor::click_range(&text.plain, anchor, e.click_count);
+                select_in(&down);
+                let mut selection = down.borrow_mut();
+                *selection = Selection {
+                    anchor,
+                    end: anchor,
+                    clicks: e.click_count,
+                    origin,
+                    drag: true,
+                    document: Some(id),
+                    text: text.clone(),
+                    tools: None,
+                };
+                selection.extend(anchor, cx);
                 w.refresh()
-            }
-        })
-        .on_mouse_up(MouseButton::Left, move |_, _, _| {
-            up.borrow_mut().drag = false
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
-            // Every other document is "outside" too: only its own lets go.
-            if out.borrow().document == Some(id) {
-                out.borrow_mut().drag = false
-            }
-        })
-        .on_key_down(move |e, w, cx| {
-            if e.keystroke.modifiers.control || e.keystroke.modifiers.platform {
+            })
+            .on_mouse_move(move |e, w, cx| {
+                let mut selection = drag.borrow_mut();
+                if selection.drag
+                    && selection.document == Some(id)
+                    && e.pressed_button == Some(MouseButton::Left)
+                {
+                    selection.extend(hit(e.position), cx);
+                    w.refresh()
+                }
+            })
+            .on_mouse_up(MouseButton::Left, move |_, w, _| {
+                let mut selection = up.borrow_mut();
+                if selection.drag && selection.document == Some(id) {
+                    selection.drag = false;
+                    selection.offer();
+                    w.refresh()
+                }
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_, w, _| {
+                // Every other document is "outside" too: only its own lets go.
+                let mut selection = out.borrow_mut();
+                if selection.drag && selection.document == Some(id) {
+                    selection.drag = false;
+                    selection.offer();
+                    w.refresh()
+                }
+            })
+            // A press anywhere else drops the selection, but not one on the
+            // toolbar, which is drawn over whatever follows the document.
+            .on_mouse_down_out(move |e, w, _| {
+                let mut selection = away.borrow_mut();
+                if selection.document != Some(id) {
+                    return;
+                }
+                let Some((end, line)) = selection.tools else {
+                    return;
+                };
+                let at = toolbar::place(end, line, quoting);
+                let bar = corner.get() + point(px(at.x), px(at.y));
+                if !Bounds::new(bar, toolbar::size(quoting)).contains(&e.position) {
+                    selection.end = selection.anchor;
+                    selection.tools = None;
+                    w.refresh()
+                }
+            })
+            .on_key_down(move |e, w, cx| {
+                let keys = &e.keystroke;
+                let command = keys.modifiers.control || keys.modifiers.platform;
+                let mut selection = s.borrow_mut();
                 // Whichever document hears the key, the selection says which
                 // one is meant.
-                match e.keystroke.key.as_str() {
-                    "c" => {
-                        let s = s.borrow();
-                        let t = selected_text(&s.text.plain, s.range(), &s.text.controls);
-                        if !t.is_empty() {
-                            ui::copy::write(t, cx);
-                            cx.stop_propagation()
-                        }
-                    }
-                    "a" => {
-                        let mut s = s.borrow_mut();
-                        s.anchor = 0;
-                        s.end = s.text.plain.len();
-                        s.drag = false;
-                        w.refresh();
+                if command && keys.key == "c" {
+                    let t = selected_text(
+                        &selection.text.plain,
+                        selection.range(),
+                        &selection.text.controls,
+                    );
+                    if !t.is_empty() {
+                        ui::copy::write(t, cx);
                         cx.stop_propagation()
                     }
-                    _ => {}
+                    return;
                 }
-            }
-        })
+                if command && keys.key == "a" {
+                    select_in(&s);
+                    selection.anchor = 0;
+                    selection.end = selection.text.plain.len();
+                } else if keys.key == "escape" && selection.tools.is_some() {
+                    selection.end = selection.anchor;
+                } else if !(keys.modifiers.shift
+                    && selection.document.is_some()
+                    && selection.step(&keys.key, command || keys.modifiers.alt))
+                {
+                    return;
+                }
+                selection.drag = false;
+                selection.offer();
+                w.refresh();
+                cx.stop_propagation()
+            });
+        let selection = v.selection.borrow();
+        if v.tools
+            && selected_in(&v.selection)
+            && selection.document == Some(id)
+            && let Some((end, line)) = selection.tools
+        {
+            let at = toolbar::place(end, line, quoting);
+            let text = selected_text(
+                &selection.text.plain,
+                selection.range(),
+                &selection.text.controls,
+            );
+            let clear = v.selection.clone();
+            root = root.child(toolbar::toolbar(
+                at,
+                text,
+                v.quote.clone(),
+                v.copied.clone(),
+                v.palette,
+                Rc::new(move || {
+                    let mut selection = clear.borrow_mut();
+                    selection.end = selection.anchor;
+                    selection.tools = None;
+                }),
+            ));
+        }
+        root
     }
 }
 #[::core::prelude::v1::test]
@@ -867,6 +1041,81 @@ mod view_tests {
             cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
             Some(BODY)
         );
+    }
+
+    #[gpui::test]
+    fn selected_text_offers_quote_and_copy(cx: &mut TestAppContext) {
+        struct Two(View, View);
+        impl Render for Two {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let first = self.0.plain("body", "alpha beta\ngamma", 0).w(px(400.));
+                let second = self.1.plain("body", "delta", 0).w(px(400.));
+                div()
+                    .size_full()
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .child(div().h(px(100.)).child(first))
+                    .child(div().h(px(100.)).child(second))
+            }
+        }
+        let quoted = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let events = quoted.clone();
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let view = |cx: &mut Context<Two>| {
+                let mut view = View::new(ui::theme::LIGHT, Rc::new(|_, _, _| {}), cx);
+                let events = events.clone();
+                view.tools = true;
+                view.quote = Some(Rc::new(move |text, _, _| events.borrow_mut().push(text)));
+                view
+            };
+            Two(view(cx), view(cx))
+        });
+        let drag = |cx: &mut gpui::VisualTestContext, from: f32, to: f32| {
+            let start = point(px(0.), px(from));
+            let end = point(px(390.), px(to));
+            cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+            cx.simulate_mouse_move(end, MouseButton::Left, Default::default());
+            cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+            cx.run_until_parked();
+        };
+        let press = |cx: &mut gpui::VisualTestContext, name: &'static str| {
+            let at = cx.debug_bounds(name).expect(name).center();
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+        };
+        // Across lines, quoted whole; the press leaves the selection alone
+        // until the button has had it.
+        drag(cx, 8., 29.);
+        press(cx, "selection-quote");
+        assert_eq!(quoted.borrow().as_slice(), ["alpha beta\ngamma"]);
+        assert!(cx.debug_bounds("selection-toolbar").is_none());
+        // Only the view selected in last has a toolbar.
+        drag(cx, 8., 29.);
+        drag(cx, 108., 108.);
+        press(cx, "selection-quote");
+        assert_eq!(quoted.borrow().last().unwrap(), "delta");
+        assert!(cx.debug_bounds("selection-toolbar").is_none());
+        // By keyboard: select all, grow and shrink it, and dismiss it.
+        cx.simulate_click(point(px(2.), px(8.)), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("selection-toolbar").is_none());
+        cx.simulate_keystrokes("ctrl-a");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("selection-toolbar").is_some());
+        cx.simulate_keystrokes("shift-home shift-right shift-ctrl-right shift-left ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+            Some("alph")
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("selection-toolbar").is_none());
+        // A press elsewhere drops it too.
+        cx.simulate_keystrokes("ctrl-a");
+        cx.run_until_parked();
+        cx.simulate_click(point(px(600.), px(400.)), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("selection-toolbar").is_none());
     }
 
     #[gpui::test]
