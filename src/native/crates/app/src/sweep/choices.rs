@@ -1094,7 +1094,11 @@ fn workspace_copy_sends_the_source(cx: &mut TestAppContext) {
         );
         win.simulate_resize(gpui::size(px(1350.), px(1450.)));
         h.settle(&app, win, &rx);
-        for (i, name) in [(1, "Alpha"), (0, "Copy from a workspace…"), (2, "Delta")] {
+        for (i, name) in [
+            (1, "Tester's Alpha"),
+            (0, "Copy from a workspace…"),
+            (2, "Tester's Delta"),
+        ] {
             select(win, "From", name, i, keyboard);
         }
         let from = h.count();
