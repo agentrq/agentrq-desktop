@@ -40,6 +40,7 @@ pub(super) struct Connection {
     pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
     pub team_tasks: Vec<Task>,
+    pub team_spaces: Vec<Space>,
     pub team_id: String,
 }
 impl Desktop {
@@ -93,6 +94,7 @@ impl Desktop {
         if team != self.connection.team_id {
             self.connection.team_id = team.clone();
             self.connection.team_tasks.clear();
+            self.connection.team_spaces.clear();
             self.dispatch(Command::Team(team));
         }
         let r = router::resolve(&self.path);
@@ -384,6 +386,11 @@ impl Desktop {
                     && self.board.space(&self.workspace_menu.id).is_none()
                 {
                     self.popup = None;
+                }
+            }
+            Update::TeamSpaces(id, spaces) => {
+                if self.connection.team_id == id {
+                    self.connection.team_spaces = spaces;
                 }
             }
             Update::Team(id, tasks) => {

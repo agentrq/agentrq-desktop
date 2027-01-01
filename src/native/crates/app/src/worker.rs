@@ -85,6 +85,7 @@ pub enum Update {
     Overview(Option<HashMap<String, Overview>>),
     Refresh,
     Team(String, Vec<Task>),
+    TeamSpaces(String, Vec<Space>),
     Teams(Vec<(String, String)>),
     Links(Key, Vec<Link>),
     Plan(Key, Option<crate::conversation::plan::Plan>),
@@ -1035,6 +1036,34 @@ async fn online(
                 Command::Team(id) => {
                     state.team = id.clone();
                     if !id.is_empty() {
+                        if cfg!(target_os = "macos")
+                            && let Ok(reply) = r::get_teams_team_id_workspaces(&id).send(api).await
+                        {
+                            let spaces = reply
+                                .workspaces
+                                .unwrap_or_default()
+                                .into_iter()
+                                .filter_map(|w| {
+                                    Some(Space {
+                                        id: w.id?,
+                                        name: w.name?,
+                                        parent: w.fork_of_id.unwrap_or_default(),
+                                        connected: w
+                                            .additional
+                                            .get("agentConnected")
+                                            .and_then(|v| v.as_bool())
+                                            .unwrap_or(false),
+                                        asking: w
+                                            .additional
+                                            .get("agentAsking")
+                                            .and_then(|v| v.as_bool())
+                                            .unwrap_or(false),
+                                        ..Default::default()
+                                    })
+                                })
+                                .collect();
+                            let _ = out.send(Update::TeamSpaces(id.clone(), spaces)).await;
+                        }
                         match r::get_teams_team_id_tasks(&id).send(api).await {
                             Ok(resp) => {
                                 let tasks = resp

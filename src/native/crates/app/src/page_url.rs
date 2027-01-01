@@ -76,10 +76,13 @@ fn web_url(api: &client::api::Api, path: &str) -> String {
 
 impl Desktop {
     pub(crate) fn page_command(&mut self, cmd: system::Command, cx: &mut Context<Self>) {
-        let Some(session) = cx.try_global::<terminal::SessionClient>() else {
+        let url = if let Some(session) = cx.try_global::<terminal::SessionClient>() {
+            web_url(&session.0, &self.path)
+        } else if let Ok(api) = client::api::Api::new(self.profile_server()) {
+            web_url(&api, &self.path)
+        } else {
             return;
         };
-        let url = web_url(&session.0, &self.path);
         match cmd {
             system::Command::CopyUrl => {
                 cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));

@@ -60,7 +60,7 @@ pub struct Overview {
     pub queued: usize,
 }
 
-fn natural_name(name: &str) -> String {
+pub(crate) fn natural_name(name: &str) -> String {
     let mut key = String::new();
     for run in name
         .as_bytes()

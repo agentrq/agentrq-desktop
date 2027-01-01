@@ -175,21 +175,24 @@ pub(super) fn populate(
     menu.grouped_results(labels, empty, first, marks, icons, cx);
 }
 
-fn family<'a>(board: &'a Board, id: &str) -> Vec<&'a Space> {
-    let Some(current) = board.space(id) else {
+pub(super) fn family<'a>(spaces: &'a [Space], id: &str) -> Vec<&'a Space> {
+    let Some(current) = spaces.iter().find(|s| s.id == id) else {
         return vec![];
     };
-    let root = board.space(&current.parent).unwrap_or(current);
+    let root = spaces
+        .iter()
+        .find(|s| s.id == current.parent)
+        .unwrap_or(current);
     let mut result = vec![root];
-    result.extend(board.spaces.iter().filter(|w| w.parent == root.id));
-    result[1..].sort_by_cached_key(|w| w.name.to_lowercase());
+    result.extend(spaces.iter().filter(|w| w.parent == root.id));
+    result[1..].sort_by_cached_key(|w| natural_name(&w.name));
     result
 }
 
 #[test]
 fn family_tab_order() {
     let mut board = Board::default();
-    assert!(family(&board, "none").is_empty());
+    assert!(family(&board.spaces, "none").is_empty());
     for (id, parent) in [("z", "a"), ("b", "a"), ("a", ""), ("x", "missing")] {
         board.spaces.push(Space {
             id: id.into(),
@@ -199,105 +202,13 @@ fn family_tab_order() {
         });
     }
     assert_eq!(
-        family(&board, "z")
+        family(&board.spaces, "z")
             .iter()
             .map(|s| s.id.as_str())
             .collect::<Vec<_>>(),
         vec!["a", "b", "z"]
     );
-    assert_eq!(family(&board, "x").len(), 1);
-}
-
-impl Desktop {
-    pub(super) fn workspace_tabs(&self, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let id = self
-            .path
-            .strip_prefix("/workspaces/")?
-            .split(['/', '?', '#'])
-            .next()?;
-        let spaces = family(&self.board, id);
-        let root = *spaces.first()?;
-        let mut bar = row()
-            .id("workspace-family")
-            .role(Role::TabList)
-            .aria_label("Workspace and its forks")
-            .h(px(40.))
-            .pt(px(8.))
-            .gap(px(4.))
-            .flex_none()
-            .overflow_x_scroll();
-        for space in spaces {
-            let active = space.id == id;
-            let fork = !space.parent.is_empty();
-            let label = if fork && root.id != space.id {
-                short_name(space, root)
-            } else {
-                space.name.clone()
-            };
-            let (color, status) = dot(
-                space,
-                space
-                    .overview
-                    .as_ref()
-                    .and_then(|o| o.activity)
-                    .unwrap_or(Tone::Idle),
-                p,
-            );
-            let title = format!("{} · {status}", space.name);
-            let dest = format!("/workspaces/{}", space.id);
-            bar = bar.child(
-                button(
-                    format!("workspace-tab-{}", space.id),
-                    title.clone(),
-                    p,
-                    cx,
-                    move |t, _, _| {
-                        if !active {
-                            t.visit(dest.clone())
-                        }
-                    },
-                )
-                .role(Role::Tab)
-                .aria_selected(active)
-                .h(px(if active { 32. } else { 28. }))
-                .flex_none()
-                .max_w(px(192.))
-                .px(px(12.))
-                .gap(px(6.))
-                .when(active, |d| {
-                    d.rounded_t(px(6.))
-                        .border_1()
-                        .border_b_0()
-                        .border_color(rgb(p.line))
-                        .bg(rgb(p.stage))
-                })
-                .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
-                .when(fork, |d| d.child(icon(icons::FORK, 12., p.muted)))
-                .child(
-                    text(label, 12., 16., if active { p.ink } else { p.quiet })
-                        .truncate()
-                        .when(active, |d| d.font_weight(FontWeight::SEMIBOLD)),
-                )
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(title.clone(), p)).into()),
-            );
-        }
-        if root.parent.is_empty() {
-            let id = root.id.clone();
-            bar = bar.child(
-                button(
-                    "new-fork-tab",
-                    format!("Fork {}", root.name),
-                    p,
-                    cx,
-                    move |t, _, cx| t.fork_from_tab(&id, cx),
-                )
-                .size(px(28.))
-                .justify_center()
-                .child(icon(ui::icons::ADD, 14., p.muted)),
-            );
-        }
-        Some(bar)
-    }
+    assert_eq!(family(&board.spaces, "x").len(), 1);
 }
 
 fn member_path(w: &Space, task: Option<&Task>) -> String {

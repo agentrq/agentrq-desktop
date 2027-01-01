@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! Native desktop entry point. The OS owns the title bar and window controls.
+//! Native desktop entry point. macOS draws the controls over our title bar.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 // Keep visible hints and editor accessibility labels on the same platform
 // convention. Both modifiers remain accepted by the keyboard handlers.
@@ -107,8 +107,11 @@ fn main() -> std::io::Result<()> {
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some(system::PRODUCT.into()),
-                ..Default::default()
+                appears_transparent: cfg!(target_os = "macos"),
+                traffic_light_position: cfg!(target_os = "macos")
+                    .then(|| gpui::point(px(16.), px(18.))),
             }),
+            app_owns_titlebar_drag: cfg!(target_os = "macos"),
             app_id: Some(
                 system::app_icon::launcher_entry_name(system::BINARY)
                     .trim_end_matches(".desktop")

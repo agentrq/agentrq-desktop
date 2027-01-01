@@ -90,6 +90,104 @@ impl Connection {
 }
 
 impl Desktop {
+    pub(in crate::shell) fn login_title(&self) -> &'static str {
+        if self.connection.config.is_none() {
+            "AgentRQ"
+        } else if self.connection.signup {
+            "Sign up"
+        } else {
+            "Login"
+        }
+    }
+
+    fn active_profile(&self) -> Option<&Profile> {
+        self.connection
+            .profiles
+            .iter()
+            .find(|r| r.id == self.profile)
+    }
+
+    pub(in crate::shell) fn profile_server(&self) -> &str {
+        self.active_profile().map_or("", |r| &r.server_url)
+    }
+
+    pub(in crate::shell) fn title_avatar(&self, size: f32, p: Palette) -> Stateful<Div> {
+        self.active_profile()
+            .map_or_else(
+                || ui::rows::avatar(&self.account, p, size, None),
+                |r| avatar(r, size, p),
+            )
+            .bg(rgb(p.stage))
+            .font_weight(FontWeight::BOLD)
+            .text_size(px(if size == 28. { 11. } else { 18. }))
+            .text_color(rgb(if self.dark { 0xe4e4e7 } else { 0x364153 }))
+    }
+
+    pub(in crate::shell) fn profile_card(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let active = self.active_profile();
+        let mut name = self.account.clone();
+        if let Some(profile) = active
+            && !profile.label.is_empty()
+        {
+            name.push_str(&format!(" · {}", profile.label));
+        }
+        let mut card = column()
+            .items_center()
+            .text_center()
+            .gap(px(4.))
+            .px(px(12.))
+            .py(px(16.))
+            .rounded(px(4.))
+            .bg(rgb(if self.dark { 0x212124 } else { 0xf9fafb }))
+            .child(
+                self.title_avatar(56., p)
+                    .mb(px(4.))
+                    .border_1()
+                    .border_color(rgb(if self.dark { p.rail } else { p.line })),
+            )
+            .child(
+                text(name, 14., 20., p.button)
+                    .font_weight(FontWeight::BOLD)
+                    .w_full()
+                    .truncate(),
+            );
+        if let Some(profile) = active {
+            if let Some(user) = &profile.account
+                && !user.name.is_empty()
+                && !user.email.is_empty()
+            {
+                card = card.child(
+                    text(user.email.clone(), 12., 16., p.quiet)
+                        .w_full()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM),
+                );
+            }
+            if !profile.server_url.is_empty() {
+                card = card.child(
+                    text(profile.server_url.clone(), 10., 15., p.muted)
+                        .w_full()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM),
+                );
+            }
+            if let Some(note) = duplicate(profile, &self.connection.profiles) {
+                card = card.child(
+                    text(note, 10., 15., if self.dark { 0xfe9a00 } else { 0xe17100 })
+                        .font_weight(FontWeight::BOLD)
+                        .w_full()
+                        .truncate(),
+                );
+            }
+        }
+        column()
+            .flex_none()
+            .child(card)
+            .when(!self.connection.profiles.is_empty(), |d| {
+                d.child(self.profile_list(p, cx).px(px(4.)).pt(px(12.)).pb(px(4.)))
+            })
+    }
+
     pub(in crate::shell) fn account_menu(&self, p: Palette, cx: &Context<Self>) -> Div {
         let separator = || {
             div().h(px(1.)).mx(px(4.)).my(px(4.)).bg(rgb(if self.dark {
@@ -166,8 +264,9 @@ impl Desktop {
         }
         menu = menu
             .child(separator())
-            .child(self.profile_list(p, cx))
-            .child(separator())
+            .when(!self.titlebar.mac, |d| {
+                d.child(self.profile_list(p, cx)).child(separator())
+            })
             .child(self.theme_picker(p, cx))
             .child(separator());
         for (name, svg) in [("Settings", SETTINGS), ("Log out", LOGOUT)] {

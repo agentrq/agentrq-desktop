@@ -33,6 +33,8 @@ pub(crate) mod keyboard;
 mod preferences;
 #[path = "report_issue.rs"]
 mod report_issue;
+#[path = "titlebar.rs"]
+mod titlebar;
 use actions::Change;
 pub(crate) use preferences::AccountClock;
 #[path = "connection.rs"]
@@ -71,6 +73,8 @@ enum Popup {
     Emoji,
     React,
     Profile,
+    ProfileCard,
+    WindowMenu,
     More,
     RemoveProfile,
     Find,
@@ -110,6 +114,7 @@ pub struct Desktop {
     zoom: system::Zoom,
     menu: bool,
     collapsed: bool,
+    titlebar: titlebar::TitleBar,
     folded: HashSet<String>,
     focus: Option<FocusHandle>,
     navigation: keyboard::Navigation,
@@ -506,6 +511,10 @@ impl Desktop {
             zoom: Default::default(),
             menu: false,
             collapsed: false,
+            titlebar: titlebar::TitleBar {
+                mac: cfg!(all(target_os = "macos", not(test))),
+                ..Default::default()
+            },
             folded: HashSet::new(),
             focus: None,
             navigation: Default::default(),
@@ -995,6 +1004,27 @@ impl Desktop {
                 }
                 panel = panel.child(options)
             }
+            Popup::WindowMenu | Popup::ProfileCard => {
+                let card = popup == Popup::ProfileCard;
+                return column()
+                    .absolute()
+                    .inset_0()
+                    .items_end()
+                    .pr(px(if card { 92. } else { 12. }))
+                    .pt(px(42.))
+                    .child(
+                        panel
+                            .w(px(288.))
+                            .rounded(px(6.))
+                            .gap_0()
+                            .p(px(if card { 8. } else { 0. }))
+                            .child(if card {
+                                self.profile_card(p, cx)
+                            } else {
+                                self.window_menu(p, w, cx)
+                            }),
+                    );
+            }
             Popup::Profile => {
                 return column()
                     .absolute()
@@ -1058,11 +1088,13 @@ impl Desktop {
                     );
                 }
                 if !self.demo {
-                    panel = panel.child(self.profile_list(p, cx)).child(
-                        button("out", "Sign out", p, cx, |t, _, _| t.leave(Command::Logout))
-                            .p(px(8.))
-                            .child("Sign out"),
-                    );
+                    panel = panel
+                        .when(!self.titlebar.mac, |d| d.child(self.profile_list(p, cx)))
+                        .child(
+                            button("out", "Sign out", p, cx, |t, _, _| t.leave(Command::Logout))
+                                .p(px(8.))
+                                .child("Sign out"),
+                        );
                     for (id, name) in &self.connection.teams {
                         panel =
                             panel.child(link(name.clone(), format!("/teams/{id}/tasks/active")));
@@ -1363,7 +1395,7 @@ impl Render for Desktop {
         } else {
             p.stage
         };
-        let mut frame = div()
+        let root = div()
             .children(self.announcements.iter().map(|(id, label, urgent)| {
                 ui::rows::status_message(format!("announcement-{id}"), label.clone(), *urgent)
             }))
@@ -1384,7 +1416,23 @@ impl Render for Desktop {
             .line_height(px(16.))
             .bg(rgb(if self.dark { 0x09090b } else { 0xf4f4f5 }))
             .text_color(rgb(if self.dark { 0xe4e4e7 } else { p.button }));
-        if !self.demo && !self.connection.signed {
+        let public = (!self.demo && !self.connection.signed)
+            || matches!(
+                route.main,
+                "V002" | "V015" | "V016" | "AV001" | "AV002" | "AV003" | "AV009"
+            );
+        let bar = self
+            .titlebar
+            .mac
+            .then(|| self.title_bar(&route, public, p, w, cx));
+        let tabs = self.titlebar.active.is_some();
+        let height = if bar.is_some() {
+            px(40.).max(gpui::px(36.))
+        } else {
+            px(0.)
+        };
+        let mut frame = div().relative().flex().size_full();
+        let body = if !self.demo && !self.connection.signed {
             if let Some(login) = self.connection.login.take() {
                 let panel = cx.new(|cx| guest::Panel::sign_in(login, self.dark, w, cx));
                 cx.subscribe(&panel, |this, source, _: &guest::Closed, cx| {
@@ -1397,23 +1445,18 @@ impl Render for Desktop {
                 self.guest = Some(panel);
             }
             if let Some(panel) = &self.guest {
-                return frame.child(panel.clone());
+                Some(div().size_full().child(panel.clone()))
+            } else if self.connection.config.is_none() {
+                Some(self.server_form(p, cx))
+            } else {
+                Some(self.sign_in(p, !compact, cx))
             }
-            if self.connection.config.is_none() {
-                return frame.child(self.server_form(p, cx));
-            }
-            return frame.child(self.sign_in(p, !compact, cx));
-        }
-        if self.demo && route.main == "V002" {
-            return frame.child(self.server_form(p, cx));
-        }
-        if self.demo && route.main == "V016" {
-            return frame.child(self.sign_in(p, !compact, cx));
-        }
-        if matches!(route.main, "V015" | "AV001" | "AV002" | "AV003" | "AV009")
-            && let Outlet::Account(draw) = screens::renderer(route.main)
-        {
-            return frame.child(screens::account::mount(
+        } else if self.demo && route.main == "V002" {
+            Some(self.server_form(p, cx))
+        } else if self.demo && route.main == "V016" {
+            Some(self.sign_in(p, !compact, cx))
+        } else if public && let Outlet::Account(draw) = screens::renderer(route.main) {
+            Some(div().size_full().child(screens::account::mount(
                 draw,
                 &self.path,
                 &self.profile,
@@ -1421,246 +1464,251 @@ impl Render for Desktop {
                 self.dark,
                 w,
                 cx,
-            ));
-        }
-        if sidebar {
-            frame = frame.child(self.sidebar(p, w, cx))
-        }
-        if (!compact || !self.menu) && !self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
-            let mut page = div()
-                .flex()
-                .size_full()
-                .overflow_hidden()
-                .bg(rgb(surface))
-                .when(!compact, |d| {
-                    d.rounded(px(4.)).border_1().border_color(rgb(p.line))
-                });
-            for id in [Some(route.main), route.chat.filter(|_| compact)]
-                .into_iter()
-                .flatten()
-            {
-                let body = match screens::renderer(id) {
-                    _ if id == "V034" && screens::webhooks::selected(&self.path) => {
-                        screens::account::mount(
-                            screens::webhooks::render,
+            )))
+        } else {
+            None
+        };
+        if let Some(body) = body {
+            frame = frame.child(body);
+        } else {
+            if sidebar {
+                frame = frame.child(self.sidebar(p, w, cx))
+            }
+            if (!compact || !self.menu) && !self.guest.as_ref().is_some_and(|g| g.read(cx).full) {
+                let mut page = div()
+                    .flex()
+                    .size_full()
+                    .overflow_hidden()
+                    .bg(rgb(surface))
+                    .when(!compact, |d| {
+                        d.rounded(px(4.)).border_1().border_color(rgb(p.line))
+                    });
+                for id in [Some(route.main), route.chat.filter(|_| compact)]
+                    .into_iter()
+                    .flatten()
+                {
+                    let body = match screens::renderer(id) {
+                        _ if id == "V034" && screens::webhooks::selected(&self.path) => {
+                            screens::account::mount(
+                                screens::webhooks::render,
+                                &self.path,
+                                &self.profile,
+                                self.demo,
+                                self.dark,
+                                w,
+                                cx,
+                            )
+                        }
+                        Outlet::Account(draw) => screens::account::mount(
+                            draw,
                             &self.path,
                             &self.profile,
                             self.demo,
                             self.dark,
                             w,
                             cx,
-                        )
-                    }
-                    Outlet::Account(draw) => screens::account::mount(
-                        draw,
-                        &self.path,
-                        &self.profile,
-                        self.demo,
-                        self.dark,
-                        w,
-                        cx,
-                    ),
-                    Outlet::Operations(key) => screens::operations::page(
-                        key,
-                        self.new_hook_url.take(),
-                        &self.path,
-                        &self.profile,
-                        self.demo,
-                        p,
-                        narrow,
-                        w,
-                        cx,
-                    ),
-                    Outlet::Workspace => self.workspace_page(
-                        id,
-                        p,
-                        width,
-                        ui::scale::units(w.viewport_size().height),
-                        cx,
-                    ),
-                    Outlet::Boards => self.board_page(id, p, compact, w, cx),
-                    Outlet::Connect | Outlet::Login => self.tasks(p, narrow, cx),
-                    Outlet::Tasks => self.tasks(p, narrow, cx),
-                    Outlet::Conversation => self.conversation(p, narrow, w, cx),
-                    Outlet::Page(render) => render(&Screen {
-                        client: &self.client,
-                        path: &self.path,
-                        compact,
-                    }),
-                };
-                page = page.child(body)
-            }
-            if let Some(reason) = cx
-                .try_global::<terminal::SessionClient>()
-                .and_then(|s| s.0.account_refusal())
-            {
-                let lost = reason == client::api::AccountRefusal::NotAllowed;
-                let message = if lost {
-                    "You can no longer work in this account."
-                } else {
-                    "This tab still shows another account."
-                };
-                let ink = if self.dark { 0xfee685 } else { 0x973c00 };
-                let banner = row()
-                    .id("account-refusal")
-                    .role(Role::Alert)
-                    .aria_label(message)
-                    .flex_none()
-                    .flex_wrap()
-                    .justify_center()
-                    .gap(px(8.))
-                    .px(px(16.))
-                    .py(px(6.))
-                    .bg(rgb(if self.dark { 0x302519 } else { 0xfffbeb }))
-                    .child(text(message, 12., 16., ink))
-                    .child(
-                        button("reload-account", "Reload", p, cx, |t, _, _| {
-                            t.reload_account()
-                        })
-                        .child(
-                            text("Reload", 12., 16., ink)
-                                .underline()
-                                .font_weight(FontWeight::SEMIBOLD),
                         ),
-                    )
-                    .when(lost, |d| {
-                        d.child(
-                            button(
-                                "own-account",
-                                "Go to your own account",
-                                p,
-                                cx,
-                                |t, _, cx| {
-                                    boards::run(
-                                        t.profile.clone(),
-                                        cx,
-                                        |api| async move {
-                                            client::routes::post_auth_refresh_account(
-                                                &client::routes::PostAuthRefreshAccountBody {
-                                                    account_id: Some(String::new()),
-                                                    ..Default::default()
-                                                },
-                                            )
-                                            .send(&api)
-                                            .await
-                                        },
-                                        |t, _, _| t.reload_account(),
-                                    );
-                                },
-                            )
+                        Outlet::Operations(key) => screens::operations::page(
+                            key,
+                            self.new_hook_url.take(),
+                            &self.path,
+                            &self.profile,
+                            self.demo,
+                            p,
+                            narrow,
+                            w,
+                            cx,
+                        ),
+                        Outlet::Workspace => self.workspace_page(
+                            id,
+                            p,
+                            width,
+                            ui::scale::units(w.viewport_size().height - height),
+                            cx,
+                        ),
+                        Outlet::Boards => self.board_page(id, p, compact, w, cx),
+                        Outlet::Connect | Outlet::Login => self.tasks(p, narrow, cx),
+                        Outlet::Tasks => self.tasks(p, narrow, cx),
+                        Outlet::Conversation => self.conversation(p, narrow, w, cx),
+                        Outlet::Page(render) => render(&Screen {
+                            client: &self.client,
+                            path: &self.path,
+                            compact,
+                        }),
+                    };
+                    page = page.child(body)
+                }
+                if let Some(reason) = cx
+                    .try_global::<terminal::SessionClient>()
+                    .and_then(|s| s.0.account_refusal())
+                {
+                    let lost = reason == client::api::AccountRefusal::NotAllowed;
+                    let message = if lost {
+                        "You can no longer work in this account."
+                    } else {
+                        "This tab still shows another account."
+                    };
+                    let ink = if self.dark { 0xfee685 } else { 0x973c00 };
+                    let banner = row()
+                        .id("account-refusal")
+                        .role(Role::Alert)
+                        .aria_label(message)
+                        .flex_none()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(8.))
+                        .px(px(16.))
+                        .py(px(6.))
+                        .bg(rgb(if self.dark { 0x302519 } else { 0xfffbeb }))
+                        .child(text(message, 12., 16., ink))
+                        .child(
+                            button("reload-account", "Reload", p, cx, |t, _, _| {
+                                t.reload_account()
+                            })
                             .child(
-                                text("Go to your own account", 12., 16., ink)
+                                text("Reload", 12., 16., ink)
                                     .underline()
                                     .font_weight(FontWeight::SEMIBOLD),
                             ),
                         )
-                    });
-                page = column()
-                    .size_full()
-                    .child(banner)
-                    .child(page.flex_1().min_h_0());
-            }
-            if cfg!(target_os = "macos")
-                && let Some(tabs) = self.workspace_tabs(p, cx)
-            {
-                page = column()
-                    .size_full()
-                    .child(tabs)
-                    .child(page.flex_1().min_h_0());
-            }
-            if !compact && route.chat.is_some() {
-                page = self.with_board_chat(page, p, w, cx);
-            }
-            if !self.team().is_empty() {
-                let top = width < 768.;
-                let bar = self.team_bar(p, top, cx);
-                page = column()
-                    .size_full()
-                    .overflow_hidden()
-                    .bg(rgb(surface))
-                    .when(!compact, |d| {
-                        d.rounded(px(4.)).border_1().border_color(rgb(p.line))
-                    })
-                    .when(top, |d| d.flex_col_reverse())
-                    .child(page.border_0().flex_1().min_h_0())
-                    .child(bar);
-            }
-            frame = frame.child(
-                fill()
-                    .h_full()
-                    .when(!compact, |d| d.py(px(16.)).pr(px(16.)))
-                    .child(page),
-            )
-        }
-        if let Some(panel) = &self.guest {
-            panel.update(cx, |panel, cx| {
-                panel.layout(
-                    if sidebar { 256. } else { 0. },
-                    self.popup.is_some()
-                        || self.menu
-                        || self.commands.is_some()
-                        || self.preview.is_some(),
-                    cx,
-                );
-            });
-            frame = frame.child(panel.clone());
-        }
-        if compact && self.menu {
-            frame = frame.child(div().flex_1().h_full().bg(rgba(0x000000b3)).on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.menu = false;
-                    cx.notify();
-                }),
-            ));
-        } else if compact || self.collapsed {
-            // Keep the floating button clear of both the native guest and
-            // composer controls. Center under the conversation when it fits.
-            let mut room = width;
-            if let Some(panel) = &self.guest {
-                frame = frame.pb(px(41.));
-                let pane = width - panel.read(cx).layout_width(width);
-                if pane >= 96. {
-                    room = pane;
+                        .when(lost, |d| {
+                            d.child(
+                                button(
+                                    "own-account",
+                                    "Go to your own account",
+                                    p,
+                                    cx,
+                                    |t, _, cx| {
+                                        boards::run(
+                                            t.profile.clone(),
+                                            cx,
+                                            |api| async move {
+                                                client::routes::post_auth_refresh_account(
+                                                    &client::routes::PostAuthRefreshAccountBody {
+                                                        account_id: Some(String::new()),
+                                                        ..Default::default()
+                                                    },
+                                                )
+                                                .send(&api)
+                                                .await
+                                            },
+                                            |t, _, _| t.reload_account(),
+                                        );
+                                    },
+                                )
+                                .child(
+                                    text("Go to your own account", 12., 16., ink)
+                                        .underline()
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                ),
+                            )
+                        });
+                    page = column()
+                        .size_full()
+                        .child(banner)
+                        .child(page.flex_1().min_h_0());
                 }
-            }
-            frame = frame.child(
-                row()
-                    .absolute()
-                    .bottom(px(12.))
-                    .left_0()
-                    .w(px(room))
-                    .justify_center()
-                    .child(
-                        button("menu", "Menu", p, cx, move |this, _, _| {
-                            if compact {
-                                this.menu = !this.menu
-                            } else {
-                                this.collapsed = false
-                            }
+                if !compact && route.chat.is_some() {
+                    page = self.with_board_chat(page, p, w, cx);
+                }
+                if !self.team().is_empty() {
+                    let top = width < 768.;
+                    let bar = self.team_bar(p, top, cx);
+                    page = column()
+                        .size_full()
+                        .overflow_hidden()
+                        .bg(rgb(surface))
+                        .when(!compact, |d| {
+                            d.rounded(px(4.)).border_1().border_color(rgb(p.line))
                         })
-                        .debug_selector(|| "floating-menu".into())
-                        .aria_label(if self.menu { "Close menu" } else { "Menu" })
-                        .aria_expanded(self.menu)
-                        .occlude()
-                        .gap(px(8.))
-                        .px(px(16.))
-                        .h(px(29.))
-                        .rounded_full()
-                        .bg(rgb(if self.dark { 0xcecece } else { 0x333333 }))
-                        .text_color(rgb(p.stage))
-                        .text_size(px(10.))
-                        .line_height(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(icon(
-                            r#"<path stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"/>"#,
-                            14.,
-                            p.stage,
-                        ))
-                        .child(if self.menu { "Close" } else { "Menu" }),
-                    ),
-            )
+                        .when(top, |d| d.flex_col_reverse())
+                        .child(page.border_0().flex_1().min_h_0())
+                        .child(bar);
+                }
+                frame = frame.child(
+                    fill()
+                        .h_full()
+                        .when(!compact, |d| {
+                            d.pb(px(16.)).pr(px(16.)).when(!tabs, |d| d.pt(px(16.)))
+                        })
+                        .child(page),
+                )
+            }
+            if let Some(panel) = &self.guest {
+                panel.update(cx, |panel, cx| {
+                    panel.layout(
+                        if sidebar { 256. } else { 0. },
+                        self.popup.is_some()
+                            || self.menu
+                            || self.commands.is_some()
+                            || self.preview.is_some(),
+                        cx,
+                    );
+                });
+                frame = frame.child(panel.clone());
+            }
+            if compact && self.menu {
+                frame = frame.child(div().flex_1().h_full().bg(rgba(0x000000b3)).on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.menu = false;
+                        cx.notify();
+                    }),
+                ));
+            } else if compact || self.collapsed {
+                // Keep the floating button clear of both the native guest and
+                // composer controls. Center under the conversation when it fits.
+                let mut room = width;
+                if let Some(panel) = &self.guest {
+                    frame = frame.pb(px(41.));
+                    let pane = width - panel.read(cx).layout_width(width);
+                    if pane >= 96. {
+                        room = pane;
+                    }
+                }
+                frame = frame.child(
+                    row()
+                        .absolute()
+                        .bottom(px(12.))
+                        .left_0()
+                        .w(px(room))
+                        .justify_center()
+                        .child(
+                            button("menu", "Menu", p, cx, move |this, _, _| {
+                                if compact {
+                                    this.menu = !this.menu
+                                } else {
+                                    this.collapsed = false
+                                }
+                            })
+                            .debug_selector(|| "floating-menu".into())
+                            .aria_label(if self.menu { "Close menu" } else { "Menu" })
+                            .aria_expanded(self.menu)
+                            .occlude()
+                            .gap(px(8.))
+                            .px(px(16.))
+                            .h(px(29.))
+                            .rounded_full()
+                            .bg(rgb(if self.dark { 0xcecece } else { 0x333333 }))
+                            .text_color(rgb(p.stage))
+                            .text_size(px(10.))
+                            .line_height(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(icon(
+                                r#"<path stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"/>"#,
+                                14.,
+                                p.stage,
+                            ))
+                            .child(if self.menu {
+                                "Close"
+                            } else {
+                                "Menu"
+                            }),
+                        ),
+                )
+            }
         }
+        let mut frame = root.pt(height).child(frame).children(bar);
         if let Some(popup) = self.popup {
             self.picker(popup, p, w, cx)
         }
@@ -1702,6 +1750,7 @@ impl Render for Desktop {
                     })
                     .absolute()
                     .inset(px(20.))
+                    .top(height + px(20.))
                     .occlude()
                     .bg(rgb(p.stage))
                     .p(px(16.))
@@ -1783,7 +1832,13 @@ impl Desktop {
             LogOut => self.leave(Command::Logout),
             NewTask => self.popup = Some(Popup::New),
             ToggleSidePanel => self.panel = !self.panel,
-            SwitchServer => self.popup = Some(Popup::Profile),
+            SwitchServer => {
+                self.popup = Some(if self.titlebar.mac && self.connection.signed {
+                    Popup::ProfileCard
+                } else {
+                    Popup::Profile
+                })
+            }
             Reload | ForceReload => self.dismiss(),
             _ => {}
         }

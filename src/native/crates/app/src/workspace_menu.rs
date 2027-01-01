@@ -262,7 +262,7 @@ impl Desktop {
     }
 
     pub(super) fn fork_from_tab(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.board.space(id).is_some_and(|s| s.parent.is_empty()) {
+        if self.team().is_empty() && self.board.space(id).is_some_and(|s| s.parent.is_empty()) {
             self.open_workspace_menu(id, Point::default(), false);
             self.choose_workspace(Action::Fork, cx);
         }

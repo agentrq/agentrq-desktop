@@ -9,6 +9,7 @@ const TABLE: &str = include_str!("../../../routes.tsv");
 pub struct Route {
     pub main: &'static str,
     pub chat: Option<&'static str>,
+    pub workspace: Option<String>,
 }
 
 pub fn resolve(url: &str) -> Route {
@@ -17,11 +18,12 @@ pub fn resolve(url: &str) -> Route {
         return Route {
             main: "V002",
             chat: None,
+            workspace: None,
         };
     }
     let parts: Vec<_> = path.split('/').collect();
     // Literal segments outrank parameters even when the list route comes first.
-    let outlets = TABLE
+    let (outlets, workspace) = TABLE
         .lines()
         .skip(1)
         .filter_map(|line| {
@@ -29,8 +31,14 @@ pub fn resolve(url: &str) -> Route {
             let pattern = fields.next()?.trim_end_matches('/');
             let mut score = 0;
             let mut segments = pattern.split('/');
+            let mut workspace = None;
             for part in &parts {
                 let segment = segments.next()?;
+                if segment == ":workspaceId"
+                    || (segment == ":id" && pattern.contains("/workspaces/:id"))
+                {
+                    workspace = Some(*part);
+                }
                 if segment.starts_with(':') {
                     if part.is_empty() || segment.contains('*') {
                         return None;
@@ -44,10 +52,10 @@ pub fn resolve(url: &str) -> Route {
             if segments.next().is_some() {
                 return None;
             }
-            Some((score, fields.nth(1)?))
+            Some((score, fields.nth(1)?, workspace))
         })
-        .max_by_key(|(score, _)| *score)
-        .map_or("default=V019", |(_, value)| value);
+        .max_by_key(|(score, ..)| *score)
+        .map_or(("default=V019", None), |(_, value, id)| (value, id));
     if let Some(target) = outlets.strip_prefix("→ ") {
         return resolve(&target.replace(":teamId", parts[2]));
     }
@@ -57,6 +65,7 @@ pub fn resolve(url: &str) -> Route {
     Route {
         main: ids.next().unwrap(),
         chat: ids.next(),
+        workspace: workspace.map(str::to_owned),
     }
 }
 
@@ -101,7 +110,8 @@ mod tests {
             resolve("/teams/t/kanban/chat/a/b#top"),
             Route {
                 main: "V014",
-                chat: Some("V026")
+                chat: Some("V026"),
+                workspace: Some("a".into())
             }
         );
     }
