@@ -115,68 +115,10 @@ impl Panel {
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 );
         }
-        let close = button(
-            if matches!(self.guest, Guest::Attachment(_)) {
-                "Close"
-            } else {
-                "Close side panel"
-            },
-            CLOSE,
-            true,
-            p,
-            cx,
-            |this, _, cx| this.close(cx),
-        )
+        let close = button("Close side panel", CLOSE, true, p, cx, |this, _, cx| {
+            this.close(cx)
+        })
         .track_focus(&self.close_focus);
-        if let Guest::Attachment(file) = &self.guest {
-            return bar
-                .child(
-                    div()
-                        .id("attachment-name")
-                        .tooltip(ui::tooltip::title(file.name.clone()))
-                        .flex_1()
-                        .truncate()
-                        .child(file.name.clone()),
-                )
-                .when_some(file.public_link.clone(), |bar, url| {
-                    bar.child(
-                        ui::copy::button("copy-link", "Copy link", url, p)
-                            .caption("Copy link")
-                            .px(px(12.))
-                            .py(px(6.))
-                            .rounded(px(6.))
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .border_1()
-                            .border_color(rgb(p.line)),
-                    )
-                })
-                .child(
-                    text_action(
-                        if self.downloading {
-                            "Downloading…"
-                        } else {
-                            "Download"
-                        },
-                        p,
-                    )
-                    .tooltip(ui::tooltip::title(if self.downloading {
-                        "Downloading…"
-                    } else {
-                        "Download"
-                    }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if !this.downloading
-                            && let Guest::Attachment(f) = &this.guest
-                        {
-                            this.downloading = true;
-                            cx.emit(Download(f.name.clone(), f.download()));
-                            cx.notify()
-                        }
-                    })),
-                )
-                .child(close);
-        }
         bar.child(button("Back", BACK, self.back, p, cx, |this, _, _| {
             if let Some(c) = &this.child {
                 let _ = c.web.go_back();
@@ -471,9 +413,9 @@ impl Render for Panel {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .rounded(px(4.))
-            .border_1()
-            .border_color(rgb(p.line))
+            .when(!self.attachment(), |d| {
+                d.rounded(px(4.)).border_1().border_color(rgb(p.line))
+            })
             .bg(rgb(p.stage))
             .overflow_hidden()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
@@ -503,7 +445,7 @@ impl Render for Panel {
                     this.open_find(w, cx)
                 }
             }))
-            .child(self.bar(p, cx));
+            .when(!self.attachment(), |d| d.child(self.bar(p, cx)));
         if let Some(q) = &self.prompt {
             panel = panel.child(self.question(q, p, cx))
         }
@@ -571,6 +513,28 @@ impl Render for Panel {
             )
         }
         let right = ui::scale::units(w.viewport_size().width);
+        if let Guest::Attachment(file) = &self.guest {
+            let bar = FileBar {
+                name: &file.name,
+                mime: &file.display_type,
+                link: file.public_link.as_deref(),
+                downloading: self.downloading,
+            };
+            panel = panel.child(bar.render(
+                right,
+                Some(&self.close_focus),
+                cx.listener(|this, _, _, cx| {
+                    if !this.downloading
+                        && let Guest::Attachment(file) = &this.guest
+                    {
+                        this.downloading = true;
+                        cx.emit(Download(file.name.clone(), file.download()));
+                        cx.notify();
+                    }
+                }),
+                cx.listener(|this, _, _, cx| this.close(cx)),
+            ));
+        }
         let room = (right - self.inset).max(0.);
         let width = self.layout_width(room);
         let view = cx.weak_entity();
@@ -582,8 +546,7 @@ impl Render for Panel {
             .debug_selector(|| "guest-panel".into())
             .w(px(width))
             .h_full()
-            .py(px(16.))
-            .pr(px(16.))
+            .when(!self.attachment(), |d| d.py(px(16.)).pr(px(16.)))
             .font_family(ui::fonts::SANS)
             .text_size(px(12.))
             .line_height(px(16.))

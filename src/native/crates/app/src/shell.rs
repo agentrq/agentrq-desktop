@@ -1842,7 +1842,11 @@ impl Render for Desktop {
         if self.demo || self.connection.signed {
             self.sync_guest(w, cx);
         }
-        let sidebar = !compact || self.menu;
+        let attachment = self
+            .guest
+            .as_ref()
+            .is_some_and(|panel| panel.read(cx).attachment());
+        let sidebar = !attachment && (!compact || self.menu);
         let sidebar_width = if !sidebar {
             0.
         } else if !compact && self.collapsed {
@@ -1983,13 +1987,17 @@ impl Render for Desktop {
             } else {
                 sidebar_width
             };
-            let inset = ui::motion::transition(
-                ("sidebar-motion", usize::from(compact)),
-                target,
-                ui::motion::PANEL,
-                w,
-                cx,
-            );
+            let inset = if attachment {
+                0.
+            } else {
+                ui::motion::transition(
+                    ("sidebar-motion", usize::from(compact)),
+                    target,
+                    ui::motion::PANEL,
+                    w,
+                    cx,
+                )
+            };
             if sidebar {
                 // The phone menu takes input across its full width at once.
                 let content = self.sidebar(p, w, cx);
@@ -2233,7 +2241,7 @@ impl Render for Desktop {
                         .opacity(fraction),
                 );
             }
-            if compact && self.menu {
+            if compact && self.menu && !attachment {
                 frame = frame.child(div().flex_1().h_full().bg(rgba(0x000000b3)).on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -2241,7 +2249,7 @@ impl Render for Desktop {
                         cx.notify();
                     }),
                 ));
-            } else if compact {
+            } else if compact && !attachment {
                 // Keep the floating button clear of both the native guest and
                 // composer controls. Center under the conversation when it fits.
                 let mut room = width;
@@ -2336,6 +2344,7 @@ impl Render for Desktop {
         }
         if let Some(crate::attachment::Document {
             name,
+            mime,
             preview,
             raw,
             downloading,
@@ -2343,10 +2352,11 @@ impl Render for Desktop {
             ..
         }) = &self.preview
         {
-            let label = if *downloading {
-                "Downloading…"
-            } else {
-                "Download"
+            let bar = guest::FileBar {
+                name,
+                mime,
+                link: public_link.as_deref(),
+                downloading: *downloading,
             };
             let v = content::View::new(
                 p,
@@ -2360,6 +2370,45 @@ impl Render for Desktop {
                 })),
                 cx,
             );
+            let contents = match preview {
+                None | Some(content::preview::Preview::TooLarge) => {
+                    let file_icon = r#"<path stroke-width="1" d="M7 21h10a2 2 0 002-2V9.4L12.6 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>"#;
+                    column()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(16.))
+                        .p(px(32.))
+                        .child(icon(file_icon, 96., 0x333333))
+                        .child(
+                            div()
+                                .text_center()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(0xffffff))
+                                .child(name.clone()),
+                        )
+                }
+                Some(file) => file.view(*raw, &v, width),
+            };
+            let footer = bar.render(
+                width,
+                None,
+                cx.listener(|t, _, _, cx| {
+                    if let Some(doc) = &mut t.preview
+                        && !doc.downloading
+                    {
+                        doc.downloading = true;
+                        let (name, data) = (doc.name.clone(), doc.data.clone());
+                        t.download_file(name, data, None, cx);
+                        cx.notify();
+                    }
+                }),
+                cx.listener(|t, _, _, cx| {
+                    t.preview = None;
+                    cx.notify()
+                }),
+            );
             frame = frame.child(
                 column()
                     .id("preview-dialog")
@@ -2369,63 +2418,19 @@ impl Render for Desktop {
                         d.track_focus(scope.as_ref().unwrap())
                     })
                     .absolute()
-                    .inset(px(20.))
-                    .top(height + px(20.))
+                    .inset_0()
+                    .top(height)
                     .occlude()
-                    .bg(rgb(p.stage))
-                    .p(px(16.))
-                    .shadow(ui::theme::shadow_lg())
+                    .bg(rgb(0))
                     .child(
-                        row()
-                            .child(
-                                div()
-                                    .id("attachment-name")
-                                    .tooltip(ui::tooltip::title(name.clone()))
-                                    .flex_1()
-                                    .truncate()
-                                    .child(name.clone()),
-                            )
-                            // Only the public link: the signed-in route opens for
-                            // nobody in a browser.
-                            .when_some(public_link.clone(), |d, url| {
-                                let open = url.clone();
-                                d.child(
-                                    button("open-attachment", "Open in browser", p, cx, {
-                                        move |_, _, cx| cx.open_url(&open)
-                                    })
-                                    .tooltip(ui::tooltip::title("Open in browser"))
-                                    .p(px(8.))
-                                    .child("Open in browser"),
-                                )
-                                .child(
-                                    ui::copy::button("copy-attachment", "Copy link", url, p)
-                                        .caption("Copy link")
-                                        .p(px(8.)),
-                                )
-                            })
-                            .child(
-                                button("download-file", label, p, cx, |t, _, cx| {
-                                    if let Some(doc) = &mut t.preview
-                                        && !doc.downloading
-                                    {
-                                        doc.downloading = true;
-                                        let (name, data) = (doc.name.clone(), doc.data.clone());
-                                        t.download_file(name, data, None, cx);
-                                        cx.notify();
-                                    }
-                                })
-                                .tooltip(ui::tooltip::title(label))
-                                .p(px(8.))
-                                .child(label),
-                            )
-                            .child(
-                                button("close-file", "Close", p, cx, |t, _, _| t.preview = None)
-                                    .tooltip(ui::tooltip::title("Close (Esc)"))
-                                    .p(px(8.))
-                                    .child("Close"),
-                            ),
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(contents),
                     )
-                    .child(preview.view(*raw, &v)),
+                    .child(footer),
             );
         }
         if let (Some(popup), Some(scope)) = (self.popup, scope) {

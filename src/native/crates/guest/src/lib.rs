@@ -49,7 +49,9 @@ mod policy;
 mod preview;
 mod sign_in;
 pub use sign_in::{CANCELLED, NO_ACCOUNT, Outcome, SIGNUPS_OFF, SignIn};
+mod file_bar;
 mod toolbar;
+pub use file_bar::FileBar;
 #[cfg(target_os = "windows")]
 mod windows;
 use agentrq_desktop_core::side_panel::{
@@ -150,6 +152,7 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> Self {
         let signing_in = login.is_some();
+        let full = signing_in || matches!(guest, Guest::Attachment(_));
         let url = match &guest {
             Guest::SidePanel(url) if signing_in => url.clone(),
             Guest::SidePanel(url) => policy::address(url).unwrap_or_default(),
@@ -221,7 +224,7 @@ impl Panel {
             found: Default::default(),
             generation: 0,
             width: None,
-            full: signing_in,
+            full,
             covered: false,
             focus: cx.focus_handle(),
             close_focus: cx.focus_handle().tab_stop(true),
@@ -244,6 +247,9 @@ impl Panel {
     }
     pub fn contains_focus(&self, w: &Window, cx: &App) -> bool {
         self.focus.contains_focused(w, cx)
+    }
+    pub fn attachment(&self) -> bool {
+        matches!(self.guest, Guest::Attachment(_))
     }
     pub fn layout_width(&self, room: f32) -> f32 {
         if self.full {

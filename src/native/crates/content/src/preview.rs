@@ -83,7 +83,7 @@ impl Preview {
             label,
         }
     }
-    pub fn view(&self, raw: bool, v: &View) -> Div {
+    pub fn view(&self, raw: bool, v: &View, width: f32) -> Div {
         let p = v.palette;
         let root = div()
             .size_full()
@@ -104,30 +104,37 @@ impl Preview {
             } => {
                 let mut d = root;
                 if rendered.is_some() {
-                    let mut bar = div()
-                        .id("display-as")
-                        .role(Role::Group)
-                        .aria_label("Show the file as")
-                        .flex()
-                        .justify_center()
-                        .py(px(8.))
-                        .border_b_1()
-                        .border_color(rgb(p.line));
-                    for (i, name) in ["Preview", *label].into_iter().enumerate() {
-                        let send = v.send.clone();
-                        bar = bar.child(
-                            v.button(("source", i), name, move |w, cx| {
-                                send(Action::Source(i == 1), w, cx)
-                            })
-                            .when(raw == (i == 1), |b| b.bg(rgb(p.hover))),
-                        )
-                    }
-                    d = d.child(bar)
+                    let send = v.send.clone();
+                    d = d.child(
+                        div()
+                            .flex()
+                            .justify_center()
+                            .py(px(8.))
+                            .border_b_1()
+                            .border_color(rgb(p.line))
+                            .child(ui::forms::segmented(
+                                "display-as",
+                                "Show the file as",
+                                vec!["Preview".into(), (*label).into()],
+                                usize::from(raw),
+                                ui::forms::SegmentStyle::Default,
+                                p,
+                                move |i, w, cx| send(Action::Source(i == 1), w, cx),
+                            )),
+                    );
                 }
                 let doc = if raw {
                     source
                 } else {
                     rendered.as_ref().unwrap_or(source)
+                };
+                let csv = !raw && *label == "CSV";
+                let code = !raw && *label == "Raw";
+                let wide = width >= 640.;
+                let padding = match (csv, wide) {
+                    (true, false) => 16.,
+                    (false, true) => 48.,
+                    _ => 32.,
                 };
                 d.child(
                     div()
@@ -135,9 +142,17 @@ impl Preview {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .px(px(20.))
-                        .py(px(32.))
-                        .child(doc.view(v)),
+                        .child(
+                            div()
+                                .w_full()
+                                .mx_auto()
+                                .when(!code, |d| {
+                                    d.max_w(px(if csv { 1152. } else { 768. }))
+                                        .px(px(if wide { 40. } else { 20. }))
+                                        .py(px(padding))
+                                })
+                                .child(doc.view(v)),
+                        ),
                 )
             }
         }

@@ -41,7 +41,8 @@ pub fn save_name(name: &str) -> String {
 pub struct Document {
     pub public_link: Option<String>,
     pub name: String,
-    pub preview: Preview,
+    pub mime: String,
+    pub preview: Option<Preview>,
     pub raw: bool,
     pub data: std::sync::Arc<[u8]>,
     pub downloading: bool,
@@ -151,7 +152,15 @@ pub fn open(name: String, mime: &str, bytes: Vec<u8>) -> Display {
             None => {
                 return Display::Native(Document {
                     public_link: None,
-                    preview: crate::worker::preview(&name, &bytes),
+                    // Do not present binary bytes as text. Keep the download intact.
+                    preview: if bytes.iter().take(content::preview::LIMIT).any(|&b| b == 0)
+                        && !mime.starts_with("text/")
+                    {
+                        None
+                    } else {
+                        Some(crate::worker::preview(&name, &bytes))
+                    },
+                    mime,
                     name,
                     raw: false,
                     data: bytes.into(),
@@ -160,6 +169,17 @@ pub fn open(name: String, mime: &str, bytes: Vec<u8>) -> Display {
             }
         },
     };
+    if format.starts_with("image/") {
+        // Only a whitelisted image type and base64 go into the inert page.
+        let page = format!(
+            r#"<!doctype html><style>body{{background:black;margin:0}}img{{display:block;width:100%;height:100vh;object-fit:scale-down}}</style><img src="data:{format};base64,{}">"#,
+            STANDARD.encode(&data)
+        );
+        let mut file =
+            guest::Attachment::new(name, "text/html", page.into_bytes()).with_original(data);
+        file.display_type = format.into();
+        return Display::Panel(file);
+    }
     Display::Panel(guest::Attachment::new(name, format, data))
 }
 fn escape(s: &str) -> String {
@@ -190,7 +210,8 @@ fn diagram_file(name: String, bytes: Vec<u8>) -> Display {
         return Display::Native(Document {
             public_link: None,
             name,
-            preview: Preview::TooLarge,
+            mime: String::new(),
+            preview: Some(Preview::TooLarge),
             raw: false,
             data: bytes.into(),
             downloading: false,
@@ -214,6 +235,25 @@ fn diagram_file(name: String, bytes: Vec<u8>) -> Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_metadata_describes_the_original_file() {
+        let Display::Panel(image) = open("sample.png".into(), "image/png", vec![1, 2]) else {
+            panic!()
+        };
+        assert_eq!(image.display_type, "image/png");
+        let Display::Panel(audio) = open("track.m4a".into(), "audio/mp4", vec![]) else {
+            panic!()
+        };
+        assert_eq!(audio.display_type, "audio/mp4");
+        for (mime, visible) in [("application/octet-stream", false), ("text/plain", true)] {
+            let Display::Native(doc) = open("file".into(), mime, vec![0, 1]) else {
+                panic!()
+            };
+            assert_eq!(doc.preview.is_some(), visible);
+            assert_eq!(doc.mime, mime);
+            assert_eq!(&*doc.data, &[0, 1]);
+        }
+    }
     #[test]
     fn downloads_preserve_names_and_bytes_even_with_generated_documents() {
         for name in [
@@ -282,7 +322,7 @@ mod tests {
         assert!(matches!(
             diagram("tex", &"x".repeat(65537)),
             Display::Native(Document {
-                preview: Preview::TooLarge,
+                preview: Some(Preview::TooLarge),
                 ..
             })
         ));

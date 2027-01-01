@@ -36,6 +36,8 @@ const MEDIA_CSP: &str = "sandbox allow-scripts; default-src 'none'; base-uri 'no
 pub struct Attachment {
     pub public_link: Option<String>,
     pub name: String,
+    /// Type shown in the footer, independent of the inert response type.
+    pub display_type: String,
     mime: &'static str,
     body: Arc<[u8]>,
     original: Option<Arc<[u8]>>,
@@ -64,6 +66,7 @@ impl Attachment {
         };
         Self {
             name,
+            display_type: mime.split(';').next().unwrap_or_default().into(),
             mime,
             body: body.into(),
             public_link: None,
@@ -85,10 +88,17 @@ impl Attachment {
         {
             return Self::new(name, "text/plain", b"Invalid media".to_vec());
         }
+        let controls = if tag == "audio" {
+            "audio{width:min(400px,70vw)}div{display:grid;justify-items:center;gap:24px}span{background:#101828;border-radius:50%;width:80px;height:80px;display:grid;place-items:center}span:before{content:'';border:12px solid transparent;border-left:20px solid white;transform:translateX(8px)}"
+        } else {
+            "div,video{width:100%;max-height:100vh}"
+        };
+        let badge = if tag == "audio" { "<span></span>" } else { "" };
         let html = format!(
-            r#"<!doctype html><meta name="viewport" content="width=device-width"><style>body{{margin:0;background:#101114;display:grid;place-items:center;height:100vh}}{tag}{{width:100%;max-height:100vh}}</style><{tag} controls playsinline preload="metadata" src="data:{mime};base64,{encoded}">Unsupported media format.</{tag}>"#
+            r#"<!doctype html><meta name="viewport" content="width=device-width"><style>body{{margin:0;background:black;display:grid;place-items:center;height:100vh}}{controls}</style><div>{badge}<{tag} controls playsinline preload="metadata" src="data:{mime};base64,{encoded}">Unsupported media format.</{tag}></div>"#
         );
         let mut file = Self::new(name, "text/html", html.into_bytes());
+        file.display_type = mime.into();
         file.media = true;
         file
     }
