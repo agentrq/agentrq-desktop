@@ -69,6 +69,7 @@ fn existing_bounds_take_precedence_over_import() {
     assert_eq!(store(old.path()).load(), previous);
 }
 
+/// Fit saved bounds to the available displays and choose a launch monitor.
 pub fn restore(root: &Path, cx: &App) -> (WindowBounds, Option<gpui::DisplayId>) {
     let installed = super::installed_profiles();
     let s = initial_state(root, installed.as_deref().and_then(Path::parent));
@@ -318,6 +319,7 @@ mod win_frame {
     }
 }
 
+/// Read the frame used for persistence, including non-client areas on Windows.
 pub fn frame_bounds(w: &gpui::Window) -> WindowBounds {
     let bounds = w.window_bounds();
     #[cfg(windows)]
@@ -348,6 +350,10 @@ pub(super) fn save_window(root: &Path, window: &gpui::Window) {
     }
 }
 
+/// Save normal or maximized bounds, ignoring transient fullscreen geometry.
+///
+/// # Errors
+/// Returns a storage error if the state cannot be written.
 pub fn save(root: &Path, bounds: WindowBounds) -> io::Result<()> {
     if matches!(bounds, WindowBounds::Fullscreen(_)) {
         return Ok(());
@@ -361,6 +367,10 @@ pub fn save(root: &Path, bounds: WindowBounds) -> io::Result<()> {
         maximized: matches!(bounds, WindowBounds::Maximized(_)),
     })
 }
+/// Ask for files and return None on cancellation.
+///
+/// # Errors
+/// Fails if the chooser or its response channel fails.
 pub fn open_files(
     cx: &App,
     multiple: bool,
@@ -377,6 +387,10 @@ pub fn open_files(
             .map_err(io::Error::other)
     }
 }
+/// Ask for a destination and return None on cancellation.
+///
+/// # Errors
+/// Fails if the chooser or its response channel fails.
 pub fn save_file(
     cx: &App,
     dir: &Path,
@@ -389,6 +403,7 @@ pub fn save_file(
             .map_err(io::Error::other)
     }
 }
+/// Desktop content scale in percent.
 pub struct Zoom(u32);
 impl Default for Zoom {
     fn default() -> Self {
@@ -396,9 +411,11 @@ impl Default for Zoom {
     }
 }
 impl Zoom {
+    /// Convert the current percentage to a scale factor.
     pub fn factor(&self) -> f32 {
         self.0 as f32 / 100.
     }
+    /// Apply a zoom command, ignoring unrelated actions.
     pub fn apply(&mut self, action: super::ActionId) {
         if let Some(direction) = action.zoom_direction() {
             let next = agentrq_desktop_core::window_view::next_zoom(self.0, direction);

@@ -9,13 +9,19 @@ use agentrq_desktop_core::{
 };
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction};
 
+/// An action shared between native menus and the command palette.
 #[derive(Debug, Clone, Copy, PartialEq, gpui::Action)]
 #[action(no_json)]
 pub enum Command {
+    /// Print the visible window.
     Print,
+    /// Copy the current page address.
     CopyUrl,
+    /// Open the current page externally.
     OpenInBrowser,
+    /// Dispatch a named application action.
     Action(ActionId),
+    /// Dispatch an operating system menu role.
     Standard(Role),
 }
 
@@ -130,6 +136,7 @@ fn standard_bindings(items: &[menu::MenuItem]) -> Vec<KeyBinding> {
         .collect()
 }
 
+/// Register application shortcuts and initial menus before the first event.
 pub fn install(cx: &mut App, events: Events, updates: bool) {
     // Before the first event of the run, so the click that started the app counts.
     #[cfg(target_os = "macos")]
@@ -163,6 +170,7 @@ pub fn install(cx: &mut App, events: Events, updates: bool) {
     set_menus(cx, false);
 }
 
+/// Rebuild menus for the current sign-in and update state.
 pub fn set_menus(cx: &mut App, signed: bool) {
     let updates = cx
         .try_global::<super::updates::Settings>()

@@ -7,6 +7,10 @@
 
 const HELP: &str = "AgentRQ needs a Vulkan or OpenGL graphics driver. Install or update your graphics driver (for example, mesa-vulkan-drivers on Debian or Ubuntu), then reopen AgentRQ.";
 
+/// Probe the renderer’s supported graphics backends.
+///
+/// # Errors
+/// Returns driver guidance if no adapter is available.
 pub fn check() -> Result<(), &'static str> {
     let backends = wgpu::Backends::VULKAN | wgpu::Backends::GL;
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {

@@ -49,6 +49,10 @@ fn address(dir: &Path) -> io::Result<Name<'static>> {
     hashed(dir).to_ns_name::<GenericNamespaced>()
 }
 
+/// Claim the profile lock or forward this launch to the running instance.
+///
+/// # Errors
+/// Returns directory, lock, address or forwarding errors, including timeouts.
 pub fn primary(dir: &Path, url: Option<&str>, events: Events) -> io::Result<bool> {
     fs::create_dir_all(dir)?;
     #[cfg(unix)]

@@ -37,15 +37,14 @@ fn icon(unread: bool) -> Option<Icon> {
 fn menu(items: &[TrayMenuItem]) -> Menu {
     let menu = Menu::new();
     for item in items {
-        match item {
-            TrayMenuItem::Separator => {
-                let _ = menu.append(&PredefinedMenuItem::separator());
-            }
+        let result = match item {
+            TrayMenuItem::Separator => menu.append(&PredefinedMenuItem::separator()),
             TrayMenuItem::Item {
                 id, label, enabled, ..
-            } => {
-                let _ = menu.append(&MenuItem::with_id(id, label, *enabled, None));
-            }
+            } => menu.append(&MenuItem::with_id(id, label, *enabled, None)),
+        };
+        if result.is_err() {
+            eprintln!("[tray] could not append menu item");
         }
     }
     menu
@@ -88,11 +87,13 @@ impl Recents {
     }
 }
 
+/// System tray icon and menu owned by the desktop event listener.
 pub struct Tray {
     icon: TrayIcon,
     events: Events,
 }
 impl Tray {
+    /// Create the icon when a tray is available.
     pub fn new(events: Events) -> Option<Self> {
         let items = tray::build_tray_menu_template(&[], 0);
         let icon = TrayIconBuilder::new()
@@ -118,6 +119,7 @@ impl Tray {
         }));
         Some(Self { icon, events })
     }
+    /// Refresh workspace shortcuts, tooltip and unread badge.
     pub fn update(&mut self, workspaces: &[RecentWorkspace], count: i64) {
         let new_task = tray::new_task_route(workspaces);
         let items = tray::build_tray_menu_template(workspaces, count);
@@ -128,6 +130,8 @@ impl Tray {
                 events.send(tray_event(action, &new_task));
             }
         })));
+        // A disappearing tray may reject these cosmetic updates. The next
+        // refresh always reapplies both, independently.
         let _ = self.icon.set_tooltip(Some(tray::tray_tooltip(count)));
         let badge = badge_for(count, if cfg!(windows) { "win32" } else { "darwin" });
         let _ = self

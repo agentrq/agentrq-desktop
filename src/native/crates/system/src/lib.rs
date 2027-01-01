@@ -34,24 +34,33 @@ use std::path::PathBuf;
 pub use tray::Tray;
 pub use window::*;
 
+/// An OS or application event for the owning desktop window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// Deliver a notification if its tag has not already been shown.
     Notification(Notification),
+    /// Bring the existing window forward.
     Reopen,
+    /// Activate the window and visit an internal route.
     Navigate(String),
+    /// Execute a menu or keyboard action.
     Menu(Command),
+    /// Notification tag and route to deduplicate before navigation.
     Clicked(String, String),
     /// The person looked at the window, which answers every notification.
     Seen,
     /// The signed-in profile's workspaces, for the tray.
     Workspaces(Vec<RecentWorkspace>),
 }
+/// Send desktop events from platform callbacks or background workers.
 #[derive(Clone)]
 pub struct Events(async_channel::Sender<Event>);
+/// Window-owned queue and notification click history.
 pub struct Inbox {
     receiver: async_channel::Receiver<Event>,
     clicked: NotificationGate<SystemClock>,
 }
+/// Create the desktop event queue before registering platform callbacks.
 pub fn channel() -> (Events, Inbox) {
     let (tx, receiver) = async_channel::unbounded();
     (
@@ -75,13 +84,13 @@ impl Inbox {
         }
     }
 }
-// Session keys, guest stores, window state and the instance socket all derive
-// from this root. Only installed_profiles reads outside it.
+/// Display name for this build.
 pub const PRODUCT: &str = if cfg!(feature = "preview") {
     "AgentRQ Preview"
 } else {
     "AgentRQ"
 };
+/// Installed executable name for this build.
 pub const BINARY: &str = if cfg!(feature = "preview") {
     "agentrq-preview"
 } else {
@@ -97,6 +106,10 @@ pub fn smoke_directory() -> Option<PathBuf> {
     }
 }
 
+/// Locate this build’s private profile and window state.
+///
+/// # Errors
+/// Fails when no local data directory is available.
 pub fn directory() -> std::io::Result<PathBuf> {
     if let Some(dir) = smoke_directory() {
         return Ok(dir);
@@ -146,6 +159,7 @@ fn installed_profile_location_matches_bundle() {
     );
 }
 
+/// Parse a supported deep link into an internal route.
 pub fn route(url: &str) -> Option<String> {
     deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME)
         .or_else(|| deep_link::parse_deep_link(url, deep_link::DEEP_LINK_SCHEME_TAURI))
@@ -163,18 +177,22 @@ pub fn is_link(arg: &str) -> bool {
     })
 }
 impl Events {
+    /// Queue an event while its window is alive.
     pub fn send(&self, event: Event) {
         // Late platform callbacks can only fail when the window inbox has closed.
         let _ = self.0.try_send(event);
     }
+    /// Ask the owning window to come forward.
     pub fn reopen(&self) {
         self.send(Event::Reopen)
     }
+    /// Queue navigation for a recognized deep link.
     pub fn open(&self, url: &str) {
         if let Some(path) = route(url) {
             self.send(Event::Navigate(path))
         }
     }
+    /// Register URL and reopen callbacks before starting the application.
     pub fn attach(&self, app: &gpui::Application) {
         let urls = self.clone();
         let reopen = self.clone();
@@ -213,22 +231,26 @@ impl Events {
                 builder.appname(PRODUCT).summary(&n.title).body(&n.body);
                 #[cfg(target_os = "linux")]
                 builder.action("default", "Open");
-                if let Ok(handle) = builder.show() {
-                    #[cfg(target_os = "linux")]
-                    handle.wait_for_action(move |action| {
-                        if action == "default" {
+                let Ok(handle) = builder.show() else {
+                    // Notification errors may include text from the task.
+                    eprintln!("[notifications] could not show desktop notification");
+                    return;
+                };
+                #[cfg(target_os = "linux")]
+                handle.wait_for_action(move |action| {
+                    if action == "default" {
+                        events.send(Event::Clicked(n.tag, n.route))
+                    }
+                });
+                #[cfg(windows)]
+                // A dismissed toast has no action to dispatch.
+                let _ = handle.wait_for_response(
+                    move |response: &notify_rust::NotificationResponse| {
+                        if response.is_default_action() {
                             events.send(Event::Clicked(n.tag, n.route))
                         }
-                    });
-                    #[cfg(windows)]
-                    let _ = handle.wait_for_response(
-                        move |response: &notify_rust::NotificationResponse| {
-                            if response.is_default_action() {
-                                events.send(Event::Clicked(n.tag, n.route))
-                            }
-                        },
-                    );
-                }
+                    },
+                );
             });
         }
     }
@@ -302,6 +324,7 @@ fn cold_and_warm() {
 
 impl gpui::Global for Events {}
 impl Events {
+    /// Queue a server notification if it passes the profile’s filters.
     pub fn incoming(&self, event: &serde_json::Value, options: &notifications::MapOptions) {
         if let Some(notification) = notifications::map_event_to_notification(event, options) {
             self.send(Event::Notification(notification))
@@ -309,6 +332,7 @@ impl Events {
     }
 }
 
+/// Bind the event inbox, tray and keyboard shortcut to the window’s root view.
 pub fn listen<T: 'static>(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<T>,
@@ -499,6 +523,7 @@ fn closing_an_idle_window_releases_its_inbox(cx: &mut gpui::TestAppContext) {
 }
 
 impl Events {
+    /// Apply the current workspace names and mute list to a task event.
     pub fn task_event(
         &self,
         kind: &str,

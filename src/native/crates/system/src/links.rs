@@ -39,13 +39,19 @@ pub fn register_links() {
         std::thread::spawn(move || match write(&image, &data) {
             Ok(true) => {
                 use std::process::Command;
-                let _ = Command::new("update-desktop-database")
-                    .arg(data.join("applications"))
-                    .status();
                 let scheme = super::deep_link::DEEP_LINK_SCHEME_TAURI;
-                let _ = Command::new("xdg-mime")
-                    .args(["default", FILE, &format!("x-scheme-handler/{scheme}")])
-                    .status();
+                for command in [
+                    Command::new("update-desktop-database").arg(data.join("applications")),
+                    Command::new("xdg-mime").args([
+                        "default",
+                        FILE,
+                        &format!("x-scheme-handler/{scheme}"),
+                    ]),
+                ] {
+                    if !command.status().is_ok_and(|status| status.success()) {
+                        eprintln!("[links] {:?} failed", command.get_program());
+                    }
+                }
             }
             Ok(false) => {}
             Err(e) => eprintln!("[links] could not register the link handler: {e}"),
