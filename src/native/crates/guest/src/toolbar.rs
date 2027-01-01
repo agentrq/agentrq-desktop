@@ -144,6 +144,8 @@ fn text_action(label: &'static str, p: Palette) -> Stateful<Div> {
         .child(label)
 }
 impl Panel {
+    // History and focus requests can race navigation or closure. The next
+    // engine event determines the actual state. Avoid logging private URLs.
     fn retry(&mut self) {
         self.error = None;
         if let Some(c) = &self.child {

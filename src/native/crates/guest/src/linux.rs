@@ -203,12 +203,8 @@ fn isolated_engines() {
         )))
     };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let root = std::env::temp_dir().join(format!(
-        "guest-{}-{}",
-        std::process::id(),
-        listener.local_addr().unwrap().port()
-    ));
-    std::fs::create_dir(&root).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
     let secret = root.join("token");
     std::fs::write(&secret, "app-token").unwrap();
     let site = format!("http://{}/", listener.local_addr().unwrap());
@@ -265,7 +261,7 @@ fn isolated_engines() {
             },
             &guest,
             None,
-            &policy::storage(&root, id).unwrap(),
+            &policy::storage(root, id).unwrap(),
             id,
             url,
         )
@@ -311,7 +307,7 @@ fn isolated_engines() {
         },
         &Guest::SidePanel(url.clone()),
         Some(&login),
-        &policy::storage(&root, "alice").unwrap(),
+        &policy::storage(root, "alice").unwrap(),
         "alice",
         &url,
     )
@@ -348,7 +344,7 @@ fn isolated_engines() {
     assert!(second.web.cookies().unwrap().is_empty());
     drop((preview, second, first));
     pump();
-    let _ = std::fs::remove_dir_all(root);
+    temp.close().unwrap();
 }
 
 /// GPUI cannot create a window when the graphics driver is absent.

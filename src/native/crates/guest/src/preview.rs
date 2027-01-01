@@ -111,6 +111,8 @@ impl Attachment {
         cfg!(target_os = "linux") && self.mime == "application/pdf"
     }
     fn respond(&self, request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+        // URI equality folds case in the authority. Require the exact
+        // serialized spelling of our one preview address.
         let ok = request.method() == "GET" && request.uri().to_string() == SOURCE;
         Response::builder()
             .status(if ok { 200 } else { 403 })
@@ -156,6 +158,7 @@ fn only_one_sandboxed_response() {
     for (verb, url) in [
         ("GET", "file://localhost/etc/passwd"),
         ("GET", "preview://localhost/token"),
+        ("GET", "preview://LOCALHOST/document"),
         ("GET", "ipc://localhost/run"),
         ("POST", SOURCE),
         ("GET", "preview://localhost/document?token"),

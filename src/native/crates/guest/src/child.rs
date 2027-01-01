@@ -221,6 +221,7 @@ impl Child {
         #[cfg(target_os = "linux")]
         gtk::glib::prelude::Cast::upcast_ref::<gtk::gdk::Window>(&self.parent).focus(0);
         #[cfg(not(target_os = "linux"))]
+        // The parent may already be closing when focus is returned.
         let _ = self.web.focus_parent();
     }
     pub fn stop(&self) {
@@ -231,6 +232,7 @@ impl Child {
             self.web.webview().stop_loading();
         }
         #[cfg(not(target_os = "linux"))]
+        // An unloaded document needs no stop script.
         let _ = self.web.evaluate_script("window.stop()");
     }
     pub fn dismiss(&self) {
@@ -271,6 +273,7 @@ impl Drop for Child {
             // Give up first responder while the view is still attached. Removing
             // a focused WKWebView can otherwise leave its document running.
             self.return_focus();
+            // Continue to detach and close even if hiding fails.
             let _ = self.web.set_visible(false);
             super::macos::forget(&self.web);
             super::macos::close(&self.web);

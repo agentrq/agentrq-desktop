@@ -264,6 +264,7 @@ impl Panel {
                 // thread. Sign-in deadlines must also run while hidden.
                 #[cfg(target_os = "linux")]
                 {
+                    // The window can close while its permission store loads.
                     let _ = this.update_in(cx, |panel, w, cx| panel.frame(w, cx));
                     return;
                 }
@@ -330,7 +331,12 @@ impl Panel {
     #[cfg(feature = "preview")]
     /// Focus a ready child during the preview smoke test.
     pub fn focus_page(&self) {
-        self.child.as_ref().unwrap().web.focus().unwrap();
+        assert!(
+            self.child
+                .as_ref()
+                .is_some_and(|child| child.web.focus().is_ok()),
+            "preview smoke test could not focus the page"
+        );
     }
     #[cfg(all(feature = "preview", target_os = "macos"))]
     /// Check page focus during the macOS preview smoke test.
@@ -565,6 +571,7 @@ impl Panel {
         if !self.closed {
             let panel = cx.weak_entity();
             w.on_next_frame(move |w, cx| {
+                // A frame already scheduled when the panel closes is the last.
                 let _ = panel.update(cx, |panel, cx| panel.frame(w, cx));
             });
         }
