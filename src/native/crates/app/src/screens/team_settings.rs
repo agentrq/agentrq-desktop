@@ -470,33 +470,31 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             );
         return super::team_projects::dialog(p, "Invitation link", form, cx);
     }
+    settings(p, cx).unwrap_or_else(|| p.wait(cx))
+}
+
+fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
     let team = p.segment(2);
-    let Some(data) = p.read(
+    let data = p.read(
         "team",
         json!({"id":team,"name":"Design","version":1}),
         request!(r::get_teams_team_id(&team)),
         cx,
-    ) else {
-        return p.wait(cx);
-    };
-    let Some(m) = p.read(
+    )?;
+    let m = p.read(
         "members",
         json!({"members":[{"name":"Kai Patel","you":true},{"name":"Sam Lee","userId":"sam"}]}),
         request!(r::get_teams_team_id_members(&team)),
         cx,
-    ) else {
-        return p.wait(cx);
-    };
-    let Some(pending) = p.read(
+    )?;
+    let pending = p.read(
         "pending",
         json!({"invitations":[{"email":"alex@example.org","id":"1"}]}),
         request!(r::get_teams_team_id_invitations(&team)),
         cx,
-    ) else {
-        return p.wait(cx);
-    };
-    if has(&p.data["user"], "projects")
-        && p.read(
+    )?;
+    if has(&p.data["user"], "projects") {
+        p.read(
             "issue-key",
             json!({"issueKey":"DES"}),
             {
@@ -512,22 +510,21 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 }
             },
             cx,
-        )
-        .is_none()
-    {
-        return p.wait(cx);
+        )?;
     }
     let members = list(&m["members"]);
     let Some(v) = data["version"].as_i64().filter(|v| *v > 0) else {
-        return col()
-            .gap(px(12.))
-            .child(p.help("Unable to load team settings."))
-            .child(p.button("Retry", cx, |p, _, _| {
-                p.data
-                    .as_object_mut()
-                    .expect("Page stores keyed records")
-                    .remove("team");
-            }));
+        return Some(
+            col()
+                .gap(px(12.))
+                .child(p.help("Unable to load team settings."))
+                .child(p.button("Retry", cx, |p, _, _| {
+                    p.data
+                        .as_object_mut()
+                        .expect("Page stores keyed records")
+                        .remove("team");
+                })),
+        );
     };
     watch_team(p, cx);
     let name = s(&data["name"]).to_owned();
@@ -736,14 +733,12 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             }
         }
         "activity" => {
-            let Some(m) = p.read(
+            let m = p.read(
                 "log",
                 json!({"activities":[{"action":"team.created","actor":{"name":"Kai Patel"}}]}),
                 request!(r::get_teams_team_id_activities(&team).query("limit", 20)),
                 cx,
-            ) else {
-                return p.wait(cx);
-            };
+            )?;
             let items = list(&m["activities"]);
             if items.is_empty() {
                 b = b.child(p.help("Nothing yet."))
@@ -927,7 +922,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         }
     }
     let head = header(p, &name, members.len(), cx);
-    p.with_header(head, p.tabs(TABS, tab, b, cx))
+    Some(p.with_header(head, p.tabs(TABS, tab, b, cx)))
 }
 fn sharing(p: &mut Page, team: &str, version: i64, cx: &mut Ctx<Page>) -> View {
     let Some(data) = p.read(

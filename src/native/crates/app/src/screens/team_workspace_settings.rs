@@ -166,37 +166,33 @@ fn instructions(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
 }
 
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
+    settings(p, cx).unwrap_or_else(|| p.wait(cx))
+}
+
+fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
     let (team, ws) = (p.segment(2), p.segment(4));
     // Text and Git writes use the team's version, not the workspace timestamp.
-    let Some(current) = p.read(
+    let current = p.read(
         "team",
         json!({"version":1}),
         request!(r::get_teams_team_id(&team)),
         cx,
-    ) else {
-        return p.wait(cx);
-    };
-    let Some(data) = p.read(
+    )?;
+    let data = p.read(
         "detail",
         json!({"name":"Studio","mission":"Design and ship the new dashboard.","version":1}),
         request!(r::get_teams_team_id_team_workspaces_team_workspace_id(
             &team, &ws
         )),
         cx,
-    ) else {
-        return p.wait(cx);
-    };
-    let Some(gh) = p.read(
+    )?;
+    let gh = p.read(
         "github",
         json!({"enabled":true}),
         request!(r::get_github()),
         cx,
-    ) else {
-        return p.wait(cx);
-    };
-    let Some(gl) = p.read("gitlab", json!({}), request!(r::get_gitlab()), cx) else {
-        return p.wait(cx);
-    };
+    )?;
+    let gl = p.read("gitlab", json!({}), request!(r::get_gitlab()), cx)?;
     let mut tabs = vec![("general", "General"), ("skills", "Skills")];
     if gh["enabled"] == true || gl["enabled"] == true {
         tabs.push(("git", "Git Sync"))
@@ -212,7 +208,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         "skills" => body = body.gap(px(20.)).child(introduction(p,"Skills","The skills this team workspace owns. Any member changes them, and every workspace shared into it gets them unless its owner opts it out.")).child(skills(p,&team,&ws,cx)),
         "git" => {
             use crate::shell::{git_access, git_hosts, git_matches, git_provider};
-            let Some(mut git) = p.read(
+            let mut git = p.read(
                 "sync",
                 json!({"provider":"github","repo":"studio/design"}),
                 request!(
@@ -220,9 +216,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         .query("repositories", true)
                 ),
                 cx,
-            ) else {
-                return p.wait(cx);
-            };
+            )?;
             git["github"] = gh;
             git["gitlab"] = gl;
             let enabled = git["enabled"] == true;
@@ -327,14 +321,12 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         }
         _ => {
             body=instructions(p,&data,cx);
-            let Some(spaces) = p.read(
+            let spaces = p.read(
                 "spaces",
                 json!({"workspaces":[]}),
                 request!(r::get_teams_team_id_workspaces(&team)),
                 cx,
-            ) else {
-                return p.wait(cx);
-            };
+            )?;
             let mut choices=vec![(String::new(),"Copy from a workspace…".into())];
             for w in list(&spaces["workspaces"]).iter().filter(|w|w["teamWorkspaceId"]==ws && s(&w["forkOfId"]).is_empty()){
                 choices.push((s(&w["id"]).into(),copy_label(w)));
@@ -344,12 +336,12 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 body=body.child(row().child(super::team_project::form_choice(p,"from","",choices,cx).max_w(px(320.)))
                     .child(p.action(ui::forms::Action::Cancel,id.is_empty(),"Copy",cx,move|p,_,cx|{
                         let patch=json!({"version":v,"fromWorkspaceId":id});
-                        p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
+                        save_instructions(p, &patch, cx)
                     })));
             }
             body=body.child(row().justify_end().border_t_1().border_color(rgb(p.p.line)).pt(px(16.)).child(p.button("Save",cx,move|p,_,cx|{
                 let patch=json!({"version":v,"mission":p.value("mission",cx),"selfLearningLoopNote":p.value("note",cx)});
-                p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
+                save_instructions(p, &patch, cx)
             })));
         }
     }
@@ -357,8 +349,17 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         "" => "Team workspace settings".to_owned(),
         name => format!("Team workspace settings · {name}"),
     };
-    p.layout(s(&data["name"]), &subtitle, p.tabs(&tabs, tab, body, cx))
+    Some(p.layout(s(&data["name"]), &subtitle, p.tabs(&tabs, tab, body, cx)))
 }
+fn save_instructions(p: &mut Page, patch: &Value, cx: &mut Ctx<Page>) {
+    let req = r::put_teams_team_id_team_workspaces_team_workspace_id(
+        &p.segment(2),
+        &p.segment(4),
+        &Default::default(),
+    );
+    p.run(request!(req.json(patch)), Page::saved, cx)
+}
+
 fn open_file(p: &mut Page, path: Option<String>, cx: &mut Ctx<Page>) {
     if p.edited("content", cx) || p.edited("path", cx) {
         p.choices.insert(
