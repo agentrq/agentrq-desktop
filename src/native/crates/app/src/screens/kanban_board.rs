@@ -649,6 +649,7 @@ impl Desktop {
             lanes = lanes.child(
                 column()
                     .id(("column", i))
+                    .debug_selector(|| format!("task-lane-{i}"))
                     .role(Role::List)
                     .aria_label(format!("{title}, {size}"))
                     .flex_1()

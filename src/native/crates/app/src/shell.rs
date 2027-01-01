@@ -455,31 +455,12 @@ fn button(
     let control = pressable(id, label, p);
     #[cfg(test)]
     let control = control.debug_selector(|| selector);
-    control.on_click(cx.listener(move |this, _, window, cx| {
-        act(this, window, cx);
-        cx.notify()
-    }))
-}
-/// A button that answers a card, which a double click must not do twice.
-fn answer(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    p: Palette,
-    cx: &Context<Desktop>,
-    act: impl Fn(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
-) -> Stateful<Div> {
-    #[cfg(test)]
-    let label = label.into();
-    #[cfg(test)]
-    let selector = label.to_string();
-    let control = pressable(id, label, p);
-    #[cfg(test)]
-    let control = control.debug_selector(|| selector);
     control.on_click(ui::rows::once(cx.listener(move |this, _, window, cx| {
         act(this, window, cx);
         cx.notify()
     })))
 }
+use button as answer;
 use ui::rows::pressable;
 // Text tracking for the short, uppercase control labels.
 fn caps(label: &str, color: u32) -> Div {

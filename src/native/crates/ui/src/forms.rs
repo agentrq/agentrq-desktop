@@ -120,7 +120,7 @@ impl Action {
                     })
                     .active(|s| s.opacity(0.95))
                     .focus_visible(crate::rows::focus_ring)
-                    .on_click(click)
+                    .on_click(crate::rows::once(click))
             })
             .when(self==Self::Import,|d|d.child(icon(r#"<path stroke-width="2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M17 9l-5-5m0 0L7 9m5-5v12"/>"#,14.,c.ink)))
             .child(

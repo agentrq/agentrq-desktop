@@ -581,7 +581,7 @@ async fn login_user(
     p.identify().await
 }
 #[derive(Default)]
-struct Stream {
+pub(crate) struct Stream {
     overview: Option<HashMap<String, Overview>>,
     current: Option<Key>,
     previous: Vec<Arc<r::Message>>,
@@ -673,6 +673,20 @@ fn feed_changed(old: &Frame, new: &Frame, key: &Key) -> bool {
 }
 
 impl Stream {
+    pub(crate) fn connection_update(&mut self, last: &mut Status, next: &Status) -> Option<Update> {
+        if last == next {
+            return None;
+        }
+        let previous = std::mem::replace(last, next.clone());
+        match next {
+            Status::Online if previous != Status::Connecting => {
+                self.first = false;
+                Some(Update::Reconnected)
+            }
+            Status::Offline | Status::Maintenance => Some(Update::Disconnected),
+            _ => None,
+        }
+    }
     fn feed(&mut self, frame: &Frame) -> Option<Update> {
         if !self.team.is_empty() {
             return None;
@@ -737,7 +751,7 @@ impl Stream {
             .collect();
         Some(Update::Feed(key.clone(), start, messages, calls))
     }
-    fn board(&mut self, f: &Frame) -> Board {
+    pub(crate) fn board(&mut self, f: &Frame) -> Board {
         // Workspace badges count tasks waiting for the agent, independently
         // of the per-thread messages waiting for delivery.
         let mut queued = HashMap::new();
@@ -1378,15 +1392,9 @@ async fn online(
                 {
                     break;
                 }
-                if frame.state.status != last_status {
-                    if frame.state.status == Status::Online && last_status != Status::Connecting {
-                        state.first = false;
-                        let _ = out.send(Update::Reconnected).await;
-                    }
-                    last_status = frame.state.status.clone();
-                    if matches!(last_status, Status::Offline | Status::Maintenance) {
-                        let _ = out.send(Update::Disconnected).await;
-                    }
+                if let Some(update) = state.connection_update(&mut last_status, &frame.state.status)
+                {
+                    let _ = out.send(update).await;
                 }
                 if !state.first && frame.state.status == Status::Online {
                     state.first = true;

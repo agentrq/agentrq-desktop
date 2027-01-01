@@ -114,6 +114,15 @@ impl Data {
                 json!({"workspaces":[],"tasks":[],"machines":[],"docs":[],"events":[],"hooks":[],"teams":[],"sessions":[],"workflows":[],"subscriptions":[]})
             }
             "workspaces" => return reply("200 OK", &[], &self.spaces),
+            "teams/sample/projects/sample" => {
+                json!({"project":{"id":"sample","name":"Studio","slug":"ST","version":1,"status":"ongoing"},"milestones":[]})
+            }
+            "teams/sample/issues" => {
+                json!({"issues":[{"id":"i1","title":"Sample issue","identifier":"ST-1","projectId":"sample","status":"backlog","version":3}]})
+            }
+            "tasks" if req.target.contains("status=notstarted") => {
+                json!({"tasks":[{"id":"t1","title":"Drag task","workspaceId":"w1","status":"notstarted","assignee":"human"}]})
+            }
             "tasks" if req.target.contains("status=") => json!({"tasks":[]}),
             "tasks" => return reply("200 OK", &[], &self.tasks),
             "pano" | "teams/sample/pano" => return reply("200 OK", &[], &self.docs),
@@ -1173,4 +1182,214 @@ fn inline_picture_sweep(cx: &mut TestAppContext) {
         });
         assert_eq!(start, h.count(), "preview must reuse the displayed bytes");
     }
+}
+
+fn double_click(win: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>) {
+    use gpui::{InputEvent, MouseButton::Left};
+    win.simulate_mouse_move(position, None, Default::default());
+    win.update(|w, cx| {
+        for click_count in [1, 2] {
+            w.dispatch_event(
+                gpui::MouseDownEvent {
+                    button: Left,
+                    position,
+                    modifiers: Default::default(),
+                    click_count,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.dispatch_event(
+                gpui::MouseUpEvent {
+                    button: Left,
+                    position,
+                    modifiers: Default::default(),
+                    click_count,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        }
+    });
+}
+#[gpui::test]
+fn pointer_sweep(cx: &mut TestAppContext) {
+    use gpui::MouseButton::{Left, Right};
+    let h = Harness::new();
+    for (path, card, lane, target) in [
+        (
+            "/kanban",
+            "Drag task",
+            "task-lane-4",
+            "/api/v1/workspaces/w1/tasks/t1/status",
+        ),
+        (
+            "/teams/sample/projects/sample?tab=issues&view=board",
+            "issue-i1",
+            "issue-lane-ongoing",
+            "/api/v1/teams/sample/issues/i1",
+        ),
+    ] {
+        for state in [Forbidden, Offline, Normal] {
+            h.mode(Normal);
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1440.), px(950.)));
+            let tree = h.settle(&app, win, &rx);
+            let start = win
+                .debug_bounds(card)
+                .unwrap_or_else(|| panic!("{card}: {:?}", names(&tree, path)))
+                .center();
+            let end = win.debug_bounds(lane).expect(lane).center();
+            *h.state.lock().unwrap() = (state, true);
+            let from = h.count();
+            win.simulate_mouse_move(start, None, Default::default());
+            win.simulate_mouse_down(start, Left, Default::default());
+            win.simulate_mouse_move(
+                start + gpui::point(px(12.), px(2.)),
+                Left,
+                Default::default(),
+            );
+            win.simulate_mouse_move(end, Left, Default::default());
+            win.simulate_mouse_up(end, Left, Default::default());
+            let tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1, "{path} {start:?}->{end:?}");
+            assert_eq!(calls[0].method, "PATCH");
+            assert_eq!(calls[0].target, target);
+            let body = serde_json::from_slice::<Value>(&calls[0].body).unwrap();
+            if path == "/kanban" {
+                assert_eq!(body["status"]["value"], "completed")
+            } else {
+                assert_eq!(body["status"], "ongoing");
+                assert_eq!(body["version"], 3);
+                assert!(body["sortOrder"].is_number());
+            }
+            if state != Normal {
+                assert!(has_message(&tree), "{card} {state:?}");
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+    for (menu, label) in [(true, "Move down"), (false, "Move Up")] {
+        for state in [Forbidden, Offline, Normal] {
+            h.mode(Normal);
+            let path = "/tasks/notstarted";
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1280.), px(860.)));
+            let tree = h.settle(&app, win, &rx);
+            let row = win
+                .debug_bounds(if menu { "1 North" } else { "2 North" })
+                .unwrap_or_else(|| panic!("{label}: {:?}", names(&tree, path)))
+                .center();
+            win.simulate_mouse_move(row, None, Default::default());
+            if menu {
+                win.simulate_mouse_down(row, Right, Default::default());
+                win.simulate_mouse_up(row, Right, Default::default());
+            }
+            let tree = h.settle(&app, win, &rx);
+            let pos = win
+                .debug_bounds(label)
+                .unwrap_or_else(|| panic!("{label}: {:?}", names(&tree, path)))
+                .center();
+            let from = h.count();
+            *h.state.lock().unwrap() = (state, true);
+            double_click(win, pos);
+            let tree = h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1, "{label}, {state:?}");
+            assert_eq!(calls[0].method, "PATCH");
+            assert_eq!(
+                calls[0].target,
+                format!(
+                    "/api/v1/workspaces/w1/tasks/{}/order",
+                    if menu { "t1" } else { "t2" }
+                )
+            );
+            if state != Normal {
+                assert!(has_message(&tree), "{label} {state:?}");
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn live_socket_sweep(cx: &mut TestAppContext) {
+    use crate::shell::actions::test_server::send;
+    use client::live::{Live, Status};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let h = Harness::new();
+    let (app, win, rx) = h.open(cx, "/workspaces/w1/settings", h.board().unwrap());
+    let tree = h.settle(&app, win, &rx);
+    let field = "Workspace Name";
+    assert!(focus_matching(win, &tree, field, true));
+    win.simulate_input("sweep");
+    let draft = field_value(&h.settle(&app, win, &rx), field);
+    assert!(draft.contains("sweep"));
+
+    // Serve the real SSE endpoint. Closing the first socket must drive
+    // reconnection without a synthetic event from the test.
+    let reconnected = AtomicBool::new(false);
+    let server = h.rt.block_on(TestServer::start(move |r| {
+        match r.target.split('?').next().unwrap() {
+            "/api/v1/events/stream" => {
+                let again = reconnected.swap(true, Ordering::SeqCst);
+                let name = if again { "Second edit" } else { "First edit" };
+                let event = json!({"type":"workspace.updated","payload":{"id":"w1","name":name}});
+                vec![
+                    send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"),
+                    Step::Wait(180),
+                    send(&format!("data: {event}\n\n")),
+                    Step::Wait(if again { 15000 } else { 450 }),
+                ]
+            }
+            "/api/v1/workspaces" => reply(
+                "200 OK",
+                &[],
+                r#"{"workspaces":[{"id":"w1","name":"North 1"}]}"#,
+            ),
+            _ => reply("200 OK", &[], r#"{"tasks":[]}"#),
+        }
+    }));
+    let live = Live::paged(Api::new(&server.url).unwrap()).unwrap();
+    let mut frames = live.subscribe();
+    let mut stream = worker::Stream::default();
+    let mut last = Status::Connecting;
+    let mut edits = Vec::new();
+    let mut changes = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while edits.len() < 2 {
+        let frame = h.rt.block_on(async {
+            tokio::time::timeout_at(deadline.into(), frames.recv())
+                .await
+                .expect("SSE timeout")
+                .unwrap()
+        });
+        if let Some(change) = stream.connection_update(&mut last, &frame.state.status) {
+            deliver(&app, win, change);
+            changes.push(win.update(|_, cx| app.read(cx).connection.offline));
+        }
+        let board = stream.board(&frame);
+        let updated = frame.events.iter().any(|e| e.kind == "workspace.updated");
+        if !board.spaces.is_empty() {
+            deliver(&app, win, Update::Board(board));
+        }
+        let tree = h.settle(&app, win, &rx);
+        assert_eq!(field_value(&tree, field), draft);
+        if updated {
+            edits.push(win.update(|_, cx| app.read(cx).board.space("w1").unwrap().name.clone()));
+        }
+    }
+    assert_eq!(changes, [true, false]);
+    assert_eq!(edits, ["First edit", "Second edit"]);
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.target == "/api/v1/events/stream")
+            .count(),
+        2
+    );
+    win.update(|w, _| w.remove_window());
 }

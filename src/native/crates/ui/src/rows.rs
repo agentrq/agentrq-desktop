@@ -76,7 +76,7 @@ pub fn button(
     p: Palette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    pressable(id, label, p).on_click(click)
+    pressable(id, label, p).on_click(once(click))
 }
 
 /// The caller owns the click policy, including controls that accept only a single answer.

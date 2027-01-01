@@ -1141,6 +1141,7 @@ fn issue_row(
                 })
                 .child(end.w_full().min_h(px(16.)))
                 .cursor_grab()
+                .debug_selector(|| format!("issue-{}", drag.id))
                 .on_drag(drag.clone(), |d, _, _, cx| cx.new(|_| d.clone()))
                 .on_drop(cx.listener(move |p, d: &DragIssue, _, cx| {
                     drop_issue(p, d, &status, Some(&id), cx)
@@ -1585,6 +1586,7 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         }
         let mut lane = col()
             .id(format!("lane-{key}"))
+            .debug_selector(|| format!("issue-lane-{key}"))
             .flex_none()
             .when(board, |d| d.w(px(172.)).min_h(px(104.)))
             .child(
