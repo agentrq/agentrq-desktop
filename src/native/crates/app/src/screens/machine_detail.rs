@@ -1133,19 +1133,59 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
     let agent = s(&o.item["agent"]).to_owned();
     let way = o.item["way"].clone();
     let done = o.item["done"] == true;
-    let mut panel = o
-        .card()
-        .child(format!("Sign in to {agent}"))
-        .child(o.note(format!(
-            "On {machine}, for every workspace that runs {agent} there."
-        )));
+    let workspace = o.item["workspaceLaunch"] == true;
+    let display = o
+        .agent_panel
+        .as_ref()
+        .filter(|_| workspace)
+        .map(|p| p.read(cx).agent())
+        .filter(|a| a.id == agent && !a.name.is_empty())
+        .map(|a| a.name)
+        .unwrap_or_else(|| agent.clone());
+    let context = format!("On {machine}, for every workspace that runs {display} there.");
+    let mut panel = if workspace {
+        let close = o
+            .action("dismiss-login", "", cx, |o, cx| {
+                close_login(o);
+                let _ = o.owner.update(cx, |t, cx| t.close_workspace_login(cx));
+            })
+            .aria_label("Close")
+            .size(px(20.))
+            .px_0()
+            .child(icon(
+                r#"<path stroke-width="2" d="M6 6l12 12M6 18L18 6"/>"#,
+                16.,
+                o.p.muted,
+            ));
+        col().relative().flex_none().pl(px(88.)).pr(px(40.)).py(px(32.)).gap(px(12.))
+        .child(line().absolute().left(px(33.)).top(px(33.)).size(px(40.)).justify_center().rounded(px(8.)).bg(rgb(o.p.hover)).border_1().border_color(rgb(o.p.line))
+            .child(icon(r#"<path stroke-width="2" d="M21 7a5 5 0 01-6 5L6 21H2v-4l3-3h3v-3h2l1-1a5.5 5.5 0 1110-3zM16 7h.01"/>"#,20.,o.p.quiet)))
+        .child(close.absolute().top(px(38.)).right(px(27.)))
+        .child(text(format!("Sign in to {display}"),20.,28.,o.p.ink).font_weight(FontWeight::BOLD).whitespace_normal())
+        .child(text(context,14.,23.,o.p.quiet).whitespace_normal())
+    } else {
+        o.card()
+            .child(format!("Sign in to {display}"))
+            .child(o.note(context))
+    };
     let ways = list(&o.data["signIn"]["ways"]);
     if done {
-        panel = panel.child(if way["kind"] == "key" {
-            format!("{agent} uses this key from its next start.")
+        let message = if way["kind"] == "key" {
+            format!("{display} uses this key from its next start.")
         } else {
-            format!("{agent} is signed in on {machine}.")
-        });
+            format!("{display} is signed in on {machine}.")
+        };
+        panel = panel.child(
+            line()
+                .when(workspace, |d| {
+                    d.child(icon(
+                        r#"<path stroke-width="2.5" d="M5 12l4 4L19 6"/>"#,
+                        14.,
+                        o.p.ink,
+                    ))
+                })
+                .child(text(message, 13., 20., o.p.ink).whitespace_normal()),
+        );
     } else if o.data["signIn"].is_null() && o.busy {
         panel = panel.child(o.note(format!("Asking {machine} how {agent} signs in…")))
     } else if ways.is_empty() {
@@ -1263,6 +1303,57 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                 },
             ));
     }
+    if workspace {
+        let label = if done { "Close" } else { "Cancel" };
+        let mut footer = wrap()
+            .justify_end()
+            .gap(px(12.))
+            .px(px(20.))
+            .py(px(12.))
+            .bg(rgb(o.p.hover))
+            .border_t_1()
+            .border_color(rgb(o.p.line))
+            .child(
+                o.action("close-login", "", cx, |o, cx| {
+                    close_login(o);
+                    let _ = o.owner.update(cx, |t, cx| t.close_workspace_login(cx));
+                })
+                .aria_label(label)
+                .h(px(38.))
+                .px(px(16.))
+                .child(ui::rows::tracked(
+                    &label.to_uppercase(),
+                    11.,
+                    1.1,
+                    o.p.quiet,
+                    FontWeight::BLACK,
+                )),
+            );
+        if done {
+            let title = format!("Start {display}");
+            let checking = agent != "claude-code"
+                && o.agent_panel
+                    .as_ref()
+                    .is_some_and(|panel| panel.read(cx).checking);
+            footer = footer.child(
+                o.action(format!("primary-{title}"), "", cx, start_agent)
+                    .aria_label(title.clone())
+                    .rounded(px(4.))
+                    .bg(rgb(o.p.ink))
+                    .h(px(38.))
+                    .px(px(20.))
+                    .opacity(if checking { 0.5 } else { 1. })
+                    .child(ui::rows::tracked(
+                        &title.to_uppercase(),
+                        11.,
+                        1.1,
+                        o.p.stage,
+                        FontWeight::BLACK,
+                    )),
+            );
+        }
+        return col().flex_none().child(panel).child(footer);
+    }
     if done && o.key == "V017" {
         let title = agent_choices(&o.data)
             .into_iter()
@@ -1280,9 +1371,7 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
         cx,
         |o, cx| {
             close_login(o);
-            if o.item["workspaceLaunch"] == true {
-                let _ = o.owner.update(cx, |t, cx| t.close_workspace_login(cx));
-            } else if let Some(panel) = &o.agent_panel {
+            if let Some(panel) = &o.agent_panel {
                 panel.update(cx, |p, cx| p.recheck(cx))
             }
         },

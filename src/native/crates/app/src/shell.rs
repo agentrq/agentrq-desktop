@@ -2538,7 +2538,7 @@ impl Render for Desktop {
                     .items_center()
                     .justify_center()
                     .p(px(16.))
-                    .bg(rgba(if self.dark { 0x00000066 } else { 0x00000033 }))
+                    .bg(rgba(0x10182899))
                     .capture_key_down(cx.listener(|t, event: &KeyDownEvent, _, cx| {
                         if event.keystroke.key == "escape" {
                             t.close_workspace_login(cx);
@@ -2551,10 +2551,11 @@ impl Render for Desktop {
                             .role(Role::Dialog)
                             .aria_label("Sign in")
                             .bg(rgb(p.stage))
-                            .rounded(px(12.))
-                            .w(px(480.))
+                            .rounded(px(4.))
+                            .overflow_hidden()
+                            .w(px(448.))
                             .max_w_full()
-                            .h(px(520.))
+                            .shadow(ui::theme::shadow_lg())
                             .max_h_full()
                             .on_mouse_down_out(
                                 cx.listener(|t, _, _, cx| t.close_workspace_login(cx)),

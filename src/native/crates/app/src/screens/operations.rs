@@ -474,7 +474,11 @@ pub(crate) fn page(
             cx.notify()
         }
     });
-    grow().h_full().child(view)
+    if view.read(cx).item["workspaceLaunch"] == true {
+        col().max_h_full().child(view)
+    } else {
+        grow().h_full().child(view)
+    }
 }
 fn hook_url(handoff: Option<(String, String)>, key: &str, id: &str) -> Option<String> {
     handoff
@@ -1696,6 +1700,14 @@ impl Render for Ops {
                     .flex_1()
                     .min_h_0()
             });
+        if self.item["workspaceLaunch"] == true {
+            page = page
+                .flex_none()
+                .h_auto()
+                .max_h(window.viewport_size().height - px(56.))
+                .p_0()
+                .mb_0();
+        }
         if terminal {
             page = page
                 .px(px(if self.narrow { 8. } else { 16. }))
