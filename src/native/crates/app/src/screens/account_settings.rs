@@ -178,14 +178,14 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         return p.wait(cx);
     };
     let count = list(&data["presets"]).len();
-    let rail = p.p.rail;
+    let rail = if p.dark { 0x71717b } else { 0x99a1af };
     let heading = |text: &str| {
         ui::rows::tracked(&text.to_uppercase(), 10., 1., rail, FontWeight::BOLD).ml(px(4.))
     };
     let mut b = col()
         .gap(px(16.))
         .child(row().justify_between().child(heading("Presets"))
-            .child(line(format!("{count} SAVED"),9.,13.5,p.p.rail).font_weight(FontWeight::BOLD)
+            .child(line(format!("{count} SAVED"),9.,13.5,0x99a1af).font_weight(FontWeight::BOLD)
                 .px(px(8.)).py(px(2.)).rounded(px(4.)).bg(rgb(p.p.hover)).border_1().border_color(rgb(p.p.line))))
         .child(line("Type # and a preset's name in a task or reply, and its message takes the name's place. These are offered in every workspace; where a workspace has its own preset of the same name, that one is used.",11.,17.875,p.p.quiet).font_weight(FontWeight::MEDIUM).px(px(4.)).whitespace_normal());
     let mut edit = Value::Null;
