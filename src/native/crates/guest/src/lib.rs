@@ -127,11 +127,25 @@ mod browser_tests {
     }
 }
 
+/// Outer padding and the space reserved between adjacent desktop cards.
+pub const CARD_GAP: f32 = 16.;
+
 /// Vertical space shared by the page and the embedded card.
 #[derive(Clone, Copy, PartialEq)]
 pub struct CardInsets {
     pub top: f32,
     pub bottom: f32,
+}
+
+impl CardInsets {
+    pub const fn new(compact: bool, tabs: bool) -> Self {
+        // Compact windows reserve the floating menu below the whole row.
+        let bottom = if compact { 0. } else { CARD_GAP };
+        Self {
+            top: if tabs { 0. } else { bottom },
+            bottom,
+        }
+    }
 }
 
 /// One panel per owning window. Closing drops the engine even if someone still holds the entity.
@@ -284,10 +298,7 @@ impl Panel {
             focus: cx.focus_handle(),
             close_focus: cx.focus_handle().tab_stop(true),
             inset: 0.,
-            card: CardInsets {
-                top: 16.,
-                bottom: 16.,
-            },
+            card: CardInsets::new(false, false),
             drag_origin: None,
             invalid: false,
             next_history: Instant::now(),

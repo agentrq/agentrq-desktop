@@ -303,7 +303,7 @@ impl Desktop {
                 cx.notify();
             }))
             .flex_none()
-            .w(px(16.))
+            .w(px(guest::CARD_GAP))
             .h_full()
             // Center both grips on the window row even when tabs lift the cards.
             .pt(px(card.bottom - card.top))
@@ -332,7 +332,7 @@ impl Desktop {
             .child(
                 div()
                     .debug_selector(|| "pano-chat-card".into())
-                    .w(px(width - 16.))
+                    .w(px(width - guest::CARD_GAP))
                     .flex_none()
                     .h_full()
                     .overflow_hidden()
@@ -342,7 +342,7 @@ impl Desktop {
                     .bg(rgb(p.stage))
                     .px(px(8.))
                     .pb(px(8.))
-                    .child(self.conversation(p, width - 34., w, cx)),
+                    .child(self.conversation(p, width - guest::CARD_GAP - 18., w, cx)),
             )
             .child(handle)
             .child(page.flex_1().min_w_0());

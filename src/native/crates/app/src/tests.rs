@@ -918,6 +918,8 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
             (ROUTE, true, 1280., false, 40., 704.),
             ("/tasks/active", true, 1280., false, 56., 704.),
             (ROUTE, false, 1280., true, 40., 704.),
+            (ROUTE, false, 420., true, 24., 679.),
+            (ROUTE, true, 420., true, 40., 679.),
             (ROUTE, true, 1280., true, 40., 704.),
             ("/pano/chat/w3/t3", true, 1680., false, 40., 704.),
             ("/pano/chat/w3/t3", false, 1680., false, 40., 704.),
@@ -974,9 +976,28 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
                     });
                     w.draw(cx).clear(cx);
                 });
+                let browser = view.debug_bounds("guest-card").unwrap();
+                let divider = view.debug_bounds("panel-divider");
+                assert_eq!(browser.right(), px(width - 16.));
+                assert_eq!(browser.size.height, px(bottom - top));
+                assert_eq!(divider.is_none(), full);
                 assert_eq!(view.debug_bounds("content-card").is_none(), full);
+                if full {
+                    assert_eq!(browser.left(), px(if width < 1024. { 0. } else { 256. }));
+                } else {
+                    let page = view.debug_bounds("content-card").unwrap();
+                    assert_eq!(edges(page), edges(browser));
+                    let divider = divider.unwrap();
+                    assert_eq!(divider.left(), page.right());
+                    assert_eq!(divider.right(), browser.left());
+                    assert_eq!(divider.size.width, px(16.));
+                    assert_eq!(
+                        view.debug_bounds("panel-grip").unwrap().center(),
+                        divider.center()
+                    );
+                }
                 assert_eq!(
-                    edges(view.debug_bounds("guest-card").unwrap()),
+                    edges(browser),
                     content,
                     "{path} at {width}, full={full}, dark={dark}, attachment={attachment}"
                 );
@@ -994,11 +1015,64 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
                     });
                     w.draw(cx).clear(cx);
                 });
+                let file = view.debug_bounds("guest-card").unwrap();
+                assert_eq!((file.left(), file.right()), (px(0.), px(width)));
+                assert!(view.debug_bounds("panel-divider").is_none());
                 assert!(view.debug_bounds("content-card").is_none());
                 assert_eq!(
                     edges(view.debug_bounds("guest-card").unwrap()),
                     (px(if mac { 40. } else { 24. }), px(720.))
                 );
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn panel_edges_follow_window_resize(cx: &mut TestAppContext) {
+    let (events, _inbox) = system::channel();
+    cx.update(|cx| cx.set_global(events));
+    for dark in [false, true] {
+        for mac in [false, true] {
+            let (_, view) = cx.add_window_view(|_, _| {
+                let mut desktop = Desktop::new(ROUTE.into(), true, dark);
+                desktop.titlebar.mac = mac;
+                desktop.panel = true;
+                desktop
+            });
+            for (width, height) in [
+                (1280., 860.),
+                (1024., 720.),
+                (1023., 720.),
+                (420., 680.),
+                (1280., 860.),
+            ] {
+                view.simulate_resize(size(px(width), px(height)));
+                view.update(|w, cx| {
+                    cx.set_reduce_motion(true);
+                    w.draw(cx).clear(cx);
+                    w.draw(cx).clear(cx);
+                });
+                let page = view.debug_bounds("content-card").unwrap();
+                let panel = view.debug_bounds("guest-card").unwrap();
+                let compact = width < 1024.;
+                let top = if mac {
+                    40.
+                } else if compact {
+                    24.
+                } else {
+                    40.
+                };
+                let bottom = height - if compact { 41. } else { 16. };
+                for card in [page, panel] {
+                    assert_eq!(
+                        (card.top(), card.bottom()),
+                        (px(top), px(bottom)),
+                        "width={width} mac={mac} dark={dark}"
+                    );
+                }
+                assert_eq!(panel.right(), px(width - 16.));
+                assert_eq!(panel.left() - page.right(), px(16.));
             }
         }
     }

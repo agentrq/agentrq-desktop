@@ -648,7 +648,9 @@ impl Render for Panel {
             .w(px(width))
             .h_full()
             .when(!self.attachment(), |d| {
-                d.pt(px(self.card.top)).pb(px(self.card.bottom)).pr(px(16.))
+                d.pt(px(self.card.top))
+                    .pb(px(self.card.bottom))
+                    .pr(px(CARD_GAP))
             })
             .font_family(ui::fonts::SANS)
             .text_size(px(12.))
@@ -685,10 +687,10 @@ impl Render for Panel {
                             cx.notify();
                         }))
                         .absolute()
-                        .left(px(-16.))
-                        .top(px(16.))
-                        .bottom(px(16.))
-                        .w(px(16.))
+                        .left(px(-CARD_GAP))
+                        .top(px(CARD_GAP))
+                        .bottom(px(CARD_GAP))
+                        .w(px(CARD_GAP))
                         .justify_center()
                         .cursor_col_resize()
                         .child(
