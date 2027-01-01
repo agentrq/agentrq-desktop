@@ -337,6 +337,21 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
     }
     (content, draft)
 }
+fn allowed_tool(tool: &str) -> (&str, &str) {
+    match tool.split_once(':') {
+        Some((name, "*")) => (name, "all commands"),
+        Some(parts) => parts,
+        None => (tool, "all commands"),
+    }
+}
+
+#[test]
+fn command_scope_preserves_colons_and_marks_unrestricted_tools() {
+    assert_eq!(allowed_tool("shell:*"), ("shell", "all commands"));
+    assert_eq!(allowed_tool("read"), ("read", "all commands"));
+    assert_eq!(allowed_tool("shell:echo x:y"), ("shell", "echo x:y"));
+}
+
 fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let base = t
         .work
@@ -457,19 +472,27 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             Err(e) => body = body.child(hint(e, p)),
         }
     }
-    if fork && tab != "general" {
-        return body
-            .child(hint("Inherited from the parent workspace.", p))
-            .child(link(
-                "Parent settings",
-                format!(
-                    "/workspaces/{}/settings?tab={tab}",
-                    string(&base, "forkOfId")
-                ),
-                p,
-                cx,
-            ));
-    }
+    // Forks inherit server settings. Device controls above remain independent.
+    let setting = |key: &'static str, label: &'static str, initial: bool| {
+        if fork {
+            return row()
+                .justify_between()
+                .opacity(0.6)
+                .child(caption(label, p))
+                .child(hint(if initial { "On" } else { "Off" }, p));
+        }
+        let on = t.work.enabled(label, initial);
+        row().child(ui::forms::Toggle::Switch.render(
+            key,
+            label,
+            on,
+            p,
+            cx.processor(move |t, value: bool, _, cx| {
+                t.work.set(label, value.to_string());
+                cx.notify()
+            }),
+        ))
+    };
     match tab {
         "automations" => {
             body = body.child(actions().justify_between().child(caption("Auto-Allow List", p)))
@@ -478,17 +501,29 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             for tool in list(&base, "autoAllowedTools") {
                 let name = tool.as_str().unwrap_or_default();
                 let k = format!("remove:{name}");
-                if t.work.enabled(&k, false) {
+                if !fork && t.work.enabled(&k, false) {
                     continue;
                 }
                 tools.push(tool);
-                body = body.child(chip(
-                    format!("Remove {name}"),
-                    false,
-                    p,
-                    cx,
-                    move |t, _, _| t.work.set(&k, "true"),
-                ))
+                let (tool_name, pattern) = allowed_tool(name);
+                let mut item = actions()
+                    .justify_between()
+                    .p(px(16.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .child(
+                        column().gap(px(2.)).child(caps(tool_name, p.muted)).child(
+                            text(pattern.to_owned(), 12., 16., p.ink)
+                                .font_weight(FontWeight::BOLD)
+                                .whitespace_normal(),
+                        ),
+                    );
+                if !fork {
+                    item = item.child(button(format!("remove-{name}"),format!("Remove {name}"),p,cx,move |t,_,_| t.work.set(&k, "true"))
+                        .p(px(8.)).child(icon(r#"<path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>"#,16.,p.muted)));
+                }
+                body = body.child(item.when(fork, |d| d.opacity(0.6)));
             }
             body = body.child(caption(format!("{} Active", tools.len()), p));
             if tools.is_empty() {
@@ -503,10 +538,9 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 ("allowAllCommands", "YOLO Mode (Execute All)"),
                 ("clearContextDefault", "Clear context before each task"),
             ] {
-                let on = t.work.enabled(label, base[k] == true);
                 let yolo = k == "allowAllCommands";
                 body=body.child(column().p(px(24.)).gap(px(4.)).border_1().border_color(rgb(p.line)).rounded(px(4.))
-                    .child(ui::forms::Toggle::Switch.render(k,label,on,p,cx.processor(move|t,value:bool,_,cx|{t.work.set(label,value.to_string());cx.notify()})))
+                    .child(setting(k, label, base[k] == true))
                     .child(if yolo {text("Warning: Agent will not ask for permission",10.,15.,if t.dark{0xff6467}else{0xe7000b}).font_weight(FontWeight::BOLD)}
                         else {hint("New tasks start with this on. Before handing a task over, AgentRQ sends /clear to the agent's terminal, so it reads the task without the previous one still in its context. Ignored when this workspace has no running Claude Code session.",p)}));
                 if !t.work.get(label).is_empty() {
@@ -531,19 +565,17 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 events = json!({})
             }
             for (k, label) in EVENTS {
-                body = body.child(toggle(t, label, events[k] == true, p, cx));
+                body = body.child(setting(k, label, events[k] == true));
                 if !t.work.get(label).is_empty() {
                     events[k] = json!(t.work.enabled(label, false))
                 }
             }
             let mut channels = list(&events, "channels").to_vec();
             let email = channels.contains(&json!("email"));
-            body = body.child(caption("Delivery Channels", p)).child(toggle(
-                t,
+            body = body.child(caption("Delivery Channels", p)).child(setting(
+                "email",
                 "Email Delivery",
                 email,
-                p,
-                cx,
             ));
             if t.work.enabled("Email Delivery", email) != email {
                 if email {
@@ -562,19 +594,25 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 .to_string();
             let mut options = actions();
             for n in [0, 3, 5, 10, 15, 30, 60] {
-                options = options.child(choice(
-                    t,
-                    "delay",
-                    if n == 0 {
-                        "Off".into()
-                    } else {
-                        format!("{n}s")
-                    },
-                    n.to_string(),
-                    &delay,
-                    p,
-                    cx,
-                ))
+                let label = if n == 0 {
+                    "Off".into()
+                } else {
+                    format!("{n}s")
+                };
+                if fork {
+                    let selected = n.to_string() == delay;
+                    options = options.child(
+                        caption(label, p)
+                            .px(px(10.))
+                            .py(px(6.))
+                            .border_1()
+                            .border_color(rgb(if selected { p.ink } else { p.line }))
+                            .opacity(if selected { 0.6 } else { 0.3 }),
+                    );
+                } else {
+                    options =
+                        options.child(choice(t, "delay", label, n.to_string(), &delay, p, cx));
+                }
             }
             body = body
                 .child(caption("Message Send Delay", p))
@@ -588,6 +626,9 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
             }
         }
         _ => (body, draft) = general(t, &base, fork, p, cx),
+    }
+    if fork && tab != "general" {
+        return body;
     }
     let pad = if t.work.compact { 16. } else { 32. };
     body.child(
