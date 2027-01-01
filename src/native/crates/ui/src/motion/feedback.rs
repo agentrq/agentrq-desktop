@@ -85,3 +85,36 @@ fn layers(color: u32, alpha: f32, pressed: u32, radius: f32) -> impl IntoElement
     .absolute()
     .inset_0()
 }
+
+#[gpui::test]
+fn settled_and_reduced_controls_do_not_request_frames(cx: &mut gpui::TestAppContext) {
+    use gpui::{Context, Render, Window, div, point};
+    struct Sample;
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("button")
+                .size(px(32.))
+                .hover(|d| d)
+                .child(control(crate::theme::LIGHT, 4.))
+        }
+    }
+    let (_, cx) = cx.add_window_view(|_, _| Sample);
+    cx.simulate_mouse_move(point(px(100.), px(100.)), None, Default::default());
+    cx.update(|w, cx| {
+        cx.set_reduce_motion(true);
+        w.draw(cx).clear(cx);
+        w.simulate_next_frame(cx);
+        cx.set_reduce_motion(false);
+        w.draw(cx).clear(cx);
+        assert_eq!(w.simulate_next_frame(cx), 0);
+    });
+    cx.simulate_mouse_move(point(px(12.), px(12.)), None, Default::default());
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        assert!(w.simulate_next_frame(cx) > 0);
+        cx.set_reduce_motion(true);
+        w.draw(cx).clear(cx);
+        assert_eq!(w.simulate_next_frame(cx), 0);
+    });
+}

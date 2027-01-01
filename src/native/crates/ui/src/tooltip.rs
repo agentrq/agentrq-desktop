@@ -156,15 +156,98 @@ impl Hint for Stateful<Div> {
     }
 }
 
+/// Keyboard exposure is opt-in. Most titles on the web are pointer-only.
+#[derive(IntoElement)]
+pub struct FocusHint {
+    pub id: gpui::ElementId,
+    pub control: Stateful<Div>,
+    pub label: SharedString,
+    pub side: Side,
+    pub palette: Palette,
+}
+struct KeyboardState {
+    focus: gpui::FocusHandle,
+    dismissed: Rc<Cell<bool>>,
+}
+impl RenderOnce for FocusHint {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (focus, dismissed) = w.with_global_id(self.id, |id, w| {
+            w.with_element_state(id, |old: Option<KeyboardState>, _| {
+                let state = old.unwrap_or_else(|| KeyboardState {
+                    focus: cx.focus_handle().tab_stop(true),
+                    dismissed: Default::default(),
+                });
+                ((state.focus.clone(), state.dismissed.clone()), state)
+            })
+        });
+        let focused = focus.is_focused(w);
+        if !focused {
+            dismissed.set(false)
+        }
+        let visible =
+            focused && !dismissed.get() && w.last_input_was_keyboard() && !cx.has_active_drag();
+        let target = self.control.track_focus(&focus).tab_stop(true).hint(
+            self.label.clone(),
+            self.side,
+            self.palette,
+        );
+        if !visible {
+            return target;
+        }
+        let tip = Tooltip {
+            label: self.label,
+            dark: self.palette.stage == DARK.stage,
+            side: Some(self.side),
+            target: Bounds::default(),
+            dismissed: false,
+        };
+        let dismiss = move |w: &mut Window| {
+            if !dismissed.replace(true) {
+                w.refresh()
+            }
+        };
+        let click = dismiss.clone();
+        let scroll = dismiss.clone();
+        target
+            .on_key_down(move |_, w, _| dismiss(w))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, w, _| {
+                        w.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, w, _| {
+                            if phase.capture() {
+                                click(w)
+                            }
+                        });
+                        w.on_mouse_event(move |_: &gpui::ScrollEvent, phase, w, _| {
+                            if phase.capture() {
+                                scroll(w)
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(gpui::deferred(tip.surface(w, true)).with_priority(100))
+    }
+}
+
 impl Render for Tooltip {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.dismissed || cx.has_active_drag() || self.label.is_empty() {
+            return div().into_any_element();
+        }
+        self.surface(w, false).into_any_element()
+    }
+}
+
+impl Tooltip {
+    fn surface(&self, w: &Window, keyboard: bool) -> impl IntoElement + use<> {
         let view = w.viewport_size();
         let Self {
             dark, side, target, ..
         } = *self;
-        if self.dismissed || cx.has_active_drag() || self.label.is_empty() {
-            return div().into_any_element();
-        }
         let body = div()
             .id("tooltip")
             .role(Role::Tooltip)
@@ -200,7 +283,8 @@ impl Render for Tooltip {
         // Measure after wrapping to the viewport. Absolute placement keeps the
         // host tooltip hit area empty so it can't intercept an adjacent control.
         canvas(
-            move |_, w, cx| {
+            move |bounds, w, cx| {
+                let target = if keyboard { bounds } else { target };
                 let mut el = body.into_any_element();
                 let s = el.layout_as_root(
                     size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
@@ -212,8 +296,7 @@ impl Render for Tooltip {
             },
             |_, mut el, w, cx| el.paint(w, cx),
         )
-        .size(px(0.))
-        .into_any_element()
+        .when_else(keyboard, |d| d.absolute().inset_0(), |d| d.size(px(0.)))
     }
 }
 
@@ -276,4 +359,39 @@ fn immediate_delayed_and_dismissed(cx: &mut gpui::TestAppContext) {
     assert!(visible(cx).is_some());
     cx.simulate_click(second, Default::default());
     assert!(visible(cx).is_none());
+}
+
+#[gpui::test]
+fn keyboard_hint_leaves_focus_on_the_owner(cx: &mut gpui::TestAppContext) {
+    struct Sample;
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().child(FocusHint {
+                id: "focus-key".into(),
+                control: div().id("owner").size(px(36.)),
+                label: "Context".into(),
+                side: Side::Top,
+                palette: DARK,
+            })
+        }
+    }
+    let (_, cx) = cx.add_window_view(|_, _| Sample);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.simulate_keystrokes("tab");
+    cx.update(|w, cx| w.focus_next(cx));
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        assert!(w.last_input_was_keyboard());
+        assert!(w.focused(cx).is_some());
+        w.draw(cx).clear(cx);
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("visible-tip").is_some());
+    let focus = cx.update(|w, cx| w.focused(cx).unwrap());
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        assert!(focus.is_focused(w));
+    });
+    assert!(cx.debug_bounds("visible-tip").is_none());
 }

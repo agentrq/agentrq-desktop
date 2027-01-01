@@ -14,6 +14,8 @@ mod minimap;
 mod plan;
 #[path = "task_detail/trajectory.rs"]
 mod trajectory;
+#[path = "task_detail/usage.rs"]
+mod usage;
 
 fn waiting_for_terminal(board: &Board, key: &Key, thread: &Thread) -> bool {
     board.space(&key.space).is_some_and(|s| {
@@ -1985,6 +1987,7 @@ impl Desktop {
         } else {
             "YOLO Mode: Skip approval for sensitive commands"
         };
+        let usage = self.threads[&key].chat.usage.as_ref();
         let approval = button("yolo", hint, p, cx, move |t, _, _| {
             if t.demo {
                 if let Some(row) = t.board.tasks.iter_mut().find(|v| v.key == key) {
@@ -2092,7 +2095,8 @@ impl Desktop {
                 },
             )
             .child(approval)
-            .when(!human, |d| d.child(picker));
+            .when(!human, |d| d.child(picker))
+            .when_some(usage, |d, report| d.child(usage::Gauge(report.clone(), p)));
         let inner = div()
             .relative()
             .rounded(px(4.))

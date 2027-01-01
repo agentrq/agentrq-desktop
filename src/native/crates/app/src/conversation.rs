@@ -6,6 +6,7 @@
 pub mod links;
 pub mod minimap;
 pub mod plan;
+pub(crate) mod usage;
 use crate::model::{Board, Key, Message};
 use icu_properties::{CodePointSetData, props::ExtendedPictographic};
 use std::collections::{HashMap, HashSet};
@@ -92,6 +93,7 @@ fn offline_replies_respect_assignment_and_handoff() {
 
 #[derive(Default)]
 pub struct Chat {
+    pub(crate) usage: Option<usage::Usage>,
     // A folded request may be trusted for future calls only after a full reading.
     pub reviewed: HashMap<String, bool>,
     pub delayed_labels: HashSet<String>,
@@ -155,6 +157,7 @@ impl Chat {
         serde_json::to_string(&(&self.pinned, &self.collapsed)).unwrap()
     }
     pub fn fold(&mut self, messages: &[Message]) {
+        self.usage = usage::latest(messages);
         if let Some(plan) = &mut self.plan {
             plan.collect(messages);
         }
