@@ -315,13 +315,19 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         .rows("issue-history", entries.len(), 18., 12.)
                         .render(|index| {
                             let a = &entries[index];
-                            p.help(format!(
-                                "{} · {} {}",
-                                s(&a["actor"]["name"]),
-                                history_phrase(a),
-                                s(&a["createdAt"])
-                            ))
-                            .into_any_element()
+                            row()
+                                .id(("issue-actor", index))
+                                .gap(px(6.))
+                                .when(a["actor"].is_object(), |d| {
+                                    d.child(p.avatar(&a["actor"], 16., cx))
+                                })
+                                .child(p.help(format!(
+                                    "{} · {} {}",
+                                    s(&a["actor"]["name"]),
+                                    history_phrase(a),
+                                    s(&a["createdAt"])
+                                )))
+                                .into_any_element()
                         }),
                 );
             }

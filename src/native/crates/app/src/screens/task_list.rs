@@ -177,6 +177,16 @@ fn member_and_workspace_are_scoped_to_one_team() {
     selection.enter("sea");
     assert!(selection.accepts(&task));
 }
+#[gpui::test]
+fn team_filter_images_only_identify_specific_choices(_cx: &mut gpui::TestAppContext) {
+    let app = Desktop::new("/teams/red/tasks/active".into(), true, false);
+    let task = &app.search_tasks()[0];
+    for by in [Member, Workspace] {
+        assert!(app.filter_avatar(by, "", theme::LIGHT).is_none());
+        assert!(app.filter_avatar(by, "missing", theme::LIGHT).is_none());
+        assert!(app.filter_avatar(by, by.key(task), theme::LIGHT).is_some());
+    }
+}
 impl Desktop {
     fn team_label<'a>(&'a self, by: Dimension, key: &'a str) -> &'a str {
         if key.is_empty() {
@@ -186,6 +196,18 @@ impl Desktop {
         } else {
             key
         }
+    }
+    fn filter_avatar(&self, by: Dimension, key: &str, p: Palette) -> Option<Stateful<Div>> {
+        if key.is_empty() {
+            return None;
+        }
+        let task = self.search_tasks().iter().find(|t| by.key(t) == key)?;
+        Some(ui::rows::avatar(
+            &task.owner,
+            p,
+            16.,
+            self.picture(&task.owner_picture),
+        ))
     }
     pub(super) fn team_options(&self, by: Dimension, p: Palette, cx: &Context<Self>) -> Div {
         let keys = self
@@ -207,6 +229,9 @@ impl Desktop {
                 .min_h(px(32.))
                 .px(px(8.))
                 .when(key == self.team_filter.selected(by), |d| d.bg(rgb(p.hover)))
+                .when_some(self.filter_avatar(by, key, p), |d, photo| {
+                    d.gap(px(6.)).child(photo)
+                })
                 .child(text(name, 12., 16., p.button).truncate()),
             );
         }
@@ -361,6 +386,7 @@ impl Desktop {
                     })
                     .when(!narrow, |d| {
                         d.max_w(px(155.))
+                            .children(self.filter_avatar(by,selected,p))
                             .child(
                                 text(label.to_owned(), 12., 16., p.button)
                                     .min_w_0()
