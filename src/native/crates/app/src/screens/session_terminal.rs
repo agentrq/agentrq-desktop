@@ -10,7 +10,16 @@ pub(super) fn demo(_: &str) -> Value {
 }
 pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
     match get_sessions_id(key).send(&api).await {
-        Ok(reply) => Ok(json!(reply)),
+        Ok(reply) => {
+            let mut data = json!(reply);
+            let key = s(&data["session"]["machineId"]);
+            if !key.is_empty()
+                && let Ok(m) = get_machines_id(key).send(&api).await
+            {
+                data["machine"] = json!(m.machine)
+            }
+            Ok(data)
+        }
         Err(client::api::Error::Http(404, _)) => Ok(json!({"session":null})),
         Err(e) => Err(e),
     }
@@ -159,16 +168,38 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.panel == "Sign in" {
         return page.child(machine_detail::ways(o, cx));
     }
-    if o.auth || s(&v["error"]).contains("[auth]") {
-        page = page.child(
+    let error = s(&v["error"]);
+    if (o.auth
+        || error.contains("[auth] Authentication failed")
+        || error.contains("[auth] The agent requires authentication"))
+        && !s(&v["machineId"]).is_empty()
+    {
+        let update = machine_detail::version_at_least(s(&o.data["machine"]["version"]), [0, 27, 2])
+            == Some(false);
+        let name = if machine_label == "Machine" {
+            "this machine"
+        } else {
+            machine_label
+        };
+        let notice = if update {
             wrap()
-                .child(o.note("This agent needs to sign in."))
-                .child(o.action("auth", "Sign in", cx, |o, cx| {
-                    o.item = o.data["session"].clone();
-                    machine_detail::sign_in(o, cx)
-                }))
-                .child(o.link("Machine settings", format!("{machine}#settings"), cx)),
-        )
+                .child(o.note(format!(
+                    "Update agentrqd on {name} to sign this agent in from AgentRQ."
+                )))
+                .child(o.link("Update daemon", machine.clone(), cx))
+        } else {
+            wrap()
+                .child(o.note(format!(
+                    "This agent isn't signed in on {name}. Sign it in from AgentRQ."
+                )))
+                .when(!s(&v["agent"]).is_empty(), |d| {
+                    d.child(o.action("auth", "Sign in", cx, |o, cx| {
+                        o.item = o.data["session"].clone();
+                        machine_detail::sign_in(o, cx)
+                    }))
+                })
+        };
+        page = page.child(notice)
     }
     if ended {
         // A terminal that saw the end is kept, or `prepare` would connect to

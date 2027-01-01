@@ -5,7 +5,7 @@
 //! V017 · Machine sessions, launch, custom agents and machine settings.
 use super::*;
 pub(super) fn demo(_: &str) -> Value {
-    json!({"machine":machines::demo("")["machines"][0],"workspaces":[{"name":"Observatory","id":"w0"},{"name":"Southern field","id":"w1"}],"sessions":[{"id":"s0","machineId":"m0","machineName":"Station","workspaceName":"Observatory","workspaceId":"w0","kind":"acp-gateway","agent":"observer","status":"running","cols":100,"rows":32}],"custom":{"agents":[{"id":"observer","name":"Observer","command":["observer","--stdio"]}]},"agents":[{"name":"Observer","id":"observer"}]})
+    json!({"machine":machines::demo("")["machines"][0],"workspaces":[{"name":"Observatory","id":"w0","workingDirectory":"/observatory"},{"name":"Southern field","id":"w1","workingDirectory":"/south"}],"sessions":[{"id":"s0","machineId":"m0","machineName":"Station","workspaceName":"Observatory","workspaceId":"w0","kind":"acp-gateway","agent":"observer","status":"running","cols":100,"rows":32}],"custom":{"agents":[{"id":"observer","name":"Observer","command":["observer","--stdio"]}]},"agents":[{"name":"Observer","id":"observer"}]})
 }
 pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
     let (machine, sessions, spaces) = tokio::try_join!(
@@ -25,10 +25,10 @@ pub(super) async fn load(api: Api, key: &str) -> Result<Value> {
         }
         d["custom"] = custom
             .map(|c| json!(c))
-            .unwrap_or_else(|_| json!({"error":"Custom agents didn’t load."}));
+            .unwrap_or_else(|_| json!({"loadError":"Custom agents didn’t load."}));
         d["gateway"] = gateway
             .map(|c| json!(c))
-            .unwrap_or_else(|_| json!({"error":"Gateway settings didn’t load."}));
+            .unwrap_or_else(|_| json!({"loadError":"Gateway settings didn’t load."}));
     }
     Ok(d)
 }
@@ -393,22 +393,105 @@ fn command_line(v: &Value) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
-    let data = o.data.clone();
-    let mut page = col().gap(px(16.));
-    for k in ["custom", "gateway"] {
-        for issue in ["error", "unavailable"] {
-            if !s(&data[k][issue]).is_empty() {
-                page = page
-                    .child(o.note(s(&data[k][issue]).to_owned()))
-                    .child(o.action(format!("retry-{k}"), "Retry", cx, Ops::reload))
-            }
-        }
+fn gateway_runs(program: &str, fallback: &str) -> String {
+    if !program.is_empty() {
+        format!("Runs {program}")
+    } else if !fallback.is_empty() {
+        format!("Runs {fallback}, set on this machine with --acp-gateway.")
+    } else {
+        "Runs npx -y @agentrq/acp-gateway@latest, the default.".into()
     }
+}
+fn available(o: &Ops, k: &str, card: &mut Div, cx: &Cx) -> bool {
+    let v = &o.data[k];
+    let error = s(&v["loadError"]);
+    let why = s(&v["unavailable"]);
+    if !error.is_empty() {
+        *card = std::mem::replace(card, div())
+            .child(o.note(error.to_owned()))
+            .child(o.action(format!("retry-{k}"), "Retry", cx, Ops::reload));
+    } else if o.data["machine"]["online"] != true || !why.is_empty() {
+        let msg = match (k, why) {
+            ("custom", "outdated") => {
+                "Update agentrqd on this machine to add custom agents from here."
+            }
+            ("custom", _) => {
+                "This machine is not connected. Its custom agents show here once it is."
+            }
+            (_, "outdated") => "Update agentrqd on this machine to set its acp-gateway from here.",
+            _ => "This machine is not connected. Its acp-gateway setting shows here once it is.",
+        };
+        *card = std::mem::replace(card, div()).child(o.note(msg));
+    } else {
+        return true;
+    }
+    false
+}
+fn custom_field(
+    o: &mut Ops,
+    key: &str,
+    label: &str,
+    hint: &'static str,
+    value: &str,
+    cx: &mut Cx,
+) -> Div {
+    let field = o.field(key, label, value, 1, cx);
+    field.update(cx, |e, _| {
+        e.placeholder = Some(hint);
+        e.disabled = o.busy || key == "id" && !id(&o.item).is_empty();
+        if matches!(key, "command" | "program") {
+            e.code_face = Some(ui::fonts::system_mono())
+        }
+    });
+    col()
+        .flex_1()
+        .gap(px(6.))
+        .child(
+            line()
+                .gap(px(3.))
+                .child(
+                    text(
+                        label.trim_end_matches(" (optional)").to_owned(),
+                        12.,
+                        16.,
+                        o.p.ink,
+                    )
+                    .font_weight(FontWeight::BOLD),
+                )
+                .when(key == "name", |d| {
+                    d.child(text("(optional)", 12., 16., o.p.muted).font_weight(FontWeight::MEDIUM))
+                }),
+        )
+        .child(field)
+}
+fn save_custom(o: &mut Ops, cx: &mut Cx) {
+    let key = o.val("id", cx);
+    if !valid_id(&key) {
+        return;
+    }
+    let Some(command) = words(&o.val("command", cx)) else {
+        return;
+    };
+    let body = SaveMachineCustomAgentRequest {
+        name: Some(o.val("name", cx)),
+        command: Some(command),
+        ..Default::default()
+    };
+    save!(
+        o,
+        cx,
+        put_machines_id_custom_agents_agent(&o.id, &key, &body),
+        Ops::saved
+    )
+}
+fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
+    let p = o.p;
+    let dark = p.stage == ui::theme::DARK.stage;
+    let data = o.data.clone();
     if o.panel == "Delete" {
-        return page.child(o.form(
+        return o.form(
             "Remove custom agent",
-            o.note(format!("Remove {} from this machine?", name(&o.item))),
+            o.note(format!("Remove {} from this machine?", id(&o.item))),
             "Remove",
             cx,
             |o, cx| {
@@ -419,90 +502,184 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
                     Ops::saved
                 )
             },
-        ));
+        );
     }
-    let mut card = o.card().child("Custom agents");
-    for v in list(&data["custom"]["agents"]) {
-        let agent = v.clone();
-        card = card.child(
-            wrap()
-                .child(
-                    grow()
-                        .child(name(v))
-                        .child(o.note(command_line(&v["command"]))),
-                )
-                .child(
-                    o.action(format!("edit-{}", id(v)), "Edit", cx, move |o, _| {
-                        o.open("Edit agent", agent.clone())
-                    }),
-                )
-                .child(o.delete(v, cx)),
-        )
-    }
-    if matches!(o.panel.as_str(), "Edit agent" | "New agent") {
-        let item = o.item.clone();
-        let mut body = col().gap(px(12.));
-        if id(&item).is_empty() {
-            body = body.child(o.input("id", "Agent ID", "", 1, cx))
-        } else {
-            body = body.child(id(&item))
+    let narrow = o.narrow;
+    let heading = |title: &'static str, desc: &'static str| {
+        col()
+            .gap(px(4.))
+            .child(text(title, 14., 20., p.button).font_weight(FontWeight::BOLD))
+            .child(text(desc, 11., 16.5, p.quiet).pr(px(if narrow { 0. } else { 12. })))
+    };
+    let mut card=o.card().p(px(if o.narrow{24.}else{32.})).shadow(ui::theme::shadow_sm()).bg(rgb(if dark{0x18181b}else{p.stage})).gap(px(24.))
+ .child(heading("Custom agents","ACP agents the registry does not list, started on this machine from a command you give. agentrqd keeps them on the machine, and New Session lists each by its id."));
+    if available(o, "custom", &mut card, cx) {
+        let mut agents = col().pb(px(1.));
+        if list(&data["custom"]["agents"]).is_empty() {
+            agents = agents.child(text(
+                "No custom agents yet. Add one below to start it from New Session.",
+                12.,
+                16.,
+                p.muted,
+            ))
         }
-        body = body
-            .child(o.input("name", "Name", &name(&item), 1, cx))
-            .child(o.input(
-                "command",
-                "Command (full path and arguments)",
-                &command_line(&item["command"]),
-                1,
+        for v in list(&data["custom"]["agents"]) {
+            let agent = v.clone();
+            let label = if name(v).is_empty() { id(v) } else { name(v) };
+            let action = |d: Row| {
+                d.opacity(0.)
+                    .group_hover("agent-row", |d| d.opacity(1.))
+                    .focus_visible(|d| d.opacity(1.))
+            };
+            agents = agents.child(
+                line()
+                    .group("agent-row")
+                    .py(px(8.))
+                    .child(
+                        col()
+                            .flex_1()
+                            .gap(px(2.))
+                            .child(
+                                line()
+                                    .gap(px(6.))
+                                    .child(
+                                        text(label, 14., 20., p.ink)
+                                            .font_weight(FontWeight::BOLD)
+                                            .truncate(),
+                                    )
+                                    .when(!name(v).is_empty(), |d| {
+                                        d.child(
+                                            text(id(v), 10., 15., p.quiet)
+                                                .font_family(ui::fonts::system_mono()),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                text(command_line(&v["command"]), 11., 16.5, p.quiet)
+                                    .font_family(ui::fonts::system_mono())
+                                    .truncate(),
+                            ),
+                    )
+                    .child(action(
+                        o.action(format!("edit-{}", id(v)), "", cx, move |o, _| {
+                            o.open("Edit agent", agent.clone())
+                        })
+                        .aria_label("Edit")
+                        .child(icon(PENCIL, 14., p.muted)),
+                    ))
+                    .child(action(o.delete(v, cx))),
+            );
+        }
+        card = card.child(agents);
+        if let Some(error) = data["custom"]["error"].as_str() {
+            card = card.child(o.note(error.to_owned()).text_color(rgb(0xef4444)))
+        }
+        let editing = id(&o.item);
+        let title = if editing.is_empty() {
+            "ADD A CUSTOM AGENT".into()
+        } else {
+            format!("EDIT {}", editing.to_uppercase())
+        };
+        let mut key = custom_field(o, "id", "ID", "bub", &editing, cx);
+        let value = o.val("id", cx);
+        if !value.is_empty() && !valid_id(&value) {
+            key = key.child(text(
+                "Letters, digits, dots, dashes and underscores, starting with a letter or digit.",
+                11.,
+                16.5,
+                0xef4444,
+            ))
+        }
+        let fields = div()
+            .flex()
+            .gap(px(16.))
+            .when(o.narrow, |d| d.flex_col())
+            .child(key)
+            .child(custom_field(
+                o,
+                "name",
+                "Name (optional)",
+                "Bub",
+                &name(&o.item),
                 cx,
             ));
-        card = card.child(o.form(o.panel.clone(), body, "Save", cx, |o, cx| {
-            let key = if id(&o.item).is_empty() {
-                o.val("id", cx)
-            } else {
-                id(&o.item)
-            };
-            if !valid_id(&key) {
-                o.error = "Enter a valid agent ID of up to 128 characters.".into();
-                return;
-            }
-            let Some(command) = words(&o.val("command", cx)) else {
-                o.error = "Enter a command with balanced quotes.".into();
-                return;
-            };
-            let body = SaveMachineCustomAgentRequest {
-                name: Some(o.val("name", cx)),
-                command: Some(command),
-                ..Default::default()
-            };
-            save!(
-                o,
-                cx,
-                put_machines_id_custom_agents_agent(&o.id, &key, &body),
-                Ops::saved
-            )
-        }))
-    } else {
-        card = card.child(o.primary("+ Add agent", cx, |o, _| o.open("New agent", json!({}))))
+        let command=custom_field(o,"command","Command","/usr/local/bin/bub-acp-server",&command_line(&o.item["command"]),cx).flex_none()
+ .child(text("The full path of the program that speaks ACP on stdin and stdout, then its arguments, separated by spaces. Put quotes around a path or argument with a space in it. The machine checks the program is there before saving.",11.,16.5,p.quiet).pb(px(2.)));
+        let disabled = !valid_id(&value) || words(&o.val("command", cx)).is_none();
+        card = card.child(
+            col()
+                .gap(px(16.))
+                .child(
+                    ui::rows::tracked(&title, 10., 1., p.muted, FontWeight::BLACK)
+                        .line_height(px(15.)),
+                )
+                .child(fields)
+                .child(command)
+                .child(
+                    line()
+                        .justify_end()
+                        .when(!editing.is_empty(), |d| {
+                            d.child(o.action("cancel-edit", "Cancel", cx, |o, _| o.close()))
+                        })
+                        .child(
+                            o.primary("Save agent", cx, save_custom)
+                                .text_size(px(11.))
+                                .h(px(38.))
+                                .w(px(125.))
+                                .when(disabled, |d| {
+                                    d.bg(rgb(if dark { 0x5e5e61 } else { 0xb3b3b3 }))
+                                }),
+                        ),
+                ),
+        );
     }
-    page.child(card).child(
-        o.card()
-            .child("ACP Gateway")
-            .child(o.input(
-                "program",
-                "Gateway program",
-                s(&data["gateway"]["program"]),
-                1,
-                cx,
-            ))
+    card=card.child(heading("ACP gateway","The program that runs ACP agents on this machine for your account. Without one, agentrqd fetches it with npx; on a machine with no npm registry, install acp-gateway there and give its full path.").mt(px(16.)));
+    if available(o, "gateway", &mut card, cx) {
+        let program = s(&data["gateway"]["program"]);
+        let fallback = s(&data["gateway"]["default"]);
+        let field = custom_field(
+            o,
+            "program",
+            "Program",
+            "/opt/acp-gateway/bin/acp-gateway",
+            program,
+            cx,
+        )
+        .flex_none();
+        let changed = o.val("program", cx) != program;
+        let error = s(&data["gateway"]["error"]);
+        card = card
+            .child(field.child(o.note(gateway_runs(program, fallback))))
+            .when(!error.is_empty(), |d| {
+                d.child(o.note(error.to_owned()).text_color(rgb(0xef4444)))
+            })
             .child(
-                wrap()
-                    .child(o.action("reset", "Use default", cx, |o, cx| {
-                        gateway(o, String::new(), cx)
-                    }))
-                    .child(o.primary("Save", cx, |o, cx| gateway(o, o.val("program", cx), cx))),
-            ),
-    )
+                line()
+                    .justify_end()
+                    .when(!program.is_empty() || !error.is_empty(), |d| {
+                        d.child(
+                            o.action("clear", "Clear", cx, |o, cx| gateway(o, String::new(), cx)),
+                        )
+                    })
+                    .child(
+                        o.primary("Save", cx, move |o, cx| {
+                            if changed {
+                                gateway(o, o.val("program", cx), cx)
+                            }
+                        })
+                        .when(!changed, |d| d.opacity(0.3)),
+                    ),
+            );
+    }
+    card
+}
+#[std::prelude::v1::test]
+fn gateway_precedence() {
+    assert_eq!(gateway_runs("/app", "/fallback"), "Runs /app");
+    assert!(
+        gateway_runs("", "/fallback").contains("/fallback, set on this machine with --acp-gateway")
+    );
+    assert!(gateway_runs("", "").ends_with(", the default."));
 }
 fn gateway(o: &mut Ops, program: String, cx: &mut Cx) {
     save!(
@@ -1053,6 +1230,138 @@ fn agent_choices(data: &Value) -> Vec<(String, String)> {
     }
     choices
 }
+fn workspace_blocker(data: &Value, key: &str) -> Option<(String, String)> {
+    let spaces = list(&data["workspaces"]);
+    let Some(space) = spaces.iter().find(|v| v["id"] == key) else {
+        return Some(("No workspace selected.".into(), String::new()));
+    };
+    if space["agentConnected"] == true {
+        return Some((
+            "This workspace already has an agent connected.".into(),
+            String::new(),
+        ));
+    }
+    if s(&space["workingDirectory"]).is_empty() {
+        let parent = s(&space["forkOfId"]);
+        if parent.is_empty() {
+            return Some(("This workspace has no working directory, so there is nowhere on the machine to run.".into(),key.into()));
+        }
+        if let Some(v) = spaces.iter().find(|v| v["id"] == parent)
+            && s(&v["workingDirectory"]).is_empty()
+        {
+            let title = name(v);
+            return Some((
+                format!(
+                    "This fork's folder is made from {title}'s, and {title} has no working directory."
+                ),
+                parent.into(),
+            ));
+        }
+    }
+    if let Some(v) = list(&data["sessions"])
+        .iter()
+        .find(|v| v["workspaceId"] == key && live(v))
+    {
+        return Some((
+            format!(
+                "This machine is already running a {} for that workspace.",
+                v["kind"].as_str().unwrap_or("agent")
+            ),
+            String::new(),
+        ));
+    }
+    None
+}
+#[std::prelude::v1::test]
+fn launch_reasons() {
+    let mut data = json!({"workspaces":[{"id":"w","name":"Parent"},{"id":"f","forkOfId":"w"},{"id":"c","agentConnected":true},{"id":"other","forkOfId":"hidden"}]});
+    assert!(workspace_blocker(&data, "").is_some());
+    assert_eq!(workspace_blocker(&data, "w").unwrap().1, "w");
+    assert_eq!(workspace_blocker(&data, "f").unwrap().1, "w");
+    assert!(
+        workspace_blocker(&data, "c")
+            .unwrap()
+            .0
+            .contains("connected")
+    );
+    assert!(workspace_blocker(&data, "other").is_none());
+    data["workspaces"][0]["workingDirectory"] = json!("/tmp");
+    assert!(workspace_blocker(&data, "f").is_none());
+    data["sessions"] = json!([{"workspaceId":"f","status":"starting"}]);
+    assert!(
+        workspace_blocker(&data, "f")
+            .unwrap()
+            .0
+            .contains("already running")
+    );
+}
+fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
+    let spaces = list(&o.data["workspaces"]).to_vec();
+    let mut form = o.card().child("Run an agent here");
+    let help = "Starts it in the workspace's folder on this machine";
+    if let [v] = spaces.as_slice() {
+        return form.child(o.note(format!("{help}: {}, your only workspace.", name(v))));
+    }
+    form = form.child(o.note(format!("{help}."))).child("Workspace");
+    if spaces.is_empty() {
+        return form.child(o.note("No workspaces yet."));
+    }
+    let selected = spaces
+        .iter()
+        .find(|v| v["id"] == o.item["workspaceId"])
+        .map(name)
+        .unwrap_or_else(|| "Search workspaces".into());
+    form = form.child(o.action("pick-workspace", selected, cx, |o, _| {
+        if o.picker == "workspaceId" {
+            o.picker.clear()
+        } else {
+            o.picker = "workspaceId".into()
+        }
+    }));
+    if o.picker != "workspaceId" {
+        return form;
+    }
+    form = form.child(o.field("workspace-search", "Search workspaces", "", 1, cx));
+    let q = o.val("workspace-search", cx).to_lowercase();
+    let matches = spaces
+        .iter()
+        .filter(|v| name(v).to_lowercase().contains(&q))
+        .collect::<Vec<_>>();
+    let mut rows = col()
+        .id("workspace-choices")
+        .max_h(px(192.))
+        .overflow_y_scroll();
+    for v in matches.iter().take(50) {
+        let key = id(v);
+        let note = if v["agentConnected"] == true {
+            "agent running"
+        } else if workspace_blocker(&o.data, &key).is_some_and(|(_, fix)| !fix.is_empty()) {
+            "no folder set"
+        } else {
+            s(&v["workingDirectory"])
+        };
+        rows = rows.child(
+            o.action(format!("workspace-{key}"), name(v), cx, move |o, _| {
+                o.item["workspaceId"] = json!(key);
+                o.item["suggestions"] = Value::Null;
+                o.fields.remove("workspace-search");
+                o.picker.clear()
+            })
+            .justify_between()
+            .child(o.note(note.to_owned()).truncate()),
+        );
+    }
+    if matches.is_empty() {
+        rows = rows.child(o.note("Nothing matches."))
+    }
+    if matches.len() > 50 {
+        rows = rows.child(o.note(format!(
+            "{} more. Keep typing to narrow the list.",
+            matches.len() - 50
+        )))
+    }
+    form.child(rows)
+}
 fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.panel == "Sign in" {
         return ways(o, cx);
@@ -1063,15 +1372,15 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.item["workspaceId"].is_null() && list(&o.data["workspaces"]).len() == 1 {
         o.item["workspaceId"] = o.data["workspaces"][0]["id"].clone()
     }
-    let mut form = o.card().child("Start an agent").child(o.options(
-        "workspaceId",
-        "Workspace",
-        "workspaces",
-        false,
-        cx,
-    ));
+    let mut form = workspace_picker(o, cx);
     let agents = list(&o.data["agents"]);
     let choices = agent_choices(&o.data);
+    let picked = choices
+        .iter()
+        .find(|(id, _)| o.item["agent"] == *id)
+        .map(|(_, name)| name.clone())
+        .unwrap_or_else(|| "agent".into());
+    let start = format!("Start {picked}");
     form = form.child(o.choice("agent", "Agent", choices, cx));
     let agent = s(&o.item["agent"]).to_owned();
     let gateway = agent != "claude-code";
@@ -1149,11 +1458,31 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
                 |_, _, _| {},
             ));
     }
+    if let Some((reason, fix)) = workspace_blocker(&o.data, s(&o.item["workspaceId"])) {
+        form = form.child(o.note(reason));
+        if !fix.is_empty() {
+            form = form.child(o.link(
+                "Set one in workspace settings",
+                format!("/workspaces/{fix}/settings"),
+                cx,
+            ))
+        }
+        return form.child(ui::forms::Action::Primary.render(
+            "blocked",
+            &start,
+            o.p,
+            true,
+            |_, _, _| {},
+        ));
+    }
+    if reported["signInRequired"] == true && o.item["done"] != true {
+        return form.child(o.primary("Sign in", cx, sign_in));
+    }
     form.child(
         wrap()
             .justify_end()
             .child(o.action("sign-in", "Sign in", cx, sign_in))
-            .child(o.primary("Start agent", cx, move |o, cx| {
+            .child(o.primary(&start, cx, move |o, cx| {
                 let space = s(&o.item["workspaceId"]);
                 if space.is_empty() || agent.is_empty() {
                     o.error = "Choose a workspace and an agent.".into();
@@ -1235,6 +1564,9 @@ fn summary(v: &Value, held: bool) -> String {
     parts.join(" · ")
 }
 fn supports_control(version: &str) -> Option<bool> {
+    version_at_least(version, [0, 9, 3])
+}
+pub(super) fn version_at_least(version: &str, min: [u64; 3]) -> Option<bool> {
     let (core, pre) = version.split_once('-').unwrap_or((version, ""));
     if version.ends_with('-') || !pre.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.') {
         return None;
@@ -1251,7 +1583,7 @@ fn supports_control(version: &str) -> Option<bool> {
     fields
         .next()
         .is_none()
-        .then_some(n > [0, 9, 3] || (n == [0, 9, 3] && pre.is_empty()))
+        .then_some(n > min || (n == min && pre.is_empty()))
 }
 fn update_text(n: usize) -> String {
     match n {
@@ -1443,7 +1775,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         machine["version"].as_str().unwrap_or("—"),
         if online { "online" } else { "offline" }
     );
-    let mut page = col().flex_none().gap(px(32.)).child(
+    let mut page = col().flex_none().gap(px(33.)).child(
         col()
             .child(
                 o.link("", "/machines", cx)
@@ -1563,16 +1895,22 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         .when(o.narrow, |d| d.flex_col().items_stretch())
         .child(sections(o, cx));
     let content = match o.tab.as_str() {
-        "New Session" | "Custom Agents"
+        "New Session"
             if !online || machine["enabled"] == false || machine["needsConfirmation"] == true =>
         {
-            o.note("Connect and enable this machine first.")
+            o.note(if machine["enabled"] == false {
+                "This machine is disabled. Enable it below to run agents on it."
+            } else if !online {
+                "This machine is offline. Start agentrqd on it, and it will reconnect on its own."
+            } else {
+                "New work and terminals are paused until you say this machine is yours."
+            })
         }
         "New Session" => launch(o, cx),
         "Custom Agents" => custom(o, cx),
         "Machine Info" => {
             let m = &machine["metrics"];
-            let mut info = o.card().child("Machine Info");
+            let mut info = o.card().child("Resources");
             if !m.is_object() {
                 info = info.child(o.note("This machine has not reported any readings yet."))
             } else {

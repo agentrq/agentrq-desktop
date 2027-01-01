@@ -248,6 +248,11 @@ pub(crate) fn page(
     w: &mut Window,
     cx: &mut Context<Desktop>,
 ) -> Div {
+    let narrow = if matches!(key, "V017" | "V018") {
+        ui::scale::units(w.viewport_size().width) < 768.
+    } else {
+        narrow
+    };
     let owner = cx.weak_entity();
     let api = (!demo)
         .then(|| {
