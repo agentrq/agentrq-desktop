@@ -110,6 +110,17 @@ installer CLI runs only at build time in a temporary project. Keep
 feed endpoints and public key. Keep the signed archive byte-for-byte.
 The draft must contain all five signed updater targets before publication.
 
+- Name the seven downloads `AgentRQ-<version>-<arch>.<ext>` (dmg, deb,
+  AppImage and Windows exe). Installers select exact names. In 0.x the
+  short name could be Electron, so only select the Tauri package there.
+- Keep `latest-tauri.json` pointing at `AgentRQ-Tauri-` archives. Version
+  1.2.0 compares the full URL and rejects the short name before download.
+  Version 0.38.0 reads this feed too. Copy the AppImages and exe unchanged
+  under both names. The two app.tar.gz archives and all five signatures
+  need only the old names. New clients accept either exact URL.
+- Keep the installed identity, command, URL scheme and data paths unchanged.
+  Coordinate changes to the website installers before publishing.
+
 Before the first release, verify the paired pins, review the reference tests
 and confirm that the version exceeds the last published one. Record its tag
 for rollback. Check the required updater signing key and its password.

@@ -65,9 +65,10 @@ const LEGS = {
     platform: 'linux',
     arch: 'x64',
     out: {
+      'AgentRQ-0.13.4-x64.AppImage': 'appimage/AgentRQ Tauri_0.13.4_amd64.AppImage',
       'AgentRQ-Tauri-0.13.4-x64.AppImage': 'appimage/AgentRQ Tauri_0.13.4_amd64.AppImage',
       'AgentRQ-Tauri-0.13.4-x64.AppImage.sig': 'appimage/AgentRQ Tauri_0.13.4_amd64.AppImage.sig',
-      'AgentRQ-Tauri-0.13.4-x64.deb': 'deb/AgentRQ Tauri_0.13.4_amd64.deb',
+      'AgentRQ-0.13.4-x64.deb': 'deb/AgentRQ Tauri_0.13.4_amd64.deb',
     },
   },
   'macos-arm64': {
@@ -76,7 +77,7 @@ const LEGS = {
     out: {
       'AgentRQ-Tauri-0.13.4-arm64.app.tar.gz': 'macos/AgentRQ Tauri.app.tar.gz',
       'AgentRQ-Tauri-0.13.4-arm64.app.tar.gz.sig': 'macos/AgentRQ Tauri.app.tar.gz.sig',
-      'AgentRQ-Tauri-0.13.4-arm64.dmg': 'dmg/AgentRQ Tauri_0.13.4_aarch64.dmg',
+      'AgentRQ-0.13.4-arm64.dmg': 'dmg/AgentRQ Tauri_0.13.4_aarch64.dmg',
     },
   },
   'macos-x64': {
@@ -85,13 +86,14 @@ const LEGS = {
     out: {
       'AgentRQ-Tauri-0.13.4-x64.app.tar.gz': 'macos/AgentRQ Tauri.app.tar.gz',
       'AgentRQ-Tauri-0.13.4-x64.app.tar.gz.sig': 'macos/AgentRQ Tauri.app.tar.gz.sig',
-      'AgentRQ-Tauri-0.13.4-x64.dmg': 'dmg/AgentRQ Tauri_0.13.4_x64.dmg',
+      'AgentRQ-0.13.4-x64.dmg': 'dmg/AgentRQ Tauri_0.13.4_x64.dmg',
     },
   },
   'windows-x64': {
     platform: 'windows',
     arch: 'x64',
     out: {
+      'AgentRQ-0.13.4-x64.exe': 'nsis/AgentRQ Tauri_0.13.4_x64-setup.exe',
       'AgentRQ-Tauri-0.13.4-x64.exe': 'nsis/AgentRQ Tauri_0.13.4_x64-setup.exe',
       'AgentRQ-Tauri-0.13.4-x64.exe.sig': 'nsis/AgentRQ Tauri_0.13.4_x64-setup.exe.sig',
     },
@@ -104,14 +106,21 @@ describe('collectArtifacts', () => {
       const outDir = path.join(tmp, 'out')
       const names = collectArtifacts({ bundleDir: bundleTree(leg), outDir, version: '0.13.4', platform, arch, signed: true })
       expect(collected(outDir)).toEqual(out)
-      expect(names.sort()).toEqual(Object.keys(out))
+      expect(names.sort()).toEqual(Object.keys(out).sort())
     })
   }
+
+  it('keeps preview names separate from release downloads', () => {
+    const names = collectArtifacts({
+      bundleDir: bundleTree('linux-x64'), outDir: tmp, version: '1.2.3', platform: 'linux', arch: 'x64', preview: true,
+    })
+    expect(names).toEqual(['AgentRQ-Preview-1.2.3-x64.AppImage', 'AgentRQ-Preview-1.2.3-x64.deb'])
+  })
 
   it('leaves the signatures out of an unsigned build', () => {
     const outDir = path.join(tmp, 'out')
     collectArtifacts({ bundleDir: bundleTree('linux-x64'), outDir, version: '0.13.4', platform: 'linux', arch: 'x64' })
-    expect(Object.keys(collected(outDir))).toEqual(['AgentRQ-Tauri-0.13.4-x64.AppImage', 'AgentRQ-Tauri-0.13.4-x64.deb'])
+    expect(Object.keys(collected(outDir))).toEqual(['AgentRQ-0.13.4-x64.AppImage', 'AgentRQ-0.13.4-x64.deb'])
   })
 
   it('collects the dmg alone from an unsigned macOS build, which has no app.tar.gz', () => {
@@ -120,8 +129,8 @@ describe('collectArtifacts', () => {
       drop: ['macos/AgentRQ Tauri.app.tar.gz', 'macos/AgentRQ Tauri.app.tar.gz.sig'],
     })
     const names = collectArtifacts({ bundleDir, outDir, version: '0.13.4', platform: 'macos', arch: 'arm64' })
-    expect(names).toEqual(['AgentRQ-Tauri-0.13.4-arm64.dmg'])
-    expect(Object.keys(collected(outDir))).toEqual(['AgentRQ-Tauri-0.13.4-arm64.dmg'])
+    expect(names).toEqual(['AgentRQ-0.13.4-arm64.dmg'])
+    expect(Object.keys(collected(outDir))).toEqual(['AgentRQ-0.13.4-arm64.dmg'])
   })
 
   it('still requires the app.tar.gz of a signed macOS build', () => {
@@ -134,7 +143,7 @@ describe('collectArtifacts', () => {
   it('names files after tauri.conf.json when no version is given', () => {
     const outDir = path.join(tmp, 'out')
     collectArtifacts({ bundleDir: bundleTree('windows-x64'), outDir, platform: 'windows', arch: 'x64' })
-    expect(Object.keys(collected(outDir))).toEqual([`AgentRQ-Tauri-${VERSION}-x64.exe`])
+    expect(Object.keys(collected(outDir))).toEqual([`AgentRQ-${VERSION}-x64.exe`])
   })
 
   it('fails, copying nothing, when a bundle or its signature is missing', () => {
@@ -157,7 +166,7 @@ describe('collectArtifacts', () => {
   it('fails when two bundles would get the same name', () => {
     const bundleDir = bundleTree('macos-arm64', { add: ['dmg/AgentRQ Tauri_0.13.4_x64.dmg'] })
     expect(() => collectArtifacts({ bundleDir, outDir: tmp, version: '0.13.4', platform: 'macos', arch: 'arm64' })).toThrow(
-      'AgentRQ Tauri_0.13.4_aarch64.dmg, AgentRQ Tauri_0.13.4_x64.dmg would all be AgentRQ-Tauri-0.13.4-arm64.dmg'
+      'AgentRQ Tauri_0.13.4_aarch64.dmg, AgentRQ Tauri_0.13.4_x64.dmg would all be AgentRQ-0.13.4-arm64.dmg'
     )
   })
 
@@ -243,8 +252,8 @@ describe('run', () => {
       { log }
     )
     expect(code).toBe(0)
-    expect(lines).toEqual(['Collected 2 files:', '  AgentRQ-Tauri-0.13.4-x64.exe', '  AgentRQ-Tauri-0.13.4-x64.exe.sig'])
-    expect(Object.keys(collected(out))).toEqual(['AgentRQ-Tauri-0.13.4-x64.exe', 'AgentRQ-Tauri-0.13.4-x64.exe.sig'])
+    expect(lines).toEqual(['Collected 3 files:', '  AgentRQ-0.13.4-x64.exe', '  AgentRQ-Tauri-0.13.4-x64.exe', '  AgentRQ-Tauri-0.13.4-x64.exe.sig'])
+    expect(Object.keys(collected(out))).toEqual(['AgentRQ-0.13.4-x64.exe', 'AgentRQ-Tauri-0.13.4-x64.exe', 'AgentRQ-Tauri-0.13.4-x64.exe.sig'])
   })
 
   it('reports a failed collection as an error and a non-zero exit', () => {

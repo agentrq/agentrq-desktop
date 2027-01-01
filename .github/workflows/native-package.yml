@@ -74,6 +74,18 @@ jobs:
         run: node src/native/package.mjs ${{ matrix.arch }} ${{ env.PREVIEW == 'true' && '--preview' || '' }}
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
+      - name: Check installer names
+        shell: bash
+        run: |
+          prefix=AgentRQ
+          if [[ "$PREVIEW" == true ]]; then prefix=AgentRQ-Preview; fi
+          version=$(node -p "require('./src/native/package.json').version")
+          base="src/native/target/packages/$prefix-$version-${{ matrix.arch }}"
+          case "${{ matrix.platform }}" in
+            macos) test -s "$base.dmg" && test -s "$base.app.tar.gz" ;;
+            linux) test -s "$base.deb" && test -s "$base.AppImage" ;;
+            windows) test -s "$base.exe" ;;
+          esac
       - name: Report package sizes with voice
         if: env.PREVIEW == 'true' && contains(github.event.head_commit.message, '[voice-cost]')
         shell: bash

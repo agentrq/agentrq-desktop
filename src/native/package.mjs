@@ -4,7 +4,7 @@
 
 // Use only the existing installer generator. Never run the shell's build hooks.
 import { execFileSync } from 'node:child_process'
-import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { collectArtifacts } from './scripts/collect-artifacts.mjs'
 import { cargoVersion } from './scripts/check-versions.mjs'
@@ -183,15 +183,10 @@ function build() {
     '--no-binary-patching', ...flags, '--bundles', formats, '--config', JSON.stringify({ bundle })],
     { cwd: stage, env: { ...process.env, CARGO_TARGET_DIR: stage } })
   const bundleDir = join(release, 'bundle')
-  const files = collectArtifacts({ bundleDir, outDir: preview ? stage : outDir, platform, arch, signed })
-  if (preview) {
-    for (const file of files) {
-      renameSync(join(stage, file), join(outDir, file.replace('AgentRQ-Tauri-', 'AgentRQ-Preview-')))
-    }
-  }
+  collectArtifacts({ bundleDir, outDir, platform, arch, signed, preview })
   // Repacking a signed archive invalidates the updater signature.
   if (os === 'darwin' && !signed) {
-    run('tar', ['-czf', join(outDir, `AgentRQ-${preview ? 'Preview' : 'Tauri'}-${version}-${arch}.app.tar.gz`),
+    run('tar', ['-czf', join(outDir, `AgentRQ-${preview ? 'Preview-' : ''}${version}-${arch}.app.tar.gz`),
       '-C', join(bundleDir, 'macos'), productName + '.app'])
   }
   rmSync(stage, { recursive: true })
