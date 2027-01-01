@@ -508,6 +508,7 @@ impl Panel {
             }
         }
         let visible = !self.covered && !self.permissions && self.error.is_none() && !self.dragging;
+        let resize = needs_resize(self.visible, visible, self.last, b);
         if self.visible != visible {
             if !visible {
                 c.return_focus()
@@ -515,8 +516,7 @@ impl Panel {
             let _ = c.web.set_visible(visible);
             self.visible = visible;
         }
-        if self.last != Some(b) {
-            let _ = c.web.set_bounds(b);
+        if resize && c.web.set_bounds(b).is_ok() {
             self.last = Some(b);
         }
         // Same-document history changes can arrive without a page load.
@@ -556,6 +556,12 @@ impl Panel {
     }
 }
 
+// Showing the Linux child can restore its original allocation after a load error.
+// Reapply the current panel bounds even if the parent did not move while hidden.
+fn needs_resize(was_visible: bool, visible: bool, last: Option<Rect>, bounds: Rect) -> bool {
+    visible && (!was_visible || last != Some(bounds))
+}
+
 fn decision(store: &PermissionStore, origin: &str, keys: &[String]) -> Option<bool> {
     if keys.is_empty()
         || keys
@@ -575,7 +581,18 @@ fn decision(store: &PermissionStore, origin: &str, keys: &[String]) -> Option<bo
 
 #[cfg(test)]
 mod tests {
-    use super::{PermissionStore, decision};
+    use super::{PermissionStore, Rect, decision, needs_resize};
+    #[test]
+    fn reapply_expanded_bounds_on_recovery() {
+        let bounds = Rect::default();
+        let mut smaller = bounds;
+        smaller.size = wry::dpi::PhysicalSize::new(300u32, 500u32).into();
+        assert!(needs_resize(false, true, Some(bounds), bounds));
+        assert!(!needs_resize(true, true, Some(bounds), bounds));
+        assert!(!needs_resize(true, false, Some(smaller), bounds));
+        assert!(needs_resize(true, true, Some(smaller), bounds));
+    }
+
     #[test]
     fn permissions_are_scoped_and_revocable() {
         let root = std::env::temp_dir().join(format!("panel-test-{}", std::process::id()));
