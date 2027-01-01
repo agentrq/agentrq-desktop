@@ -721,6 +721,14 @@ fn options(
                     );
                 }
                 panel = panel.child(line);
+                // The "Wait for" button goes away here, so say what becomes of
+                // tasks already picked.
+                if !t.work.get("blockers").is_empty() {
+                    panel = panel.child(hint(
+                        "A repeating task waits for nothing, so the picked tasks are left out.",
+                        p,
+                    ));
+                }
                 if preset == "custom" {
                     let days = t.work.or("active-days", "12345");
                     let mut buttons = actions();
