@@ -377,7 +377,13 @@ impl Ops {
                 })
                 .collect();
             let field = cx.new(|cx| {
-                Select::new(SelectKind::Select, label, items, current, self.p, cx).paired_arrows()
+                let field = Select::new(SelectKind::Select, label, items, current, self.p, cx)
+                    .paired_arrows();
+                if key == "workspaceId" {
+                    field.placeholder("Choose a workspace…")
+                } else {
+                    field
+                }
             });
             let k = key.to_owned();
             cx.subscribe(&field, move |o, source, event: &Picked, cx| {

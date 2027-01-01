@@ -45,7 +45,7 @@ impl Picker {
             .rows
             .iter()
             .filter(|t| !self.selected.contains(&t.key.id) && matches(t, &query));
-        open.take(50).collect()
+        open.collect()
     }
     fn include(&mut self, mut task: Task, board: &Board) {
         if self.rows.iter().any(|t| t.key.id == task.key.id) {

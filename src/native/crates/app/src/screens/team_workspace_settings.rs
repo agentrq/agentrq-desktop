@@ -238,7 +238,7 @@ fn settings(p: &mut Page, cx: &mut Ctx<Page>) -> Option<View> {
                     .id("git-repositories")
                     .max_h(px(180.))
                     .overflow_y_scroll();
-                for (name, provider) in matches.into_iter().take(50) {
+                for (name, provider) in matches {
                     menu = menu.child(p.action(
                         ui::forms::Action::Cancel,
                         false,

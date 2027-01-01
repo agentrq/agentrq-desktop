@@ -112,6 +112,10 @@ impl ClockInput {
             p,
         }
     }
+    /// Whether a clock part is being picked in a child list.
+    pub fn is_open(&self, cx: &App) -> bool {
+        self.parts.iter().any(|part| part.read(cx).is_open())
+    }
     /// Follows the value and the colours of what holds it.
     pub fn follow(&mut self, time: Option<NaiveTime>, p: Palette, cx: &mut Context<Self>) {
         if self.p.stage != p.stage {

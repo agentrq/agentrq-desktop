@@ -1013,6 +1013,7 @@ pub struct Choice {
 pub struct Picked(pub String);
 impl EventEmitter<Picked> for Select {}
 pub struct Select {
+    placeholder: Option<&'static str>,
     compact: bool,
     paired_arrows: bool,
     /// The text size of a select drawn as its value alone.
@@ -1056,6 +1057,7 @@ impl Select {
         Self {
             compact: false,
             paired_arrows: false,
+            placeholder: None,
             bare: None,
             kind,
             label: label.into(),
@@ -1075,6 +1077,11 @@ impl Select {
             .collect();
         self
     }
+    /// Text for a required field before its first selection.
+    pub fn placeholder(mut self, text: &'static str) -> Self {
+        self.placeholder = Some(text);
+        self
+    }
     /// Use the compact trigger layout.
     pub fn compact(mut self) -> Self {
         self.compact = true;
@@ -1091,6 +1098,10 @@ impl Select {
         self.compact = true;
         self.bare = Some(size);
         self
+    }
+    /// Let an enclosing popover distinguish a child list from an outside press.
+    pub fn is_open(&self) -> bool {
+        self.picker.open
     }
     /// Return the selected choice, if its ID matched an item.
     pub fn selected(&self) -> Option<&Choice> {
@@ -1185,6 +1196,11 @@ impl Render for Select {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let view = cx.entity();
+        let value = match (self.selected(), self.bare, self.placeholder) {
+            (None, Some(_), _) => "--".to_owned(),
+            (None, _, Some(prompt)) => prompt.to_owned(),
+            _ => self.picker.label(),
+        };
         let wide_arrows =
             self.compact && self.paired_arrows && w.viewport_size().width >= px(1100.);
         let mut root = div()
@@ -1220,7 +1236,7 @@ impl Render for Select {
                         cx.notify()
                     }),
                 )
-                .aria_value(self.picker.label())
+                .aria_value(value.clone())
                 .when(self.bare.is_none(), |d| d.w_full())
                 .when(self.bare.is_some(), |d| d.h(px(15.)).rounded(px(2.)))
                 .when(self.compact && self.bare.is_none(), |d| {
@@ -1249,11 +1265,7 @@ impl Render for Select {
                 })
                 .child(
                     text(
-                        if self.bare.is_some() && self.selected().is_none() {
-                            "--".into()
-                        } else {
-                            self.picker.label()
-                        },
+                        value,
                         self.bare.unwrap_or(if wide_arrows {
                             11.
                         } else if self.compact {
@@ -1323,7 +1335,17 @@ impl Render for Select {
                 .track_scroll(&self.scroll)
                 .min_h_0();
             if rows.is_empty() {
-                list = list.child(text("No match", 11., 18., p.muted))
+                let label = if self.items.is_empty() {
+                    "No choices available"
+                } else {
+                    "No match"
+                };
+                list = list.child(
+                    text(label, 11., 18., p.muted)
+                        .id("empty")
+                        .role(Role::Status)
+                        .aria_label(label),
+                )
             }
             let (range, above, below) = crate::virtual_list::menu_rows(
                 &self.scroll,
@@ -1378,6 +1400,7 @@ impl Render for Select {
             list = list.when(below > px(0.), |d| d.child(div().h(below).flex_none()));
             let panel = div()
                 .id("popup")
+                .debug_selector(|| "select-panel".to_owned())
                 .occlude()
                 .flex()
                 .flex_col()
@@ -1403,6 +1426,8 @@ impl Render for Select {
     }
 }
 
+#[cfg(test)]
+mod popup_tests;
 mod schedule;
 pub use schedule::{
     ClockInput, Clocked, DateInput, Dated, Invalid, Schedule, ScheduleInput, ScheduleValue,

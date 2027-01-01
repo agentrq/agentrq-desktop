@@ -166,3 +166,73 @@ fn workflow_start_event_reaches_the_request(cx: &mut TestAppContext) {
         }
     }
 }
+
+fn open_menu(win: &mut VisualTestContext, label: &'static str, keyboard: bool) {
+    let tree = opener_tree(win);
+    if keyboard {
+        assert!(
+            focus(win, &tree, label),
+            "{label}: {:?}",
+            names(&tree, label)
+        );
+        activate(win, 1);
+    } else {
+        let center = win.debug_bounds(label).expect(label).center();
+        win.simulate_click(center, Default::default());
+    }
+    opener_tree(win);
+}
+
+#[gpui::test]
+fn scheduled_task_choices_reach_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for (path, save) in [
+        ("/workspaces/w1/tasks/new", "Create task"),
+        ("/workspaces/w1/tasks/t1/edit", "Save task"),
+    ] {
+        for keyboard in [false, true] {
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1280.), px(940.)));
+            let tree = h.settle(&app, win, &rx);
+            assert!(
+                focus_matching(win, &tree, "Instructions", true),
+                "{:?}",
+                names(&tree, path)
+            );
+            win.simulate_input("Review");
+            if path.ends_with("new") {
+                open_menu(win, "On completion", keyboard);
+                select(win, "Event", "last_event", 3, keyboard);
+                win.simulate_keystrokes("escape");
+            }
+            open_menu(win, "Schedule", keyboard);
+            activate_named(win, "Repeated");
+            if keyboard {
+                let tree = opener_tree(win);
+                assert!(focus(win, &tree, "Frequency"));
+                win.simulate_keystrokes("down");
+                opener_tree(win);
+                win.simulate_input("Hourly");
+                win.simulate_keystrokes("enter");
+            } else {
+                select(win, "Frequency", "Hourly", 2, false);
+            }
+            win.simulate_keystrokes("escape");
+            let from = h.count();
+            activate_named(win, save);
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            let call = calls
+                .iter()
+                .find(|r| r.target.contains("/tasks"))
+                .expect(path);
+            let body: Value = serde_json::from_slice(&call.body).unwrap();
+            assert_eq!(body["task"]["cronSchedule"], "0 * * * *", "{path} {body}");
+            if path.ends_with("new") {
+                assert_eq!(body["task"]["eventId"], "e3");
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}

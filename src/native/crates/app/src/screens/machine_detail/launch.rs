@@ -247,7 +247,27 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
         .unwrap_or_default();
     let p = o.p;
     let dark = p.stage == ui::theme::DARK.stage;
+    let owner = cx.weak_entity();
     let frame = line()
+        .relative()
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, w, cx| {
+                    let _ = owner.update(cx, |o, cx| {
+                        let anchor = (bounds, w.viewport_size());
+                        if o.workspace_anchor != anchor {
+                            o.workspace_anchor = anchor;
+                            if o.picker == "workspaceId" {
+                                cx.notify()
+                            }
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
         .h(px(42.))
         .px(px(12.))
         .border_1()
@@ -280,6 +300,7 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
                     }
                 }))
                 .aria_label("Search workspaces")
+                .aria_value(selected.clone())
                 .cursor_text()
                 .on_click(cx.listener(|o, _, _, cx| {
                     o.picker = "workspaceId".into();
@@ -318,6 +339,8 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
         cx.subscribe(&field, |o, _, ev, cx| {
             if matches!(ev, EditorEvent::Changed) {
                 o.item["workspaceTyped"] = json!(true);
+                o.selected = 0;
+                o.workspace_scroll.set_offset(Default::default());
                 cx.notify()
             }
         })
@@ -337,13 +360,13 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
         .max_h(px(256.))
         .track_scroll(&scroll)
         .overflow_y_scroll();
-    let count = matches.len().min(50);
+    let count = matches.len();
     let active = o
         .selected
         .checked_sub(1)
         .and_then(|i| matches.get(i))
         .map(|(v, _)| id(v));
-    for (i, &(v, parent)) in matches.iter().take(50).enumerate() {
+    for (i, &(v, parent)) in matches.iter().enumerate() {
         let key = id(v);
         let dir = s(&v["workingDirectory"]);
         let (note, tone) = if v["agentConnected"] == true {
@@ -385,10 +408,13 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
         };
         let chosen = v["id"] == o.item["workspaceId"];
         rows = rows.child(
-            o.action(format!("workspace-{key}"), "", cx, move |o, _| {
-                finish_workspace_search(o, Some(&key))
-            })
-            .aria_label(label.clone())
+            o.labelled_action(
+                format!("workspace-{key}"),
+                label.clone(),
+                cx,
+                move |o, _| finish_workspace_search(o, Some(&key)),
+            )
+            .role(Role::ListBoxOption)
             .aria_selected(chosen)
             .h(px(28.))
             .justify_start()
@@ -430,14 +456,21 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
     if matches.is_empty() {
         rows = rows.child(o.note("Nothing matches."))
     }
-    if matches.len() > 50 {
-        rows = rows.child(o.note(format!(
-            "{} more. Keep typing to narrow the list.",
-            matches.len() - 50
-        )))
-    }
+    let (anchor, viewport) = o.workspace_anchor;
+    let area = ui::picker::place(
+        anchor,
+        Bounds::new(point(px(0.), px(0.)), viewport),
+        size(
+            anchor.size.width,
+            px(10. + (count.max(1) as f32 * 28.).min(256.)),
+        ),
+        None,
+        false,
+    );
     let menu = col()
         .id("workspace-options")
+        .w(area.size.width)
+        .max_h(area.size.height)
         .occlude()
         .p(px(4.))
         .border_1()
@@ -445,11 +478,11 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
         .rounded(px(12.))
         .bg(rgb(p.stage))
         .shadow(ui::theme::shadow_2xl())
-        .child(rows);
-    let menu = col()
-        .pt(px(45.))
-        .child(menu)
-        .on_mouse_down_out(cx.listener(|o, _, _, cx| {
+        .child(rows.min_h_0())
+        .on_mouse_down_out(cx.listener(|o, e: &MouseDownEvent, _, cx| {
+            if o.workspace_anchor.0.contains(&e.position) {
+                return;
+            }
             finish_workspace_search(o, None);
             cx.notify()
         }));
@@ -494,14 +527,7 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
                 cx.stop_propagation();
                 cx.notify()
             }))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .child(ui::Layer::Popup.wrap(menu)),
-            ),
+            .child(ui::Layer::Popup.at(area.origin, menu)),
     )
 }
 pub(in super::super) fn attach_picker(

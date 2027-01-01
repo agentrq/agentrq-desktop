@@ -417,7 +417,7 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
     } else {
         vec![]
     };
-    let count = hits.len().min(50);
+    let count = hits.len();
     let index = t
         .work
         .get("repo-index")
@@ -471,8 +471,7 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
             };
             menu = menu.child(hint(hint_text, p));
         }
-        let more = hits.len().saturating_sub(50);
-        for (i, (name, host)) in hits.into_iter().take(50).enumerate() {
+        for (i, (name, host)) in hits.into_iter().enumerate() {
             let label = format!(
                 "{} · {name}",
                 if host == "gitlab" { "GitLab" } else { "GitHub" }
@@ -509,12 +508,6 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
             );
         }
         repository = repository.child(menu);
-        if more > 0 {
-            repository = repository.child(hint(
-                format!("{more} more. Keep typing to narrow the list."),
-                p,
-            ));
-        }
     }
     let branch_field=column().min_w_0().gap(px(6.)).child(row().justify_between().child(caption("Branch",p)).child(hint("Optional",p).text_color(rgb(p.muted))))
         .child(t.field("Branch",branch,1,p,cx))

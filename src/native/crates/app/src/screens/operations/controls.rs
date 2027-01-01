@@ -14,6 +14,19 @@ impl Ops {
         f: impl Fn(&mut Self, &mut Cx) + 'static,
     ) -> Row {
         let label = label.into();
+        self.labelled_action(key, label.clone(), cx, f)
+            .when(!label.is_empty(), |d| d.child(label))
+    }
+
+    /// For controls that draw their own contents.
+    pub(super) fn labelled_action(
+        &self,
+        key: impl Into<String>,
+        label: impl Into<String>,
+        cx: &Cx,
+        f: impl Fn(&mut Self, &mut Cx) + 'static,
+    ) -> Row {
+        let label = label.into();
         let weak = cx.weak_entity();
         let key = key.into();
         let mut palette = self.p;
@@ -49,7 +62,6 @@ impl Ops {
         .gap(px(6.))
         .justify_center()
         .font_weight(FontWeight::SEMIBOLD)
-        .when(!label.is_empty(), |d| d.child(label))
     }
     pub(super) fn primary(
         &self,

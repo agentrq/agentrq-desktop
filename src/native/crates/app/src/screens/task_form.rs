@@ -710,7 +710,6 @@ fn clock_input(
             let today = Local::now().format("%Y-%m-%d").to_string();
             t.work.replace("Launch date", &today, cx)
         }
-        // The pick was outside the popover, which closed it.
         t.work.set("option", "Schedule");
         cx.notify()
     })
@@ -738,7 +737,6 @@ fn date_input(
     let input = cx.new(|cx| DateInput::new(date, size, p, cx));
     cx.subscribe(&input, move |t, _, picked: &Dated, cx| {
         field.update(cx, |field, cx| field.set_value(&picked.0.to_string(), cx));
-        // The pick was outside the popover, which closed it.
         t.work.set("option", "Schedule");
         cx.notify()
     })
@@ -1782,8 +1780,31 @@ fn task_tools(
                 .bg(rgb(p.stage))
                 .shadow(ui::theme::shadow_2xl())
                 .on_mouse_down_out(cx.listener(move |t, _, _, cx| {
-                    // A click in the calendar is not one outside its field.
-                    let picking = t.work.dates.values().any(|d| d.read(cx).is_open());
+                    // A nested list can be completely outside this panel. Keep
+                    // the parent mounted through mouse-up so the option can fire.
+                    let path = base(&t.path);
+                    let picking = match opt {
+                        "Schedule" => {
+                            t.work
+                                .schedules
+                                .get(path)
+                                .is_some_and(|v| v.read(cx).is_open())
+                                || t.work
+                                    .clocks
+                                    .iter()
+                                    .any(|((k, _), v)| k == path && v.read(cx).is_open(cx))
+                                || t.work
+                                    .dates
+                                    .iter()
+                                    .any(|((k, _), v)| k == path && v.read(cx).is_open())
+                        }
+                        "On completion" => t
+                            .work
+                            .completions
+                            .get(path)
+                            .is_some_and(|v| v.read(cx).is_open()),
+                        _ => false,
+                    };
                     if t.work.get("option") == opt && !picking {
                         t.work.set("option", "");
                         cx.notify();
