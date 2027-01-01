@@ -148,7 +148,11 @@ impl Desktop {
             overlay.update(cx, |menu, cx| {
                 sidebar::populate(self, "", new, p, menu, &mut paths.borrow_mut(), cx)
             });
-            let field = overlay.read(cx).search_field().unwrap().clone();
+            let field = overlay
+                .read(cx)
+                .search_field()
+                .expect("palettes always include a search field")
+                .clone();
             let picker = overlay.downgrade();
             let paths = paths.clone();
             cx.subscribe(
@@ -195,7 +199,9 @@ impl Desktop {
         w: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let field = self.machine_search.as_ref().unwrap();
+        let Some(field) = &self.machine_search else {
+            return div();
+        };
         let q = field.read(cx).value();
         let machines = self
             .machines

@@ -619,9 +619,10 @@ impl Render for Desktop {
                     .id("preview-dialog")
                     .role(Role::Dialog)
                     .aria_label(name.clone())
-                    .when(self.popup.is_none(), |d| {
-                        d.track_focus(scope.as_ref().unwrap())
-                    })
+                    .when_some(
+                        scope.as_ref().filter(|_| self.popup.is_none()),
+                        |d, focus| d.track_focus(focus),
+                    )
                     .absolute()
                     .inset_0()
                     .top(height)

@@ -936,10 +936,17 @@ impl Desktop {
             return;
         }
         match k.key.as_str() {
-            "escape" if self.menu => self.menu = false,
-            "escape" if !self.toasts.is_empty() => self.remove_toast(self.toasts.last().unwrap().0),
-            "escape" if self.panel => self.close_guest(cx),
-            "escape" => _w.focus(&self.focus.clone().unwrap(), cx),
+            "escape" => {
+                if self.menu {
+                    self.menu = false;
+                } else if let Some((id, _, _)) = self.toasts.last() {
+                    self.remove_toast(*id);
+                } else if self.panel {
+                    self.close_guest(cx);
+                } else if let Some(focus) = &self.focus {
+                    _w.focus(focus, cx);
+                }
+            }
             "f10" if self.commands.is_none() => {
                 use ui::overlay::{Kind, Options, Outcome, Overlay};
                 let entries = system::commands(
@@ -1001,24 +1008,23 @@ impl Desktop {
                 self.popup = Some(Popup::Machines);
                 self.machine_search = None;
                 if self.demo {
-                    self.machines=Some(Ok(serde_json::from_value(serde_json::json!([{"id":"m0","name":"Station","enabled":true,"online":true,"sessions":1}])).unwrap()));
+                    self.machines=Some(Ok(serde_json::from_value(serde_json::json!([{"id":"m0","name":"Station","enabled":true,"online":true,"sessions":1}])).expect("valid demo machine")));
                 } else {
                     self.dispatch(Command::Machines)
                 }
             }
-            "n" if self.path.starts_with("/workspaces/")
-                && self
+            "n" => {
+                if let Some(id) = self
                     .path
-                    .split('/')
-                    .nth(2)
-                    .is_some_and(|v| self.board.space(v).is_some()) =>
-            {
-                self.visit(format!(
-                    "/workspaces/{}/tasks/new",
-                    self.path.split('/').nth(2).unwrap()
-                ))
+                    .strip_prefix("/workspaces/")
+                    .and_then(|rest| rest.split('/').next())
+                    .filter(|id| self.board.space(id).is_some())
+                {
+                    self.visit(format!("/workspaces/{id}/tasks/new"));
+                } else {
+                    self.popup = Some(Popup::New);
+                }
             }
-            "n" => self.popup = Some(Popup::New),
             _ => return,
         }
         cx.stop_propagation();
@@ -1052,17 +1058,15 @@ impl Desktop {
     }
 
     fn sync_guest(&mut self, w: &Window, cx: &mut Context<Self>) {
-        let profile = self.profile.clone();
-        if let Some(panel) = &self.guest {
-            if !self.panel || self.pending_file.is_some() {
+        if !self.panel || self.pending_file.is_some() {
+            if let Some(panel) = self.guest.take() {
                 self.connection.drafts.browser_open(false);
-                self.guest
-                    .take()
-                    .unwrap()
-                    .update(cx, |panel, cx| panel.close(cx));
-            } else {
-                panel.update(cx, |panel, cx| panel.session_changed(Some(&profile), cx));
+                panel.update(cx, |panel, cx| panel.close(cx));
             }
+        } else if let Some(panel) = &self.guest {
+            panel.update(cx, |panel, cx| {
+                panel.session_changed(Some(&self.profile), cx)
+            });
         }
         if self.panel
             && self.guest.is_none()
@@ -1080,8 +1084,9 @@ impl Desktop {
                         self.panel_url.take().unwrap_or_else(|| state.page.clone()),
                     )
                 });
-            let panel =
-                cx.new(|cx| guest::Panel::new(destination, root, profile, self.dark, w, cx));
+            let panel = cx.new(|cx| {
+                guest::Panel::new(destination, root, self.profile.clone(), self.dark, w, cx)
+            });
             if remember {
                 panel.update(cx, |p, _| p.restore_layout(state.width, state.full));
                 self.connection.drafts.browser_open(true);

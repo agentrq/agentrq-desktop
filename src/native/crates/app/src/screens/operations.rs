@@ -403,13 +403,12 @@ pub(crate) fn page(
         })
         .flatten();
     let id = path
-        .split(['?', '#'])
-        .next()
-        .unwrap()
+        .split_once(['?', '#'])
+        .map_or(path, |(route, _)| route)
         .trim_end_matches('/')
         .rsplit('/')
         .next()
-        .unwrap()
+        .unwrap_or_default()
         .to_owned();
     let view = w.use_keyed_state(format!("ops/{profile}/{path}"), cx, |w, cx| {
         let focus = cx.focus_handle();

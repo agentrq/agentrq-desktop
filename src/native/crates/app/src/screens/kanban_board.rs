@@ -341,6 +341,8 @@ async fn start_in_fork(
     .workspace
     .and_then(|w| w.id)
     .ok_or(Error::Invalid("Missing fork id"))?;
+    // Only progress is optional. Closing the popup drops the receiver, but
+    // the move and launch still need to finish and report their result.
     let _ = tx.send("Moving…").await;
     if let Err(e) = move_to(&api, &k, &fork).await {
         return Ok((fork, Err(("move the task into the fork", e))));
@@ -980,7 +982,9 @@ impl Desktop {
                     let mut draft = spin.picker.read(cx).draft.clone();
                     draft.mode.clear();
                     let panel = spin_picker(t, &spin.key, id.clone(), draft, p, cx);
-                    let spin = t.pages.board.spin.as_mut().unwrap();
+                    let Some(spin) = &mut t.pages.board.spin else {
+                        return;
+                    };
                     spin.picker = panel;
                     spin.consent.clear();
                     cx.notify()
@@ -1256,7 +1260,7 @@ impl Desktop {
         let d = picker.draft.clone();
         let machine = picker.machine.clone();
         let gateway = d.agent != "claude-code";
-        let field = |v: &String| (!v.is_empty()).then(|| v.clone());
+        let field = |v: &str| (!v.is_empty()).then(|| v.to_owned());
         let launch = r::LaunchAgent {
             machine_id: Some(machine.clone()),
             kind: Some(
@@ -1288,7 +1292,9 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let spin = self.pages.board.spin.as_mut().unwrap();
+        let Some(spin) = &mut self.pages.board.spin else {
+            return;
+        };
         spin.step = "Forking…";
         spin.error.clear();
         self.pages.board.busy = true;

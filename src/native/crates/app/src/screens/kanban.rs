@@ -7,9 +7,8 @@ use super::*;
 pub(super) fn compact_workspace(path: &str) -> String {
     let ws = base(path).trim_end_matches("/board");
     let chat = path
-        .split(['?', '#'])
-        .next()
-        .unwrap()
+        .split_once(['?', '#'])
+        .map_or(path, |(route, _)| route)
         .split_once("/chat/")
         .map_or(String::new(), |(_, id)| format!("/tasks/{id}"));
     format!("{ws}{chat}{}", suffix(path))
@@ -17,9 +16,8 @@ pub(super) fn compact_workspace(path: &str) -> String {
 fn narrow_target(path: &str) -> String {
     let prefix = base(path).trim_end_matches("/kanban");
     let task = path
-        .split(['?', '#'])
-        .next()
-        .unwrap()
+        .split_once(['?', '#'])
+        .map_or(path, |(route, _)| route)
         .split_once("/chat/")
         .map_or(String::new(), |(_, s)| format!("/{s}"));
     format!("{prefix}/tasks/active{task}{}", suffix(path))
