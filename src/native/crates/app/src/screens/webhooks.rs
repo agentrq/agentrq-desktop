@@ -30,6 +30,34 @@ fn notice(hook: &Value) -> &'static str {
         _ => "Off",
     }
 }
+/// The namespace an event type belongs to, as a subscription to all of it: `task.*`.
+fn namespace(event: &str) -> String {
+    format!("{}.*", event.split('.').next().unwrap_or_default())
+}
+/// The events to save: what the webhook already takes, changed only where the
+/// person ticked or unticked. A saved namespace (`task.*`) stands for its events,
+/// later ones too, and names this server no longer lists are kept.
+fn picked(saved: &[&str], types: &[&str], ticked: impl Fn(&str) -> Option<bool>) -> Vec<String> {
+    let whole: Vec<&str> = saved
+        .iter()
+        .copied()
+        .filter(|name| name.ends_with(".*") && ticked(name).unwrap_or(true))
+        .collect();
+    let named = saved
+        .iter()
+        .copied()
+        .filter(|name| !name.contains('*') && !types.contains(name));
+    whole
+        .iter()
+        .copied()
+        .chain(named)
+        .chain(types.iter().copied().filter(|name| {
+            !whole.contains(&namespace(name).as_str())
+                && ticked(name).unwrap_or(saved.contains(name))
+        }))
+        .map(str::to_owned)
+        .collect()
+}
 fn reveal(p: &mut Page, v: Value, _: &mut Ctx<Page>) {
     p.refresh();
     p.message.clear();
@@ -53,22 +81,37 @@ fn form(p: &mut Page, hook: &Value, cx: &mut Ctx<Page>) -> View {
         hook.is_null() || list(&hook["events"]).iter().any(|v| v == "*"),
     );
     b = b.child(p.toggle("*", "All events", all, cx));
-    let mut picked = Vec::new();
-    if all {
-        picked.push("*".to_owned())
+    let saved: Vec<&str> = list(&hook["events"]).iter().map(s).collect();
+    let types: Vec<&str> = list(&events["eventTypes"])
+        .iter()
+        .map(|t| s(&t["type"]))
+        .filter(|name| !matches!(*name, "webhook.tested" | "webhook.verification"))
+        .collect();
+    let events = if all {
+        vec!["*".to_owned()]
     } else {
-        for t in list(&events["eventTypes"]) {
-            let name = s(&t["type"]);
-            if matches!(name, "webhook.tested" | "webhook.verification") {
-                continue;
-            }
-            let on = p.checked(name, list(&hook["events"]).iter().any(|v| v == name));
-            b = b.child(p.toggle(name, name, on, cx));
-            if on {
-                picked.push(name.to_owned())
+        picked(&saved, &types, |name| {
+            p.choices.get(name).map(|v| v == "true")
+        })
+    };
+    if !all {
+        let whole: Vec<&&str> = saved.iter().filter(|name| name.ends_with(".*")).collect();
+        for &&name in &whole {
+            let on = p.checked(name, true);
+            let label = format!("Every {name} event, including ones added later");
+            b = b.child(p.toggle(name, &label, on, cx));
+        }
+        for name in types {
+            let group = namespace(name);
+            if events.contains(&group) {
+                b = b.child(p.help(format!("✓ {name} · included in {group}")));
+            } else {
+                let on = events.iter().any(|v| v == name);
+                b = b.child(p.toggle(name, name, on, cx));
             }
         }
     }
+    let picked = events;
     let id = s(&hook["id"]).to_owned();
     b.child(
         row()
@@ -309,6 +352,32 @@ pub(crate) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         s(&space["workspace"]["name"]),
         p.card().child(b),
     )
+}
+#[test]
+fn saved_namespaces_survive_an_edit() {
+    let types = [
+        "task.created",
+        "task.status",
+        "message.created",
+        "pano.changed",
+    ];
+    let untouched = |_: &str| None;
+    let saved = ["task.*", "pano.changed"];
+    assert_eq!(
+        picked(&saved, &types, untouched),
+        ["task.*", "pano.changed"]
+    );
+    // A namespace the server listed no events for, and an event it dropped, stay.
+    let old = ["preset.*", "session.gone"];
+    assert_eq!(picked(&old, &types, untouched), old);
+    let add = |name: &str| (name == "message.created").then_some(true);
+    assert_eq!(
+        picked(&saved, &types, add),
+        ["task.*", "message.created", "pano.changed"]
+    );
+    let drop = |name: &str| (name == "task.*").then_some(false);
+    assert_eq!(picked(&saved, &types, drop), ["pano.changed"]);
+    assert!(picked(&[], &types, untouched).is_empty());
 }
 #[test]
 fn replacement_warning() {
