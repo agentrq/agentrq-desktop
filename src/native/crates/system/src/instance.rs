@@ -99,11 +99,9 @@ pub fn primary(dir: &Path, url: Option<&str>, events: Events) -> io::Result<bool
         };
         for stream in listener.incoming().flatten() {
             let events = events.clone();
-            // A peer that sends nothing does not keep its thread.
-            let _ = stream.set_recv_timeout(Some(Duration::from_secs(5)));
             thread::spawn(move || {
-                let mut data = String::new();
-                if stream.take(8193).read_to_string(&mut data).is_ok() && data.len() <= 8192 {
+                // Ignore incomplete, oversized and malformed launches. Never log a deep link.
+                if let Ok(data) = read_launch(stream, Duration::from_secs(5)) {
                     if data.is_empty() {
                         events.reopen()
                     } else {
@@ -114,6 +112,57 @@ pub fn primary(dir: &Path, url: Option<&str>, events: Events) -> io::Result<bool
         }
     });
     Ok(true)
+}
+
+// Named pipes reject receive timeouts. Fall back to nonblocking reads so
+// an idle second instance cannot leave its forwarding thread parked forever.
+fn read_launch(stream: LocalSocketStream, timeout: Duration) -> io::Result<String> {
+    match stream.set_recv_timeout(Some(timeout)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => stream.set_nonblocking(true)?,
+        Err(e) => return Err(e),
+    }
+    let until = Instant::now() + timeout;
+    let mut input = stream.take(8193);
+    let mut data = Vec::new();
+    loop {
+        match input.read_to_end(&mut data) {
+            Ok(_) if data.len() > 8192 => return Err(io::ErrorKind::InvalidData.into()),
+            Ok(_) => return String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData.into()),
+            // PIPE_NOWAIT can report ERROR_NO_DATA directly.
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    || (cfg!(windows) && e.raw_os_error() == Some(232)) =>
+            {
+                if Instant::now() >= until {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[test]
+fn an_idle_forwarder_times_out_without_reopening_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = address(dir.path()).unwrap();
+    let listener = ListenerOptions::new()
+        .name(name.clone())
+        .create_sync()
+        .unwrap();
+    let peer = LocalSocketStream::connect(name).unwrap();
+    let stream = listener.accept().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = thread::spawn(move || {
+        tx.send(read_launch(stream, Duration::from_millis(50)))
+            .unwrap();
+    });
+    let result = rx.recv_timeout(Duration::from_secs(3));
+    drop(peer);
+    worker.join().unwrap();
+    assert_eq!(result.unwrap().unwrap_err().kind(), io::ErrorKind::TimedOut);
 }
 
 #[cfg(all(test, unix))]
