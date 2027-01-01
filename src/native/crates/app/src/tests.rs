@@ -924,9 +924,6 @@ fn click_task_button(cx: &mut gpui::VisualTestContext, label: &'static str) {
 #[gpui::test]
 fn each_task_menu_item_is_bound_to_the_right_row(cx: &mut TestAppContext) {
     use actions::Change;
-    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
-    cx.simulate_resize(size(px(1280.), px(860.)));
-    let rx = cx.update(|_, cx| app.update(cx, |d, _| d.connection.record_commands()));
     for (label, status, change) in [
         ("Open task", "notstarted", None),
         ("Edit", "notstarted", None),
@@ -942,9 +939,14 @@ fn each_task_menu_item_is_bound_to_the_right_row(cx: &mut TestAppContext) {
         ("Stop agent", "ongoing", Some(Change::Stop)),
         ("End turn", "ongoing", Some(Change::EndTurn)),
     ] {
+        // Start each action from the same queue. Move down must not inherit
+        // the window state left by Move up after replacing the rows.
+        let (app, cx) =
+            cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+        cx.simulate_resize(size(px(1280.), px(860.)));
+        let rx = cx.update(|_, cx| app.update(cx, |d, _| d.connection.record_commands()));
         let key = cx.update(|w, cx| {
             let key = app.update(cx, |d, cx| {
-                d.visit("/tasks/active".into());
                 d.board.tasks = (0..3)
                     .map(|i| {
                         let mut t = ongoing(&format!("Item {i}"), i as f64);
@@ -965,7 +967,7 @@ fn each_task_menu_item_is_bound_to_the_right_row(cx: &mut TestAppContext) {
         cx.update(|_, cx| {
             let d = app.read(cx);
             assert!(d.popup == Some(Popup::Task), "{label}");
-            assert_eq!(d.selected, key);
+            assert_eq!(d.selected, key, "{label}");
         });
         while rx.try_recv().is_ok() {}
         click_task_button(cx, label);
