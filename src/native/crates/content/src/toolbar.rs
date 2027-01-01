@@ -113,7 +113,7 @@ pub(crate) fn toolbar(
     if let Some(copied) = copied {
         copy = copy.then(move |cx| copied(cx));
     }
-    deferred(row.child(copy))
+    ui::Layer::Popup.wrap(row.child(copy))
 }
 
 #[cfg(test)]

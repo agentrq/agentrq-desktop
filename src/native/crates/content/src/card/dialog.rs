@@ -4,9 +4,7 @@
 
 use super::{Card, Status, V, View, edit, json, string, valid_date};
 use chrono::{Datelike, Duration, Months, NaiveDate, NaiveTime, Timelike};
-use gpui::{
-    App, Context, Entity, Subscription, Window, anchored, deferred, div, point, prelude::*, rgb,
-};
+use gpui::{App, Context, Entity, Subscription, Window, div, point, prelude::*, rgb};
 use std::{cell::RefCell, rc::Rc};
 use ui::forms::{Choice, Select, SelectKind, time_part};
 use ui::scale::px;
@@ -312,14 +310,15 @@ pub(super) fn layer(
         dialog.open = Some((overlay, body, sub));
     }
     let viewport = w.viewport_size();
-    Some(deferred(
-        anchored().position(point(px(0.), px(0.))).child(
+    Some(
+        ui::Layer::Dialog.at(
+            point(px(0.), px(0.)),
             div()
                 .w(viewport.width)
                 .h(viewport.height)
                 .child(dialog.open.as_ref()?.0.clone()),
         ),
-    ))
+    )
 }
 
 #[test]

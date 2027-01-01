@@ -12,6 +12,8 @@ pub mod fonts;
 pub mod gallery;
 pub mod headless;
 pub mod icons;
+mod layer;
+pub use layer::Layer;
 pub mod motion;
 pub mod picker;
 pub mod scale;

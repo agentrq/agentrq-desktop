@@ -456,9 +456,7 @@ fn card_menu(p: &Page, drag: &Rc<DragIssue>, cx: &Ctx<Page>) -> View {
         .absolute()
         .top(px(30.))
         .left(px(8.))
-        .child(gpui::deferred(
-            gpui::anchored().snap_to_window().child(menu),
-        ))
+        .child(ui::Layer::popup(menu))
 }
 #[test]
 fn team_board_move_keys_skip_the_current_status_and_wrap() {

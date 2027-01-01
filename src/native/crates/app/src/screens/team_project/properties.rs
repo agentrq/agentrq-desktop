@@ -348,11 +348,7 @@ pub(super) fn property_menu(
                 cx.stop_propagation()
             }
         }));
-    root.child(gpui::deferred(
-        gpui::anchored()
-            .snap_to_window_with_margin(px(8.))
-            .child(popup),
-    ))
+    root.child(ui::Layer::popup(popup))
 }
 
 #[test]

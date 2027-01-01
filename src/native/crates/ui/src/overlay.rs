@@ -603,12 +603,13 @@ impl Render for Overlay {
                 footer,
                 cx.listener(|v, _, w, cx| v.close(Outcome::Dismissed, w, cx)),
             );
-            return fade(
-                backdrop
-                    .p(px(16.))
-                    .child(dialog(card.max_w(px(448.)).child(inner))),
-            )
-            .into_any_element();
+            return crate::Layer::Confirmation
+                .wrap(fade(
+                    backdrop
+                        .p(px(16.))
+                        .child(dialog(card.max_w(px(448.)).child(inner))),
+                ))
+                .into_any_element();
         }
         let mut placement = None;
         card = match kind {
@@ -1014,7 +1015,12 @@ impl Render for Overlay {
                         ),
                 )
             });
-        match kind {
+        let layer = match kind {
+            Kind::Menu(_) => crate::Layer::Popup,
+            Kind::Permission | Kind::Confirm => crate::Layer::Confirmation,
+            _ => crate::Layer::Dialog,
+        };
+        let surface = match kind {
             Kind::Menu(_) => {
                 let area = placement.expect("menus have an anchor and a computed placement");
                 backdrop
@@ -1052,7 +1058,8 @@ impl Render for Overlay {
                 )))
                 .into_any_element()
             }
-        }
+        };
+        layer.wrap(surface).into_any_element()
     }
 }
 

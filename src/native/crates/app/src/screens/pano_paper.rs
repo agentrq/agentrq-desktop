@@ -165,7 +165,7 @@ impl RenderOnce for PaperCard {
         // Deferring a focused card moves its controls to the end of the tab
         // order mid-traversal and can strand focus before the window menu.
         if hovered && self.raise {
-            gpui::deferred(surface).into_any_element()
+            ui::Layer::Page.wrap(surface).into_any_element()
         } else {
             surface.into_any_element()
         }

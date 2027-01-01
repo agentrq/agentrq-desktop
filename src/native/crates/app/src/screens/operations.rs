@@ -1264,16 +1264,14 @@ impl Render for Ops {
                     cx.stop_propagation();
                 }))
                 .child(panel);
-            page = page.child(
-                deferred(anchored().position(point(px(0.), px(0.))).child(
-                    if self.demo && self.item["showPicker"] == true {
-                        backdrop.into_any_element()
-                    } else {
-                        ui::overlay::fade(backdrop).into_any_element()
-                    },
-                ))
-                .with_priority(2),
-            );
+            page = page.child(ui::Layer::Dialog.at(
+                point(px(0.), px(0.)),
+                if self.demo && self.item["showPicker"] == true {
+                    backdrop.into_any_element()
+                } else {
+                    ui::overlay::fade(backdrop).into_any_element()
+                },
+            ));
         }
         page
     }

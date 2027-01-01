@@ -238,7 +238,7 @@ impl RenderOnce for FocusHint {
                 .absolute()
                 .inset_0(),
             )
-            .child(gpui::deferred(tip.surface(w, true)).with_priority(100))
+            .child(crate::Layer::Tooltip.wrap(tip.surface(w, true)))
     }
 }
 

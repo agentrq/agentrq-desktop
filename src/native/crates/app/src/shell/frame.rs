@@ -529,29 +529,31 @@ impl Render for Desktop {
         );
         if let (Some(card), Some(focus)) = (work_confirmation, scope.as_ref()) {
             frame = frame.child(
-                column()
-                    .id("work-confirmation-layer")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .track_focus(focus)
-                    .items_center()
-                    .justify_center()
-                    .p(px(16.))
-                    .bg(rgba(0x10182899))
-                    .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
-                        if e.keystroke.key == "escape" {
+                ui::Layer::Confirmation.wrap(
+                    column()
+                        .id("work-confirmation-layer")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .track_focus(focus)
+                        .items_center()
+                        .justify_center()
+                        .p(px(16.))
+                        .bg(rgba(0x10182899))
+                        .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
+                            if e.keystroke.key == "escape" {
+                                t.cancel_work_confirmation();
+                                cx.notify()
+                            }
+                            cx.stop_propagation()
+                        }))
+                        .on_click(cx.listener(|t, _, _, cx| {
                             t.cancel_work_confirmation();
+                            cx.stop_propagation();
                             cx.notify()
-                        }
-                        cx.stop_propagation()
-                    }))
-                    .on_click(cx.listener(|t, _, _, cx| {
-                        t.cancel_work_confirmation();
-                        cx.stop_propagation();
-                        cx.notify()
-                    }))
-                    .child(card),
+                        }))
+                        .child(card),
+                ),
             );
         }
         frame = self.show_preview(frame, scope.as_ref(), width, height, p, cx);
@@ -569,9 +571,15 @@ impl Render for Desktop {
                     | Popup::Rename
                     | Popup::Move
             ) {
-                frame.child(ui::overlay::fade(layer))
+                let surface =
+                    if matches!(popup, Popup::RemoveProfile | Popup::Merge | Popup::Delete) {
+                        ui::Layer::Confirmation
+                    } else {
+                        ui::Layer::Dialog
+                    };
+                frame.child(surface.wrap(ui::overlay::fade(layer)))
             } else {
-                frame.child(layer)
+                frame.child(ui::Layer::Popup.wrap(layer))
             }
         }
         if let Some((path, _)) = &self.saved {

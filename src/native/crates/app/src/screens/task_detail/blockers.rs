@@ -555,12 +555,7 @@ impl Desktop {
                             cx.notify()
                         }))
                         .child(list);
-                    gpui::deferred(
-                        gpui::anchored()
-                            .offset(gpui::point(px(0.), px(22.)))
-                            .snap_to_window_with_margin(px(8.))
-                            .child(popup),
-                    )
+                    ui::Layer::offset(gpui::Anchor::TopLeft, gpui::point(px(0.), px(22.)), popup)
                 });
                 let toggle = button("wait-task", label, p, cx, move |t, w, cx| {
                     if t.blockers.take().is_none() {

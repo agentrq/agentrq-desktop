@@ -155,7 +155,7 @@ impl Desktop {
                         .font_weight(FontWeight::MEDIUM)
                         .line_clamp(2),
                     );
-                dot = dot.child(gpui::deferred(bubble).priority(2));
+                dot = dot.child(ui::Layer::Tooltip.wrap(bubble));
             }
             dots = dots.child(dot);
         }

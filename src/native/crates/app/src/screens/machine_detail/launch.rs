@@ -500,7 +500,7 @@ fn workspace_picker(o: &mut Ops, cx: &mut Cx) -> Div {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .child(deferred(menu).with_priority(2)),
+                    .child(ui::Layer::Popup.wrap(menu)),
             ),
     )
 }

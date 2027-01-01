@@ -428,19 +428,21 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
             );
         }
         if expanded {
-            mobile = mobile.child(gpui::deferred(
-                tabs.id("workspace-filters")
-                    .on_mouse_down_out(cx.listener(|t, _, _, cx| {
-                        t.work.set("filters", "false");
-                        cx.notify()
-                    }))
-                    .absolute()
-                    .top(px(40.))
-                    .left_0()
-                    .occlude()
-                    .shadow(theme::shadow_2xl())
-                    .border_color(rgb(if t.dark { p.rail } else { p.ink })),
-            ));
+            mobile = mobile.child(
+                ui::Layer::Popup.wrap(
+                    tabs.id("workspace-filters")
+                        .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+                            t.work.set("filters", "false");
+                            cx.notify()
+                        }))
+                        .absolute()
+                        .top(px(40.))
+                        .left_0()
+                        .occlude()
+                        .shadow(theme::shadow_2xl())
+                        .border_color(rgb(if t.dark { p.rail } else { p.ink })),
+                ),
+            );
         }
         tools = tools.child(mobile);
     }

@@ -1791,16 +1791,16 @@ fn task_tools(
                 }))
                 .child(options(t, &home, &target, data, original, p, cx));
             let right = opt == "On completion";
-            let anchored = gpui::anchored()
-                .anchor(if right {
+            let menu = ui::Layer::offset(
+                if right {
                     gpui::Anchor::BottomRight
                 } else {
                     gpui::Anchor::BottomLeft
-                })
-                .offset(gpui::point(px(if right { 28. } else { 0. }), px(-12.)))
-                .snap_to_window_with_margin(px(8.))
-                .child(popup);
-            toolbar = toolbar.child(div().relative().child(gpui::deferred(anchored)).child(item))
+                },
+                gpui::point(px(if right { 28. } else { 0. }), px(-12.)),
+                popup,
+            );
+            toolbar = toolbar.child(div().relative().child(menu).child(item))
         } else {
             toolbar = toolbar.child(item)
         }

@@ -411,12 +411,7 @@ impl Render for DateInput {
             .child(trigger)
             .when(self.open, |d| {
                 let below = point(self.anchor.left(), self.anchor.bottom() + px(4.));
-                d.child(deferred(
-                    anchored()
-                        .position(below)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(self.panel(cx)),
-                ))
+                d.child(crate::Layer::Popup.at(below, self.panel(cx)))
             })
     }
 }

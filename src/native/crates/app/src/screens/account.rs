@@ -497,16 +497,21 @@ impl Render for Page {
                     }
                 });
             if team_title.is_some() && !confirmation && !large_team_form {
-                overlay.absolute().inset_0().size_full().into_any_element()
+                ui::Layer::Dialog
+                    .wrap(overlay.absolute().inset_0().size_full())
+                    .into_any_element()
             } else {
                 // The confirmation covers the viewport even in a scrolled settings tab.
                 let size = window.viewport_size();
-                gpui::deferred(
-                    gpui::anchored()
-                        .position(gpui::point(px(0.), top))
-                        .child(overlay.w(size.width).h(size.height - top)),
+                (if confirmation {
+                    ui::Layer::Confirmation
+                } else {
+                    ui::Layer::Dialog
+                })
+                .at(
+                    gpui::point(px(0.), top),
+                    overlay.w(size.width).h(size.height - top),
                 )
-                .with_priority(2)
                 .into_any_element()
             }
         });

@@ -201,6 +201,6 @@ impl Editor {
                     .child(text(label, 13., 18., p.ink)),
             );
         }
-        deferred(anchored().position(pos).snap_to_window().child(menu))
+        crate::Layer::Popup.at(pos, menu)
     }
 }

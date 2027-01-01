@@ -35,7 +35,7 @@ impl Render for DesktopWindow {
                     .cached(gpui::StyleRefinement::default().size_full()),
             )
         };
-        frame.child(stack)
+        frame.child(ui::Layer::Toast.wrap(stack))
     }
 }
 

@@ -1397,15 +1397,7 @@ impl Render for Select {
                 }))
                 .when(search, |d| d.child(self.search.clone()))
                 .child(list);
-            root = root.child(
-                deferred(
-                    anchored()
-                        .position(area.origin)
-                        .snap_to_window()
-                        .child(panel),
-                )
-                .with_priority(4),
-            )
+            root = root.child(crate::Layer::Popup.at(area.origin, panel))
         }
         root
     }

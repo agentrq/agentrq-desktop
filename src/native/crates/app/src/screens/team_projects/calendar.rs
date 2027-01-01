@@ -358,9 +358,7 @@ fn date_control(
                     .child(p.help("Clear")),
                 ),
         );
-    body = body.child(gpui::deferred(
-        gpui::anchored().snap_to_window().child(popup),
-    ));
+    body = body.child(ui::Layer::popup(popup));
     body.capture_key_down(cx.listener(move |p, e: &KeyDownEvent, _, cx| {
         let k = e.keystroke.key.as_str();
         match k {

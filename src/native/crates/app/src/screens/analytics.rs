@@ -992,9 +992,7 @@ fn date_input(t: &Desktop, field: &'static str, p: Palette, cx: &Cx) -> Div {
                 .child(text("Clear", 12., 20., p.button)),
             ),
     );
-    body = body.child(gpui::deferred(
-        gpui::anchored().snap_to_window().child(popup),
-    ));
+    body = body.child(ui::Layer::popup(popup));
     body.capture_key_down(cx.listener(move |t, e: &gpui::KeyDownEvent, _, cx| {
         match e.keystroke.key.as_str() {
             "escape" => t.work.set("calendar", ""),

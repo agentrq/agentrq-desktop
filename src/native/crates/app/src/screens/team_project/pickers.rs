@@ -214,9 +214,7 @@ pub(super) fn filter_choice(
                 .child(p.help(name)),
             )
         }
-        menu = menu.child(gpui::deferred(
-            gpui::anchored().snap_to_window().child(panel),
-        ));
+        menu = menu.child(ui::Layer::popup(panel));
     }
     menu
 }

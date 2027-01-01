@@ -536,15 +536,7 @@ impl Render for TargetPicker {
             }))
             .when(search, |d| d.child(self.search.clone()))
             .child(list);
-        root = root.child(
-            deferred(
-                anchored()
-                    .position(area.origin)
-                    .snap_to_window()
-                    .child(menu),
-            )
-            .with_priority(3),
-        );
+        root = root.child(ui::Layer::Popup.at(area.origin, menu));
         root
     }
 }
