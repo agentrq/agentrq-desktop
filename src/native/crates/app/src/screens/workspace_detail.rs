@@ -148,10 +148,35 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
         "No agent is running here. Start one on your machine.",
         p,
     ));
+    let launchable =
+        |m: &Value| m["enabled"] == true && m["online"] == true && m["needsConfirmation"] != true;
+    if !machines.iter().any(launchable)
+        && let Some(held) = machines
+            .iter()
+            .find(|m| m["enabled"] == true && m["online"] == true && m["needsConfirmation"] == true)
+    {
+        let name = held["name"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .unwrap_or(string(held, "hostname"));
+        panel = panel
+            .child(text(
+                format!("Agent Offline. {name} waits to be confirmed."),
+                11.,
+                16.5,
+                0xe7000b,
+            ))
+            .child(link(
+                "Confirm the machine",
+                format!("/machines/{}", string(held, "id")),
+                p,
+                cx,
+            ));
+    }
     let mut options = actions();
     for m in machines {
         let key = string(m, "id");
-        if m["online"] == true && m["enabled"] != false && m["needsConfirmation"] != true {
+        if launchable(m) {
             options = options.child(choice(t, "machine", string(m, "name"), key, "", p, cx))
         } else {
             let why = if m["online"] != true {
@@ -171,7 +196,25 @@ fn launcher(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) ->
     }
     panel = panel.child(options.child(link("Machines", "/machines", p, cx)));
     let machine = t.work.get("machine").to_string();
-    if !machine.is_empty() {
+    if machines
+        .iter()
+        .any(|m| launchable(m) && string(m, "id") == machine)
+    {
+        if let Some(space) = t
+            .board
+            .space(id)
+            .filter(|s| !s.parent.is_empty() && s.directory.is_empty())
+        {
+            let note = t
+                .board
+                .space(&space.parent)
+                .filter(|s| !s.directory.is_empty())
+                .map_or_else(
+                    || "a folder will be made for this fork".into(),
+                    |s| format!("a folder will be made from {}", s.directory),
+                );
+            panel = panel.child(hint(format!("Runs in a folder of its own — {note}"), p));
+        }
         let ws = id.to_string();
         panel=panel.child(field_row(t,"Agent kind","",1,p,cx)).child(field_row(t,"Model","",1,p,cx))
         .child(chip("Start agent",true,p,cx,move|t,_,cx|{

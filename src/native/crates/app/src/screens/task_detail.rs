@@ -296,6 +296,7 @@ impl Desktop {
         }
         if !thread.ticking
             && (asking
+                || thread.silence.is_some()
                 || thread.messages.iter().any(|m| {
                     crate::questions::deadline(m)
                         .is_some_and(|at| at > chrono::Utc::now().timestamp_millis())
@@ -315,6 +316,13 @@ impl Desktop {
                 let _ = app.update(cx, |d, cx| {
                     if let Some(t) = d.threads.get_mut(&k) {
                         t.ticking = false;
+                        if t.restart.is_none()
+                            && t.confirming.is_none()
+                            && t.session_action.is_none()
+                            && t.silence.as_ref().is_some_and(|s| !s.session.is_empty())
+                        {
+                            t.silence = None;
+                        }
                         if Key::from_path(&d.path).as_ref() == Some(&k) {
                             cx.notify();
                         }
@@ -482,9 +490,11 @@ impl Desktop {
             );
         // Index zero carries the task description. Keep it out of the scrolling
         // replies while preserving the feed indices used by reactions and pins.
+        let notice = self.no_answer(&key, p, cx);
         let header = column()
             .flex_none()
             .child(header)
+            .children(notice)
             .child(self.message(&key, 0, p, narrow, false, w, cx));
         let width = ui::scale::units(w.viewport_size().width);
         let compact_composer =
@@ -1034,19 +1044,74 @@ impl Desktop {
                         )
                     }),
             );
-            if replies.can_send
-                && m.waiting
-                && self.connection.team_id.is_empty()
-                && !self.board.task(key).is_some_and(|t| t.human)
-            {
+            if m.waiting {
+                let working = thread.chat.queue.working;
+                let allowed = self.connection.team_id.is_empty()
+                    && self.board.space(&key.space).is_some()
+                    && self.board.task(key).is_some_and(|t| !t.human);
                 let k = key.clone();
                 let mid = m.id.clone();
-                block = block.child(
-                    button(format!("deliver-{i}"), "Send now", p, cx, move |t, _, _| {
-                        t.dispatch(Command::Change(k.clone(), Change::Deliver(mid.clone())))
-                    })
-                    .child("Send now"),
-                )
+                let mut notice = row()
+                    .gap(px(8.))
+                    .mt(px(12.))
+                    .pt(px(12.))
+                    .border_t_1()
+                    .border_color(rgb(p.rail))
+                    .justify_end()
+                    .child(text(
+                        if working {
+                            "Not delivered · send it when the agent finishes"
+                        } else {
+                            "Not delivered"
+                        },
+                        10.,
+                        15.,
+                        p.quiet,
+                    ));
+                if allowed {
+                    notice = notice.child(ui::forms::Action::Primary.render(
+                        format!("deliver-{i}"),
+                        "Send",
+                        p,
+                        working || thread.delivering,
+                        cx.listener(move |t, _, _, cx| {
+                            let Some(thread) = t.threads.get_mut(&k) else {
+                                return;
+                            };
+                            if thread.delivering || thread.chat.queue.working || t.demo {
+                                return;
+                            }
+                            thread.delivering = true;
+                            let mid_copy = mid.clone();
+                            let (request, done, id) = (k.clone(), k.clone(), mid.clone());
+                            boards::run(
+                                t.profile.clone(),
+                                cx,
+                                move |api| async move {
+                                    actions::submit(&api, &request, Change::Deliver(id)).await
+                                },
+                                move |t, result, _| {
+                                    if let Some(thread) = t.threads.get_mut(&done) {
+                                        thread.delivering = false;
+                                        if result.is_ok()
+                                            && let Some(m) = thread
+                                                .messages
+                                                .iter_mut()
+                                                .find(|m| m.id == mid_copy)
+                                        {
+                                            m.waiting = false;
+                                        }
+                                    }
+                                    if let Err(e) = result {
+                                        t.toast = Some(e.to_string())
+                                    }
+                                },
+                            );
+                            cx.notify()
+                        }),
+                    ));
+                }
+                block = block.child(notice)
             }
         }
         if raw {
@@ -1348,7 +1413,10 @@ impl Desktop {
             .map(|s| s.effort.as_str())
             .or_else(|| live.map(|a| a.effort.as_str()))
             .unwrap_or_default();
-        let chip_label = [if model.is_empty() { name } else { model }, effort]
+        let model_name = live
+            .and_then(|a| a.models.iter().find(|(id, _)| id == model))
+            .map_or(model, |(_, s)| s.as_str());
+        let chip_label = [if model.is_empty() { name } else { model_name }, effort]
             .into_iter()
             .filter(|v| !v.is_empty())
             .collect::<Vec<_>>()
@@ -1406,13 +1474,11 @@ impl Desktop {
         .font_weight(FontWeight::BOLD)
         .rounded(px(3.))
         .bg(rgb(if self.dark { p.rail } else { p.line }));
-        let picker = button(
-            "pick-agent",
-            "Choose agent, model and effort",
-            p,
-            cx,
-            |t, _, _| t.pick_agent(),
-        )
+        let tip = format!("{name} · {chip_label}");
+        let picker = button("pick-agent", "Model and effort", p, cx, |t, _, _| {
+            t.pick_agent()
+        })
+        .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone(), p)).into())
         .rounded(px(4.))
         .h(px(24.))
         .px(px(5.))
@@ -2374,5 +2440,183 @@ fn timeline(m: &Message, p: Palette, narrow: bool, clock: AccountClock) -> Div {
             .gap(px(4.))
             .child(total)
             .child(line.flex_none())
+    }
+}
+
+fn unanswered(board: &Board, key: &Key) -> Option<Silence> {
+    let space = board.space(&key.space)?;
+    let task = board.task(key)?;
+    let silence = space.silence.as_ref()?;
+    (space.connected && task.status == "ongoing" && !task.human && silence.tasks.contains(&key.id))
+        .then(|| silence.clone())
+}
+#[test]
+fn silence_only_applies_to_the_named_active_agent_task() {
+    let mut b = Board::demo();
+    let key = b.tasks[0].key.clone();
+    b.spaces[0].silence = Some(Silence {
+        session: "session".into(),
+        ..Default::default()
+    });
+    assert!(unanswered(&b, &key).is_none());
+    b.spaces[0]
+        .silence
+        .as_mut()
+        .unwrap()
+        .tasks
+        .push(key.id.clone());
+    assert!(unanswered(&b, &key).is_some());
+    b.tasks[0].human = true;
+    assert!(unanswered(&b, &key).is_none());
+    b.tasks[0].human = false;
+    b.spaces[0].connected = false;
+    assert!(unanswered(&b, &key).is_none());
+}
+impl Desktop {
+    fn no_answer(&mut self, key: &Key, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        use client::routes as r;
+        let current = if self.team().is_empty() {
+            unanswered(&self.board, key)
+        } else {
+            None
+        };
+        let state = self.threads.get_mut(key)?;
+        if state.silence != current {
+            state.silence = current.clone();
+            state.restart = None;
+            state.confirming = None;
+            state.session_action = None;
+            if let Some(check) = current.clone() {
+                if !check.session.is_empty() && !self.demo {
+                    let session = check.session;
+                    let k = key.clone();
+                    let expected = current.clone();
+                    boards::run(
+                        self.profile.clone(),
+                        cx,
+                        move |api| async move { r::get_sessions_id(&session).send(&api).await },
+                        move |t, result, _| {
+                            if let Some(state) = t.threads.get_mut(&k)
+                                && state.silence == expected
+                                && let Ok(reply) = result
+                                && let Some(session) = reply.session
+                                && session.id.as_ref() == expected.as_ref().map(|v| &v.session)
+                                && session.workspace_id.as_ref() == Some(&k.space)
+                                && session.machine_id.is_some_and(|s| !s.is_empty())
+                                && session.kind.is_some_and(|s| !s.is_empty())
+                            {
+                                state.restart = Some(r::TerminalSize {
+                                    rows: session.rows,
+                                    cols: session.cols,
+                                    ..Default::default()
+                                });
+                            }
+                        },
+                    );
+                }
+            }
+        }
+        let silence = current?;
+        let mins = (chrono::Utc::now().timestamp() - silence.since).max(0) / 60;
+        let busy = state.session_action.is_some();
+        let mut notice = row()
+            .gap(px(12.))
+            .flex_wrap()
+            .px(px(16.))
+            .py(px(8.))
+            .bg(rgb(if self.dark { 0x352808 } else { 0xfefce8 }))
+            .child(text(
+                if state.session_action == Some("Start again") {
+                    "Starting again…".into()
+                } else {
+                    format!("No answer for {mins} minutes")
+                },
+                11.,
+                16.5,
+                if self.dark { 0xfdc700 } else { 0xa65f00 },
+            ));
+        if let Some(action) = state.confirming {
+            let k = key.clone();
+            notice=notice.child(text(if action=="Start again"{"This agent stops now and starts again as a new session. Whatever it is doing is cut off, and its terminal is not kept. The task and its messages are kept; what the agent had in its head is not."}else{"This agent stops now. Whatever it is doing is cut off, and its terminal is not kept."},12.,18.,p.button))
+                .child(button("cancel-session","Cancel",p,cx,move|t,_,_|if let Some(thread)=t.threads.get_mut(&k){thread.confirming=None}).child("Cancel"));
+        }
+        for action in ["Interrupt (Esc)", "Stop", "Start again"] {
+            if state.confirming.is_some_and(|a| a != action) {
+                continue;
+            }
+            let k = key.clone();
+            let expected = silence.clone();
+            let disabled = busy
+                || silence.session.is_empty()
+                || action == "Start again" && state.restart.is_none();
+            notice = notice.child(ui::forms::Action::Secondary.render(
+                format!("no-answer-{action}"),
+                action,
+                p,
+                disabled,
+                cx.listener(move |t, _, _, cx| {
+                    if unanswered(&t.board, &k).as_ref() != Some(&expected) || !t.team().is_empty()
+                    {
+                        return;
+                    }
+                    let Some(thread) = t.threads.get_mut(&k) else {
+                        return;
+                    };
+                    if thread.session_action.is_some() || thread.silence.as_ref() != Some(&expected)
+                    {
+                        return;
+                    }
+                    if action != "Interrupt (Esc)" && thread.confirming != Some(action) {
+                        thread.confirming = Some(action);
+                        cx.notify();
+                        return;
+                    }
+                    thread.confirming = None;
+                    thread.session_action = Some(action);
+                    let size = thread.restart.clone();
+                    let session = expected.session.clone();
+                    let done = k.clone();
+                    let check = expected.clone();
+                    boards::run(
+                        t.profile.clone(),
+                        cx,
+                        move |api| async move {
+                            match action {
+                                "Stop" => {
+                                    r::delete_sessions_id(&session).send(&api).await?;
+                                    Ok("Asked the machine to stop this agent")
+                                }
+                                "Start again" => {
+                                    r::post_sessions_id_restart(
+                                        &session,
+                                        &size.ok_or(client::api::Error::Invalid(
+                                            "Missing session",
+                                        ))?,
+                                    )
+                                    .send(&api)
+                                    .await?;
+                                    Ok("Agent started again")
+                                }
+                                _ => {
+                                    r::post_sessions_id_interrupt(&session).send(&api).await?;
+                                    Ok("Asked the machine to send Esc")
+                                }
+                            }
+                        },
+                        move |t, result, _| {
+                            if let Some(thread) = t.threads.get_mut(&done)
+                                && thread.silence.as_ref() == Some(&check)
+                            {
+                                thread.session_action = None
+                            }
+                            t.toast =
+                                Some(result.map(String::from).unwrap_or_else(|e| e.to_string()));
+                        },
+                    );
+                    cx.notify()
+                }),
+            ));
+        }
+        Some(notice)
     }
 }

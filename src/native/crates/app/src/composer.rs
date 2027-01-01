@@ -120,6 +120,11 @@ impl Desktop {
                 }
                 menu = menu.child(caps(label, p.quiet));
                 for (id, name) in options {
+                    let tip = if label == "Effort" {
+                        a.effort_help.get(id).cloned()
+                    } else {
+                        Some(name.clone())
+                    };
                     let active = if selected.is_empty() {
                         live == id
                     } else {
@@ -140,12 +145,19 @@ impl Desktop {
                                 }
                             },
                         )
+                        .when_some(tip, |d, tip| {
+                            d.tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone(), p)).into())
+                        })
                         .p(px(6.))
                         .when(active, |d| d.bg(rgb(p.line)))
                         .child(text(name.clone(), 13., 18., p.ink)),
                     );
                 }
             }
+        }
+        if current == "claude-code" && self.pick.agent == current {
+            menu=menu.child(text("Typed into Claude Code's terminal as /model or /effort, which it also saves as its default. Mid-turn it may ask you to confirm there:",11.,16.5,p.quiet))
+                .child(button("agent-terminal","open its terminal",p,cx,move|t,_,cx|{t.apply_pick(cx);t.open_terminal(&k)}).child(text("open its terminal",11.,16.5,p.button).underline()));
         }
         if current != self.pick.agent {
             menu = menu.child(text(

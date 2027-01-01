@@ -313,9 +313,13 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
             };
             menu = menu.child(hint(hint_text, p));
         }
+        let more = hits.len().saturating_sub(50);
         for (name, host) in hits.into_iter().take(50) {
             menu = menu.child(chip(
-                format!("{host} · {name}"),
+                format!(
+                    "{} · {name}",
+                    if host == "gitlab" { "GitLab" } else { "GitHub" }
+                ),
                 false,
                 p,
                 cx,
@@ -328,6 +332,12 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
             ));
         }
         d = d.child(menu);
+        if more > 0 {
+            d = d.child(hint(
+                format!("{more} more. Keep typing to narrow the list."),
+                p,
+            ));
+        }
     }
     let branch = string(data, "branch");
     d=d.child(field_row(t,"Branch",if branch=="agentrq"{""}else{branch},1,p,cx))

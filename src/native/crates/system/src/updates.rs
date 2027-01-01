@@ -406,7 +406,10 @@ fn check(window: &mut gpui::Window, cx: &mut gpui::App, automatic: bool) {
                     return Ok("");
                 }
                 quiet = false;
-                let question = format!("Download and install AgentRQ {}?", package.version);
+                let question = format!(
+                    "A new version of AgentRQ is available. Download and install AgentRQ {}?",
+                    package.version
+                );
                 let answer = cx
                     .update(|w, cx| {
                         w.prompt(

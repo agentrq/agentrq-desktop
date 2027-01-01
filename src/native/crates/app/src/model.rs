@@ -48,6 +48,7 @@ pub struct Agent {
     pub alias: String,
     pub models: Vec<(String, String)>,
     pub efforts: Vec<(String, String)>,
+    pub effort_help: std::collections::HashMap<String, String>,
     pub model: String,
     pub effort: String,
 }
@@ -87,8 +88,16 @@ impl Space {
         }
     }
 }
+#[derive(Clone, PartialEq, Default)]
+pub struct Silence {
+    pub since: i64,
+    pub session: String,
+    pub tasks: Vec<String>,
+}
+
 #[derive(Clone, Default)]
 pub struct Space {
+    pub silence: Option<Silence>,
     pub send_delay: u64,
     pub overview: Option<Overview>,
     pub supports_stop: bool,
@@ -120,6 +129,7 @@ pub struct Task {
     pub key: Key,
     pub title: String,
     pub status: String,
+    pub waiting_on: i64,
     pub owner: String,
     pub age: String,
     pub pending: bool,
@@ -185,6 +195,11 @@ pub struct Thread {
     pub skills: Vec<String>,
     pub body_folded: bool,
     pub ticking: bool,
+    pub delivering: bool,
+    pub silence: Option<Silence>,
+    pub restart: Option<client::routes::TerminalSize>,
+    pub session_action: Option<&'static str>,
+    pub confirming: Option<&'static str>,
     pub raw: std::collections::HashSet<String>,
     pub inspected: Option<String>,
     pub following: bool,
@@ -211,6 +226,11 @@ impl Default for Thread {
             skills: vec![],
             body_folded: false,
             ticking: false,
+            delivering: false,
+            silence: None,
+            restart: None,
+            session_action: None,
+            confirming: None,
             raw: Default::default(),
             inspected: None,
             following: false,

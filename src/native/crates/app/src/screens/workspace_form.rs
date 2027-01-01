@@ -184,6 +184,11 @@ pub(super) fn templates(t: &mut Desktop, initial: &str, p: Palette, cx: &mut Cx)
             chip(format!("‹  {label}"), false, p, cx, |t, _, _| {
                 t.work.set("category", "all")
             })
+            .aria_label("Back to all categories")
+            .tooltip(move |_, cx| {
+                cx.new(|_| Tooltip("Back to all categories".into(), p))
+                    .into()
+            })
             .border_0(),
         );
         for &(name, mission) in items {

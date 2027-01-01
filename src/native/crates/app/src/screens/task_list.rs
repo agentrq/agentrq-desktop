@@ -557,9 +557,23 @@ impl Desktop {
                                 .min_w_0()
                                 .truncate(),
                         )
+                        .when_some(blocker_hint(task), |d, tip| {
+                            d.child(
+                                text(format!("Waiting on {}", task.waiting_on), 10., 15., p.quiet)
+                                    .id("waiting-on")
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| Tooltip(tip.clone(), p)).into()
+                                    }),
+                            )
+                        })
                         .when(!this.team().is_empty(), |d| {
+                            let owner = task.owner.clone();
                             d.child(
                                 row()
+                                    .id("owner")
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| Tooltip(owner.clone(), p)).into()
+                                    })
                                     .flex_none()
                                     .gap(px(4.))
                                     .child(ui::rows::avatar(&task.owner, p, 16., None))
@@ -861,3 +875,31 @@ pub(super) const VIEWS: [(&str, &str); 6] = [
         r#"<path stroke-width="2" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z"/>"#,
     ),
 ];
+
+fn blocker_hint(t: &Task) -> Option<String> {
+    if !matches!(t.status.as_str(), "notstarted" | "cron" | "paused") || t.waiting_on <= 0 {
+        return None;
+    }
+    Some(if t.waiting_on == 1 {
+        "No agent is given it until the task it waits on is completed".to_owned()
+    } else {
+        format!(
+            "No agent is given it until the {} tasks it waits on are completed",
+            t.waiting_on
+        )
+    })
+}
+#[test]
+fn only_waitable_tasks_show_blockers() {
+    let mut t = Task {
+        status: "cron".into(),
+        ..Default::default()
+    };
+    assert_eq!(blocker_hint(&t), None);
+    t.waiting_on = 1;
+    assert!(blocker_hint(&t).unwrap().ends_with("is completed"));
+    t.waiting_on = 2;
+    assert!(blocker_hint(&t).unwrap().contains("2 tasks"));
+    t.status = "completed".into();
+    assert_eq!(blocker_hint(&t), None);
+}

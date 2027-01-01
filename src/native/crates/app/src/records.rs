@@ -81,10 +81,16 @@ pub fn summary(t: api::Task) -> Option<Task> {
             .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
             .map(|stamp| relative(chrono::Utc::now().timestamp() - stamp.timestamp()))
             .unwrap_or_default(),
+        waiting_on: t.waiting_on.unwrap_or_default(),
         owner: t
             .additional
             .get("owner")
-            .and_then(|v| v["name"].as_str())
+            .and_then(|v| {
+                v["name"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| v["email"].as_str())
+            })
             .unwrap_or_default()
             .to_owned(),
     })
@@ -154,6 +160,15 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         agents.extend(agent(&entry));
     }
     Some(Space {
+        silence: w
+            .no_answer_since
+            .as_deref()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|since| Silence {
+                since: since.timestamp(),
+                session: w.no_answer_session_id.unwrap_or_default(),
+                tasks: w.no_answer_task_ids.unwrap_or_default(),
+            }),
         send_delay: w.input_send_delay_seconds.unwrap_or_default().max(0) as u64,
         overview: None,
         supports_stop: w.agent_supports_stop.unwrap_or(false),
@@ -204,6 +219,12 @@ fn agent(v: &Value) -> Option<Agent> {
             .into(),
         models: options(&v["models"], "models"),
         efforts: options(&v["effort"], "efforts"),
+        effort_help: v["effort"]["efforts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|o| Some((o["id"].as_str()?.into(), o["description"].as_str()?.into())))
+            .collect(),
         model: v["models"]["currentModel"]
             .as_str()
             .unwrap_or_default()
