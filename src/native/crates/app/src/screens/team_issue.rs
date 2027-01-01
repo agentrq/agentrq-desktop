@@ -518,7 +518,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             return dialog(p, "Add a link", body, cx);
         }
         "work" => b = b.child(work(p, issue, cx)),
-        "edit" => b = b.child(issue_form(p, issue.clone(), cx)),
+        "edit" | "describe" => b = b.child(issue_form(p, issue.clone(), cx)),
         "sub" => {
             b = b.child(issue_form(
                 p,
@@ -530,7 +530,11 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             let panel = properties_panel(p, &data, cx);
             b = col()
                 .gap(px(12.))
-                .child(document(p, &issue["description"], cx))
+                .child(if s(&issue["description"]).is_empty() {
+                    secondary(p, "+ Add a description", "describe", cx)
+                } else {
+                    document(p, &issue["description"], cx)
+                })
                 .child(dependencies(p, &data, "subIssues", cx).mt(px(30.)))
                 .child(section_title(p, "Worked on by", list(&data["tasks"]).len()).mt(px(28.)));
             if list(&data["tasks"]).is_empty() {
@@ -671,7 +675,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     )
                 }))
             }
-            b = if p.compact {
+            b = if p.project_layout != Layout::Columns {
                 col().gap(px(32.)).child(panel).child(b)
             } else {
                 div()
@@ -683,10 +687,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         }
     }
     match p.mode.as_str() {
-        "edit" => dialog(p, "Edit issue", b, cx),
+        "edit" | "describe" => dialog(p, "Edit issue", b, cx),
         "sub" => dialog(p, "New sub-issue", b, cx),
         "work" => dialog(p, "Work on it in my workspace", b, cx),
-        _ => p.with_header(header, b),
+        _ => project_page(p, header, b, cx),
     }
 }
 use gpui::{FontWeight, div, rgb};
@@ -754,17 +758,19 @@ fn history_names_work_and_changes() {
 }
 fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
     let i = &data["issue"];
-    let mut out = col().gap(px(2.)).when(!p.compact, |d| {
-        d.w(px(288.))
-            .pl(px(24.))
-            .border_l_1()
-            .border_color(rgb(if p.dark { p.p.line } else { 0xf3f4f6 }))
-            .child(
-                line("Properties", 12., 16., p.p.ink)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .mb(px(6.)),
-            )
-    });
+    let mut out = col()
+        .gap(px(2.))
+        .when(p.project_layout == Layout::Columns, |d| {
+            d.w(px(288.))
+                .pl(px(24.))
+                .border_l_1()
+                .border_color(rgb(if p.dark { p.p.line } else { 0xf3f4f6 }))
+                .child(
+                    line("Properties", 12., 16., p.p.ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .mb(px(6.)),
+                )
+        });
     for (key, name, display) in [
         ("assignee", "Assignee", s(&i["assignee"]["name"]).to_owned()),
         ("status", "Status", label(s(&i["status"]))),
@@ -794,7 +800,7 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             ),
         ),
     ] {
-        if p.compact && key == "created" {
+        if p.project_layout != Layout::Columns && key == "created" {
             continue;
         }
         let dependency = matches!(key, "blockedBy" | "blocks");
@@ -805,7 +811,7 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 "assignee" => "Unassigned",
                 "milestoneId" => "No milestone",
                 "created" => "·",
-                "dueDate" => "Set date",
+                "dueDate" => "No due date",
                 _ => "+  Add",
             }
             .into()

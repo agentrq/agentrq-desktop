@@ -2207,6 +2207,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 ),
         );
     }
+    project_page(p, header, b, cx)
+}
+
+pub(super) fn project_page(p: &Page, header: View, b: View, cx: &Ctx<Page>) -> View {
     let page = cx.weak_entity();
     p.with_header(header, b)
         .on_children_prepainted(move |children, _, cx| {

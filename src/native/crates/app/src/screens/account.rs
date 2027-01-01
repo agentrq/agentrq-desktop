@@ -312,6 +312,9 @@ impl Render for Page {
                 let prev = window.focused(cx);
                 let handle = cx.focus_handle();
                 let field = team_title.filter(|_| !confirmation).and_then(|_| {
+                    if self.mode == "describe" {
+                        return self.fields.get("description");
+                    }
                     ["name", "title", "find-doc", "url", "body"]
                         .iter()
                         .find_map(|k| self.fields.get(*k))
