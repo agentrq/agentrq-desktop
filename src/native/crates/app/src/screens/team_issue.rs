@@ -494,7 +494,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     p.help(
                         "No one yet. Use Work on it above, and your workspace's agent picks it up.",
                     )
-                    .mt(px(8.)),
+                    .text_size(px(11.8))
+                    .mt(px(10.)),
                 );
             }
             let mut tasks = list(&data["tasks"]).iter().collect::<Vec<_>>();
@@ -546,7 +547,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     ),
                 );
             }
-            b = b.child(links(p, &data, true, cx).mt(px(36.)));
+            b = b.child(links(p, &data, true, cx).mt(px(34.)));
             let Some(history) = p.read(
                 "history",
                 json!({"activities":[{"id":"a1","actor":{"name":"Kai Patel"},"action":"created","createdAt":"2027-01-01T01:10:00Z"}]}),
@@ -573,12 +574,23 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                 .when(a["actor"].is_object(), |d| {
                                     d.child(p.avatar(&a["actor"], 16., cx))
                                 })
-                                .child(p.help(format!(
-                                    "{} · {} {}",
-                                    s(&a["actor"]["name"]),
-                                    history_phrase(a),
-                                    moment(s(&a["createdAt"]))
-                                )))
+                                .flex_nowrap()
+                                .w_full()
+                                .child(
+                                    line(s(&a["actor"]["name"]).to_owned(), 12., 16., p.p.ink)
+                                        .font_weight(FontWeight::MEDIUM),
+                                )
+                                .child(p.help(history_phrase(a)).flex_1().min_w_0().truncate())
+                                .child(line(
+                                    moment(
+                                        s(&a["createdAt"]),
+                                        cx.try_global::<crate::shell::AccountClock>()
+                                            .is_some_and(|clock| clock.0),
+                                    ),
+                                    11.,
+                                    16.,
+                                    p.p.muted,
+                                ))
                                 .into_any_element()
                         }),
                 );
@@ -616,11 +628,15 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
 }
 use gpui::{FontWeight, div, rgb};
 
-fn moment(raw: &str) -> String {
+fn moment(raw: &str, clock24: bool) -> String {
     chrono::DateTime::parse_from_rfc3339(raw)
         .map(|t| {
             t.with_timezone(&chrono::Local)
-                .format("%b %-d, %Y, %H:%M")
+                .format(if clock24 {
+                    "%b %-d, %H:%M"
+                } else {
+                    "%b %-d, %I:%M %p"
+                })
                 .to_string()
         })
         .unwrap_or_default()
@@ -658,8 +674,9 @@ fn history_phrase(a: &Value) -> String {
 }
 #[test]
 fn history_names_work_and_changes() {
-    assert!(moment("invalid").is_empty());
-    assert!(!moment("2027-01-01T00:00:00Z").is_empty());
+    assert!(moment("invalid", false).is_empty());
+    assert!(moment("2027-01-01T00:00:00Z", false).ends_with("M"));
+    assert!(!moment("2027-01-01T00:00:00Z", true).is_empty());
     for (action, to, phrase) in [
         ("created", "", "created the issue"),
         ("assigneeChanged", "", "removed the assignee"),

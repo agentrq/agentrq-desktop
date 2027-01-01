@@ -702,7 +702,7 @@ fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
             .p(px(12.))
             .rounded(px(12.))
             .bg(rgb(if p.dark { 0x27272a } else { 0xf4f4f5 }))
-            .child(meta.min_h(px(16.)))
+            .child(meta.min_h(px(16.)).mb(px(2.)))
             .child(title_line)
             .child(end.w_full().min_h(px(16.)))
             .cursor_grab()
@@ -858,7 +858,7 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             control(p, key, name, cx, move |p, _| {
                 p.choices.insert("filter:view".into(), key.into());
             })
-            .px(px(20.))
+            .px(px(22.))
             .h(px(24.))
             .when(active, |d| {
                 d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
@@ -1175,7 +1175,7 @@ fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> Vi
     ] {
         tabs = tabs.child(
             control(p, title, title, cx, move |p, cx| p.go(&url, cx))
-                .px(px(20.))
+                .px(px(19.))
                 .h(px(28.))
                 .when(active, |d| {
                     d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
@@ -1330,7 +1330,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         b = issues(p, &data, cx);
     } else {
         let left = col()
-            .gap(px(16.))
+            .gap(px(10.))
             .min_w_0()
             .when(!s(&project["summary"]).is_empty(), |d| {
                 d.child(line(s(&project["summary"]).to_owned(), 16., 24., p.p.ink))
@@ -1342,7 +1342,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 s(&project["summary"]).is_empty() && s(&project["description"]).is_empty(),
                 |d| d.child(secondary(p, "+ Add a description", "edit", cx)),
             )
-            .child(milestones(p, &data, cx).mt(px(16.)));
+            .child(milestones(p, &data, cx).mt(px(22.)));
         b = b
             .child(progress(p, project, cx))
             .child(section_title(p, "Working on it", list(&data["workspaces"]).len()).mt(px(20.)));

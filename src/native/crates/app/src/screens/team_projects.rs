@@ -475,7 +475,7 @@ pub(super) fn header_action(
         .tooltip(ui::tooltip::title(title.to_string()))
         .size(px(24.))
         .justify_center()
-        .opacity(if p.small { 1. } else { 0. })
+        .opacity(0.)
         .group_hover(group, |d| d.opacity(1.))
         .focus_visible(|d| d.opacity(1.))
         .child(icon(svg, 16., p.p.quiet))
@@ -630,6 +630,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .rounded(px(4.))
                 .bg(rgb(if p.dark { 0xffffff } else { 0x101828 }))
                 .shadow(ui::theme::shadow_sm())
+                .when(!p.small, |d| d.w(px(130.)).justify_center())
                 .child(icon(ui::icons::ADD, 16., p.p.stage))
                 .when(!p.small, |d| {
                     d.child(ui::rows::tracked(
@@ -710,7 +711,8 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 }))
                 .rounded(px(6.))
                 .when(active, |d| {
-                    d.bg(rgb(p.p.stage)).shadow(ui::theme::shadow_sm())
+                    d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
+                        .shadow(ui::theme::shadow_sm())
                 })
                 .child(
                     line(label, 10., 15., if active { p.p.ink } else { p.p.quiet })
@@ -729,6 +731,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .items_center()
                 .gap(px(8.))
                 .px(px(10.))
+                .bg(rgb(p.p.stage))
                 .w(px(if wide { 224. } else { 144. }))
                 .h(px(32.))
                 .border_1()
@@ -981,7 +984,15 @@ pub(super) fn secondary(p: &Page, title: &str, mode: &str, cx: &Ctx<Page>) -> Vi
             p.set_mode(&target)
         })
         .h(px(32.))
-        .child(line(title.to_owned(), 12., 16., p.p.quiet)),
+        .when(title.starts_with('+'), |d| {
+            d.child(icon(ui::icons::ADD, 14., p.p.quiet))
+        })
+        .child(line(
+            title.trim_start_matches('+').trim().to_owned(),
+            12.,
+            16.,
+            p.p.quiet,
+        )),
     )
 }
 pub(super) fn section_title(p: &Page, title: &str, count: usize) -> View {
