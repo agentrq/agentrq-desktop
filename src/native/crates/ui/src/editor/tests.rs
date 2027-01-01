@@ -319,3 +319,31 @@ fn regular_composer_paste_prefers_files_but_plain_paste_never_attaches(cx: &mut 
     expect(&v, cx, "ctrl-shift-v", "plainplain", 10, 10);
     assert_eq!(attached.get(), 1);
 }
+
+#[gpui::test]
+fn mac_composer_uses_command_for_cut_paste_history_and_send(cx: &mut TestAppContext) {
+    let (view, cx) = field(cx, true, "");
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let messages = sent.clone();
+    let draft = "Hello 👋 مرحبا\n/review ";
+    cx.update(|_, app| {
+        view.update(app, |editor, cx| {
+            editor.mode = Mode::Composer;
+            editor.set_value(draft, cx);
+        });
+        app.subscribe(&view, move |_, event: &EditorEvent, _| {
+            if let EditorEvent::Submit(text) = event {
+                messages.borrow_mut().push(text.clone())
+            }
+        })
+        .detach();
+    });
+    cx.update(|w, app| w.draw(app).clear(app));
+    let start = draft.find('/').unwrap();
+    expect(&view, cx, "ctrl-a", draft, start, start);
+    expect(&view, cx, "cmd-a cmd-x cmd-v cmd-z", "", 0, 0);
+    expect(&view, cx, "cmd-shift-z", draft, draft.len(), draft.len());
+    assert!(sent.borrow().is_empty());
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(*sent.borrow(), [draft]);
+}

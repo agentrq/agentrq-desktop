@@ -524,11 +524,17 @@ mod tests {
         });
         cx.simulate_keystrokes("enter");
         cx.update(|_, app| assert!(editor.read(app).value().ends_with("/review ")));
-        cx.simulate_keystrokes("ctrl-a ctrl-x ctrl-v ctrl-z");
+        // Control+A on macOS moves to the beginning of the visual line.
+        let primary = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        cx.simulate_keystrokes(&format!("{primary}-a {primary}-x {primary}-v {primary}-z"));
         cx.update(|_, app| assert_eq!(editor.read(app).value(), ""));
-        cx.simulate_keystrokes("ctrl-shift-z shift-enter");
+        cx.simulate_keystrokes(&format!("{primary}-shift-z shift-enter"));
         cx.simulate_input("@S");
-        cx.simulate_keystrokes("enter ctrl-enter");
+        cx.simulate_keystrokes(&format!("enter {primary}-enter"));
         cx.update(|_, app| {
             assert_eq!(view.read(app).output, "Hello 👋 مرحبا\n/review \n@Sam ");
             assert!(editor.read(app).value().is_empty());
