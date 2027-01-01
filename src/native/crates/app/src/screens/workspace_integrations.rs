@@ -153,13 +153,13 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
             )),
     )
 }
-fn hosts(data: &Value) -> Vec<&'static str> {
+pub(crate) fn hosts(data: &Value) -> Vec<&'static str> {
     ["github", "gitlab"]
         .into_iter()
         .filter(|&h| data[h]["enabled"] == true || data["enabled"] == true && data["provider"] == h)
         .collect()
 }
-fn provider(data: &Value, repo: &str, picked: &str, host: &str) -> String {
+pub(crate) fn provider(data: &Value, repo: &str, picked: &str, host: &str) -> String {
     let same = |name: &str| name.eq_ignore_ascii_case(repo);
     if !host.is_empty() && same(picked) {
         return host.into();
@@ -179,7 +179,7 @@ fn provider(data: &Value, repo: &str, picked: &str, host: &str) -> String {
     }
     hosts.first().copied().unwrap_or("github").into()
 }
-fn matches(data: &Value, repo: &str) -> Vec<(String, String)> {
+pub(crate) fn matches(data: &Value, repo: &str) -> Vec<(String, String)> {
     let query = repo.trim().to_lowercase();
     let mut hits = list(data, "repositories")
         .iter()
@@ -193,7 +193,7 @@ fn matches(data: &Value, repo: &str) -> Vec<(String, String)> {
     hits.sort_by_key(|(name, _)| !name.to_lowercase().starts_with(&query));
     hits
 }
-fn access(data: &Value, host: &str, repo: &str) -> (String, &'static str, String) {
+pub(crate) fn access(data: &Value, host: &str, repo: &str) -> (String, &'static str, String) {
     let conn = &data[host];
     if host == "gitlab" {
         let user = string(conn, "username");

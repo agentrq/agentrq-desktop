@@ -7,6 +7,7 @@ use super::*;
 use ui::forms::Action;
 #[path = "workspace_integrations.rs"]
 mod integrations;
+pub(crate) use integrations::{access, hosts, matches, provider};
 #[path = "team_sharing.rs"]
 mod team_sharing;
 pub(super) const TABS: &[(&str, &str, &str)] = &[
@@ -231,6 +232,29 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
         );
     line
 }
+fn team_text<'a>(workspace: &'a Value, key: &str) -> Option<(&'a Value, &'a str)> {
+    let field = match key {
+        "description" => "mission",
+        "selfLearningLoopNote" => key,
+        _ => return None,
+    };
+    let flag = format!("{field}InUse");
+    let row = list(workspace, "teamTexts")
+        .iter()
+        .find(|v| v[&flag] == true)?;
+    Some((row, string(row, field)))
+}
+#[test]
+fn agent_instructions_follow_the_share_selected_for_each_field() {
+    let ws = json!({"teamTexts":[{"name":"First","missionInUse":true,"mission":"Ship"},{"name":"Second","selfLearningLoopNoteInUse":true,"selfLearningLoopNote":"Keep notes"}]});
+    assert_eq!(team_text(&ws, "description").unwrap().1, "Ship");
+    assert_eq!(
+        team_text(&ws, "selfLearningLoopNote").unwrap().1,
+        "Keep notes"
+    );
+    assert!(team_text(&ws, "other").is_none());
+    assert!(team_text(&Value::Null, "description").is_none());
+}
 fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -> (Div, Value) {
     let stack = t.work.narrow;
     let field_palette = if t.dark {
@@ -327,6 +351,29 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
                 )
                 .mt(px(10.)),
             )
+        }
+        if let Some((team, source)) = team_text(base, key) {
+            let text = source.to_owned();
+            let kind = if key == "description" {
+                "mission"
+            } else {
+                "self-learning strategy"
+            };
+            group = group.child(
+                actions()
+                    .id(format!("team-text-{key}"))
+                    .child(hint(
+                        format!(
+                            "Its agent gets the {kind} of {} in {} instead.",
+                            string(team, "name"),
+                            string(team, "teamName")
+                        ),
+                        p,
+                    ))
+                    .child(chip("Copy it here", false, p, cx, move |t, _, cx| {
+                        t.work.replace(field, &text, cx)
+                    })),
+            );
         }
         content = content.child(group);
         let value = t.work.value(field, cx);

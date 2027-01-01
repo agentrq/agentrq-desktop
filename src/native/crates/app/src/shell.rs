@@ -58,6 +58,7 @@ mod task_detail;
 mod task_list;
 #[path = "screens/work.rs"]
 mod work;
+pub(crate) use work::{git_access, git_hosts, git_matches, git_provider};
 #[path = "workspace_menu.rs"]
 pub(crate) mod workspace_menu;
 

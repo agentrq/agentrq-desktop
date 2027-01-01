@@ -822,7 +822,13 @@ impl Page {
         if new
             && matches!(
                 key,
-                "name" | "confirm" | "confirmation" | "find-issue" | "find-doc" | "property-search"
+                "name"
+                    | "confirm"
+                    | "confirmation"
+                    | "find-issue"
+                    | "find-doc"
+                    | "property-search"
+                    | "repo"
             )
         {
             cx.subscribe(&editor, |_, _, event, cx| {

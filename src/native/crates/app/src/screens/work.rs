@@ -47,6 +47,9 @@ mod workspace_detail;
 mod workspace_form;
 #[path = "workspace_settings.rs"]
 mod workspace_settings;
+pub(crate) use workspace_settings::{
+    access as git_access, hosts as git_hosts, matches as git_matches, provider as git_provider,
+};
 
 #[derive(Default)]
 pub(super) struct Pages {

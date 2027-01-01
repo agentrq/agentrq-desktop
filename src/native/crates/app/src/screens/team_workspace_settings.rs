@@ -49,28 +49,93 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     match tab {
         "skills" => body = skills(p, &team, &ws, cx),
         "git" => {
-            let Some(git) = p.read(
+            use crate::shell::{git_access, git_hosts, git_matches, git_provider};
+            let Some(mut git) = p.read(
                 "sync",
                 json!({"provider":"github","repo":"studio/design"}),
                 request!(
                     r::get_teams_team_id_team_workspaces_team_workspace_id_git_sync(&team, &ws)
+                        .query("repositories", true)
                 ),
                 cx,
             ) else {
                 return p.wait(cx);
             };
-            for (key, label) in [
-                ("provider", "Provider"),
-                ("repo", "Repository"),
-                ("branch", "Branch"),
-            ] {
-                body = body.child(p.field(key, label, s(&git[key]), cx))
+            git["github"] = gh;
+            git["gitlab"] = gl;
+            let enabled = git["enabled"] == true;
+            body=body.child(p.heading("Git Sync")).child(p.help("Push the team workspace’s skills to a repository using your connection. Any member can change the destination. Sync stops if the member who set it up leaves the team."))
+                .child(p.field("repo","Repository",s(&git["repo"]),cx))
+                .child(p.help("Choose a repository or enter owner/name."));
+            let repo = p.value("repo", cx);
+            let host = git_provider(
+                &git,
+                &repo,
+                p.choices.get("picked").map_or("", String::as_str),
+                p.choices.get("provider").map_or("", String::as_str),
+            );
+            let matches = git_matches(&git, &repo);
+            if !matches.is_empty() && !p.choices.get("picked").is_some_and(|v| v == &repo) {
+                let mut menu = col()
+                    .id("git-repositories")
+                    .max_h(px(180.))
+                    .overflow_y_scroll();
+                for (name, provider) in matches.into_iter().take(50) {
+                    menu = menu.child(p.action(
+                        ui::forms::Action::Cancel,
+                        false,
+                        &format!("{provider} · {name}"),
+                        cx,
+                        move |p, _, cx| {
+                            p.choices.insert("picked".into(), name.clone());
+                            p.choices.insert("provider".into(), provider.clone());
+                            p.fields["repo"].update(cx, |e, cx| e.set_value(&name, cx));
+                        },
+                    ));
+                }
+                body = body.child(menu);
             }
-            body=body.child(p.help(format!("{} {}",s(&git["lastSyncedAt"]),s(&git["lastError"]))))
-     .child(p.button("Save",cx,move|p,_,cx|{
-        let patch=json!({"version":v,"provider":p.value("provider",cx),"repo":p.value("repo",cx),"branch":p.value("branch",cx)});
-        p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id_git_sync(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
-     }));
+            body = body
+                .child(p.field("branch", "Branch", s(&git["branch"]), cx))
+                .child(p.help("The default is agentrq. Only the .agentrq folder is written."));
+            let hosts = if repo.is_empty() {
+                git_hosts(&git)
+            } else {
+                vec![host.as_str()]
+            };
+            for provider in hosts {
+                let (message, label, url) = git_access(&git, provider, &repo);
+                body = body.child(p.help(message));
+                if url.starts_with("https://") {
+                    body = body.child(p.button(label, cx, move |_, _, cx| cx.open_url(&url)))
+                }
+            }
+            if enabled {
+                body = body.child(p.help(format!(
+                    "Pushing to {} on {}. {}",
+                    s(&git["repo"]),
+                    s(&git["branch"]),
+                    s(&git["lastSyncedAt"])
+                )));
+                let url = s(&git["lastUrl"]).to_owned();
+                if url.starts_with("https://") {
+                    body = body.child(p.button(
+                        &format!(
+                            "Last commit {}",
+                            s(&git["lastCommit"]).chars().take(7).collect::<String>()
+                        ),
+                        cx,
+                        move |_, _, cx| cx.open_url(&url),
+                    ))
+                }
+                if let Some(error) = git["lastError"].as_str().filter(|s| !s.is_empty()) {
+                    body = body.child(line(error.to_owned(), 12., 18., 0xef4444))
+                }
+            }
+            body=body.child(p.action(ui::forms::Action::Primary,repo.is_empty()||v<1,if enabled{"Save"}else{"Start syncing"},cx,move|p,_,cx|{
+                let patch=json!({"version":v,"provider":host,"repo":p.value("repo",cx),"branch":p.value("branch",cx)});
+                p.run(request!(r::put_teams_team_id_team_workspaces_team_workspace_id_git_sync(&p.segment(2),&p.segment(4),&Default::default()).json(&patch)),Page::saved,cx)
+            }));
             if git["enabled"] == true {
                 body = body.child(p.confirm("Stop sync", "stop", cx, move |p, cx| {
                     p.run(
