@@ -1139,3 +1139,141 @@ fn silence_choices_are_scoped_to_the_account_or_workspace(cx: &mut TestAppContex
         }
     }
 }
+
+#[gpui::test]
+fn device_storage_and_alerts(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let path = "/workspaces/w1/settings?tab=storage";
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1440.), px(1300.)));
+        h.settle(&app, win, &rx);
+        for (label, key, value) in [
+            ("7 days", "retention:w1", "7"),
+            ("30 days", "retention:w1", "30"),
+            ("90 days", "retention:w1", "90"),
+            ("Until I clear it", "retention:w1", "0"),
+            ("Keep a copy on this device", "cache:w1", "false"),
+            ("Keep a copy on this device", "cache:w1", "true"),
+        ] {
+            pick_button(win, label, keyboard);
+            let Command::Device(prefs) = rx.try_recv().unwrap() else {
+                panic!("local save")
+            };
+            assert_eq!(prefs, json!({(key):value}));
+            let tree = h.settle(&app, win, &rx);
+            assert!(
+                nodes(&tree).any(|a| a["label"] == label
+                    && a["toggled"] == if value == "false" { "False" } else { "True" }),
+                "{label}"
+            );
+        }
+        win.update(|w, _| w.remove_window());
+        let path = "/workspaces/w1/settings?tab=notifications";
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1440.), px(1400.)));
+        h.settle(&app, win, &rx);
+        for refused in [true, false] {
+            pick_button(win, "Desktop Alerts On", keyboard);
+            let Command::SaveDevice(prefs, answer) = rx.try_recv().unwrap() else {
+                panic!("device write")
+            };
+            assert_eq!(prefs, json!({"alerts:w1":"false"}));
+            answer
+                .try_send(if refused {
+                    Err("Device unavailable".into())
+                } else {
+                    Ok(0)
+                })
+                .unwrap();
+            let tree = h.settle(&app, win, &rx);
+            assert!(names(&tree, path).contains(if refused {
+                "Desktop Alerts On"
+            } else {
+                "Desktop Alerts Off"
+            }));
+            if refused {
+                assert!(tree.to_string().contains("Device unavailable"));
+            }
+        }
+        assert!(writes(&h, 0).is_empty());
+        win.update(|w, _| w.remove_window());
+    }
+}
+#[gpui::test]
+fn webhook_event_selection_reloads(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        let h = Harness::new();
+        h.mode(Choices);
+        let path = "/workspaces/w1/settings?tab=addon-webhook-webhooks&webhook=wh";
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1460.), px(1420.)));
+        let tree = h.settle(&app, win, &rx);
+        assert!(
+            names(&tree, path).contains("Send events"),
+            "{:?}",
+            names(&tree, path)
+        );
+        for (enable, reject) in [(true, true), (true, false), (false, true)] {
+            if reject {
+                *h.state.lock().unwrap() = (Forbidden, true);
+            }
+            let from = h.count();
+            pick_button(win, "Send events", keyboard);
+            let tree = h.settle(&app, win, &rx);
+            h.mode(Choices);
+            let calls = writes(&h, from);
+            assert_eq!(calls.len(), 1);
+            assert!(calls[0].target.ends_with("/workspaces/w1/webhooks/wh"));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&calls[0].body).unwrap(),
+                json!({"enabled":enable})
+            );
+            assert!(nodes(&tree).any(|a| a["label"] == "Send events"
+                && a["toggled"] == if enable != reject { "True" } else { "False" }));
+            if reject {
+                let action = if enable { "on" } else { "off" };
+                assert!(nodes(&tree).any(|a| a["role"] == "Alert"
+                    && a["label"] == format!("Not turned {action}. Access denied")));
+            }
+        }
+        pick_button(win, "Edit webhook", keyboard);
+        h.settle(&app, win, &rx);
+        for (label, on) in [
+            ("All events", true),
+            ("All events", false),
+            ("All Tasks events", true),
+            ("All Tasks events", false),
+            ("task.status", true),
+        ] {
+            pick_button(win, label, keyboard);
+            let tree = opener_tree(win);
+            assert!(
+                nodes(&tree)
+                    .any(|a| a["label"] == label
+                        && a["toggled"] == if on { "True" } else { "False" }),
+                "{label} {:?}",
+                names(&tree, path)
+            );
+        }
+        let from = h.count();
+        pick_button(win, "Save changes", keyboard);
+        h.settle(&app, win, &rx);
+        let calls = writes(&h, from);
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].target.ends_with("/workspaces/w1/webhooks/wh"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&calls[0].body).unwrap()["events"],
+            json!(["task.status"])
+        );
+        win.update(|w, _| w.remove_window());
+        let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1460.), px(1420.)));
+        h.settle(&app, win, &rx);
+        pick_button(win, "Edit webhook", keyboard);
+        let tree = h.settle(&app, win, &rx);
+        assert!(nodes(&tree).any(|a| a["label"] == "task.status" && a["toggled"] == "True"));
+        win.update(|w, _| w.remove_window());
+    }
+}

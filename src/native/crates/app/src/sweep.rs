@@ -30,6 +30,8 @@ struct Data {
     tasks: String,
     spaces: String,
     docs: String,
+    webhook: Mutex<Value>,
+    trigger: Mutex<Option<Value>>,
     removed: Mutex<bool>,
     south: Mutex<bool>,
     share: Mutex<Option<Value>>,
@@ -67,6 +69,10 @@ impl Data {
             .map(|i| json!({"id":format!("w{i}"),"title":format!("{title} {i}"),"markdown":"Body"}))
             .collect();
         Self {
+            webhook: Mutex::new(
+                json!({"id":"wh","enabled":false,"url":"https://example.invalid/events","events":["task.created"]}),
+            ),
+            trigger: Mutex::new(None),
             removed: Mutex::new(false),
             south: Mutex::new(false),
             share: Mutex::new(None),
@@ -279,6 +285,20 @@ impl Data {
             "workspaces/w1/shares" if state == Choices => {
                 json!({"shares":self.share.lock().unwrap().iter().cloned().collect::<Vec<_>>()})
             }
+            "workspaces/w1/webhooks/wh" if state == Choices => {
+                let mut hook = self.webhook.lock().unwrap();
+                if req.method == "PATCH" {
+                    let body: Value = serde_json::from_slice(&req.body).unwrap();
+                    hook.as_object_mut()
+                        .unwrap()
+                        .extend(body.as_object().unwrap().clone());
+                }
+                json!({"webhook":*hook})
+            }
+            "webhooks/eventTypes" => {
+                json!({"eventTypes":[{"type":"task.created"},{"type":"task.status"}]})
+            }
+            "workspaces/w1/webhooks/wh/deliveries" => json!({"deliveries":[]}),
             "account/settings" if state == Choices => {
                 let mut settings = self.preferences.lock().unwrap();
                 if req.method == "PUT" {
@@ -460,8 +480,18 @@ impl Data {
                 {"id":"step","eventId":"w1","title":"Existing","workspaceId":"w1","assignee":"agent"}]})
             }
             "events/w1/triggers" if state == Choices => {
-                json!({"updatesKeepOmitted":true,"eventTriggers":[
-                {"id":"trigger","eventId":"w1","title":"Existing","workspaceId":"w1","assignee":"agent"}]})
+                let mut saved = self.trigger.lock().unwrap();
+                if req.method == "POST" {
+                    let mut body: Value = serde_json::from_slice(&req.body).unwrap();
+                    body["id"] = json!("created");
+                    body["eventId"] = json!("w1");
+                    *saved = Some(body);
+                }
+                let mut rows = vec![
+                    json!({"id":"trigger","eventId":"w1","title":"Existing","workspaceId":"w1","assignee":"agent"}),
+                ];
+                rows.extend(saved.iter().cloned());
+                json!({"updatesKeepOmitted":true,"eventTriggers":rows})
             }
             "pano" if req.method == "POST" => {
                 json!({"doc":{"id":"result","title":"sweep","markdown":"work"}})

@@ -786,41 +786,46 @@ fn details(p: &mut Page, h: &Value, ro: bool, cx: &mut Ctx<Page>) -> View {
     if !ro {
         let page = cx.weak_entity();
         let toggle = Toggle::Switch
-            .render("webhook-toggle", "", enabled, p.p, move |next, _, cx| {
-                let _ = page.update(cx, |p, cx| {
-                    if p.busy {
-                        return;
-                    }
-                    p.data["action"] = json!("toggle");
-                    p.run(
-                        request!(
-                            r::patch_workspaces_id_webhooks_hook(
-                                &p.segment(2),
-                                &p.query("webhook"),
-                                &Default::default()
-                            )
-                            .json(&json!({"enabled":next}))
-                        ),
-                        move |p, v, cx| {
-                            p.data["hook"] = v;
-                            p.data["action"] = Value::Null;
-                            p.notify(
-                                if next {
-                                    "Turned on: the endpoint passed its check."
-                                } else {
-                                    "Turned off: no events are sent to it."
-                                }
-                                .into(),
-                                cx,
-                            )
-                        },
-                        cx,
-                    );
-                    cx.notify()
-                });
-            })
-            .gap_0()
-            .aria_label("Send events");
+            .control(
+                "webhook-toggle",
+                "Send events",
+                enabled,
+                p.p,
+                move |next, _, cx| {
+                    let _ = page.update(cx, |p, cx| {
+                        if p.busy {
+                            return;
+                        }
+                        p.data["action"] = json!("toggle");
+                        p.run(
+                            request!(
+                                r::patch_workspaces_id_webhooks_hook(
+                                    &p.segment(2),
+                                    &p.query("webhook"),
+                                    &Default::default()
+                                )
+                                .json(&json!({"enabled":next}))
+                            ),
+                            move |p, v, cx| {
+                                p.data["hook"] = v;
+                                p.data["action"] = Value::Null;
+                                p.notify(
+                                    if next {
+                                        "Turned on: the endpoint passed its check."
+                                    } else {
+                                        "Turned off: no events are sent to it."
+                                    }
+                                    .into(),
+                                    cx,
+                                )
+                            },
+                            cx,
+                        );
+                        cx.notify()
+                    });
+                },
+            )
+            .gap_0();
         let text = match (p.busy && p.data["action"] == "toggle", enabled) {
             (true, true) => "Turning off…",
             (true, false) => "Checking…",
@@ -868,11 +873,17 @@ fn details(p: &mut Page, h: &Value, ro: bool, cx: &mut Ctx<Page>) -> View {
     let mut b = col().gap(px(24.)).child(head);
     if !p.error.is_empty() {
         let msg = if p.data["action"] == "toggle" {
-            format!("Not turned on. {}", p.error)
+            let action = if enabled { "off" } else { "on" };
+            format!("Not turned {action}. {}", p.error)
         } else {
             p.error.clone()
         };
-        b = b.child(alert(p, msg, true))
+        b = b.child(
+            alert(p, msg.clone(), true)
+                .id("webhook-error")
+                .role(gpui::Role::Alert)
+                .aria_label(msg),
+        )
     }
     let msg = notice(h, when(&h["failingSince"], cx));
     if !msg.is_empty() {
@@ -1059,7 +1070,7 @@ fn check(
     let page = cx.weak_entity();
     let key = name.to_owned();
     let control = Toggle::CheckBox
-        .render(format!("pick-{name}"), "", on, p.p, move |_, _, cx| {
+        .control(format!("pick-{name}"), label, on, p.p, move |_, _, cx| {
             if !locked {
                 let _ = page.update(cx, |p, cx| {
                     if !p.busy {
@@ -1070,7 +1081,6 @@ fn check(
                 });
             }
         })
-        .aria_label(label.to_owned())
         .gap_0()
         .min_h(px(16.))
         .size(px(16.))

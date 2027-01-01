@@ -1219,6 +1219,18 @@ fn project_trigger_sends_an_issue_destination(cx: &mut TestAppContext) {
         assert_eq!(body["title"], "Review");
         assert!(body.get("workspaceId").is_none());
         win.update(|w, _| w.remove_window());
+        let (app, win, rx) = h.open(cx, "/events/w1", h.board().unwrap());
+        win.simulate_resize(gpui::size(px(1280.), px(1050.)));
+        h.settle(&app, win, &rx);
+        activate_named(win, "TRIGGERS");
+        activate_named(win, "Edit trigger: Review");
+        let tree = opener_tree(win);
+        assert!(
+            nodes(&tree).any(|a| a["label"] == "Create in" && a["value"] == "Launch"),
+            "{:?}",
+            names(&tree, "project")
+        );
+        win.update(|w, _| w.remove_window());
     }
 }
 
