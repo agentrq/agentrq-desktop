@@ -1224,6 +1224,7 @@ impl Desktop {
         let split = self.path.contains("/chat/");
         let a = self.article();
         let mut bar = row()
+            .min_h(px(36.))
             .w_full()
             .flex_wrap()
             .gap(px(8.))
@@ -1231,6 +1232,7 @@ impl Desktop {
                 button("back-pano", "Pano", p, cx, |t, _, _| {
                     t.visit("/pano".into())
                 })
+                .debug_selector(|| "page-heading".into())
                 .child(ui::rows::tracked(
                     "← PANO",
                     10.,
@@ -1244,7 +1246,8 @@ impl Desktop {
             .flex_none()
             .gap(px(24.))
             .p(px(if width_for_page >= 768. { 16. } else { 24. }))
-            .when(split, |d| d.pt(px(16.)).pl(px(16.)).pr(px(22.)));
+            .pt(crate::screens::page_top(36.))
+            .when(split, |d| d.pl(px(16.)).pr(px(22.)));
         let editing = a.editing;
         let busy = a.busy;
         let conflict = a.conflict;

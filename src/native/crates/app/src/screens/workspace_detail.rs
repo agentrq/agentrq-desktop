@@ -341,12 +341,26 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
     } else {
         (p.muted, "Agent Offline")
     };
+    // Explicit line breaks are part of the name. Keep both lines inside
+    // the card, and centre the dot and Parent on the whole name.
+    let (workspace_name, row_height) = match name.split_once('\n') {
+        Some((first, rest)) if !first.trim().is_empty() && !rest.trim().is_empty() => (
+            column()
+                .min_w_0()
+                .child(heading(sidebar::sidebar_name(first), true, p))
+                .child(heading(sidebar::sidebar_name(rest), true, p)),
+            45.,
+        ),
+        _ => (heading(sidebar::sidebar_name(name), small, p), 32.),
+    };
     let mut title = row()
         .gap(px(12.))
         .min_w_0()
-        .flex_1()
+        .when(!small, |d| d.flex_1())
+        .when(small, |d| d.min_h(px(row_height)))
         .child(
             div()
+                .flex_none()
                 .size(px(if small { 8. } else { 10. }))
                 .rounded_full()
                 .when(dot_color == 0xfdc700, |d| {
@@ -356,17 +370,19 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
                     ])
                 })
                 .id("workspace-status")
+                .debug_selector(|| "page-dot".into())
                 .role(Role::Status)
                 .aria_label(status)
                 .hint(status, Side::Bottom, p)
                 .bg(rgb(dot_color)),
         )
-        .child(heading(sidebar::sidebar_name(name), small, p));
+        .child(workspace_name.debug_selector(|| "workspace-name".into()));
     if !parent.is_empty() {
         title = title.child(link("Parent", &home, p, cx))
     }
     let mut tabs = bar(p)
         .id("workspace-tabs")
+        .debug_selector(|| "page-tabs".into())
         .role(Role::TabList)
         .aria_label("Task views");
     let board = !t.work.stack && team.is_empty();
@@ -619,11 +635,14 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, width: f32, cx: &
     let mut page = column()
         .size_full()
         .p(px(if small { 24. } else { 16. }))
+        .pt(crate::screens::page_top(row_height))
         .gap(px(16.))
         .child(
             div()
                 .flex()
+                .flex_none()
                 .when(small, |d| d.flex_col())
+                .when(!small, |d| d.items_center())
                 .gap(px(12.))
                 .mb(px(16.))
                 .child(title)
@@ -1088,4 +1107,43 @@ fn workspace_only_request_must_match_the_loaded_task_and_fork() {
     page.loading = false;
     key.space = "parent".into();
     assert!(page.pending_feed_task(&key).is_none());
+}
+
+#[gpui::test]
+fn fork_name_and_dot_stay_together(cx: &mut gpui::TestAppContext) {
+    for (name, archived) in [
+        ("A very long workspace name ".repeat(12), false),
+        ("Night sky\nObservatory".to_owned(), false),
+        ("Archived".to_owned(), true),
+    ] {
+        for width in [1280., 420.] {
+            let (_, view) = cx.add_window_view(|_, _| {
+                let mut d = Desktop::new("/workspaces/w2".into(), true, false);
+                d.titlebar.mac = true;
+                d.work.route = d.path.clone();
+                d.work.data = Some(json!({"workspace":{"name":name,"archivedAt":archived.then_some("2026-12-01")}}));
+                d
+            });
+            view.simulate_resize(gpui::size(px(width), px(720.)));
+            view.update(|w, cx| {
+                cx.set_reduce_motion(true);
+                w.draw(cx).clear(cx);
+            });
+            let title = view.debug_bounds("workspace-name").unwrap();
+            let dot = view.debug_bounds("page-dot").unwrap();
+            let parent = view.debug_bounds("Parent").unwrap();
+            assert_eq!(title.size.height > px(32.), name.contains('\n'));
+            assert!(dot.right() <= title.left() && title.right() <= parent.left());
+            assert!(title.size.width > px(0.) && parent.right() <= px(width));
+            for b in [dot, parent] {
+                assert!((b.center().y - title.center().y).abs() <= px(0.5));
+            }
+            if width > 768. {
+                let arrow = view.debug_bounds("collapse-sidebar").unwrap();
+                assert!((arrow.center().y - title.center().y).abs() <= px(0.5));
+            } else {
+                assert!(view.debug_bounds("sidebar-brand").is_none());
+            }
+        }
+    }
 }

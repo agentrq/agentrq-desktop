@@ -64,13 +64,14 @@ impl Desktop {
             .flex_none()
             .items_start()
             .px(px(16.))
-            .pt(px(16.))
+            .pt(crate::screens::page_top(32.))
             .gap(px(8.))
-            .h(px(if global { 72. } else { 80. }));
+            .h(crate::screens::page_top(32.) + px(if global { 56. } else { 64. }));
         let narrow = self.pages.narrow_board && !global;
         let mut menu = vec![];
         let mut group = bar(p)
             .id("board-tabs")
+            .debug_selector(|| "page-tabs".into())
             .role(Role::TabList)
             .aria_label("Task views");
         let team = !self.team().is_empty();
@@ -156,7 +157,12 @@ impl Desktop {
                         .flex_1()
                         .min_w_0()
                         .gap(px(2.))
-                        .child(text("Kanban", 24., 30., p.button).font_weight(FontWeight::BLACK))
+                        .child(
+                            text("Kanban", 24., 32., p.button)
+                                .truncate()
+                                .debug_selector(|| "page-heading".into())
+                                .font_weight(FontWeight::BLACK),
+                        )
                         .child(
                             text(
                                 if team {
@@ -185,6 +191,7 @@ impl Desktop {
                         t.visit(path.clone())
                     })
                     .flex_1()
+                    .h(px(32.))
                     .gap(px(12.))
                     .min_w_0()
                     .child(
@@ -194,6 +201,7 @@ impl Desktop {
                             .rounded_full()
                             .bg(rgb(workspace_color(&self.board, id, p)))
                             .id("board-workspace-status")
+                            .debug_selector(|| "page-dot".into())
                             .role(Role::Status)
                             .aria_label(if space.is_some_and(|s| s.asking) {
                                 "Waiting for you in its terminal"
@@ -211,6 +219,7 @@ impl Desktop {
                             p.muted,
                         )
                         .font_weight(FontWeight::BLACK)
+                        .debug_selector(|| "page-heading".into())
                         .truncate(),
                     ),
                 )
@@ -275,7 +284,7 @@ impl Desktop {
                 head = head.child(
                     self.team_filter_button(by, name.clone(), p, cx)
                         .h(px(32.))
-                        .max_w(px(144.))
+                        .max_w(px(if self.pages.narrow_board { 92. } else { 144. }))
                         .px(px(8.))
                         .border_1()
                         .border_color(rgb(p.line))

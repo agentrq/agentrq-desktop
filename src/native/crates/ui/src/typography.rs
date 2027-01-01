@@ -88,7 +88,9 @@ impl Style {
 
 /// Render a page heading with the chosen density and line height.
 pub fn page_title(label: impl Into<SharedString>, compact: bool, tight: bool, p: Palette) -> Div {
-    Style::Page { compact, tight }.text(label, p)
+    Style::Page { compact, tight }
+        .text(label, p)
+        .debug_selector(|| "page-heading".into())
 }
 
 #[cfg(test)]

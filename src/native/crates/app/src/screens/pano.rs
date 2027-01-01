@@ -1387,11 +1387,7 @@ impl Desktop {
             .min_w_0()
             .flex_1()
             .h_full()
-            .when(w.viewport_size().width < px(1024.), |d| d.p(px(8.)))
-            .when(
-                w.viewport_size().width >= px(1024.) && !self.path.contains("/chat/"),
-                |d| d.pt(px(8.)),
-            )
+            .when(w.viewport_size().width < px(1024.), |d| d.p(px(8.)).pt_0())
             .child(list)
             .when(
                 w.viewport_size().width >= px(1024.) && !self.path.contains("/chat/"),
@@ -1403,7 +1399,11 @@ pub(super) fn heading(size: f32, subtitle: &str, p: Palette) -> Div {
     column()
         .flex_none()
         .px(px(16.))
-        .pt(px(if size < 768. { 16. } else { 8. }))
+        .pt(crate::screens::page_top(if size < 768. {
+            22.5
+        } else {
+            30.
+        }))
         .pb(px(24.))
         .gap(px(2.))
         .child(ui::typography::page_title("Pano", size < 768., false, p))

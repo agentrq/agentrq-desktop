@@ -1037,7 +1037,7 @@ pub(super) fn render(
         })
         .flex_1()
         .min_h_0()
-        .pt(px(if small { 20. } else { 8. }))
+        .pt(crate::screens::page_top(48.))
         .when(small, |d| d.px(px(8.)))
         .on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
             let k = &e.keystroke;

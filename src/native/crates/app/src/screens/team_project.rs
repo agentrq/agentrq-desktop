@@ -709,16 +709,16 @@ fn project_header(p: &mut Page, project: &Value, issues: bool, cx: &mut Ctx<Page
         .min_w_0()
         .flex_1()
         .child(
-            control(p, "all-projects", "Projects", cx, move |p, cx| {
-                p.go(&url, cx)
-            })
-            .self_start()
-            .mb(px(4.))
-            .child(p.help("Projects")),
-        )
-        .child(
             row()
+                .h(px(32.))
                 .flex_nowrap()
+                .child(
+                    control(p, "all-projects", "Projects", cx, move |p, cx| {
+                        p.go(&url, cx)
+                    })
+                    .debug_selector(|| "projects-back".into())
+                    .child(p.help("Projects")),
+                )
                 .gap(px(10.))
                 .child(project_icon(p, project, if phone { 16. } else { 20. }))
                 .child(
@@ -730,6 +730,7 @@ fn project_header(p: &mut Page, project: &Value, issues: bool, cx: &mut Ctx<Page
                     )
                     .font_weight(FontWeight::BLACK)
                     .min_w_0()
+                    .debug_selector(|| "page-heading".into())
                     .truncate(),
                 ),
         )
@@ -742,9 +743,18 @@ fn project_header(p: &mut Page, project: &Value, issues: bool, cx: &mut Ctx<Page
         .child(heading)
         .child(actions.flex_none());
     if phone {
-        col().gap(px(24.)).child(head).child(tabs)
+        col()
+            .gap(px(24.))
+            .child(head)
+            .child(tabs.debug_selector(|| "project-tabs".into()))
     } else {
-        head = head.child(tabs.flex_none());
+        head = head.child(
+            row()
+                .flex_nowrap()
+                .h(px(32.))
+                .flex_none()
+                .child(tabs.flex_none().debug_selector(|| "project-tabs".into())),
+        );
         head
     }
 }

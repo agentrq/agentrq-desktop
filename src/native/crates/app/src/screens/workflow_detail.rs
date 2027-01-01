@@ -817,7 +817,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     }
     let tabs = o.tabs(&["Graph", "Text", "Runs"], cx);
     if !o.narrow {
-        header = header.child(tabs.mr(px(14.)))
+        header = header.child(tabs.h(px(32.)).mr(px(14.)))
     }
     if !o.workflow_dirty(cx) {
         header = header

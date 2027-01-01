@@ -278,13 +278,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         .flex_1()
         .gap(px(2.))
         .child(
-            text(
-                "Machines",
-                if o.narrow { 18. } else { 24. },
-                if o.narrow { 22.5 } else { 30. },
-                p.button,
-            )
-            .font_weight(FontWeight::BLACK),
+            text("Machines", if o.narrow { 18. } else { 24. }, 32., p.button)
+                .font_weight(FontWeight::BLACK)
+                .debug_selector(|| "page-heading".into()),
         )
         .child(text(
             "Computers running agentrqd that can host agents for your workspaces.",

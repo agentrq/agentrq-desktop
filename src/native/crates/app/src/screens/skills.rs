@@ -1113,6 +1113,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     column().size_full().child(
         scroll("team-skills")
             .p(px(if small { 24. } else { 16. }))
+            .pt(crate::screens::page_top(32.))
             .gap(px(32.))
             .child(team_analytics::header(t, "Skills", p, small, cx))
             .child(body),

@@ -277,7 +277,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
     let inset = px(if small { 24. } else { 16. });
     let mut page = scroll("instances")
         .px(inset)
-        .pt(inset)
+        .pt(crate::screens::page_top(32.))
         .pb(px(32.))
         .gap(px(4.));
     let back_button = button("back", "Back to tasks", p, cx, move |t, _, _| {
@@ -358,6 +358,7 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                     )
                     .font_weight(FontWeight::BLACK)
                     .flex_1()
+                    .debug_selector(|| "page-heading".into())
                     .min_w_0()
                     .truncate(),
                 )

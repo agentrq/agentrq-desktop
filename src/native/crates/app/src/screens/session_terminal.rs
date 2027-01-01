@@ -160,27 +160,31 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
     }
     let size = if o.narrow { 18. } else { 20. };
     let name = ui::rows::tracked(title, size, -0.025 * size, p.ink, FontWeight::BLACK)
+        .debug_selector(|| "page-heading".into())
         .line_height(px(28.))
         .min_w_0()
         .truncate();
-    let mut heading = col().flex_1().min_w_0().child(crumb);
+    let mut heading = line()
+        .h(px(32.))
+        .flex_1()
+        .min_w_0()
+        .child(crumb.max_w(gpui::relative(0.5)));
     if !workspace.is_empty() && !label.is_empty() {
-        heading = heading
-            .child(
-                o.link("", ws.clone(), cx)
-                    .aria_label(title.to_owned())
-                    .tooltip(ui::tooltip::title(format!("Open {title}")))
-                    .min_w_0()
-                    .child(name)
-                    .h(px(28.))
-                    .px_0()
-                    .justify_start(),
-            )
-            .child(text(s(&v["kind"]).to_string(), 11., 16.5, p.quiet))
+        heading = heading.child(
+            o.link("", ws.clone(), cx)
+                .aria_label(title.to_owned())
+                .tooltip(ui::tooltip::title(format!("Open {title}")))
+                .min_w_0()
+                .child(name)
+                .h(px(28.))
+                .px_0()
+                .justify_start(),
+        )
     } else {
         heading = heading.child(name)
     }
     let mut header = line()
+        .h(px(32.))
         .flex_none()
         .when(o.narrow, |d| d.px(px(16.)))
         .child(heading);
@@ -233,6 +237,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         }
     }
     let mut page = col().flex_1().min_h_0().gap(px(12.)).child(header);
+    if !workspace.is_empty() && !label.is_empty() {
+        page = page.child(text(s(&v["kind"]).to_string(), 11., 16.5, p.quiet));
+    }
     if matches!(o.panel.as_str(), "Restart" | "Stop") {
         machine_detail::confirm_session(o, cx);
     }

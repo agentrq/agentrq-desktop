@@ -149,7 +149,7 @@ impl Desktop {
         column().flex_1().h_full().min_w_0().child(
             column()
                 .id(route)
-                .py(px(8.))
+                .pb(px(8.))
                 .track_scroll(handle)
                 .overflow_y_scroll()
                 .size_full()

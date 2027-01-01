@@ -785,6 +785,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
         .child(
             div()
                 .id("new-project")
+                .debug_selector(|| "create-project".into())
                 .focusable()
                 .tab_stop(true)
                 .role(Role::Button)
