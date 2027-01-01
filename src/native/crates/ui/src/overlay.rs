@@ -1002,7 +1002,7 @@ impl Render for Overlay {
             });
         match kind {
             Kind::Menu(_) => {
-                let area = placement.unwrap();
+                let area = placement.expect("menus have an anchor and a computed placement");
                 backdrop
                     .child(
                         card.with_animation("menu", motion::MENU.animation(), move |d, t| {

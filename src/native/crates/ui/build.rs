@@ -6,8 +6,8 @@
 //! needed in the desktop process. Paths use the same 24-unit coordinate space.
 use std::{env, fs, path::PathBuf};
 
-fn main() {
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+fn main() -> std::io::Result<()> {
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"));
     for (file, names, width) in [
         (
             "toolbarIcons.js",
@@ -51,8 +51,7 @@ fn main() {
             fs::write(
                 out.join(name),
                 format!(r#"<path stroke-width="{width}" d="{path}"/>"#),
-            )
-            .unwrap();
+            )?;
         }
     }
     // The integration tab uses the provider's 127-unit logo.
@@ -70,8 +69,8 @@ fn main() {
     fs::write(
         out.join("slack"),
         format!(r#"<path transform="scale(.18897638)" fill="black" stroke="none" d="{path}"/>"#),
-    )
-    .unwrap();
+    )?;
+    Ok(())
 }
 
 fn check_path(name: &str, path: &str) {

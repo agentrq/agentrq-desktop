@@ -84,7 +84,9 @@ fn find(name: &str) -> Option<&'static Asset> {
     ICONS.iter().find(|icon| {
         icon.words.iter().any(|key| {
             let mut parts = key.split_whitespace();
-            let first = parts.next().unwrap();
+            let Some(first) = parts.next() else {
+                return false;
+            };
             let second = parts.next();
             words
                 .iter()
