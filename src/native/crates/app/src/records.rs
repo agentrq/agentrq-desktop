@@ -179,6 +179,7 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         agents.extend(agent(&entry));
     }
     Some(Space {
+        updated_at: w.updated_at.unwrap_or_default(),
         silence: w
             .no_answer_since
             .as_deref()

@@ -103,6 +103,7 @@ pub struct Silence {
 
 #[derive(Clone, Default)]
 pub struct Space {
+    pub updated_at: String,
     pub silence: Option<Silence>,
     pub send_delay: u64,
     pub overview: Option<Overview>,

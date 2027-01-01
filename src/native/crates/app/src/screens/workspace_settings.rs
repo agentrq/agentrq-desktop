@@ -339,7 +339,7 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
             continue;
         }
         let input = t.field(field, string(base, key), lines, p, cx);
-        if key == "description" {
+        if key == "description" && !fork {
             group = group.child(workspace_form::templates(t, string(base, key), p, cx).pb(px(4.)))
         }
         group = group.child(workspace_form::placeholder(input, placeholder, p, cx));
@@ -479,7 +479,86 @@ fn silence_toasts(t: &mut Desktop, id: &str, p: Palette, cx: &mut Cx) -> Div {
     ))
 }
 
+// Reconcile each untouched editor separately. A local edit must keep its original
+// baseline so the save-time conflict check still sees simultaneous remote edits.
+fn reconcile(pages: &mut Pages, fresh: &Value, cx: &mut Cx) {
+    let scope = pages.scope();
+    let Some(previous) = pages.originals.get(&scope) else {
+        return;
+    };
+    if previous["updatedAt"] == fresh["updatedAt"] {
+        return;
+    }
+    let previous = previous.clone();
+    let mut next = fresh.clone();
+    for (key, label) in [
+        ("name", "Workspace Name"),
+        ("workingDirectory", "Working directory"),
+        ("description", "Mission"),
+        ("selfLearningLoopNote", "Self-learning loop"),
+    ] {
+        if !pages.fields.contains_key(&pages.key(label)) {
+            continue;
+        }
+        let old = string(&previous, key);
+        let new = string(fresh, key);
+        if old == new {
+            continue;
+        }
+        let local = pages.value(label, cx);
+        if local == old {
+            pages.replace(label, new, cx);
+        } else if local != new {
+            next[key] = previous[key].clone();
+        }
+    }
+    for (key, label) in [
+        ("allowAllCommands", "YOLO Mode (Execute All)"),
+        ("clearContextDefault", "Clear context before each task"),
+        ("inputSendDelaySeconds", "delay"),
+    ] {
+        if !pages.get(label).is_empty() {
+            next[key] = previous[key].clone();
+        }
+    }
+    if !pages.get("Email Delivery").is_empty()
+        || EVENTS.iter().any(|(_, label)| !pages.get(label).is_empty())
+    {
+        next["notificationSettings"] = previous["notificationSettings"].clone();
+    }
+    if pages
+        .values
+        .keys()
+        .any(|(s, k)| s == &scope && k.starts_with("remove:"))
+    {
+        next["autoAllowedTools"] = previous["autoAllowedTools"].clone();
+    }
+    pages.originals.insert(scope, next);
+}
+
+#[gpui::test]
+fn remote_workspace_edits_update_only_untouched_fields(cx: &mut gpui::TestAppContext) {
+    let desktop = cx.new(|_| Desktop::new("/workspaces/w/settings".into(), true, false));
+    desktop.update(cx,|t,cx|{
+        t.work.route=t.path.clone();
+        let old=json!({"updatedAt":"1","name":"before","description":"original","inputSendDelaySeconds":1});
+        t.work.originals.insert(t.work.scope(),old);
+        t.field("Workspace Name","before",1,ui::theme::LIGHT,cx);
+        t.field("Mission","my draft",7,ui::theme::LIGHT,cx);
+        t.work.set("delay","3");
+        let fresh=json!({"updatedAt":"2","name":"after","description":"elsewhere","inputSendDelaySeconds":5});
+        reconcile(&mut t.work,&fresh,cx);
+        assert_eq!(t.work.value("Workspace Name",cx),"after");
+        assert_eq!(t.work.value("Mission",cx),"my draft");
+        let original=&t.work.originals[&t.work.scope()];
+        assert_eq!(original["name"],"after");
+        assert_eq!(original["inputSendDelaySeconds"],1);
+        assert_eq!(patch(original,&fresh,&json!({"description":"my draft"}),true),Err("description".into()));
+    });
+}
+
 fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
+    reconcile(&mut t.work, &data["workspace"], cx);
     let base = t
         .work
         .originals
@@ -1093,6 +1172,21 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         return skills::workspace(t, id, p, cx);
     }
     let profile = t.profile.clone();
+    // The live board carries the workspace modification time. Invalidate once
+    // per change, not on unrelated task or presence events.
+    if let Some(stamp) = t
+        .board
+        .space(id)
+        .map(|w| w.updated_at.as_str())
+        .filter(|v| !v.is_empty())
+        && !t.work.saving
+        && t.work.get("board-updated") != stamp
+    {
+        if !t.work.get("board-updated").is_empty() && t.work.error.is_empty() {
+            t.work.refresh();
+        }
+        t.work.set("board-updated", stamp);
+    }
     let first = t.work.features.is_none();
     let key = id.to_owned();
     let name = tab.to_owned();
