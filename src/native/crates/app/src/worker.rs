@@ -930,13 +930,7 @@ async fn online(
                 Command::FindCached(reply) => {
                     let tasks = local
                         .as_ref()
-                        .filter(|store| {
-                            store
-                                .settings
-                                .preferences
-                                .get("cache")
-                                .is_some_and(|v| v == "true")
-                        })
+                        .filter(|store| device::cache_enabled(store))
                         .map(|store| {
                             let mut rows: Vec<_> = store
                                 .settings

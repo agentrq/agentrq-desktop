@@ -81,6 +81,13 @@ pub(crate) fn update(local: &mut Local, values: Value) -> Result<Vec<String>> {
     local.save()?;
     Ok(muted)
 }
+pub(crate) fn cache_enabled(local: &Local) -> bool {
+    local
+        .settings
+        .preferences
+        .iter()
+        .any(|(k, v)| (k == "cache" || k.starts_with("cache:")) && v == "true")
+}
 pub(crate) fn remember(local: &mut Local, task: &r::Task) -> Result<()> {
     let prefs = &mut local.settings.preferences;
     let workspace = task.workspace_id.as_deref().unwrap_or_default();
@@ -151,6 +158,9 @@ fn task_cache_is_opt_in_and_scoped() {
     };
     remember(&mut local, &task).unwrap();
     assert_eq!(snapshot(&local)["tasks"], json!([]));
+    assert!(!cache_enabled(&local));
+    update(&mut local, json!({"cache:x":"true"})).unwrap();
+    assert!(cache_enabled(&local));
     let muted = update(
         &mut local,
         json!({"alerts:w":"false","cache":"true","retention":"7"}),

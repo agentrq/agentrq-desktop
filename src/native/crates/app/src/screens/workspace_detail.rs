@@ -323,6 +323,20 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         .unwrap_or_else(|| space.map_or("", |s| s.parent.as_str()));
     let root = if parent.is_empty() { &id } else { parent };
     let connected = space.map_or(ws["agentConnected"] == true, |s| s.connected);
+    if connected && !parent.is_empty() && team.is_empty() {
+        let redirect = format!("/workspaces/{parent}");
+        let current = t.path.clone();
+        let desktop = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = desktop.update(cx, |t, cx| {
+                if t.path == current {
+                    t.visit(redirect);
+                    cx.notify()
+                }
+            });
+        });
+        return hint("Loading workspace context…", p);
+    }
     let asking = team.is_empty() && space.map_or(ws["agentAsking"] == true, |s| s.asking);
     let question = asking && !t.work.task_question(&id);
     t.watch_terminal(&id, false, question, team.is_empty() && !connected, cx);
