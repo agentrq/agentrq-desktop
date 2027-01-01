@@ -71,12 +71,20 @@ pub enum AccountRefusal {
     NotAllowed,
 }
 
+/// Server-wide notices must reach the shell even when a page made the call.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageNotice {
+    Maintenance(Value),
+    Closed { page: String, message: String },
+}
+
 /// Clones share a cookie jar and a single refresh flight. Create one per profile.
 #[derive(Clone)]
 pub struct Api {
     pub(crate) base: String,
     pub(crate) http: reqwest::Client,
     generation: Arc<Mutex<u64>>,
+    notices: tokio::sync::watch::Sender<Option<PageNotice>>,
     refusal: Arc<std::sync::OnceLock<AccountRefusal>>,
     pub(crate) page_account: Option<String>,
 }
@@ -98,6 +106,7 @@ impl Api {
             http,
             base,
             generation: Default::default(),
+            notices: tokio::sync::watch::channel(None).0,
             refusal: Default::default(),
             page_account: None,
         })
@@ -109,9 +118,30 @@ impl Api {
     /// Bind this session clone to the organization selected at sign-in.
     /// Existing clones keep their page identity across account switches.
     pub fn for_account(mut self, id: Option<&str>) -> Self {
+        self.notices = tokio::sync::watch::channel(None).0;
         self.refusal = Default::default();
         self.page_account = id.filter(|id| !id.is_empty()).map(str::to_owned);
         self
+    }
+    pub fn page_notices(&self) -> tokio::sync::watch::Receiver<Option<PageNotice>> {
+        self.notices.subscribe()
+    }
+    fn note_page(&self, status: u16, closed: bool, body: &Value) {
+        let notice = if status == 503 && body["error"]["reason"] == "maintenance" {
+            PageNotice::Maintenance(body["maintenance"].clone())
+        } else if closed
+            && let Some(page) = body["error"]["page"]
+                .as_str()
+                .filter(|p| p.starts_with('/') && !p.starts_with("//"))
+        {
+            PageNotice::Closed {
+                page: page.into(),
+                message: body["error"]["message"].as_str().unwrap_or_default().into(),
+            }
+        } else {
+            return;
+        };
+        let _ = self.notices.send(Some(notice));
     }
     pub fn account_refusal(&self) -> Option<AccountRefusal> {
         self.refusal.get().copied()
@@ -167,6 +197,7 @@ impl Api {
             .header("x-agentrq-export-notes")
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default();
+        let closed = reply.header("x-agentrq-account-state") == Some("closed");
         let bytes = reply.body?;
         let detail = || serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         match reply.status {
@@ -177,9 +208,19 @@ impl Api {
                 disposition,
                 notes,
             }),
-            503 => Err(Error::Maintenance(detail())),
+            503 => {
+                let body = detail();
+                self.note_page(503, closed, &body);
+                Err(Error::Maintenance(body))
+            }
             401 if req.renew => Err(Error::Expired),
-            s => Err(Error::Http(s, detail())),
+            s => {
+                let body = detail();
+                if closed {
+                    self.note_page(s, closed, &body);
+                }
+                Err(Error::Http(s, body))
+            }
         }
     }
     pub(crate) async fn renew(&self, observed: u64) -> Result<()> {
@@ -436,4 +477,31 @@ fn account_refusal_is_bound_to_the_page_and_requires_the_server_marker() {
     assert_eq!(next.account_refusal(), None);
     next.note_refusal(409, Some("another_account"));
     assert_eq!(next.account_refusal(), Some(AccountRefusal::AnotherAccount));
+}
+
+#[test]
+fn page_notices_require_an_explicit_marker_and_stay_in_their_account() {
+    use serde_json::json;
+    let api = Api::new("http://localhost").unwrap();
+    let receiver = api.page_notices();
+    let next = api.clone().for_account(Some("new"));
+    let details = json!({"error":{"reason":"maintenance","page":"/billing","message":"Closed"},"maintenance":{"message":"Updating"}});
+    api.note_page(503, false, &Value::Null);
+    api.note_page(403, false, &details);
+    api.note_page(403, true, &json!({"error":{"page":"//foreign"}}));
+    next.note_page(503, false, &details);
+    assert!(receiver.borrow().is_none());
+    api.clone().note_page(503, false, &details);
+    assert_eq!(
+        *receiver.borrow(),
+        Some(PageNotice::Maintenance(details["maintenance"].clone()))
+    );
+    api.note_page(403, true, &details);
+    assert_eq!(
+        *receiver.borrow(),
+        Some(PageNotice::Closed {
+            page: "/billing".into(),
+            message: "Closed".into()
+        })
+    );
 }
