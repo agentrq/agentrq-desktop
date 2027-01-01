@@ -99,8 +99,7 @@ impl Desktop {
             while let Ok(event) = updates.recv().await {
                 if view
                     .update(cx, |this, cx| {
-                        this.receive(event, cx);
-                        cx.notify()
+                        this.stream_update(event, cx);
                     })
                     .is_err()
                 {
@@ -159,6 +158,7 @@ impl Desktop {
         for (k, t) in &mut self.threads {
             if Some(k) != key.as_ref() {
                 t.trace.live.clear();
+                t.trace.working = Default::default();
                 t.trace.timer = None;
                 if t.trace.tab == "Diff" {
                     t.trace.tab = "Summary";
@@ -200,7 +200,41 @@ impl Desktop {
             .map(|(k, _)| k.clone())
             .collect()
     }
-    pub(super) fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
+    pub(super) fn stream_update(&mut self, event: Update, cx: &mut Context<Self>) {
+        match &event {
+            Update::TaskRead(key, result)
+                if self.threads.get(key).is_some_and(|t| &t.load == result) =>
+            {
+                return;
+            }
+            Update::ToolActivity(key, activity)
+                if !self.trajectory && Key::from_path(&self.path).as_ref() == Some(key) =>
+            {
+                if let Some(t) = self.threads.get_mut(key)
+                    && t.trace.update_live(activity, cx)
+                {
+                    let end = t.messages.len();
+                    t.list.remeasure_items(end..end + 1);
+                    return;
+                }
+            }
+            Update::Feed(key, start, changes, calls) if !self.trajectory && changes.is_empty() => {
+                if let Some(t) = self.threads.get_mut(key)
+                    && t.messages.len() == *start
+                    && t.trace.append_live(calls, cx)
+                {
+                    let end = t.messages.len();
+                    t.list.remeasure_items(end..end + 1);
+                    return;
+                }
+            }
+            _ => {}
+        }
+        self.receive(event, cx);
+        cx.notify();
+    }
+
+    fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
         match event {
             Update::RetryProbe => {
                 self.connection.busy = false;

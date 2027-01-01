@@ -827,6 +827,17 @@ mod tests {
         assert!(matches!(s.feed(&f),Some(Update::Feed(_,2,m,_)) if m.is_empty()));
         Arc::make_mut(f.state.tasks.get_mut("t").unwrap()).task.body = Some("Edited".into());
         assert!(matches!(s.feed(&f),Some(Update::Feed(_,0,m,_)) if m.len()==2));
+        Arc::make_mut(f.state.tasks.get_mut("t").unwrap()).draft =
+            Some(r::TaskDetailEnvelopeAgentDraft {
+                turn: Some(1),
+                thought: Some("Checking.".into()),
+                ..Default::default()
+            });
+        let Some(Update::Feed(_, 2, rows, _)) = s.feed(&f) else {
+            panic!()
+        };
+        assert!(rows[0].text.is_empty());
+        assert_eq!(rows[0].metadata["thought"], "Checking.");
         s.team = "team".into();
         assert!(s.feed(&f).is_none());
     }

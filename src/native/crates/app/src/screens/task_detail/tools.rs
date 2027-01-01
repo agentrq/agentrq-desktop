@@ -34,10 +34,13 @@ impl Activities {
 #[derive(Default)]
 pub struct Working {
     busy: bool,
+    redraw: Option<Entity<()>>,
+    focus: Option<FocusHandle>,
     resuming: bool,
     asking: bool,
     start: Option<i64>,
     since: Option<i64>,
+    message_count: Option<usize>,
     folded: bool,
     inspected: Option<String>,
 }
@@ -46,7 +49,8 @@ pub struct Working {
 // and the new one without resetting the reader's list or its tail following.
 pub(super) fn prepare(thread: &mut Thread, busy: bool, resuming: bool, asking: bool) {
     let trace = &mut thread.trace;
-    let changed = trace.dirty || trace.message_len != thread.messages.len();
+    let changed = trace.working.message_count != Some(thread.messages.len())
+        || (trace.dirty && (!trace.calls.is_empty() || !trace.groups.is_empty()));
     let last = |trace: &Trace| trace.groups.iter().find_map(|(&i, g)| g.last.then_some(i));
     if !changed
         && (busy, resuming, asking)
@@ -59,10 +63,11 @@ pub(super) fn prepare(thread: &mut Thread, busy: bool, resuming: bool, asking: b
         return;
     }
     let previous = last(trace);
-    if changed {
+    if changed && (!trace.calls.is_empty() || !trace.groups.is_empty()) {
         trace.refresh(&thread.messages, &trace.query.clone());
     }
     let state = &mut trace.working;
+    state.message_count = Some(thread.messages.len());
     if busy || resuming {
         state.since = crate::conversation::activity_since(&thread.messages);
         state.start = crate::conversation::active_since(&thread.messages)
@@ -228,11 +233,103 @@ fn describe(e: &Entry) -> (usize, String) {
 }
 
 impl Working {
+    pub(in crate::shell) fn messages_changed(&mut self) {
+        self.message_count = None;
+    }
+
+    pub(super) fn listen(&mut self, cx: &mut Context<Desktop>) {
+        if self.busy {
+            self.redraw.get_or_insert_with(|| cx.new(|_| ())).read(cx);
+            self.focus.get_or_insert_with(|| cx.focus_handle());
+        } else {
+            self.redraw = None;
+            self.focus = None;
+        }
+    }
     fn recent<'a>(&self, trace: &'a Trace) -> impl DoubleEndedIterator<Item = usize> + 'a {
         let start = self
             .since
             .map_or(0, |at| trace.rows.partition_point(|e| e.time < at));
         (start..trace.rows.len()).filter(|&i| trace.rows[i].tool)
+    }
+}
+
+// Avoid rebuilding the transcript and the trajectory for an in-order
+// extension of the same live group. Replacements and backfill use refresh.
+impl Trace {
+    pub(in crate::shell) fn update_live(
+        &mut self,
+        activity: &Value,
+        cx: &mut Context<Desktop>,
+    ) -> bool {
+        let Some(redraw) = &self.working.redraw else {
+            return false;
+        };
+        let Some(id) = activity["toolCallId"].as_str() else {
+            return false;
+        };
+        if !self.groups.values().any(|g| {
+            g.last
+                && g.calls
+                    .iter()
+                    .rev()
+                    .any(|&i| self.rows[i].id.strip_prefix("t-") == Some(id))
+        }) {
+            return false;
+        }
+        self.live.insert(id.to_owned(), activity.clone());
+        redraw.update(cx, |_, cx| cx.notify());
+        true
+    }
+
+    pub(in crate::shell) fn append_live(
+        &mut self,
+        calls: &[std::sync::Arc<client::routes::ToolCall>],
+        cx: &mut Context<Desktop>,
+    ) -> bool {
+        let Some(redraw) = &self.working.redraw else {
+            return false;
+        };
+        if self.dirty
+            || self.earlier > 0
+            || !self.older.is_empty()
+            || self.calls.is_empty()
+            || calls.len() <= self.calls.len()
+            || !self
+                .calls
+                .iter()
+                .zip(calls)
+                .all(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+            || self.rows.last().is_none_or(|e| !e.tool)
+        {
+            return false;
+        }
+        let Some(group) = self.groups.values_mut().find(|g| g.last && !g.answered) else {
+            return false;
+        };
+        let extra = &calls[self.calls.len()..];
+        let entries = crate::shell::trace::build(&[], extra, false);
+        if entries[0].time < self.rows.last().unwrap().time {
+            return false;
+        }
+        group
+            .calls
+            .extend(self.rows.len()..self.rows.len() + entries.len());
+        group.end = group.end.max(entries.last().unwrap().time);
+        group.overview.take();
+        self.counts[crate::shell::trace::ALL] += entries.len();
+        self.counts[3] += entries.len();
+        self.counts[crate::shell::trace::FAILED] +=
+            entries.iter().filter(|e| e.status == "failed").count();
+        let first = self.rows.len();
+        self.rows.extend(entries);
+        let lane = self.filter.unwrap_or(crate::shell::trace::ALL);
+        self.shown
+            .extend((first..self.rows.len()).filter(|&i| self.rows[i].matches(lane, &self.query)));
+        self.calls.extend_from_slice(extra);
+        self.received = true;
+        redraw.update(cx, |_, cx| cx.notify());
+        true
     }
 }
 
@@ -280,13 +377,7 @@ impl Desktop {
             let clock = timer
                 .cached(gpui::StyleRefinement::default().w(px(56.)).h(px(16.5)))
                 .into_any_element();
-            return body.child(self.question_row(
-                &agent,
-                Some(clock),
-                layout.terminal_short,
-                p,
-                cx,
-            ));
+            return body.child(self.question_row(&agent, Some(clock), layout.inner < 448., p, cx));
         }
 
         let recent = state.recent(trace).rev().take(3).collect::<Vec<_>>();
@@ -322,6 +413,7 @@ impl Desktop {
             thought,
             summary,
             folded: can_fold.then_some(folded),
+            focus: state.focus.clone(),
             resuming: state.resuming,
         };
         let id = format!(
@@ -373,6 +465,7 @@ impl Desktop {
             cx,
         };
         let mut list = column()
+            .debug_selector(|| "glance".into())
             .mt(px(4.))
             .ml(px(4.))
             .pl(px(12.))
@@ -386,6 +479,7 @@ impl Desktop {
             let id = e.id.clone();
             let inspected = !self.hide_tools && state.inspected.as_ref() == Some(&id);
             let content = row()
+                .debug_selector(|| format!("glance-{id}"))
                 .min_w_0()
                 .w_full()
                 .gap(px(8.))
@@ -449,6 +543,7 @@ pub(super) struct WorkingHeader {
     thought: String,
     summary: String,
     folded: Option<bool>,
+    focus: Option<FocusHandle>,
     resuming: bool,
 }
 
@@ -480,6 +575,7 @@ impl WorkingHeader {
                         }
                     });
                 })
+                .when_some(self.focus.as_ref(), |d, focus| d.track_focus(focus))
                 .debug_selector(|| "working-fold".into())
                 .aria_expanded(!folded)
                 .gap(px(4.))
@@ -508,7 +604,7 @@ impl WorkingHeader {
                     if folded {
                         r#"<path stroke-width="2.5" d="M9 5l7 7-7 7"/>"#
                     } else {
-                        r#"<path stroke-width="2.5" d="M5 9l7 7-7 7"/>"#
+                        r#"<path stroke-width="2.5" d="M5 9l7 7 7-7"/>"#
                     },
                     12.,
                     p.quiet,
@@ -517,6 +613,7 @@ impl WorkingHeader {
         } else {
             line = line.child(
                 text(label, 11., 16.5, p.quiet)
+                    .debug_selector(|| self.label.clone())
                     .flex_none()
                     .font_weight(FontWeight::MEDIUM),
             );
@@ -1252,6 +1349,7 @@ fn live_turn_replaces_the_glance_once(cx: &mut gpui::TestAppContext) {
         };
         let mut calls = vec![];
         for n in 0..=20 {
+            REPLY_DRAWS.set(0);
             if n > 0 {
                 calls.push(std::sync::Arc::new(client::routes::ToolCall {
                     id: Some(format!("{n}")),
@@ -1268,7 +1366,7 @@ fn live_turn_replaces_the_glance_once(cx: &mut gpui::TestAppContext) {
                 } else {
                     vec![]
                 };
-                d.receive(
+                d.stream_update(
                     Update::Feed(
                         key.clone(),
                         d.threads[&key].messages.len(),
@@ -1277,10 +1375,12 @@ fn live_turn_replaces_the_glance_once(cx: &mut gpui::TestAppContext) {
                     ),
                     cx,
                 );
-                cx.notify();
             });
-            view.update(|w, cx| w.draw(cx).clear(cx));
+            view.run_until_parked();
             assert!(view.debug_bounds("working").is_some());
+            if n >= 5 {
+                assert_eq!(REPLY_DRAWS.get(), 0, "unchanged transcript at call {n}");
+            }
             assert_eq!(view.debug_bounds("working-fold").is_some(), n > 0);
             for (i, name) in [
                 "Ran check 1",
@@ -1320,9 +1420,29 @@ fn live_turn_replaces_the_glance_once(cx: &mut gpui::TestAppContext) {
             view.simulate_click(pos, Default::default());
             view.update(|w, cx| w.draw(cx).clear(cx));
         };
-        click(view, "working-fold");
+        view.update(|w, cx| {
+            let focus = app.read(cx).threads[&key]
+                .trace
+                .working
+                .focus
+                .clone()
+                .unwrap();
+            w.focus(&focus, cx);
+        });
+        view.simulate_keystrokes("space");
+        view.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("space").unwrap(),
+        });
+        view.update(|w, cx| w.draw(cx).clear(cx));
         assert!(view.debug_bounds("Ran 20 commands").is_some());
         assert!(view.debug_bounds("Ran check 20").is_none());
+        view.simulate_keystrokes("enter");
+        view.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        click(view, "working-fold");
+        assert!(view.debug_bounds("Ran 20 commands").is_some());
         click(view, "working-fold");
         click(view, "Ran check 20");
         app.read_with(view, |d, _| {
@@ -1334,7 +1454,7 @@ fn live_turn_replaces_the_glance_once(cx: &mut gpui::TestAppContext) {
         app.update(view, |d, cx| {
             let mut footer = message(22, false);
             footer.metadata = serde_json::json!({"type":"agent_usage"});
-            d.receive(
+            d.stream_update(
                 Update::Feed(
                     key.clone(),
                     d.threads[&key].messages.len(),
@@ -1358,6 +1478,222 @@ fn live_turn_replaces_the_glance_once(cx: &mut gpui::TestAppContext) {
             assert_eq!(d.threads[&key].trace.groups.len(), 1)
         });
     }
+}
+
+#[gpui::test]
+fn glance_respects_visibility_and_turn_state(cx: &mut gpui::TestAppContext) {
+    use crate::worker::Update;
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, view) = cx.add_window_view(|_, _| {
+        let mut desktop = Desktop::new(path.into(), true, true);
+        desktop.panel = true;
+        let mut thread = Thread::default();
+        thread.chat.queue.working = true;
+        thread
+            .chat
+            .queue
+            .items
+            .push(crate::conversation::Pending::new(
+                "Next".into(),
+                vec![],
+                false,
+            ));
+        thread.append(Message {
+            id: "draft".into(),
+            metadata: serde_json::json!({"type":"draft","thought":"Checking the result."}),
+            ..Default::default()
+        });
+        thread.chat.fold(&thread.messages);
+        thread
+            .trace
+            .receive(vec![std::sync::Arc::new(client::routes::ToolCall {
+                id: Some("a".into()),
+                tool_name: Some("Read".into()),
+                input_preview: Some("data.csv".into()),
+                status: Some("pending".into()),
+                ..Default::default()
+            })]);
+        desktop.threads.insert(key.clone(), thread);
+        desktop
+    });
+    view.simulate_resize(gpui::size(px(1056.), px(860.)));
+    view.update(|w, cx| {
+        cx.set_reduce_motion(true);
+        w.draw(cx).clear(cx);
+    });
+    assert!(view.debug_bounds("Wants to read data.csv").is_some());
+    assert!(view.debug_bounds("Checking the result.").is_some());
+    assert!(view.debug_bounds("message-1").is_none());
+    app.update(view, |d, cx| {
+        d.show_tools(false, cx);
+        d.stream_update(
+            Update::ToolActivity(
+                key.clone(),
+                serde_json::json!({"toolCallId":"a","kind":"read"}),
+            ),
+            cx,
+        );
+        cx.notify();
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("glance-t-a").is_some());
+    assert!(view.debug_bounds("Wants to read data.csv").is_none());
+    assert!(view.debug_bounds("working-fold").is_some());
+    app.update(view, |d, cx| {
+        d.board.spaces[0].asking = true;
+        cx.notify();
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("glance").is_none());
+    assert!(view.debug_bounds("working").is_none());
+    app.read_with(view, |d, _| assert!(d.threads[&key].trace.working.asking));
+    app.update(view, |d, cx| {
+        d.stream_update(Update::AgentSession(key.id.clone(), true), cx)
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("Resuming session…").is_some());
+    assert!(view.debug_bounds("working-fold").is_none());
+    assert!(view.debug_bounds("glance").is_some());
+    app.update(view, |d, cx| {
+        d.board.spaces[0].asking = false;
+        d.stream_update(Update::Disconnected, cx);
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("working").is_none());
+    assert!(view.debug_bounds("worked-group").is_none());
+    app.update(view, |d, cx| {
+        d.connection.offline = false;
+        d.board.spaces[0].supports_stop = true;
+        d.board.spaces[0].connected = true;
+        d.show_tools(true, cx);
+        let t = d.threads.get_mut(&key).unwrap();
+        t.append(Message {
+            text: "⚠️ The turn was cancelled before the agent finished.".into(),
+            ..Default::default()
+        });
+        cx.notify();
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("working").is_none());
+    assert!(view.debug_bounds("worked-group").is_some());
+}
+
+#[test]
+fn live_labels_use_the_preview_and_the_permission_verdict() {
+    for (name, input, status, kind, want) in [
+        (
+            "Shell",
+            r#"{"command":"sudo pwd"}"#,
+            "failed",
+            RUN,
+            "Ran sudo pwd",
+        ),
+        (
+            "readFile",
+            r#"{"path":"a"}"#,
+            "pending",
+            READ,
+            "Wants to read a",
+        ),
+        (
+            "Search",
+            r#"{"pattern":"error"}"#,
+            "denied",
+            SEARCH,
+            "Not allowed to search for error",
+        ),
+        ("MultiEdit", "a", "cancel", EDIT, "Cancelled: edit a"),
+        (
+            "WebSearch",
+            "one\nmore",
+            "",
+            SEARCH,
+            "Searched the web for one (and 1 more line)",
+        ),
+        (
+            "Fetch",
+            "https://example.com",
+            "",
+            READ,
+            "Fetched https://example.com",
+        ),
+        ("write", "file", "", EDIT, "Wrote file"),
+        ("delete_file", "one", "", EDIT, "Deleted one"),
+        ("moveFiles", "two", "", EDIT, "Moved two"),
+        ("agent", "name", "", TOOL, "Delegated name"),
+        (
+            "mcp__work_space__task",
+            r#"{"action":"updateStatus","#,
+            "",
+            TOOL,
+            "Task update status (work space)",
+        ),
+        ("TodoWrite", "{}", "", TOOL, "Updated the to-do list"),
+        (
+            "listItems",
+            r#"{"item":"test"}"#,
+            "",
+            TOOL,
+            "List items: test",
+        ),
+        ("", "", "", TOOL, "Used a tool"),
+    ] {
+        let e = Entry {
+            label: name.into(),
+            input: input.into(),
+            status: status.into(),
+            ..Default::default()
+        };
+        assert_eq!(describe(&e), (kind, want.to_owned()));
+    }
+    assert_eq!(first_line(&"x".repeat(81)), format!("{}…", "x".repeat(80)));
+    let e = Entry {
+        label: "Unknown Tool".into(),
+        description: "Load".into(),
+        ..Default::default()
+    };
+    assert_eq!(describe(&e).1, "Load");
+}
+
+#[test]
+fn activity_and_elapsed_use_different_cutoffs() {
+    let mut t = Thread::default();
+    t.messages[0].metadata = serde_json::json!({"transitions":[{"toState":"ongoing","createdAt":"1970-01-01T00:00:09Z"}]});
+    t.append(Message {
+        metadata: serde_json::json!({"type":"agent_usage","turnStartedAt":"1970-01-01T00:00:05Z"}),
+        ..Default::default()
+    });
+    t.append(Message {
+        created: chrono::DateTime::from_timestamp(6, 0).map(|t| t.fixed_offset()),
+        ..Default::default()
+    });
+    t.trace.receive(
+        (4..=7)
+            .map(|i| {
+                std::sync::Arc::new(client::routes::ToolCall {
+                    id: Some(i.to_string()),
+                    created_at: Some(chrono::DateTime::from_timestamp(i, 0).unwrap().to_rfc3339()),
+                    ..Default::default()
+                })
+            })
+            .collect(),
+    );
+    prepare(&mut t, true, false, false);
+    assert_eq!(t.trace.working.start, Some(9000));
+    assert_eq!(t.trace.working.since, Some(6000));
+    let ids = t
+        .trace
+        .working
+        .recent(&t.trace)
+        .map(|i| &*t.trace.rows[i].id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["t-6", "t-7"]);
+    t.messages.pop();
+    assert_eq!(crate::conversation::activity_since(&t.messages), Some(5000));
+    t.messages[1].metadata["reportedAt"] = "1970-01-01T00:00:07Z".into();
+    assert_eq!(crate::conversation::activity_since(&t.messages), None);
+    assert!(!t.turn_active(true, true));
 }
 
 #[std::prelude::v1::test]

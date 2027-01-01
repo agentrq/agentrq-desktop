@@ -374,6 +374,7 @@ pub struct Trace {
 impl Trace {
     pub fn receive(&mut self, calls: Vec<Arc<ToolCall>>) {
         self.received = true;
+        self.working.messages_changed();
         self.calls = calls;
         self.dirty = true;
     }

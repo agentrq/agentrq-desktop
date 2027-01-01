@@ -25,14 +25,14 @@ mod usage;
 
 // App.vue pads the outer page by window width. TaskDetailView's two
 // container queries apply independently inside that padding.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct TaskLayout {
     inset: f32,
     narrow: bool,
     small: bool,
     split: bool,
     phone: bool,
-    terminal_short: bool,
+    inner: f32,
 }
 impl TaskLayout {
     fn new(window: f32, pane: f32, split: bool) -> Self {
@@ -44,7 +44,7 @@ impl TaskLayout {
             small: inner < 640.,
             split,
             phone: window < 640.,
-            terminal_short: inner < 448.,
+            inner,
         }
     }
     fn header(self) -> f32 {
@@ -65,6 +65,52 @@ impl TaskLayout {
         self.inset + if self.small { 4. } else { 16. }
     }
 }
+#[cfg(test)]
+thread_local! {static REPLY_DRAWS:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};}
+
+// While the agent works, the clock, dots and tool events notify their own
+// entities. Reuse the measured replies across those frames. A desktop change
+// (including a message, fold or inspection) must measure them afresh.
+struct ReplyRow {
+    desktop: gpui::WeakEntity<Desktop>,
+    key: Key,
+    index: usize,
+    layout: TaskLayout,
+    map: bool,
+    palette: Palette,
+    height: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    _changes: gpui::Subscription,
+}
+
+impl Render for ReplyRow {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let height = self.height.clone();
+        self.desktop
+            .update(cx, |d, cx| {
+                d.message(
+                    &self.key,
+                    self.index,
+                    self.palette,
+                    self.layout,
+                    self.map,
+                    false,
+                    w,
+                    cx,
+                )
+                .relative()
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| height.set(Some(bounds.size.height)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
+            .unwrap_or_else(|_| div())
+    }
+}
+
 #[test]
 fn card_and_window_breakpoints_are_independent() {
     assert_eq!(
@@ -700,6 +746,7 @@ impl Desktop {
             && !resuming
             && waiting_for_terminal(&self.board, &key, thread);
         tools::prepare(thread, busy, resuming, asking);
+        thread.trace.working.listen(cx);
         self.watch_terminal(&key.space, true, asking, false, cx);
         let connected = self.board.space(&key.space).is_some_and(|s| s.connected);
         self.offer_terminal(&key.space, connected, cx);
@@ -1362,8 +1409,52 @@ impl Desktop {
                         div().h(px(0.)).into_any_element()
                     };
                 }
-                let row = this.message(&key, index, p, layout, pos.shown, false, w, cx);
-                row.into_any_element()
+                let thread = &this.threads[&key];
+                if busy
+                    && !w.is_a11y_active()
+                    && index < thread.messages.len()
+                    && !thread.chat.hidden.contains(&index)
+                    && thread.messages[index].card.is_none()
+                    && thread.messages[index].activity.is_none()
+                {
+                    let desktop = cx.entity();
+                    let view = w.use_keyed_state(("reply-cache", index), cx, |_, cx| {
+                        let height = std::rc::Rc::new(std::cell::Cell::new(None));
+                        let measure = height.clone();
+                        ReplyRow {
+                            desktop: desktop.downgrade(),
+                            key: key.clone(),
+                            index,
+                            layout,
+                            map: pos.shown,
+                            palette: p,
+                            height,
+                            _changes: cx.observe(&desktop, move |_, _, _| measure.set(None)),
+                        }
+                    });
+                    let height = view.update(cx, |row, _| {
+                        if row.layout != layout
+                            || row.map != pos.shown
+                            || row.key != key
+                            || row.palette.stage != p.stage
+                        {
+                            row.height.set(None);
+                            row.key = key.clone();
+                            row.layout = layout;
+                            row.map = pos.shown;
+                        }
+                        row.palette = p;
+                        row.height.get()
+                    });
+                    return if let Some(h) = height {
+                        view.cached(gpui::StyleRefinement::default().w_full().h(h))
+                            .into_any_element()
+                    } else {
+                        view.into_any_element()
+                    };
+                }
+                this.message(&key, index, p, layout, pos.shown, false, w, cx)
+                    .into_any_element()
             }),
         )
         .flex_1()
@@ -1471,6 +1562,10 @@ impl Desktop {
         let Some(m) = thread.messages.get(i) else {
             return body.child(self.working_block(key, layout, p, w, cx));
         };
+        #[cfg(test)]
+        if i > 0 {
+            REPLY_DRAWS.set(REPLY_DRAWS.get() + 1);
+        }
         let activity = if i > 0 && !self.hide_tools {
             tools::view(thread, key, i, p, self.dark, cx)
         } else {
