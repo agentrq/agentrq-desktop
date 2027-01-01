@@ -15,6 +15,7 @@ use rows::made_ago;
 pub(super) use rows::{
     answer_row, blocker_hint, permission_preview, review_permission, row_actions, task_line,
 };
+use std::rc::Rc;
 use ui::tooltip::{Hint, Side};
 
 pub(super) fn status_dot(task: &Task, waiting: bool, dark: bool, p: Palette) -> Div {
@@ -54,6 +55,35 @@ fn list_path(task: &Task, base: &str, suffix: &str) -> String {
 
 // A header has no task index. Load More, when present, follows the last row.
 type ListItem = (&'static str, usize, Option<usize>);
+
+/// Cache indices, never task content or handlers. A new board, a structural
+/// patch, folding or the next clock minute invalidates the personal list.
+/// Team filters use a separate feed and do not share this snapshot.
+#[derive(Clone)]
+pub(super) struct Layout {
+    filter: String,
+    minute: i64,
+    size: usize,
+    items: Rc<Vec<ListItem>>,
+    parts: Rc<HashMap<usize, (String, String)>>,
+    headings: Rc<HashMap<usize, &'static str>>,
+    total: usize,
+    more: bool,
+    bare: bool,
+}
+
+pub(super) fn same_position(a: &Task, b: &Task) -> bool {
+    a.key == b.key
+        && a.status == b.status
+        && a.pending == b.pending
+        && a.human == b.human
+        && a.asks == b.asks
+        && a.updated == b.updated
+        && a.last_word == b.last_word
+        && a.order == b.order
+        && a.schedule == b.schedule
+        && a.missed_at == b.missed_at
+}
 
 fn destination(items: &[ListItem], count: usize, from: usize, key: &str) -> Option<usize> {
     let stop = |&i: &usize| i == items.len() || items[i].2.is_some();
@@ -120,6 +150,7 @@ pub(in crate::shell) fn section_heading(
         _ => None,
     };
     let toggle = button(format!("section-{id}"), title, p, cx, move |t, _, _| {
+        t.task_layout=None;
         if !t.task_folds.remove(id) { t.task_folds.insert(id.into()); }
         if !t.demo && let Ok(dir)=system::directory() && let Ok(data)=serde_json::to_vec(&t.task_folds) {
             let _=std::fs::write(dir.join("task-sections.json"),data);
@@ -718,110 +749,129 @@ impl Desktop {
         };
         let toolbar = self.task_toolbar(&shared, &member, &suffix, narrow, p, cx);
         let pad = if narrow { 24. } else { 16. };
-        let mut items = Vec::new();
-        let mut position = 0;
         let tasks = if team && !self.demo {
             &self.connection.team_tasks
         } else {
             &self.board.tasks
         };
-        let mut left = TEAM_PAGE + self.team_extra;
-        let mut more = false;
-        let order = if team {
-            None
+        let now = chrono::Utc::now();
+        let minute = now.timestamp().div_euclid(60);
+        let cached = self
+            .task_layout
+            .as_ref()
+            .filter(|l| !team && l.filter == filter && l.minute == minute && l.size == tasks.len());
+        let layout = if let Some(layout) = cached {
+            layout.clone()
         } else {
-            self.board.page_order.get(filter).map(|v| v.as_ref())
-        };
-        let spaces = if team && !self.demo {
-            &self.connection.team_spaces
-        } else {
-            &self.board.spaces
-        };
-        let candidates = (0..tasks.len()).filter(|&i| {
-            let t = &tasks[i];
-            // The server's pending page can exclude an assignment without a card.
-            if filter == "pending"
-                && t.status == "notstarted"
-                && t.human
-                && order.is_some_and(|o| !o.contains_key(&t.key.id))
-            {
-                return false;
-            }
-            !team
-                || (self.team_matches(t, &member, &shared)
-                    && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1")))
-        });
-        let mut indices: Vec<_> = candidates.collect();
-        if let Some(order) = order {
-            indices.sort_by_cached_key(|&i| {
-                order.get(&tasks[i].key.id).copied().unwrap_or(usize::MAX)
+            let mut items = Vec::new();
+            let mut position = 0;
+            let mut left = TEAM_PAGE + self.team_extra;
+            let mut more = false;
+            let order = if team {
+                None
+            } else {
+                self.board.page_order.get(filter).map(|v| v.as_ref())
+            };
+            let spaces = if team && !self.demo {
+                &self.connection.team_spaces
+            } else {
+                &self.board.spaces
+            };
+            let candidates = (0..tasks.len()).filter(|&i| {
+                let t = &tasks[i];
+                // The server's pending page can exclude an assignment without a card.
+                if filter == "pending"
+                    && t.status == "notstarted"
+                    && t.human
+                    && order.is_some_and(|o| !o.contains_key(&t.key.id))
+                {
+                    return false;
+                }
+                !team
+                    || (self.team_matches(t, &member, &shared)
+                        && (!self.demo || matches!(t.key.id.as_str(), "t0" | "t1")))
             });
-        }
-        let groups = sections(
-            tasks,
-            spaces,
-            filter,
-            indices,
-            false,
-            team,
-            chrono::Utc::now(),
-        );
-        let bare = groups.len() == 1
-            && matches!(
-                (filter, groups[0].id),
-                ("pending", "needs") | ("scheduled", "cron") | ("notstarted", "notstarted")
-            );
-        let mut headings = HashMap::new();
-        let mut parts = HashMap::new();
-        let parents: HashMap<_, _> = spaces
-            .iter()
-            .map(|s| (s.id.as_str(), s.parent.as_str()))
-            .collect();
-        for mut group in groups {
-            if team {
-                more |= page_rows(&mut group.rows, &mut left);
+            let mut indices: Vec<_> = candidates.collect();
+            if let Some(order) = order {
+                indices.sort_by_cached_key(|&i| {
+                    order.get(&tasks[i].key.id).copied().unwrap_or(usize::MAX)
+                });
             }
-            if group.rows.is_empty() {
-                continue;
-            }
-            if !bare {
-                headings.insert(items.len(), group.title);
-                items.push((group.id, group.rows.len(), None));
-                if self.task_folds.contains(group.id) {
+            let groups = sections(tasks, spaces, filter, indices, false, team, now);
+            let bare = groups.len() == 1
+                && matches!(
+                    (filter, groups[0].id),
+                    ("pending", "needs") | ("scheduled", "cron") | ("notstarted", "notstarted")
+                );
+            let mut headings = HashMap::new();
+            let mut parts = HashMap::new();
+            let parents: HashMap<_, _> = spaces
+                .iter()
+                .map(|s| (s.id.as_str(), s.parent.as_str()))
+                .collect();
+            for mut group in groups {
+                if team {
+                    more |= page_rows(&mut group.rows, &mut left);
+                }
+                if group.rows.is_empty() {
                     continue;
                 }
-            }
-            let mut prev = None;
-            for i in group.rows {
-                let id = tasks[i].key.space.as_str();
-                let root = parents
-                    .get(id)
-                    .copied()
-                    .filter(|s| parents.contains_key(s))
-                    .unwrap_or(id);
-                if shared.is_empty() && prev != Some(root) {
-                    parts.insert(
-                        items.len(),
-                        (format!("{}:{root}", group.id), root.to_owned()),
-                    );
-                    items.push((group.id, 0, None));
-                    prev = Some(root);
+                if !bare {
+                    headings.insert(items.len(), group.title);
+                    items.push((group.id, group.rows.len(), None));
+                    if self.task_folds.contains(group.id) {
+                        continue;
+                    }
                 }
-                position += 1;
-                items.push((group.id, position, Some(i)));
+                let mut prev = None;
+                for i in group.rows {
+                    let id = tasks[i].key.space.as_str();
+                    let root = parents
+                        .get(id)
+                        .copied()
+                        .filter(|s| parents.contains_key(s))
+                        .unwrap_or(id);
+                    if shared.is_empty() && prev != Some(root) {
+                        parts.insert(
+                            items.len(),
+                            (format!("{}:{root}", group.id), root.to_owned()),
+                        );
+                        items.push((group.id, 0, None));
+                        prev = Some(root);
+                    }
+                    position += 1;
+                    items.push((group.id, position, Some(i)));
+                }
             }
-        }
-        if items.is_empty() {
-            headings.insert(
-                0,
-                if self.connection.offline {
-                    "Server is offline."
-                } else {
-                    empty_label(filter)
-                },
-            );
-            items.push(("empty", 0, None));
-        }
+            if items.is_empty() {
+                headings.insert(0, empty_label(filter));
+                items.push(("empty", 0, None));
+            }
+            let layout = Layout {
+                filter: filter.to_owned(),
+                minute,
+                size: tasks.len(),
+                items: Rc::new(items),
+                parts: Rc::new(parts),
+                headings: Rc::new(headings),
+                total: position,
+                more,
+                bare,
+            };
+            if !team {
+                self.task_layout = Some(layout.clone());
+            }
+            layout
+        };
+        let Layout {
+            items,
+            parts,
+            headings,
+            total,
+            more,
+            bare,
+            ..
+        } = layout;
         let next = self
             .team()
             .is_empty()
@@ -830,10 +880,8 @@ impl Desktop {
             .or_else(|| more.then_some(0));
         let count = items.len() + usize::from(next.is_some());
         let base = format!("{}/tasks/{}", self.team(), crate::model::filter(&self.path));
-        let total = position;
         // Share the display order with keyboard handlers. Build a link only when
         // painting a task or moving focus to an offscreen destination.
-        let items = std::rc::Rc::new(items);
         let paths = std::rc::Rc::new((base, suffix));
         let names = items
             .iter()
@@ -1152,9 +1200,18 @@ impl Desktop {
                         section = section.child(part);
                     } else if status == "empty" {
                         section = section.child(
-                            text(headings[&index], 12., 16., p.quiet)
-                                .text_center()
-                                .py(px(64.)),
+                            text(
+                                if this.connection.offline {
+                                    "Server is offline."
+                                } else {
+                                    headings[&index]
+                                },
+                                12.,
+                                16.,
+                                p.quiet,
+                            )
+                            .text_center()
+                            .py(px(64.)),
                         );
                     } else {
                         section =
@@ -1474,7 +1531,10 @@ fn scroll_and_patch_across_sixty_workspaces(cx: &mut gpui::TestAppContext) {
                     } else {
                         let mut task = d.board.tasks[100].clone();
                         task.title = format!("Live {i}");
-                        d.board.patch("2899", Some(task));
+                        d.stream_update(
+                            crate::worker::Update::Patch(vec![("2899".into(), Some(task))]),
+                            cx,
+                        );
                     }
                     cx.notify();
                 });
@@ -1490,4 +1550,31 @@ fn scroll_and_patch_across_sixty_workspaces(cx: &mut gpui::TestAppContext) {
             assert!((40..=40 * 80).contains(&links));
         }
     });
+}
+
+#[test]
+fn cached_order_depends_only_on_membership_and_sort_fields() {
+    let old = Task::default();
+    let mut t = Task {
+        title: "changed".into(),
+        agent: "runner".into(),
+        ..Default::default()
+    };
+    assert!(same_position(&old, &t));
+    for update in [
+        |t: &mut Task| t.key.space = "fork".into(),
+        |t: &mut Task| t.status = "completed".into(),
+        |t: &mut Task| t.pending = true,
+        |t: &mut Task| t.human = true,
+        |t: &mut Task| t.asks = true,
+        |t: &mut Task| t.updated = Some(chrono::Utc::now().fixed_offset()),
+        |t: &mut Task| t.last_word = Some(chrono::Utc::now().fixed_offset()),
+        |t: &mut Task| t.order = 3.,
+        |t: &mut Task| t.schedule = "0 * * * *".into(),
+        |t: &mut Task| t.missed_at = "today".into(),
+    ] {
+        t.clone_from(&old);
+        update(&mut t);
+        assert!(!same_position(&old, &t));
+    }
 }

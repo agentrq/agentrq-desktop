@@ -1463,8 +1463,9 @@ fn list_answers_stay_with_the_pressed_card_through_live_events(cx: &mut TestAppC
     ] {
         cx.update(|w, cx| {
             app.update(cx, |d, cx| {
-                d.board.tasks = vec![approval("b", "first"), approval("a", "other")];
-                d.board.spaces[0].connected = true;
+                let mut board = Board::demo();
+                board.tasks = vec![approval("b", "first"), approval("a", "other")];
+                d.stream_update(Update::Board(board), cx);
                 cx.notify();
             });
             w.draw(cx).clear(cx)

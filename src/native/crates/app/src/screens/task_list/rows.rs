@@ -382,13 +382,13 @@ pub(in crate::shell) fn row_actions(
             .flex_none()
             .gap(px(2.))
             .pl(px(12.))
-            .bg(rgb(if p.stage == theme::DARK.stage {
-                0x1f1f22
-            } else {
-                0xf9fafb
-            }))
-            .opacity(0.)
-            .group_hover(group, |d| d.opacity(1.))
+            .group_hover(group, move |d| {
+                d.bg(rgb(if p.stage == theme::DARK.stage {
+                    0x1f1f22
+                } else {
+                    0xf9fafb
+                }))
+            })
             .children(bar)
     }
 }
@@ -736,7 +736,13 @@ pub(in crate::shell) fn answer_row(
                     {
                         return;
                     }
-                    let Some(current) = t.board.task(&k) else {
+                    let feed_task =
+                        if t.board.task(&k).is_none() && t.path.starts_with("/workspaces/") {
+                            t.work.pending_feed_task(&k)
+                        } else {
+                            None
+                        };
+                    let Some(current) = t.board.task(&k).or(feed_task.as_ref()) else {
                         return;
                     };
                     if !current.pending

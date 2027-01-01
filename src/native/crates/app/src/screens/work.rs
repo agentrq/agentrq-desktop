@@ -153,6 +153,18 @@ fn watch_list<T: Send + 'static, F: Future<Output = ApiResult<T>> + Send + 'stat
 }
 
 impl Pages {
+    // The workspace may have paged farther than the global task cache.
+    pub(super) fn pending_feed_task(&self, key: &Key) -> Option<Task> {
+        if self.loading || !self.error.is_empty() {
+            return None;
+        }
+        let row = self.data.as_ref()?["tasks"]
+            .as_array()?
+            .iter()
+            .find(|row| row["id"] == key.id && row["workspaceId"] == key.space)?;
+        crate::records::summary(serde_json::from_value(row.clone()).ok()?)
+    }
+
     pub(super) fn set_task_pick(&mut self, pick: Pick, cx: &mut Cx) {
         for (k, v) in [
             ("Agent", pick.agent),

@@ -519,6 +519,7 @@ impl Desktop {
                 self.registry.clear();
                 self.pages = Default::default();
                 self.connection.answering.clear();
+                self.task_layout = None;
                 self.board = Board::default();
                 self.families = Default::default();
                 self.picked = None;
@@ -570,6 +571,19 @@ impl Desktop {
                 self.families.invalidate();
                 let waiting = self.waiting_replies();
                 for (id, task) in changes {
+                    if self.task_layout.is_some()
+                        && !task.as_ref().is_some_and(|next| {
+                            self.board
+                                .tasks
+                                .binary_search_by(|v| id.cmp(&v.key.id))
+                                .ok()
+                                .is_some_and(|i| {
+                                    task_list::same_position(&self.board.tasks[i], next)
+                                })
+                        })
+                    {
+                        self.task_layout = None;
+                    }
                     if task.as_ref().is_none_or(|t| t.permission.is_none()) {
                         self.connection.answering.retain(|k, _| k.id != id);
                     }
@@ -640,6 +654,7 @@ impl Desktop {
                 self.connection
                     .answering
                     .retain(|k, _| board.task(k).is_some_and(|t| t.permission.is_some()));
+                self.task_layout = None;
                 self.board = board;
                 self.families.invalidate();
                 waiting.iter().for_each(|k| self.drain_reply(k));

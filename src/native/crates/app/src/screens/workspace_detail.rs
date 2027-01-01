@@ -919,3 +919,30 @@ fn schedule_links_preserve_filters() {
     );
     assert_eq!(task_path("", &k, "ongoing", ""), "/workspaces/f/tasks/x");
 }
+
+#[test]
+fn workspace_only_request_must_match_the_loaded_task_and_fork() {
+    let mut page = Pages::default();
+    let mut key = Key {
+        space: "fork".into(),
+        id: "item".into(),
+    };
+    assert!(page.pending_feed_task(&key).is_none());
+    page.data = Some(
+        json!({"tasks":[{"id":"item","workspaceId":"fork","status":"ongoing",
+        "messages":[{"id":"m","metadata":{"status":"pending","type":"permission_request","requestId":"req"}}]}]}),
+    );
+    assert_eq!(
+        page.pending_feed_task(&key)
+            .unwrap()
+            .permission
+            .unwrap()
+            .request,
+        "req"
+    );
+    page.loading = true;
+    assert!(page.pending_feed_task(&key).is_none());
+    page.loading = false;
+    key.space = "parent".into();
+    assert!(page.pending_feed_task(&key).is_none());
+}
