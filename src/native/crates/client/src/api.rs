@@ -6,7 +6,7 @@
 //! to cancel, including while waiting for another request to renew the session.
 use crate::{
     server_config,
-    upstream::{self, BodyLimits, Outgoing},
+    upstream::{self, BodyLimits},
 };
 use agentrq_desktop_core::protocol::{self, ProxyError};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -42,7 +42,7 @@ impl From<ProxyError> for Error {
             ProxyError::Timeout | ProxyError::Stalled => Self::Timeout,
             ProxyError::TooLarge => Self::TooLarge,
             ProxyError::Unreachable(s) => Self::Network(s),
-            _ => Self::Invalid("forbidden path"),
+            ProxyError::Forbidden | ProxyError::NoServer => Self::Invalid("forbidden path"),
         }
     }
 }
@@ -164,32 +164,35 @@ impl Api {
         headers
     }
 
-    async fn once<T>(&self, req: &Request<T>) -> Result<Response<Vec<u8>>> {
+    fn prepare<T>(&self, req: &mut Request<T>) -> Result<reqwest::RequestBuilder> {
         let mut url = Url::parse(&format!("{}{}", self.base, req.path))
             .map_err(|_| Error::Invalid("bad path"))?;
         if !req.query.is_empty() {
             url.query_pairs_mut().extend_pairs(&req.query);
         }
-        let body = match &req.body {
-            Some(Ok(bytes)) => Some(bytes.clone()),
-            Some(Err(_)) => return Err(Error::Invalid("cannot encode request")),
-            None => None,
-        };
+        let body = req
+            .body
+            .take()
+            .transpose()
+            .map_err(|_| Error::Invalid("cannot encode request"))?;
         if body.as_ref().is_some_and(|b| b.len() as u64 > req.upload) {
             return Err(Error::TooLarge);
         }
-        let reply = upstream::send(
+        Ok(upstream::prepare(
             &self.http,
-            Outgoing {
-                method: req.method.clone(),
-                url: url.into(),
-                headers: self.headers(&req.headers),
-                body,
-                timeout_ms: req.timeout_ms,
-                limits: req.limits,
-            },
-        )
-        .await?;
+            req.method.clone(),
+            url.as_str(),
+            &self.headers(&req.headers),
+            body,
+        ))
+    }
+
+    async fn once<T>(
+        &self,
+        req: &Request<T>,
+        request: reqwest::RequestBuilder,
+    ) -> Result<Response<Vec<u8>>> {
+        let reply = upstream::send_prepared(request, req.timeout_ms, req.limits).await?;
         self.note_refusal(reply.status, reply.header("x-agentrq-refusal"));
         let content_type = reply.header("content-type").map(str::to_owned);
         let disposition = reply.header("content-disposition").map(str::to_owned);
@@ -229,7 +232,8 @@ impl Api {
             let mut refresh =
                 Request::<Value>::new(http::Method::POST, "/api/v1/auth/refresh", &[]);
             refresh.renew = false;
-            match self.once(&refresh).await {
+            let request = self.prepare(&mut refresh)?;
+            match self.once(&refresh, request).await {
                 Err(Error::Http(401, _)) => return Err(Error::Expired),
                 other => {
                     other?;
@@ -243,11 +247,14 @@ impl Api {
     /// one sent in between would set new ones after the clear.
     pub(crate) async fn end_session<T>(
         &self,
-        logout: Request<T>,
+        mut logout: Request<T>,
         forget: impl FnOnce(),
     ) -> Result<()> {
         let _refresh = self.generation.lock().await;
-        let sent = self.once(&logout).await;
+        let sent = match self.prepare(&mut logout) {
+            Ok(request) => self.once(&logout, request).await,
+            Err(error) => Err(error),
+        };
         forget();
         sent.map(drop)
     }
@@ -276,7 +283,7 @@ impl<T: DeserializeOwned> Request<T> {
         self
     }
     pub(crate) fn new(method: http::Method, template: &str, args: &[&str]) -> Self {
-        let mut path = String::new();
+        let mut path = String::with_capacity(template.len());
         let mut parts = template.split('/');
         parts.next();
         let mut args = args.iter();
@@ -284,7 +291,10 @@ impl<T: DeserializeOwned> Request<T> {
         for part in parts {
             path.push('/');
             if part.starts_with('{') {
-                let arg = args.next().unwrap();
+                let Some(arg) = args.next() else {
+                    valid = false;
+                    break;
+                };
                 for (i, p) in arg.split('/').enumerate() {
                     if i > 0 {
                         valid &= part == "{path}";
@@ -378,15 +388,32 @@ impl<T: DeserializeOwned> Request<T> {
     pub async fn send(self, api: &Api) -> Result<T> {
         Ok(self.response(api).await?.body)
     }
-    pub async fn response(self, api: &Api) -> Result<Response<T>> {
+    pub async fn response(mut self, api: &Api) -> Result<Response<T>> {
         if !self.valid || protocol::traverses(&self.path) {
             return Err(Error::Invalid("bad route segment"));
         }
         let generation = api.generation().await;
-        let bytes = match api.once(&self).await {
+        let needs_body = self.renew && self.body.is_some();
+        let request = api.prepare(&mut self)?;
+        // The body is always buffered. Cloning the prepared request shares its
+        // bytes and leaves cookie selection to the client on each attempt.
+        let replay = if needs_body {
+            Some(
+                request
+                    .try_clone()
+                    .ok_or(Error::Invalid("cannot encode request"))?,
+            )
+        } else {
+            None
+        };
+        let bytes = match api.once(&self, request).await {
             Err(Error::Expired) => {
                 api.renew(generation).await?;
-                api.once(&self).await?
+                let request = match replay {
+                    Some(request) => request,
+                    None => api.prepare(&mut self)?,
+                };
+                api.once(&self, request).await?
             }
             r => r?,
         };
@@ -416,6 +443,11 @@ impl Request<()> {
         };
         self
     }
+}
+
+#[test]
+fn a_missing_route_argument_marks_the_request_invalid() {
+    assert!(!Request::<()>::new(http::Method::GET, "/tasks/{id}", &[]).valid);
 }
 
 #[test]

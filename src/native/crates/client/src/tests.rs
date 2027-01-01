@@ -74,6 +74,34 @@ async fn server_failures_and_encoded_routes() {
 }
 
 #[tokio::test]
+async fn upload_replays_the_same_bytes_and_account_with_fresh_cookies() {
+    let server = TestServer::start(|r| {
+        if r.target.ends_with("/refresh") {
+            reply("200 OK", &["Set-Cookie: at=fresh; Path=/"], "{}")
+        } else if r.header("cookie") == Some("at=fresh") {
+            reply("200 OK", &[], "{}")
+        } else {
+            reply("401 Unauthorized", &[], "")
+        }
+    })
+    .await;
+    let api = Api::new(&server.url).unwrap().for_account(Some("default"));
+    let body = vec![0, 255, 1, 128];
+    post_account_import(body.clone())
+        .account("chosen")
+        .send(&api)
+        .await
+        .unwrap();
+    let seen = server.requests();
+    assert_eq!(seen.len(), 3);
+    for attempt in [&seen[0], &seen[2]] {
+        assert_eq!(attempt.body, body);
+        assert_eq!(attempt.header("x-agentrq-page-account"), Some("chosen"));
+    }
+    assert_eq!(seen[2].header("cookie"), Some("at=fresh"));
+}
+
+#[tokio::test]
 async fn renew_once_and_bound_transfers() {
     let server = TestServer::start(|r| {
         if r.target.ends_with("refresh") {

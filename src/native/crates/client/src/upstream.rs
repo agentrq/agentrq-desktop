@@ -95,13 +95,30 @@ fn header_map(headers: &HeaderList) -> HeaderMap {
 
 /// Send `out` and read the whole answer. `Err` when no headers came back.
 pub async fn send(client: &reqwest::Client, out: Outgoing) -> Result<Incoming, ProxyError> {
-    let mut request = client
-        .request(out.method, &out.url)
-        .headers(header_map(&out.headers));
-    if let Some(body) = out.body {
+    let request = prepare(client, out.method, &out.url, &out.headers, out.body);
+    send_prepared(request, out.timeout_ms, out.limits).await
+}
+
+pub(crate) fn prepare(
+    client: &reqwest::Client,
+    method: http::Method,
+    url: &str,
+    headers: &HeaderList,
+    body: Option<Vec<u8>>,
+) -> reqwest::RequestBuilder {
+    let mut request = client.request(method, url).headers(header_map(headers));
+    if let Some(body) = body {
         request = request.body(body);
     }
-    let headers = tokio::time::timeout(Duration::from_millis(out.timeout_ms), request.send());
+    request
+}
+
+pub(crate) async fn send_prepared(
+    request: reqwest::RequestBuilder,
+    timeout_ms: u64,
+    limits: BodyLimits,
+) -> Result<Incoming, ProxyError> {
+    let headers = tokio::time::timeout(Duration::from_millis(timeout_ms), request.send());
     let response = match headers.await {
         Err(_) => return Err(ProxyError::Timeout),
         Ok(Err(error)) => return Err(ProxyError::Unreachable(error.to_string())),
@@ -113,7 +130,7 @@ pub async fn send(client: &reqwest::Client, out: Outgoing) -> Result<Incoming, P
         .iter()
         .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_string())))
         .collect();
-    let body = read_body(response, out.limits).await;
+    let body = read_body(response, limits).await;
     Ok(Incoming {
         status,
         headers,
