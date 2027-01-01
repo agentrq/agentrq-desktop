@@ -342,17 +342,70 @@ impl Desktop {
         };
         match self.popup {
             Some(Popup::Delete) => {
-                return menu
-                    .child(format!(
-                        "Are you sure you want to delete {}? This action cannot be undone.",
-                        sidebar::sidebar_name(&task.title)
-                    ))
-                    .child(
-                        button("cancel-delete", "Cancel", p, cx, |t, _, _| t.dismiss())
-                            .p(px(8.))
-                            .child("Cancel"),
+                use ui::forms::Action;
+                let name = sidebar::sidebar_name(&task.title);
+                let prefix = "Are you sure you want to delete ";
+                let question =
+                    gpui::StyledText::new(format!("{prefix}{name}? This action cannot be undone."))
+                        .with_highlights([(
+                            prefix.len()..prefix.len() + name.len(),
+                            gpui::HighlightStyle {
+                                font_weight: Some(FontWeight::SEMIBOLD),
+                                color: Some(rgb(p.ink).into()),
+                                ..Default::default()
+                            },
+                        )]);
+                let k = key.clone();
+                let cancel = Action::Cancel.render(
+                    "cancel-delete",
+                    "Cancel",
+                    p,
+                    false,
+                    cx.listener(|t, _, _, cx| {
+                        t.dismiss();
+                        cx.notify()
+                    }),
+                );
+                let delete = Action::Danger.render(
+                    "confirm-delete",
+                    "Delete",
+                    p,
+                    false,
+                    cx.listener(move |t, _, _, cx| {
+                        t.dismiss();
+                        t.dispatch(Command::Change(k.clone(), Change::Delete));
+                        cx.notify()
+                    }),
+                );
+                let body = div().flex().relative().gap(px(16.)).px(px(if narrow {24.} else {32.}))
+                    .pt(px(if narrow {28.} else {32.})).pb(px(if narrow {24.} else {28.}))
+                    .when(narrow, |d| d.flex_col())
+                    .child(row().size(px(40.)).flex_none().justify_center().rounded(px(8.))
+                        .bg(rgb(if self.dark {0x341c20} else {0xfef2f2})).border_1()
+                        .border_color(rgb(if self.dark {0x4a2226} else {0xffe2e2}))
+                        .child(icon(r#"<path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>"#,20.,if self.dark {0xff6467} else {0xe7000b})))
+                    .child(column().min_w_0().when(!narrow, |d| d.flex_1()).gap(px(8.))
+                        .child(text("Delete Task",20.,32.,p.ink).font_weight(FontWeight::BOLD))
+                        .child(div().text_size(px(14.)).line_height(px(22.75)).text_color(rgb(p.quiet))
+                            .font_weight(FontWeight::MEDIUM).whitespace_normal().child(question)))
+                    .child(button("close-delete", "Close", p, cx, |t, _, _| t.dismiss()).absolute()
+                        .right(px(if narrow {10.} else {14.})).top(px(if narrow {24.} else {28.})).p(px(6.))
+                        .child(icon(r#"<path d="M6 6l12 12m0-12L6 18"/>"#,16.,p.muted)));
+                let actions = div()
+                    .flex()
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(p.hover))
+                    .py(px(12.))
+                    .px(px(if narrow { 16. } else { 20. }))
+                    .when_else(
+                        narrow,
+                        |d| d.flex_col_reverse().gap(px(8.)),
+                        |d| d.justify_end().gap(px(12.)),
                     )
-                    .child(item("Delete", Change::Delete));
+                    .child(cancel)
+                    .child(delete);
+                return column().child(body).child(actions);
             }
             Some(Popup::Move) => {
                 let Some(field) = self.rename.as_ref() else {

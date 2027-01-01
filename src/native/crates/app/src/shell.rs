@@ -1533,20 +1533,20 @@ impl Desktop {
             Popup::Report => return self.report_dialog(scope, p, w, cx),
             Popup::Help => return self.shortcuts_help(scope, p, w, cx),
         }
-        let moving = popup == Popup::Move;
-        let width = if moving { 448. } else { 400. };
-        if moving {
+        let centered = matches!(popup, Popup::Move | Popup::Delete);
+        let width = if centered { 448. } else { 400. };
+        if centered {
             panel = panel.p_0().rounded(px(4.));
         }
         column()
             .absolute()
             .inset_0()
             .items_center()
-            .pt(px(if moving { 16. } else { 70. }))
-            .when(moving, |d| d.justify_center())
+            .pt(px(if centered { 16. } else { 70. }))
+            .when(centered, |d| d.justify_center())
             .pb(px(16.))
-            .px(px(12.))
-            .bg(rgba(if moving { 0x10182899 } else { 0x00000044 }))
+            .px(px(if centered { 16. } else { 12. }))
+            .bg(rgba(if centered { 0x10182899 } else { 0x00000044 }))
             .occlude()
             .child(
                 if matches!(popup, Popup::Delete | Popup::Rename | Popup::Move) {
