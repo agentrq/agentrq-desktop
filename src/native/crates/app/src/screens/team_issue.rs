@@ -195,6 +195,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
             .is_none_or(|e| e.read(cx).workspace != *ws)
         {
             let agents = serde_json::from_value(w.clone())
+                .inspect_err(|_| eprintln!("Cannot decode workspace agents"))
                 .ok()
                 .and_then(crate::records::workspace)
                 .map(|v| v.agents)
@@ -219,7 +220,9 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
             p.agent_panel = Some(picker);
         }
         b = b.child(agent_picker::embedded(
-            p.agent_panel.as_ref().unwrap(),
+            p.agent_panel
+                .as_ref()
+                .expect("agent panel initialized above"),
             p.p,
             cx,
         ));

@@ -86,8 +86,10 @@ fn answer(p: &mut Page, id: String, accept: bool, cx: &mut Ctx<Page>) {
                 Err(error) => {
                     let mut reply = json!({"problem":super::account::explain(error)});
                     if !single
-                        && let Ok(fresh) =
-                            r::get_incoming_organization_invitations().send(&api).await
+                        && let Ok(fresh) = r::get_incoming_organization_invitations()
+                            .send(&api)
+                            .await
+                            .inspect_err(|_| eprintln!("Cannot refresh invitations"))
                     {
                         reply["incoming"] = json!(fresh)
                     }
@@ -95,7 +97,7 @@ fn answer(p: &mut Page, id: String, accept: bool, cx: &mut Ctx<Page>) {
                 }
             }
         },
-        move |p, v, cx| {
+        move |p, mut v, cx| {
             if v["gone"] == true {
                 p.mode = "gone".into()
             } else if v["problem"].is_string() {
@@ -103,11 +105,11 @@ fn answer(p: &mut Page, id: String, accept: bool, cx: &mut Ctx<Page>) {
                     // No organization shares these actions but has no invitation card.
                     p.error = s(&v["problem"]).to_owned();
                 } else {
-                    p.data["problem"] = v["problem"].clone();
+                    p.data["problem"] = v["problem"].take();
                 }
                 if v["incoming"].is_object() {
-                    p.data["incoming"] = v["incoming"].clone();
-                    if list(&v["incoming"]["invitations"]).is_empty() {
+                    p.data["incoming"] = v["incoming"].take();
+                    if list(&p.data["incoming"]["invitations"]).is_empty() {
                         p.mode = "gone".into()
                     }
                 }
@@ -148,13 +150,19 @@ pub(super) fn invitation(p: &Page, i: &Value, cx: &Ctx<Page>) -> View {
 fn later(p: &mut Page, check: bool, cx: &mut Ctx<Page>) {
     p.run(
         move |api, _| async move {
-            if !check
+            let defer = !check
                 || r::get_incoming_organization_invitations()
                     .send(&api)
                     .await
-                    .is_ok_and(|v| v.invitations.is_some_and(|a| a.is_empty()))
+                    .inspect_err(|_| eprintln!("Cannot check remaining invitations"))
+                    .is_ok_and(|v| v.invitations.is_some_and(|a| a.is_empty()));
+            if defer
+                && r::post_organization_invitations_later()
+                    .send(&api)
+                    .await
+                    .is_err()
             {
-                let _ = r::post_organization_invitations_later().send(&api).await;
+                eprintln!("Cannot defer invitations");
             }
             Ok(Value::Null)
         },

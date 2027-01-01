@@ -868,9 +868,16 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         let stored = if demo || !query.is_empty() {
             None
         } else {
-            system::directory()
-                .ok()
-                .and_then(|d| std::fs::read_to_string(d.join("issue-view")).ok())
+            match system::directory()
+                .and_then(|dir| std::fs::read_to_string(dir.join("issue-view")))
+            {
+                Ok(view) => Some(view),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    eprintln!("Cannot read issue view preference: {}", e.kind());
+                    None
+                }
+            }
         };
         remembered_view(&query, stored)
     });
@@ -894,10 +901,12 @@ pub(super) fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             control(p, key, name, cx, move |p, _| {
                 p.choices.insert("filter:view".into(), key.into());
                 if !p.demo
-                    && let Ok(dir) = system::directory()
+                    && let Err(e) = system::directory().and_then(|dir| {
+                        std::fs::create_dir_all(&dir)?;
+                        std::fs::write(dir.join("issue-view"), key)
+                    })
                 {
-                    let _ = std::fs::create_dir_all(&dir)
-                        .and_then(|_| std::fs::write(dir.join("issue-view"), key));
+                    eprintln!("Cannot save issue view preference: {}", e.kind());
                 }
             })
             .px(px(if phone { 11.3 } else { 21. }))

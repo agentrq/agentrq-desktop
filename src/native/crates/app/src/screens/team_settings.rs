@@ -365,13 +365,20 @@ fn watch_team(p: &mut Page, cx: &mut Ctx<Page>) {
                         .block_on(read(api, account))
                 })
                 .await;
-            if let Ok(latest) = result {
-                let _ = view.update(cx, |p, cx| {
+            let Ok(latest) = result else {
+                eprintln!("Cannot refresh team version, will retry");
+                continue;
+            };
+            if view
+                .update(cx, |p, cx| {
                     if newer_team(&p.data["team"], version, &latest) {
                         p.team_changed = true;
                         cx.notify();
                     }
-                });
+                })
+                .is_err()
+            {
+                break;
             }
         }
     })
@@ -492,7 +499,11 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                 let team = team.clone();
                 move |api, _| async move {
                     Ok(json!(
-                        r::get_teams_team_issue_key(&team).send(&api).await.ok()
+                        r::get_teams_team_issue_key(&team)
+                            .send(&api)
+                            .await
+                            .inspect_err(|_| eprintln!("Cannot read optional team issue key"))
+                            .ok()
                     ))
                 }
             },
@@ -508,7 +519,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             .gap(px(12.))
             .child(p.help("Unable to load team settings."))
             .child(p.button("Retry", cx, |p, _, _| {
-                p.data.as_object_mut().unwrap().remove("team");
+                p.data
+                    .as_object_mut()
+                    .expect("Page stores keyed records")
+                    .remove("team");
             }));
     };
     watch_team(p, cx);
@@ -601,7 +615,15 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             let config = p.read(
                 "signup-config",
                 json!({}),
-                |api, _| async move { Ok(json!(r::get_auth_config().send(&api).await.ok())) },
+                |api, _| async move {
+                    Ok(json!(
+                        r::get_auth_config()
+                            .send(&api)
+                            .await
+                            .inspect_err(|_| eprintln!("Cannot read signup configuration"))
+                            .ok()
+                    ))
+                },
                 cx,
             );
             if config.is_some_and(|c| c["signUpsOff"] == true) {
@@ -673,7 +695,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                                     {
                                         rows.retain(|row| row["email"] != email);
                                     }
-                                    p.data.as_object_mut().unwrap().remove("link");
+                                    p.data
+                                        .as_object_mut()
+                                        .expect("Page stores keyed records")
+                                        .remove("link");
                                     if let Some(field) = p.fields.get("email") {
                                         field.update(cx, |e, cx| {
                                             if e.value().is_empty() {
@@ -745,8 +770,11 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                         ),
                 );
             }
-            if items.len() >= 20 && m["end"] != true {
-                let cursor = s(&items.last().unwrap()["id"]).to_owned();
+            if items.len() >= 20
+                && m["end"] != true
+                && let Some(last) = items.last()
+            {
+                let cursor = s(&last["id"]).to_owned();
                 b = b.child(p.button("Show older", cx, move |p, _, cx| {
                     p.run(
                         request!(
