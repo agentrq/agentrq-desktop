@@ -35,6 +35,36 @@ fn issue_agent_choices_only_apply_to_explicit_agent_tasks() {
     );
 }
 fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
+    let team = p.segment(2);
+    let Some(project) = p.read(
+        "parent-project",
+        json!({}),
+        request!(r::get_teams_team_projects_id(&team, s(&issue["projectId"]))),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let Some(choices) = shared_choices(p, &project, true, cx) else {
+        return p.wait(cx);
+    };
+    let mut b = col().gap(px(12.));
+    if choices.is_empty() {
+        return b
+            .child(p.help("Share a workspace and its tasks with this team to work on the issue."))
+            .child(p.link(
+                "Share your workspaces",
+                format!("/teams/{team}/settings?tab=workspaces"),
+                cx,
+            ))
+            .child(p.choose("Cancel", "", cx));
+    }
+    if !choices
+        .iter()
+        .any(|w| p.choices.get("workspaceId").is_some_and(|v| w["id"] == *v))
+    {
+        p.choices
+            .insert("workspaceId".into(), s(&choices[0]["id"]).into());
+    }
     let Some(spaces) = p.read(
         "spaces",
         json!({"workspaces":[{"id":"studio","name":"Studio"}]}),
@@ -43,35 +73,29 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
-    let mut b = col().gap(px(12.));
-    if list(&spaces["workspaces"]).is_empty() {
-        b = b.child(p.link("New workspace", "/workspaces/new", cx))
-    }
-    if let Some(space) = list(&spaces["workspaces"])
-        .iter()
-        .find(|w| w["archivedAt"].is_null() && w["id"].is_string())
-    {
-        p.choices
-            .entry("workspaceId".into())
-            .or_insert_with(|| s(&space["id"]).to_owned());
-    }
-    for w in list(&spaces["workspaces"])
-        .iter()
-        .filter(|w| w["archivedAt"].is_null())
-    {
-        let id = s(&w["id"]).to_owned();
-        let label = format!(
-            "{}{}",
-            if p.choices.get("workspaceId") == Some(&id) {
-                "✓ "
-            } else {
-                ""
-            },
-            s(&w["name"])
-        );
-        b = b.child(p.button(&label, cx, move |p, _, _| {
-            p.choices.insert("workspaceId".into(), id.clone());
-        }))
+    b = b
+        .child(p.heading("Workspace"))
+        .child(if choices.len() == 1 {
+            p.help(s(&choices[0]["name"]).to_owned())
+        } else {
+            choice(
+                p,
+                "workspaceId",
+                "",
+                choices
+                    .iter()
+                    .map(|w| (s(&w["id"]).into(), s(&w["name"]).into()))
+                    .collect(),
+                cx,
+            )
+        });
+    let origin = cx
+        .try_global::<terminal::SessionClient>()
+        .map(|v| v.0.server().trim_end_matches('/'))
+        .unwrap_or_default();
+    let initial = work_body(issue, &team, origin);
+    for note in work_notes(&p.data["detail"], s(&p.data["user"]["id"])) {
+        b = b.child(p.help(note))
     }
     let title = format!("{} {}", s(&issue["identifier"]), s(&issue["title"]))
         .trim()
@@ -79,7 +103,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
         .take(255)
         .collect::<String>();
     b = b.child(p.field("title", "Title", &title, cx));
-    b = b.child(p.area("body", "Task description", s(&issue["description"]), cx));
+    b = b.child(p.area("body", "Task description", &initial, cx));
     let assignee = p
         .choices
         .entry("assignee".into())
@@ -148,7 +172,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
     b.child(row().child(p.choose("Cancel", "", cx)).child(p.button(
         "Create task",
         cx,
-        |p, _, cx| {
+        move |p, _, cx| {
             let Some(ws) = p.choices.get("workspaceId") else {
                 p.error = "Choose a workspace.".into();
                 return;
@@ -172,7 +196,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
                 }
             }
             let description = p.value("body", cx);
-            if description != s(&p.data["detail"]["issue"]["description"]) {
+            if description != initial.trim() {
                 body["body"] = json!(description)
             }
             if let Some(panel) = &p.agent_panel
@@ -219,7 +243,17 @@ fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> V
         if key == "subIssues" {
             b = b.child(line(label, 12., 16., p.p.ink).font_weight(FontWeight::SEMIBOLD));
         }
-        for i in list(&data[key]) {
+        let mut related = list(&data[key]).iter().collect::<Vec<_>>();
+        related.sort_by_key(|i| closed(i));
+        if !related.is_empty() {
+            let done = related
+                .iter()
+                .filter(|i| i["status"] == "completed")
+                .count();
+            let total = related.iter().filter(|i| i["status"] != "rejected").count();
+            b = b.child(p.help(format!("{done} of {total} completed")));
+        }
+        for i in related {
             let other = s(&i["id"]);
             let (a, z) = if key == "blocks" {
                 (other.to_owned(), id.to_owned())
@@ -228,6 +262,7 @@ fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> V
             };
             b = b.child(
                 row()
+                    .child(status_mark(p, s(&i["status"])))
                     .child(p.link(
                         s(&i["identifier"]),
                         format!("/teams/{}/issues/{other}", p.segment(2)),
@@ -259,15 +294,23 @@ fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> V
             continue;
         }
         if p.mode == key {
+            let team = p.segment(2);
             let Some(all) = p.read(
                 "all",
                 super::team_project::project_issues(),
-                request!(r::get_teams_team_issues(&p.segment(2))),
+                move |api, account| load_all(api, account, team, String::new()),
                 cx,
             ) else {
                 return p.wait(cx);
             };
-            for i in list(&all["issues"]).iter().filter(|i| i["id"] != id) {
+            b = b.child(p.field("find-issue", "Search issues", "", cx));
+            let words = p.value("find-issue", cx).to_lowercase();
+            let mut found = false;
+            for i in list(&all["issues"])
+                .iter()
+                .filter(|i| candidate(data, i, &words))
+            {
+                found = true;
                 let other = s(&i["id"]);
                 let (a, z) = if key == "blocks" {
                     (other.to_owned(), id.to_owned())
@@ -275,7 +318,12 @@ fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> V
                     (id.to_owned(), other.to_owned())
                 };
                 b = b.child(p.button(
-                    &format!("{} · {}", s(&i["identifier"]), s(&i["title"])),
+                    &format!(
+                        "{} · {} · {}",
+                        s(&i["identifier"]),
+                        s(&i["title"]),
+                        super::team_projects::label(s(&i["status"]))
+                    ),
                     cx,
                     move |p, _, cx| {
                         p.run(
@@ -292,6 +340,9 @@ fn dependencies(p: &mut Page, data: &Value, kind: &str, cx: &mut Ctx<Page>) -> V
                         )
                     },
                 ))
+            }
+            if !found {
+                b = b.child(p.help("No matching issues."))
             }
             b = b.child(p.choose("Cancel", "", cx))
         }
@@ -731,4 +782,101 @@ fn properties_panel(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         }
     }
     out
+}
+
+fn closed(i: &Value) -> bool {
+    matches!(s(&i["status"]), "completed" | "rejected")
+}
+fn candidate(data: &Value, issue: &Value, words: &str) -> bool {
+    issue["id"] != data["issue"]["id"]
+        && !["blocks", "blockedBy"].iter().any(|key| {
+            list(&data[*key])
+                .iter()
+                .any(|other| other["id"] == issue["id"])
+        })
+        && format!("{} {}", s(&issue["identifier"]), s(&issue["title"]))
+            .to_lowercase()
+            .contains(words)
+}
+fn work_body(issue: &Value, team: &str, origin: &str) -> String {
+    let key = s(&issue["identifier"]);
+    let mut body = format!(
+        "{key}: {}\n\n{origin}/teams/{team}/issues/{key}\n",
+        s(&issue["title"])
+    );
+    let description = s(&issue["description"]).trim();
+    if !description.is_empty() {
+        body.push_str(&format!("\n{description}\n"))
+    }
+    body
+}
+fn work_notes(data: &Value, me: &str) -> Vec<String> {
+    let mut notes = vec![];
+    let assigned = &data["issue"]["assignee"];
+    if assigned.is_null() {
+        notes.push("You’ll be the assignee".into())
+    } else if assigned["userId"] != me {
+        notes.push(format!(
+            "{} will stay assigned to this issue.",
+            assigned["name"].as_str().unwrap_or("Someone else")
+        ))
+    }
+    let open = list(&data["tasks"])
+        .iter()
+        .filter(|t| !closed(t) && !matches!(s(&t["status"]), "" | "archived"))
+        .collect::<Vec<_>>();
+    if let Some(task) = open.first() {
+        let text = if open.len() > 1 {
+            format!("It has {} open tasks already", open.len())
+        } else {
+            let who = if task["owner"]["userId"] == me {
+                "You have".into()
+            } else {
+                format!(
+                    "{} has",
+                    task["owner"]["name"].as_str().unwrap_or("Someone")
+                )
+            };
+            format!(
+                "{who} an open task on it in {}",
+                task["workspace"]["name"].as_str().unwrap_or("a workspace")
+            )
+        };
+        notes.push(format!("{text}. The issue completes once every task does."));
+    }
+    let waiting = list(&data["blockedBy"])
+        .iter()
+        .filter(|i| !closed(i))
+        .map(|i| format!("{} ({})", s(&i["identifier"]), label(s(&i["status"]))))
+        .collect::<Vec<_>>();
+    if !waiting.is_empty() {
+        let text = if waiting.len() <= 2 {
+            waiting.join(" and ")
+        } else {
+            format!("{} and {} more", waiting[..2].join(", "), waiting.len() - 2)
+        };
+        notes.push(format!("Waits on {text}. You can still start."));
+    }
+    notes
+}
+#[test]
+fn issue_work_defaults_and_dependency_candidates() {
+    let data = json!({"issue":{"id":"one","title":"Fix","identifier":"ABC-1","description":" Body "},"blockedBy":[{"id":"b","identifier":"ABC-2","status":"ongoing"},{"id":"d","status":"completed"}],"blocks":[{"id":"c"}],"tasks":[{"status":"ongoing","owner":{"userId":"me"}},{"status":"rejected"}]});
+    assert_eq!(
+        work_body(&data["issue"], "red", "https://example.org"),
+        "ABC-1: Fix\n\nhttps://example.org/teams/red/issues/ABC-1\n\nBody\n"
+    );
+    let notes = work_notes(&data, "me");
+    assert_eq!(notes.len(), 3);
+    assert!(notes[1].starts_with("You have"));
+    assert_eq!(notes[2], "Waits on ABC-2 (Ongoing). You can still start.");
+    for id in ["one", "b", "c", "d"] {
+        assert!(!candidate(&data, &json!({"id":id}), ""))
+    }
+    assert!(candidate(&data, &json!({"id":"e","title":"Hello"}), "ell"));
+    assert!(!candidate(
+        &data,
+        &json!({"id":"e","title":"Hello"}),
+        "other"
+    ));
 }

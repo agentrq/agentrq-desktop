@@ -165,7 +165,9 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
             p.field(key, label, s(&source[key]), cx)
         })
     }
-    b = b.child(p.area("description", "Description", s(&source["description"]), cx));
+    if issue || source["id"].is_string() {
+        b = b.child(p.area("description", "Description", s(&source["description"]), cx));
+    }
     let mut props = row().items_start().gap(px(12.));
     let colors = &["blue", "purple", "pink", "red", "sky", "gray"][..];
     let icons = &[
@@ -178,7 +180,9 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
         ("color", colors, "blue"),
         ("icon", icons, "stack"),
     ] {
-        if issue && matches!(key, "color" | "icon") {
+        if issue
+            && (matches!(key, "color" | "icon") || key == "status" && !source["id"].is_string())
+        {
             continue;
         }
         let current = source[key].as_str().unwrap_or(default);

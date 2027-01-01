@@ -257,7 +257,7 @@ pub(super) fn project_issues() -> Value {
     }
     json!({"issues":out})
 }
-async fn load_all(
+pub(super) async fn load_all(
     api: Api,
     account: String,
     team: String,
@@ -270,9 +270,10 @@ async fn load_all(
         if !seen.insert(cursor.clone()) {
             return Err(Error::Invalid("Repeated issue cursor"));
         }
-        let mut req = r::get_teams_team_issues(&team)
-            .query("project", &id)
-            .query("cursor", cursor);
+        let mut req = r::get_teams_team_issues(&team).query("cursor", cursor);
+        if !id.is_empty() {
+            req = req.query("project", &id)
+        }
         if !account.is_empty() {
             req = req.account(&account)
         }
@@ -1045,21 +1046,14 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             )
         }
         if p.mode == "workspace" {
-            let Some(spaces) = p.read(
-                "spaces",
-                json!({"workspaces":[{"id":"w0","name":"Observatory"}]}),
-                request!(r::get_workspaces()),
-                cx,
-            ) else {
+            let Some(spaces) = shared_choices(p, &data, false, cx) else {
                 return p.wait(cx);
             };
             b = col().gap(px(12.));
-            for w in list(&spaces["workspaces"]).iter().filter(|w| {
-                w["archivedAt"].is_null()
-                    && !list(&data["workspaces"])
-                        .iter()
-                        .any(|attached| attached["workspaceId"] == w["id"])
-            }) {
+            if spaces.is_empty() {
+                b=b.child(p.help("No other workspaces to add. Share a workspace and its tasks with this team first.")).child(p.link("Share your workspaces",format!("/teams/{team}/settings?tab=workspaces"),cx));
+            }
+            for w in spaces {
                 let wid = s(&w["id"]).to_owned();
                 b = b.child(p.button(s(&w["name"]), cx, move |p, _, cx| {
                     p.run(
@@ -1211,4 +1205,51 @@ fn project_change_clears_only_dependent_selections() {
     select_relation(&mut state, "projectId", "b", "a");
     assert_eq!(state["projectId"], "b");
     assert!(state["parentId"].is_empty() && state["milestoneId"].is_empty());
+}
+
+fn candidates(spaces: &Value, project: &Value, me: &str, work: bool) -> Vec<Value> {
+    let mapped = list(&project["workspaces"]);
+    let mut result = vec![];
+    if work {
+        for ws in mapped
+            .iter()
+            .filter(|w| w["owner"]["userId"] == me && w["workspaceId"].is_string())
+        {
+            result.push(json!({"id":ws["workspaceId"],"name":ws["name"]}));
+        }
+    }
+    result.extend(
+        list(&spaces["workspaces"])
+            .iter()
+            .filter(|ws| {
+                ws["owner"]["userId"] == me
+                    && ws["tasks"] == true
+                    && ws["id"].is_string()
+                    && s(&ws["forkOfId"]).is_empty()
+                    && !mapped.iter().any(|w| w["workspaceId"] == ws["id"])
+            })
+            .cloned(),
+    );
+    result
+}
+pub(super) fn shared_choices(
+    p: &mut Page,
+    project: &Value,
+    work: bool,
+    cx: &mut Ctx<Page>,
+) -> Option<Vec<Value>> {
+    let spaces=p.read("shares",json!({"workspaces":[{"name":"Studio","id":"studio","owner":{"userId":"kai"},"tasks":true}]}),request!(r::get_teams_team_id_workspaces(&p.segment(2))),cx)?;
+    Some(candidates(&spaces, project, s(&p.data["user"]["id"]), work))
+}
+#[test]
+fn workspaces_offer_only_my_shared_roots_with_task_access() {
+    let spaces = json!({"workspaces":[{"id":"a","tasks":true,"owner":{"userId":"kai"}},{"id":"b","tasks":false,"owner":{"userId":"kai"}},{"id":"c","tasks":true,"owner":{"userId":"kai"},"forkOfId":"a"},{"id":"d","tasks":true,"owner":{"userId":"other"}},{"id":"e","tasks":true,"owner":{"userId":"kai"}}]});
+    let project = json!({"workspaces":[{"workspaceId":"e","owner":{"userId":"kai"}}]});
+    assert_eq!(
+        candidates(&spaces, &project, "kai", false),
+        vec![spaces["workspaces"][0].clone()]
+    );
+    let choices = candidates(&spaces, &project, "kai", true);
+    assert_eq!(choices.len(), 2);
+    assert_eq!(choices[0]["id"], "e");
 }
