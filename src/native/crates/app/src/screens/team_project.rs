@@ -434,7 +434,7 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                 })),
         )
 }
-use gpui::{FontWeight, div, rgb};
+use gpui::{FontWeight, Role, div, rgb};
 pub(super) fn project_issues() -> Value {
     let mut out = vec![];
     for (i, title) in [
@@ -808,6 +808,99 @@ fn team_issue_labels_include_the_last_worker_and_assignment() {
     assert!(issue_age("", 0).is_empty());
 }
 
+fn card_target(current: &str, index: usize, key: &str) -> usize {
+    let statuses = &STATUS[..6];
+    let n = statuses.len();
+    let step = if matches!(key, "end" | "up") {
+        n - 1
+    } else {
+        1
+    };
+    let next = match key {
+        "home" => 0,
+        "end" => n - 1,
+        _ => (index + step) % n,
+    };
+    if statuses[next] == current {
+        (next + step) % n
+    } else {
+        next
+    }
+}
+fn open_move(p: &mut Page, id: &str, status: &str) {
+    p.choices.insert("moving".into(), id.into());
+    p.choices.insert(
+        "move-target".into(),
+        card_target(status, 0, "home").to_string(),
+    );
+}
+fn card_menu(p: &Page, drag: &DragIssue, status: &str, cx: &Ctx<Page>) -> View {
+    let active = p
+        .choices
+        .get("move-target")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or_default();
+    let mut menu = col()
+        .id(format!("moves-{}", drag.id))
+        .role(Role::Menu)
+        .aria_label("Move issue")
+        .w(px(204.))
+        .bg(rgb(p.p.stage))
+        .occlude()
+        .gap(px(2.))
+        .p(px(6.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(rgb(p.p.line))
+        .shadow_lg()
+        .on_mouse_down_out(cx.listener(|p, _, _, cx| {
+            p.choices.remove("moving");
+            cx.notify()
+        }));
+    for (index, &value) in STATUS[..6].iter().enumerate() {
+        let here = value == status;
+        let text = format!("Move to {}", label(value));
+        let drag = drag.clone();
+        menu = menu.child(
+            control(
+                p,
+                format!("move-{value}"),
+                text.clone(),
+                cx,
+                move |p, cx| {
+                    if !here {
+                        p.choices.remove("moving");
+                        drop_issue(p, &drag, value, None, cx);
+                    }
+                },
+            )
+            .role(Role::MenuItem)
+            .tab_stop(false)
+            .h(px(30.))
+            .px(px(8.))
+            .when(index == active, |d| d.bg(rgb(p.p.hover)))
+            .when(here, |d| d.opacity(0.5))
+            .child(status_mark(p, value))
+            .child(line(text, 12., 16., p.p.ink))
+            .when(here, |d| d.child(p.help("Here now").text_size(px(10.)))),
+        );
+    }
+    col()
+        .absolute()
+        .top(px(30.))
+        .left(px(8.))
+        .child(gpui::deferred(
+            gpui::anchored().snap_to_window().child(menu),
+        ))
+}
+#[test]
+fn team_board_move_keys_skip_the_current_status_and_wrap() {
+    assert_eq!(card_target("backlog", 0, "home"), 1);
+    assert_eq!(card_target("rejected", 1, "end"), 4);
+    assert_eq!(card_target("completed", 5, "up"), 3);
+    assert_eq!(card_target("ongoing", 5, "down"), 0);
+    assert_eq!(card_target("rejected", 0, "up"), 4);
+}
 fn issue_row(
     p: &Page,
     i: &Value,
@@ -965,34 +1058,115 @@ fn issue_row(
         version: i["version"].as_i64().unwrap_or_default(),
         palette: p.p,
     };
-    div().child(
-        card.w_full()
-            .flex_col()
-            .items_start()
-            .gap(px(8.))
-            .p(px(12.))
-            .rounded(px(12.))
-            .bg(rgb(if p.dark { 0x27272a } else { 0xf4f4f5 }))
-            .child(meta.min_h(px(16.)).mb(px(2.)))
-            .child(title_line)
-            .when(tasks > 1, |d| {
-                d.child(
-                    col()
-                        .w_full()
-                        .gap(px(4.))
-                        .child(row().child(meter(p, done, tasks)))
-                        .child(p.help(task_label)),
-                )
-            })
-            .child(end.w_full().min_h(px(16.)))
-            .cursor_grab()
-            .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
-            .on_drop(
-                cx.listener(move |p, d: &DragIssue, _, cx| {
-                    drop_issue(p, d, &status, Some(&id), cx)
-                }),
-            ),
+    let open = p.choices.get("moving") == Some(&id);
+    let target = drag.clone();
+    let here = status.clone();
+    let pointer = drag.clone();
+    let current = status.clone();
+    let clicked = id.clone();
+    let initial = status.clone();
+    let more = header_action(
+        p,
+        &format!("Move {key}"),
+        r#"<path stroke-width="3" stroke-linecap="round" d="M5 12h.1M12 12h.1M19 12h.1"/>"#,
+        "issue-card",
+        cx,
+        move |p, _| {
+            if open {
+                p.choices.remove("moving");
+            } else {
+                open_move(p, &clicked, &initial)
+            }
+        },
     )
+    .absolute()
+    .right(px(6.))
+    .top(px(6.))
+    .tab_stop(false)
+    .aria_expanded(open);
+    div()
+        .relative()
+        .group("issue-card")
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |p, _, w, cx| {
+                if let Some(handle) = p.issue_handles.get(&pointer.id) {
+                    w.focus(handle, cx)
+                }
+                open_move(p, &pointer.id, &current);
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+        .capture_key_down(cx.listener(move |p, e: &gpui::KeyDownEvent, w, cx| {
+            let key = e.keystroke.key.as_str();
+            if key == "contextmenu" || key == "f10" && e.keystroke.modifiers.shift {
+                open_move(p, &target.id, &here);
+            } else if open {
+                let selected = p
+                    .choices
+                    .get("move-target")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0);
+                match key {
+                    "escape" | "tab" => {
+                        p.choices.remove("moving");
+                        cx.notify();
+                        if key == "tab" {
+                            return;
+                        }
+                    }
+                    "up" | "down" | "home" | "end" => {
+                        p.choices.insert(
+                            "move-target".into(),
+                            card_target(&here, selected, key).to_string(),
+                        );
+                    }
+                    "space" | "enter" => {
+                        p.choices.remove("moving");
+                        if let Some(&next) = STATUS.get(selected)
+                            && next != here
+                        {
+                            drop_issue(p, &target, next, None, cx);
+                        }
+                    }
+                    _ => return,
+                }
+            } else {
+                return;
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            cx.notify()
+        }))
+        .child(
+            card.w_full()
+                .flex_col()
+                .items_start()
+                .gap(px(8.))
+                .p(px(12.))
+                .rounded(px(12.))
+                .bg(rgb(if p.dark { 0x27272a } else { 0xf4f4f5 }))
+                .child(meta.min_h(px(16.)).mb(px(2.)))
+                .child(title_line)
+                .when(tasks > 1, |d| {
+                    d.child(
+                        col()
+                            .w_full()
+                            .gap(px(4.))
+                            .child(row().child(meter(p, done, tasks)))
+                            .child(p.help(task_label)),
+                    )
+                })
+                .child(end.w_full().min_h(px(16.)))
+                .cursor_grab()
+                .on_drag(drag.clone(), |d, _, _, cx| cx.new(|_| d.clone()))
+                .on_drop(cx.listener(move |p, d: &DragIssue, _, cx| {
+                    drop_issue(p, d, &status, Some(&id), cx)
+                })),
+        )
+        .child(more)
+        .when(open, |d| d.child(card_menu(p, &drag, s(&i["status"]), cx)))
 }
 pub(super) struct PropertyField {
     options: Vec<(String, String)>,
@@ -1421,15 +1595,14 @@ fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         let hidden = count - rows.len();
         let folded = hidden > 0;
         let toggle = state.clone();
-        let point = points.iter().find(|m| m["id"] == key);
+        let point = points.iter().find(|m| milestones && m["id"] == key);
         if count == 0 && !board {
             continue;
         }
         let mut lane = col()
             .id(format!("lane-{key}"))
             .flex_none()
-            .min_h(px(104.))
-            .when(board, |d| d.w(px(172.)))
+            .when(board, |d| d.w(px(172.)).min_h(px(104.)))
             .child(
                 control(p, format!("group-{key}"), name.clone(), cx, move |p, _| {
                     if !board {

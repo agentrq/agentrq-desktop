@@ -824,6 +824,34 @@ mod tests {
     use super::*;
     use ::core::prelude::v1::test;
     #[gpui::test]
+    fn team_board_moves_a_card_with_the_keyboard(cx: &mut gpui::TestAppContext) {
+        let (page, cx) = cx.add_window_view(|_, _| {
+            Page::new(
+                gpui::WeakEntity::new_invalid(),
+                super::super::team_project::render,
+                "/teams/red/projects/design?tab=issues&view=board",
+                "p",
+                true,
+                false,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let handle = page.read(cx).issue_handles["i0"].clone();
+            w.focus(&handle, cx);
+            w.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("shift-f10");
+        cx.update(|_, cx| assert_eq!(page.read(cx).choices["moving"], "i0"));
+        cx.simulate_keystrokes("end enter");
+        cx.update(|_, cx| {
+            let p = page.read(cx);
+            assert!(!p.choices.contains_key("moving"));
+            assert_eq!(p.data["issues"]["issues"][0]["status"], "rejected");
+        });
+    }
+    #[gpui::test]
     fn team_project_forms_keep_the_view_and_close_the_innermost_menu_first(
         cx: &mut gpui::TestAppContext,
     ) {
