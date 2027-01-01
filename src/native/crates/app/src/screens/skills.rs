@@ -1764,7 +1764,13 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         let description = string(skill, "description");
         any = true;
         let dest = s.route(name, "");
-        let mut tools = actions().gap(px(8.));
+        // Each card has a Give button with the same label. Scope its input
+        // state to this skill so a later card can receive the click too.
+        let actions_id = format!("skill-actions-{name}");
+        let mut tools = actions()
+            .id(actions_id.clone())
+            .debug_selector(move || actions_id.clone())
+            .gap(px(8.));
         let mut off = false;
         if s.team.is_empty() {
             let enabled = skill["workspaceEnabled"] == true;
@@ -2072,4 +2078,44 @@ fn back_retraces_nested_files(cx: &mut gpui::TestAppContext) {
             assert_eq!(t.work.reader.history.len(), 1)
         })
     });
+}
+
+#[gpui::test]
+fn give_opens_for_the_clicked_skill_without_opening_the_file(cx: &mut gpui::TestAppContext) {
+    let path = "/workspaces/w0/settings?tab=skills";
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |t, cx| {
+            t.demo = false;
+            t.connection.signed = true;
+            t.work.git_enabled = Some(false);
+            t.work.data = Some(json!({
+                "skills":[{"name":"first"},{"name":"second"}],
+                "team":{"teamWorkspaces":[{"id":"tw","name":"Lab","teamName":"QA"}]}
+            }));
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+    });
+    for (name, id) in [
+        ("second", "skill-actions-second"),
+        ("first", "skill-actions-first"),
+    ] {
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let tools = cx.debug_bounds(id).unwrap();
+        cx.simulate_click(
+            gpui::point(tools.right() - px(32.), tools.center().y),
+            Default::default(),
+        );
+        cx.update(|_, cx| {
+            app.update(cx, |t, _| {
+                assert_eq!(t.path, path);
+                assert!(t.popup == Some(Popup::GiveSkill));
+                assert_eq!(t.work.gift.as_ref().unwrap().skill, name);
+                t.dismiss();
+            })
+        });
+    }
 }
