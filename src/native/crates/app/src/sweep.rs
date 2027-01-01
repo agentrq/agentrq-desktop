@@ -218,12 +218,26 @@ impl Data {
                 detail["task"]["status"] = body["status"]["value"].clone();
                 detail.clone()
             }
-            "workspaces/w1/tasks/t1/blockers" if state == Choices => {
+            "workspaces/w1/tasks/t1/blockers" | "workspaces/w2/tasks/t2/blockers"
+                if state == Choices =>
+            {
+                let reverse = path.ends_with("t2/blockers");
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                let add = body["addTaskIds"].is_array();
                 let mut detail = self.detail.lock().unwrap();
-                detail["blockedBy"] =
-                    json!([{"id":"t2","title":"2 North","status":"notstarted","workspaceId":"w1"}]);
-                detail["task"]["waitingOn"] = json!(1);
-                detail.clone()
+                let linked = if add {
+                    json!([{"id":"t2","title":"2 North","status":"notstarted","workspaceId":if reverse {"w2"} else {"w1"}}])
+                } else {
+                    json!([])
+                };
+                if reverse {
+                    detail["blocks"] = linked;
+                    json!({"task":{"id":"t2","workspaceId":"w2"},"blockedBy":[],"blocks":[]})
+                } else {
+                    detail["blockedBy"] = linked;
+                    detail["task"]["waitingOn"] = json!(usize::from(add));
+                    detail.clone()
+                }
             }
             "workspaces/w1/tasks/t1/respond" if state == Choices => {
                 let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -602,6 +616,9 @@ impl Data {
             "teams/sample/invitations" => json!({"invitations":[]}),
             "auth/config" => {
                 json!({"rootLoginEnabled":true,"oauth2Providers":[{"id":"test","name":"Test"}]})
+            }
+            "organization/workspaces/w1/move" if state == Choices && req.method == "POST" => {
+                return reply("204 No Content", &[], "");
             }
             "organizations" if state == Choices => {
                 json!({"accounts":[{"accountId":"u","name":"North","role":"admin"},{"accountId":"south","name":"South","role":"member"}]})
@@ -2291,7 +2308,7 @@ fn opener_sweep(cx: &mut TestAppContext) {
             "/workspaces/w0/tasks/t0",
             false,
             1280.,
-            &["Wait for a task"],
+            &["Wait for a task", "Add a task that needs this task"],
         ),
         (
             "/workspaces/w0/tasks/new",
@@ -2376,6 +2393,11 @@ fn opener_sweep(cx: &mut TestAppContext) {
             let tree = opener_tree(win);
             assert!(focus(win, &tree, "CUST"));
             activate(win, 1);
+        }
+        if path == "/workspaces/w0/tasks/t0" {
+            opener_tree(win);
+            let center = win.debug_bounds("Links").unwrap().center();
+            win.simulate_click(center, Default::default());
         }
         let initial = opener_tree(win);
         eprintln!("Opener sweep {path} at {width}px");

@@ -76,6 +76,8 @@ pub(super) struct Pages {
     compact: bool,
     narrow: bool,
     git_enabled: Option<bool>,
+    places: Option<Vec<r::Workplace>>,
+    organization_picker: Option<Entity<ui::forms::Select>>,
     charts: HashMap<(String, bool), Entity<ui::charts::Chart>>,
     files: HashMap<String, Vec<Upload>>,
     schedules: HashMap<String, Entity<ui::forms::Select>>,
@@ -334,6 +336,8 @@ impl Pages {
         self.values.extend(picked);
     }
     fn refresh(&mut self) {
+        self.places = None;
+        self.organization_picker = None;
         self.charts.clear();
         self.set("hover-period", "");
         self.revision += 1;
@@ -581,7 +585,10 @@ impl Desktop {
         let mut page = column().size_full().min_w_0();
         let memory_read_failed =
             id == "V034" && query(&self.path, "tab") == "memories" && self.work.data.is_none();
-        if !self.work.error.is_empty() && !memory_read_failed {
+        let move_refused = id == "V034"
+            && query(&self.path, "tab") == "addon-authn-organization"
+            && self.work.data.is_some();
+        if !self.work.error.is_empty() && !memory_read_failed && !move_refused {
             page = page.child(
                 row()
                     .p(px(10.))
@@ -1225,6 +1232,11 @@ fn warning(
             run(t, cx)
         },
     );
+    show_confirmation(t, title, content, p);
+    div()
+}
+
+fn show_confirmation(t: &Desktop, title: &'static str, content: Div, p: Palette) {
     t.work.confirmation.set(Some(
         div()
             .flex()
@@ -1249,7 +1261,6 @@ fn warning(
                     .child(content),
             )),
     ));
-    div()
 }
 impl Desktop {
     pub(super) fn cancel_work_confirmation(&mut self) {

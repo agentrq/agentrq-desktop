@@ -7,12 +7,15 @@ use super::*;
 pub(super) fn single(schedule: Option<&str>) -> bool {
     schedule.is_none_or(|s| s.is_empty() || scheduled_task_instances::one_time(s))
 }
+fn may_wait(status: &str) -> bool {
+    matches!(status, "notstarted" | "cron" | "paused")
+}
 fn editable(status: &str, meta: &Value) -> bool {
-    matches!(status, "notstarted" | "cron" | "paused") && single(meta["cronSchedule"].as_str())
+    may_wait(status) && single(meta["cronSchedule"].as_str())
 }
 fn dependency_label(status: &str, meta: &Value) -> String {
     let count = meta["waitingOn"].as_i64().unwrap_or_default();
-    if editable(status, meta) && count > 0 {
+    if may_wait(status) && count > 0 {
         format!("Waiting on {count}")
     } else if status != "completed"
         && list(meta, "blockedBy")
@@ -27,6 +30,7 @@ fn dependency_label(status: &str, meta: &Value) -> String {
 
 #[derive(Default)]
 struct Picker {
+    reverse: bool,
     rows: Vec<Task>,
     selected: Vec<String>,
     loading: bool,
@@ -48,7 +52,10 @@ impl Picker {
         open.collect()
     }
     fn include(&mut self, mut task: Task, board: &Board) {
-        if self.rows.iter().any(|t| t.key.id == task.key.id) {
+        if (self.reverse && !may_wait(&task.status))
+            || !single(Some(&task.schedule))
+            || self.rows.iter().any(|t| t.key.id == task.key.id)
+        {
             return;
         }
         task.owner = board
@@ -181,7 +188,9 @@ impl Render for BlockerList {
                     .py(px(6.))
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .when(i == active, |d| d.bg(rgb(p.hover)))
+                    .when(i == active, |d| {
+                        d.bg(rgb(if dark { p.hover } else { 0xf3f4f6 }))
+                    })
                     .on_mouse_move(cx.listener(move |t, _, _, cx| {
                         if t.active != i {
                             t.active = i;
@@ -231,7 +240,7 @@ impl Render for BlockerList {
                     .py(px(6.))
                     .rounded(px(6.))
                     .border_1()
-                    .border_color(rgb(if dark { p.rail } else { p.line }))
+                    .border_color(rgb(p.muted))
                     .bg(rgb(if dark { p.line } else { p.hover }))
                     .child(self.field.clone()),
             )
@@ -240,16 +249,18 @@ impl Render for BlockerList {
 }
 
 impl Desktop {
-    /// Opens the list under a task's chips, or in the new task form when
-    /// there is no task yet.
+    /// The owner is absent for a new task. In reverse, the picked task
+    /// becomes the owner of the dependency on the current one.
     pub(super) fn pick_blocker(
         &mut self,
-        key: Option<Key>,
+        owner: Option<(Key, bool)>,
         mut exclude: Vec<String>,
         p: Palette,
         w: &mut Window,
         cx: &mut Cx,
     ) {
+        let reverse = owner.as_ref().is_some_and(|(_, reverse)| *reverse);
+        let key = owner.map(|(k, _)| k);
         if let Some(k) = &key {
             exclude.push(k.id.clone())
         }
@@ -259,6 +270,7 @@ impl Desktop {
         // Search the open board immediately, including when the network is unavailable.
         let open = task_form::waitable(&self.board.tasks, &Value::Null);
         list.update(cx, |list, _| {
+            list.picker.reverse = reverse;
             list.exclude(exclude);
             for task in open {
                 list.picker.include(task, &self.board);
@@ -273,7 +285,8 @@ impl Desktop {
             }
             match (event, &owner) {
                 (Picking::Picked(task), Some(k)) => {
-                    t.change_blocker(k.clone(), task.key.id.clone(), true, cx)
+                    t.blockers = None;
+                    t.change_blocker(k.clone(), task.key.clone(), reverse, true, cx)
                 }
                 (Picking::Picked(task), None) => {
                     let id = &task.key.id;
@@ -375,7 +388,10 @@ impl Desktop {
             cx,
             move |api| async move {
                 let mut open = vec![];
-                for status in ["ongoing,blocked", "notstarted,paused", "cron"] {
+                for status in ["ongoing,blocked", "notstarted,paused", "cron"]
+                    .into_iter()
+                    .skip(usize::from(reverse))
+                {
                     if let Ok(tasks) = r::get_tasks()
                         .query("status", status)
                         .query("limit", 50)
@@ -399,15 +415,19 @@ impl Desktop {
             },
         );
     }
-    fn change_blocker(&mut self, key: Key, id: String, add: bool, cx: &mut Cx) {
+    fn change_blocker(&mut self, key: Key, other: Key, reverse: bool, add: bool, cx: &mut Cx) {
         let Some(thread) = self.threads.get_mut(&key) else {
             return;
         };
-        if thread.saving_blockers || key.id == id {
+        if thread.saving_blockers || key.id == other.id {
             return;
         }
         thread.saving_blockers = true;
-        let target = key.clone();
+        let (target, id) = if reverse {
+            (other, key.id.clone())
+        } else {
+            (key.clone(), other.id)
+        };
         boards::run(
             self.profile.clone(),
             cx,
@@ -431,7 +451,7 @@ impl Desktop {
                 thread.saving_blockers = false;
                 match result {
                     Ok(reply) => {
-                        if let Some(first) = thread.messages.first_mut() {
+                        if !reverse && let Some(first) = thread.messages.first_mut() {
                             first.metadata["blockedBy"] = json!(reply.blocked_by);
                             first.metadata["blocks"] = json!(reply.blocks);
                             first.metadata["waitingOn"] =
@@ -447,33 +467,72 @@ impl Desktop {
         )
     }
 
-    pub(in crate::shell) fn task_blockers(&self, key: &Key, p: Palette, cx: &Cx) -> Option<Div> {
-        if !self.team().is_empty() {
-            return None;
-        }
-        let thread = self.threads.get(key)?;
-        let meta = &thread.messages.first()?.metadata;
-        let status = &self.board.task(key)?.status;
-        let edit = !self.connection.offline
-            && editable(status, meta)
+    pub(in crate::shell) fn relations<'a>(&'a self, key: &Key) -> Relations<'a> {
+        let thread = &self.threads[key];
+        let meta = thread
+            .messages
+            .first()
+            .map_or(&Value::Null, |m| &m.metadata);
+        let task = self.board.task(key);
+        let status = task.map_or("", |t| t.status.as_str());
+        let writable = !self.connection.offline
+            && self.team().is_empty()
+            && !self.board.archived.contains(&key.space)
             && self.board.space(&key.space).is_some();
-        let deps = list(meta, "blockedBy");
-        if !edit && deps.is_empty() && list(meta, "blocks").is_empty() {
+        Relations {
+            waiting: list(meta, "blockedBy"),
+            needed: list(meta, "blocks"),
+            label: dependency_label(status, meta),
+            writable,
+            waits: writable && editable(status, meta),
+            needable: writable
+                && (may_wait(status) || matches!(status, "ongoing" | "blocked"))
+                && single(meta["cronSchedule"].as_str()),
+            saving: thread.saving_blockers,
+        }
+    }
+
+    pub(in crate::shell) fn task_blockers(
+        &self,
+        key: &Key,
+        p: Palette,
+        pinned: bool,
+        w: &Window,
+        cx: &Cx,
+    ) -> Option<Div> {
+        let rel = self.relations(key);
+        if !rel.has_sections() {
             return None;
         }
-        let mut panel = column().mx(px(16.)).gap(px(6.)).mb(px(4.));
-        for field in ["blockedBy", "blocks"] {
-            let waiting = field == "blockedBy";
-            let mut line = row().flex_wrap().gap(px(6.));
-            let tasks = list(meta, field);
-            if !tasks.is_empty() {
-                let label = if waiting {
-                    dependency_label(status, meta)
-                } else {
-                    "Needed by".into()
-                };
-                line = line.child(text(label, 10., 15., p.quiet).font_weight(FontWeight::SEMIBOLD));
+        let mut panel = column().flex_none().min_w_0().gap(px(8.));
+        for reverse in [false, true] {
+            let tasks = if reverse { rel.needed } else { rel.waiting };
+            let can_add = if reverse {
+                rel.needable
+            } else {
+                rel.waits && tasks.len() < 20
+            };
+            if tasks.is_empty() && !can_add {
+                continue;
             }
+            let label = if reverse {
+                "Needed by"
+            } else if tasks.is_empty() {
+                "Waits on"
+            } else {
+                &rel.label
+            };
+            let mut section = column()
+                .min_w_0()
+                .flex_none()
+                .gap(px(4.))
+                .child(task_detail::group_title(label, p));
+            let mut line = div()
+                .flex()
+                .min_w_0()
+                .gap(px(6.))
+                .when(pinned, |d| d.flex_col())
+                .when(!pinned, |d| d.flex_wrap());
             for task in tasks {
                 let id = string(task, "id").to_owned();
                 let title = string(task, "title");
@@ -490,7 +549,8 @@ impl Desktop {
                 let path = format!("/workspaces/{space}/tasks/{id}");
                 let mut chip = row()
                     .min_w_0()
-                    .max_w(px(256.))
+                    .max_w_full()
+                    .flex_none()
                     .gap(px(6.))
                     .border_1()
                     .border_color(rgb(if self.dark { p.rail } else { p.line }))
@@ -502,6 +562,7 @@ impl Desktop {
                             t.visit(path.clone())
                         })
                         .gap(px(6.))
+                        .flex_1()
                         .min_w_0()
                         .child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(dot)))
                         .child(
@@ -513,75 +574,179 @@ impl Desktop {
                             )
                             .min_w_0()
                             .truncate()
-                            .when(waiting && state == "completed", |d| {
+                            .when(state == "completed", |d| {
                                 d.line_through().text_color(rgb(p.muted))
                             }),
                         ),
                     );
-                if edit && waiting && !thread.saving_blockers {
+                let removable = if reverse {
+                    rel.writable && may_wait(state)
+                } else {
+                    rel.waits
+                };
+                if removable {
                     let key = key.clone();
+                    let other = Key {
+                        id: id.clone(),
+                        space: space.to_owned(),
+                    };
+                    let label = if reverse {
+                        format!("{title} no longer waits on this task")
+                    } else {
+                        format!("Stop waiting on {title}")
+                    };
                     chip = chip.child(
-                        answer(
-                            format!("unwait-{id}"),
-                            format!("Stop waiting on {title}"),
-                            p,
-                            cx,
-                            move |t, _, cx| t.change_blocker(key.clone(), id.clone(), false, cx),
-                        )
-                        .child("×"),
+                        answer(format!("unwait-{id}"), label, p, cx, move |t, _, cx| {
+                            t.change_blocker(key.clone(), other.clone(), reverse, false, cx)
+                        })
+                        .flex_none()
+                        .when(rel.saving, |d|d.opacity(0.5))
+                        .child(icon(r#"<path stroke-linecap="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/>"#,12.,p.muted)),
                     );
                 }
                 line = line.child(chip);
             }
-            if edit && waiting && deps.len() < 20 && !thread.saving_blockers {
+            if !tasks.is_empty() {
+                section = section.child(line);
+            }
+            if can_add {
                 let key = key.clone();
-                let label = if deps.is_empty() {
-                    "Wait for a task"
+                let label = if reverse {
+                    "Add a task that needs this task"
                 } else {
-                    "Add"
+                    "Wait for a task"
                 };
-                let exclude: Vec<_> = deps.iter().map(|v| string(v, "id").to_owned()).collect();
+                let exclude: Vec<_> = rel
+                    .waiting
+                    .iter()
+                    .chain(rel.needed)
+                    .map(|v| string(v, "id").to_owned())
+                    .collect();
                 let open = self
                     .blockers
                     .as_ref()
-                    .filter(|(owner, _)| owner.as_ref() == Some(&key))
+                    .filter(|(owner, list)| {
+                        owner.as_ref() == Some(&key) && list.read(cx).picker.reverse == reverse
+                    })
                     .map(|(_, list)| list.clone());
                 let expanded = open.is_some();
                 let menu = open.map(|list| {
                     let popup = column()
                         .id("blocker-menu")
+                        .debug_selector(|| "linked-task-menu".into())
                         .occlude()
                         .w(px(288.))
+                        .max_w(w.viewport_size().width - px(16.))
+                        .max_h(w.viewport_size().height - px(16.))
+                        .overflow_y_scroll()
                         .p(px(6.))
                         .rounded(px(12.))
                         .border_1()
-                        .border_color(rgb(p.line))
+                        .border_color(rgb(if self.dark { p.rail } else { p.line }))
                         .bg(rgb(p.stage))
-                        .shadow(ui::theme::shadow_2xl())
+                        .shadow(ui::theme::shadow_xl())
                         .on_mouse_down_out(cx.listener(|t, _, _, cx| {
                             t.blockers = None;
                             cx.notify()
                         }))
                         .child(list);
-                    ui::Layer::offset(gpui::Anchor::TopLeft, gpui::point(px(0.), px(22.)), popup)
+                    // A pinned panel hugs the right edge. Align to the
+                    // opener's right there and its left in the inline bar.
+                    let edge = if pinned {
+                        gpui::Anchor::TopRight
+                    } else {
+                        gpui::Anchor::TopLeft
+                    };
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .size_0()
+                        .when_else(pinned, |d| d.right_0(), |d| d.left_0())
+                        .child(ui::Layer::offset(edge, gpui::point(px(0.), px(8.)), popup))
                 });
-                let toggle = button("wait-task", label, p, cx, move |t, w, cx| {
-                    if t.blockers.take().is_none() {
-                        t.pick_blocker(Some(key.clone()), exclude.clone(), p, w, cx);
-                    }
-                    cx.notify()
-                })
-                .opener(expanded, cx.listener(|t, _, _, cx| { t.blockers = None; cx.notify() }))
-                .gap(px(4.)).px(px(6.)).py(px(2.)).when(deps.is_empty(), |d|d.ml(px(-6.)))
-                .child(icon(if deps.is_empty() {r#"<path stroke-width="2" d="M5 5l14 14M22 12a10 10 0 11-20 0 10 10 0 0120 0z"/>"#}else{ui::icons::ADD},12.,p.quiet))
-                .child(text(label, 11., 16.5, p.quiet).font_weight(FontWeight::MEDIUM));
-                line = line.child(div().relative().children(menu).child(toggle));
+                let saving = rel.saving;
+                let toggle = button(
+                    if reverse { "need-task" } else { "wait-task" },
+                    label,
+                    p,
+                    cx,
+                    move |t, w, cx| {
+                        if !saving && !expanded {
+                            t.pick_blocker(Some((key.clone(), reverse)), exclude.clone(), p, w, cx);
+                        } else {
+                            t.blockers = None;
+                        }
+                    },
+                )
+                .opener(
+                    expanded,
+                    cx.listener(|t, _, _, cx| {
+                        t.blockers = None;
+                        cx.notify()
+                    }),
+                )
+                .gap(px(4.))
+                .px(px(6.))
+                .py(px(2.))
+                .h(px(21.))
+                .when(saving, |d| d.opacity(0.5))
+                .child(icon(
+                    r#"<path stroke-width="2" stroke-linecap="round" d="M12 5v14m-7-7h14"/>"#,
+                    12.,
+                    p.quiet,
+                ))
+                .child(text("Add a task", 11., 16.5, p.quiet).font_weight(FontWeight::MEDIUM));
+                section = section
+                    .child(row().child(div().relative().ml(px(-6.)).child(toggle).children(menu)));
             }
-            if !tasks.is_empty() || waiting && edit {
-                panel = panel.child(line);
-            }
+            panel = panel.child(section);
         }
         Some(panel)
+    }
+}
+
+pub(in crate::shell) struct Relations<'a> {
+    waiting: &'a [Value],
+    needed: &'a [Value],
+    label: String,
+    writable: bool,
+    pub(in crate::shell) waits: bool,
+    needable: bool,
+    saving: bool,
+}
+impl Relations<'_> {
+    pub(in crate::shell) fn has_sections(&self) -> bool {
+        self.waits || self.needable || self.count() > 0
+    }
+    pub(in crate::shell) fn count(&self) -> usize {
+        self.waiting.len() + self.needed.len()
+    }
+    pub(in crate::shell) fn contains(&self, id: &str) -> bool {
+        self.waiting
+            .iter()
+            .chain(self.needed)
+            .any(|t| t["id"] == id)
+    }
+    pub(in crate::shell) fn summary(&self, links: String) -> String {
+        let mut parts = vec![];
+        if !self.waiting.is_empty() {
+            parts.push(if self.label.starts_with("Waiting on ") {
+                self.label.clone()
+            } else {
+                format!("{} {}", self.label, self.waiting.len())
+            });
+        }
+        if !self.needed.is_empty() {
+            parts.push(format!("Needed by {}", self.needed.len()));
+        }
+        if !links.is_empty() {
+            parts.push(links);
+        }
+        if parts.is_empty() {
+            "None yet".into()
+        } else {
+            parts.join(" · ")
+        }
     }
 }
 
@@ -671,4 +836,107 @@ fn blocker_loading_and_empty_states_are_distinct(cx: &mut gpui::TestAppContext) 
         win.simulate_keystrokes("enter");
         win.update(|_, cx| assert!(list.read(cx).picker.selected.is_empty()));
     }
+}
+
+#[test]
+fn reverse_picker_omits_started_repeating_and_already_linked_tasks() {
+    let mut picker = Picker {
+        reverse: true,
+        selected: vec!["linked".into()],
+        ..Default::default()
+    };
+    for (id, status, schedule) in [
+        ("linked", "notstarted", ""),
+        ("running", "ongoing", ""),
+        ("blocked", "blocked", ""),
+        ("repeating", "paused", "0 8 * * *"),
+        ("one", "cron", "0 8 2 1 *"),
+        ("ready", "notstarted", ""),
+    ] {
+        picker.include(
+            Task {
+                key: Key {
+                    space: "other".into(),
+                    id: id.into(),
+                },
+                status: status.into(),
+                schedule: schedule.into(),
+                ..Default::default()
+            },
+            &Board::default(),
+        );
+    }
+    assert_eq!(
+        picker
+            .found("")
+            .iter()
+            .map(|t| t.key.id.as_str())
+            .collect::<Vec<_>>(),
+        ["one", "ready"]
+    );
+}
+
+#[gpui::test]
+fn linked_tasks_lead_the_summary_and_replace_mentions(cx: &mut gpui::TestAppContext) {
+    let path = "/workspaces/w0/tasks/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, win) = cx.add_window_view(|_, _| Desktop::new(path.into(), true, false));
+    win.simulate_resize(gpui::size(px(1280.), px(800.)));
+    win.update(|w,cx|{
+        w.draw(cx).clear(cx);
+        app.update(cx,|d,cx|{
+            d.board.tasks[0].status="notstarted".into();
+            let rel=d.relations(&key);
+            assert!(rel.waits);
+            assert_eq!(rel.summary(String::new()),"None yet");
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+        assert_eq!(app.read(cx).threads[&key].chat.links_folded,Some(true));
+        app.update(cx,|d,cx|{
+            let thread=d.threads.get_mut(&key).unwrap();
+            let mut index=crate::conversation::links::Index::default();
+            index.origins.push("https://app.test".into());
+            thread.messages[0].text="[mention](/workspaces/w1/tasks/t1)".into();
+            index.replace(0,&thread.messages,&[]);
+            thread.chat.links=index.grouped("t0");
+            thread.messages[0].metadata=json!({"waitingOn":1,"blockedBy":[{"id":"t1","status":"ongoing"}],"blocks":[{"id":"t2","status":"ongoing"}]});
+            let rel=d.relations(&key);
+            assert_eq!(rel.summary(String::new()),"Waiting on 1 · Needed by 1");
+            assert!(rel.contains(d.threads[&key].chat.links[0].task_id().unwrap()));
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+        assert_eq!(app.read(cx).threads[&key].chat.links_folded,Some(false));
+    });
+}
+
+#[gpui::test]
+fn keyboard_wrap_scrolls_to_the_last_option_and_selects_it(cx: &mut gpui::TestAppContext) {
+    let (list, win) = cx.add_window_view(|w, cx| BlockerList::new(ui::theme::LIGHT, false, w, cx));
+    win.simulate_resize(gpui::size(px(288.), px(360.)));
+    win.update(|w, cx| {
+        list.update(cx, |l, cx| {
+            for i in 0..24 {
+                l.picker.rows.push(Task {
+                    key: Key {
+                        space: "w".into(),
+                        id: format!("t{i}"),
+                    },
+                    title: format!("Task {i}"),
+                    ..Default::default()
+                });
+            }
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+    });
+    win.simulate_keystrokes("up");
+    win.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        assert_eq!(list.read(cx).active, 23);
+        assert!(list.read(cx).scroll.offset().y < px(0.));
+    });
+    win.simulate_keystrokes("enter");
+    win.update(|_, cx| assert_eq!(list.read(cx).picker.selected, ["t23"]));
 }

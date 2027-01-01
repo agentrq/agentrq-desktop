@@ -81,13 +81,27 @@ fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
             ("/tasks/active/w1/t1", 1280.),
             ("/pano/chat/w1/t1", 1280.),
         ] {
-            for control in ["Change Task Status", "Wait for a task", "Emoji", "React"] {
+            for control in [
+                "Change Task Status",
+                "Wait for a task",
+                "Add a task that needs this task",
+                "Emoji",
+                "React",
+            ] {
                 let h = Harness::new();
                 for denied in [true, false] {
                     h.mode(Choices);
-                    let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+                    let reverse = control == "Add a task that needs this task";
+                    let mut board = h.board().unwrap();
+                    if reverse {
+                        board.tasks[1].key.space = "w2".into();
+                    }
+                    let (app, win, rx) = h.open(cx, path, board);
                     win.simulate_resize(gpui::size(px(width), px(900.)));
                     h.settle(&app, win, &rx);
+                    if reverse || control == "Wait for a task" {
+                        open_menu(win, "Links", keyboard);
+                    }
                     open_menu(win, control, keyboard);
                     let tree = h.settle(&app, win, &rx);
                     if denied {
@@ -103,7 +117,16 @@ fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
                             }
                             ("status", "/status/value", "completed")
                         }
-                        "Wait for a task" => {
+                        "Wait for a task" | "Add a task that needs this task" => {
+                            let opener = win.debug_bounds(control).unwrap();
+                            let menu = win.debug_bounds("linked-task-menu").unwrap();
+                            let links = win.debug_bounds("links-bar").unwrap();
+                            if links.size.width == px(208.) {
+                                assert_eq!(menu.right(), opener.right());
+                            } else {
+                                assert_eq!(menu.left(), opener.left());
+                            }
+                            assert_eq!(menu.top(), opener.bottom() + px(8.));
                             assert!(nodes(&tree).any(|a| a["role"] == "ListBoxOption"
                                 && a["label"].as_str().unwrap().starts_with("2 North")));
                             if keyboard {
@@ -118,7 +141,11 @@ fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
                                 );
                                 win.simulate_click(center, Default::default());
                             }
-                            ("blockers", "/addTaskIds/0", "t2")
+                            (
+                                "blockers",
+                                "/addTaskIds/0",
+                                if reverse { "t1" } else { "t2" },
+                            )
                         }
                         _ => {
                             pick_button(win, "React 🎉", keyboard);
@@ -131,7 +158,12 @@ fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
                     };
                     let tree = h.settle(&app, win, &rx);
                     let calls = writes(&h, from);
-                    let target = format!("/api/v1/workspaces/w1/tasks/t1/{endpoint}");
+                    let owner = if reverse {
+                        "w2/tasks/t2"
+                    } else {
+                        "w1/tasks/t1"
+                    };
+                    let target = format!("/api/v1/workspaces/{owner}/{endpoint}");
                     let call = calls
                         .iter()
                         .find(|r| r.target == target)
@@ -169,12 +201,46 @@ fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
                             "{:?}",
                             nodes(&tree).find(|a| a["label"] == "Change Task Status")
                         ),
-                        "blockers" => assert_eq!(
-                            nodes(&tree).any(|a| a["label"] == "Add"),
-                            !denied,
-                            "{:?}",
-                            names(&tree, path)
-                        ),
+                        "blockers" => {
+                            let remove = if reverse {
+                                "2 North no longer waits on this task"
+                            } else {
+                                "Stop waiting on 2 North"
+                            };
+                            assert_eq!(
+                                nodes(&tree).any(|a| a["label"] == remove),
+                                !denied,
+                                "{:?}",
+                                names(&tree, path)
+                            );
+                            if !denied {
+                                for refuse in [true, false] {
+                                    *h.state.lock().unwrap() = if refuse {
+                                        (Forbidden, true)
+                                    } else {
+                                        (Choices, false)
+                                    };
+                                    let from = h.count();
+                                    open_menu(win, remove, keyboard);
+                                    let tree = h.settle(&app, win, &rx);
+                                    let calls = writes(&h, from);
+                                    let call =
+                                        calls.iter().find(|r| r.target == target).expect("remove");
+                                    assert_eq!(
+                                        serde_json::from_slice::<Value>(&call.body).unwrap()["removeTaskIds"],
+                                        json!([value])
+                                    );
+                                    assert_eq!(nodes(&tree).any(|a| a["label"] == remove), refuse);
+                                    if refuse {
+                                        assert!(
+                                            win.update(|_, cx| app.read(cx).toast.clone())
+                                                .unwrap()
+                                                .contains("Access denied")
+                                        );
+                                    }
+                                }
+                            }
+                        }
                         _ => assert_eq!(
                             nodes(&tree).any(|a| a["label"]
                                 .as_str()

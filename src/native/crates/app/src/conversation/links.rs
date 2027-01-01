@@ -51,6 +51,13 @@ pub struct Link {
 }
 
 impl Link {
+    pub(crate) fn task_id(&self) -> Option<&str> {
+        if self.group != Group::Task {
+            return None;
+        }
+        self.key.rsplit_once('/').map(|(_, id)| id)
+    }
+
     fn title(&mut self, title: &str) {
         self.titled = true;
         self.label = title.into();

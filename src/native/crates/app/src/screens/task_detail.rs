@@ -416,7 +416,7 @@ fn secondary(p: Palette) -> u32 {
         0x4a5565
     }
 }
-fn group_title(label: &str, p: Palette) -> Div {
+pub(super) fn group_title(label: &str, p: Palette) -> Div {
     ui::rows::tracked(
         &label.to_uppercase(),
         9.,
@@ -1309,13 +1309,6 @@ impl Desktop {
         let map = self
             .minimap(&key, pos, small, p, w, cx)
             .map(|d| d.mr(px(inset)));
-        let blockers = if archived {
-            None
-        } else {
-            self.task_blockers(&key, p, cx)
-        };
-        // Every bar above the conversation is as wide as the header's text.
-        let blockers = blockers.map(|d| d.mx(px(pad)));
         let links = self.links_panel(&key, p, wide, pos.shown, w, cx);
         let (inline, overlay) = if wide { (None, links) } else { (links, None) };
         let inline = inline.map(|d| d.mx(px(pad)).mb(px(8.)));
@@ -1412,7 +1405,6 @@ impl Desktop {
             return column()
                 .size_full()
                 .child(header)
-                .children(blockers)
                 .children(pinned)
                 .children(plan)
                 .children(inline)
@@ -1504,7 +1496,6 @@ impl Desktop {
             .size_full()
             .min_w_0()
             .child(header)
-            .children(blockers)
             .children(pinned)
             .children(plan)
             .children(inline)
@@ -1572,6 +1563,10 @@ impl Desktop {
             .unwrap_or_else(|| AccountClock::new("browser"));
         let readonly =
             !self.connection.team_id.is_empty() || self.board.archived.contains(&key.space);
+        let has_links = i == 0 && {
+            let rel = self.relations(key);
+            rel.waits || rel.count() > 0 || !self.threads[key].chat.links.is_empty()
+        };
         // Reply eligibility scans the task list. Only the working indicator
         // and the latest message's reaction control need it.
         let thread = self
@@ -2490,7 +2485,15 @@ impl Desktop {
         let steps = &mut thread.chat.steps;
         let reply = reply
             .when(i == 0, |d| {
-                d.child(timeline(m, p, narrow, pending, clock, steps))
+                if has_links
+                    && m.metadata["transitions"]
+                        .as_array()
+                        .is_none_or(Vec::is_empty)
+                {
+                    d.child(div().h(px(if narrow { 4. } else { 8. })))
+                } else {
+                    d.child(timeline(m, p, narrow, pending, clock, steps))
+                }
             })
             .children(tools.map(|items| {
                 row()

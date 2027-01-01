@@ -304,3 +304,5 @@ B005	deletion_dialog	agentrq-pro/stripe/frontend/components/DeletionDialog.vue
 B006	free_list	agentrq-pro/stripe/frontend/components/FreeList.vue
 B007	team_exports	agentrq-pro/stripe/frontend/components/TeamExports.vue
 V036	analytics_view	agentrq/frontend/src/views/AnalyticsView.vue
+C165	linked_tasks	agentrq/frontend/src/components/LinkedTasks.vue
+ORG006	workspace_organization_tab	agentrq-pro/authn/frontend/components/WorkspaceOrganizationTab.vue

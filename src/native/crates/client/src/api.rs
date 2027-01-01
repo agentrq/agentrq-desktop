@@ -139,6 +139,10 @@ impl Api {
         self.page_account = id.filter(|id| !id.is_empty()).map(str::to_owned);
         self
     }
+    /// The organization bound to this signed-in page, if any.
+    pub fn page_account(&self) -> Option<&str> {
+        self.page_account.as_deref()
+    }
     /// Subscribe to maintenance and account closure notices for this page.
     pub fn page_notices(&self) -> tokio::sync::watch::Receiver<Option<PageNotice>> {
         self.notices.subscribe()

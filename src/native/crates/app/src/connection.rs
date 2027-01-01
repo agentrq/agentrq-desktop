@@ -47,12 +47,14 @@ pub(super) struct Connection {
     removing: Option<String>,
     pub signed: bool,
     /// The worker was asked to leave this account and has yet to do so.
-    leaving: bool,
+    pub(super) leaving: bool,
     pub(super) offline: bool,
     pub(super) resuming: HashSet<String>,
     pub(super) addons: Vec<String>,
     pub(super) linked_addons: Option<Vec<String>>,
     resume: Option<(String, String)>,
+    /// Profile, destination account and workspace for the next sign-in only.
+    pub(super) moved_workspace: Option<(String, String, String)>,
     pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
     pub team_sizes: HashMap<String, i64>,
@@ -140,6 +142,7 @@ impl Desktop {
         self.cancel_voice();
         self.request += 1;
         self.work.leave();
+        self.blockers = None;
         self.preview = None;
         self.trajectory = false;
         let team = self.team().trim_start_matches("/teams/").to_string();
@@ -370,6 +373,12 @@ impl Desktop {
                 cx.set_global(drafts.launches());
                 self.panel = drafts.browser.open;
                 self.connection.drafts = drafts;
+                if let Some((profile, account, workspace)) = self.connection.moved_workspace.take()
+                    && profile == id
+                    && api.page_account().unwrap_or(&self.connection.user) == account
+                {
+                    self.path = format!("/workspaces/{workspace}?moved={workspace}");
+                }
                 cx.set_global(terminal::SessionClient(api));
                 if let Some((profile, path)) = self.connection.resume.take()
                     && profile == id
@@ -1192,6 +1201,41 @@ fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
         });
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn moved_workspace_opens_only_in_the_destination_account(cx: &mut gpui::TestAppContext) {
+    let (app, win) = cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
+    for (profile, account, expected) in [
+        ("other", "south", "/tasks/active"),
+        ("home", "north", "/tasks/active"),
+        ("home", "south", "/workspaces/w1?moved=w1"),
+    ] {
+        win.update(|_, cx| {
+            app.update(cx, |t, cx| {
+                t.connection.moved_workspace = Some(("home".into(), "south".into(), "w1".into()));
+                t.receive(Update::SignedOut(false), cx);
+                let server = "https://test.invalid";
+                t.receive(
+                    Update::Signed(
+                        "user".into(),
+                        "User".into(),
+                        client::api::Api::new(server)
+                            .unwrap()
+                            .for_account(Some(account)),
+                        profile.into(),
+                        Default::default(),
+                        None,
+                        vec![],
+                        None,
+                    ),
+                    cx,
+                );
+                assert_eq!(t.path, expected);
+                assert!(t.connection.moved_workspace.is_none());
+            })
+        });
+    }
 }
 
 #[gpui::test]

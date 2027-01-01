@@ -48,7 +48,7 @@ fn row_at(groups: &[Range<usize>], each: usize, mut index: usize) -> Option<Row>
     None
 }
 /// The bar's line of names: no more of them than could ever show.
-fn summary(links: &[Link]) -> String {
+fn summary<'a>(links: impl IntoIterator<Item = &'a Link>) -> String {
     let mut out = String::new();
     for link in links {
         if out.len() > 400 {
@@ -72,17 +72,45 @@ impl Desktop {
         w: &Window,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let chat = &self.threads[key].chat;
-        let links = &chat.links;
-        if links.is_empty() {
+        let rel = self.relations(key);
+        let raw = &self.threads[key].chat.links;
+        // Keep the conversation intact so removing a relation reveals its mention again.
+        let hidden = if rel.count() == 0 {
+            vec![]
+        } else {
+            use crate::conversation::links::Group;
+            let start = raw.partition_point(|l| l.group < Group::Task);
+            raw.iter()
+                .enumerate()
+                .skip(start)
+                .take_while(|(_, l)| l.group == Group::Task)
+                .filter_map(|(i, l)| l.task_id().filter(|id| rel.contains(id)).map(|_| i))
+                .collect::<Vec<_>>()
+        };
+        let mentioned = raw.len() - hidden.len();
+        let total = mentioned + rel.count();
+        let extra = usize::from(rel.has_sections());
+        let visible = total > 0 || rel.waits;
+        let chat = &mut self.threads.get_mut(key)?.chat;
+        if pinned && total > 0 && chat.links_empty {
+            chat.links_folded = Some(false);
+        }
+        chat.links_empty = total == 0;
+        if !visible {
             return None;
         }
         let k = key.clone();
         let open = if pinned {
-            !chat.links_folded
+            !*chat.links_folded.get_or_insert(total == 0)
         } else {
             chat.links_open
         };
+        let links = &self.threads[key].chat.links;
+        let visible_links = links
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| hidden.binary_search(i).is_err())
+            .map(|(_, l)| l);
         let folded = pinned && !open;
         let toggle = button(
             "links-toggle",
@@ -90,9 +118,10 @@ impl Desktop {
             bar_palette(p),
             cx,
             move |d, _, _| {
+                d.blockers = None;
                 let chat = &mut d.threads.get_mut(&k).unwrap().chat;
                 if pinned {
-                    chat.links_folded = open
+                    chat.links_folded = Some(open)
                 } else {
                     chat.links_open = !open
                 }
@@ -102,9 +131,9 @@ impl Desktop {
         let summary = if pinned {
             String::new()
         } else {
-            summary(links)
+            self.relations(key).summary(summary(visible_links.clone()))
         };
-        let many = links.len() > MANY;
+        let many = mentioned > MANY;
         let mut root = panel(p)
             .when(pinned, |d| {
                 d.absolute()
@@ -121,7 +150,7 @@ impl Desktop {
                 toggle,
                 CHAIN,
                 "Links",
-                Some(links.len().to_string()),
+                (total > 0).then(|| total.to_string()),
                 &summary,
                 open,
                 folded,
@@ -130,8 +159,21 @@ impl Desktop {
             ));
         if open && many {
             let each = if pinned { 1 } else { WRAPPED };
-            let groups = groups(links);
-            let count = rows(&groups, each);
+            // Shrink only the task group and translate visible indexes in
+            // the row renderer. Never copy the whole conversation's links.
+            let mut groups = groups(links);
+            if let Some(&first) = hidden.first() {
+                for range in &mut groups {
+                    if range.start > first {
+                        range.start -= hidden.len();
+                    }
+                    if range.end > first {
+                        range.end -= hidden.len();
+                    }
+                }
+                groups.retain(|g| !g.is_empty());
+            }
+            let count = rows(&groups, each) + extra;
             let state = list_state(
                 &mut self.lists,
                 format!("links/{}/{}", key.space, key.id),
@@ -140,17 +182,30 @@ impl Desktop {
             let k = key.clone();
             let body = gpui::list(
                 state,
-                cx.processor(move |d, index: usize, _, cx| {
+                cx.processor(move |d, index: usize, w, cx| {
+                    if index < extra {
+                        return column()
+                            .px(px(12.))
+                            .pt(px(12.))
+                            .children(d.task_blockers(&k, p, pinned, w, cx))
+                            .into_any_element();
+                    }
+                    let index = index - extra;
+                    let original = |i: usize| {
+                        hidden
+                            .iter()
+                            .fold(i, |at, &skip| at + usize::from(skip <= at))
+                    };
                     let links = &d.threads[&k].chat.links;
                     let row = column()
                         .w_full()
                         .min_w_0()
                         .px(px(12.))
-                        .when(index + 1 == count, |d| d.pb(px(12.)));
+                        .when(index + extra + 1 == count, |d| d.pb(px(12.)));
                     match row_at(&groups, each, index) {
                         Some(Row::Title(at)) => row
-                            .pt(px(if index == 0 { 12. } else { 8. }))
-                            .child(group_title(links[at].group.title(), p)),
+                            .pt(px(if index + extra == 0 { 12. } else { 8. }))
+                            .child(group_title(links[original(at)].group.title(), p)),
                         Some(Row::Chips(range)) => {
                             let first = groups.iter().any(|g| g.start == range.start);
                             let mut chips = div()
@@ -160,7 +215,7 @@ impl Desktop {
                                 .when(pinned, |d| d.flex_col())
                                 .when(!pinned, |d| d.flex_wrap());
                             for i in range {
-                                chips = chips.child(chip(i, &links[i], p, cx));
+                                chips = chips.child(chip(i, &links[original(i)], p, cx));
                             }
                             row.pt(px(if first { 4. } else { 6. })).child(chips)
                         }
@@ -185,7 +240,9 @@ impl Desktop {
                 .p(px(12.))
                 .gap(px(8.))
                 .when(!pinned, |d| d.max_h(w.viewport_size().height * 0.45));
+            body = body.children(self.task_blockers(key, p, pinned, w, cx));
             let mut i = 0;
+            let links: Vec<_> = visible_links.collect();
             for group in links.chunk_by(|a, b| a.group == b.group) {
                 let mut chips = div()
                     .flex()
@@ -397,7 +454,7 @@ mod tests {
                 } else {
                     2 + 3003
                 };
-                assert_eq!(list.item_count(), count);
+                assert_eq!(list.item_count(), count + 1);
                 assert!(list.bounds_for_item(0).is_some());
                 assert!(list.bounds_for_item(count - 1).is_none());
             });
