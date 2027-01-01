@@ -4,8 +4,9 @@
 
 //! V013. The scope of a board and the workspace that owns a card can differ.
 use super::*;
+use crate::agent_picker::{self, Picker, Purpose};
 use gpui::{AnimationExt, MouseButton, Render};
-use ui::editor::{Editor, Mode};
+use ui::forms::{Action, Choice, Select, SelectKind};
 
 const LANES: [(&str, &str, u32); 5] = [
     ("cron", "Scheduled", 0x53eafd),
@@ -136,7 +137,7 @@ impl Card {
 }
 #[derive(Default)]
 pub(super) struct State {
-    machines: Option<(Key, String, Vec<r::MachineView>)>,
+    spin: Option<Spin>,
     scope: Option<Scope>,
     cards: Vec<Card>,
     more: [bool; 5],
@@ -302,7 +303,6 @@ enum Change {
     #[cfg(test)]
     Move(String),
     Proposal(bool),
-    Spin(String, r::LaunchAgent),
 }
 async fn move_to(api: &Api, k: &Key, dest: &str) -> Result<()> {
     r::patch_workspaces_id_tasks_task_id_workspace(&k.space, &k.id, &Default::default())
@@ -341,34 +341,6 @@ async fn change(api: &Api, k: &Key, action: Change) -> Result<()> {
                 .json(&json!({"response":{"action":"reject"}}))
                 .send(api)
                 .await?;
-        }
-        Change::Spin(name, launch) => {
-            let fork = r::post_workspaces_id_forks(
-                s,
-                &r::PostWorkspacesIdForksBody {
-                    name: Some(name.clone()),
-                    ..Default::default()
-                },
-            )
-            .send(api)
-            .await
-            .map_err(|e| Error::Network(format!("Could not fork the workspace: {e}")))?
-            .workspace
-            .and_then(|w| w.id)
-            .ok_or(Error::Invalid("Missing fork id"))?;
-            move_to(api, k, &fork).await.map_err(|e| {
-                Error::Network(format!(
-                    "Forked {name}, but could not move the task into the fork: {e}"
-                ))
-            })?;
-            r::post_workspaces_id_agent(&fork, &launch)
-                .send(api)
-                .await
-                .map_err(|e| {
-                    Error::Network(format!(
-                        "Forked {name}, but could not start the agent in the fork: {e}"
-                    ))
-                })?;
         }
     }
     Ok(())
@@ -689,7 +661,175 @@ impl Desktop {
     }
 }
 
-struct LaunchForm(Vec<Entity<Editor>>, String, String, Palette);
+struct Spin {
+    key: Key,
+    name: String,
+    machines: Vec<r::MachineView>,
+    select: Option<Entity<Select>>,
+    picker: Entity<Picker>,
+    consent: String,
+    step: &'static str,
+    error: String,
+    fork: String,
+    signing: bool,
+    focus: FocusHandle,
+    previous: Option<FocusHandle>,
+}
+fn spin_name(title: &str) -> String {
+    let name = title
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if name.is_empty() {
+        return "spin-up".into();
+    }
+    name[..name.len().min(128)]
+        .trim_end_matches('-')
+        .to_string()
+}
+#[std::prelude::v1::test]
+fn spin_names_follow_the_workspace_limit() {
+    assert_eq!(spin_name("?!"), "spin-up");
+    assert_eq!(spin_name(" A & B – 2!"), "a-b-2");
+    assert_eq!(spin_name(&format!("{} - b", "x".repeat(127))).len(), 127);
+}
+fn spin_picker(
+    t: &Desktop,
+    key: &Key,
+    machine: String,
+    initial: Pick,
+    p: Palette,
+    cx: &mut Context<Desktop>,
+) -> Entity<Picker> {
+    let picker = cx.new(|cx| {
+        Picker::new(
+            key.space.clone(),
+            machine,
+            Purpose::Launch,
+            vec![],
+            t.registry.clone(),
+            initial,
+            Pick::default(),
+            p,
+            cx,
+        )
+    });
+    cx.observe(&picker, |t, panel, cx| {
+        if let Some(spin) = t.pages.board.spin.as_mut()
+            && spin.picker == panel
+        {
+            if spin.consent != panel.read(cx).draft.agent {
+                spin.consent.clear()
+            }
+            cx.notify()
+        }
+    })
+    .detach();
+    picker
+}
+impl Spin {
+    fn reasons(
+        &self,
+        t: &Desktop,
+        cx: &gpui::App,
+    ) -> Vec<(String, Option<(&'static str, String)>)> {
+        let mut reasons = vec![];
+        if t.pages
+            .board
+            .cards
+            .iter()
+            .find(|c| c.task.key == self.key)
+            .map(|c| &c.task)
+            .or_else(|| t.board.task(&self.key))
+            .is_some_and(|v| v.status == "ongoing")
+        {
+            reasons.push((
+                "An agent has already started on this task, so it stays here.".into(),
+                None,
+            ));
+        }
+        let picker = self.picker.read(cx);
+        let machine = &picker.machine;
+        let active = self
+            .machines
+            .iter()
+            .filter(|m| crate::worker::launchable(m))
+            .collect::<Vec<_>>();
+        if active.is_empty() {
+            if let Some(m) = self.machines.iter().find(|m| {
+                m.enabled == Some(true)
+                    && m.online == Some(true)
+                    && m.needs_confirmation == Some(true)
+            }) {
+                reasons.push((
+                    "Confirm your machine on its page before an agent can start there.".into(),
+                    Some((
+                        "Open its page",
+                        format!("/machines/{}", m.id.as_deref().unwrap_or_default()),
+                    )),
+                ));
+            } else {
+                reasons.push((
+                    "No machine is online to run an agent on.".into(),
+                    Some(("Set up a machine", "/machines".into())),
+                ))
+            }
+        } else if machine.is_empty() {
+            reasons.push(("Pick a machine to run on.".into(), None));
+        } else if let Some(m) = active.iter().find(|m| m.id.as_ref() == Some(machine)) {
+            if let Some(reason) = fork_issue(m) {
+                reasons.push((reason, Some(("Update it", format!("/machines/{machine}")))))
+            }
+        } else {
+            reasons.push((
+                "That machine is no longer online. Pick another one.".into(),
+                None,
+            ))
+        }
+        if let Some(space) = t
+            .board
+            .space(&self.key.space)
+            .filter(|s| s.directory.is_empty())
+        {
+            reasons.push((
+                format!(
+                    "{} has no working directory, so there is no folder to make the fork's from.",
+                    space.name
+                ),
+                Some((
+                    "Set one in workspace settings",
+                    format!("/workspaces/{}/settings", space.id),
+                )),
+            ));
+        }
+        let d = &picker.draft;
+        if picker.unverified.contains(&d.agent) && self.consent != d.agent {
+            reasons.push((
+                "Confirm installing this agent without a checksum.".into(),
+                None,
+            ));
+        }
+        for (field, value) in [
+            ("agent", &d.agent),
+            ("model", &d.model),
+            ("effort", &d.effort),
+            ("mode", &d.mode),
+            ("autocompact", &d.compact),
+        ] {
+            if !screens::launch_value(field, value) {
+                reasons.push((
+                    format!("Check the {field} value. The daemon cannot accept it."),
+                    None,
+                ));
+                break;
+            }
+        }
+        reasons
+    }
+}
+
 fn fork_issue(machine: &r::MachineView) -> Option<String> {
     let version = machine
         .version
@@ -713,204 +853,482 @@ fn forks_require_remote_control() {
     m.version = Some("0.9.3".into());
     assert!(fork_issue(&m).is_none());
 }
-impl Render for LaunchForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = self.0[0].read(cx).value();
-        column()
-            .px(px(16.))
-            .gap(px(6.))
-            .child(text(
-                format!(
-                    "Forks {} as {name}, moves this task into it and starts an agent there.",
-                    self.1
-                ),
-                11.,
-                16.5,
-                self.3.quiet,
-            ))
-            .child(text(self.2.clone(), 11., 16.5, self.3.quiet))
-            .children(self.0.iter().cloned())
-    }
-}
 impl Desktop {
-    fn spin(&mut self, k: Key, title: String, _p: Palette, cx: &mut Context<Self>) {
-        run(
-            self.profile.clone(),
-            cx,
-            move |api| async move { r::get_machines().send(&api).await },
-            move |t, res, cx| {
-                let machines = match res {
-                    Ok(v) => v.machines.unwrap_or_default(),
-                    Err(e) => {
-                        t.toast = Some(failure(&e));
-                        return;
-                    }
-                };
-                t.pages.board.machines = Some((
-                    k,
-                    title,
-                    machines
-                        .into_iter()
-                        .filter(crate::worker::launchable)
-                        .collect(),
-                ));
-                cx.notify()
-            },
-        )
-    }
-    pub(super) fn launch_picker(&mut self, p: Palette, w: &mut Window, cx: &mut Context<Self>) {
-        let Some((key, title, machines)) = self.pages.board.machines.take() else {
-            return;
-        };
-        if machines.is_empty() {
-            self.toast = Some("No online machines available".into());
-            return;
-        }
-        let Some(space) = self.board.space(&key.space) else {
-            return;
-        };
-        if space.directory.is_empty() {
-            let path = format!("/workspaces/{}/settings", key.space);
-            self.choose(
-                &format!(
-                    "{} has no working directory, so there is no folder to make the fork's from.",
-                    space.name
-                ),
-                vec!["Cancel".into(), "Set one in workspace settings".into()],
-                None,
+    fn spin(&mut self, k: Key, title: String, p: Palette, cx: &mut Context<Self>) {
+        if self.demo {
+            self.show_spin(
+                k,
+                title,
+                Ok(vec![r::MachineView {
+                    id: Some("m0".into()),
+                    name: Some("Station".into()),
+                    online: Some(true),
+                    enabled: Some(true),
+                    version: Some("1.0.0".into()),
+                    ..Default::default()
+                }]),
                 p,
-                w,
                 cx,
-                move |t, i, _, _| {
-                    if i == 1 {
-                        t.visit(path.clone())
-                    }
-                },
             );
             return;
         }
-        let parent = space.name.clone();
-        let only = machines.len() == 1;
-        let names = machines
+        let path = self.path.clone();
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                Ok(r::get_machines()
+                    .send(&api)
+                    .await?
+                    .machines
+                    .unwrap_or_default())
+            },
+            move |t, res, cx| {
+                if t.path == path {
+                    t.show_spin(k, title, res, p, cx)
+                }
+            },
+        )
+    }
+    fn show_spin(
+        &mut self,
+        key: Key,
+        title: String,
+        res: Result<Vec<r::MachineView>>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) {
+        let error = res.as_ref().err().map(failure).unwrap_or_default();
+        let machines = res.unwrap_or_default();
+        let mut choices = machines
             .iter()
-            .map(|m| {
-                m.name
+            .filter(|m| crate::worker::launchable(m))
+            .map(|m| Choice {
+                id: m.id.clone().unwrap_or_default(),
+                name: m
+                    .name
                     .clone()
                     .or_else(|| m.hostname.clone())
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                detail: String::new(),
             })
             .collect::<Vec<_>>();
-        let select = move |t: &mut Desktop, i: usize, w: &mut Window, cx: &mut Context<Desktop>| {
-            let machine = &machines[i];
-            let machine_id = machine.id.clone();
-            if let Some(reason) = fork_issue(machine) {
-                let path = format!("/machines/{}", machine_id.unwrap_or_default());
-                t.choose(
-                    &reason,
-                    vec!["Cancel".into(), "Update it".into()],
-                    None,
+        choices.sort_by_key(|v| v.name.to_lowercase());
+        let last = agent_picker::last_machine(&key.space, cx);
+        let machine = choices
+            .iter()
+            .find(|v| choices.len() == 1 || v.id == last)
+            .map(|v| v.id.clone())
+            .unwrap_or_default();
+        let select = (choices.len() > 1).then(|| {
+            let menu = cx.new(|cx| {
+                Select::new(
+                    SelectKind::Model,
+                    "Pick a machine",
+                    choices,
+                    &machine,
                     p,
-                    w,
                     cx,
-                    move |t, i, _, _| {
-                        if i == 1 {
-                            t.visit(path.clone())
-                        }
-                    },
-                );
-                return;
-            }
-            let machine_name = machine
-                .name
-                .as_deref()
-                .or(machine.hostname.as_deref())
-                .unwrap_or_default();
-            let note = if only {
-                format!("On {machine_name}, your only machine that is online.")
+                )
+                .compact()
+            });
+            cx.subscribe(&menu, move |t, src, ui::forms::Picked(id), cx| {
+                if let Some(spin) = &t.pages.board.spin
+                    && spin.select.as_ref() == Some(&src)
+                {
+                    let mut draft = spin.picker.read(cx).draft.clone();
+                    draft.mode.clear();
+                    let panel = spin_picker(t, &spin.key, id.clone(), draft, p, cx);
+                    let spin = t.pages.board.spin.as_mut().unwrap();
+                    spin.picker = panel;
+                    spin.consent.clear();
+                    cx.notify()
+                }
+            })
+            .detach();
+            menu
+        });
+        let picker = spin_picker(self, &key, machine, Pick::default(), p, cx);
+        self.pages.board.spin = Some(Spin {
+            key,
+            name: spin_name(&title),
+            machines,
+            select,
+            picker,
+            consent: String::new(),
+            step: "",
+            error,
+            fork: String::new(),
+            signing: false,
+            focus: cx.focus_handle(),
+            previous: None,
+        });
+        cx.notify()
+    }
+    pub(super) fn launch_picker(&mut self, _p: Palette, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(spin) = &mut self.pages.board.spin
+            && spin.previous.is_none()
+        {
+            spin.previous = w.focused(cx);
+            w.focus(&spin.focus, cx)
+        }
+    }
+    pub(in crate::shell) fn dismiss_spin(&mut self) {
+        self.pages.board.spin = None
+    }
+    fn close_spin(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(spin) = self.pages.board.spin.take()
+            && let Some(h) = spin.previous
+            && h.is_rendered(w)
+        {
+            w.focus(&h, cx)
+        }
+        cx.notify()
+    }
+    pub(crate) fn finish_spin_sign_in(&mut self, start: bool, cx: &mut Context<Self>) {
+        if let Some(spin) = &mut self.pages.board.spin {
+            spin.signing = false;
+            if start {
+                self.run_spin(true, cx)
             } else {
-                format!("On {machine_name}.")
-            };
-            let mut fields = vec![];
-            for label in [
-                "Fork name",
-                "ACP agent (blank for default)",
-                "Model",
-                "Effort",
-                "Mode",
-                "Autocompact",
-            ] {
-                fields.push(cx.new(|cx| Editor::new(Mode::Field, label, p, cx)))
+                spin.picker.update(cx, |p, cx| p.recheck(cx))
             }
-            let name = title
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("-")
-                .to_lowercase()
-                .chars()
-                .take(48)
-                .collect::<String>();
-            fields[0].update(cx, |e, cx| {
-                e.set_value(if name.is_empty() { "spin-up" } else { &name }, cx)
-            });
-            let form = cx.new(|cx| {
-                cx.observe(&fields[0], |_, _, cx| cx.notify()).detach();
-                LaunchForm(fields.clone(), parent.clone(), note, p)
-            });
-            let key = key.clone();
-            t.choose(
-                "Start agent",
-                vec!["Cancel".into(), "Spin up".into()],
-                Some(form.into()),
+            cx.notify()
+        }
+    }
+    pub(in crate::shell) fn spin_layer(
+        &self,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let spin = self.pages.board.spin.as_ref()?;
+        let space = self.board.space(&spin.key.space)?;
+        let picker = spin.picker.read(cx);
+        let a = picker.draft.agent.clone();
+        let unverified = picker.unverified.contains(&a);
+        let consent = spin.consent == a;
+        let sign = picker.needs_sign_in();
+        let reasons = spin.reasons(self, cx);
+        let disabled = picker.checking_launch()
+            || !spin.step.is_empty()
+            || !spin.fork.is_empty()
+            || (!sign && !reasons.is_empty());
+        let narrow = w.viewport_size().width < px(768.);
+        let layer = column()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .items_center()
+            .justify_center()
+            .px(px(8.))
+            .py(px(16.))
+            .bg(rgba(if self.dark { 0x00000066 } else { 0x00000033 }))
+            .capture_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape" {
+                    t.close_spin(w, cx);
+                    cx.stop_propagation()
+                }
+            }));
+        if spin.signing {
+            let route = format!("/machines/{}?spin#new-session", picker.machine);
+            let view = screens::operations::page(
+                "V017",
+                None,
+                Some((spin.picker.clone(), consent)),
+                &route,
+                &self.profile,
+                self.demo,
                 p,
+                narrow,
                 w,
                 cx,
-                move |t, i, _, cx| {
-                    if i == 0 {
-                        return;
-                    }
-                    let value = |j: usize| {
-                        Some(fields[j].read(cx).value().trim().to_string())
-                            .filter(|v| !v.is_empty())
-                    };
-                    let Some(name) = value(0) else {
-                        t.toast = Some("Enter a fork name".into());
-                        return;
-                    };
-                    let launch = r::LaunchAgent {
-                        machine_id: machine_id.clone(),
-                        kind: Some(
-                            if value(1).is_some() {
-                                "acp-gateway"
-                            } else {
-                                "claude-code"
-                            }
-                            .into(),
-                        ),
-                        agent: value(1),
-                        model: value(2),
-                        effort: value(3),
-                        mode: value(4),
-                        autocompact: value(5),
-                        cols: Some(100),
-                        rows: Some(30),
-                        ..Default::default()
-                    };
-                    if t.board.task(&key).is_some_and(|v| v.status == "ongoing") {
-                        t.toast = Some(
-                            "An agent has already started on this task, so it stays here.".into(),
-                        );
-                        return;
-                    }
-                    t.change_card(key.clone(), Change::Spin(name, launch), cx)
-                },
-            )
-        };
-        if only {
-            select(self, 0, w, cx)
-        } else {
-            self.choose("Pick a machine", names, None, p, w, cx, select)
+            );
+            return Some(
+                layer.child(
+                    column()
+                        .bg(rgb(p.stage))
+                        .rounded(px(12.))
+                        .w(px(480.))
+                        .max_w_full()
+                        .h(px(520.))
+                        .max_h_full()
+                        .child(view),
+                ),
+            );
         }
+        let mut card = column()
+            .id("spin-up")
+            .track_focus(&spin.focus)
+            .role(Role::Dialog)
+            .aria_label("Spin up")
+            .w_full()
+            .max_w(px(440.))
+            .max_h_full()
+            .overflow_y_scroll()
+            .gap(px(12.))
+            .p(px(16.))
+            .rounded(px(12.))
+            .bg(rgb(p.stage))
+            .border_1()
+            .border_color(rgb(p.line))
+            .shadow(ui::theme::shadow_2xl())
+            .on_mouse_down_out(cx.listener(|t, _, w, cx| t.close_spin(w, cx)))
+            .child(
+                column()
+                    .gap(px(2.))
+                    .child(text("Spin up", 14., 20., p.button).font_weight(FontWeight::BOLD))
+                    .child(text(
+                        format!(
+                            "Forks {} as {}, moves this task into it and starts an agent there.",
+                            space.name, spin.name
+                        ),
+                        11.,
+                        16.5,
+                        p.quiet,
+                    )),
+            );
+        if let Some(select) = &spin.select {
+            card = card.child(
+                column()
+                    .gap(px(4.))
+                    .child(ui::rows::tracked(
+                        "MACHINE",
+                        10.,
+                        1.,
+                        p.muted,
+                        FontWeight::BLACK,
+                    ))
+                    .child(select.clone()),
+            )
+        } else if let Some(m) = spin.machines.iter().find(|m| crate::worker::launchable(m)) {
+            card = card.child(text(
+                format!(
+                    "On {}, your only machine that is online.",
+                    m.name.as_deref().unwrap_or_default()
+                ),
+                11.,
+                16.5,
+                p.quiet,
+            ));
+        }
+        card = card.child(agent_picker::embedded(&spin.picker, p, cx).rounded(px(8.)));
+        if unverified {
+            card = card.child(ui::forms::Toggle::CheckBox.render(
+                "spin-install",
+                &screens::install_warning(&a),
+                consent,
+                p,
+                cx.processor(move |t, on: bool, _, cx| {
+                    if let Some(s) = &mut t.pages.board.spin {
+                        s.consent = if on { a.clone() } else { String::new() };
+                        cx.notify()
+                    }
+                }),
+            ));
+        }
+        for (why, fix) in reasons {
+            card = card.child(text(why, 11., 16.5, p.quiet));
+            if let Some((label, path)) = fix {
+                card = card.child(
+                    button(label, label, p, cx, move |t, w, cx| {
+                        t.close_spin(w, cx);
+                        t.visit(path.clone())
+                    })
+                    .child(text(label, 11., 16.5, p.quiet).underline()),
+                )
+            }
+        }
+        if !spin.error.is_empty() {
+            card = card.child(text(spin.error.clone(), 11., 16.5, 0xe7000b))
+        }
+        if !spin.fork.is_empty() {
+            let path = format!("/workspaces/{}", spin.fork);
+            card = card.child(
+                button("open-fork", "Open fork", p, cx, move |t, w, cx| {
+                    t.close_spin(w, cx);
+                    t.visit(path.clone())
+                })
+                .child(text(format!("Open {}", spin.name), 11., 16.5, p.button).underline()),
+            )
+        }
+        let label = if !spin.step.is_empty() {
+            spin.step
+        } else if sign {
+            "Sign in"
+        } else {
+            "Spin up"
+        };
+        let actions = row()
+            .justify_end()
+            .gap(px(8.))
+            .child(Action::Cancel.render(
+                "spin-cancel",
+                "Cancel",
+                p,
+                false,
+                cx.listener(|t, _, w, cx| t.close_spin(w, cx)),
+            ))
+            .child(Action::Primary.render(
+                "spin-run",
+                label,
+                p,
+                disabled,
+                cx.listener(move |t, _, _, cx| {
+                    if sign {
+                        if let Some(s) = &mut t.pages.board.spin {
+                            s.signing = true;
+                            cx.notify()
+                        }
+                    } else {
+                        t.run_spin(false, cx)
+                    }
+                }),
+            ));
+        Some(layer.child(ui::overlay::dialog(card.child(actions))))
+    }
+    fn run_spin(&mut self, signed: bool, cx: &mut Context<Self>) {
+        let Some(spin) = self.pages.board.spin.as_ref() else {
+            return;
+        };
+        let picker = spin.picker.read(cx);
+        if !spin.step.is_empty()
+            || !spin.fork.is_empty()
+            || !spin.reasons(self, cx).is_empty()
+            || picker.checking_launch()
+            || picker.needs_sign_in() && !signed
+            || self.pages.board.busy
+        {
+            return;
+        }
+        let d = picker.draft.clone();
+        let machine = picker.machine.clone();
+        let gateway = d.agent != "claude-code";
+        let field = |v: &String| (!v.is_empty()).then(|| v.clone());
+        let launch = r::LaunchAgent {
+            machine_id: Some(machine.clone()),
+            kind: Some(
+                if gateway {
+                    "acp-gateway"
+                } else {
+                    "claude-code"
+                }
+                .into(),
+            ),
+            agent: gateway.then(|| d.agent.clone()),
+            model: field(&d.model),
+            effort: field(&d.effort),
+            mode: gateway.then(|| field(&d.mode)).flatten(),
+            autocompact: (!gateway).then(|| field(&d.compact)).flatten(),
+            allow_unverified: (gateway
+                && picker.unverified.contains(&d.agent)
+                && spin.consent == d.agent)
+                .then_some(true),
+            cols: Some(100),
+            rows: Some(30),
+            ..Default::default()
+        };
+        let k = spin.key.clone();
+        let name = spin.name.clone();
+        if self.demo {
+            self.pages.board.spin = None;
+            self.visit("/sessions/s0".into());
+            cx.notify();
+            return;
+        }
+        let spin = self.pages.board.spin.as_mut().unwrap();
+        spin.step = "Forking…";
+        spin.error.clear();
+        self.pages.board.busy = true;
+        cx.notify();
+        let (tx, rx) = async_channel::unbounded();
+        let key = k.clone();
+        cx.spawn(async move |weak, cx| {
+            while let Ok(step) = rx.recv().await {
+                let _ = weak.update(cx, |t, cx| {
+                    if let Some(spin) = &mut t.pages.board.spin
+                        && spin.key == key
+                        && !spin.step.is_empty()
+                    {
+                        spin.step = step;
+                        cx.notify()
+                    }
+                });
+            }
+        })
+        .detach();
+        let key = k.clone();
+        run(
+            self.profile.clone(),
+            cx,
+            move |api| async move {
+                let fork = r::post_workspaces_id_forks(
+                    &k.space,
+                    &r::PostWorkspacesIdForksBody {
+                        name: Some(name),
+                        ..Default::default()
+                    },
+                )
+                .send(&api)
+                .await?
+                .workspace
+                .and_then(|w| w.id)
+                .ok_or(Error::Invalid("Missing fork id"))?;
+                let _ = tx.send("Moving…").await;
+                if let Err(e) = move_to(&api, &k, &fork).await {
+                    return Ok((fork, Err(("move the task into the fork", e))));
+                }
+                let _ = tx.send("Starting…").await;
+                let result = r::post_workspaces_id_agent(&fork, &launch)
+                    .send(&api)
+                    .await
+                    .map(|r| r.session.and_then(|s| s.id))
+                    .map_err(|e| ("start the agent in the fork", e));
+                Ok((fork, result))
+            },
+            move |t, result, cx| {
+                t.pages.board.busy = false;
+                t.pages.refresh();
+                let current = t
+                    .pages
+                    .board
+                    .spin
+                    .as_mut()
+                    .filter(|s| s.key == key && !s.step.is_empty());
+                let (fork, err) = match result {
+                    Ok((fork, Ok(session))) => {
+                        for ws in [&key.space, &fork] {
+                            agent_picker::remember(ws, &machine, &d, cx)
+                        }
+                        if current.is_some() {
+                            t.pages.board.spin = None;
+                            if let Some(id) = session {
+                                t.visit(format!("/sessions/{id}"))
+                            }
+                        }
+                        return;
+                    }
+                    Ok((fork, Err((step, e)))) => {
+                        (fork, format!("could not {step}: {}", failure(&e)))
+                    }
+                    Err(e) => (
+                        String::new(),
+                        format!("Could not fork the workspace: {}", failure(&e)),
+                    ),
+                };
+                if let Some(spin) = current {
+                    spin.step = "";
+                    spin.error = if fork.is_empty() {
+                        err
+                    } else {
+                        format!("Forked {}, but {err}", spin.name)
+                    };
+                    spin.fork = fork;
+                } else {
+                    t.toast = Some(err)
+                }
+            },
+        )
     }
     fn card(
         &self,

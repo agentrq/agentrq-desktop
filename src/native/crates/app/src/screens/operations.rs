@@ -362,7 +362,7 @@ pub(crate) fn page(
         if key=="V017" && page.tab=="New Session" && let Some((picker,consent))=signing_in
             && picker.read(cx).machine==page.id {
             let choice=picker.read(cx);
-            page.item=json!({"workspaceId":choice.workspace,"agent":choice.draft.agent,"consentFor":choice.draft.agent,"consent":consent,"openSignIn":true});
+            page.item=json!({"workspaceId":choice.workspace,"agent":choice.draft.agent,"consentFor":choice.draft.agent,"consent":consent,"openSignIn":true,"spin":path.contains("?spin#")});
             machine_detail::attach_picker(&mut page,picker,cx);
         }
         page.reload(cx);

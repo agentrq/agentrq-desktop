@@ -1185,6 +1185,11 @@ impl Render for Picker {
             .max(52 + 29 * a.efforts.len() + if compact { 56 } else { 0 })
             .max(44 + 40 * agents.len())
             .min(296);
+        let height = if self.purpose == Purpose::Launch {
+            296
+        } else {
+            height
+        };
         let mut main = div()
             .flex()
             .items_stretch()

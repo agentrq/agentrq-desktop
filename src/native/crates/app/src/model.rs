@@ -333,6 +333,11 @@ impl Board {
             id: format!("w{i}"),
             name: name.into(),
             parent: if i == 0 { "" } else { "w0" }.into(),
+            directory: if i == 0 {
+                "/observatory".into()
+            } else {
+                String::new()
+            },
             queued: if i == 4 { 0 } else { 2 },
             connected: i != 2,
             agent_client: [

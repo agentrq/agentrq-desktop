@@ -578,6 +578,7 @@ impl Desktop {
         self.dismiss();
     }
     fn dismiss(&mut self) {
+        self.dismiss_spin();
         self.agent_panel = None;
         self.new_hook_url = None;
         self.menu = false;
@@ -1007,7 +1008,13 @@ impl Desktop {
         .detach();
         self.commands = Some(overlay);
     }
-    fn machine_switcher(&self, scope: &FocusHandle, p: Palette, cx: &Context<Self>) -> Div {
+    fn machine_switcher(
+        &self,
+        scope: &FocusHandle,
+        p: Palette,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let field = self.machine_search.as_ref().unwrap();
         let q = field.read(cx).value();
         let machines = self
@@ -1224,7 +1231,7 @@ impl Desktop {
             .items_center()
             .occlude()
             .bg(rgba(0x10182899))
-            .pt(gpui::relative(0.12))
+            .pt(w.viewport_size().height * 0.12)
             .child(panel)
     }
     fn overlay(
@@ -1236,7 +1243,7 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         if popup == Popup::Machines {
-            return self.machine_switcher(scope, p, cx);
+            return self.machine_switcher(scope, p, w, cx);
         }
         let mut panel = column()
             .id("popup")
@@ -2265,6 +2272,9 @@ impl Render for Desktop {
                 ));
             }
             frame = frame.child(stack);
+        }
+        if let Some(layer) = self.spin_layer(p, w, cx) {
+            frame = frame.child(layer)
         }
         frame.children(self.commands.clone())
     }

@@ -1172,6 +1172,24 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
             panel = panel.child(o.action("retry-login", "Try again", cx, begin_login))
         }
     }
+    if o.item["spin"] == true {
+        return panel
+            .when(done, |d| {
+                d.child(o.primary("Spin up", cx, |o, cx| {
+                    close_login(o);
+                    let _ = o.owner.update(cx, |t, cx| t.finish_spin_sign_in(true, cx));
+                }))
+            })
+            .child(o.action(
+                "close-login",
+                if done { "Close" } else { "Cancel" },
+                cx,
+                |o, cx| {
+                    close_login(o);
+                    let _ = o.owner.update(cx, |t, cx| t.finish_spin_sign_in(false, cx));
+                },
+            ));
+    }
     if done && o.key == "V017" {
         let title = agent_choices(&o.data)
             .into_iter()
@@ -2141,6 +2159,13 @@ fn resources(o: &Ops, m: &Value) -> Div {
     info
 }
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
+    if o.item["spin"] == true {
+        if o.item["openSignIn"] == true && !o.busy {
+            o.item["openSignIn"] = json!(false);
+            sign_in(o, cx)
+        }
+        return ways(o, cx);
+    }
     let machine = o.data["machine"].clone();
     if machine.is_null() {
         return col().child(o.link("Machine not found · Machines", "/machines", cx));
@@ -2299,7 +2324,26 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         "Settings" => settings(o, cx),
         _ => sessions(o, cx),
     };
-    page.child(layout.child(col().when(!o.narrow, |d| d.flex_1()).child(content)))
+    let resources = matches!(o.tab.as_str(), "New Session" | "Machine Info");
+    page.child(
+        layout.child(
+            col()
+                .when(!o.narrow, |d| d.flex_1())
+                .when(resources, |d| {
+                    d.rounded(px(12.))
+                        .shadow(ui::theme::shadow_sm())
+                        .border_1()
+                        .border_color(rgb(if o.p.stage == ui::theme::DARK.stage {
+                            o.p.line
+                        } else {
+                            0xf3f4f6
+                        }))
+                        .bg(rgb(o.p.stage))
+                        .p(px(if o.narrow { 24. } else { 32. }))
+                })
+                .child(content),
+        ),
+    )
 }
 #[cfg(test)]
 mod tests {
