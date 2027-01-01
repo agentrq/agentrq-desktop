@@ -118,38 +118,95 @@ pub fn primary(dir: &Path, url: Option<&str>, events: Events) -> io::Result<bool
     Ok(true)
 }
 
-// Named pipes reject receive timeouts. Fall back to nonblocking reads so
-// an idle second instance cannot leave its forwarding thread parked forever.
-fn read_launch(stream: LocalSocketStream, timeout: Duration) -> io::Result<String> {
-    match stream.set_recv_timeout(Some(timeout)) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::Unsupported => stream.set_nonblocking(true)?,
-        Err(e) => return Err(e),
+// A nonblocking pipe read can return zero while the writer is still
+// connected. Peek first and only read bytes known to be queued.
+#[cfg(windows)]
+fn read_available(stream: &mut LocalSocketStream, buf: &mut [u8]) -> io::Result<usize> {
+    use std::{
+        os::windows::io::{AsHandle, AsRawHandle, RawHandle},
+        ptr::null_mut,
+    };
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn PeekNamedPipe(
+            pipe: RawHandle,
+            buffer: *mut std::ffi::c_void,
+            size: u32,
+            read: *mut u32,
+            available: *mut u32,
+            remaining: *mut u32,
+        ) -> i32;
     }
+
+    let LocalSocketStream::NamedPipe(pipe) = stream;
+    let mut available = 0;
+    // SAFETY: the pipe stays open for the call. Only the byte count is requested.
+    let ok = unsafe {
+        PeekNamedPipe(
+            pipe.as_handle().as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            &mut available,
+            null_mut(),
+        )
+    };
+    if ok == 0 {
+        let err = io::Error::last_os_error();
+        return if err.kind() == io::ErrorKind::BrokenPipe {
+            Ok(0)
+        } else {
+            Err(err)
+        };
+    }
+    if available == 0 {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    // This worker is the only reader, so the bytes cannot be consumed elsewhere.
+    let count = buf.len().min(available as usize);
+    stream.read(&mut buf[..count])
+}
+
+fn read_launch(mut stream: LocalSocketStream, timeout: Duration) -> io::Result<String> {
+    // On macOS setting a receive timeout can fail after the sender closes,
+    // even though the socket still holds the entire link.
+    #[cfg(unix)]
+    stream.set_nonblocking(true)?;
     let until = Instant::now() + timeout;
-    let mut input = stream.take(8193);
-    let mut data = Vec::new();
+    let mut data = [0; 8193];
+    let mut len = 0;
     loop {
-        match input.read_to_end(&mut data) {
-            Ok(_) if data.len() > 8192 => return Err(io::ErrorKind::InvalidData.into()),
-            Ok(_) => return String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData.into()),
-            // PIPE_NOWAIT can report ERROR_NO_DATA directly.
-            Err(e)
-                if e.kind() == io::ErrorKind::WouldBlock
-                    || (cfg!(windows) && e.raw_os_error() == Some(232)) =>
-            {
-                if Instant::now() >= until {
+        #[cfg(unix)]
+        let result = stream.read(&mut data[len..]);
+        #[cfg(windows)]
+        let result = read_available(&mut stream, &mut data[len..]);
+        match result {
+            Ok(0) => {
+                return String::from_utf8(data[..len].to_vec())
+                    .map_err(|_| io::ErrorKind::InvalidData.into());
+            }
+            Ok(n) => {
+                len += n;
+                if len == data.len() {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
                     return Err(io::ErrorKind::TimedOut.into());
                 }
-                thread::sleep(Duration::from_millis(10));
+                thread::sleep(left.min(Duration::from_millis(10)));
             }
             Err(e) => return Err(e),
         }
     }
 }
 
-#[test]
-fn an_idle_forwarder_times_out_without_reopening_the_window() {
+#[cfg(test)]
+fn launch_pair() -> (LocalSocketStream, LocalSocketStream) {
     let dir = tempfile::tempdir().unwrap();
     let name = address(dir.path()).unwrap();
     let listener = ListenerOptions::new()
@@ -158,6 +215,60 @@ fn an_idle_forwarder_times_out_without_reopening_the_window() {
         .unwrap();
     let peer = LocalSocketStream::connect(name).unwrap();
     let stream = listener.accept().unwrap();
+    (peer, stream)
+}
+
+#[test]
+fn reads_a_link_after_the_sender_has_closed() {
+    let (mut peer, stream) = launch_pair();
+    peer.write_all(b"agentrq://tasks/a").unwrap();
+    drop(peer);
+    assert_eq!(
+        read_launch(stream, Duration::from_secs(3)).unwrap(),
+        "agentrq://tasks/a"
+    );
+}
+
+#[test]
+fn waits_for_a_late_link_and_its_last_bytes() {
+    let (mut peer, stream) = launch_pair();
+    let writer = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        peer.write_all(b"agentrq://tasks/").unwrap();
+        thread::sleep(Duration::from_millis(50));
+        peer.write_all(b"late").unwrap();
+    });
+    let link = read_launch(stream, Duration::from_secs(3)).unwrap();
+    writer.join().unwrap();
+    assert_eq!(link, "agentrq://tasks/late");
+}
+
+#[test]
+fn closing_without_writing_forwards_an_empty_launch() {
+    let (peer, stream) = launch_pair();
+    drop(peer);
+    assert_eq!(read_launch(stream, Duration::from_secs(3)).unwrap(), "");
+}
+
+#[test]
+fn accepts_at_most_8192_bytes_of_utf8() {
+    for bytes in [vec![b'a'; 8192], vec![b'a'; 8193], vec![0xff]] {
+        let (mut peer, stream) = launch_pair();
+        let len = bytes.len();
+        let writer = thread::spawn(move || peer.write_all(&bytes).unwrap());
+        let result = read_launch(stream, Duration::from_secs(3));
+        writer.join().unwrap();
+        if len == 8192 {
+            assert_eq!(result.unwrap(), "a".repeat(len));
+        } else {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        }
+    }
+}
+
+#[test]
+fn an_idle_forwarder_times_out_without_reopening_the_window() {
+    let (peer, stream) = launch_pair();
     let (tx, rx) = std::sync::mpsc::channel();
     let worker = thread::spawn(move || {
         tx.send(read_launch(stream, Duration::from_millis(50)))
@@ -244,4 +355,28 @@ fn forward_second_launch() {
             super::Event::Navigate("/tasks/b".into())
         ]
     );
+}
+
+#[test]
+fn twenty_consecutive_launches_each_deliver_their_link_once() {
+    let root = tempfile::tempdir().unwrap();
+    let (tx, mut rx) = super::channel();
+    assert!(primary(root.path(), None, tx.clone()).unwrap());
+    let expected: Vec<_> = (0..20).map(|i| format!("/tasks/{i:02}")).collect();
+    for path in &expected {
+        assert!(!primary(root.path(), Some(&format!("agentrq:/{path}")), tx.clone()).unwrap());
+    }
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut seen = Vec::new();
+    while seen.len() < expected.len() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(10));
+        for event in rx.drain() {
+            let super::Event::Navigate(path) = event else {
+                panic!("unexpected event {event:?}")
+            };
+            seen.push(path);
+        }
+    }
+    seen.sort();
+    assert_eq!(seen, expected);
 }
