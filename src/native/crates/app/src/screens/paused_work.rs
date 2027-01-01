@@ -49,6 +49,26 @@ fn start(t: &mut Desktop, kind: &str, id: &str, cx: &mut Cx) {
         cx,
     );
 }
+fn people(a: &Value) -> String {
+    fn named(person: &Value) -> &str {
+        ["name", "email"]
+            .into_iter()
+            .map(|k| string(person, k))
+            .find(|v| !v.is_empty())
+            .unwrap_or("somebody whose account was deleted")
+    }
+    let made = &a["madeBy"];
+    let changed = &a["changedBy"];
+    if string(made, "id").is_empty() {
+        return format!("Last changed by {}", named(changed));
+    }
+    let mut label = format!("Made by {}", named(made));
+    if !string(changed, "id").is_empty() && changed["id"] != made["id"] {
+        label.push_str(&format!(", last changed by {}", named(changed)));
+    }
+    label
+}
+
 fn destination(kind: &str, a: &Value) -> String {
     match kind {
         "step" => format!("/workflows/{}", string(a, "workflowId")),
@@ -73,12 +93,18 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             if !list(&data, "tasks").is_empty() {
                 data["clock24"] = json!(scheduled_task_instances::clock_24(&api).await);
             }
+            data["taskCount"] = json!(tasks.total);
+            data["workCount"] = json!(work.total);
             data["total"] = json!(tasks.total.unwrap_or_default() + work.total.unwrap_or_default());
             Ok(data)
         },
         cx,
     ) else {
-        return t.pending(p);
+        return if t.work.loading {
+            hint("Loading paused work…", p).p(px(24.))
+        } else {
+            t.pending(p)
+        };
     };
     let count = data["total"].as_u64().unwrap_or_default();
     let mut page=scroll("paused").px(px(if small{24.}else{16.})).pt(px(if small{24.}else{16.})).gap(px(24.)).child(div().flex().when(small,|d|d.flex_col()).gap(px(16.)).flex_shrink_0()
@@ -120,24 +146,54 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
         if list(&data, group).is_empty() {
             continue;
         }
+        let total = data[if group == "tasks" {
+            "taskCount"
+        } else {
+            "workCount"
+        }]
+        .as_u64()
+        .unwrap_or_default();
+        let shown = list(&data, group).len() as u64;
         let mut section = column()
             .gap(px(8.))
             .flex_shrink_0()
             .child(text(title, 14., 20., p.ink).font_weight(FontWeight::BOLD))
             .when(!help.is_empty(), |d| d.child(hint(help, p)));
+        if shown < total && matches!(group, "paused" | "tasks") {
+            section = section.child(hint(
+                if group == "tasks" {
+                    format!("The {shown} longest paused of {total}.")
+                } else {
+                    format!("{shown} of {total} are listed.")
+                },
+                p,
+            ));
+        }
         for a in list(&data, group) {
             let kind = a["kind"].as_str().unwrap_or(group).to_owned();
             let ws = string(a, "workspaceId");
             let id = a["id"].as_str().unwrap_or(ws).to_owned();
             let title = a["title"].as_str().unwrap_or(string(a, "name")).to_owned();
-            let name = t.board.space(ws).map_or(ws, |w| &w.name);
-            let detail = match kind.as_str() {
+            let name = t.board.space(ws).map_or("a workspace", |w| &w.name);
+            let mut detail = match kind.as_str() {
                 "step" => format!(
                     "Step of {} on {}",
-                    string(a, "workflowName"),
-                    string(a, "eventName")
+                    a["workflowName"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or("a deleted workflow"),
+                    a["eventName"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or("a deleted event")
                 ),
-                "trigger" => format!("Trigger on {}", string(a, "eventName")),
+                "trigger" => format!(
+                    "Trigger on {}",
+                    a["eventName"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or("a deleted event")
+                ),
                 "hooks" => {
                     if a["enabled"] == false {
                         "Turned off".into()
@@ -157,6 +213,12 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                 }
                 _ => format!("Task not begun in {name}"),
             };
+            if matches!(kind.as_str(), "step" | "trigger") && !ws.is_empty() {
+                detail.push_str(&format!(", in {name}"));
+            }
+            if group == "agentMade" {
+                detail.push_str(" · made by an agent");
+            }
             let path = destination(&kind, a);
             let mut info = column()
                 .min_w_0()
@@ -169,19 +231,36 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                         button(path.clone(), title.clone(), p, cx, move |t, _, _| {
                             t.visit(path.clone())
                         })
-                        .child(text(title, 13., 20., p.button).truncate()),
+                        .child(text(title.clone(), 13., 20., p.button).truncate()),
                     )
                 })
                 .child(hint(detail, p));
             if let Some(date) = a["pausedAt"].as_str() {
-                let who = &a["changedBy"];
-                info = info.child(hint(
-                    format!(
-                        "Last changed by {} · paused {date}",
-                        who["name"].as_str().unwrap_or("a former member")
-                    ),
-                    p,
-                ));
+                let full = chrono::DateTime::parse_from_rfc3339(date)
+                    .map(|v| {
+                        v.with_timezone(&chrono::Local)
+                            .format("%b %-d, %Y, %H:%M:%S")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|_| date.to_owned());
+                let relative = chrono::DateTime::parse_from_rfc3339(date)
+                    .map(|v| {
+                        let secs = (chrono::Utc::now() - v.to_utc()).num_seconds();
+                        match secs {
+                            ..60 => "just now".into(),
+                            60..3600 => format!("{}m ago", secs / 60),
+                            3600..86400 => format!("{}h ago", secs / 3600),
+                            _ => format!("{}d ago", secs / 86400),
+                        }
+                    })
+                    .unwrap_or_else(|_| date.to_owned());
+                info = info.child(
+                    hint(format!("{} · paused {relative}", people(a)), p)
+                        .id(format!("paused-{group}-{id}"))
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| ui::overlay::Tooltip(full.clone())).into()
+                        }),
+                );
             }
             let mut line = card(p)
                 .id(format!("{group}-{id}"))
@@ -192,36 +271,61 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             if group == "hooks" || group == "slackChannels" {
                 let rotate = group == "hooks";
                 let label = if rotate { "New secret" } else { "Disconnect" };
-                if t.work.get("confirm") == id {
+                let confirm = format!("{group}-{id}");
+                if t.work.get("confirm") == confirm {
+                    let (question, message) = if rotate {
+                        (
+                            "Give the address a new secret?",
+                            format!(
+                                "The address of {title} stops working at once. Until the service has the new one, its requests are not saved."
+                            ),
+                        )
+                    } else {
+                        (
+                            "Disconnect Slack?",
+                            format!(
+                                "#{title} stops reaching {name}. You can connect it again in the workspace's settings."
+                            ),
+                        )
+                    };
+                    line = line
+                        .flex_col()
+                        .items_start()
+                        .child(caption(question, p))
+                        .child(hint(message, p));
                     line = line
                         .child(chip("Cancel", false, p, cx, |t, _, _| {
                             t.work.set("confirm", "")
                         }))
-                        .child(chip(
-                            format!("Confirm {label}"),
-                            true,
-                            p,
-                            cx,
-                            move |t, _, cx| {
-                                t.work.set("confirm", "");
-                                if rotate {
-                                    t.save(
-                                        call!(r::post_hooks_registrations_id_rotate_token(&id)),
-                                        |t, v, _| t.work.set("secret", string(&v, "urlWithToken")),
-                                        cx,
-                                    )
-                                } else {
-                                    t.save(
-                                        call!(r::delete_workspaces_id_slack(&id)),
-                                        |t, _, _| t.toast = Some("Disconnected".into()),
-                                        cx,
-                                    )
-                                }
-                            },
-                        ))
+                        .child(chip(label, true, p, cx, move |t, _, cx| {
+                            t.work.set("confirm", "");
+                            if rotate {
+                                let hook = id.clone();
+                                t.save(
+                                    call!(r::post_hooks_registrations_id_rotate_token(&id)),
+                                    move |t, v, _| {
+                                        t.visit(format!("/events/hooks/{hook}"));
+                                        t.new_hook_url = v["urlWithToken"]
+                                            .as_str()
+                                            .map(|url| (hook.clone(), url.to_owned()));
+                                        t.toast = Some(
+                                            "New secret made. The old address no longer works."
+                                                .into(),
+                                        );
+                                    },
+                                    cx,
+                                )
+                            } else {
+                                t.save(
+                                    call!(r::delete_workspaces_id_slack(&id)),
+                                    |t, _, _| t.toast = Some("Disconnected".into()),
+                                    cx,
+                                )
+                            }
+                        }))
                 } else {
                     line = line.child(chip(label, false, p, cx, move |t, _, _| {
-                        t.work.set("confirm", &id)
+                        t.work.set("confirm", &confirm)
                     }))
                 }
             } else if group != "agentMade" {
@@ -235,12 +339,6 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             section = section.child(line)
         }
         page = page.child(section);
-    }
-    if !t.work.get("secret").is_empty() {
-        page = page.child(chip("Copy new hook address", true, p, cx, |t, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(t.work.get("secret").into()));
-            t.work.set("secret", "");
-        }))
     }
     column().flex_1().min_h_0().child(page.child(hint("A task that was to run once, at a time now past, runs at once when you start it. What waits in an archived workspace is listed here once you unarchive that.",p).mt(px(-12.))))
 }
@@ -262,4 +360,19 @@ fn recovery_routes() {
         destination("tasks", &json!({"workspaceId":"w","id":"t"})),
         "/workspaces/w/tasks/t"
     )
+}
+
+#[test]
+fn attribution_uses_change_only_for_different_people() {
+    assert_eq!(
+        people(&json!({"changedBy":{"email":"x"}})),
+        "Last changed by x"
+    );
+    let mut row = json!({"madeBy":{"id":"1","name":"A"},"changedBy":{"id":"1"}});
+    assert_eq!(people(&row), "Made by A");
+    row["changedBy"]["id"] = json!("2");
+    assert_eq!(
+        people(&row),
+        "Made by A, last changed by somebody whose account was deleted"
+    );
 }

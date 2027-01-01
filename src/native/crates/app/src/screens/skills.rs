@@ -268,7 +268,7 @@ fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<&[String]>, cx: &mu
         if personal { &s.ws } else { "" },
         &url,
         chosen,
-        t.work.enabled("Overwrite", false),
+        t.work.enabled("Overwrite skills you already have", false),
     ) else {
         t.work.error = "Choose at least one skill.".into();
         return;
@@ -329,14 +329,22 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
                 .gap(px(8.))
                 .child(workspace_form::placeholder(
                     field,
-                    "https://github.com/owner/repo",
+                    "https://github.com/obra/superpowers",
                     p,
                     cx,
                 ))
                 .child(
-                    chip("DISCOVER", true, p, cx, move |t, _, cx| {
-                        request_import(t, &scope, None, cx)
-                    })
+                    chip(
+                        if t.work.saving {
+                            "Discovering…"
+                        } else {
+                            "Discover"
+                        },
+                        true,
+                        p,
+                        cx,
+                        move |t, _, cx| request_import(t, &scope, None, cx),
+                    )
                     .h(px(36.)),
                 ),
         )
@@ -374,12 +382,54 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
             string(v, "name").to_lowercase(),
         )
     });
+    let repo = string(&report, "sourceRepo");
+    panel = panel.child(caption(
+        if report["tooLarge"] == true {
+            format!("{repo} is too large to import whole. Choose the skills to import:")
+        } else {
+            format!("Choose the skills to import from {repo}:")
+        },
+        p,
+    ));
+    let keys = candidates
+        .iter()
+        .filter(|v| string(v, "reason").is_empty())
+        .map(|v| format!("candidate:{}", string(v, "path")))
+        .collect::<Vec<_>>();
+    let selected = keys
+        .iter()
+        .filter(|k| t.work.enabled(k, report["tooLarge"] != true))
+        .count();
+    let all = selected > 0 && selected == keys.len();
+    let locked = t.work.saving;
+    panel = panel.child(
+        row()
+            .justify_between()
+            .child(hint(format!("{selected} of {} on", keys.len()), p))
+            .child(
+                chip("All", all, p, cx, move |t, _, _| {
+                    if !t.work.saving {
+                        for k in &keys {
+                            t.work.set(k, (!all).to_string());
+                        }
+                    }
+                })
+                .when(
+                    locked || candidates.iter().all(|v| !string(v, "reason").is_empty()),
+                    |d| d.opacity(0.5).cursor_default(),
+                ),
+            ),
+    );
     let mut chosen = vec![];
+    let mut choices = column()
+        .id("skill-candidates")
+        .max_h(px(288.))
+        .overflow_y_scroll();
     for candidate in candidates {
         let path = string(candidate, "path");
         let reason = string(candidate, "reason");
         if !reason.is_empty() {
-            panel = panel.child(hint(format!("{path} — {reason}"), p));
+            choices = choices.child(hint(format!("{path} — {reason}"), p));
             continue;
         }
         let key = format!("candidate:{path}");
@@ -392,28 +442,46 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
             if on { "✓" } else { "○" },
             string(candidate, "name")
         );
-        panel = panel.child(
+        choices = choices.child(
             button(key.clone(), label.clone(), p, cx, move |t, _, _| {
-                t.work.set(&key, (!on).to_string())
+                if !t.work.saving {
+                    t.work.set(&key, (!on).to_string())
+                }
             })
             .py(px(6.))
             .child(caption(label, p).truncate()),
         );
     }
     let scope = s.clone();
-    panel.child(
+    let disabled = locked || chosen.is_empty();
+    panel.child(choices).child(
         actions()
-            .child(toggle(t, "Overwrite", false, p, cx))
+            .when(!locked, |d| {
+                d.child(toggle(t, "Overwrite skills you already have", false, p, cx))
+            })
             .child(chip("Cancel", false, p, cx, |t, _, _| {
-                t.work.set("import-report", "")
+                if !t.work.saving {
+                    t.work.set("import-report", "")
+                }
             }))
-            .child(chip(
-                format!("Import ({})", chosen.len()),
-                true,
-                p,
-                cx,
-                move |t, _, cx| request_import(t, &scope, Some(&chosen), cx),
-            )),
+            .child(
+                chip(
+                    if locked {
+                        "Importing…".into()
+                    } else {
+                        format!("Import {}", chosen.len())
+                    },
+                    true,
+                    p,
+                    cx,
+                    move |t, _, cx| {
+                        if !disabled {
+                            request_import(t, &scope, Some(&chosen), cx)
+                        }
+                    },
+                )
+                .when(disabled, |d| d.opacity(0.5).cursor_default()),
+            ),
     )
 }
 #[test]
