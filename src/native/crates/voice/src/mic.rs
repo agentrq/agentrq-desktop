@@ -17,6 +17,7 @@ use std::{
 };
 
 const DENIED: &str = "Microphone permission denied. Allow microphone access in system privacy settings and try again.";
+const MISSING: &str = "No microphone found on this device.";
 const RATE: usize = 16_000;
 const LIMIT: usize = 10 * 60 * RATE;
 
@@ -118,12 +119,29 @@ where
         .map_err(explain)?)
 }
 
+/// A Mac without one names device 0, which every later call refuses with a
+/// bare number.
+fn microphone() -> Result<cpal::Device> {
+    cpal::default_host()
+        .default_input_device()
+        .filter(|device| cfg!(not(target_os = "macos")) || device.supports_input())
+        .ok_or_else(|| MISSING.into())
+}
+
+/// On any Mac, with or without a microphone.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_without_a_microphone_says_so() {
+    match microphone() {
+        Ok(device) => assert!(device.default_input_config().is_ok()),
+        Err(missing) => assert_eq!(missing.to_string(), MISSING),
+    }
+}
+
 pub(crate) fn record(tx: &Events, stop: Arc<AtomicBool>) -> Result<Vec<f32>> {
+    let device = microphone()?;
     #[cfg(target_os = "macos")]
     permission(tx)?;
-    let device = cpal::default_host()
-        .default_input_device()
-        .ok_or("No microphone found on this device.")?;
     let config = device.default_input_config().map_err(explain)?;
     let rate = config.sample_rate() as usize;
     if rate == 0 || config.channels() == 0 {

@@ -99,6 +99,8 @@ impl Tray {
             .with_icon(icon(false)?)
             .with_menu(Box::new(menu(&items)))
             .with_tooltip(tray::tray_tooltip(0))
+            // A left click opens the window, below.
+            .with_menu_on_left_click(false)
             .build()
             .ok()?;
         let clicks = events.clone();

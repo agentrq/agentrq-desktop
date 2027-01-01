@@ -172,3 +172,47 @@ impl RenderOnce for CopyButton {
         })
     }
 }
+
+/// A pasted picture as the web hands it over. Mac apps copy TIFF and Windows
+/// ones BMP, which a browser turns into PNG: no page shows a TIFF.
+pub fn pasted(image: &gpui::Image) -> gpui::Image {
+    use gpui::ImageFormat::{Bmp, Png, Tiff};
+    let format = match image.format {
+        Tiff => image::ImageFormat::Tiff,
+        Bmp => image::ImageFormat::Bmp,
+        _ => return image.clone(),
+    };
+    let mut png = std::io::Cursor::new(vec![]);
+    match image::load_from_memory_with_format(&image.bytes, format)
+        .and_then(|picture| picture.write_to(&mut png, image::ImageFormat::Png))
+    {
+        Ok(()) => gpui::Image::from_bytes(Png, png.into_inner()),
+        Err(_) => image.clone(),
+    }
+}
+
+#[cfg(test)]
+#[std::prelude::v1::test]
+fn a_pasted_tiff_becomes_a_png() {
+    use gpui::{Image, ImageFormat};
+    let dot = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        2,
+        1,
+        image::Rgba([1, 2, 3, 255]),
+    ));
+    for (format, from) in [
+        (ImageFormat::Tiff, image::ImageFormat::Tiff),
+        (ImageFormat::Bmp, image::ImageFormat::Bmp),
+    ] {
+        let mut bytes = std::io::Cursor::new(vec![]);
+        dot.write_to(&mut bytes, from).unwrap();
+        let png = pasted(&Image::from_bytes(format, bytes.into_inner()));
+        assert_eq!(png.format, ImageFormat::Png);
+        let read = image::load_from_memory(&png.bytes).unwrap().to_rgba8();
+        assert_eq!(read.as_raw(), dot.to_rgba8().as_raw());
+    }
+    for kept in [ImageFormat::Gif, ImageFormat::Tiff] {
+        let other = Image::from_bytes(kept, vec![1]);
+        assert_eq!(pasted(&other).format, kept);
+    }
+}

@@ -2,7 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-//! Print the visible window. Keep the spool image private and short lived.
+//! Print the visible window, on a Mac through the system's print panel.
+//! Elsewhere, keep the spool image private and short lived.
 use gpui::{PromptLevel, Window};
 use std::io::{self, Write};
 
@@ -95,6 +96,7 @@ impl Page {
         encoder.write_header()?.write_image_data(&self.rgba)?;
         Ok(())
     }
+    #[cfg(not(target_os = "macos"))]
     fn print(self) -> io::Result<()> {
         let mut file = tempfile::Builder::new().suffix(".png").tempfile()?;
         self.write(&mut file)?;
@@ -132,6 +134,26 @@ pub fn prompt(window: &mut Window) {
     // Let the command palette disappear before reading the window.
     window.on_next_frame(|w, cx| {
         let image = page(w);
+        // The panel asks, previews and saves as PDF, so no question before it.
+        #[cfg(target_os = "macos")]
+        {
+            let host = crate::macos::host(w);
+            w.spawn(cx, async move |cx| {
+                let opened = image.and_then(|page| {
+                    let mut png = vec![];
+                    page.write(&mut png)?;
+                    let wide = page.width > page.height;
+                    Ok(host.is_some_and(|host| crate::macos::print(&host, &png, wide)))
+                });
+                if !matches!(opened, Ok(true)) {
+                    let _ = cx.update(|w, cx| {
+                        w.prompt(PromptLevel::Info, "Could not print", None, &["OK"], cx)
+                    });
+                }
+            })
+            .detach();
+        }
+        #[cfg(not(target_os = "macos"))]
         let confirm = w.prompt(
             PromptLevel::Info,
             "Print the visible window to the default printer?",
@@ -139,6 +161,7 @@ pub fn prompt(window: &mut Window) {
             &["Print", "Cancel"],
             cx,
         );
+        #[cfg(not(target_os = "macos"))]
         w.spawn(cx, async move |cx| {
             if !matches!(confirm.await, Ok(0)) {
                 return;

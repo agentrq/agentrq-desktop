@@ -22,7 +22,6 @@ global-hotkey = "0.11.0"
 serde_json = "1.0.158"
 dirs = "7.0.0"
 interprocess = "2.4.11"
-notify-rust = "4.19.1"
 png.workspace = true
 reqwest = { version="0.13.6", features=["blocking"] }
 base64 = "0.23.1"
@@ -31,10 +30,13 @@ minisign-verify = "0.3.2"
 tempfile = "3.27.0"
 tray-icon = { version = "0.29.0", default-features = false, features = ["ksni"] }
 
+[target.'cfg(not(target_os="macos"))'.dependencies]
+notify-rust = "4.19.1"
+
 [target.'cfg(target_os="macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", features = ["NSDictionary", "NSString", "NSUserNotification"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", features = ["NSData", "NSGeometry", "NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSCell", "NSControl", "NSDockTile", "NSImage", "NSImageCell", "NSImageView", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow"] }
 
 [target.'cfg(target_os="linux")'.dependencies]
 pollster = "0.4.0"

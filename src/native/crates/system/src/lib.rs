@@ -183,25 +183,29 @@ impl Events {
             }
         })
         .on_reopen(move |_| reopen.reopen());
-        #[cfg(target_os = "macos")]
-        if let Some(main) = objc2::MainThreadMarker::new() {
-            let events = self.clone();
-            macos::watch(main, move |payload| {
-                if let Ok((tag, path)) = serde_json::from_str::<(String, String)>(&payload) {
-                    events.send(Event::Clicked(tag, path))
-                }
-            });
-        }
     }
-    pub fn notify(&self, n: Notification) {
+    #[cfg(target_os = "macos")]
+    fn watch_clicks(&self, cx: &gpui::App) {
+        let events = self.clone();
+        cx.on_system_notification_response(move |click, _| {
+            if let Ok((tag, path)) = serde_json::from_str(&click.tag) {
+                events.send(Event::Clicked(tag, path))
+            }
+        });
+    }
+    /// On a Mac the notification's identity carries its route, so a click opens
+    /// it even in an app the click itself started.
+    pub fn notify(&self, n: Notification, cx: &gpui::App) {
         #[cfg(target_os = "macos")]
-        macos::show(
-            &n.title,
-            &n.body,
-            &serde_json::json!([n.tag, n.route]).to_string(),
-        );
+        cx.show_system_notification(gpui::SystemNotification {
+            tag: serde_json::json!([n.tag, n.route]).to_string().into(),
+            title: n.title.into(),
+            body: n.body.into(),
+            actions: vec![],
+        });
         #[cfg(not(target_os = "macos"))]
         {
+            let _ = cx;
             let events = self.clone();
             std::thread::spawn(move || {
                 let mut builder = notify_rust::Notification::new();
@@ -227,6 +231,37 @@ impl Events {
             });
         }
     }
+}
+/// The click reaches a fresh process too, which never posted the notification.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_clicked_notification_opens_its_task(cx: &mut gpui::TestAppContext) {
+    let (events, mut inbox) = channel();
+    cx.update(|cx| {
+        cx.set_app_identity("com.agentrq.desktop.preview", PRODUCT);
+        events.watch_clicks(cx);
+        events.notify(
+            Notification {
+                title: "Reply".into(),
+                body: "Done".into(),
+                route: "/workspaces/w/tasks/t".into(),
+                tag: "t:m".into(),
+            },
+            cx,
+        );
+    });
+    let shown = cx.shown_system_notifications().remove(0);
+    assert_eq!((&*shown.title, &*shown.body), ("Reply", "Done"));
+    for tag in [shown.tag, "not one of the app's".into()] {
+        cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+            tag,
+            action_id: None,
+        });
+    }
+    assert_eq!(
+        inbox.drain().collect::<Vec<_>>(),
+        [Event::Navigate("/workspaces/w/tasks/t".into())]
+    );
 }
 #[test]
 fn a_link_is_told_from_an_option() {
@@ -401,7 +436,10 @@ pub fn listen<T: 'static>(
                                 if let Some(tray) = &mut tray {
                                     tray.update(&recents.list(), count)
                                 }
-                                events.notify(n);
+                                // macOS holds them back for the app in front.
+                                if cfg!(not(target_os = "macos")) || !w.is_window_active() {
+                                    events.notify(n, cx)
+                                }
                             }
                         }
                         other => {

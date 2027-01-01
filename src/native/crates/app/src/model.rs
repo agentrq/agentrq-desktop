@@ -211,7 +211,7 @@ impl Upload {
         for entry in entries {
             match entry {
                 gpui::ClipboardEntry::Image(image) => {
-                    files.push(Upload::Pasted(std::sync::Arc::new(image.clone())))
+                    files.push(Upload::Pasted(std::sync::Arc::new(ui::copy::pasted(image))))
                 }
                 gpui::ClipboardEntry::ExternalPaths(paths) => {
                     files.extend(paths.0.iter().cloned().map(Upload::File))
