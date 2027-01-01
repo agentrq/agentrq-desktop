@@ -73,61 +73,81 @@ pub(super) async fn online(
     let _ = out.send(Update::ShowTools(shown)).await;
     let mut muted = local
         .as_mut()
-        .and_then(|l| device::update(l, serde_json::Value::Null).ok())
+        .and_then(|l| {
+            device::update(l, serde_json::Value::Null)
+                .inspect_err(|_| eprintln!("Could not refresh local device settings"))
+                .ok()
+        })
         .unwrap_or_default();
     loop {
         let cmd = tokio::select! {
-            Some(answer)=setup.join_next(),if !setup.is_empty()=>{
-                if matches!(answer,Ok(Ok(true))){live.reload()}
-                continue
+            Some(answer) = setup.join_next(), if !setup.is_empty() => {
+                match answer {
+                    Ok(Ok(true)) => live.reload(),
+                    Ok(Ok(false)) => {}
+                    Ok(Err(_)) | Err(_) => eprintln!("Could not initialize the joined account"),
+                }
+                continue;
             }
-            Ok(())=notices.changed()=>{
-                let notice=notices.borrow_and_update().clone();
-                match notice{
-                    Some(client::api::PageNotice::Maintenance(value))=>{
-                        let _=out.send(Update::Maintenance(Some(maintenance_notice(value)))).await;
-                        maintenance=true;
-                        schedule_check(&mut checks,api,poll_delay());
+            Ok(()) = notices.changed() => {
+                let notice = notices.borrow_and_update().clone();
+                match notice {
+                    Some(client::api::PageNotice::Maintenance(value)) => {
+                        let _ = out.send(Update::Maintenance(Some(maintenance_notice(value)))).await;
+                        maintenance = true;
+                        schedule_check(&mut checks, api, poll_delay());
                     }
-                    Some(client::api::PageNotice::Closed{..})=>{
+                    Some(client::api::PageNotice::Closed { .. }) => {
                         // Read the complete list of allowed pages for this account.
                         return Ok(Some(Command::Activate(session.id.clone())));
                     }
-                    None=>{}
+                    None => {}
                 }
                 continue;
             }
-            Some(result)=checks.join_next(),if !checks.is_empty()=>{
-                if let Ok(Ok(notice))=result {
-                    if notice.active==Some(true){
-                        maintenance=true;
-                        let _=out.send(Update::Maintenance(Some(notice))).await;
-                    }else if maintenance && notice.active==Some(false){
-                        maintenance=false;
-                        let _=out.send(Update::Maintenance(None)).await;
+            Some(result) = checks.join_next(), if !checks.is_empty() => {
+                if let Ok(Ok(notice)) = result {
+                    if notice.active == Some(true) {
+                        maintenance = true;
+                        let _ = out.send(Update::Maintenance(Some(notice))).await;
+                    } else if maintenance && notice.active == Some(false) {
+                        maintenance = false;
+                        let _ = out.send(Update::Maintenance(None)).await;
                         live.reload();
-                        refresh=true;
+                        refresh = true;
                     }
                 }
-                if maintenance{schedule_check(&mut checks,api,poll_delay());}
+                if maintenance {
+                    schedule_check(&mut checks, api, poll_delay());
+                }
                 continue;
             }
-            Some(result)=team_reads.join_next(),if !team_reads.is_empty()=>{
-                if let Ok((id,result))=result && id==state.team{
-                    let update=match result{Ok(tasks)=>Update::Team(id,tasks),Err(e)=>team_error(id,e)};
-                    let _=out.send(update).await;
+            Some(result) = team_reads.join_next(), if !team_reads.is_empty() => {
+                if let Ok((id, result)) = result && id == state.team {
+                    let update = match result {
+                        Ok(tasks) => Update::Team(id, tasks),
+                        Err(e) => team_error(id, e),
+                    };
+                    let _ = out.send(update).await;
                 }
                 continue;
             }
             Some(result) = identities.join_next(), if !identities.is_empty() => {
-                if let Ok(Some(identity))=result {let _=out.send(identity).await;}
+                match result {
+                    Ok(Some(update)) => { let _ = out.send(update).await; }
+                    Ok(None) => {}
+                    Err(_) => eprintln!("Background profile request did not finish"),
+                }
                 continue;
             }
-            result=&mut registry,if reading_registry=>{
-                reading_registry=false;
-                if let Ok(reply)=result{
-                    agent_names=reply.agents.unwrap_or_default().into_iter().filter_map(|a|{let id=a.id?;Some((id.clone(),a.name.unwrap_or(id)))}).collect::<Vec<_>>();
-                    let _=out.send(Update::Registry(agent_names.clone())).await;
+            result = &mut registry, if reading_registry => {
+                reading_registry = false;
+                if let Ok(reply) = result {
+                    agent_names = reply.agents.unwrap_or_default().into_iter().filter_map(|a| {
+                        let id = a.id?;
+                        Some((id.clone(), a.name.unwrap_or(id)))
+                    }).collect();
+                    let _ = out.send(Update::Registry(agent_names.clone())).await;
                 }
                 continue;
             }
@@ -139,9 +159,9 @@ pub(super) async fn online(
                 continue;
             }
             _ = tokio::time::sleep_until(next_overview), if refresh && previews.is_empty() => {
-                refresh=false;
-                next_overview = tokio::time::Instant::now()+std::time::Duration::from_secs(1);
-                let api=api.clone();
+                refresh = false;
+                next_overview = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+                let api = api.clone();
                 previews.spawn(async move { r::get_tasks_overview().send(&api).await });
                 continue;
             }
@@ -152,24 +172,27 @@ pub(super) async fn online(
                 }
                 continue;
             }
-            result=directory.join_next(),if !directory.is_empty()=>{
-                if let Some(Ok(data))=result {
+            result = directory.join_next(), if !directory.is_empty() => {
+                if let Some(Ok(data)) = result {
                     // Titles already fetched stay: a directory has none.
-                    links.directory.teams=data.teams;
-                    links.directory.projects=data.projects;
-                    if let Some(key)=&state.current {
-                        let rows=links.resolve(&key.id,api,&mut names,&mut requested);
-                        let _=out.send(Update::Links(key.clone(),rows)).await;
+                    links.directory.teams = data.teams;
+                    links.directory.projects = data.projects;
+                    if let Some(key) = &state.current {
+                        let rows = links.resolve(&key.id, api, &mut names, &mut requested);
+                        let _ = out.send(Update::Links(key.clone(), rows)).await;
                     }
                 }
                 continue;
             }
-            result=names.join_next(),if !names.is_empty()=>{
-                if let Some(Ok((page,title)))=result{
-                    if let Some(title)=title{links.directory.titles.insert(page,title);}
-                    else {links.directory.titles.remove(&page);}
-                    if let Some(key)=&state.current {
-                        let _=out.send(Update::Links(key.clone(),links.grouped(&key.id))).await;
+            result = names.join_next(), if !names.is_empty() => {
+                if let Some(Ok((page, title))) = result {
+                    if let Some(title) = title {
+                        links.directory.titles.insert(page, title);
+                    } else {
+                        links.directory.titles.remove(&page);
+                    }
+                    if let Some(key) = &state.current {
+                        let _ = out.send(Update::Links(key.clone(), links.grouped(&key.id))).await;
                     }
                 }
                 continue;

@@ -199,7 +199,9 @@ pub(super) async fn run(
                 Default::default()
             }
         };
-        let local = device::open(&session.id, &session.api, &user).ok();
+        let local = device::open(&session.id, &session.api, &user)
+            .inspect_err(|_| eprintln!("Could not open local device settings"))
+            .ok();
         crate::screens::account_notifications::restore(&session.id, local.as_ref());
         let landing = crate::screens::account::landing(&user);
         let organization = joined(&user);
@@ -259,7 +261,10 @@ pub(super) async fn run(
                 adding = Some(Adding::start(&mut profiles_store)?);
             }
             Some(Command::Logout) => {
-                let _ = session.sign_out().await;
+                // Local credentials are forgotten even if remote logout fails.
+                if session.sign_out().await.is_err() {
+                    eprintln!("Could not confirm sign-out with the server");
+                }
             }
             None if rx.is_closed() => break,
             _ => {}

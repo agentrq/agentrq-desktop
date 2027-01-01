@@ -156,7 +156,11 @@ pub(super) async fn run_login(
         let _ = tx.send(result);
         return;
     }
-    let _ = delete_sessions_id(&key).send(&api).await;
+    // Closing the dialog races the machine removing the finished session.
+    match delete_sessions_id(&key).send(&api).await {
+        Ok(_) | Err(client::api::Error::Http(404, _)) => {}
+        Err(_) => eprintln!("Could not cancel the machine sign-in session"),
+    }
 }
 fn begin_login(o: &mut Ops, cx: &mut Cx) {
     let Some(api) = o.api.clone() else { return };

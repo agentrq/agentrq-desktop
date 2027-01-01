@@ -568,27 +568,38 @@ async fn restricted(
 ) -> Option<Command> {
     let mut notices = session.api.page_notices();
     loop {
-        tokio::select! {
-            Ok(())=notices.changed()=>{
-                let notice=notices.borrow_and_update().clone();
-                if let Some(client::api::PageNotice::Maintenance(value))=notice{
-                    wait_for_service(&session.api,serde_json::json!({"maintenance":value}),out).await;
+        let cmd = tokio::select! {
+            Ok(()) = notices.changed() => {
+                let notice = notices.borrow_and_update().clone();
+                if let Some(client::api::PageNotice::Maintenance(value)) = notice {
+                    wait_for_service(&session.api, serde_json::json!({"maintenance":value}), out).await;
+                }
+                continue;
+            }
+            cmd = rx.recv() => cmd.ok()?,
+        };
+        match cmd {
+            Command::Activate(_) | Command::Logout | Command::Add => return Some(cmd),
+            Command::Open(_) => match r::get_auth_user().send(&session.api).await {
+                Ok(user) => {
+                    let banners = crate::shell::Banners::from_user(&user);
+                    if banners.pages.is_empty() {
+                        return Some(Command::Activate(session.id.clone()));
+                    }
+                    let _ = out.send(Update::Banners(banners)).await;
+                }
+                Err(Error::Expired) => return None,
+                Err(_) => eprintln!("Could not refresh account access"),
+            },
+            Command::Device(values) => {
+                if let Some(local) = &mut local
+                    && device::update(local, values).is_err()
+                {
+                    eprintln!("Could not save local device settings");
                 }
             }
-            cmd=rx.recv()=>match cmd.ok()?{
-                cmd @ (Command::Activate(_)|Command::Logout|Command::Add)=>return Some(cmd),
-                Command::Open(_)=>match r::get_auth_user().send(&session.api).await{
-                    Ok(user)=>{
-                        let banners=crate::shell::Banners::from_user(&user);
-                        if banners.pages.is_empty(){return Some(Command::Activate(session.id.clone()));}
-                        let _=out.send(Update::Banners(banners)).await;
-                    }
-                    Err(Error::Expired)=>return None,
-                    Err(_)=>{}
-                },
-                Command::Device(values)=>if let Some(local)=&mut local{let _=device::update(local,values);},
-                _=>{}
-            }
+            // Board commands are unavailable while the account is restricted.
+            _ => {}
         }
     }
 }
