@@ -1,0 +1,728 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+//! The reply box of a task: its files, the messages held while the agent
+//! works, and sending.
+use super::*;
+
+impl Desktop {
+    pub(super) fn composer(
+        &self,
+        field: Entity<Editor>,
+        p: Palette,
+        layout: TaskLayout,
+        cx: &Context<Self>,
+    ) -> Div {
+        let narrow = layout.small;
+
+        let key = Key::from_path(&self.path).unwrap();
+        let task = self.board.task(&key);
+        let staged = self.threads.get(&key).and_then(|t| t.staged.as_ref());
+        let agent = staged
+            .map(|p| p.agent.as_str())
+            .or_else(|| task.map(|t| t.chosen.as_str()))
+            .unwrap_or_default();
+        let name = self
+            .board
+            .space(&key.space)
+            .and_then(|s| s.current(agent))
+            .map(|a| a.name.as_str())
+            .or_else(|| {
+                self.registry
+                    .iter()
+                    .find(|a| a.0 == agent)
+                    .map(|a| a.1.as_str())
+            })
+            .unwrap_or(if agent.is_empty() { "Agent" } else { agent });
+        let live = self.board.space(&key.space).and_then(|s| s.current(agent));
+        let pending = self.threads.get(&key).and_then(|t| t.pending_pick.as_ref());
+        let waiting = live.and_then(|a| pending.and_then(|pending| pending.shown(a)));
+        let sending = pending.is_some_and(|p| p.sending);
+        let selection = staged
+            .cloned()
+            .or_else(|| waiting.clone())
+            .or_else(|| live.map(crate::agent_picker::reported))
+            .unwrap_or_default();
+        let chip_label = if let Some(a) = live {
+            crate::agent_picker::title(a, &selection, staged.is_some())
+        } else if staged.is_some() {
+            if selection.model.is_empty() {
+                "Default".to_string()
+            } else {
+                selection.model.clone()
+            }
+        } else {
+            name.to_string()
+        };
+        let yolo = task.is_some_and(|t| t.yolo);
+        let paused = task.is_some_and(|t| t.status == "paused");
+        let human = task.is_some_and(|t| t.human);
+        let replies = self.board.replies(&key, staged.is_some());
+        let field_files_empty = field.read(cx).attachments.is_empty();
+        let missing = staged.is_none()
+            && task.is_some_and(|t| {
+                !t.human && matches!(t.status.as_str(), "notstarted" | "ongoing" | "blocked")
+            })
+            && !agent.is_empty()
+            && self
+                .board
+                .space(&key.space)
+                .is_some_and(|s| s.current(agent).is_none());
+        let start_key = key.clone();
+        let working = self.threads[&key].chat.queue.working;
+        let empty = field.read(cx).value().is_empty();
+        let chip = if self.dark { 0x323236 } else { 0xf3f4f6 };
+        let ink = if yolo { 0xffffff } else { p.muted };
+        let attach = button("attach", "Attach files", p, cx, |t, _, cx| t.attach(cx))
+            .tooltip(ui::tooltip::title("Attach files"))
+            .size(px(24.))
+            .justify_center()
+            .child(icon(CLIP, 14., p.quiet));
+        #[cfg(feature = "voice")]
+        let mic = self.microphone(&field, &key.space, false, narrow, replies.read_only, p, cx);
+        #[cfg(feature = "voice")]
+        let voice_status = self.voice_status(&field, &key.space, p, cx);
+        let smile = SMILE;
+        let emoji = emoji_trigger("emoji", "Emoji", p, cx, |t, at| {
+            t.popup = Some(Popup::Emoji(at))
+        })
+        .opener(
+            matches!(self.popup, Some(Popup::Emoji(_))),
+            cx.listener(Desktop::close_menu),
+        )
+        .hint("Emoji", Side::Top, p)
+        .size(px(24.))
+        .justify_center()
+        .child(icon(smile, 14., p.quiet));
+        let hint = if yolo {
+            "YOLO Active: Agent will execute all commands without approval"
+        } else {
+            "YOLO Mode: Skip approval for sensitive commands"
+        };
+        let usage = self.threads[&key].chat.usage.as_ref();
+        let held = self.threads[&key].chat.held_machine.as_ref();
+        let approval = button("yolo", hint, p, cx, move |t, _, _| {
+            if t.demo {
+                if let Some(row) = t.board.tasks.iter_mut().find(|v| v.key == key) {
+                    row.yolo = !yolo
+                }
+            } else {
+                t.dispatch(Command::Yolo(key.clone(), !yolo))
+            }
+        })
+        .hint(hint, Side::Top, p)
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .h(px(24.))
+        .rounded(px(4.))
+        .px(px(8.))
+        .gap(px(4.))
+        .bg(rgb(if yolo { 0x4b5563 } else { chip }))
+        .aria_toggled(if yolo {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .child(icon(icons::FLAME, 12., ink))
+        .child(text("YOLO", 9., 14., ink).font_weight(FontWeight::BOLD));
+        let avatar = ui::agent_logo(
+            &format!("{} {name}", live.map_or(agent, |a| a.id.as_str())),
+            14.,
+            p,
+            false,
+            false,
+            chip,
+        );
+        let tip = format!("{name} · {chip_label}");
+        let picking = self.popup == Some(Popup::Agent);
+        let anchor = self.agent_anchor.clone();
+        let picker = button(
+            "pick-agent",
+            format!("Agent: {tip}"),
+            p,
+            cx,
+            move |t, _, cx| {
+                if !sending {
+                    t.pick_agent(p, cx)
+                }
+            },
+        )
+        .debug_selector(|| "agent-chip".into())
+        .opener(picking, cx.listener(Desktop::close_menu))
+        .when(sending, |d| d.opacity(0.4))
+        .when(!picking, |d| d.tooltip(ui::tooltip::title(tip.clone())))
+        .rounded(px(4.))
+        .h(px(24.))
+        .pl(px(if layout.phone { 5. } else { 6. }))
+        .pr(px(if layout.phone { 5. } else { 4. }))
+        .gap(px(6.))
+        .bg(rgb(if picking {
+            if self.dark { 0x3f3f46 } else { 0xe5e7eb }
+        } else {
+            chip
+        }))
+        .child(
+            div()
+                .on_children_prepainted(move |children, _, _| {
+                    if let Some(b) = children.first() {
+                        anchor.set((b.left(), b.top()))
+                    }
+                })
+                .child(avatar),
+        )
+        .when(waiting.is_some(), |d| {
+            d.child(
+                text("…", 10., 15., p.muted)
+                    .id("agent-pending")
+                    .aria_label("waiting for the agent"),
+            )
+        })
+        .when(!layout.phone, |d| {
+            let color = if picking {
+                p.ink
+            } else if self.dark {
+                0xd4d4d8
+            } else {
+                0x4a5565
+            };
+            d.child(
+                text(chip_label, 10., 15., color)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .max_w(px(130.))
+                    .truncate(),
+            )
+            .child(icon(
+                if picking {
+                    r#"<path stroke-width="2.5" d="M5 15l7-7 7 7"/>"#
+                } else {
+                    r#"<path stroke-width="2.5" d="M19 9l-7 7-7-7"/>"#
+                },
+                12.,
+                p.muted,
+            ))
+        });
+        let controls = row()
+            .absolute()
+            .bottom(px(9.))
+            .left(px(13.))
+            .gap(px(8.))
+            .when_else(
+                replies.read_only,
+                |d| {
+                    d.child(
+                        row()
+                            .size(px(24.))
+                            .justify_center()
+                            .opacity(0.5)
+                            .child(icon(CLIP, 14., p.quiet)),
+                    )
+                    .child(
+                        row()
+                            .size(px(24.))
+                            .justify_center()
+                            .opacity(0.5)
+                            .child(icon(smile, 14., p.quiet)),
+                    )
+                },
+                |d| {
+                    let d = d.child(attach);
+                    #[cfg(feature = "voice")]
+                    let d = d.child(mic);
+                    d.child(emoji)
+                },
+            )
+            .child(approval)
+            .when(!human, |d| d.child(picker))
+            .when_some(usage, |d, report| d.child(usage::Gauge(report.clone(), p)));
+        let stoppable =
+            working && !self.connection.offline && self.board.replies(&start_key, false).can_send;
+        let inner = div()
+            .debug_selector(|| "task-composer".into())
+            .child(self.measure_agent_box())
+            .relative()
+            .rounded(px(4.))
+            .bg(rgb(if self.dark { p.line } else { p.stage }))
+            .shadow(ui::theme::shadow_sm())
+            .when(picking, |d| {
+                d.shadow(ui::theme::ring((p.ink << 8) | 255, 1.))
+            })
+            .child(field)
+            .when(empty, |d| {
+                d.child(
+                    text(
+                        if self.connection.offline {
+                            "Offline — reconnect to reply".to_owned()
+                        } else if working && staged.is_none() {
+                            "The agent is working — your message will be queued until it finishes"
+                                .to_owned()
+                        } else if replies.read_only {
+                            "Waiting for agent...".to_owned()
+                        } else if staged.is_some() {
+                            format!("Hand this task to {name}…")
+                        } else {
+                            shortcut_hint!("Type instructions… (", enter, " to send)").to_owned()
+                        },
+                        13.,
+                        20.,
+                        if self.dark { 0x89898d } else { 0x8d96a4 },
+                    )
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(replies.read_only, |d| d.opacity(0.5))
+                    .absolute()
+                    .top(px(13.))
+                    .left(px(15.))
+                    .right(px(15.))
+                    .truncate(),
+                )
+            })
+            .child(controls)
+            .when(stoppable, |d| {
+                let k = start_key.clone();
+                let label = "Stop the agent working on this task";
+                d.child(
+                    button("stop-turn", label, p, cx, move |t, _, _| t.stop_turn(&k))
+                        .hint(label, Side::Top, p)
+                        .absolute()
+                        .bottom(px(8.))
+                        .right(px(44.))
+                        .size(px(24.))
+                        .rounded_full()
+                        .justify_center()
+                        .bg(rgb(chip))
+                        .child(div().size(px(8.)).rounded(px(1.)).bg(rgb(if self.dark {
+                            0xff6467
+                        } else {
+                            0xfb2c36
+                        }))),
+                )
+            })
+            .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
+                let k = &e.keystroke;
+                let cmd = k.modifiers.control || k.modifiers.platform;
+                if k.key == "enter"
+                    && cmd
+                    && let Some(key) = Key::from_path(&t.path)
+                {
+                    t.send(&key, cx)
+                }
+                if cmd && k.key == "enter" {
+                    cx.stop_propagation()
+                }
+            }));
+        let area = div()
+            .flex_none()
+            .mx(px(layout.inset))
+            .pt(px(if narrow { 8. } else { 16. }))
+            .px(px(if narrow { 4. } else { 16. }))
+            .pb(px(layout.composer_bottom()))
+            .border_t_1()
+            .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }));
+        #[cfg(feature = "voice")]
+        let area = area.children(voice_status);
+        area.when(!field_files_empty,|d|d.child(text("Files will be uploaded with your next message",11.,17.,p.quiet)))
+            .when(missing && !self.connection.offline,|d|d.child(self.waiting_agent(&start_key,agent,name,p,cx)))
+            .child(inner)
+            .when(stoppable && staged.is_none() && !replies.offline && !paused, |d| {
+                d.child(row().mt(px(8.)).py(px(8.)).px(px(12.)).gap(px(12.)).border_1()
+                    .border_color(rgb(if self.dark {0x3f3f46} else {0xe5e7eb}))
+                    .rounded(px(4.)).bg(rgb(if self.dark {0x1d1d20} else {0xf9fafb}))
+                    .child(ui::motion::pulse_dot(10.,if self.dark {0x71717b} else {0x99a1af}))
+                    .child(text("The agent is working. Messages are queued here and sent one at a time, each editable until its turn to go. Press stop to interrupt it.",10.,15.,p.quiet)
+                        .flex_1().min_w_0().font_weight(FontWeight::BOLD)))
+            })
+            .when(paused, |d|d.child(text("Paused, since the person it was from left. An admin of the account can start it again.",11.,17.,p.pending)))
+            .when(!paused && replies.offline, |d| {
+                let ink=if self.dark { 0xff6467 } else { 0xc10007 };
+                let message=held.map_or_else(||"Agent Offline. Messages cannot be delivered.".to_string(),|(_,name)|format!("Agent Offline. {name} waits to be confirmed."));
+                d.child(row().mt(px(8.)).min_h(px(33.)).py(px(8.)).border_1()
+                    .border_color(rgb(if self.dark { 0x5a1a21 } else { 0xffc9c9 }))
+                    .rounded(px(4.)).px(px(12.)).gap(px(12.))
+                    .bg(rgb(if self.dark { 0x271115 } else { 0xfef2f2 }))
+                    .child(ui::motion::pulse_dot(10.,0xff8085))
+                    .child(row().flex_1().min_w_0().flex_wrap().gap(px(4.)).font_weight(FontWeight::BOLD)
+                        .child(text(message,10.,15.,ink))
+                        .when_some(held,|d,(id,_)|{
+                            let path=format!("/machines/{id}");
+                            d.child(button("confirm-machine","Confirm the machine",p,cx,move|t,_,_|t.visit(path.clone())).child(text("Confirm the machine",10.,15.,ink).underline()))
+                        })))
+            })
+            .when(
+                !paused && !replies.offline && !replies.read_only && !replies.can_send,
+                |d| {
+                    d.child(
+                        text(
+                            "Task must be started before messaging.",
+                            10.,
+                            15.,
+                            p.pending,
+                        )
+                        .mt(px(8.)),
+                    )
+                },
+            )
+            .when(staged.is_some(), |d| {
+                d.child(text(
+                    format!(
+                        "Send hands this task to {name}. Files stay here for the next message."
+                    ),
+                    12.,
+                    18.,
+                    p.quiet,
+                ))
+            })
+    }
+    pub(super) fn attach(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = Key::from_path(&self.path) else {
+            return;
+        };
+        let select = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
+        let profile = self.profile.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(files))) = select.await {
+                let _ = this.update(cx, |t, cx| {
+                    if t.profile == profile {
+                        t.add_files(&key, files.into_iter().map(Upload::File).collect(), cx)
+                    }
+                });
+            }
+        })
+        .detach()
+    }
+    pub(super) fn add_files(&mut self, key: &Key, files: Vec<Upload>, cx: &mut Context<Self>) {
+        if self
+            .board
+            .replies(
+                key,
+                self.threads.get(key).is_some_and(|t| t.staged.is_some()),
+            )
+            .read_only
+        {
+            return;
+        }
+        if let Some(thread) = self.threads.get_mut(key)
+            && !thread.sending
+            && let Some(field) = &thread.editor
+        {
+            thread.uploads.extend(files);
+            field.update(cx, |e, cx| {
+                e.attachments = thread.uploads.iter().map(Upload::name).collect();
+                cx.notify()
+            });
+            cx.notify();
+        }
+    }
+    pub(crate) fn queue_reply(
+        &mut self,
+        key: &Key,
+        text: String,
+        files: Vec<Upload>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.connection.offline && self.board.replies(key, false).can_send {
+            self.dispatch_reply(key, text, files, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn enqueue(&mut self, key: &Key, text: String, files: Vec<Upload>) {
+        let Some(t) = self.threads.get_mut(key) else {
+            return;
+        };
+        if self.demo && !t.chat.queue.working {
+            t.append(Message {
+                text,
+                mine: true,
+                ..Default::default()
+            });
+            t.chat.fold(&t.messages);
+        } else {
+            let direct = !t.chat.queue.working;
+            t.chat
+                .queue
+                .items
+                .push(crate::conversation::Pending::new(text, files, direct));
+            let ahead = &t.chat.queue.items[..t.chat.queue.items.len() - 1];
+            if ahead.iter().all(|p| p.held) {
+                self.drain_reply(key);
+            }
+            self.keep_queue(key);
+        }
+    }
+    /// Write down what has still to reach the server, so that it outlives the
+    /// app. A message counting down is kept behind the queue.
+    pub(crate) fn keep_queue(&self, key: &Key) {
+        let Some(t) = self.threads.get(key) else {
+            return;
+        };
+        let queued = t.chat.queue.items.iter().map(|p| Saved {
+            key: p.key.clone(),
+            text: p.text.clone(),
+            files: p.files.clone(),
+            held: p.held,
+        });
+        let delayed = t.chat.delayed.iter().map(|d| Saved {
+            key: String::new(),
+            text: d.text.clone(),
+            files: d.files.clone(),
+            held: false,
+        });
+        self.connection
+            .drafts
+            .write_queue(key, queued.chain(delayed).collect());
+    }
+    /// Stop the agent's turn, keeping back what was queued for it.
+    pub(crate) fn stop_turn(&mut self, key: &Key) {
+        if let Some(t) = self.threads.get_mut(key) {
+            t.chat.queue.hold();
+        }
+        self.keep_queue(key);
+        self.dispatch(Command::Change(key.clone(), Change::Stop))
+    }
+    pub(crate) fn drain_reply(&mut self, key: &Key) {
+        if self.board.replies(key, false).can_send {
+            self.send_head(key);
+        }
+    }
+    /// Send the next queued message, whether or not the agent can take it now.
+    pub(crate) fn send_head(&mut self, key: &Key) {
+        if self.board.archived.contains(&key.space) {
+            return;
+        }
+        if let Some((text, files, id)) = self.threads.get_mut(key).and_then(|t| t.chat.queue.next())
+        {
+            self.dispatch(Command::Queued(key.clone(), text, files, id));
+        }
+    }
+    pub(super) fn queued(&self, key: &Key, p: Palette, cx: &Context<Self>) -> Div {
+        let q = &self.threads[key].chat.queue;
+        let mut area = column().flex_none();
+        if let Some(comment) = &self.threads[key].chat.delayed {
+            area = area.child(self.countdown(key, comment, p, cx));
+        }
+        if q.items.is_empty() {
+            return area;
+        }
+        let can_send = !self.connection.offline && self.board.replies(key, false).can_send;
+        let mut items = column()
+            .id("queued")
+            .overflow_y_scroll()
+            .max_h(px(180.))
+            .gap(px(6.))
+            .mx(px(16.));
+        let next = q.items.iter().position(|p| !p.held);
+        for (i, item) in q.items.iter().enumerate() {
+            let sending = i == 0 && q.sending;
+            let mut bubble = column()
+                .relative()
+                .flex_none()
+                .p(px(10.))
+                .gap(px(5.))
+                .child(ui::rows::dashed_outline(p.line, 12.))
+                .child(text(
+                    if sending {
+                        "Sending…"
+                    } else if item.held {
+                        "Not delivered · Send Now sends it"
+                    } else if next == Some(i) {
+                        "Queued · Next"
+                    } else {
+                        "Queued · Sends after the one before it"
+                    },
+                    10.,
+                    15.,
+                    p.quiet,
+                ));
+            if let Some(field) = &item.editor {
+                bubble = bubble.child(field.clone());
+            } else {
+                bubble = bubble.child(text(item.text.clone(), 13., 20., p.button));
+            }
+            for file in &item.files {
+                bubble = bubble.child(text(file.name(), 11., 16., p.quiet));
+            }
+            if !sending {
+                let mut buttons = row().gap(px(8.)).justify_end();
+                let actions: &[&'static str] = if item.editor.is_some() {
+                    &["Cancel", "Save"]
+                } else if !can_send {
+                    &["Delete", "Edit"]
+                } else {
+                    &["Delete", "Edit", "Send Now"]
+                };
+                for &label in actions {
+                    let k = key.clone();
+                    let drawing = match label {
+                        "Delete" => Some(
+                            r#"<path stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>"#,
+                        ),
+                        "Edit" => Some(
+                            r#"<path stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>"#,
+                        ),
+                        _ => None,
+                    };
+                    let primary = matches!(label, "Send Now" | "Save");
+                    let act = move |t: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop>| {
+                        let Some(thread) = t.threads.get_mut(&k) else {
+                            return;
+                        };
+                        let q = &mut thread.chat.queue;
+                        if (i == 0 && q.sending) || i >= q.items.len() {
+                            return;
+                        }
+                        match label {
+                            "Delete" => {
+                                q.items.remove(i);
+                            }
+                            "Edit" => {
+                                let editor = cx.new(|cx| {
+                                    let mut e =
+                                        Editor::new(Mode::TextArea(60), "Queued message", p, cx);
+                                    e.set_value(&q.items[i].text, cx);
+                                    e
+                                });
+                                w.focus(&editor.focus_handle(cx), cx);
+                                q.items[i].editor = Some(editor);
+                                return;
+                            }
+                            "Cancel" => q.items[i].editor = None,
+                            "Save" => {
+                                if let Some(e) = &q.items[i].editor {
+                                    let value = e.read(cx).value().to_owned();
+                                    if value.trim().is_empty() && q.items[i].files.is_empty() {
+                                        return;
+                                    }
+                                    q.items[i].rewrite(value);
+                                }
+                            }
+                            _ => {
+                                q.promote(i);
+                                if q.working {
+                                    t.keep_queue(&k);
+                                    // Not a Stop: that would hold it back.
+                                    t.dispatch(Command::Change(k.clone(), Change::EndTurn));
+                                    return;
+                                }
+                            }
+                        }
+                        t.keep_queue(&k);
+                        t.drain_reply(&k);
+                    };
+                    buttons = buttons.child(
+                        ui::forms::chat_button(
+                            format!("queue-{label}-{i}"),
+                            label,
+                            drawing,
+                            primary,
+                            p,
+                            cx.listener(move |t, _, w, cx| {
+                                act(t, w, cx);
+                                cx.notify()
+                            }),
+                        )
+                        .debug_selector(move || label.to_owned())
+                        .when(drawing.is_some(), |d| d.hint(label, Side::Top, p))
+                        .when(label == "Send Now", |d| {
+                            d.tooltip(ui::tooltip::title("Stop the agent and send this next"))
+                        }),
+                    );
+                }
+                bubble = bubble.child(buttons);
+            }
+            items = items.child(bubble);
+        }
+        area.child(items)
+    }
+
+    pub(super) fn send(&mut self, key: &Key, cx: &mut Context<Self>) {
+        self.cancel_voice();
+        if Key::from_path(&self.path).as_ref() != Some(key) {
+            return;
+        }
+        let Some(thread) = self.threads.get_mut(key) else {
+            return;
+        };
+        let Some(field) = thread.editor.clone() else {
+            return;
+        };
+        if self.connection.offline
+            || thread.sending
+            || !self.board.replies(key, thread.staged.is_some()).can_send
+        {
+            return;
+        }
+        let text = field.read(cx).value().to_owned();
+        if thread.staged.is_none() && text.trim().is_empty() && thread.uploads.is_empty() {
+            return;
+        }
+        let delayed = self
+            .board
+            .space(&key.space)
+            .is_some_and(|s| s.send_delay > 0);
+        // Even an immediate reply needs a durable key before it leaves the editor.
+        if thread.staged.is_none()
+            && (!self.demo
+                || delayed
+                || thread.chat.queue.working
+                || thread.chat.delayed.is_some()
+                || !thread.chat.queue.items.is_empty())
+        {
+            let files = std::mem::take(&mut thread.uploads);
+            thread.empty = true;
+            field.update(cx, |e, cx| {
+                e.attachments.clear();
+                e.set_value("", cx);
+            });
+            self.connection.drafts.write(key, "");
+            self.queue_reply(key, text, files, cx);
+            return;
+        }
+        if !self.demo
+            && let Some(pick) = thread.staged.clone()
+        {
+            thread.sending = true;
+            field.update(cx, |e, cx| {
+                e.disabled = true;
+                cx.notify()
+            });
+            let stopped = self
+                .board
+                .space(&key.space)
+                .is_some_and(|s| s.current(&pick.agent).is_none());
+            let cmd = Command::Handoff(key.clone(), pick, text, stopped);
+            self.dispatch(cmd);
+            return;
+        }
+        let files = std::mem::take(&mut thread.uploads)
+            .into_iter()
+            .map(|file| Attachment {
+                url: None,
+                filename: file.name(),
+                id: file.name(),
+                mime: String::new(),
+                selected: match file {
+                    Upload::File(p) => Some(p),
+                    _ => None,
+                },
+            })
+            .collect();
+        thread.empty = true;
+        thread.append(Message {
+            mine: true,
+            text,
+            files,
+            ..Default::default()
+        });
+        thread.chat.fold(&thread.messages);
+        field.update(cx, |f, cx| {
+            f.attachments.clear();
+            f.set_value("", cx)
+        });
+        cx.notify()
+    }
+}
