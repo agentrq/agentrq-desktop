@@ -328,6 +328,7 @@ pub(crate) fn page(
             }
             .into(),
             picker: String::new(),
+            target: None,
             panel: String::new(),
             item: Value::Null,
             term: None,
@@ -367,6 +368,10 @@ pub(crate) fn page(
             machine_detail::attach_picker(&mut page,picker,cx);
         }
         page.reload(cx);
+        if demo && key=="V006" && crate::screens::account::query(path,"demo")=="target"{
+            page.tab="Triggers".into();
+            page.open("Trigger",json!({"assignee":"agent","showPicker":true}));
+        }
         if !demo && matches!(key, "V018" | "V017" | "V024" | "V011" | "V006" | "V029") {
             cx.spawn(async move |weak, cx| {
                 loop {
@@ -435,6 +440,7 @@ struct Ops {
     error: String,
     tab: String,
     picker: String,
+    target: Option<Entity<event_detail::TargetPicker>>,
     panel: String,
     item: Value,
     term: Option<Entity<terminal::Terminal>>,
@@ -682,6 +688,7 @@ impl Ops {
     }
     fn close(&mut self) {
         self.agent_panel = None;
+        self.target = None;
         self.agent_login = None;
         self.picker.clear();
         self.panel.clear();
@@ -1201,8 +1208,8 @@ impl Ops {
         }
         self.modal.replace(Some(
             div()
-                .child(ui::overlay::dialog(
-                    dialog.child(
+                .child({
+                    let card = dialog.child(
                         line()
                             .flex_none()
                             .px(px(if self.narrow { 16. } else { 20. }))
@@ -1274,8 +1281,13 @@ impl Ops {
                                     }),
                                 ),
                             ),
-                    ),
-                ))
+                    );
+                    if self.demo && self.item["showPicker"] == true {
+                        card.into_any_element()
+                    } else {
+                        ui::overlay::dialog(card).into_any_element()
+                    }
+                })
                 .flex()
                 .justify_center()
                 .w_full()
@@ -1472,11 +1484,13 @@ impl Render for Ops {
                 }))
                 .child(panel);
             page = page.child(
-                deferred(
-                    anchored()
-                        .position(point(px(0.), px(0.)))
-                        .child(ui::overlay::fade(backdrop)),
-                )
+                deferred(anchored().position(point(px(0.), px(0.))).child(
+                    if self.demo && self.item["showPicker"] == true {
+                        backdrop.into_any_element()
+                    } else {
+                        ui::overlay::fade(backdrop).into_any_element()
+                    },
+                ))
                 .with_priority(2),
             );
         }

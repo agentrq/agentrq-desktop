@@ -65,13 +65,16 @@ pub(super) fn label(key: &str) -> String {
     }
 }
 pub(super) fn project_icon(p: &Page, project: &Value, size: f32) -> gpui::Svg {
+    target_icon(p.p, project, size)
+}
+pub(super) fn target_icon(p: ui::theme::Palette, project: &Value, size: f32) -> gpui::Svg {
     let color = match s(&project["color"]) {
         "purple" => 0xad46ff,
         "pink" => 0xf6339a,
         "red" => 0xfb2c36,
         "sky" => 0x00a6f4,
-        "gray" => p.p.quiet,
-        _ if p.dark => 0x51a2ff,
+        "gray" => p.quiet,
+        _ if p.stage == ui::theme::DARK.stage => 0x51a2ff,
         _ => 0x2b7fff,
     };
     let path = match s(&project["icon"]) {
