@@ -1591,6 +1591,7 @@ record!(PostWorkspacesIdTasksTaskIdRespondBodyResponse {
     text: String = "text",
     attachments: Vec<Attachment> = "attachments",
     metadata: Value = "metadata",
+    client_key: String = "clientKey",
 });
 record!(PostWorkspacesIdTasksTaskIdRespondBody {
     response: PostWorkspacesIdTasksTaskIdRespondBodyResponse = "response",

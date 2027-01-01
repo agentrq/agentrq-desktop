@@ -236,9 +236,42 @@ pub struct Pending {
     pub editor: Option<gpui::Entity<ui::editor::Editor>>,
     /// Kept back by a Stop until it is sent with Send Now.
     pub held: bool,
+    /// Names the message to the server, which takes a name once: sent again
+    /// after a lost answer, it is not posted twice.
+    pub key: String,
+    /// Written while the agent was free, so it follows the one ahead at once.
+    pub direct: bool,
+}
+impl Pending {
+    pub fn new(text: String, files: Vec<Upload>, direct: bool) -> Self {
+        Self {
+            text,
+            files,
+            editor: None,
+            held: false,
+            key: message_key(),
+            direct,
+        }
+    }
+    /// Rewritten it is another message: under the old name the server would
+    /// not take the change.
+    pub fn rewrite(&mut self, text: String) {
+        self.text = text;
+        self.editor = None;
+        self.key = message_key();
+    }
+}
+/// Empty, which the server takes as no name, if the system has no randomness.
+fn message_key() -> String {
+    let mut bytes = [0; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        return String::new();
+    }
+    format!("{:032x}", u128::from_ne_bytes(bytes))
 }
 impl Queue {
-    pub fn next(&mut self) -> Option<(String, Vec<Upload>)> {
+    /// The head's text, files and key, now on its way.
+    pub fn next(&mut self) -> Option<(String, Vec<Upload>, String)> {
         if self.working || self.sending {
             return None;
         }
@@ -251,7 +284,7 @@ impl Queue {
         self.items.insert(0, item);
         let first = &self.items[0];
         self.sending = true;
-        Some((first.text.clone(), first.files.clone()))
+        Some((first.text.clone(), first.files.clone(), first.key.clone()))
     }
     /// Hold what is not on its way, as a Stop does. The turn it ends would
     /// otherwise send the next one and set the agent going again.
@@ -266,11 +299,19 @@ impl Queue {
         item.held = false;
         self.items.insert(usize::from(self.sending), item);
     }
-    pub fn finish(&mut self, success: bool) {
-        if self.sending && success {
+    /// The send ended. True when the one after it may go now: a turn's end is
+    /// what sends one written mid-turn.
+    pub fn finish(&mut self, success: bool) -> bool {
+        let sent = self.sending && success;
+        if sent {
             self.items.remove(0);
         }
         self.sending = false;
+        sent && self
+            .items
+            .iter()
+            .find(|p| !p.held)
+            .is_some_and(|p| p.direct)
     }
 }
 impl Thread {
@@ -358,12 +399,7 @@ fn queue_preserves_failures_and_dispatches_only_once() {
         ..Default::default()
     };
     for text in ["one", "two"] {
-        q.items.push(Pending {
-            text: text.into(),
-            files: vec![],
-            editor: None,
-            held: false,
-        });
+        q.items.push(Pending::new(text.into(), vec![], false));
     }
     assert!(q.next().is_none());
     q.working = false;
@@ -375,18 +411,31 @@ fn queue_preserves_failures_and_dispatches_only_once() {
     assert_eq!(q.next().unwrap().0, "two");
 }
 #[test]
+fn only_one_written_while_the_agent_was_free_follows_at_once() {
+    let mut q = Queue::default();
+    for (text, direct) in [("one", true), ("two", true), ("three", false)] {
+        q.items.push(Pending::new(text.into(), vec![], direct));
+    }
+    let key = q.next().unwrap().2;
+    assert_eq!((key.len(), &key), (32, &q.items[0].key));
+    assert!(!q.finish(false));
+    // Tried again, it goes under the same name.
+    assert_eq!(q.next().unwrap().2, key);
+    assert!(q.finish(true));
+    q.next().unwrap();
+    assert!(!q.finish(true), "the third waits for a turn's end");
+    let old = q.items[0].key.clone();
+    q.items[0].rewrite("changed".into());
+    assert!(q.items[0].text == "changed" && q.items[0].key != old);
+}
+#[test]
 fn a_stop_holds_the_queue_until_send_now() {
     let mut q = Queue {
         working: true,
         ..Default::default()
     };
     let push = |q: &mut Queue, text: &str| {
-        q.items.push(Pending {
-            text: text.into(),
-            files: vec![],
-            editor: None,
-            held: false,
-        })
+        q.items.push(Pending::new(text.into(), vec![], false));
     };
     push(&mut q, "one");
     push(&mut q, "two");

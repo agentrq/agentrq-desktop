@@ -1690,12 +1690,11 @@ impl Desktop {
             });
             t.chat.fold(&t.messages);
         } else {
-            t.chat.queue.items.push(crate::conversation::Pending {
-                text,
-                files,
-                editor: None,
-                held: false,
-            });
+            let direct = !t.chat.queue.working;
+            t.chat
+                .queue
+                .items
+                .push(crate::conversation::Pending::new(text, files, direct));
             let ahead = &t.chat.queue.items[..t.chat.queue.items.len() - 1];
             if ahead.iter().all(|p| p.held) {
                 self.drain_reply(key);
@@ -1710,11 +1709,15 @@ impl Desktop {
         self.dispatch(Command::Change(key.clone(), Change::Stop))
     }
     pub(super) fn drain_reply(&mut self, key: &Key) {
-        if !self.board.replies(key, false).can_send {
-            return;
+        if self.board.replies(key, false).can_send {
+            self.send_head(key);
         }
-        if let Some((text, files)) = self.threads.get_mut(key).and_then(|t| t.chat.queue.next()) {
-            self.dispatch(Command::Queued(key.clone(), text, files));
+    }
+    /// Send the next queued message, whether or not the agent can take it now.
+    pub(super) fn send_head(&mut self, key: &Key) {
+        if let Some((text, files, id)) = self.threads.get_mut(key).and_then(|t| t.chat.queue.next())
+        {
+            self.dispatch(Command::Queued(key.clone(), text, files, id));
         }
     }
     fn queued(&self, key: &Key, p: Palette, cx: &Context<Self>) -> Div {
@@ -1838,8 +1841,7 @@ impl Desktop {
                                             {
                                                 return;
                                             }
-                                            q.items[i].text = value;
-                                            q.items[i].editor = None;
+                                            q.items[i].rewrite(value);
                                         }
                                     }
                                     _ => {

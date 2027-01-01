@@ -961,7 +961,7 @@ impl Page {
     pub fn sign_out(&self, cx: &mut Context<Self>) {
         let _ = self
             .desktop
-            .update(cx, |d, _| d.dispatch(crate::worker::Command::Logout));
+            .update(cx, |d, _| d.leave(crate::worker::Command::Logout));
     }
     pub fn reload(&self, cx: &mut Context<Self>) {
         let _ = self.desktop.update(cx, |d, _| d.reload_account());

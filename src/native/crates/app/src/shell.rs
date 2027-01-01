@@ -944,11 +944,9 @@ impl Desktop {
                 }
                 if !self.demo {
                     panel = panel.child(self.profile_list(p, cx)).child(
-                        button("out", "Sign out", p, cx, |t, _, _| {
-                            t.dispatch(Command::Logout)
-                        })
-                        .p(px(8.))
-                        .child("Sign out"),
+                        button("out", "Sign out", p, cx, |t, _, _| t.leave(Command::Logout))
+                            .p(px(8.))
+                            .child("Sign out"),
                     );
                     for (id, name) in &self.connection.teams {
                         panel =
@@ -1078,8 +1076,8 @@ impl Desktop {
         self.panel = true;
         cx.notify();
     }
-    pub(crate) fn reload_account(&self) {
-        self.dispatch(Command::Activate(self.profile.clone()));
+    pub(crate) fn reload_account(&mut self) {
+        self.leave(Command::Activate(self.profile.clone()));
     }
 
     pub(crate) fn close_guest(&mut self, cx: &mut Context<Self>) {
@@ -1502,7 +1500,7 @@ impl Desktop {
         use system::ActionId::*;
         match action {
             ResetZoom | ZoomIn | ZoomOut => self.zoom.apply(action),
-            LogOut => self.dispatch(Command::Logout),
+            LogOut => self.leave(Command::Logout),
             NewTask => self.popup = Some(Popup::New),
             ToggleSidePanel => self.panel = !self.panel,
             SwitchServer => self.popup = Some(Popup::Profile),

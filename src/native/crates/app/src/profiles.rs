@@ -177,7 +177,7 @@ impl Desktop {
                         t.visit("/settings".into())
                     } else {
                         t.dismiss();
-                        t.dispatch(Command::Logout)
+                        t.leave(Command::Logout)
                     }
                 })
                 .h(px(32.))
@@ -244,7 +244,7 @@ impl Desktop {
                         t.account = name.clone();
                         t.dismiss()
                     } else {
-                        t.dispatch(Command::Activate(id.clone()))
+                        t.leave(Command::Activate(id.clone()))
                     }
                 },
             )
@@ -301,7 +301,7 @@ impl Desktop {
                         t.visit("/connection".into());
                     } else {
                         t.connection.busy = true;
-                        t.dispatch(Command::Add)
+                        t.leave(Command::Add)
                     }
                 }
             })

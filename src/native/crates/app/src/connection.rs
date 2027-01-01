@@ -112,6 +112,52 @@ impl Desktop {
         }
         self.dispatch(Command::Open(key))
     }
+    /// Send `cmd`, which leaves this account. A comment still counting down
+    /// goes first, as it does when its task is left.
+    pub(crate) fn leave(&mut self, cmd: Command) {
+        let held: Vec<_> = self
+            .threads
+            .iter()
+            .filter(|(_, t)| t.chat.delayed_comment.is_some())
+            .map(|(k, _)| k.clone())
+            .collect();
+        held.iter().for_each(|k| self.flush_comment(k));
+        self.dispatch(cmd);
+    }
+    /// What is still unsent when the session ends goes into its task's draft.
+    fn keep_unsent(&mut self, cx: &Context<Self>) {
+        for (key, t) in &self.threads {
+            let unsent: Vec<&str> = t
+                .chat
+                .queue
+                .items
+                .iter()
+                .map(|p| p.text.as_str())
+                .chain(t.chat.delayed_comment.iter().map(|c| c.text.as_str()))
+                .collect();
+            if unsent.is_empty() {
+                continue;
+            }
+            let typed = t.editor.as_ref().map(|e| e.read(cx).value().to_owned());
+            let draft: Vec<&str> = typed
+                .as_deref()
+                .into_iter()
+                .chain(unsent)
+                .filter(|s| !s.is_empty())
+                .collect();
+            self.connection.drafts.write(key, &draft.join("\n\n"));
+        }
+    }
+    /// Tasks with messages queued for an agent that cannot take one.
+    fn waiting_replies(&self) -> Vec<Key> {
+        self.threads
+            .iter()
+            .filter(|(k, t)| {
+                !t.chat.queue.items.is_empty() && !self.board.replies(k, false).can_send
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
     fn receive(&mut self, event: Update, cx: &mut Context<Self>) {
         match event {
             Update::Workspace(serial, reply) => self.workspace_reply(serial, reply),
@@ -240,6 +286,7 @@ impl Desktop {
                 }
                 self.connection.signed = false;
                 system::set_menus(cx, false);
+                self.keep_unsent(cx);
                 self.connection.drafts = Default::default();
                 self.connection.busy = false;
                 self.commands = None;
@@ -271,9 +318,11 @@ impl Desktop {
             }
             Update::Refresh => self.pages.refresh(),
             Update::Patch(changes) => {
+                let waiting = self.waiting_replies();
                 for (id, task) in changes {
                     self.board.patch(&id, task);
                 }
+                waiting.iter().for_each(|k| self.drain_reply(k));
             }
             Update::Overview(mut overview) => {
                 for w in &mut self.board.spaces {
@@ -306,7 +355,9 @@ impl Desktop {
                         cx.notify()
                     });
                 }
+                let waiting = self.waiting_replies();
                 self.board = board;
+                waiting.iter().for_each(|k| self.drain_reply(k));
                 if self.popup == Some(Popup::Workspace)
                     && self.board.space(&self.workspace_menu.id).is_none()
                 {
@@ -387,9 +438,12 @@ impl Desktop {
             }
             Update::QueueResult(k, error) => {
                 if let Some(t) = self.threads.get_mut(&k) {
-                    t.chat.queue.finish(error.is_none());
+                    let follow = t.chat.queue.finish(error.is_none());
                     if let Some(error) = error {
                         self.toast = Some(error);
+                    }
+                    if follow {
+                        self.drain_reply(&k);
                     }
                 }
             }
@@ -594,6 +648,87 @@ fn expired_profiles_resume_their_own_editor(cx: &mut gpui::TestAppContext) {
             app.update(cx, |d, cx| d.receive(Update::SignedOut(false), cx));
         });
     }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn queued_replies_follow_wait_for_the_agent_and_are_never_lost(cx: &mut gpui::TestAppContext) {
+    use crate::{conversation::DelayedComment, drafts::Drafts};
+    use client::local::Local;
+    let root = std::env::temp_dir().join(format!("unsent-{}", getrandom::u64().unwrap()));
+    let open = || Local::open(&root, "default", "https://test.invalid", "user", "").unwrap();
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            let (tx, rx) = async_channel::unbounded();
+            d.connection.tx = Some(tx);
+            d.connection.drafts = Drafts::start(open(), async_channel::unbounded().0);
+            d.demo = false;
+            let sent = || match rx.try_recv() {
+                Ok(Command::Queued(_, text, _, id)) => Some((text, id)),
+                _ => None,
+            };
+            let hold = |d: &mut Desktop, text: &str| {
+                d.threads.get_mut(&key).unwrap().chat.delayed_comment = Some(DelayedComment {
+                    text: text.into(),
+                    seconds: 9,
+                    _timer: gpui::Task::ready(()),
+                });
+            };
+
+            // One behind another follows it, with a name of its own.
+            d.queue_reply(&key, "first".into(), vec![], cx);
+            d.queue_reply(&key, "second".into(), vec![], cx);
+            let first = sent().unwrap();
+            assert!(sent().is_none());
+            d.receive(Update::QueueResult(key.clone(), None), cx);
+            let second = sent().unwrap();
+            assert_eq!((&*first.0, &*second.0), ("first", "second"));
+            assert_ne!(first.1, second.1);
+            d.receive(Update::QueueResult(key.clone(), Some("offline".into())), cx);
+            assert!(sent().is_none(), "a failure is not retried at once");
+
+            // It is retried, under the same name, when the agent is back.
+            let board = |connected| {
+                let mut board = Board::demo();
+                board.spaces[0].connected = connected;
+                board
+            };
+            d.receive(Update::Board(board(false)), cx);
+            assert!(sent().is_none());
+            d.receive(Update::Board(board(true)), cx);
+            assert_eq!(sent().unwrap(), second);
+            d.receive(Update::QueueResult(key.clone(), None), cx);
+
+            // A countdown that ends with the agent gone is still delivered.
+            d.receive(Update::Board(board(false)), cx);
+            hold(d, "held");
+            d.flush_comment(&key);
+            assert_eq!(sent().unwrap().0, "held");
+            d.receive(Update::QueueResult(key.clone(), None), cx);
+            d.receive(Update::Board(board(true)), cx);
+
+            // Leaving the account sends what is counting down first.
+            hold(d, "leaving");
+            d.leave(Command::Logout);
+            assert_eq!(sent().unwrap().0, "leaving");
+            assert!(matches!(rx.try_recv(), Ok(Command::Logout)));
+
+            // What never got there is in the draft after the session ends.
+            d.queue_reply(&key, "behind".into(), vec![], cx);
+            hold(d, "counting");
+            let editor = d.threads[&key].editor.clone().unwrap();
+            editor.update(cx, |e, cx| e.set_value("typed", cx));
+            d.receive(Update::SignedOut(true), cx);
+        });
+    });
+    assert_eq!(
+        open().settings.drafts["w0:t0"],
+        "typed\n\nleaving\n\nbehind\n\ncounting"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 

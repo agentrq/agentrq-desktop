@@ -119,6 +119,11 @@ impl Desktop {
             .and_then(|t| t.chat.delayed_comment.take())
         {
             self.enqueue(key, held.text, vec![]);
+            // Asked for while the agent could take it, it goes as the web
+            // sends it: the server keeps it for an agent gone since.
+            if !self.board.replies(key, false).can_send {
+                self.send_head(key);
+            }
         }
     }
 
@@ -129,14 +134,14 @@ impl Desktop {
         if let Some(editor) = &t.editor
             && let Some(held) = t.chat.delayed_comment.take()
         {
-            editor.update(cx, |e, cx| {
-                let mut text = e.value().to_owned();
-                if !text.is_empty() {
-                    text.push_str("\n\n");
-                }
-                text.push_str(&held.text);
-                e.set_value(&text, cx);
-            });
+            let mut text = editor.read(cx).value().to_owned();
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(&held.text);
+            editor.update(cx, |e, cx| e.set_value(&text, cx));
+            // Setting a value tells nobody, so the draft is written here.
+            self.connection.drafts.write(key, &text);
             t.empty = false;
         }
     }

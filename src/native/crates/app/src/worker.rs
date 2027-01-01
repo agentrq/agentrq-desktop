@@ -38,7 +38,8 @@ pub enum Command {
     Logout,
     Page(String, usize),
     Open(Option<Key>),
-    Queued(Key, String, Vec<Upload>),
+    /// With the client key the server takes once.
+    Queued(Key, String, Vec<Upload>, String),
     Reply(Key, String, Vec<Upload>),
     Registry,
     Machines,
@@ -1171,8 +1172,8 @@ async fn online(
                     };
                     let _ = out.send(result).await;
                 }
-                Command::Queued(k, text, files) => {
-                    let result = post(api, Command::Reply(k.clone(), text, files)).await;
+                Command::Queued(k, text, files, id) => {
+                    let result = reply(api, &k, text, files, Some(id)).await;
                     if matches!(result, Err(Error::Expired)) {
                         break;
                     }
@@ -1448,6 +1449,31 @@ pub(crate) async fn start_agent(api: &Api, space: &str, agent: &str) -> Result<(
     .await?;
     Ok(())
 }
+async fn reply(
+    api: &Api,
+    k: &Key,
+    text: String,
+    paths: Vec<Upload>,
+    client_key: Option<String>,
+) -> Result<()> {
+    r::post_workspaces_id_tasks_task_id_respond(
+        &k.space,
+        &k.id,
+        &r::PostWorkspacesIdTasksTaskIdRespondBody {
+            response: Some(r::PostWorkspacesIdTasksTaskIdRespondBodyResponse {
+                action: Some("text".into()),
+                text: Some(text),
+                attachments: Some(encode_files(paths)?),
+                client_key,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .send(api)
+    .await?;
+    Ok(())
+}
 pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
     let behavior = match &cmd {
         Command::Permission(_, _, _, true) => "allow",
@@ -1512,23 +1538,7 @@ pub(crate) async fn post(api: &Api, cmd: Command) -> Result<()> {
             .send(api)
             .await?;
         }
-        Command::Reply(k, text, paths) => {
-            r::post_workspaces_id_tasks_task_id_respond(
-                &k.space,
-                &k.id,
-                &r::PostWorkspacesIdTasksTaskIdRespondBody {
-                    response: Some(r::PostWorkspacesIdTasksTaskIdRespondBodyResponse {
-                        action: Some("text".into()),
-                        text: Some(text),
-                        attachments: Some(encode_files(paths)?),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            )
-            .send(api)
-            .await?;
-        }
+        Command::Reply(k, text, paths) => reply(api, &k, text, paths, None).await?,
         Command::Status(k, status) => {
             r::patch_workspaces_id_tasks_task_id_status(
                 &k.space,
