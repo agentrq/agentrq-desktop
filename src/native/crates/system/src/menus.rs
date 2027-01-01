@@ -46,13 +46,14 @@ const PAGE: [(&str, Command); 2] = [
 ];
 
 fn menu(model: menu::Submenu, signed: bool) -> Menu {
+    let file = model.label == "File";
     let page = PAGE
         .into_iter()
-        .filter(|_| signed && model.label == "File")
+        .filter(|_| signed && file)
         .map(|(label, command)| MenuItem::action(label, command));
-    let print = (model.label == "File").then(|| MenuItem::action("Print…", Command::Print));
-    Menu::new(model.label.clone()).items(page.chain(print).chain(model.items.into_iter().map(
-        |item| match item {
+    let print = file.then(|| MenuItem::action("Print…", Command::Print));
+    Menu::new(model.label).items(page.chain(print).chain(model.items.into_iter().map(|item| {
+        match item {
             menu::MenuItem::Separator => MenuItem::separator(),
             menu::MenuItem::Submenu(m) => MenuItem::submenu(menu(m, signed)),
             menu::MenuItem::Action(a) if !a.enabled => {
@@ -74,8 +75,8 @@ fn menu(model: menu::Submenu, signed: bool) -> Menu {
                     _ => MenuItem::action(label, command),
                 }
             }
-        },
-    )))
+        }
+    })))
 }
 fn shortcut(b: menu_keys::KeyBinding, mac: bool) -> String {
     let mut keys = String::new();

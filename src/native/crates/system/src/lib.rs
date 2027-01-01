@@ -164,6 +164,7 @@ pub fn is_link(arg: &str) -> bool {
 }
 impl Events {
     pub fn send(&self, event: Event) {
+        // Late platform callbacks can only fail when the window inbox has closed.
         let _ = self.0.try_send(event);
     }
     pub fn reopen(&self) {
@@ -326,9 +327,12 @@ pub fn listen<T: 'static>(
     let mut delivered = NotificationGate::new(SystemClock);
     let mut recents = tray::Recents::default();
     recents.set(recent);
-    if let Some(tray) = &mut tray {
-        tray.update(&recents.list(), count)
-    }
+    let mut refresh_tray = move |recents: &tray::Recents, count| {
+        if let Some(tray) = &mut tray {
+            tray.update(&recents.list(), count);
+        }
+    };
+    refresh_tray(&recents, count);
     let seen = events.clone();
     cx.observe_window_activation(window, move |_, w, _| {
         if w.is_window_active() {
@@ -338,16 +342,20 @@ pub fn listen<T: 'static>(
     .detach();
     let state = root.clone();
     cx.observe_window_bounds(window, move |_, w, _| {
-        let _ = save_window(&state, w);
+        save_window(&state, w);
     })
     .detach();
-    let view = cx.weak_entity();
-    window.on_window_should_close(cx, move |w, cx| {
+    let close = move |view: &gpui::WeakEntity<T>, cx: &mut gpui::App| {
+        // If the entity has already gone, so has its recording session.
         let _ = view.update(cx, |view, cx| {
             on_close(view);
             cx.notify();
         });
-        let _ = save_window(&root, w);
+    };
+    let view = cx.weak_entity();
+    window.on_window_should_close(cx, move |w, cx| {
+        close(&view, cx);
+        save_window(&root, w);
         if cfg!(target_os = "macos") {
             cx.hide();
             false
@@ -366,23 +374,16 @@ pub fn listen<T: 'static>(
                         Event::Seen => {
                             if count != 0 {
                                 count = 0;
-                                if let Some(tray) = &mut tray {
-                                    tray.update(&recents.list(), count)
-                                }
+                                refresh_tray(&recents, count);
                             }
                         }
                         Event::Workspaces(known) => {
                             recents.set(known);
-                            if let Some(tray) = &mut tray {
-                                tray.update(&recents.list(), count)
-                            }
+                            refresh_tray(&recents, count);
                         }
                         Event::Menu(Action(ActionId::Quit) | Standard(Role::Quit)) => cx.quit(),
                         Event::Menu(Action(ActionId::Close) | Standard(Role::Close)) => {
-                            let _ = weak.update(cx, |view, cx| {
-                                on_close(view);
-                                cx.notify();
-                            });
+                            close(&weak, cx);
                             if cfg!(target_os = "macos") {
                                 cx.hide()
                             } else {
@@ -399,43 +400,39 @@ pub fn listen<T: 'static>(
                         Event::Menu(Action(ActionId::CheckForUpdates)) => updates::prompt(w, cx),
                         Event::Menu(Action(ActionId::ToggleFullScreen)) => w.toggle_fullscreen(),
                         Event::Menu(Standard(Role::Hide)) => {
-                            let _ = weak.update(cx, |view, cx| {
-                                on_close(view);
-                                cx.notify();
-                            });
+                            close(&weak, cx);
                             cx.hide()
                         }
                         Event::Menu(Standard(Role::HideOthers)) => cx.hide_other_apps(),
                         Event::Menu(Standard(Role::Unhide)) => cx.unhide_other_apps(),
-                        Event::Menu(command) if menus::edit(command).is_some() => {
-                            if let Ok(mut key) =
-                                gpui::Keystroke::parse(menus::edit(command).unwrap())
-                            {
+                        Event::Menu(command) if let Some(stroke) = menus::edit(command) => {
+                            if let Ok(mut key) = gpui::Keystroke::parse(stroke) {
                                 key.modifiers.platform = cfg!(target_os = "macos");
                                 key.modifiers.control = !key.modifiers.platform;
                                 w.dispatch_keystroke(key, cx);
                             }
                         }
                         Event::Menu(Action(ActionId::Delete) | Standard(Role::Delete)) => {
-                            w.dispatch_keystroke(gpui::Keystroke::parse("delete").unwrap(), cx);
+                            w.dispatch_keystroke(
+                                gpui::Keystroke::parse("delete").expect("built-in delete key"),
+                                cx,
+                            );
                         }
                         Event::Menu(Standard(Role::About)) => {
-                            let _ = w.prompt(
+                            drop(w.prompt(
                                 gpui::PromptLevel::Info,
                                 PRODUCT,
                                 Some(env!("CARGO_PKG_VERSION")),
                                 &["OK"],
                                 cx,
-                            );
+                            ));
                         }
                         Event::Notification(n) => {
                             if delivered.allow(&n.tag) {
                                 // Nothing is unread in a window being looked at.
                                 count += i64::from(!w.is_window_active());
                                 recents.touch(&n.route);
-                                if let Some(tray) = &mut tray {
-                                    tray.update(&recents.list(), count)
-                                }
+                                refresh_tray(&recents, count);
                                 // macOS holds them back for the app in front.
                                 if cfg!(not(target_os = "macos")) || !w.is_window_active() {
                                     events.notify(n, cx)
@@ -452,9 +449,7 @@ pub fn listen<T: 'static>(
                                 cx.activate(true);
                                 w.activate_window();
                                 count = 0;
-                                if let Some(tray) = &mut tray {
-                                    tray.update(&recents.list(), count)
-                                }
+                                refresh_tray(&recents, count);
                             }
                             let _ = weak.update(cx, |view, cx| {
                                 handler(view, other, cx);

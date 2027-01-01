@@ -339,11 +339,13 @@ fn mac_bounds(bounds: WindowBounds, content: gpui::Size<Pixels>) -> WindowBounds
     }
 }
 
-pub(super) fn save_window(root: &Path, window: &gpui::Window) -> io::Result<()> {
+pub(super) fn save_window(root: &Path, window: &gpui::Window) {
     let bounds = frame_bounds(window);
     #[cfg(target_os = "macos")]
     let bounds = mac_bounds(bounds, window.viewport_size());
-    save(root, bounds)
+    if let Err(error) = save(root, bounds) {
+        eprintln!("[window] cannot save bounds: {}", error.kind());
+    }
 }
 
 pub fn save(root: &Path, bounds: WindowBounds) -> io::Result<()> {
