@@ -614,6 +614,153 @@ impl Desktop {
         let id = self.team().trim_start_matches("/teams/").to_owned();
         self.connection.last_pages.insert(id, self.path.clone());
     }
+    fn open_team_menu(&mut self, cx: &mut Context<Self>) {
+        self.popup = Some(Popup::More);
+        if self.demo || !self.connection.signed {
+            return;
+        }
+        let user = self.connection.user.clone();
+        boards::run(
+            self.profile.clone(),
+            cx,
+            move |api| async move { client::routes::get_invitations().send(&api).await },
+            move |t, reply, cx| {
+                if t.popup == Some(Popup::More)
+                    && t.connection.user == user
+                    && let Ok(data) = reply
+                {
+                    t.connection.pending_invitations =
+                        Some(data.invitations.unwrap_or_default().len());
+                    cx.notify();
+                }
+            },
+        );
+    }
+    pub(super) fn team_switcher(
+        &self,
+        panel: Stateful<Div>,
+        chrome: gpui::Pixels,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let folded = self.collapsed && !self.menu;
+        let width = px(if self.menu { 264. } else { 240. });
+        let edge = if self.dark { p.line } else { 0xf3f4f6 };
+        let mut panel = panel
+            .role(Role::Menu)
+            .p(px(4.))
+            .gap_0()
+            .rounded(px(12.))
+            .shadow(theme::shadow_lg())
+            .border_color(rgb(edge))
+            .on_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
+                if matches!(e.keystroke.key.as_str(), "up" | "down") {
+                    t.navigation.step(e.keystroke.key == "up", w, cx);
+                    cx.stop_propagation();
+                }
+            }));
+        let check = |selected| {
+            div().size(px(14.)).flex_none().when(selected, |d| {
+                d.child(icon(
+                    r#"<path stroke-width="2.5" d="M5 13l4 4L19 7"/>"#,
+                    14.,
+                    p.ink,
+                ))
+            })
+        };
+        let rule = || div().mx(px(4.)).my(px(4.)).h(px(1.)).bg(rgb(edge));
+        if !self.connection.teams.is_empty() {
+            panel = panel.child(
+                text("Your teams", 10., 15., p.muted)
+                    .font_weight(FontWeight::MEDIUM)
+                    .px(px(8.))
+                    .pt(px(6.))
+                    .pb(px(4.)),
+            );
+            for (id, name) in &self.connection.teams {
+                let selected = self.team().strip_prefix("/teams/") == Some(id.as_str());
+                let key = id.clone();
+                panel = panel.child(
+                    button(
+                        format!("switch-team-{id}"),
+                        name.clone(),
+                        p,
+                        cx,
+                        move |t, _, cx| t.choose_team(key.clone(), cx),
+                    )
+                    .role(Role::MenuItem)
+                    .aria_selected(selected)
+                    .flex_none()
+                    .h(px(28.))
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .child(check(selected))
+                    .child(
+                        text(name.clone(), 12., 16., p.ink)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+                    .when_some(
+                        self.connection.team_sizes.get(id).filter(|n| **n > 0),
+                        |d, count| {
+                            d.child(text(
+                                format!(
+                                    "{count} {}",
+                                    if *count == 1 { "member" } else { "members" }
+                                ),
+                                10.,
+                                15.,
+                                p.muted,
+                            ))
+                        },
+                    ),
+                );
+            }
+            panel = panel.child(rule());
+        }
+        let link = |name: &'static str, path: String, svg: &'static str| {
+            let label = match (name, self.connection.pending_invitations) {
+                ("Invitations", Some(n)) => format!("Invitations ({n})"),
+                _ => name.to_owned(),
+            };
+            button(path.clone(), name, p, cx, move |t, _, _| {
+                t.visit(path.clone())
+            })
+            .role(Role::MenuItem)
+            .flex_none()
+            .h(px(28.))
+            .px(px(8.))
+            .gap(px(8.))
+            .when_else(
+                svg.is_empty(),
+                |d| d.child(check(self.team().is_empty())),
+                |d| d.child(icon(svg, 14., p.button)),
+            )
+            .child(text(label, 12., 16., p.button))
+        };
+        panel=panel.child(link("Create team","/team/new".into(),ui::icons::ADD))
+            .child(link("Invitations","/invitations".into(),r#"<path stroke-width="2" d="M3 8l9 6 9-6M5 5h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z"/>"#));
+        if let Some((id, _)) = self.next_team() {
+            panel = panel.child(link(
+                "Manage team",
+                format!("/teams/{id}/settings"),
+                ui::icons::SETTINGS,
+            ));
+        }
+        if folded {
+            panel = panel
+                .child(rule())
+                .child(link("Me", self.switch_target(""), ""));
+        }
+        div()
+            .absolute()
+            .left(px(if folded { 64. } else { 8. }))
+            .top(chrome + px(if folded { 68. } else { 109. }))
+            .bottom(px(8.))
+            .child(ui::overlay::menu(panel, width))
+    }
     pub(super) fn choose_team(&mut self, id: String, cx: &mut Context<Self>) {
         self.dismiss();
         if self.team().strip_prefix("/teams/") == Some(id.as_str()) {
@@ -1271,18 +1418,20 @@ impl Desktop {
         };
         let project_path = format!("{}/projects", self.team());
         let project_link = || link("Projects", &project_path, TIMELINE);
-        let team_press = move |t: &mut Desktop, w: &mut Window, _: &mut Context<Desktop>| {
+        let team_press = move |t: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop>| {
             t.pro_size = w.viewport_size();
             let popup = if pro_team {
                 Popup::ProTeam
             } else {
                 Popup::More
             };
-            t.popup = if t.popup == Some(popup) {
-                None
+            if t.popup == Some(popup) {
+                t.popup = None;
+            } else if popup == Popup::More {
+                t.open_team_menu(cx);
             } else {
-                Some(popup)
-            };
+                t.popup = Some(popup);
+            }
         };
         if folded {
             let mut nav = column()
@@ -1472,7 +1621,7 @@ impl Desktop {
             .child(
                 button("team", "Team", p, cx, |t, _, cx| {
                     if !t.team().is_empty() {
-                        t.popup = Some(Popup::More);
+                        t.open_team_menu(cx);
                     } else if let Some((id, _)) = t.next_team() {
                         t.choose_team(id.clone(), cx)
                     } else {
@@ -1490,11 +1639,20 @@ impl Desktop {
                 .child(team_name),
             )
             .child(
-                button("teams", "Teams menu", p, cx, |t, _, _| {
-                    t.popup = Some(Popup::More)
+                button("teams", "Teams menu", p, cx, |t, _, cx| {
+                    t.open_team_menu(cx)
                 })
-                .pr(px(3.))
-                .child(icon(DOWN, 14., p.quiet)),
+                .aria_expanded(self.popup == Some(Popup::More))
+                .px(px(4.))
+                .child(icon(
+                    if self.popup == Some(Popup::More) {
+                        r#"<path stroke-width="2.5" d="m5 15 7-7 7 7"/>"#
+                    } else {
+                        DOWN
+                    },
+                    12.,
+                    p.quiet,
+                )),
             );
         let scroll = self.scrolls.entry("navigation".into()).or_default();
         let mut nav = div()

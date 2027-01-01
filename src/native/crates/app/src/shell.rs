@@ -1394,14 +1394,6 @@ impl Desktop {
                 this.dismiss();
                 cx.notify()
             }));
-        let link = |s: String, path: String| {
-            button(path.clone(), s.clone(), p, cx, move |this, _, _| {
-                this.visit(path.clone())
-            })
-            .px(px(8.))
-            .min_h(px(32.))
-            .child(text(s, 13., 18., p.button).truncate())
-        };
         match popup {
             Popup::TaskContext(at) => return self.task_context(at, scope, p, w, cx),
             Popup::Workspace => return self.workspace_context(scope, p, w, cx),
@@ -1560,36 +1552,7 @@ impl Desktop {
                         ),
                     ));
             }
-            Popup::More => {
-                if !self.team().is_empty() {
-                    panel = panel.child(link("Me".into(), self.switch_target("")));
-                }
-                for (id, name) in &self.connection.teams {
-                    let selected = self.team().strip_prefix("/teams/") == Some(id.as_str());
-                    let key = id.clone();
-                    panel = panel.child(
-                        button(
-                            format!("switch-team-{id}"),
-                            name.clone(),
-                            p,
-                            cx,
-                            move |t, _, cx| t.choose_team(key.clone(), cx),
-                        )
-                        .aria_selected(selected)
-                        .px(px(8.))
-                        .min_h(px(32.))
-                        .when(selected, |d| d.bg(rgb(p.hover)))
-                        .child(text(name.clone(), 13., 18., p.button).truncate()),
-                    );
-                }
-                panel = panel
-                    .child(link("Create team".into(), "/team/new".into()))
-                    .child(link("Invitations".into(), "/invitations".into()));
-                if let Some((id, _)) = self.next_team() {
-                    panel =
-                        panel.child(link("Manage team".into(), format!("/teams/{id}/settings")));
-                }
-            }
+            Popup::More => return self.team_switcher(panel, chrome, p, cx),
             Popup::Status(at, narrow) => {
                 let width = px(if narrow { 48. } else { 160. });
                 let pad = px(if narrow { 4. } else { 8. });

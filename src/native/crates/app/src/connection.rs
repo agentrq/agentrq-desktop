@@ -48,6 +48,8 @@ pub(super) struct Connection {
     resume: Option<(String, String)>,
     pub drafts: crate::drafts::Drafts,
     pub teams: Vec<(String, String)>,
+    pub team_sizes: HashMap<String, i64>,
+    pub pending_invitations: Option<usize>,
     pub team_tasks: Vec<Task>,
     pub team_error: String,
     pub team_loaded: bool,
@@ -445,6 +447,8 @@ impl Desktop {
                 self.connection.shares.clear();
                 self.cloning = Default::default();
                 self.connection.teams.clear();
+                self.connection.team_sizes.clear();
+                self.connection.pending_invitations = None;
                 self.connection.team_tasks.clear();
                 self.connection.team_loaded = false;
                 self.connection.team_error.clear();
@@ -566,6 +570,7 @@ impl Desktop {
                 self.connection.shares.remove(&id);
                 self.connection.last_pages.remove(&id);
                 self.connection.teams.retain(|(key, _)| key != &id);
+                self.connection.team_sizes.remove(&id);
                 if self.connection.last_team == id {
                     self.connection.last_team.clear()
                 }
@@ -586,6 +591,17 @@ impl Desktop {
                 }
             }
             Update::Teams(teams) => {
+                self.connection.team_sizes.clear();
+                let teams: Vec<_> = teams
+                    .into_iter()
+                    .filter_map(|team| {
+                        let (id, name) = (team.id?, team.name?);
+                        if let Some(count) = team.member_count {
+                            self.connection.team_sizes.insert(id.clone(), count);
+                        }
+                        Some((id, name))
+                    })
+                    .collect();
                 self.client.team = teams.first().map(|v| v.1.clone());
                 self.connection.teams = teams;
             }
@@ -898,6 +914,28 @@ impl Desktop {
         self.dispatch(Command::CancelAdd);
         true
     }
+}
+
+#[gpui::test]
+fn team_switcher_preserves_order_and_replaces_counts(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let app = cx.new(|_| Desktop::new("/tasks/active".into(), true, false));
+    app.update(cx, |t, cx| {
+        let rows = serde_json::from_value(serde_json::json!([
+            {"id":"aa","name":"Zeta","memberCount":3},
+            {"id":"bb","name":"Alpha"},
+            {"id":"incomplete","memberCount":8}
+        ]))
+        .unwrap();
+        t.receive(Update::Teams(rows), cx);
+        assert_eq!(t.connection.teams.len(), 2);
+        assert_eq!(t.client.team.as_deref(), Some("Zeta"));
+        assert_eq!(t.connection.team_sizes.len(), 1);
+        assert_eq!(t.connection.team_sizes["aa"], 3);
+        t.receive(Update::Teams(vec![]), cx);
+        assert!(t.connection.team_sizes.is_empty());
+        assert!(t.client.team.is_none());
+    });
 }
 
 #[gpui::test]

@@ -104,7 +104,7 @@ pub enum Update {
     TeamError(String, String),
     TeamLost(String),
     TeamSpaces(String, Vec<Space>, Vec<r::TeamWorkspace>),
-    Teams(Vec<(String, String)>),
+    Teams(Vec<r::Team>),
     Links(Key, Vec<Link>),
     Plan(Key, Option<crate::conversation::plan::Plan>),
     Feed(Key, usize, Vec<Message>, Vec<Arc<r::ToolCall>>),
@@ -1422,13 +1422,7 @@ async fn online(
                             ));
                         }
                         let _ = out
-                            .send(Update::Teams(
-                                team.teams
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .filter_map(|t| Some((t.id?, t.name?)))
-                                    .collect(),
-                            ))
+                            .send(Update::Teams(team.teams.unwrap_or_default()))
                             .await;
                     }
                 }
@@ -1603,14 +1597,7 @@ async fn online(
                 Command::Teams => {
                     if let Ok(reply) = r::get_teams().send(api).await {
                         let _ = out
-                            .send(Update::Teams(
-                                reply
-                                    .teams
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .filter_map(|t| Some((t.id?, t.name?)))
-                                    .collect(),
-                            ))
+                            .send(Update::Teams(reply.teams.unwrap_or_default()))
                             .await;
                     }
                 }
