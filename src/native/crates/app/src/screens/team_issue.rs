@@ -46,6 +46,33 @@ fn a_sub_issue_adds_a_sibling() {
     assert_eq!(sub_parent(&json!({"id":"a","parentId":""})), "a");
     assert_eq!(sub_parent(&json!({"id":"b","parentId":"a"})), "a");
 }
+/// Said when working in a workspace also adds it to the project.
+fn adds_note(project: &Value, mapped: &Value, choices: &[Value], ws: &str) -> Option<String> {
+    if list(mapped).iter().any(|w| w["workspaceId"] == ws) {
+        return None;
+    }
+    let name = s(&choices.iter().find(|w| w["id"] == ws)?["name"]);
+    let project = match s(&project["name"]) {
+        "" => "this project",
+        name => name,
+    };
+    Some(format!(
+        "{name} isn’t working on {project} yet. Working on it here adds it, so its agent can reach this project’s issues."
+    ))
+}
+#[test]
+fn only_a_workspace_off_the_project_is_said_to_be_added() {
+    let mapped = json!([{"workspaceId":"a"}]);
+    let choices = [json!({"id":"a","name":"A"}), json!({"id":"b","name":"B"})];
+    let project = json!({"name":"Sky"});
+    assert_eq!(adds_note(&project, &mapped, &choices, "a"), None);
+    assert!(
+        adds_note(&project, &mapped, &choices, "b")
+            .unwrap()
+            .starts_with("B isn’t working on Sky yet.")
+    );
+    assert_eq!(adds_note(&project, &mapped, &choices, "c"), None);
+}
 fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
     let team = p.segment(2);
     let Some(project) = p.read(
@@ -101,6 +128,11 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
                 cx,
             )
         });
+    if let Some(ws) = p.choices.get("workspaceId")
+        && let Some(note) = adds_note(&project["project"], &project["workspaces"], &choices, ws)
+    {
+        b = b.child(p.help(note))
+    }
     let origin = cx
         .try_global::<terminal::SessionClient>()
         .map(|v| v.0.server().trim_end_matches('/'))
@@ -173,14 +205,6 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
             cx,
         ));
     }
-    if assignee == "agent" {
-        for (key, label) in [
-            ("clearContext", "Clear context"),
-            ("allowAllCommands", "Allow all commands"),
-        ] {
-            b = b.child(p.toggle(key, label, p.checked(key, false), cx));
-        }
-    }
     b.child(
         row()
             .child(p.choose("Cancel", "", cx))
@@ -200,13 +224,6 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
                     return;
                 }
                 let mut body = json!({"workspaceId":ws,"assignee":assignee,"title":title.trim()});
-                if assignee == "agent" {
-                    for key in ["clearContext", "allowAllCommands"] {
-                        if p.checked(key, false) {
-                            body[key] = json!(true)
-                        }
-                    }
-                }
                 let description = p.value("body", cx);
                 if description != initial.trim() {
                     body["body"] = json!(description)
