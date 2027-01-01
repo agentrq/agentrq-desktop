@@ -58,6 +58,7 @@ pub enum Update {
     RetryProbe,
     Maintenance(Option<r::MaintenanceNotice>),
     Banners(crate::shell::Banners),
+    CheckMachine,
     StreamToast(ui::overlay::Toast),
     Presence(String, Option<bool>, bool, bool),
     People(Vec<r::GetWorkspacesIdTasksTaskIdPeopleReplyPeopleItem>),
@@ -1139,6 +1140,9 @@ async fn online(
                             }
                             let _ = out.send(Update::StreamToast(toast)).await;
                         }
+                    }
+                    if event.kind == "machine.updated" && state.current.is_some() {
+                        let _ = out.send(Update::CheckMachine).await;
                     }
                     if event.kind == "toolCall.activity"
                         && state.team.is_empty()

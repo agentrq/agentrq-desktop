@@ -305,7 +305,15 @@ impl Desktop {
                 self.connection.offline = true;
                 self.toast = Some("Disconnected. Reconnecting…".into());
             }
+            Update::CheckMachine => {
+                for t in self.threads.values_mut() {
+                    t.chat.machine_read = None;
+                }
+            }
             Update::Reconnected => {
+                for t in self.threads.values_mut() {
+                    t.chat.machine_read = None;
+                }
                 self.connection.offline = false;
                 if self.toast.as_deref() == Some("Disconnected. Reconnecting…") {
                     self.toast = None;

@@ -93,6 +93,8 @@ fn offline_replies_respect_assignment_and_handoff() {
 
 #[derive(Default)]
 pub struct Chat {
+    pub held_machine: Option<(String, String)>,
+    pub machine_read: Option<std::rc::Rc<()>>,
     pub(crate) usage: Option<usage::Usage>,
     // A folded request may be trusted for future calls only after a full reading.
     pub reviewed: HashMap<String, bool>,

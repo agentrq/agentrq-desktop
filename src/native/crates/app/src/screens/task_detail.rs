@@ -211,6 +211,51 @@ impl Desktop {
                 Thread::default()
             }
         });
+        if !self.demo
+            && self.connection.team_id.is_empty()
+            && !self.connection.offline
+            && !self.board.archived.contains(&key.space)
+            && self.board.space(&key.space).is_some_and(|s| !s.connected)
+        {
+            if thread.chat.machine_read.is_none() {
+                let token = std::rc::Rc::new(());
+                thread.chat.machine_read = Some(token.clone());
+                let space = key.space.clone();
+                let target = key.clone();
+                boards::run(
+                    self.profile.clone(),
+                    cx,
+                    move |api| async move {
+                        let machines = client::routes::get_machines()
+                            .send(&api)
+                            .await?
+                            .machines
+                            .unwrap_or_default();
+                        let report = client::routes::get_workspaces_id_session(&space)
+                            .send(&api)
+                            .await?;
+                        let sessions = report
+                            .sessions
+                            .unwrap_or_else(|| report.session.into_iter().collect());
+                        Ok(held_machine(&machines, &sessions))
+                    },
+                    move |d, result, cx| {
+                        if let Some(t) = d.threads.get_mut(&target)
+                            && t.chat
+                                .machine_read
+                                .as_ref()
+                                .is_some_and(|r| std::rc::Rc::ptr_eq(r, &token))
+                        {
+                            t.chat.held_machine = result.unwrap_or_default();
+                            cx.notify()
+                        }
+                    },
+                )
+            }
+        } else {
+            thread.chat.machine_read = None;
+            thread.chat.held_machine = None;
+        }
         use client::live::DetailRead;
         if !self.demo && self.connection.signed && thread.load != Some(DetailRead::Loaded) {
             let state = thread.load.clone();
@@ -2099,27 +2144,20 @@ impl Desktop {
             .child(inner)
             .when(paused, |d|d.child(text("Paused, since the person it was from left. An admin of the account can start it again.",11.,17.,p.pending)))
             .when(!paused && replies.offline, |d| {
-                d.child(
-                    row()
-                        .mt(px(8.))
-                        .h(px(33.))
-                        .border_1()
-                        .border_color(rgb(if self.dark { 0x5a1a21 } else { 0xffc9c9 }))
-                        .rounded(px(4.))
-                        .px(px(12.))
-                        .gap(px(12.))
-                        .bg(rgb(if self.dark { 0x271115 } else { 0xfef2f2 }))
-                        .child(div().size(px(10.)).rounded_full().bg(rgb(0xff8085)))
-                        .child(
-                            text(
-                                "Agent Offline. Messages cannot be delivered.",
-                                10.,
-                                15.,
-                                if self.dark { 0xff6467 } else { 0xc10007 },
-                            )
-                            .font_weight(FontWeight::BOLD),
-                        ),
-                )
+                let held=self.threads[&key].chat.held_machine.as_ref();
+                let ink=if self.dark { 0xff6467 } else { 0xc10007 };
+                let message=held.map_or_else(||"Agent Offline. Messages cannot be delivered.".to_string(),|(_,name)|format!("Agent Offline. {name} waits to be confirmed."));
+                d.child(row().mt(px(8.)).min_h(px(33.)).py(px(6.)).border_1()
+                    .border_color(rgb(if self.dark { 0x5a1a21 } else { 0xffc9c9 }))
+                    .rounded(px(4.)).px(px(12.)).gap(px(12.))
+                    .bg(rgb(if self.dark { 0x271115 } else { 0xfef2f2 }))
+                    .child(ui::motion::pulse_dot(10.,0xff8085))
+                    .child(row().flex_1().min_w_0().flex_wrap().gap(px(4.)).font_weight(FontWeight::BOLD)
+                        .child(text(message,10.,15.,ink))
+                        .when_some(held,|d,(id,_)|{
+                            let path=format!("/machines/{id}");
+                            d.child(button("confirm-machine","Confirm the machine",p,cx,move|t,_,_|t.visit(path.clone())).child(text("Confirm the machine",10.,15.,ink).underline()))
+                        })))
             })
             .when(
                 !paused && !replies.offline && !replies.read_only && !replies.can_send,
@@ -3574,4 +3612,68 @@ impl Desktop {
             },
         )
     }
+}
+
+fn held_machine(
+    machines: &[client::routes::MachineView],
+    sessions: &[client::routes::SessionView],
+) -> Option<(String, String)> {
+    let ready =
+        |m: &&client::routes::MachineView| m.enabled == Some(true) && m.online == Some(true);
+    let mut held = machines
+        .iter()
+        .filter(ready)
+        .filter(|m| m.needs_confirmation == Some(true) && m.id.is_some());
+    let current = held.clone().find(|m| {
+        sessions.iter().any(|s| {
+            s.machine_id == m.id && matches!(s.status.as_deref(), Some("starting" | "running"))
+        })
+    });
+    let m = current.or_else(|| {
+        if machines
+            .iter()
+            .filter(ready)
+            .any(|m| m.needs_confirmation != Some(true))
+        {
+            None
+        } else {
+            held.next()
+        }
+    })?;
+    Some((
+        m.id.clone()?,
+        m.name
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| m.hostname.clone())
+            .unwrap_or_default(),
+    ))
+}
+#[test]
+fn prefer_held_session_to_other_available_machines() {
+    use client::routes::{MachineView, SessionView};
+    let a = MachineView {
+        id: Some("a".into()),
+        hostname: Some("desk".into()),
+        online: Some(true),
+        enabled: Some(true),
+        needs_confirmation: Some(true),
+        ..Default::default()
+    };
+    let machines = [
+        a.clone(),
+        MachineView {
+            id: Some("b".into()),
+            needs_confirmation: Some(false),
+            ..a
+        },
+    ];
+    let s = SessionView {
+        status: Some("running".into()),
+        machine_id: Some("a".into()),
+        ..Default::default()
+    };
+    assert!(held_machine(&machines, &[]).is_none());
+    assert_eq!(held_machine(&machines[..1], &[]).unwrap().1, "desk");
+    assert_eq!(held_machine(&machines, &[s]).unwrap().0, "a");
 }
