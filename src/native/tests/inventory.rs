@@ -62,7 +62,7 @@ fn every_source_is_mapped_or_explicitly_excluded() {
 
     let mut actual = BTreeSet::new();
     for (name, reference) in [
-        ("agentrq", "5514295d8e4eb1443cc69b918cb2bcd29e7cc156"),
+        ("agentrq", "78bb9cb04cc438ffa8fecd76e6198e309169820e"),
         ("agentrq-pro", "37949888938f79ace3c5c1f9109fb5d89a55681f"),
     ] {
         let repo = src.join(name);
