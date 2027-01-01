@@ -142,7 +142,7 @@ pub(super) struct State {
     more: [bool; 5],
     limits: [usize; 5],
     revision: u64,
-    loading: bool,
+    pub(super) loading: bool,
     error: Option<String>,
     busy: bool,
 }

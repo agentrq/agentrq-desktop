@@ -424,7 +424,8 @@ impl Render for Page {
                                         d.child(
                                             line(self.error.clone(), 13., 19., 0xef4444)
                                                 .id("dialog-error")
-                                                .role(Role::Alert),
+                                                .role(Role::Alert)
+                                                .aria_label(self.error.clone()),
                                         )
                                     })
                                     .when(self.data["detailConflict"] == true, |d| {

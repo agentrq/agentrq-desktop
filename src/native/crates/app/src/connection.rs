@@ -1483,3 +1483,7 @@ fn immediate_reply_retries_under_the_same_key_without_overwriting_next_draft(
         })
     });
 }
+
+#[cfg(test)]
+#[path = "sweep.rs"]
+mod sweep;

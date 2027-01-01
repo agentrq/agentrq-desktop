@@ -43,6 +43,13 @@ pub(super) struct Pages {
     sizing_chat: Option<f32>,
 }
 impl Pages {
+    #[cfg(test)]
+    pub(super) fn pending_read(&self) -> bool {
+        self.board.loading
+            || self.notes.loading
+            || self.shared.values().any(|v| v.loading)
+            || self.articles.values().any(|v| v.loading)
+    }
     pub(super) fn refresh_board(&mut self) {
         self.board_revision += 1;
     }

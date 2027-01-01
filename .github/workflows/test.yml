@@ -74,8 +74,12 @@ jobs:
           curl --proto '=https' -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/c331e9ca30b539cb5104150cabd654b6d6cd011c/samples/jfk.wav -o "$VOICE_WAV"
           cargo +stable test --locked -p voice download_model -- --ignored
           cargo +stable test --locked -p voice -- --ignored --skip download_model
-      - run: cargo +stable test --workspace --locked
+      - run: cargo +stable test --workspace --locked -- --skip shell::connection::sweep
         working-directory: src/native
+      - name: Sweep native routes and writes against loopback HTTP
+        working-directory: src/native
+        timeout-minutes: 3
+        run: cargo +stable test --workspace --locked shell::connection::sweep -- --nocapture
       - if: runner.os == 'Linux'
         run: xvfb-run -a dbus-run-session -- cargo +stable test --locked -p guest --lib linux::isolated_engines
         working-directory: src/native

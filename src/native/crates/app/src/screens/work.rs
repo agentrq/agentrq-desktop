@@ -164,6 +164,10 @@ impl Pages {
             self.refresh()
         }
     }
+    #[cfg(test)]
+    pub(super) fn pending_read(&self) -> bool {
+        (self.loading && self.retry_seconds == 0) || self.saving
+    }
     pub(super) fn leave(&mut self) {
         self.gift = None;
         self.launch_panel = None;
@@ -457,7 +461,13 @@ impl Desktop {
                 row()
                     .p(px(10.))
                     .gap(px(12.))
-                    .child(text(self.work.error.clone(), 12., 18., 0xef4444).flex_1())
+                    .child(
+                        text(self.work.error.clone(), 12., 18., 0xef4444)
+                            .flex_1()
+                            .id("workspace-error")
+                            .role(gpui::Role::Alert)
+                            .aria_label(self.work.error.clone()),
+                    )
                     .child(chip("Retry", false, p, cx, |t, _, _| t.work.refresh())),
             );
         }

@@ -853,7 +853,7 @@ fn team_pages_keep_owners_and_stop_on_a_repeated_page() {
     assert_eq!(tasks.len(), 99);
     assert_eq!(tasks[98].owner, "Ola");
 }
-fn team_error(id: String, error: Error) -> Update {
+pub(crate) fn team_error(id: String, error: Error) -> Update {
     match error {
         Error::Http(403 | 404, _) => Update::TeamLost(id),
         e => Update::TeamError(id, e.to_string()),
@@ -869,7 +869,7 @@ fn only_revoked_team_reads_leave_the_team() {
     assert!(matches!(team_error("b".into(),Error::Timeout),Update::TeamError(id,_) if id=="b"));
 }
 
-async fn team_tasks(api: Api, team: String) -> (String, Result<Vec<Task>>) {
+pub(crate) async fn team_tasks(api: Api, team: String) -> (String, Result<Vec<Task>>) {
     let result = async {
         let mut tasks = vec![];
         let mut seen = Default::default();

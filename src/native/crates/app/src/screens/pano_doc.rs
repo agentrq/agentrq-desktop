@@ -1260,7 +1260,12 @@ impl Desktop {
             page = page.child(text("Working…", 12., 16., p.quiet))
         }
         if let Some(error) = error {
-            page = page.child(text(error, 12., 18., 0xe7000b));
+            page = page.child(
+                text(error.clone(), 12., 18., 0xe7000b)
+                    .id("note-error")
+                    .role(gpui::Role::Alert)
+                    .aria_label(error),
+            );
             if conflict {
                 let note = id.to_string();
                 page = page.child(
