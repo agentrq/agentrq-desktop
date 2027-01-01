@@ -514,8 +514,7 @@ impl Render for Overlay {
         let mut backdrop = div()
             .absolute()
             .inset_0()
-            .when(!menu, |d| d.occlude())
-            .track_focus(&self.root)
+            .when(!menu, |d| d.occlude().track_focus(&self.root))
             .on_key_down(cx.listener(Self::key))
             .on_action(cx.listener(|v, _: &Next, w, cx| v.tab(false, w, cx)))
             .on_action(cx.listener(|v, _: &Previous, w, cx| v.tab(true, w, cx)))
@@ -537,7 +536,10 @@ impl Render for Overlay {
         let mut card = div()
             .id("overlay")
             .when(menu, |d| {
-                d.on_mouse_down_out(cx.listener(|v, _, w, cx| v.close(Outcome::Dismissed, w, cx)))
+                // The destination of this press owns focus. Only keyboard
+                // dismissal and picking an item should restore the trigger.
+                d.track_focus(&self.root)
+                    .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(Outcome::Dismissed)))
             })
             .occlude()
             .role(if menu { Role::Menu } else { Role::Dialog })

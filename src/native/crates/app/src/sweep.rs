@@ -1546,6 +1546,12 @@ fn sweep_toggle(win: &mut VisualTestContext, label: &'static str, other: &'stati
     check(win, other, true);
     win.simulate_keystrokes("escape");
     check(win, other, false);
+    // There may have been no draw between dismissing the old menu and
+    // opening the next one. Escape must still return to the new button.
+    activate(win, 1);
+    check(win, other, true);
+    win.simulate_keystrokes("escape");
+    check(win, other, false);
     eprintln!("PASS {label} -> {other}");
 }
 

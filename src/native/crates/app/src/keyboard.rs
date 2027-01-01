@@ -55,6 +55,13 @@ impl Navigation {
             popup,
         });
         if changed {
+            // Switching by pointer can replace a layer without a closed
+            // frame. Keep keyboard transitions inside the original scope.
+            if !layer.scope.contains_focused(w, cx)
+                && let Some(trigger) = w.focused(cx)
+            {
+                layer.previous = Some(trigger);
+            }
             layer.popup = popup;
             w.focus(&layer.scope, cx);
             let handle = layer.scope.clone();
