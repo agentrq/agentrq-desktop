@@ -382,7 +382,7 @@ impl Desktop {
                 header: None,
             });
             let size = gpui::StyleRefinement::default().w(px(56.)).h(px(16.5));
-            let clock = ui::cache::leaf(timer, Some(size));
+            let clock = ui::cache::leaf(timer, (!w.is_a11y_active()).then_some(size));
             return body.child(self.question_row(&agent, Some(clock), layout.inner < 448., p, cx));
         }
 
@@ -1652,6 +1652,15 @@ fn glance_respects_visibility_and_turn_state(cx: &mut gpui::TestAppContext) {
     assert!(view.debug_bounds("glance").is_none());
     assert!(view.debug_bounds("working").is_none());
     app.read_with(view, |d, _| assert!(d.threads[&key].trace.working.asking));
+    view.simulate_accessibility_activation();
+    view.run_until_parked();
+    WORKING_DRAWS.set((0, 0));
+    app.update(view, |_, cx| cx.notify());
+    view.run_until_parked();
+    assert!(
+        WORKING_DRAWS.get().1 > 0,
+        "redraw the waiting clock for accessibility"
+    );
     app.update(view, |d, cx| {
         d.stream_update(Update::AgentSession(key.id.clone(), true), cx)
     });
