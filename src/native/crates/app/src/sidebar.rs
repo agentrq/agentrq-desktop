@@ -1074,8 +1074,13 @@ impl Desktop {
         if team_mode {
             nav = nav.child(self.shared_workspaces(p, cx));
         }
-        for (parent, mut children) in self.board.families().into_iter().filter(|_| !team_mode) {
-            let path = format!("/workspaces/{}", parent.id);
+        let groups = if team_mode {
+            &[][..]
+        } else {
+            self.families.groups(&self.board)
+        };
+        for group in groups {
+            let (parent, current, tone) = self.board.member(group[0]);
             let folded = self.folded.contains(&parent.id);
             let target = f32::from(!folded);
             let reveal = if let Some(tween) = self.folding.get_mut(&parent.id) {
@@ -1087,25 +1092,26 @@ impl Desktop {
             } else {
                 target
             };
-            let height = if children.len() > 1 { 38. } else { 28. };
-            let name = sidebar_name(&parent.name);
-            let nested_task = children.iter().any(|(space, task, _)| {
-                space.id == parent.id
-                    && task.is_some_and(|task| {
-                        matches!(task.status.as_str(), "ongoing" | "blocked")
-                            && section(&self.path, &format!("{path}/tasks/{}", task.key.id))
-                    })
+            let height = if group.len() > 1 { 38. } else { 28. };
+            let active = current.filter(|t| matches!(t.status.as_str(), "ongoing" | "blocked"));
+            let nested_task = active.is_some_and(|task| {
+                section(
+                    &self.path,
+                    &format!("/workspaces/{}/tasks/{}", parent.id, task.key.id),
+                )
             });
             y += height;
             if y < top - 48. || y - height > bottom {
                 skipped += height;
             } else {
+                let path = format!("/workspaces/{}", parent.id);
+                let name = sidebar_name(&parent.name);
                 let id = parent.id.clone();
                 let activity = parent
                     .overview
                     .as_ref()
                     .and_then(|o| o.activity)
-                    .unwrap_or(children[0].2);
+                    .unwrap_or(tone);
                 let (dot, status) = dot(parent, activity, p);
                 let leader = div()
                     .relative()
@@ -1128,8 +1134,11 @@ impl Desktop {
                     );
                 let header = WorkspaceRow {
                     name: &name,
-                    working: children.iter().filter(|r| r.2 == Tone::Ongoing).count(),
-                    total: children.len(),
+                    working: group
+                        .iter()
+                        .filter(|&&m| self.board.member(m).2 == Tone::Ongoing)
+                        .count(),
+                    total: group.len(),
                     queued: 0,
                     open: section(&self.path, &path) && !nested_task,
                 }
@@ -1160,7 +1169,7 @@ impl Desktop {
                             }),
                     )
                 })
-                .when(children.len() > 1, |d| {
+                .when(group.len() > 1, |d| {
                     d.child(
                         button(
                             format!("fold-{id}"),
@@ -1204,7 +1213,7 @@ impl Desktop {
                         Self::workspace_row(
                             header,
                             parent,
-                            Some(if children.len() > 1 { 26. } else { 4. }),
+                            Some(if group.len() > 1 { 26. } else { 4. }),
                             phone,
                             p,
                             cx,
@@ -1213,15 +1222,11 @@ impl Desktop {
                 skipped = 0.;
             }
 
-            children.retain(|(w, task, _)| {
-                if w.id == parent.id {
-                    task.is_some_and(|t| matches!(t.status.as_str(), "blocked" | "ongoing"))
-                } else {
-                    reveal > 0.
-                }
-            });
-            for (i, (w, task, tone)) in children.iter().enumerate() {
-                let fraction = if w.id == parent.id { 1. } else { reveal };
+            let start = usize::from(active.is_none());
+            let end = if reveal > 0. { group.len() } else { 1 };
+            let children = &group[start..end];
+            for (i, &member) in children.iter().enumerate() {
+                let fraction = if start + i == 0 { 1. } else { reveal };
                 let full = if i == 0 { 30. } else { 29. };
                 let height = full * fraction;
                 y += height;
@@ -1233,13 +1238,14 @@ impl Desktop {
                     nav = nav.child(div().h(px(skipped)).flex_none());
                     skipped = 0.;
                 }
-                let path = member_path(w, *task);
+                let (w, task, tone) = self.board.member(member);
+                let path = member_path(w, task);
                 let fork = w.id != parent.id;
                 let label = short_name(w, parent);
                 let member = MemberRow {
                     name: &label,
                     task: task.map_or("", |t| &t.title),
-                    tone: *tone,
+                    tone,
                     queued: if fork { w.queued } else { 0 },
                     first: i == 0,
                     last: i + 1 == children.len(),
@@ -1260,11 +1266,11 @@ impl Desktop {
                             d.group_hover("workspace-row", |s| s.opacity(0.))
                         })
                         .child(match tone {
-                            Tone::Ongoing => ui::motion::spin(icons::mark(*tone, p, 0, false)),
+                            Tone::Ongoing => ui::motion::spin(icons::mark(tone, p, 0, false)),
                             Tone::Stalled => {
-                                ui::motion::pulse(icons::mark(*tone, p, 0, false), 2000, 0.5)
+                                ui::motion::pulse(icons::mark(tone, p, 0, false), 2000, 0.5)
                             }
-                            _ => icons::mark(*tone, p, 0, false),
+                            _ => icons::mark(tone, p, 0, false),
                         }),
                     cx.listener(move |t, _, _, cx| {
                         t.visit(path.clone());

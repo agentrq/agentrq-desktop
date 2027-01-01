@@ -400,6 +400,7 @@ impl Desktop {
                 self.registry.clear();
                 self.pages = Default::default();
                 self.board = Board::default();
+                self.families = Default::default();
                 self.picked = None;
                 self.scrolls.clear();
                 self.lists.clear();
@@ -440,6 +441,7 @@ impl Desktop {
             }
             Update::Refresh => self.pages.refresh(),
             Update::Patch(changes) => {
+                self.families.invalidate();
                 let waiting = self.waiting_replies();
                 for (id, task) in changes {
                     self.board.patch(&id, task);
@@ -447,6 +449,7 @@ impl Desktop {
                 waiting.iter().for_each(|k| self.drain_reply(k));
             }
             Update::Overview(mut overview) => {
+                self.families.invalidate();
                 for w in &mut self.board.spaces {
                     w.overview = overview
                         .as_mut()
@@ -505,6 +508,7 @@ impl Desktop {
                     self.load_archive();
                 }
                 self.board = board;
+                self.families.invalidate();
                 waiting.iter().for_each(|k| self.drain_reply(k));
                 if self.popup == Some(Popup::Workspace)
                     && self.board.space(&self.workspace_menu.id).is_none()
@@ -1326,5 +1330,40 @@ fn invitation_logout_cannot_move_a_private_link_to_another_server(cx: &mut gpui:
         d.receive(Update::Profiles("https://b.test".into(), vec![], false), cx);
         assert_eq!(d.path, "/tasks/active");
         assert!(d.connection.invitation_origin.is_none());
+    });
+}
+
+#[gpui::test]
+fn sidebar_reuses_groups_and_refreshes_fallbacks_on_live_changes(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let app = cx.new(|_| Desktop::new("/tasks/active".into(), true, false));
+    app.update(cx, |d, cx| {
+        let mut board = Board::demo();
+        board.tasks.truncate(1);
+        d.receive(Update::Board(board), cx);
+        let current = |d: &mut Desktop| {
+            let root = d.families.groups(&d.board)[0][0];
+            d.board.member(root).1.map(|t| t.key.id.clone())
+        };
+        assert_eq!(current(d).as_deref(), Some("t0"));
+        let first = d.families.groups(&d.board).as_ptr();
+        assert_eq!(first, d.families.groups(&d.board).as_ptr());
+
+        // Same task count and ID, different eligibility for the parent row.
+        let mut changed = d.board.tasks[0].clone();
+        changed.status = "completed".into();
+        d.receive(Update::Patch(vec![("t0".into(), Some(changed))]), cx);
+        assert_eq!(current(d), None);
+
+        d.receive(Update::Board(Board::demo()), cx);
+        d.receive(Update::Overview(Some(HashMap::new())), cx);
+        assert_eq!(current(d), None);
+        d.receive(Update::Overview(None), cx);
+        assert_eq!(current(d).as_deref(), Some("t0"));
+        d.board.spaces.push(Space {
+            id: "new".into(),
+            ..Default::default()
+        });
+        assert_eq!(d.families.groups(&d.board).len(), 2);
     });
 }

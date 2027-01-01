@@ -132,6 +132,7 @@ pub struct Desktop {
     pro_row: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pro_size: gpui::Size<gpui::Pixels>,
     titlebar: titlebar::TitleBar,
+    families: Families,
     folded: HashSet<String>,
     folding: HashMap<String, ui::motion::Tween>,
     panel_width: f32,
@@ -568,6 +569,7 @@ impl Desktop {
                 mac: cfg!(all(target_os = "macos", not(test))),
                 ..Default::default()
             },
+            families: Default::default(),
             folded: HashSet::new(),
             folding: HashMap::new(),
             panel_width: 0.,
@@ -1550,6 +1552,7 @@ impl Desktop {
                                         t.board.tasks.iter_mut().find(|task| task.key == key)
                                     {
                                         task.status = status.to_owned();
+                                        t.families.invalidate();
                                     }
                                 } else {
                                     t.dispatch(Command::Status(key.clone(), status.into()));

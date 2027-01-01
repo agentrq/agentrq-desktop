@@ -365,6 +365,32 @@ impl Thread {
 
 type Member<'a> = (&'a Space, Option<&'a Task>, Tone);
 
+/// Space position and fallback task position while the overview loads.
+#[derive(Clone, Copy)]
+pub struct MemberIndex(usize, Option<usize>);
+
+#[derive(Default)]
+pub struct Families {
+    groups: Vec<Vec<MemberIndex>>,
+    sizes: Option<(usize, usize)>,
+}
+impl Families {
+    /// Live snapshots and patches invalidate the index. Demo forms can
+    /// append workspaces and tasks directly.
+    pub fn groups(&mut self, board: &Board) -> &[Vec<MemberIndex>] {
+        let sizes = (board.spaces.len(), board.tasks.len());
+        if self.sizes != Some(sizes) {
+            self.groups = board.family_order();
+            self.sizes = Some(sizes);
+        }
+        &self.groups
+    }
+
+    pub fn invalidate(&mut self) {
+        self.sizes = None;
+    }
+}
+
 #[derive(Default)]
 pub struct Board {
     pub pages: std::collections::HashMap<String, Option<usize>>,
@@ -527,21 +553,21 @@ impl Board {
     }
     /// Group each space and its fallback task once, including while the
     /// overview is loading. Preserve input order for equal sort keys.
-    pub fn families(&self) -> Vec<(&Space, Vec<Member<'_>>)> {
+    fn family_order(&self) -> Vec<Vec<MemberIndex>> {
         use std::collections::{HashMap, HashSet};
         let ids: HashSet<_> = self.spaces.iter().map(|w| w.id.as_str()).collect();
-        let mut forks: HashMap<&str, Vec<&Space>> = HashMap::new();
+        let mut forks: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut roots = Vec::new();
-        for w in &self.spaces {
+        for (i, w) in self.spaces.iter().enumerate() {
             if w.parent.is_empty() || !ids.contains(w.parent.as_str()) {
-                roots.push(w);
+                roots.push(i);
             } else {
-                forks.entry(&w.parent).or_default().push(w);
+                forks.entry(&w.parent).or_default().push(i);
             }
         }
         let mut fallback = HashMap::new();
         if self.spaces.iter().any(|w| w.overview.is_none()) {
-            for task in &self.tasks {
+            for (i, task) in self.tasks.iter().enumerate() {
                 let rank = match task.status.as_str() {
                     "ongoing" => 0,
                     "blocked" => 1,
@@ -549,53 +575,74 @@ impl Board {
                     "completed" => 3,
                     _ => continue,
                 };
-                let best = fallback
-                    .entry(task.key.space.as_str())
-                    .or_insert((rank, task));
+                let best = fallback.entry(task.key.space.as_str()).or_insert((rank, i));
                 if rank < best.0 {
-                    *best = (rank, task);
+                    *best = (rank, i);
                 }
             }
         }
-        roots.sort_by_cached_key(|w| {
+        roots.sort_by_cached_key(|&i| {
+            let w = &self.spaces[i];
             let supervisor = w.name == "supervisor" && w.parent.is_empty();
             let online = w.connected
                 || forks
                     .get(w.id.as_str())
-                    .is_some_and(|members| members.iter().any(|v| v.connected));
+                    .is_some_and(|members| members.iter().any(|&v| self.spaces[v].connected));
             (!supervisor, !online, natural_name(&w.name))
         });
         roots
             .into_iter()
             .map(|parent| {
-                let mut members = forks.remove(parent.id.as_str()).unwrap_or_default();
-                members.sort_by_cached_key(|w| (!w.connected, natural_name(&w.name)));
-                let children = std::iter::once(parent)
+                let mut members = forks
+                    .remove(self.spaces[parent].id.as_str())
+                    .unwrap_or_default();
+                members.sort_by_cached_key(|&i| {
+                    let w = &self.spaces[i];
+                    (!w.connected, natural_name(&w.name))
+                });
+                std::iter::once(parent)
                     .chain(members)
-                    .map(|w| {
-                        let fork = !w.parent.is_empty();
-                        let task = if let Some(o) = &w.overview {
-                            o.current
-                                .as_ref()
-                                .or_else(|| o.next.as_ref().filter(|_| fork))
-                        } else {
-                            fallback
-                                .get(w.id.as_str())
-                                .and_then(|&(rank, t)| (rank < 2 || fork).then_some(t))
-                        };
-                        let tone = if w.asking
-                            || w.overview.as_ref().and_then(|o| o.activity) == Some(Tone::Pending)
-                        {
-                            Tone::Pending
-                        } else if !w.connected && task.is_some_and(|t| t.status == "ongoing") {
-                            Tone::Stalled
-                        } else {
-                            task.map_or(Tone::Idle, Task::tone)
-                        };
-                        (w, task, tone)
+                    .map(|i| {
+                        let w = &self.spaces[i];
+                        let task = fallback
+                            .get(w.id.as_str())
+                            .and_then(|&(rank, t)| (rank < 2 || !w.parent.is_empty()).then_some(t));
+                        MemberIndex(i, task)
                     })
-                    .collect();
-                (parent, children)
+                    .collect()
+            })
+            .collect()
+    }
+
+    pub fn member(&self, MemberIndex(i, fallback): MemberIndex) -> Member<'_> {
+        let w = &self.spaces[i];
+        let task = if let Some(o) = &w.overview {
+            o.current
+                .as_ref()
+                .or_else(|| o.next.as_ref().filter(|_| !w.parent.is_empty()))
+        } else {
+            fallback.map(|t| &self.tasks[t])
+        };
+        let tone =
+            if w.asking || w.overview.as_ref().and_then(|o| o.activity) == Some(Tone::Pending) {
+                Tone::Pending
+            } else if !w.connected && task.is_some_and(|t| t.status == "ongoing") {
+                Tone::Stalled
+            } else {
+                task.map_or(Tone::Idle, Task::tone)
+            };
+        (w, task, tone)
+    }
+
+    #[cfg(test)]
+    pub fn families(&self) -> Vec<(&Space, Vec<Member<'_>>)> {
+        self.family_order()
+            .into_iter()
+            .map(|group| {
+                (
+                    self.member(group[0]).0,
+                    group.into_iter().map(|m| self.member(m)).collect(),
+                )
             })
             .collect()
     }
