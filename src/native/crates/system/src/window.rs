@@ -262,11 +262,12 @@ fn windows_border_offsets_use_monitor_dpi_and_round_down_at_the_top() {
 mod win_frame {
     use super::*;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    // SAFETY: HWND is pointer-sized and RECT is four consecutive signed LONGs.
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
+        unsafe fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
 
-        fn AdjustWindowRectExForDpi(
+        unsafe fn AdjustWindowRectExForDpi(
             rect: *mut [i32; 4],
             style: u32,
             menu: i32,
@@ -274,9 +275,10 @@ mod win_frame {
             dpi: u32,
         ) -> i32;
     }
+    // SAFETY: HMONITOR is pointer-sized, the DPI outputs are UINTs and HRESULT is signed.
     #[link(name = "shcore")]
     unsafe extern "system" {
-        fn GetDpiForMonitor(monitor: isize, kind: i32, x: *mut u32, y: *mut u32) -> i32;
+        unsafe fn GetDpiForMonitor(monitor: isize, kind: i32, x: *mut u32, y: *mut u32) -> i32;
     }
     pub(super) fn client(
         mut frame: Bounds<Pixels>,
@@ -437,21 +439,19 @@ fn geometry() {
 /// Invoke the system emoji picker for the active composer with Win + period.
 #[cfg(windows)]
 pub fn show_emoji(window: &gpui::Window) {
+    // SAFETY: two BYTEs, DWORD flags and a pointer-sized ULONG_PTR, all by value.
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
+        safe fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
     }
     if window.is_window_active() {
         const WIN: u8 = 0x5b;
         const PERIOD: u8 = 0xbe;
         const KEY_UP: u32 = 2;
-        // SAFETY: user32 takes the key codes by value. Release both keys
-        // before returning to the event loop.
-        unsafe {
-            keybd_event(WIN, 0, 0, 0);
-            keybd_event(PERIOD, 0, 0, 0);
-            keybd_event(PERIOD, 0, KEY_UP, 0);
-            keybd_event(WIN, 0, KEY_UP, 0);
-        }
+        // Release both keys before returning to the event loop.
+        keybd_event(WIN, 0, 0, 0);
+        keybd_event(PERIOD, 0, 0, 0);
+        keybd_event(PERIOD, 0, KEY_UP, 0);
+        keybd_event(WIN, 0, KEY_UP, 0);
     }
 }
