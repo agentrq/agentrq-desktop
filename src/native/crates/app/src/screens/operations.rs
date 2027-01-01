@@ -1619,6 +1619,7 @@ impl Ops {
                     .child(
                         self.action("dismiss-form", "", cx, |o, _| o.close())
                             .aria_label("Close")
+                            .when(self.narrow && self.panel == "Step", |d| d.mr(px(-10.)))
                             .child(icon(
                                 r#"<path d="M6 18L18 6M6 6l12 12" stroke-width="2"/>"#,
                                 16.,

@@ -276,7 +276,9 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
                     (start.clone(), format!("Starts on {start}"))
                 };
                 row = row.child(tipped(
-                    slot(label, 160.).text_left(),
+                    slot(label, 160.).text_left().when(!start.is_empty(), |d| {
+                        d.font_family(ui::fonts::system_mono())
+                    }),
                     format!("start-{}", id(v)),
                     tip,
                 ));
