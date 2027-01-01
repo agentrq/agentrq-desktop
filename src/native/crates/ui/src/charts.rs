@@ -34,7 +34,7 @@ pub enum Scale {
 #[derive(Clone, Copy)]
 pub enum Granularity {
     Day,
-    Hour { weekday_labels: bool },
+    Hour { weekday_labels: bool, clock24: bool },
 }
 pub struct HeatmapChart {
     pub data: HashMap<String, u64>,
@@ -321,13 +321,16 @@ impl HeatmapChart {
                     7,
                 )
             }
-            Granularity::Hour { .. } => {
+            Granularity::Hour { clock24, .. } => {
                 grid.rows = (0..24)
                     .map(|h| {
-                        if h % 6 == 0 {
+                        if h % 6 != 0 {
+                            String::new()
+                        } else if clock24 {
                             format!("{h:02}")
                         } else {
-                            String::new()
+                            let hour = if h % 12 == 0 { 12 } else { h % 12 };
+                            format!("{hour}{}", if h < 12 { "a" } else { "p" })
                         }
                     })
                     .collect();
@@ -338,14 +341,22 @@ impl HeatmapChart {
             let mut header = String::new();
             for r in 0..grid.rows.len() {
                 let (key, label, enabled) = match self.granularity {
-                    Granularity::Hour { weekday_labels } => {
+                    Granularity::Hour {
+                        weekday_labels,
+                        clock24,
+                    } => {
                         header = d
                             .format(if weekday_labels { "%a" } else { "%b %-d" })
                             .to_string();
                         let dt = d.and_hms_opt(r as u32, 0, 0).unwrap();
                         (
                             dt.format("%Y-%m-%d %H:00").to_string(),
-                            dt.format("%b %-d %H:00").to_string(),
+                            dt.format(if clock24 {
+                                "%b %-d %H:00"
+                            } else {
+                                "%b %-d %-I:00 %p"
+                            })
+                            .to_string(),
                             dt >= self.start && dt <= self.end,
                         )
                     }
@@ -735,11 +746,28 @@ mod tests {
         assert_eq!(next(&grid.cells, 0, -1), 0);
         heat.granularity = Granularity::Hour {
             weekday_labels: true,
+            clock24: true,
         };
         let grid = heat.grid();
         assert_eq!(grid.headers, ["Thu", "Fri", "Sat"]);
         assert_eq!(grid.cells[23], Some(sample("Feb 29 23:00", 4)));
         assert!(grid.cells[22].is_none() && grid.cells[50].is_none());
+        assert_eq!(grid.rows[0], "00");
+        assert_eq!(grid.rows[6], "06");
+        heat.granularity = Granularity::Hour {
+            weekday_labels: false,
+            clock24: false,
+        };
+        let grid = heat.grid();
+        assert_eq!(
+            grid.rows
+                .iter()
+                .filter(|v| !v.is_empty())
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["12a", "6a", "12p", "6p"]
+        );
+        assert_eq!(grid.cells[23], Some(sample("Feb 29 11:00 PM", 4)));
         heat.end = heat.start - chrono::Duration::hours(1);
         assert!(heat.grid().cells.is_empty())
     }

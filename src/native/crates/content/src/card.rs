@@ -1281,6 +1281,7 @@ fn heatmap(points: &[(&str, f64)], scale: ui::charts::Scale) -> Option<(ui::char
             granularity: if hour {
                 Granularity::Hour {
                     weekday_labels: false,
+                    clock24: true,
                 }
             } else {
                 Granularity::Day

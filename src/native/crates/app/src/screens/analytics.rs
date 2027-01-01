@@ -165,6 +165,7 @@ fn chart(
                     granularity: if map["granularity"] == "hour" {
                         Granularity::Hour {
                             weekday_labels: range.key == "week",
+                            clock24: AccountClock::current(cx).0,
                         }
                     } else {
                         Granularity::Day
@@ -726,7 +727,16 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
                                     .rounded_full()
                                     .bg(rgb(colors[j])),
                             )
-                            .child(tag(label, 10., p.muted).line_height(px(12.5)).min_w_0()),
+                            .child(if key == "startToClose" {
+                                // Keep the arrow with Start while allowing Close to wrap.
+                                row().min_w_0().flex_1().flex_wrap().gap_x(px(3.)).children(
+                                    ["Start →", "Close"].map(|s| {
+                                        tag(s, 10., p.muted).line_height(px(12.5)).flex_none()
+                                    }),
+                                )
+                            } else {
+                                tag(label, 10., p.muted).line_height(px(12.5)).min_w_0()
+                            }),
                     )
                     .child(
                         row()
