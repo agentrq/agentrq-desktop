@@ -752,7 +752,11 @@ fn latency(t: &mut Desktop, data: &Value, p: Palette, cx: &mut Cx) -> Div {
         }
         grid = grid.child(band);
     }
-    let graph = plot(t, &data["latency"], colors, p, cx);
+    let aggregate = t.work.or("aggregate", "p50").to_owned();
+    let graph = plot(t, &data["latency"], colors, p, cx)
+        .id("task-latency")
+        .role(Role::Group)
+        .aria_label(format!("Task latency in minutes, {aggregate}"));
     let stack = t.work.stack;
     body.child(
         div()

@@ -1440,6 +1440,15 @@ impl Desktop {
                 block = block.child(notice)
             }
         }
+        let excerpt = match &m.activity {
+            Some(content::activity::Activity::Permission { input, .. })
+                if !raw && m.metadata["status"] == "pending" =>
+            {
+                approval_excerpt(input)
+            }
+            _ => None,
+        };
+        let expanded = thread.chat.reviewed.get(&m.id) == Some(&true);
         if raw {
             block = block.child(m.text.clone())
         } else if crate::questions::expired(m) {
@@ -1465,7 +1474,10 @@ impl Desktop {
             view.palette = p;
             view.conversation = true;
             block = if let Some(activity) = &m.activity {
-                block.child(activity.view(view))
+                block.child(
+                    activity
+                        .view_with_preview(view, if expanded { None } else { excerpt.as_deref() }),
+                )
             } else if let Some(card) = &m.card {
                 view.media = media_names(m);
                 block.child(
@@ -1482,6 +1494,26 @@ impl Desktop {
             };
         } else {
             block = block.child(m.text.clone())
+        }
+        if excerpt.is_some() {
+            let k = key.clone();
+            let id = m.id.clone();
+            let label = if expanded { "Fold" } else { "Show all of it" };
+            block = block.child(
+                button(
+                    format!("approval-fold-{i}"),
+                    label,
+                    p,
+                    cx,
+                    move |d, _, _| {
+                        if let Some(t) = d.threads.get_mut(&k) {
+                            t.chat.reviewed.insert(id.clone(), !expanded);
+                            t.list.remeasure_items(i..i + 1);
+                        }
+                    },
+                )
+                .child(text(label, 10., 15., p.quiet).underline()),
+            );
         }
         if !raw && let Some(outcome) = crate::questions::outcome(&m.metadata) {
             block = block.child(text(outcome, 11., 16.5, p.quiet));
@@ -1569,19 +1601,32 @@ impl Desktop {
                 let k = key.clone();
                 let mid = m.id.clone();
                 let req = m.request.clone();
-                block = block.child(
-                    answer(
-                        format!("always-{i}"),
-                        "Always allow",
-                        p,
-                        cx,
-                        move |t, _, _| {
-                            t.dispatch(Command::AlwaysAllow(k.clone(), mid.clone(), req.clone()))
-                        },
+                if excerpt.is_some() && !thread.chat.reviewed.contains_key(&m.id) {
+                    block = block.child(
+                        row()
+                            .gap(px(8.))
+                            .child(text("Always Allow", 10., 15., p.quiet).opacity(0.5))
+                            .child(text("Show all of it to always allow.", 10., 15., p.quiet)),
+                    );
+                } else {
+                    block = block.child(
+                        answer(
+                            format!("always-{i}"),
+                            "Always Allow",
+                            p,
+                            cx,
+                            move |t, _, _| {
+                                t.dispatch(Command::AlwaysAllow(
+                                    k.clone(),
+                                    mid.clone(),
+                                    req.clone(),
+                                ))
+                            },
+                        )
+                        .p(px(6.))
+                        .child("Always Allow"),
                     )
-                    .p(px(6.))
-                    .child("Always allow"),
-                )
+                }
             }
         }
         if let Some(details) = task_box {
@@ -1701,8 +1746,55 @@ impl Desktop {
         if m.metadata["type"] == "draft" {
             tools = None;
         }
+        let wait = if self.connection.team_id.is_empty()
+            && i > 0
+            && self
+                .board
+                .task(key)
+                .is_some_and(|t| !t.human && matches!(t.status.as_str(), "ongoing" | "blocked"))
+        {
+            delivery_delay(m, chrono::Utc::now().timestamp_millis())
+        } else {
+            None
+        };
+        if let Some(ms) = wait.filter(|ms| *ms > 0)
+            && thread.chat.delayed_labels.insert(m.id.clone())
+        {
+            let k = key.clone();
+            let mid = m.id.clone();
+            cx.spawn(async move |d, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(ms))
+                    .await;
+                let _ = d.update(cx, |d, cx| {
+                    if let Some(t) = d.threads.get_mut(&k) {
+                        t.chat.delayed_labels.remove(&mid);
+                        if t.messages
+                            .get(i)
+                            .is_some_and(|v| v.id == mid && v.metadata["waitsForAgent"] == true)
+                        {
+                            t.list.remeasure_items(i..i + 1);
+                            cx.notify()
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
         body.when(i == 0, |d| d.child(timeline(m, p, narrow, clock)))
-            .children(tools)
+            .children(tools.map(|items| {
+                row()
+                    .relative()
+                    .child(items)
+                    .when(wait == Some(0) && !keep, |d| {
+                        d.child(
+                            text("Not with the agent yet", 10., 15., p.quiet)
+                                .absolute()
+                                .right_0()
+                                .group_hover("reply", |s| s.opacity(0.)),
+                        )
+                    })
+            }))
     }
     fn waiting_agent(
         &self,
@@ -3206,4 +3298,62 @@ fn typing_in_composer_keeps_message_actions_local(cx: &mut gpui::TestAppContext)
         }
         assert_eq!(focused(w, cx), 1);
     });
+}
+
+fn delivery_delay(message: &Message, now: i64) -> Option<u64> {
+    if message.metadata["waitsForAgent"] != true {
+        return None;
+    }
+    Some((message.created?.timestamp_millis() + 10_000 - now).max(0) as u64)
+}
+
+fn approval_excerpt(input: &str) -> Option<String> {
+    fn fitting(chars: impl Iterator<Item = char>, rows: usize) -> usize {
+        let (mut row, mut col) = (1, 0);
+        chars
+            .take_while(|&c| {
+                if c == '\n' {
+                    row += 1;
+                    col = 0;
+                } else {
+                    col += 1;
+                    if col > 80 {
+                        row += 1;
+                        col = 1;
+                    }
+                }
+                row <= rows
+            })
+            .count()
+    }
+    if input.chars().nth(fitting(input.chars(), 14)).is_none() {
+        return None;
+    }
+    let first = fitting(input.chars(), 7);
+    let last = fitting(input.chars().rev(), 7);
+    let total = input.chars().count();
+    let head = input.chars().take(first).collect::<String>();
+    let tail = input.chars().skip(total - last).collect::<String>();
+    Some(format!(
+        "{head}\n… {} more characters …\n{tail}",
+        total - first - last
+    ))
+}
+#[test]
+fn delivery_notice_waits_ten_seconds_and_hidden_permission_input_is_counted() {
+    let mut m = Message {
+        created: chrono::DateTime::from_timestamp(10, 0).map(|t| t.fixed_offset()),
+        metadata: serde_json::json!({"waitsForAgent":true}),
+        ..Default::default()
+    };
+    assert_eq!(delivery_delay(&m, 19_999), Some(1));
+    assert_eq!(delivery_delay(&m, 20_000), Some(0));
+    assert_eq!(delivery_delay(&m, 20_001), Some(0));
+    m.metadata["waitsForAgent"] = false.into();
+    assert_eq!(delivery_delay(&m, 30_000), None);
+    assert!(approval_excerpt(&"x".repeat(14 * 80)).is_none());
+    let s = approval_excerpt(&"💬".repeat(14 * 80 + 4)).unwrap();
+    assert!(s.contains("4 more characters") && s.starts_with('💬') && s.ends_with('💬'));
+    let s = approval_excerpt(&format!("first{}last", "\n".repeat(14))).unwrap();
+    assert!(s.starts_with("first") && s.ends_with("last"));
 }

@@ -77,6 +77,9 @@ fn offline_replies_respect_assignment_and_handoff() {
 
 #[derive(Default)]
 pub struct Chat {
+    // A folded request may be trusted for future calls only after a full reading.
+    pub reviewed: HashMap<String, bool>,
+    pub delayed_labels: HashSet<String>,
     pub worked: HashMap<usize, i64>,
     pub toolbar_focus: HashMap<String, gpui::FocusHandle>,
     pub reaction_for: Option<String>,

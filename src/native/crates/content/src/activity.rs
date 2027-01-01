@@ -170,7 +170,7 @@ fn decisions(whole: bool, review: bool) -> [Decision; 2] {
 impl Decision {
     fn label(self) -> &'static str {
         match self {
-            Self::Allow => "Allow",
+            Self::Allow => "Allow Once",
             Self::Deny => "Deny",
             Self::Open => "Open to review",
             Self::RequestChanges => "Request changes",
@@ -180,6 +180,9 @@ impl Decision {
 }
 impl Activity {
     pub fn view(&self, v: &View) -> Div {
+        self.view_with_preview(v, None)
+    }
+    pub fn view_with_preview(&self, v: &View, excerpt: Option<&str>) -> Div {
         let p = v.palette;
         let mut d = div()
             .flex()
@@ -204,8 +207,13 @@ impl Activity {
             } => {
                 let whole = *complete && !input.trim().is_empty();
                 d = d
-                    .child(tool.clone())
-                    .child(literal(input, v))
+                    .child("Authorization Required")
+                    .child("Action")
+                    .child(literal(tool, v))
+                    .when(!input.is_empty(), |d| {
+                        d.child("Arguments")
+                            .child(literal(excerpt.unwrap_or(input), v))
+                    })
                     .when(!reason.is_empty(), |d| {
                         d.child(format!("The agent's own words: {reason}"))
                     });

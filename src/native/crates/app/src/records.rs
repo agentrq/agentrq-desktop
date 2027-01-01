@@ -447,6 +447,9 @@ pub fn message(m: api::Message) -> Message {
     let text = m.text.unwrap_or_default();
     let id = m.id.unwrap_or_default();
     let mut meta = metadata(m.metadata);
+    if m.waits_for_agent == Some(true) && (meta.is_null() || meta.is_object()) {
+        meta["waitsForAgent"] = Value::Bool(true);
+    }
     for (key, value) in [
         ("agentModel", m.agent_model),
         ("agentEffort", m.agent_effort),
