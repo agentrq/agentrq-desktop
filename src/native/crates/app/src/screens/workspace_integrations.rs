@@ -29,10 +29,24 @@ pub(super) async fn load(api: &Api, id: &str, tab: &str) -> ApiResult<Value> {
 pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let mut d = column()
         .gap(px(12.))
-        .child(heading("Presets", true, p))
-        .child(hint("Type # in a task to insert a preset.", p));
+        .child(actions().justify_between().child(caption("Presets",p)).child(caption(format!("{} Saved",list(data,"presets").len()),p)))
+        .child(hint("Type # and a preset's name in a task or reply, and its message takes the name's place.", p));
     if list(data, "presets").is_empty() {
-        d = d.child(hint("No presets yet.", p))
+        d = d.child(
+            column()
+                .items_center()
+                .gap(px(8.))
+                .py(px(40.))
+                .px(px(32.))
+                .border_dashed()
+                .border_2()
+                .border_color(rgb(p.line))
+                .child(caption("No presets yet", p))
+                .child(hint(
+                    r#"Add one below, like #pull-n-push for "pull latest main, tag and push"."#,
+                    p,
+                )),
+        )
     }
     for preset in list(data, "presets") {
         let name = string(preset, "name").to_owned();
@@ -41,13 +55,20 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
         d = d.child(
             actions()
                 .id(name.clone())
-                .child(caption(format!("#{name}"), p))
+                .child(
+                    column()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(px(4.))
+                        .child(caption(format!("#{name}"), p))
+                        .child(hint(body.clone(), p).whitespace_normal()),
+                )
                 .child(chip("Edit", false, p, cx, move |t, _, cx| {
                     t.work.set("editing", &name);
                     t.work.replace("Preset name", &name, cx);
                     t.work.replace("Preset text", &body, cx)
                 }))
-                .child(confirm(t, &old.clone(), "Delete", p, cx, move |t, cx| {
+                .child(confirm(t, &old.clone(), "Remove", p, cx, move |t, cx| {
                     t.save(
                         call!(r::delete_workspaces_id_presets_name(&ws, &old)),
                         saved,
@@ -57,13 +78,50 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
         )
     }
     let ws = id.to_string();
-    d.child(field_row(t, "Preset name", "", 1, p, cx))
-        .child(field_row(t, "Preset text", "", 5, p, cx))
-        .child(
-            actions()
-                .child(chip("Cancel", false, p, cx, |t, _, _| t.work.clear()))
-                .child(chip("Save preset", true, p, cx, move |t, _, cx| {
-                    let name = t.work.value("Preset name", cx);
+    let editing = t.work.get("editing").to_owned();
+    let name = t.field("Preset name", "", 1, p, cx);
+    let msg = t.field("Preset text", "", 4, p, cx);
+    let disabled = t.work.saving
+        || workspace_form::slug(name.read(cx).value()).is_empty()
+        || msg.read(cx).value().trim().is_empty();
+    d.child(
+        caption(
+            if editing.is_empty() {
+                "Add a Preset".into()
+            } else {
+                format!("Edit #{editing}")
+            },
+            p,
+        )
+        .pt(px(32.))
+        .border_t_1()
+        .border_color(rgb(p.line)),
+    )
+    .child(caption("Name", p))
+    .child(name)
+    .child(hint(
+        "Lowercase letters and digits joined by hyphens, like skills.",
+        p,
+    ))
+    .child(caption("Message", p))
+    .child(msg)
+    .child(
+        actions()
+            .justify_end()
+            .when(!editing.is_empty(), |d| {
+                d.child(chip("Cancel", false, p, cx, |t, _, _| t.work.clear()))
+            })
+            .child(Action::Primary.render(
+                "save-preset",
+                if editing.is_empty() {
+                    "Add Preset"
+                } else {
+                    "Save Preset"
+                },
+                p,
+                disabled,
+                cx.listener(move |t, _, _, cx| {
+                    let name = workspace_form::slug(&t.work.value("Preset name", cx));
                     let body = t.work.value("Preset text", cx);
                     let old = t.work.get("editing").to_owned();
                     if name.trim().is_empty() || body.trim().is_empty() {
@@ -91,8 +149,9 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
                             cx,
                         )
                     }
-                })),
-        )
+                }),
+            )),
+    )
 }
 fn hosts(data: &Value) -> Vec<&'static str> {
     ["github", "gitlab"]
@@ -552,16 +611,55 @@ pub(super) fn slack(t: &mut Desktop, id: &str, channel: &Value, p: Palette, cx: 
                     .bg(rgb(if dark { 0x202023 } else { 0xf9fafb })),
             );
     }
+    d = d.child(caption("Slack Not Connected", p));
+    if channel["enabled"] != true {
+        return d.child(caption("Slack Integration Disabled", p));
+    }
+    d=d.child(caption("Dynamic Workspace Authorization",p)).child(hint("Authorizing AgentRQ securely connects the AI agent to your Slack workspace. It will automatically provision a secure, private discussion channel and join it to sync task logs and permission approvals.",p));
     if slack_url(channel, false).is_ok() {
         let id = ws.clone();
         d = d.child(chip("Add to Slack", true, p, cx, move |t, _, cx| {
             connect_slack(t, &id, false, cx)
         }))
+    } else {
+        d = d.child(hint(SLACK_UNAVAILABLE, p));
     }
-    d.child(field_row(t,"Channel ID","",1,p,cx)).child(field_row(t,"Channel name","",1,p,cx)).child(chip("Link channel",false,p,cx,move|t,_,cx|{
-        let payload=json!({"channelName":t.work.value("Channel name",cx),"channelId":t.work.value("Channel ID",cx)});
-        t.save(call!(r::put_workspaces_id_slack(&ws,&Default::default()).json(&payload)),saved,cx)
-    }))
+    let manual = t.work.enabled("manual", false);
+    d = d.child(
+        button(
+            "manual",
+            "Advanced Option: Link Slack Channel Manually",
+            p,
+            cx,
+            move |t, _, _| t.work.set("manual", (!manual).to_string()),
+        )
+        .child(
+            text(
+                "Advanced Option: Link Slack Channel Manually",
+                12.,
+                18.,
+                p.ink,
+            )
+            .whitespace_normal(),
+        ),
+    );
+    if !manual {
+        return d;
+    }
+    d.child(hint(r#"⚠️ Note: To link an existing channel manually, the Slack app must first be authorized. Please click "Add to Slack" above to install the app."#,p))
+        .child(field_row(t,"Channel ID",string(channel,"channelId"),1,p,cx))
+        .child(field_row(t,"Channel name",string(channel,"channelName"),1,p,cx))
+        .child(Action::Primary.render("link-channel","Link Slack Channel",p,t.work.saving,cx.listener(move|t,_,_,cx|{
+            let name=t.work.value("Channel name",cx);
+            let id=t.work.value("Channel ID",cx);
+            if name.trim().is_empty() || id.trim().is_empty(){
+                t.work.error="Both Channel ID and Channel Name are required".into();
+                cx.notify();
+                return;
+            }
+            let payload=json!({"channelName":name.trim(),"channelId":id.trim()});
+            t.save(call!(r::put_workspaces_id_slack(&ws,&Default::default()).json(&payload)),|t,_,_|{t.work.clear();t.toast=Some("Slack channel assigned successfully".into())},cx)
+        })))
 }
 pub(super) fn sharing(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let mut d = column().gap(px(16.)).child(heading("Sharing", true, p));

@@ -132,10 +132,10 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let mut b = col()
         .gap(px(12.))
         .child(p.heading("Presets"))
-        .child(p.help("These are offered in every workspace."));
+        .child(p.help("Type # and a preset's name in a task or reply, and its message takes the name's place. These are offered in every workspace; where a workspace has its own preset of the same name, that one is used."));
     let mut edit = Value::Null;
     if list(&data["presets"]).is_empty() {
-        b = b.child(p.help("No presets yet."))
+        b = b.child(p.help(r#"No presets yet. Add one below, like #pull-n-push for "pull latest main, tag and push"."#))
     }
     for preset in list(&data["presets"]) {
         let name = s(&preset["name"]).to_owned();
@@ -160,44 +160,62 @@ fn presets(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         );
     }
     let editing = edit.is_object();
-    b.child(p.field("name", "Preset name", s(&edit["name"]), cx))
-        .child(p.area("body", "Body", s(&edit["body"]), cx))
-        .child(
-            row()
-                .when(editing, |d| d.child(p.choose("Cancel", "", cx)))
-                .child(p.button(
-                    if editing { "Save" } else { "Add preset" },
-                    cx,
-                    move |p, _, cx| {
-                        let Some(name) = p.required("name", cx) else {
-                            return;
-                        };
-                        let Some(body) = p.required("body", cx) else {
-                            return;
-                        };
-                        let patch = json!({"name":name.trim_start_matches('#'),"body":body});
-                        if editing {
-                            p.run(
-                                request!(
-                                    r::put_account_presets_name(
-                                        s(&edit["name"]),
-                                        &Default::default()
-                                    )
+    let name = p.field("name", "Name", s(&edit["name"]), cx);
+    let message = p.area("body", "Message", s(&edit["body"]), cx);
+    for (key, hint) in [
+        ("name", "pull-n-push"),
+        ("body", "pull latest main, tag and push"),
+    ] {
+        if p.fields[key].read(cx).placeholder.is_none() {
+            p.fields[key].update(cx, |e, _| e.placeholder = Some(hint));
+        }
+    }
+    let blank = ["body", "name"]
+        .iter()
+        .any(|key| p.fields[*key].read(cx).value().trim().is_empty());
+    b.child(p.heading(if editing {
+        format!("Edit #{}", s(&edit["name"]))
+    } else {
+        "Add a Preset".into()
+    }))
+    .child(name)
+    .child(p.help("Lowercase letters and digits joined by hyphens, like skills."))
+    .child(message)
+    .child(
+        row()
+            .when(editing, |d| d.child(p.choose("Cancel", "", cx)))
+            .child(p.action(
+                ui::forms::Action::Primary,
+                blank || p.busy,
+                if editing { "Save Preset" } else { "Add Preset" },
+                cx,
+                move |p, _, cx| {
+                    let Some(name) = p.required("name", cx) else {
+                        return;
+                    };
+                    let Some(body) = p.required("body", cx) else {
+                        return;
+                    };
+                    let patch = json!({"name":name.trim_start_matches('#'),"body":body});
+                    if editing {
+                        p.run(
+                            request!(
+                                r::put_account_presets_name(s(&edit["name"]), &Default::default())
                                     .json(&patch)
-                                ),
-                                Page::saved,
-                                cx,
-                            )
-                        } else {
-                            p.run(
-                                request!(r::post_account_presets(&Default::default()).json(&patch)),
-                                Page::saved,
-                                cx,
-                            )
-                        }
-                    },
-                )),
-        )
+                            ),
+                            Page::saved,
+                            cx,
+                        )
+                    } else {
+                        p.run(
+                            request!(r::post_account_presets(&Default::default()).json(&patch)),
+                            Page::saved,
+                            cx,
+                        )
+                    }
+                },
+            )),
+    )
 }
 fn connections(p: &Page, cx: &Ctx<Page>) -> View {
     let mut body = col()
