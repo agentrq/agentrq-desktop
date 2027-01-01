@@ -690,62 +690,204 @@ fn pano_formats_the_selection_and_reloads_the_saved_draft(cx: &mut TestAppContex
 
 #[gpui::test]
 fn queue_step_survives_refresh_or_shows_the_refusal(cx: &mut TestAppContext) {
+    for workspace in [true, false] {
+        for keyboard in [false, true] {
+            for denied in [false, true] {
+                let h = Harness::new();
+                h.mode(Choices);
+                let mut board = h.board().unwrap();
+                board.tasks[1].order = 10.;
+                let path = if workspace {
+                    h.mode(Changed);
+                    "/workspaces/w1?filter=notstarted"
+                } else {
+                    "/tasks/notstarted"
+                };
+                let (app, win, rx) = h.open(cx, path, board);
+                win.simulate_resize(gpui::size(px(420.), px(840.)));
+                h.settle(&app, win, &rx);
+                if keyboard {
+                    let tree = opener_tree(win);
+                    assert!(focus(win, &tree, "1 North"), "{:?}", names(&tree, path));
+                    win.simulate_keystrokes("tab");
+                    let tree = opener_tree(win);
+                    assert_eq!(
+                        tree["nodes"][tree["gpui_focus"].as_str().unwrap()]["aria"]["label"],
+                        "Task actions"
+                    );
+                    activate(win, 1);
+                } else {
+                    let mut center = win.debug_bounds("Task actions").unwrap().center();
+                    center.y = win.debug_bounds("1 North").unwrap().center().y;
+                    win.simulate_mouse_move(center, None, Default::default());
+                    opener_tree(win);
+                    win.simulate_click(center, Default::default());
+                }
+                h.mode(Choices);
+                let from = h.count();
+                if denied {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                }
+                pick_button(
+                    win,
+                    if workspace { "Move Down" } else { "Move down" },
+                    keyboard,
+                );
+                h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                let call = calls
+                    .iter()
+                    .find(|r| r.target.ends_with("/tasks/t1/order"))
+                    .expect("reorder");
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&call.body).unwrap()["order"]["value"],
+                    11.
+                );
+                if denied {
+                    let toast = win.update(|_, cx| app.read(cx).toast.clone());
+                    assert!(
+                        toast.as_ref().is_some_and(|t| t.contains("Access denied")),
+                        "{toast:?}"
+                    );
+                }
+                h.mode(Choices);
+                deliver(&app, win, Update::Board(h.board().unwrap()));
+                h.settle(&app, win, &rx);
+                assert_eq!(
+                    win.update(|_, cx| app.read(cx).board.tasks[0].order),
+                    if denied { 0. } else { 11. }
+                );
+                win.update(|w, _| w.remove_window());
+            }
+        }
+    }
+}
+#[gpui::test]
+fn question_choices_keep_their_types_and_allow_retry(cx: &mut TestAppContext) {
     for keyboard in [false, true] {
-        for denied in [false, true] {
+        for (mode, button, action) in [
+            ("form", "Submit", "accept"),
+            ("form", "Decline", "decline"),
+            ("url", "I'm Done", "accept"),
+            ("url", "Cancel", "cancel"),
+        ] {
             let h = Harness::new();
             h.mode(Choices);
-            let mut board = h.board().unwrap();
-            board.tasks[1].order = 10.;
-            let (app, win, rx) = h.open(cx, "/tasks/notstarted", board);
-            win.simulate_resize(gpui::size(px(420.), px(840.)));
+            let path = format!("/workspaces/w1/tasks/{mode}");
+            let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(420.), px(1250.)));
             h.settle(&app, win, &rx);
-            if keyboard {
-                let tree = opener_tree(win);
-                assert!(focus(win, &tree, "1 North"));
-                win.simulate_keystrokes("tab");
-                let tree = opener_tree(win);
-                assert_eq!(
-                    tree["nodes"][tree["gpui_focus"].as_str().unwrap()]["aria"]["label"],
-                    "Task actions"
-                );
-                activate(win, 1);
-            } else {
-                let mut center = win.debug_bounds("Task actions").unwrap().center();
-                center.y = win.debug_bounds("1 North").unwrap().center().y;
-                win.simulate_mouse_move(center, None, Default::default());
-                opener_tree(win);
-                win.simulate_click(center, Default::default());
+            if button == "Submit" {
+                for name in [
+                    "Matt", "Gloss", "Medium", "Large", "Binding", "Cover", "Yes",
+                ] {
+                    pick_button(win, name, keyboard);
+                    let tree = h.settle(&app, win, &rx);
+                    assert!(
+                        nodes(&tree).any(|n| n["label"] == name && n["toggled"] == "True"),
+                        "{name}"
+                    );
+                }
             }
-            let from = h.count();
-            if denied {
-                *h.state.lock().unwrap() = (Forbidden, true);
+            for rejected in [true, false] {
+                if rejected {
+                    *h.state.lock().unwrap() = (Forbidden, true);
+                } else {
+                    h.mode(Choices);
+                }
+                let from = h.count();
+                pick_button(win, button, keyboard);
+                let tree = h.settle(&app, win, &rx);
+                let calls = writes(&h, from);
+                let call = calls
+                    .iter()
+                    .find(|r| r.target.ends_with(&format!("/tasks/{mode}/elicitation")))
+                    .expect(button);
+                let body: Value = serde_json::from_slice(&call.body).unwrap();
+                assert_eq!(body["requestId"], "choice");
+                assert_eq!(body["action"], action);
+                if button == "Submit" {
+                    assert_eq!(
+                        body["content"],
+                        json!({"paper":"Gloss","size":"l","extras":["b","c"],"delivery":true})
+                    );
+                } else {
+                    assert!(body["content"].is_null());
+                }
+                if rejected {
+                    assert!(nodes(&tree).any(|n| n["label"] == button));
+                    assert!(win.update(|_, cx| {
+                        app.read(cx)
+                            .toast
+                            .as_ref()
+                            .is_some_and(|s| s.contains("Access denied"))
+                    }));
+                }
             }
-            pick_button(win, "Move down", keyboard);
-            h.settle(&app, win, &rx);
-            let calls = writes(&h, from);
-            let call = calls
-                .iter()
-                .find(|r| r.target.ends_with("/tasks/t1/order"))
-                .expect("reorder");
-            assert_eq!(
-                serde_json::from_slice::<Value>(&call.body).unwrap()["order"]["value"],
-                11.
-            );
-            if denied {
-                let toast = win.update(|_, cx| app.read(cx).toast.clone());
-                assert!(
-                    toast.as_ref().is_some_and(|t| t.contains("Access denied")),
-                    "{toast:?}"
-                );
-            }
-            h.mode(Choices);
-            deliver(&app, win, Update::Board(h.board().unwrap()));
-            h.settle(&app, win, &rx);
-            assert_eq!(
-                win.update(|_, cx| app.read(cx).board.tasks[0].order),
-                if denied { 0. } else { 11. }
-            );
             win.update(|w, _| w.remove_window());
+            let (app, win, rx) = h.open(cx, &path, h.board().unwrap());
+            let tree = h.settle(&app, win, &rx);
+            assert!(!nodes(&tree).any(|n| n["label"] == button));
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn narrow_row_edit_and_delete_target_the_same_task(cx: &mut TestAppContext) {
+    for keyboard in [false, true] {
+        for (path, edit, delete) in [
+            ("/tasks/notstarted", "Edit", "Delete…"),
+            ("/workspaces/w1", "Edit Task", "Delete Task"),
+        ] {
+            let h = Harness::new();
+            for action in [edit, delete] {
+                h.mode(Choices);
+                let mut board = h.board().unwrap();
+                board.tasks.truncate(1);
+                let (app, win, rx) = h.open(cx, path, board);
+                win.simulate_resize(gpui::size(px(420.), px(840.)));
+                h.settle(&app, win, &rx);
+                open_menu(win, "Task actions", keyboard);
+                pick_button(win, action, keyboard);
+                h.settle(&app, win, &rx);
+                if action == edit {
+                    assert_eq!(
+                        win.update(|_, cx| app.read(cx).path.clone()),
+                        "/workspaces/w1/tasks/t1/edit"
+                    );
+                } else {
+                    for denied in [true, false] {
+                        if denied {
+                            *h.state.lock().unwrap() = (Forbidden, true);
+                        } else {
+                            h.mode(Choices);
+                            open_menu(win, "Task actions", keyboard);
+                            pick_button(win, delete, keyboard);
+                        }
+                        let from = h.count();
+                        activate_named(win, "Delete");
+                        h.settle(&app, win, &rx);
+                        let calls = writes(&h, from);
+                        assert!(calls.iter().any(|r| r.method == "DELETE"
+                            && r.target.ends_with("/workspaces/w1/tasks/t1")));
+                        if denied {
+                            assert!(win.update(|_, cx| {
+                                app.read(cx)
+                                    .toast
+                                    .as_ref()
+                                    .is_some_and(|s| s.contains("Access denied"))
+                            }));
+                        }
+                        h.mode(Choices);
+                        assert_eq!(
+                            h.board().unwrap().tasks.iter().any(|t| t.key.id == "t1"),
+                            denied
+                        );
+                    }
+                }
+                win.update(|w, _| w.remove_window());
+            }
         }
     }
 }

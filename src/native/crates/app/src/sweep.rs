@@ -157,7 +157,24 @@ impl Data {
             "workspaces/branch/agent" | "workspaces/w2/agent" if state == Choices => {
                 json!({"session":{"id":"replacement","status":"running"}})
             }
-            "workspaces/w1/tasks/card/a2ui/actions" if state == Choices => {
+            "workspaces/w1/tasks/form" | "workspaces/w1/tasks/url" if state == Choices => {
+                let mode = path.rsplit('/').next().unwrap();
+                let response = self.card_answer.lock().unwrap();
+                let meta = json!({"type":"elicitation_request","mode":mode,"requestId":"choice",
+                "status":response["action"].as_str().unwrap_or("pending"),"content":response["content"],
+                "requestedSchema":{"properties":{
+                  "paper":{"enum":["Matt","Gloss"]},
+                  "size":{"oneOf":[{"const":"m","title":"Medium"},{"const":"l","title":"Large"}]},
+                  "extras":{"type":"array","items":{"anyOf":[{"const":"b","title":"Binding"},{"const":"c","title":"Cover"}]}},
+                  "delivery":{"type":"boolean","title":"Deliver"}
+                }}});
+                json!({"task":{"id":mode,"workspaceId":"w1","status":"ongoing","messages":[{"id":"question","sender":"agent","text":"Print options","metadata":meta}]}})
+            }
+            "workspaces/w1/tasks/form/elicitation"
+            | "workspaces/w1/tasks/url/elicitation"
+            | "workspaces/w1/tasks/card/a2ui/actions"
+                if state == Choices =>
+            {
                 *self.card_answer.lock().unwrap() = serde_json::from_slice(&req.body).unwrap();
                 json!({})
             }
@@ -176,6 +193,10 @@ impl Data {
                     .unwrap()
                     .extend(body["task"].as_object().unwrap().clone());
                 row.clone()
+            }
+            "workspaces/w1/tasks/t1" if state == Choices && req.method == "DELETE" => {
+                self.detail.lock().unwrap()["deleted"] = json!(true);
+                json!({})
             }
             "workspaces/w1/tasks/t1" if state == Choices => self.detail.lock().unwrap().clone(),
             "workspaces/w1/tasks/t1/workspace" | "workspaces/w1/tasks/t1/order"
@@ -225,6 +246,9 @@ impl Data {
                     if let Some(value) = detail["task"].get(key) {
                         data["tasks"][0][key] = value.clone();
                     }
+                }
+                if detail["deleted"] == true {
+                    data["tasks"].as_array_mut().unwrap().remove(0);
                 }
                 data
             }
@@ -663,6 +687,20 @@ impl Data {
             }
             "pano/w1" | "teams/sample/pano/sample" => {
                 json!({"doc":{"id":"w1","title":"One","markdown":"Body"}})
+            }
+            "workspaces/w1/tasks"
+                if state == Changed && req.target.contains("status=notstarted") =>
+            {
+                let mut rows: Value = serde_json::from_str(&self.tasks).unwrap();
+                rows["tasks"][1]["sortOrder"] = json!(10);
+                rows["tasks"][0]["sortOrder"] =
+                    self.detail.lock().unwrap()["task"]["sortOrder"].clone();
+                rows
+            }
+            "workspaces/w1/tasks"
+                if state == Choices && self.detail.lock().unwrap()["deleted"] == true =>
+            {
+                json!({"tasks":[]})
             }
             // Repeat t1 across status reads as if it changed lanes mid-fetch.
             "teams/sample/tasks" if state == Choices => json!({"tasks":[
