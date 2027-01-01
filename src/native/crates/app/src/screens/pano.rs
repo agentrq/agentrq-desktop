@@ -4,6 +4,8 @@
 
 //! V021. Personal notes, paper filters and supervisor chat.
 use super::*;
+#[path = "pano_paper.rs"]
+pub(super) mod paper_card;
 pub(super) const PANO_DELETE: &str = r#"<path stroke-width="1.75" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/>"#;
 pub(super) const PANO_TASK: &str = r#"<path stroke-width="1.75" d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2m-6 9 2 2 4-4"/>"#;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -745,7 +747,7 @@ impl Desktop {
             let edit = edit.clone();
             let doc = doc.clone();
             foot = foot.child(
-                button(format!("{label}{id}"), label, p, cx, move |t, w, cx| {
+                paper_card::link(format!("{label}{id}"), label, cx, move |t, w, cx| {
                     let doc = doc.clone();
                     match label {
                         "Edit" => t.visit(edit.clone()),
@@ -763,21 +765,34 @@ impl Desktop {
                     }
                 })
                 .p(px(4.))
+                .rounded(px(2.))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(label.into(), p)).into())
+                .when_else(
+                    label == "Make it a task" && self.pages.notes.making_task,
+                    |d| d.opacity(0.4).tab_stop(false).cursor_default(),
+                    |d| d.opacity(0.6).hover(|d| d.opacity(1.).bg(rgba(0x0000001a))),
+                )
                 .child(icon(svg, 16., color.muted())),
             )
         }
-        sheet(color)
-            .h(px(288.))
-            .child(
-                button(format!("open-{id}"), "Open note", p, cx, move |t, _, _| {
-                    t.visit(path.clone())
-                })
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(paper_body(doc, false, p, cx)),
-            )
-            .child(foot)
+        paper_card::card(
+            &id,
+            color,
+            self.dark,
+            column()
+                .size_full()
+                .child(
+                    paper_card::link(format!("open-{id}"), "Open note", cx, move |t, _, _| {
+                        t.visit(path.clone())
+                    })
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(paper_body(doc, false, p, cx)),
+                )
+                .child(foot),
+            self.popup.is_none() && self.commands.is_none(),
+        )
     }
     fn send_note_chat(&mut self, cx: &mut Cx) {
         let notes = &mut self.pages.notes;
@@ -1035,8 +1050,9 @@ impl Desktop {
                 (s.name, s.label, Some(s.dot))
             };
             let selected = id == color;
+            let dark = self.dark;
             pills = pills.child(
-                button(("filter", i), label, p, cx, move |t, _, _| {
+                paper_card::link(("filter", i), label, cx, move |t, _, _| {
                     let c = &mut t.pages.notes.color;
                     *c = if c == id { String::new() } else { id.into() }
                 })
@@ -1044,15 +1060,18 @@ impl Desktop {
                 .h(px(26.5))
                 .gap(px(6.))
                 .border_1()
-                .border_color(rgb(if selected { 0xd97706 } else { p.rail }))
                 .rounded_full()
-                .bg(rgb(if selected {
-                    0xd97706
-                } else if self.dark {
-                    p.hover
-                } else {
-                    p.stage
-                }))
+                .when(selected, |d| {
+                    d.border_color(rgb(0xd97706)).bg(rgb(0xd97706))
+                })
+                .when(!selected && i == 0, |d| {
+                    d.bg(rgb(if dark { 0x27272a } else { 0xe7e5e4 }))
+                })
+                .when(!selected && i != 0, |d| {
+                    d.bg(rgba(if dark { 0x27272acc } else { 0xffffffff }))
+                        .border_color(rgb(if dark { 0x3f3f46 } else { 0xe7e5e4 }))
+                        .hover(move |d| d.border_color(rgb(if dark { 0x52525c } else { 0xd6d3d1 })))
+                })
                 .children(dot.map(|v| swatch(v, 10.)))
                 .child(
                     text(label, 11., 16., if selected { 0xffffff } else { p.button })
@@ -1167,18 +1186,24 @@ impl Desktop {
                 .bg(rgb(if dark { p.hover } else { 0xf3f4f6 }));
             for s in PAPERS {
                 palette = palette.child(
-                    button(s.name, s.label, p, cx, move |t, _, _| {
-                        t.visit(format!("/pano/new?color={}", s.name))
-                    })
+                    paper_card::link(
+                        s.name,
+                        format!("New {} note", s.label),
+                        cx,
+                        move |t, _, _| t.visit(format!("/pano/new?color={}", s.name)),
+                    )
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip(s.label.into(), p)).into())
+                    .group("new-paper")
                     .child(
                         swatch(s.swatch, 20.)
+                            .group_hover("new-paper", |d| d.size(px(22.)).m(px(-1.)))
                             .border_1()
                             .border_color(rgba(0x00000019)),
                     ),
                 )
             }
             let new=column().bg(rgba(if dark {0x18181b99} else {0xffffff99})).flex_1().min_w_0().items_center().justify_center().gap(px(12.)).px(px(20.)).h(px(if size<640.{192.}else{288.})).relative().child(ui::rows::dashed_outline(p.rail,6.)).rounded(px(6.))
- .child(button("new-note","New note",p,cx,|t,_,_|t.visit("/pano/new".into())).flex_col().gap(px(12.)).child(row().size(px(48.)).justify_center().rounded(px(12.)).bg(rgb(0xffdcb5)).child(icon(PLUS,24.,0x7a3d06))).child(text("New note",16.,24.,p.button).font_weight(FontWeight::BLACK)))
+ .child(paper_card::link("new-note","New note",cx,|t,_,_|t.visit("/pano/new".into())).flex_col().gap(px(12.)).group("new-note").child(row().size(px(48.)).group_hover("new-note",|d|d.size(px(50.)).m(px(-1.))).justify_center().rounded(px(12.)).bg(rgb(0xffdcb5)).child(icon(PLUS,24.,0x7a3d06))).child(text("New note",16.,24.,p.button).font_weight(FontWeight::BLACK)))
  .child(text(if n.docs.is_empty(){"Nothing on the Pano yet. Agents post here with the pano tool, or write the first note."}else{"Pick its paper, or press N"},11.,16.5,p.quiet).text_center()).child(palette);
             let empty = !n.docs.is_empty() && shown.is_empty();
             let mut first = Some(new);

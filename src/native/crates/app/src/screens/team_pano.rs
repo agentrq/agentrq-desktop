@@ -99,10 +99,9 @@ impl Desktop {
                 let target = format!("{route}/{id}");
                 let color = paper(d.color.as_deref().unwrap_or_default());
                 let name = owner(&self.board, d);
-                let link = button(
+                let link = paper_card::link(
                     target.clone(),
                     d.title.clone().unwrap_or_default(),
-                    p,
                     cx,
                     move |t, _, _| t.visit(target.clone()),
                 )
@@ -133,7 +132,13 @@ impl Desktop {
                                 .truncate(),
                         ),
                 );
-                Some(sheet(color).h(px(288.)).child(link))
+                Some(paper_card::card(
+                    id,
+                    color,
+                    self.dark,
+                    column().size_full().child(link),
+                    self.popup.is_none() && self.commands.is_none(),
+                ))
             }));
         }
         let handle = self.scrolls.entry(route.clone()).or_default();
