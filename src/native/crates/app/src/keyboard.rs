@@ -8,7 +8,9 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct Navigation {
     layer: Option<Layer>,
-    row: Option<(String, usize, FocusHandle)>,
+    // Keyed by the item, not its position: a live update moves rows, and a
+    // key pressed next must not reach whatever took the place.
+    row: Option<(String, FocusHandle)>,
 }
 
 struct Layer {
@@ -93,11 +95,15 @@ impl Navigation {
         w.dispatch_action(Box::new(ui::scale::Reveal::default()), cx);
     }
 
-    pub(super) fn target(&self, list: &str, row: usize) -> Option<&FocusHandle> {
+    pub(super) fn target(&self, item: &str) -> Option<&FocusHandle> {
         self.row
             .as_ref()
-            .filter(|(key, i, _)| key == list && *i == row)
-            .map(|(_, _, focus)| focus)
+            .filter(|(key, _)| key == item)
+            .map(|(_, focus)| focus)
+    }
+
+    pub(super) fn keep(&mut self, item: String, focus: FocusHandle) {
+        self.row = Some((item, focus));
     }
 }
 
@@ -106,6 +112,7 @@ impl Desktop {
         &mut self,
         key: String,
         index: usize,
+        item: String,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -123,7 +130,7 @@ impl Desktop {
             }
             let focus = cx.focus_handle().tab_stop(true);
             w.focus(&focus, cx);
-            self.navigation.row = Some((key, index, focus));
+            self.navigation.keep(item, focus);
             cx.notify();
         }
     }

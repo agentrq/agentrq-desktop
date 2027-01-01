@@ -329,27 +329,27 @@ impl Desktop {
             .then(|| self.board.pages.get(filter).copied().flatten())
             .flatten();
         let count = items.len() + usize::from(next.is_some());
+        let base = format!("{}/tasks/{}", self.team(), crate::model::filter(&self.path));
         let mut stops: Vec<_> = items
             .iter()
             .enumerate()
-            .filter_map(|(index, (_, _, task))| task.map(|_| index))
+            .filter_map(|(index, (_, _, task))| task.map(|i| (index, tasks[i].key.path(&base))))
             .collect();
         let total = stops.len();
         if next.is_some() {
-            stops.push(items.len());
+            stops.push((items.len(), "next-page".into()));
         }
         let stops = std::rc::Rc::new(stops);
         let state = list_state(&mut self.lists, self.path.clone(), count);
         let list = list(
             state,
             cx.processor(move |this, index: usize, _, cx| {
-                let row_focus = this.navigation.target(&this.path, index);
                 let stops = stops.clone();
                 let navigate = cx.listener(move |t, e: &KeyDownEvent, w, cx| {
                     if e.keystroke.modifiers != gpui::Modifiers::default() {
                         return;
                     }
-                    let Ok(position) = stops.binary_search(&index) else {
+                    let Ok(position) = stops.binary_search_by_key(&index, |s| s.0) else {
                         return;
                     };
                     let row = match e.keystroke.key.as_str() {
@@ -360,7 +360,8 @@ impl Desktop {
                         _ => return,
                     };
                     if position != row {
-                        t.reveal(t.path.clone(), stops[row], w, cx);
+                        let (index, item) = stops[row].clone();
+                        t.reveal(t.path.clone(), index, item, w, cx);
                     }
                     cx.stop_propagation();
                 });
@@ -375,7 +376,7 @@ impl Desktop {
                             button("next-page", "Load More", p, cx, move |t, _, _| {
                                 t.dispatch(Command::Page(name.clone(), next.unwrap()))
                             })
-                            .when_some(row_focus, |d, h| d.track_focus(h))
+                            .when_some(this.navigation.target("next-page"), |d, h| d.track_focus(h))
                             .on_key_down(navigate)
                             .h(px(29.))
                             .border_1()
@@ -479,10 +480,13 @@ impl Desktop {
                     let swipe = task.key.clone();
                     let menu_key = task.key.clone();
                     let review = task.key.clone();
+                    let row_focus = this.navigation.target(&path).cloned();
 
                     section = section.child(
                         row()
-                            .id(("task-row", index))
+                            // Its task, so focus and a click begun on it
+                            // stay with it when the list moves.
+                            .id(gpui::SharedString::from(format!("task-row{path}")))
                             .role(Role::ListItem)
                             .aria_label(format!("{}, {}, {}", task.title, name, label(status)))
                             .aria_size_of_set(total)
@@ -494,7 +498,7 @@ impl Desktop {
                                 button(path.clone(), task.title.clone(), p, cx, move |t, _, _| {
                                     t.visit(path.clone())
                                 })
-                                .when_some(row_focus, |d, h| d.track_focus(h))
+                                .when_some(row_focus, |d, h| d.track_focus(&h))
                                 .aria_description(format!("{name}, {}", label(status)))
                                 .on_key_down(navigate)
                                 .flex_col()

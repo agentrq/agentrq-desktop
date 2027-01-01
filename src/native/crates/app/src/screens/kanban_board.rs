@@ -883,6 +883,7 @@ impl Desktop {
         };
         let lane = c.lane();
         let index = slot.1;
+        let item_key = k.path("card");
         let scope_key = format!("board/{}/{}", scope.team, scope.workspace);
         let mut item = button(
             format!("card-{}", k.id),
@@ -891,11 +892,7 @@ impl Desktop {
             cx,
             move |t, _, _| t.visit(path.clone()),
         )
-        .when_some(
-            self.navigation
-                .target(&format!("{scope_key}/{lane}"), index),
-            |d, h| d.track_focus(h),
-        )
+        .when_some(self.navigation.target(&item_key), |d, h| d.track_focus(h))
         .aria_description(format!(
             "{} card. Arrow keys navigate. Alt and arrows move the task. Shift F10 chooses a workspace.",
             LANES[lane].1
@@ -909,7 +906,11 @@ impl Desktop {
                     t.path.contains("/chat/"),
                 )
             {
-                t.reveal(format!("{scope_key}/{next}"), row, w, cx);
+                let Some(card) = t.pages.board.sorted(next).get(row).map(|c| &c.task.key) else {
+                    return;
+                };
+                let item = card.path("card");
+                t.reveal(format!("{scope_key}/{next}"), row, item, w, cx);
                 cx.stop_propagation();
             }
         }))
@@ -1108,11 +1109,15 @@ impl Desktop {
             if c.movable() {
                 let key = k.clone();
                 item = item
-                    .on_key_down(cx.listener(move |t, e: &gpui::KeyDownEvent, _, cx| {
+                    .on_key_down(cx.listener(move |t, e: &gpui::KeyDownEvent, w, cx| {
                         if e.keystroke.modifiers.alt
                             && let Some(action) = t.pages.board.step(&key, &e.keystroke.key)
                         {
                             cx.stop_propagation();
+                            // Focus goes with the card into its new lane.
+                            if let Some(focus) = w.focused(cx) {
+                                t.navigation.keep(key.path("card"), focus);
+                            }
                             t.change_card(key.clone(), action, cx);
                         }
                     }))

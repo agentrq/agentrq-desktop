@@ -552,3 +552,74 @@ fn event_dialog_returns_to_new_event(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert_eq!(focused_label(cx), "New event");
 }
+
+fn ongoing(id: &str, order: f64) -> Task {
+    Task {
+        title: id.into(),
+        status: "ongoing".into(),
+        key: Key {
+            space: "w0".into(),
+            id: id.into(),
+        },
+        order,
+        ..Default::default()
+    }
+}
+
+#[gpui::test]
+fn keyboard_focus_stays_on_its_task_when_one_arrives_above(cx: &mut TestAppContext) {
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut desktop = Desktop::new("/tasks/active".into(), true, false);
+        desktop.board.tasks = (0..5)
+            .map(|i| ongoing(&format!("Task {i}"), i as f64))
+            .collect();
+        desktop
+    });
+    cx.simulate_resize(size(px(460.), px(640.)));
+    cx.simulate_accessibility_activation();
+    tree(cx);
+    cx.simulate_keystrokes("tab tab tab tab down down");
+    assert_eq!(focused_label(cx), "Task 2");
+    cx.update(|_, cx| {
+        app.update(cx, |t, cx| {
+            t.board.tasks.push(ongoing("New", -1.));
+            cx.notify()
+        })
+    });
+    assert_eq!(focused_label(cx), "Task 2");
+    // A row reached by Tab follows its task too.
+    cx.simulate_keystrokes("tab shift-tab");
+    cx.update(|_, cx| {
+        app.update(cx, |t, cx| {
+            t.board.tasks.push(ongoing("Newer", -2.));
+            cx.notify()
+        })
+    });
+    assert_eq!(focused_label(cx), "Task 2");
+}
+
+#[gpui::test]
+fn alt_arrows_keep_moving_the_card_that_was_moved(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| {
+        let mut desktop = Desktop::new("/kanban".into(), true, false);
+        desktop.board.tasks = vec![ongoing("First", 0.), ongoing("Second", 1.)];
+        desktop
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.simulate_accessibility_activation();
+    tree(cx);
+    for _ in 0..80 {
+        cx.simulate_keystrokes("tab");
+        if focused_label(cx) == "First" {
+            break;
+        }
+    }
+    cx.simulate_keystrokes("down up");
+    assert_eq!(focused_label(cx), "First");
+    cx.simulate_keystrokes("alt-right");
+    assert_eq!(focused_label(cx), "First");
+    cx.simulate_keystrokes("alt-right");
+    assert_eq!(focused_label(cx), "First");
+    let tree = tree(cx).to_string();
+    assert!(tree.contains("Ongoing, 1"), "the other card stayed");
+}
