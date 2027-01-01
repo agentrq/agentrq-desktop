@@ -408,3 +408,5 @@ action!(
 );
 action!(session_restart, post_sessions_id_restart("s",&TerminalSize{cols:Some(90),rows:Some(30),..Default::default()}), "POST", "sessions/s/restart", {"cols":90,"rows":30}, {"session":{"id":"next"}});
 action!(session_terminal, post_sessions_id_terminal_ticket("s"), "POST", "sessions/s/terminal/ticket", null, {"ticket":"single-use","expiresIn":10});
+
+mod automation;
