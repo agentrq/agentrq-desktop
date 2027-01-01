@@ -139,23 +139,200 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
     }
     d
 }
+const SLACK_UNAVAILABLE: &str = "Slack is not available on this server right now.";
+const NO_FILE_SCOPE: &str =
+    "This server cannot ask Slack to read files right now. Try again in a few minutes.";
+
+fn slack_url(channel: &Value, files: bool) -> Result<&str, &'static str> {
+    let url = string(channel, "authUrl");
+    if !url.starts_with("https://") {
+        return Err(SLACK_UNAVAILABLE);
+    }
+    if files && !decode(url).contains("files:read") {
+        return Err(NO_FILE_SCOPE);
+    }
+    Ok(url)
+}
+
+fn connect_slack(t: &mut Desktop, id: &str, files: bool, cx: &mut Cx) {
+    // OAuth URLs expire and are single use. Recheck the grant at click time.
+    t.save(
+        call!(r::get_workspaces_id(id)),
+        move |t, data, cx| match slack_url(&data["workspace"]["slack"], files) {
+            Ok(url) => t.open_account_page(url.into(), cx),
+            Err(message) => t.toast = Some(message.into()),
+        },
+        cx,
+    )
+}
+
+#[test]
+fn slack_requires_a_fresh_file_grant() {
+    for scope in ["files:read", "files%3Aread", "files%3aread"] {
+        let url = format!("https://slack.com/oauth?scope=chat:write,{scope}");
+        assert_eq!(slack_url(&json!({"authUrl":url}), true), Ok(url.as_str()));
+    }
+    let limited = json!({"authUrl":"https://slack.com/oauth?scope=chat:write"});
+    assert!(slack_url(&limited, false).is_ok());
+    assert_eq!(slack_url(&limited, true), Err(NO_FILE_SCOPE));
+    assert_eq!(slack_url(&Value::Null, true), Err(SLACK_UNAVAILABLE));
+    assert_eq!(
+        slack_url(&json!({"authUrl":"http://example.org/files:read"}), true),
+        Err(SLACK_UNAVAILABLE)
+    );
+}
+
 pub(super) fn slack(t: &mut Desktop, id: &str, channel: &Value, p: Palette, cx: &mut Cx) -> Div {
     let ws = id.to_owned();
-    let mut d = column().gap(px(16.)).child(heading("Slack", true, p));
-    if !string(channel, "channelId").is_empty() {
+    let dark = t.dark;
+    let logo = row()
+        .size(px(54.))
+        .flex_none()
+        .justify_center()
+        .border_1()
+        .rounded(px(4.))
+        .shadow(ui::theme::shadow_sm())
+        .border_color(rgb(if dark { 0x333337 } else { 0xf3f4f6 }))
+        .bg(rgb(if dark { 0x27272a } else { 0xf9fafb }))
+        .child(icon(ui::icons::SLACK, 32., 0x101828));
+    let description = text(
+        "Provision or assign a dedicated channel to sync conversations with your agent.",
+        11.,
+        16.5,
+        p.quiet,
+    )
+    .font_weight(FontWeight::MEDIUM)
+    .whitespace_normal();
+    let mut d = column().gap(px(24.)).child(
+        row().gap(px(16.)).child(logo).child(
+            column()
+                .flex_1()
+                .min_w_0()
+                .child(text("Slack Connection", 16., 24., p.ink).font_weight(FontWeight::BOLD))
+                .child(description),
+        ),
+    );
+    if channel["installed"] == true {
+        let mut buttons = if t.work.narrow {
+            column().w_full()
+        } else {
+            row().flex_wrap()
+        };
+        buttons = buttons.gap(px(8.));
+        for (files, name) in [(true, "Add to Slack again"), (false, "Disconnect Channel")] {
+            if files && slack_url(channel, true).is_err() {
+                continue;
+            }
+            let id = ws.clone();
+            let (border, ink) = match (files, dark) {
+                (true, true) => (0x3f3f46, 0xf4f4f5),
+                (true, false) => (0xe5e7eb, 0x1f2937),
+                (false, true) => (0x541b20, 0xff6467),
+                (false, false) => (0xfecaca, 0xe7000b),
+            };
+            buttons = buttons.child(
+                button(name, name, p, cx, move |t, _, cx| {
+                    if files {
+                        connect_slack(t, &id, true, cx)
+                    } else {
+                        t.save(
+                            call!(r::delete_workspaces_id_slack(&id)),
+                            |t, _, _| t.toast = Some("Slack channel unlinked successfully".into()),
+                            cx,
+                        )
+                    }
+                })
+                .justify_center()
+                .h(px(38.))
+                .px(px(if files { 20. } else { 19.5 }))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(border))
+                .bg(rgb(if dark { 0x18181b } else { 0xffffff }))
+                .child(ui::rows::tracked(
+                    &name.to_uppercase(),
+                    11.,
+                    1.1,
+                    ink,
+                    FontWeight::BLACK,
+                )),
+            );
+        }
+        let status = row()
+            .h(px(16.))
+            .gap(px(12.))
+            .child(div().size(px(10.)).rounded_full().bg(rgb(0x00c950)))
+            .child(ui::rows::tracked(
+                "LINKED TO SLACK",
+                12.,
+                0.6,
+                if dark { 0x05df72 } else { 0x016630 },
+                FontWeight::BOLD,
+            ));
+        let mut details = if t.work.narrow {
+            column()
+        } else {
+            row().items_start()
+        };
+        for (label, value) in [
+            (
+                "SLACK CHANNEL",
+                format!("#{}", string(channel, "channelName")),
+            ),
+            ("CHANNEL ID", string(channel, "channelId").into()),
+            (
+                "PROVISION TYPE",
+                if channel["autoCreated"] == true {
+                    "AUTO-CREATED PRIVATE CHANNEL"
+                } else {
+                    "MANUALLY LINKED CHANNEL"
+                }
+                .into(),
+            ),
+        ] {
+            details = details.child(
+                column()
+                    .when(!t.work.narrow, |d| d.flex_1())
+                    .gap(px(4.))
+                    .child(ui::rows::tracked(label, 9., 0.9, p.muted, FontWeight::BOLD))
+                    .child(
+                        text(value, 12., 16., p.button)
+                            .font_weight(FontWeight::BOLD)
+                            .when(label != "PROVISION TYPE", |d| {
+                                d.font_family(ui::fonts::system_mono())
+                            }),
+                    ),
+            );
+        }
         return d
-            .child(caption(format!("#{}", string(channel, "channelName")), p))
-            .child(confirm(t, "slack", "Disconnect", p, cx, move |t, cx| {
-                t.save(call!(r::delete_workspaces_id_slack(&ws)), saved, cx)
-            }));
+            .child(
+                row()
+                    .flex_wrap()
+                    .justify_between()
+                    .p(px(24.))
+                    .gap(px(24.))
+                    .border_1()
+                    .border_color(rgb(if dark { 0x152f22 } else { 0xdcfce7 }))
+                    .rounded(px(4.))
+                    .bg(rgb(if dark { 0x171b1a } else { 0xfcfffd }))
+                    .shadow(ui::theme::shadow_sm())
+                    .child(status)
+                    .child(buttons),
+            )
+            .child(
+                details
+                    .p(px(24.))
+                    .gap(px(24.))
+                    .border_1()
+                    .rounded(px(4.))
+                    .border_color(rgb(p.line))
+                    .bg(rgb(if dark { 0x202023 } else { 0xf9fafb })),
+            );
     }
-    if let Some(url) = channel["authUrl"]
-        .as_str()
-        .filter(|s| s.starts_with("https://"))
-        .map(str::to_owned)
-    {
-        d = d.child(chip("Connect", true, p, cx, move |t, _, cx| {
-            t.open_account_page(url.clone(), cx)
+    if slack_url(channel, false).is_ok() {
+        let id = ws.clone();
+        d = d.child(chip("Add to Slack", true, p, cx, move |t, _, cx| {
+            connect_slack(t, &id, false, cx)
         }))
     }
     d.child(field_row(t,"Channel ID","",1,p,cx)).child(field_row(t,"Channel name","",1,p,cx)).child(chip("Link channel",false,p,cx,move|t,_,cx|{

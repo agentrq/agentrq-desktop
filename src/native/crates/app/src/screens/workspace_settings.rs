@@ -704,7 +704,7 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
     let first = t.work.features.is_none();
     let key = id.to_owned();
     let name = tab.to_owned();
-    let demo = json!({"workspace":{"id":id,"name":"Observatory","forkOfId":t.board.space(id).map(|s|s.parent.clone())},
+    let demo = json!({"workspace":{"id":id,"name":"Observatory","slack":{"enabled":true,"installed":true,"channelName":"observatory","channelId":"C0123456789","authUrl":"https://slack.com/oauth/v2/authorize?scope=files%3Aread"},"forkOfId":t.board.space(id).map(|s|s.parent.clone())},
         "extra":{"presets":[{"name":"summary","body":"Summarize the observation."}],"teams":[{"id":"t0","name":"Sky survey"}],"events":["task.created","task.updated"]},"device":{}});
     let Some(data) = t.load(
         demo,
