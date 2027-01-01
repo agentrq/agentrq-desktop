@@ -7,9 +7,8 @@ previews and the side panel browser use embedded web content.
 ## Install
 
 Builds are on the [releases](https://github.com/agentrq/agentrq-desktop/releases)
-page, named `AgentRQ-Tauri-<version>-<arch>.<ext>`. The install scripts
-below pick the right one, check it against the SHA-256 GitHub records for it,
-and install it. The historical file names keep existing installers and updates working.
+page, one file per system and processor. The install scripts below pick the
+right one, check it against the SHA-256 GitHub records for it, and install it.
 The AppImage, macOS and Windows packages check for signed updates at launch
 and every 15 minutes. Choose Install to download and apply one. For Debian
 packages, install the newer .deb with your package manager.
@@ -61,7 +60,7 @@ Or, on Debian and Ubuntu, install the `.deb`, which also pulls in its
 dependencies:
 
 ```sh
-sudo apt install ./AgentRQ-Tauri-<version>-x64.deb
+sudo apt install ./<downloaded file>.deb
 ```
 
 On v0.38.0, the Debian package can offer an AppImage update that it cannot
@@ -84,7 +83,7 @@ irm https://raw.githubusercontent.com/agentrq/agentrq-desktop/main/install.ps1 |
 Run the same command again to update. If the app is running, set
 `$env:AGENTRQ_QUIT = '1'` first to have the script close it.
 
-Or download `AgentRQ-Tauri-<version>-x64.exe` and run it. Either way it
+Or download the `.exe` from the release and run it. Either way it
 installs for the current user only, so it needs no administrator rights, and
 adds a Start menu entry. If SmartScreen warns about an unrecognised app, choose **More info** →
 **Run anyway**. Uninstall it from **Settings → Apps**.
@@ -115,7 +114,7 @@ To go back, quit AgentRQ and install the last known good version from
 version option above. If the installer refuses a downgrade, remove the
 application first and retain its data. The previous version reads its own
 profiles and sessions. Expired sessions require sign-in. New local changes
-do not sync back. The previous Tauri app downloads the newer release by itself
+do not sync back. The previous app downloads the newer release by itself
 and installs it when you quit, so going back to it lasts only until then.
 
 ## Build from source
