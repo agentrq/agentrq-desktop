@@ -111,7 +111,7 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
     if p.mode != "link" {
         return b.child(secondary(p, "+ Add a link", "link", cx));
     }
-    b.child(p.field("url","URL","",cx)).child(p.field("doc","Or Pano document ID","",cx)).child(p.field("link_title","Title","",cx)).child(row().child(p.choose("Cancel","",cx)).child(p.button("Add",cx,move|p,_,cx|{
+    col().gap(px(12.)).child(p.field("url","URL","",cx)).child(p.field("doc","Or Pano document ID","",cx)).child(p.field("link_title","Title","",cx)).child(row().child(p.choose("Cancel","",cx)).child(p.button("Add",cx,move|p,_,cx|{
     let body=json!({"url":p.value("url",cx),"docId":p.value("doc",cx),"title":p.value("link_title",cx)});
     let team=p.segment(2);
     if issue{p.run(request!(r::post_teams_team_issues_id_links(&team,s(&p.data["detail"]["issue"]["id"]),&Default::default()).json(&body)),Page::saved,cx)}
@@ -185,12 +185,20 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             .child(p.help("This milestone was deleted. Your draft is still here."))
             .child(p.field("name", "Name", "", cx))
             .child(p.area("description", "Description", "", cx))
-            .child(p.field("targetDate", "Target date", "", cx))
+            .child(day_field(p, "targetDate", "Target date", "", cx))
             .child(p.choose("Discard draft", "", cx));
     }
-    b.child(p.field("name", "Name", s(&editing["name"]), cx))
+    col()
+        .gap(px(12.))
+        .child(p.field("name", "Name", s(&editing["name"]), cx))
         .child(p.area("description", "Description", s(&editing["description"]), cx))
-        .child(p.field("targetDate", "Target date", s(&editing["targetDate"]), cx))
+        .child(day_field(
+            p,
+            "targetDate",
+            "Target date",
+            s(&editing["targetDate"]),
+            cx,
+        ))
         .child(row().child(p.choose("Cancel", "", cx)).child(p.button(
             "Save milestone",
             cx,
@@ -464,67 +472,97 @@ fn filter_choice(
     options: Vec<(String, String)>,
     cx: &Ctx<Page>,
 ) -> View {
-    let value = p.choices.get(key).map_or("", String::as_str);
+    choice(p, key, "", options, cx)
+}
+pub(super) fn choice(
+    p: &Page,
+    key: &'static str,
+    default: &str,
+    options: Vec<(String, String)>,
+    cx: &Ctx<Page>,
+) -> View {
+    let value = p.choices.get(key).map_or(default, String::as_str);
+    let prior = value.to_string();
+    let fallback = (prior.clone(), prior.clone());
     let current = options
         .iter()
         .find(|(id, _)| id == value)
-        .unwrap_or(&options[0]);
+        .or_else(|| options.first().filter(|_| value.is_empty()))
+        .unwrap_or(&fallback);
     let open = p.choices.get("menu").is_some_and(|m| m == key);
-    let mut menu = col().child(
-        control(p, key, current.1.clone(), cx, move |p, _| {
-            if open {
+    let blockers = if key == "filter:priority" { 3 } else { 0 };
+    let count = options.len() + blockers + 1;
+    let mut menu = col()
+        .on_key_down(cx.listener(move |p, event: &gpui::KeyDownEvent, _, cx| {
+            if open && event.keystroke.key == "escape" {
                 p.choices.remove("menu");
-            } else {
-                p.choices.insert("menu".into(), key.into());
+                cx.stop_propagation();
+                cx.notify()
             }
-        })
-        .border_1()
-        .border_color(rgb(p.p.line))
-        .h(px(32.))
-        .px(px(8.))
-        .child(line(current.1.clone(), 12., 16., p.p.ink))
-        .when(
-            key == "filter:priority"
-                && p.choices
-                    .get("filter:blocked")
-                    .is_some_and(|v| !v.is_empty()),
-            |d| {
-                d.child(p.help(if p.choices["filter:blocked"] == "yes" {
-                    "Blocked"
+        }))
+        .child(
+            control(p, key, current.1.clone(), cx, move |p, _| {
+                if open {
+                    p.choices.remove("menu");
                 } else {
-                    "Not blocked"
-                }))
-            },
-        )
-        .child(ui::icons::icon(
-            r#"<path stroke-width="2" d="m6 9 6 6 6-6"/>"#,
-            12.,
-            p.p.muted,
-        )),
-    );
+                    p.choices.insert("menu".into(), key.into());
+                }
+            })
+            .aria_expanded(open)
+            .on_key_down(ui::rows::tab_arrows(0, if open { count } else { 1 }))
+            .border_1()
+            .border_color(rgb(p.p.line))
+            .h(px(32.))
+            .px(px(8.))
+            .child(line(current.1.clone(), 12., 16., p.p.ink))
+            .when(
+                key == "filter:priority"
+                    && p.choices
+                        .get("filter:blocked")
+                        .is_some_and(|v| !v.is_empty()),
+                |d| {
+                    d.child(p.help(if p.choices["filter:blocked"] == "yes" {
+                        "Blocked"
+                    } else {
+                        "Not blocked"
+                    }))
+                },
+            )
+            .child(ui::icons::icon(
+                r#"<path stroke-width="2" d="m6 9 6 6 6-6"/>"#,
+                12.,
+                p.p.muted,
+            )),
+        );
     if open {
         if key == "filter:priority" {
-            for (id, name) in [
+            for (index, (id, name)) in [
                 ("", "Any blockers"),
                 ("yes", "Blocked"),
                 ("no", "Not blocked"),
-            ] {
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 menu = menu.child(
                     control(p, format!("blocked-{id}"), name, cx, move |p, _| {
                         p.choices.insert("filter:blocked".into(), id.into());
                         p.choices.remove("menu");
                     })
+                    .on_key_down(ui::rows::tab_arrows(index + 1, count))
                     .h(px(28.))
                     .child(p.help(name)),
                 );
             }
         }
-        for (id, name) in options {
+        for (index, (id, name)) in options.into_iter().enumerate() {
+            let prior = prior.clone();
             menu = menu.child(
                 control(p, format!("{key}-{id}"), name.clone(), cx, move |p, _| {
-                    p.choices.insert(key.into(), id.clone());
+                    select_relation(&mut p.choices, key, &id, &prior);
                     p.choices.remove("menu");
                 })
+                .on_key_down(ui::rows::tab_arrows(index + 1 + blockers, count))
                 .h(px(28.))
                 .px(px(8.))
                 .child(p.help(name)),
@@ -927,6 +965,23 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let tab = p.query("tab") == "issues";
     let header = project_header(p, project, tab, cx);
     let mut b = col().gap(px(16.));
+    if p.mode == "link" {
+        let body = links(p, &data, false, cx);
+        return dialog(p, "Add a link", body, cx);
+    }
+    if p.mode.starts_with("milestone") {
+        let body = milestones(p, &data, cx);
+        return dialog(
+            p,
+            if p.mode == "milestone" {
+                "New milestone"
+            } else {
+                "Edit milestone"
+            },
+            body,
+            cx,
+        );
+    }
     if p.mode == "edit" {
         if !roster(p, cx) {
             return p.wait(cx);
@@ -946,8 +1001,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     )
                 })),
         );
+        return dialog(p, "Edit project", b, cx);
     } else if p.mode == "issue" {
-        b = b.child(issue_form(p, json!({"projectId":id}), cx))
+        b = b.child(issue_form(p, json!({"projectId":id}), cx));
+        return dialog(p, "New issue", b, cx);
     } else if tab {
         b = issues(p, &data, cx);
     } else {
@@ -996,7 +1053,13 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             ) else {
                 return p.wait(cx);
             };
-            for w in list(&spaces["workspaces"]) {
+            b = col().gap(px(12.));
+            for w in list(&spaces["workspaces"]).iter().filter(|w| {
+                w["archivedAt"].is_null()
+                    && !list(&data["workspaces"])
+                        .iter()
+                        .any(|attached| attached["workspaceId"] == w["id"])
+            }) {
                 let wid = s(&w["id"]).to_owned();
                 b = b.child(p.button(s(&w["name"]), cx, move |p, _, cx| {
                     p.run(
@@ -1013,7 +1076,8 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
                     )
                 }))
             }
-            b = b.child(p.choose("Cancel", "", cx))
+            b = b.child(p.choose("Cancel", "", cx));
+            return dialog(p, "Add my workspace", b, cx);
         } else {
             b = b.child(secondary(p, "+ Add my workspace", "workspace", cx))
         }
@@ -1086,19 +1150,9 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
         ("parentId", "Parent issue", &issues["issues"]),
     ] {
         let current = p.choices.get(key).map_or(s(&source[key]), String::as_str);
-        let mut options = row();
+        let mut options = Vec::new();
         if key != "projectId" {
-            options = options.child(p.button(
-                if current.is_empty() {
-                    "✓ None"
-                } else {
-                    "None"
-                },
-                cx,
-                move |p, _, _| {
-                    p.choices.insert(key.into(), String::new());
-                },
-            ));
+            options.push((String::new(), "None".into()));
         }
         for item in list(items) {
             if key == "parentId" && item["id"] == source["id"] {
@@ -1110,17 +1164,11 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
             } else {
                 s(&item["name"]).to_owned()
             };
-            let prior = current.to_owned();
-            options = options.child(p.button(
-                &format!("{}{name}", if current == id { "✓ " } else { "" }),
-                cx,
-                move |p, _, _| select_relation(&mut p.choices, key, &id, &prior),
-            ));
+            options.push((id, name));
         }
-        if !current.is_empty() && !list(items).iter().any(|item| item["id"] == current) {
-            options = options.child(p.help(format!("Current selection · {current}")));
-        }
-        b = b.child(p.heading(label)).child(options);
+        b = b
+            .child(p.heading(label))
+            .child(choice(p, key, current, options, cx));
         let (page, cursor) = match key {
             "projectId" => ("possible-projects".to_owned(), s(&projects["nextCursor"])),
             "parentId" => (format!("parents-{project}"), s(&issues["nextCursor"])),

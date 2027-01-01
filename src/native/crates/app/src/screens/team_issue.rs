@@ -13,9 +13,7 @@ fn work(p: &mut Page, issue: &Value, cx: &mut Ctx<Page>) -> View {
     ) else {
         return p.wait(cx);
     };
-    let mut b = col()
-        .gap(px(12.))
-        .child(p.heading("Work on it in my workspace"));
+    let mut b = col().gap(px(12.));
     if list(&spaces["workspaces"]).is_empty() {
         b = b.child(p.link("New workspace", "/workspaces/new", cx))
     }
@@ -233,6 +231,10 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             cx,
         ));
     match p.mode.as_str() {
+        "link" => {
+            let body = links(p, &data, true, cx);
+            return dialog(p, "Add a link", body, cx);
+        }
         "work" => b = b.child(work(p, issue, cx)),
         "edit" => b = b.child(issue_form(p, issue.clone(), cx)),
         "sub" => {
@@ -374,7 +376,12 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             };
         }
     }
-    p.with_header(header, b)
+    match p.mode.as_str() {
+        "edit" => dialog(p, "Edit issue", b, cx),
+        "sub" => dialog(p, "New sub-issue", b, cx),
+        "work" => dialog(p, "Work on it in my workspace", b, cx),
+        _ => p.with_header(header, b),
+    }
 }
 use gpui::{FontWeight, div, rgb};
 

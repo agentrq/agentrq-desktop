@@ -70,6 +70,17 @@ pub(super) fn project_icon(p: &Page, project: &Value, size: f32) -> gpui::Svg {
         _ => 0x2b7fff,
     };
     let path = match s(&project["icon"]) {
+        "desktop" => "M3 4H21V16H3ZM12 16V21M7 21H17",
+        "exchange" => "M4 8H20L16 4M20 8L16 12M20 16H4L8 12M4 16L8 20",
+        "sync" => "M4 11A8 8 0 0 1 19 8M20 3V8H15M20 13A8 8 0 0 1 5 16M4 21V16H9",
+        "machine" => "M3 3H21V11H3ZM3 13H21V21H3ZM7 7H7.1M7 17H7.1M14 7H18M14 17H18",
+        "globe" => "M21 12A9 9 0 1 0 3 12A9 9 0 1 0 21 12M12 3Q4 12 12 21Q20 12 12 3M3 12H21",
+        "flask" => "M9 3H15M10 3V9L4 21H20L14 9V3M7 16H17",
+        "bug" => {
+            "M7 10H17V15A5 5 0 0 1 7 15ZM9 8A3 3 0 0 1 15 8M12 10V20M7 13H3M17 13H21M7 17L4 20M17 17L20 20M7 10L4 6M17 10L20 6"
+        }
+        "spark" => "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z",
+        "chat" => "M3 4H21V17H11L6 21V17H3Z",
         "book" => "M3 5Q8 4 12 7Q16 4 21 5V19Q16 18 12 21Q8 18 3 19ZM12 7V21",
         "bolt" => "M14 2L5 14H12L10 22L19 10H12Z",
         "terminal" => "M4 4H20V20H4Z M8 9l3 3-3 3M14 15h3",
@@ -145,56 +156,92 @@ pub(super) fn properties(p: &mut Page, source: &Value, issue: bool, cx: &mut Ctx
             ("summary", "Summary"),
             ("startDate", "Start date"),
             ("targetDate", "Target date"),
-            ("color", "Color"),
-            ("icon", "Icon"),
         ][..]
     };
     for &(key, label) in fields {
-        b = b.child(p.field(key, label, s(&source[key]), cx))
+        b = b.child(if key.ends_with("Date") {
+            day_field(p, key, label, s(&source[key]), cx)
+        } else {
+            p.field(key, label, s(&source[key]), cx)
+        })
     }
     b = b.child(p.area("description", "Description", s(&source["description"]), cx));
-    for (key, options) in [("status", STATUS), ("priority", PRIORITY)] {
-        let value = p
-            .choices
-            .get(key)
-            .map(String::as_str)
-            .unwrap_or(s(&source[key]));
-        let mut choices = row();
-        for &option in options {
-            if issue && option == "archived" {
-                continue;
-            }
-            choices = choices.child(p.button(
-                &format!("{}{option}", if value == option { "✓ " } else { "" }),
-                cx,
-                move |p, _, _| {
-                    p.choices.insert(key.into(), option.into());
-                },
-            ));
+    let mut props = row().items_start().gap(px(12.));
+    let colors = &["blue", "purple", "pink", "red", "sky", "gray"][..];
+    let icons = &[
+        "stack", "desktop", "exchange", "book", "sync", "machine", "bolt", "globe", "target",
+        "flask", "bug", "spark", "terminal", "chat",
+    ][..];
+    for (key, options, default) in [
+        ("status", STATUS, "backlog"),
+        ("priority", PRIORITY, "none"),
+        ("color", colors, "blue"),
+        ("icon", icons, "stack"),
+    ] {
+        if issue && matches!(key, "color" | "icon") {
+            continue;
         }
-        b = b.child(p.heading(key)).child(choices)
+        let current = source[key].as_str().unwrap_or(default);
+        let options = options
+            .iter()
+            .copied()
+            .filter(|v| !(issue && *v == "archived"))
+            .map(|v| (v.to_string(), label(v)))
+            .collect();
+        props = props.child(
+            col()
+                .gap(px(4.))
+                .child(p.heading(label(key)))
+                .child(super::team_project::choice(p, key, current, options, cx)),
+        );
     }
     let key = if issue { "assignee" } else { "lead" };
-    let mut people = row().child(p.button("Unassigned", cx, move |p, _, _| {
-        p.choices.insert(key.into(), String::new());
-    }));
+    let mut people = vec![(String::new(), "Unassigned".into())];
     for member in list(&p.data["roster"]["members"]) {
-        let id = s(&member["userId"]).to_owned();
-        let selected = p
-            .choices
-            .get(key)
-            .map(String::as_str)
-            .unwrap_or(s(&source[key]["userId"]))
-            == id;
-        people = people.child(p.button(
-            &format!("{}{}", if selected { "✓ " } else { "" }, s(&member["name"])),
-            cx,
-            move |p, _, _| {
-                p.choices.insert(key.into(), id.clone());
-            },
-        ));
+        people.push((s(&member["userId"]).into(), s(&member["name"]).into()));
     }
-    b.child(p.heading(key)).child(people)
+    b.child(props)
+        .child(
+            col()
+                .gap(px(4.))
+                .child(p.heading(label(key)))
+                .child(super::team_project::choice(
+                    p,
+                    key,
+                    s(&source[key]["userId"]),
+                    people,
+                    cx,
+                )),
+        )
+}
+pub(super) fn dialog(p: &Page, title: &'static str, body: View, cx: &Ctx<Page>) -> View {
+    col()
+        .size_full()
+        .min_h_0()
+        .items_center()
+        .justify_center()
+        .p(px(12.))
+        .bg(gpui::rgba(0x00000044))
+        .child(
+            col()
+                .id("project-dialog")
+                .role(Role::Dialog)
+                .aria_label(title)
+                .w_full()
+                .max_w(px(600.))
+                .max_h_full()
+                .overflow_y_scroll()
+                .child(p.card().rounded(px(12.)).child(p.title(title)).child(body)),
+        )
+        .on_key_down(cx.listener(|p, e: &KeyDownEvent, _, cx| {
+            if e.keystroke.key == "escape" && !p.busy {
+                if p.choices.remove("menu").is_none() && p.choices.remove("calendar").is_none() {
+                    p.set_mode("")
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
 }
 pub(super) fn patch(p: &Page, cx: &Ctx<Page>, source: &Value) -> Value {
     let mut patch = json!({});
@@ -209,8 +256,6 @@ pub(super) fn patch(p: &Page, cx: &Ctx<Page>, source: &Value) -> Value {
         "milestoneId",
         "parentId",
         "projectId",
-        "icon",
-        "color",
         "issueKey",
     ] {
         if p.fields.contains_key(key) {
@@ -220,7 +265,7 @@ pub(super) fn patch(p: &Page, cx: &Ctx<Page>, source: &Value) -> Value {
             }
         }
     }
-    for key in ["status", "priority", "lead", "assignee"] {
+    for key in ["status", "priority", "lead", "assignee", "color", "icon"] {
         if let Some(value) = p.choices.get(key) {
             patch[match key {
                 "lead" => "leadUserId",
@@ -784,11 +829,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     } else {
         return project_list(p, list(&data["projects"]), cx);
     }
-    p.layout(
-        "Projects",
-        "What the team is building, and how far each has come.",
-        b,
-    )
+    dialog(p, "New project", b, cx)
 }
 #[test]
 fn last_page() {
@@ -894,4 +935,205 @@ fn project_days_and_status_labels() {
     assert_eq!(label("notstarted"), "Not started");
     assert_eq!(label("high"), "High");
     assert_eq!(label("none"), "No priority");
+}
+
+use chrono::{Datelike, Days, Months, NaiveDate};
+
+fn move_day(day: NaiveDate, key: &str) -> Option<NaiveDate> {
+    match key {
+        "left" => day.checked_sub_days(Days::new(1)),
+        "right" => day.checked_add_days(Days::new(1)),
+        "up" => day.checked_sub_days(Days::new(7)),
+        "down" => day.checked_add_days(Days::new(7)),
+        "pageup" => day.checked_sub_months(Months::new(1)),
+        "pagedown" => day.checked_add_months(Months::new(1)),
+        "home" => day.checked_sub_days(Days::new(day.weekday().num_days_from_monday() as u64)),
+        "end" => day.checked_add_days(Days::new(6 - day.weekday().num_days_from_monday() as u64)),
+        _ => None,
+    }
+}
+fn set_day(p: &mut Page, key: &str, value: &str, cx: &mut Ctx<Page>) {
+    if let Some(field) = p.fields.get(key) {
+        field.update(cx, |e, cx| e.set_value(value, cx));
+    }
+    p.choices.remove("calendar");
+    p.choices.remove("cursor");
+    cx.notify()
+}
+pub(super) fn day_field(
+    p: &mut Page,
+    key: &'static str,
+    title: &str,
+    value: &str,
+    cx: &mut Ctx<Page>,
+) -> View {
+    let field = p.field(key, title, value, cx);
+    let open = p.choices.get("calendar").is_some_and(|k| k == key);
+    let current = p.value(key, cx);
+    let selected = current.parse::<NaiveDate>().ok();
+    let today = chrono::Local::now().date_naive();
+    let day = p
+        .choices
+        .get("cursor")
+        .and_then(|v| v.parse::<NaiveDate>().ok())
+        .or(selected)
+        .unwrap_or(today);
+    let mut body = col().gap(px(6.)).child(
+        row()
+            .flex_nowrap()
+            .items_end()
+            .child(field.flex_1().min_w_0())
+            .child(
+                control(
+                    p,
+                    format!("date-{key}"),
+                    format!("Pick {title}"),
+                    cx,
+                    move |p, _| {
+                        p.choices.remove("cursor");
+                        if open {
+                            p.choices.remove("calendar");
+                        } else {
+                            p.choices.insert("calendar".into(), key.into());
+                        }
+                    },
+                )
+                .aria_expanded(open)
+                .h(px(36.))
+                .px(px(8.))
+                .child(icon(
+                    r#"<path stroke-width="1.75" d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4"/>"#,
+                    16.,
+                    p.p.quiet,
+                )),
+            ),
+    );
+    if !open {
+        return body;
+    }
+    let mut head = row().justify_between();
+    for (direction, name) in [("pageup", "Previous month"), ("pagedown", "Next month")] {
+        if direction == "pagedown" {
+            head = head.child(p.heading(day.format("%B %Y").to_string()))
+        }
+        head = head.child(
+            control(p, direction, name, cx, move |p, _| {
+                if let Some(next) = move_day(day, direction) {
+                    p.choices.insert("cursor".into(), next.to_string());
+                }
+            })
+            .size(px(28.))
+            .justify_center()
+            .child(if direction == "pageup" { "‹" } else { "›" }),
+        )
+    }
+    let first = day.with_day(1).unwrap();
+    let start = move_day(first, "home").unwrap_or(first);
+    let mut calendar = col()
+        .p(px(10.))
+        .gap(px(2.))
+        .border_1()
+        .border_color(rgb(p.p.line))
+        .rounded(px(8.))
+        .w(px(246.))
+        .child(head);
+    let mut days = row().gap_0();
+    for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
+        days = days.child(p.help(name).text_center().w(px(32.)))
+    }
+    calendar = calendar.child(days);
+    for week in 0..6 {
+        let mut days = row().gap_0().flex_nowrap();
+        for n in 0..7 {
+            let Some(date) = start.checked_add_days(Days::new(week * 7 + n)) else {
+                continue;
+            };
+            let active = date == day;
+            let color = if active {
+                p.p.stage
+            } else if date.month() == day.month() {
+                p.p.ink
+            } else {
+                p.p.muted
+            };
+            days = days.child(
+                control(
+                    p,
+                    format!("day-{date}"),
+                    date.to_string(),
+                    cx,
+                    move |p, cx| set_day(p, key, &date.to_string(), cx),
+                )
+                .tab_stop(active)
+                .aria_selected(selected == Some(date))
+                .w(px(32.))
+                .h(px(28.))
+                .justify_center()
+                .when(active, |d| d.bg(rgb(p.p.accent)))
+                .when(date == today, |d| d.border_1().border_color(rgb(p.p.quiet)))
+                .child(line(date.day().to_string(), 12., 16., color)),
+            );
+        }
+        calendar = calendar.child(days);
+    }
+    body = body.child(
+        calendar.child(
+            row()
+                .justify_between()
+                .child(
+                    control(p, "today", "Today", cx, move |p, cx| {
+                        set_day(p, key, &today.to_string(), cx)
+                    })
+                    .child(p.help("Today")),
+                )
+                .child(
+                    control(p, "clear-day", "Clear", cx, move |p, cx| {
+                        set_day(p, key, "", cx)
+                    })
+                    .child(p.help("Clear")),
+                ),
+        ),
+    );
+    body.capture_key_down(cx.listener(move |p, e: &KeyDownEvent, _, cx| {
+        let k = e.keystroke.key.as_str();
+        match k {
+            "escape" => {
+                p.choices.remove("calendar");
+            }
+            "enter" => set_day(p, key, &day.to_string(), cx),
+            "backspace" | "delete" => set_day(p, key, "", cx),
+            _ => {
+                if let Some(next) = move_day(day, k) {
+                    p.choices.insert("cursor".into(), next.to_string());
+                } else {
+                    return;
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify()
+    }))
+}
+#[test]
+fn calendar_keys_cross_leap_and_year_boundaries() {
+    let day = "2024-02-29".parse().unwrap();
+    for (key, to) in [
+        ("up", "2024-02-22"),
+        ("down", "2024-03-07"),
+        ("left", "2024-02-28"),
+        ("right", "2024-03-01"),
+        ("home", "2024-02-26"),
+        ("end", "2024-03-03"),
+        ("pageup", "2024-01-29"),
+        ("pagedown", "2024-03-29"),
+    ] {
+        assert_eq!(move_day(day, key).unwrap().to_string(), to);
+    }
+    assert_eq!(
+        move_day("2025-01-31".parse().unwrap(), "pagedown")
+            .unwrap()
+            .to_string(),
+        "2025-02-28"
+    );
+    assert!(move_day(day, "tab").is_none());
 }
