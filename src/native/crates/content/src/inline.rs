@@ -489,13 +489,17 @@ impl Element for Paragraph {
                 if r.end == range.end
                     && let Some((mut button, size)) = self.buttons[i].take()
                 {
-                    let drop = if s.link.is_some() { 0.12 } else { 0.2 };
+                    // The web's -0.2em aligns the icon with the chip. GPUI's
+                    // baseline differs by face, so use the shaped chip centre.
+                    let top = if s.link.is_some() {
+                        pos.y + baseline + m.em * 0.12 - size.height
+                    } else {
+                        // The 24-unit copy path spans y=3..20. Its visible
+                        // centre is half a unit above the SVG's centre.
+                        origin.y + (m.height - size.height) * 0.5 + m.em * (0.95 / 48.)
+                    };
                     pos.x += m.em * 0.2;
-                    button.prepaint_at(
-                        pos + point(px(0.), baseline + m.em * drop - size.height),
-                        w,
-                        cx,
-                    );
+                    button.prepaint_at(point(pos.x, top), w, cx);
                     pos.x += size.width + m.em * 0.05;
                     children.push(button);
                 }
@@ -624,6 +628,13 @@ mod tests {
                                 < code.line_height() * 0.5,
                             "{context}"
                         );
+                        if !source.starts_with('[') {
+                            let middle = last.y + code.line_height() * 0.5;
+                            assert!(
+                                (middle - button.center().y).abs() <= gpui::px(0.5),
+                                "{context}"
+                            );
+                        }
                         assert!(button.right() <= px(width) + gpui::px(1.), "{context}");
                         let parent = if source.starts_with("##") {
                             em * 1.15
