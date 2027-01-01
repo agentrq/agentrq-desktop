@@ -91,19 +91,18 @@ fn hits(spaces: &[Space], query: &str) -> Vec<(usize, bool, bool)> {
         } else {
             continue;
         };
-        ranked.push((rank, i));
+        let supervisor = space.name == "supervisor" && space.parent.is_empty();
+        ranked.push((rank, !supervisor, natural_name(&space.name), i));
     }
     ranked.sort_unstable();
     let mut groups = Vec::<(usize, bool, Vec<usize>)>::new();
-    for (_, i) in ranked {
+    let mut group_index = HashMap::new();
+    for (_, _, _, i) in ranked {
         let parent = by_id.get(spaces[i].parent.as_str()).copied().unwrap_or(i);
-        let index = groups
-            .iter()
-            .position(|g| g.0 == parent)
-            .unwrap_or_else(|| {
-                groups.push((parent, false, Vec::new()));
-                groups.len() - 1
-            });
+        let index = *group_index.entry(parent).or_insert_with(|| {
+            groups.push((parent, false, Vec::new()));
+            groups.len() - 1
+        });
         if i == parent {
             groups[index].1 = true
         } else {
@@ -118,6 +117,23 @@ fn hits(spaces: &[Space], query: &str) -> Vec<(usize, bool, bool)> {
         .take(10)
         .collect()
 }
+#[test]
+fn switcher_uses_store_order_to_break_ties() {
+    let spaces = ["App 10", "App 2", "supervisor", "App"].map(|name| Space {
+        id: name.into(),
+        name: name.into(),
+        ..Default::default()
+    });
+    let indices = |q| {
+        hits(&spaces, q)
+            .into_iter()
+            .map(|row| row.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(indices(""), [2, 3, 1, 0]);
+    assert_eq!(indices("app"), [3, 1, 0]);
+}
+
 #[test]
 fn nested_results_keep_the_parent_and_rank_exact_names() {
     let mut spaces = vec![
@@ -268,9 +284,11 @@ fn switcher_keeps_context_and_destinations_together() {
 
 #[gpui::test]
 fn switcher_enter_selects_the_filtered_fork(cx: &mut gpui::TestAppContext) {
+    // An online fork redirects to the parent. Use the offline fork so the
+    // destination distinguishes it from the context row above it.
     for (key, destination) in [
-        ("w", "/workspaces/w1"),
-        ("n", "/workspaces/w0/tasks/new?fork=w1"),
+        ("w", "/workspaces/w2"),
+        ("n", "/workspaces/w0/tasks/new?fork=w2"),
     ] {
         let (app, win) =
             cx.add_window_view(|_, _| Desktop::new("/tasks/active".into(), true, false));
@@ -287,7 +305,12 @@ fn switcher_enter_selects_the_filtered_fork(cx: &mut gpui::TestAppContext) {
             let picker = app.read(cx).commands.as_ref().unwrap().read(cx);
             assert!(picker.search_field().unwrap().read(cx).inline.is_some());
         });
-        win.simulate_input("north");
+        win.simulate_input("east");
+        win.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let picker = app.read(cx).commands.as_ref().unwrap().read(cx);
+            assert_eq!(picker.search_field().unwrap().read(cx).value(), "east");
+        });
         win.simulate_keystrokes("enter");
         win.update(|_, cx| {
             assert!(app.read(cx).commands.is_none());

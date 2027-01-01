@@ -1001,6 +1001,9 @@ impl Desktop {
         let mut links = Vec::new();
 
         let title = match popup {
+            // Live search supplies ranked rows asynchronously. Avoid building
+            // an entire list of labels and paths that it immediately discards.
+            Popup::Find if !self.demo && self.team().is_empty() => "Find a task by title or ID",
             Popup::Find => {
                 let names: HashMap<_, _> = self
                     .board
@@ -2555,7 +2558,21 @@ impl Render for Desktop {
         if let Some(layer) = self.spin_layer(p, w, cx) {
             frame = frame.child(layer)
         }
-        frame = frame.children(self.commands.clone());
+        if let Some(commands) = &self.commands {
+            // Palette offsets are relative to the page. Anchored menus already
+            // use window coordinates, including the application menu bar.
+            frame = if !self.titlebar.mac && height > px(0.) && commands.read(cx).is_palette() {
+                frame.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .top(height)
+                        .child(commands.clone()),
+                )
+            } else {
+                frame.child(commands.clone())
+            };
+        }
         if let Some(notice) = &self.maintenance {
             let (scope, _) = self
                 .maintenance_focus

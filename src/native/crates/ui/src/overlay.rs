@@ -325,6 +325,9 @@ impl Overlay {
         self.icons = icons.collect();
         self
     }
+    pub fn is_palette(&self) -> bool {
+        self.options.kind == Kind::Palette
+    }
     pub fn search_field(&self) -> Option<&Entity<Editor>> {
         self.query.as_ref()
     }
@@ -610,7 +613,7 @@ impl Render for Overlay {
                 .max_h_full(),
             Kind::Palette => card
                 .absolute()
-                .top(viewport.height * 0.12)
+                .top(relative(0.12))
                 .w((viewport.width * 0.92).min(px(576.)))
                 .max_h(viewport.height * 0.8),
             _ => card.w((viewport.width - px(32.)).max(px(0.)).min(px(448.))),
@@ -648,7 +651,13 @@ impl Render for Overlay {
                             16.,
                             p.muted,
                         ))
-                        .child(div().flex_1().min_w_0().child(query.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .child(query.clone()),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -932,21 +941,34 @@ impl Render for Overlay {
         }
         let footer = if let Some((_, count)) = &self.workspaces {
             let key = if self.options.title == "New task in workspace" {
-                "↵ NEW TASK"
+                "NEW TASK"
             } else {
-                "↵ SWITCH"
+                "SWITCH"
             };
             Some((key, count, p.muted))
         } else {
             self.search_results
                 .as_ref()
-                .map(|(_, reach)| ("↵ OPEN", reach, p.quiet))
+                .map(|(_, reach)| ("OPEN", reach, p.quiet))
         };
         let card = card
             .child(actions)
             .when_some(footer, |d, (action, detail, color)| {
-                let key =
-                    |s| crate::rows::tracked(s, 9., 0.9, p.muted, FontWeight::BLACK).flex_none();
+                let key = |symbol: &'static str, label: &str| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_none()
+                        .gap(px(4.))
+                        .child(text(symbol, 9., 13.5, p.muted).font_weight(FontWeight::BLACK))
+                        .child(crate::rows::tracked(
+                            label,
+                            9.,
+                            0.9,
+                            p.muted,
+                            FontWeight::BLACK,
+                        ))
+                };
                 d.child(
                     div()
                         .flex()
@@ -956,9 +978,10 @@ impl Render for Overlay {
                         .py(px(8.))
                         .border_t_1()
                         .border_color(rgb(divider))
+                        .rounded_b(px(11.))
                         .bg(rgba(if dark { 0x27272a4d } else { 0xf9fafb80 }))
-                        .child(key("↑↓ NAVIGATE"))
-                        .child(key(action))
+                        .child(key("↑↓", "NAVIGATE"))
+                        .child(key("↵", action))
                         .child(
                             text(detail.clone(), 9., 13.5, color)
                                 .flex_1()
