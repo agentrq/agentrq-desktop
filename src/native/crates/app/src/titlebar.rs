@@ -361,7 +361,10 @@ impl Desktop {
                         button("title-account", self.account.clone(), p, cx, |t, _, _| {
                             t.popup = Some(Popup::ProfileCard)
                         })
-                        .aria_expanded(self.popup == Some(Popup::ProfileCard)),
+                        .opener(
+                            self.popup == Some(Popup::ProfileCard),
+                            cx.listener(Desktop::close_menu),
+                        ),
                         self.account.clone(),
                     )
                     .child(self.title_avatar(28., p)),
@@ -382,7 +385,10 @@ impl Desktop {
                     button("title-more", "More", p, cx, |t, _, _| {
                         t.popup = Some(Popup::WindowMenu)
                     })
-                    .aria_expanded(self.popup == Some(Popup::WindowMenu)),
+                    .opener(
+                        self.popup == Some(Popup::WindowMenu),
+                        cx.listener(Desktop::close_menu),
+                    ),
                     "More".into(),
                 )
                 .child(icon(MORE, 16., p.quiet)),
@@ -781,7 +787,7 @@ impl Desktop {
                         };
                     },
                 )
-                .aria_expanded(open)
+                .opener(open, cx.listener(Desktop::close_menu))
                 .role(Role::MenuItem)
                 .rounded_none()
                 .justify_center()

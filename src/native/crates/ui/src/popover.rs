@@ -4,7 +4,7 @@
 
 //! Non-modal popovers let a press outside reach the control underneath.
 use gpui::{App, Div, KeyDownEvent, MouseButton, Stateful, Window, prelude::*};
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 pub trait Opener: Sized {
     /// Keep the ordinary click listener for opening (including keyboard clicks).
@@ -17,14 +17,16 @@ pub trait Opener: Sized {
 impl Opener for Stateful<Div> {
     fn opener(self, expanded: bool, close: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
         let button = self.focusable().tab_stop(true).aria_expanded(expanded);
-        if !expanded {
-            return button;
-        }
+        // Both clicks can be dispatched against one frame. Mirror activation
+        // until the next render supplies the owner's authoritative state.
+        let active = Rc::new(Cell::new(expanded));
+        let pointer = active.clone();
+        let keyboard = active.clone();
         let close = Rc::new(close);
         let press = close.clone();
         button
             .capture_any_mouse_down(move |e, w, cx| {
-                if e.button == MouseButton::Left {
+                if e.button == MouseButton::Left && pointer.replace(false) {
                     press(&(), w, cx);
                     cx.stop_propagation();
                 }
@@ -32,11 +34,13 @@ impl Opener for Stateful<Div> {
             .capture_key_down(move |e: &KeyDownEvent, w, cx| {
                 if !e.keystroke.modifiers.modified()
                     && matches!(e.keystroke.key.as_str(), "enter" | "space" | "escape")
+                    && keyboard.replace(false)
                 {
                     w.prevent_default();
                     close(&(), w, cx);
                     cx.stop_propagation();
                 }
             })
+            .on_click(move |_, _, _| active.set(true))
     }
 }

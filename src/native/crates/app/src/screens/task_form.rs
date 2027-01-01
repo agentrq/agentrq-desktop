@@ -1673,6 +1673,20 @@ fn task_tools(
                 t.work.set("option", if on { "" } else { opt })
             }
         })
+        .when(opt != "YOLO", |button| {
+            button.opener(
+                on,
+                cx.listener(move |t, _, w, cx| {
+                    if opt == "Default" {
+                        t.close_menu(&(), w, cx);
+                    } else {
+                        t.blockers = None;
+                        t.work.set("option", "");
+                        cx.notify();
+                    }
+                }),
+            )
+        })
         // The open popover says it, and the tooltip would lie over it.
         .when_some(tip.filter(|_| !on), |d, tip| d.hint(tip, Side::Top, p))
         .h(px(28.))

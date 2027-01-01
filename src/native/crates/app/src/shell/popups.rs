@@ -470,12 +470,9 @@ impl Desktop {
             .shadow(ui::theme::shadow_2xl())
             .border_1()
             .border_color(rgb(p.line))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                if this.popup == Some(Popup::Agent) {
-                    this.apply_pick(cx)
-                }
+            .on_mouse_down_out(cx.listener(|this, _, w, cx| {
+                this.close_menu(&(), w, cx);
                 this.dismiss();
-                cx.notify()
             }));
         match popup {
             Popup::TaskContext(at) => return self.task_context(at, scope, p, w, cx),
@@ -828,7 +825,7 @@ impl Desktop {
             .pb(px(16.))
             .px(px(if centered { 16. } else { 12. }))
             .bg(rgba(if centered { 0x10182899 } else { 0x00000044 }))
-            .occlude()
+            .when(popup != Popup::Task, |d| d.occlude())
             .child(
                 if matches!(popup, Popup::Delete | Popup::Rename | Popup::Move) {
                     ui::overlay::dialog(panel.max_w(px(width))).into_any_element()

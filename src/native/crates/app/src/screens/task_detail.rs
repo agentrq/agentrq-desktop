@@ -969,7 +969,10 @@ impl Desktop {
                             .focus_visible(ui::rows::focus_ring)
                             .focusable()
                             .tab_stop(true)
-                            .aria_expanded(matches!(self.popup, Some(Popup::Status(..))))
+                            .opener(
+                                matches!(self.popup, Some(Popup::Status(..))),
+                                cx.listener(Desktop::close_menu),
+                            )
                             .on_key_down(cx.listener(move |t, e: &KeyDownEvent, _, cx| {
                                 if e.keystroke.key == "f10" && e.keystroke.modifiers.shift {
                                     t.selected = status_key.clone();
@@ -1703,7 +1706,7 @@ impl Desktop {
                                     if let Some(thread)=t.threads.get_mut(&reaction_key){thread.chat.reaction_for=Some(reaction_id.clone());}
                                     t.popup = Some(Popup::React(at))
                                 })
-                                .tooltip(ui::tooltip::title("React")).child(icon(SMILE,10.,p.quiet)),
+                                .opener(matches!(self.popup, Some(Popup::React(_))), cx.listener(Desktop::close_menu)).tooltip(ui::tooltip::title("React")).child(icon(SMILE,10.,p.quiet)),
                             )
                         },
                     )
@@ -2424,6 +2427,10 @@ impl Desktop {
         let emoji = emoji_trigger("emoji", "Emoji", p, cx, |t, at| {
             t.popup = Some(Popup::Emoji(at))
         })
+        .opener(
+            matches!(self.popup, Some(Popup::Emoji(_))),
+            cx.listener(Desktop::close_menu),
+        )
         .hint("Emoji", Side::Top, p)
         .size(px(24.))
         .justify_center()
@@ -2473,7 +2480,10 @@ impl Desktop {
                 }
             },
         )
-        .aria_expanded(self.popup == Some(Popup::Agent))
+        .opener(
+            self.popup == Some(Popup::Agent),
+            cx.listener(Desktop::close_menu),
+        )
         .when(sending, |d| d.opacity(0.4))
         .tooltip(ui::tooltip::title(tip.clone()))
         .rounded(px(4.))

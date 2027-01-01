@@ -14,6 +14,7 @@ use gpui::{
     prelude::*, rgb, rgba,
 };
 use std::collections::{HashMap, HashSet};
+use ui::popover::Opener;
 use ui::scale::px;
 use ui::{
     icons::{self, icon},
@@ -656,6 +657,13 @@ impl Desktop {
             picker.update(cx, |p, cx| p.recheck(cx));
             cx.notify()
         }
+    }
+    fn close_menu(&mut self, _: &(), _: &mut Window, cx: &mut Context<Self>) {
+        if self.popup == Some(Popup::Agent) {
+            self.apply_pick(cx);
+        }
+        self.popup = None;
+        cx.notify();
     }
     fn dismiss(&mut self) {
         self.work.gift = None;

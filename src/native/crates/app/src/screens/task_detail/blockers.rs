@@ -560,7 +560,7 @@ impl Desktop {
                     }
                     cx.notify()
                 })
-                .aria_expanded(expanded)
+                .opener(expanded, cx.listener(|t, _, _, cx| { t.blockers = None; cx.notify() }))
                 .gap(px(4.)).px(px(6.)).py(px(2.)).when(deps.is_empty(), |d|d.ml(px(-6.)))
                 .child(icon(if deps.is_empty() {r#"<path stroke-width="2" d="M5 5l14 14M22 12a10 10 0 11-20 0 10 10 0 0120 0z"/>"#}else{ui::icons::ADD},12.,p.quiet))
                 .child(text(label, 11., 16.5, p.quiet).font_weight(FontWeight::MEDIUM));

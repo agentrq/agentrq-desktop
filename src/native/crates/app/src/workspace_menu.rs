@@ -567,6 +567,7 @@ fn context_key(k: &gpui::Keystroke) -> bool {
 
 impl Desktop {
     pub(super) fn workspace_row(
+        active_menu: Option<&str>,
         content: impl IntoElement,
         space: &Space,
         right: Option<f32>,
@@ -622,6 +623,10 @@ impl Desktop {
                             t.open_workspace_menu(&click_id, bounds.get().1, true);
                             cx.stop_propagation();
                         },
+                    )
+                    .opener(
+                        active_menu == Some(space.id.as_str()),
+                        cx.listener(Desktop::close_menu),
                     )
                     .tooltip(ui::tooltip::title("Actions"))
                     .absolute()

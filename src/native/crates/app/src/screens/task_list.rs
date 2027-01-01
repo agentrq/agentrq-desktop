@@ -330,7 +330,10 @@ impl Desktop {
         button(by.all(), label, p, cx, move |t, _, _| {
             t.popup = Some(Popup::TeamFilter(by, point.get()));
         })
-        .aria_expanded(matches!(self.popup,Some(Popup::TeamFilter(current,_)) if current==by))
+        .opener(
+            matches!(self.popup,Some(Popup::TeamFilter(current,_)) if current==by),
+            cx.listener(Desktop::close_menu),
+        )
         .relative()
         .child(
             gpui::canvas(
@@ -481,7 +484,7 @@ impl Desktop {
                     button(id, id, p, cx, move |t, _, _| t.popup = Some(popup))
                         .when(self.popup.is_none(), |d| d.tooltip(ui::tooltip::title(id)))
                         .when(popup == Popup::Filters, |d| {
-                            d.aria_expanded(self.popup == Some(popup))
+                            d.opener(self.popup == Some(popup), cx.listener(Desktop::close_menu))
                         })
                         .size(px(32.))
                         .rounded(px(8.))
@@ -1078,6 +1081,11 @@ impl Desktop {
                                             t.selected = menu_key.clone();
                                             t.popup = Some(Popup::Task)
                                         },
+                                    )
+                                    .opener(
+                                        this.popup == Some(Popup::Task)
+                                            && this.selected == task.key,
+                                        cx.listener(Desktop::close_menu),
                                     )
                                     .absolute()
                                     .right(px(if can_review { 62. } else { 0. }))

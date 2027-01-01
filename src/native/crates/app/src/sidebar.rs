@@ -392,6 +392,8 @@ impl Desktop {
         let mut y = start_y;
         let mut skipped = 0.;
         let mut nav = column().flex_none().w_full();
+        let active_menu =
+            (self.popup == Some(Popup::Workspace)).then_some(self.workspace_menu.id.as_str());
         let groups = self.families.groups(&self.board);
         for group in groups {
             let (parent, current, tone) = self.board.member(group[0]);
@@ -528,6 +530,7 @@ impl Desktop {
                 nav = nav
                     .when(skipped > 0., |d| d.child(div().h(px(skipped)).flex_none()))
                     .child(Self::workspace_row(
+                        active_menu,
                         header,
                         parent,
                         Some(if group.len() > 1 { 26. } else { 4. }),
@@ -606,7 +609,8 @@ impl Desktop {
                     )
                 })
                 .mt(px(0.));
-                let member = Self::workspace_row(member, w, fork.then_some(4.), phone, p, cx);
+                let member =
+                    Self::workspace_row(active_menu, member, w, fork.then_some(4.), phone, p, cx);
                 let member = member.mt(px(if i == 0 { 2. } else { 1. }));
                 nav = nav.child(if fraction == 1. {
                     member
@@ -699,7 +703,7 @@ impl Desktop {
                         },
                     )
                     .debug_selector(|| "projects-pro".into())
-                    .aria_expanded(active)
+                    .opener(active, cx.listener(Desktop::close_menu))
                     .h(px(28.))
                     .px(px(8.))
                     .gap(px(10.))
@@ -869,7 +873,10 @@ impl Desktop {
                             cx,
                             team_press,
                         )
-                        .aria_expanded(matches!(self.popup, Some(Popup::More | Popup::ProTeam)))
+                        .opener(
+                            matches!(self.popup, Some(Popup::More | Popup::ProTeam)),
+                            cx.listener(Desktop::close_menu),
+                        )
                         .relative()
                         .mt(px(12.))
                         .flex_none()
@@ -999,7 +1006,10 @@ impl Desktop {
                 button("teams", "Teams menu", p, cx, |t, _, cx| {
                     t.open_team_menu(cx)
                 })
-                .aria_expanded(self.popup == Some(Popup::More))
+                .opener(
+                    self.popup == Some(Popup::More),
+                    cx.listener(Desktop::close_menu),
+                )
                 .px(px(4.))
                 .child(icon(
                     if self.popup == Some(Popup::More) {
@@ -1101,7 +1111,10 @@ impl Desktop {
                                 .h_full()
                                 .px(px(8.))
                                 .flex_1()
-                                .aria_expanded(self.popup == Some(Popup::ProTeam))
+                                .opener(
+                                    self.popup == Some(Popup::ProTeam),
+                                    cx.listener(Desktop::close_menu),
+                                )
                                 .hint(TEAM_TIP, Side::Right, p)
                                 .child("Team")
                                 .child(fill())
@@ -1156,7 +1169,7 @@ impl Desktop {
                     .child(
                         button("account", "Account menu", p, cx, |t, _, _| {
                             t.popup = Some(Popup::Profile)
-                        }).when(self.popup==Some(Popup::Profile),|d|d.bg(rgb(p.line)))
+                        }).opener(self.popup == Some(Popup::Profile), cx.listener(Desktop::close_menu)).when(self.popup==Some(Popup::Profile),|d|d.bg(rgb(p.line)))
                         .px(px(8.))
                         .gap(px(10.))
                         .h(px(28.))
