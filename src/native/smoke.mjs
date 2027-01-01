@@ -5,7 +5,7 @@
 // Run outside the application so an abort, early exit or stalled UI fails CI.
 import assert from 'node:assert/strict'
 import { BAND, PAGE, PDF, untilDrawn } from './scripts/smoke-drawn.mjs'
-import { macProcesses, socketTicks } from './scripts/smoke-processes.mjs'
+import { descendants, macProcesses, ownedBy, responsible, socketTicks } from './scripts/smoke-processes.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -146,7 +146,7 @@ await once(server, 'listening')
 
 function engines(label) {
   const list = windows ? execFileSync('powershell.exe', ['-NoProfile', '-Command',
-    'Get-Process msedgewebview2 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) $($_.Name)" }; exit 0'])
+    `Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }; exit 0`])
     : execFileSync('ps', ['-axo', 'pid=,comm='])
   const rows = list.toString().split(/\r?\n/).filter(s => /msedgewebview2|WebKit(Web|Network|GPU)|com\.apple\.WebKit\./i.test(s))
   log(label + ' engines ' + JSON.stringify(rows) + '\n')
@@ -187,9 +187,7 @@ try {
     const demo = phase === 'start' || phase.startsWith('restart')
     const root = join(dir, demo ? 'demo' : phase)
     const panic = join(root, 'logs', 'panic.log')
-    const sample = mac
-      ? macProcesses(engines(phase + ' before'))
-      : rows => rows.filter(row => !baseline.has(row))
+    const before = mac ? macProcesses(engines(phase + ' before')) : null
     log('launch ' + phase + '\n')
     const child = spawn(app, demo ? ['--demo'] : [], { env: { ...process.env,
       AGENTRQ_SERVER_URL: 'http://127.0.0.1:' + server.address().port,
@@ -197,6 +195,15 @@ try {
     child.stderr.on('data', log)
     child.stdout.on('data', log)
     const done = once(child, 'close')
+    // Other programs open and close web pages of their own meanwhile.
+    const owner = mac ? responsible([child.pid]).get(child.pid) : child.pid
+    const family = windows ? descendants(child.pid) : null
+    const sample = (rows, exited) => {
+      const ours = mac ? before(ownedBy(rows, owner), exited)
+        : (family ? family(rows) : rows).filter(row => !baseline.has(row))
+      log('ours ' + JSON.stringify(ours.map(row => Number(row.split(' ')[0]))) + ' of ' + owner + '\n')
+      return ours
+    }
     try {
       const until = Date.now() + (phase === 'start' ? 210000 : 60000)
       while (child.exitCode === null && !child.signalCode) {

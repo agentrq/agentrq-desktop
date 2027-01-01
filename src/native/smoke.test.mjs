@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { deflateSync } from 'node:zlib'
+import { descendants, ownedBy, responsible } from './scripts/smoke-processes.mjs'
 import { PAGE, painted, untilDrawn } from './scripts/smoke-drawn.mjs'
 
 // Rows of pixels as a PNG, each row written with the filter of its number.
@@ -62,4 +63,22 @@ test('a page drawn late is waited for, and one that stays blank fails', async ()
   const shots = [blank, blank, screen(24)]
   assert.equal(await untilDrawn('browser', PAGE, blank, () => shots.shift(), { wait: 0 }), 3)
   await assert.rejects(untilDrawn('browser', PAGE, blank, () => blank, { tries: 3, wait: 0 }), /browser stayed blank/)
+})
+
+test('only the page processes of our own app count', () => {
+  const rows = ['11 com.apple.WebKit.GPU', '12 com.apple.WebKit.GPU', '13 com.apple.WebKit.WebContent']
+  const owners = new Map([[11, 7], [12, 5], [13, 7]])
+  assert.deepEqual(ownedBy(rows, 7, () => owners), [rows[0], rows[2]])
+  if (process.platform === 'darwin') {
+    assert.ok(responsible([process.pid]).get(process.pid) > 0)
+    assert.equal(responsible([]).size, 0)
+  }
+})
+
+test('a page process that outlives its parent is still ours on Windows', () => {
+  const family = descendants(7)
+  // Listed by number, so a child can come before its parent.
+  const rows = ['10 20 msedgewebview2.exe', '20 7 msedgewebview2.exe', '30 5 msedgewebview2.exe']
+  assert.deepEqual(family(rows), rows.slice(0, 2))
+  assert.deepEqual(family([rows[0], rows[2]]), [rows[0]])
 })

@@ -2,6 +2,42 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { execFileSync } from 'node:child_process'
+
+const pid = row => Number(row.trim().split(/\s+/)[0])
+
+// The process macOS holds responsible for each of these. WebKit's helpers are
+// launchd's children, so this is what tells our app's from another program's.
+// A program started from a shell shares the answer with the shell.
+export function responsible(pids) {
+  if (!pids.length) return new Map()
+  const script = `ObjC.bindFunction('responsibility_get_pid_responsible_for_pid', ['int', ['int']])
+    JSON.stringify([${pids.map(Number)}].map(p => $.responsibility_get_pid_responsible_for_pid(p)))`
+  const owners = JSON.parse(execFileSync('osascript', ['-l', 'JavaScript', '-e', script]).toString())
+  return new Map(pids.map((p, i) => [p, owners[i]]))
+}
+export function ownedBy(rows, owner, lookup = responsible) {
+  const owners = lookup(rows.map(pid))
+  return rows.filter(row => owners.get(pid(row)) === owner)
+}
+
+// Windows keeps a process's parent: the app starts the browser process, and
+// that one the rest. A row is "pid parent name". One seen once stays ours,
+// since a process that outlives its parent is what the test looks for.
+export function descendants(app) {
+  const ours = new Set([app])
+  return rows => {
+    for (let found = true; found;) {
+      found = false
+      for (const row of rows) {
+        const [child, parent] = row.trim().split(/\s+/).map(Number)
+        if (ours.has(parent) && !ours.has(child)) found = !!ours.add(child)
+      }
+    }
+    return rows.filter(row => ours.has(pid(row)))
+  }
+}
+
 // WebKit helpers are shared across the desktop process listing. Keep every
 // PID seen during this launch, excluding the baseline and new arrivals after exit.
 export function macProcesses(before) {
