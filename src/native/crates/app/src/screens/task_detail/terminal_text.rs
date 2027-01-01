@@ -15,6 +15,71 @@ pub(in crate::shell) struct TerminalText {
     expanded: bool,
 }
 
+/// The session whose terminal the task header offers, as the web's does.
+#[derive(Default)]
+pub(in crate::shell) struct OfferedTerminal {
+    /// The workspace asked about, and whether its agent was connected then.
+    asked: Option<(String, bool)>,
+    request: Option<gpui::Task<()>>,
+    session: Option<String>,
+    starting: bool,
+}
+
+impl OfferedTerminal {
+    /// Records a question, and says whether it is a new one. Another
+    /// workspace's session is dropped at once.
+    fn ask(&mut self, space: &str, connected: bool) -> bool {
+        let key = (space.to_owned(), connected);
+        if self.asked.as_ref() == Some(&key) {
+            return false;
+        }
+        if self.asked.as_ref().is_none_or(|(old, _)| old != space) {
+            self.session = None;
+        }
+        self.asked = Some(key);
+        self.request = None;
+        true
+    }
+    fn answer(&mut self, session: Option<r::SessionView>) {
+        self.starting = session
+            .as_ref()
+            .is_some_and(|s| s.status.as_deref() == Some("starting"));
+        self.session = session.and_then(|s| s.id).filter(|id| !id.is_empty());
+    }
+    /// Where the button goes, and what it says when nothing is waiting.
+    pub(super) fn offer(&self) -> Option<(String, &'static str)> {
+        let label = if self.starting {
+            "Agent terminal (starting)"
+        } else {
+            "Agent terminal"
+        };
+        self.session.clone().map(|id| (id, label))
+    }
+}
+
+#[test]
+fn the_header_offers_the_session_of_the_workspace_being_read() {
+    let mut offered = OfferedTerminal::default();
+    assert!(offered.ask("w", false));
+    assert!(!offered.ask("w", false));
+    let session = |id: &str, status: &str| {
+        serde_json::from_value::<r::SessionView>(serde_json::json!({"id":id,"status":status})).ok()
+    };
+    offered.answer(session("s", "starting"));
+    assert_eq!(
+        offered.offer(),
+        Some(("s".into(), "Agent terminal (starting)"))
+    );
+    assert!(offered.ask("w", true));
+    assert!(offered.offer().is_some());
+    offered.answer(session("s", "running"));
+    assert_eq!(offered.offer(), Some(("s".into(), "Agent terminal")));
+    assert!(offered.ask("other", true));
+    assert_eq!(offered.offer(), None);
+    offered.answer(session("", "running"));
+    assert_eq!(offered.offer(), None);
+}
+
 fn destination(text: &r::TerminalText, fallback: Option<String>) -> Option<String> {
     text.question
         .as_deref()
@@ -145,6 +210,38 @@ impl Desktop {
                     .timer(Duration::from_secs(wait))
                     .await;
             }
+        }));
+    }
+
+    /// Asks which session runs in the workspace, again when its agent comes or
+    /// goes. A session still starting has no agent yet, and is offered too.
+    pub(in crate::shell) fn offer_terminal(&mut self, id: &str, connected: bool, cx: &mut Cx) {
+        if !self.work.offered.ask(id, connected) || self.demo {
+            return;
+        }
+        let Some(api) = cx
+            .try_global::<terminal::SessionClient>()
+            .map(|a| a.0.clone())
+        else {
+            return;
+        };
+        let id = id.to_owned();
+        self.work.offered.request = Some(cx.spawn(async move |this, cx| {
+            let session = cx
+                .background_executor()
+                .spawn(async move {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .ok()?;
+                    let request = r::get_workspaces_id_session(&id);
+                    rt.block_on(request.send(&api)).ok()?.session
+                })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                t.work.offered.answer(session);
+                cx.notify();
+            });
         }));
     }
 

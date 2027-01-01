@@ -528,6 +528,8 @@ impl Desktop {
             && !self.connection.resuming.contains(&key.id)
             && waiting_for_terminal(&self.board, &key, thread);
         self.watch_terminal(&key.space, true, asking, false, cx);
+        let connected = self.board.space(&key.space).is_some_and(|s| s.connected);
+        self.offer_terminal(&key.space, connected, cx);
         let thread = self.threads.get_mut(&key).unwrap();
         let field = thread
             .editor
@@ -873,17 +875,22 @@ impl Desktop {
             )
             .child(tabs)
             .when_some(
-                self.work
-                    .question_session()
-                    .filter(|_| !chat_route && w.viewport_size().width >= px(640.)),
-                |d, sid| {
-                    let label = "Waiting for you in its terminal";
-                    let color = if self.dark { 0xfdc700 } else { 0xf0b100 };
+                self.work.offered_terminal().filter(|_| !narrow),
+                |d, (session, name)| {
+                    let waiting = self.board.space(&key.space).is_some_and(|s| s.asking);
+                    let (label, color) = if waiting {
+                        let color = if self.dark { 0xfdc700 } else { 0xf0b100 };
+                        ("Claude Code is waiting for you in its terminal", color)
+                    } else {
+                        (name, if self.dark { 0x00d492 } else { 0x009966 })
+                    };
                     d.child(
                         button("task-terminal", label, p, cx, move |t, _, _| {
-                            t.visit(format!("/sessions/{sid}"))
+                            t.visit(format!("/sessions/{session}"))
                         })
-                        .size(px(29.))
+                        .w(px(29.))
+                        .h(px(29.))
+                        .flex_none()
                         .justify_center()
                         .rounded(px(8.))
                         .border_1()

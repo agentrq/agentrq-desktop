@@ -62,6 +62,7 @@ pub(super) struct Pages {
     hovered_task: Option<String>,
     pub(super) confirmation: std::cell::Cell<Option<Div>>,
     terminals: [terminal_text::TerminalText; 2],
+    offered: terminal_text::OfferedTerminal,
     reader: skills::Reader,
     list_poll: Option<u64>,
     skill_columns: usize,
@@ -166,6 +167,10 @@ impl Pages {
     pub(super) fn question_session(&self) -> Option<String> {
         self.terminals[1].session.clone()
     }
+    /// The workspace's session to watch, and the button's name for it.
+    pub(super) fn offered_terminal(&self) -> Option<(String, &'static str)> {
+        self.offered.offer()
+    }
     pub(super) fn task_question(&self, id: &str) -> bool {
         self.terminals[1].asking(id)
     }
@@ -184,6 +189,7 @@ impl Pages {
         self.launch_panel = None;
         self.signing_in = None;
         self.terminals = Default::default();
+        self.offered = Default::default();
         self.set("confirm", "");
         self.refresh();
         self.route.clear();
