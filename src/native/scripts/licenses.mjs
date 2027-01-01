@@ -22,7 +22,8 @@ export function licenses(packages) {
   for (const font of ['Inter', 'Mono']) {
     include(font, new URL('../crates/ui/fonts/' + font + '-LICENSE', import.meta.url))
   }
-  for (const pkg of packages.filter(p => p.source)) {
+  // Our copies in vendor/ have no source, and are as much other people's work.
+  for (const pkg of packages.filter(p => p.source || /[\\/]vendor[\\/]/.test(p.manifest_path))) {
     const name = pkg.name + ' ' + pkg.version
     const root = dirname(pkg.manifest_path)
     index.push(name + ' — ' + (pkg.license || pkg.license_file) + ' — https://crates.io/crates/' + pkg.name + '/' + pkg.version)
