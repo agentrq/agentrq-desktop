@@ -441,8 +441,10 @@ impl Desktop {
                     })
                     .collect();
                 if let Some(key) = Key::from_path(&self.path)
-                    && (self.board.space(&key.space).map(|w| &w.commands)
-                        != board.space(&key.space).map(|w| &w.commands)
+                    && (self.board.space(&key.space).map(|w| &w.command_details)
+                        != board.space(&key.space).map(|w| &w.command_details)
+                        || self.board.space(&key.space).map(|w| &w.commands)
+                            != board.space(&key.space).map(|w| &w.commands)
                         || self.board.mode_agent(&key).map(|a| &a.modes)
                             != board.mode_agent(&key).map(|a| &a.modes))
                     && let Some(thread) = self.threads.get(&key)
@@ -450,6 +452,7 @@ impl Desktop {
                 {
                     editor.update(cx, |e, cx| {
                         e.candidates = board.candidates(&key, &thread.skills);
+                        e.descriptions = board.command_details(&key, &thread.skills);
                         cx.notify()
                     });
                 }
@@ -645,6 +648,7 @@ impl Desktop {
                     let options = self.board.candidates(&key, &t.skills);
                     editor.update(cx, |e, cx| {
                         e.candidates = options;
+                        e.descriptions = self.board.command_details(&key, &t.skills);
                         cx.notify()
                     });
                 }

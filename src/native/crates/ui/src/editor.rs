@@ -67,6 +67,9 @@ pub struct Editor {
     pub attachments: Vec<String>,
     /// Include the leading slash or at sign in each candidate.
     pub candidates: Vec<String>,
+    /// Description and argument hint, keyed by the token including its prefix.
+    pub descriptions: std::collections::HashMap<String, (String, String)>,
+    suggestion_scroll: ScrollHandle,
     /// Document ID and title. A mention tags the message without inserting the title.
     pub documents: Vec<(String, String)>,
     /// Task form only. A preset replaces the #token with its full body.
@@ -114,6 +117,8 @@ impl Editor {
             palette: p,
             attachments: vec![],
             candidates: vec![],
+            descriptions: Default::default(),
+            suggestion_scroll: Default::default(),
             documents: vec![],
             presets: vec![],
             code_face: None,
@@ -281,12 +286,25 @@ impl Editor {
             docs.sort_by_key(|(other, _)| *other);
             return docs.into_iter().take(6).map(|(_, id)| id.clone()).collect();
         }
-        self.candidates
+        let mut starts = Vec::new();
+        let mut contains = Vec::new();
+        for v in self
+            .candidates
             .iter()
-            .chain(self.presets.iter().map(|(name, _)| name))
-            .filter(|v| v.to_lowercase().starts_with(&prefix))
-            .cloned()
-            .collect()
+            .chain(self.presets.iter().map(|(n, _)| n))
+        {
+            let name = v.to_lowercase();
+            if name.starts_with(&prefix) {
+                starts.push(v.clone())
+            } else if prefix.starts_with(['/', '#'])
+                && name.starts_with(&prefix[..1])
+                && name.contains(&prefix[1..])
+            {
+                contains.push(v.clone())
+            }
+        }
+        starts.extend(contains);
+        starts
     }
     fn choose(&mut self, item: String, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(range) = self.buffer.current.token() {
@@ -295,7 +313,17 @@ impl Editor {
             } else if let Some((_, body)) = self.presets.iter().find(|(name, _)| name == &item) {
                 self.buffer.edit(Some(range), body);
             } else {
-                self.buffer.edit(Some(range), &format!("{item} "));
+                let gap = if self
+                    .descriptions
+                    .get(&item)
+                    .is_some_and(|(_, hint)| hint.is_empty())
+                    || self.value()[range.end..].starts_with(char::is_whitespace)
+                {
+                    ""
+                } else {
+                    " "
+                };
+                self.buffer.edit(Some(range), &format!("{item}{gap}"));
             }
             self.changed(cx);
             cx.emit(EditorEvent::Suggest(item));
@@ -420,6 +448,9 @@ impl Editor {
                 "enter" | "tab" => self.choose(options[self.active % n].clone(), w, cx),
                 "up" => self.active = (self.active + n - 1) % n,
                 _ => self.active = (self.active + 1) % n,
+            }
+            if matches!(key, "up" | "down") {
+                self.suggestion_scroll.scroll_to_item(self.active);
             }
         } else if self.mode == Mode::Composer && key == "tab" && self.buffer.code_tab(m.shift) {
             self.changed(cx)
@@ -899,33 +930,74 @@ impl Render for Editor {
                 div()
                     .id("suggestions")
                     .role(Role::ListBox)
-                    .aria_label("Suggestions")
-                    .children(
-                        options
-                            .into_iter()
-                            .enumerate()
-                            .skip(active.saturating_sub(4))
-                            .take(6)
-                            .map(|(i, item)| {
-                                let label = self
-                                    .documents
-                                    .iter()
-                                    .find(|(id, _)| *id == item)
-                                    .map_or_else(|| item.clone(), |(_, title)| format!("#{title}"));
-                                button(
-                                    i,
-                                    label.clone(),
-                                    p,
-                                    cx.listener(move |v, _, w, cx| v.choose(item.clone(), w, cx)),
-                                )
-                                .role(Role::ListBoxOption)
-                                .aria_selected(i == active)
-                                .when(i == active, |d| d.bg(p.wash_on(rgb(p.stage))))
-                                .px(px(12.))
-                                .h(px(28.))
-                                .child(text(label, 13., 18., p.ink))
-                            }),
-                    ),
+                    .aria_label(if !self.documents.is_empty() {
+                        "Suggestions"
+                    } else if options[0].starts_with('#') {
+                        "Presets"
+                    } else {
+                        "Commands and skills"
+                    })
+                    .track_scroll(&self.suggestion_scroll)
+                    .max_h(px(208.))
+                    .overflow_y_scroll()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .shadow(crate::theme::shadow_sm())
+                    .bg(rgb(if dark { 0x27272a } else { 0xffffff }))
+                    .children(options.into_iter().enumerate().map(|(i, item)| {
+                        let label = self
+                            .documents
+                            .iter()
+                            .find(|(id, _)| *id == item)
+                            .map_or_else(|| item.clone(), |(_, title)| format!("#{title}"));
+                        let (description, hint) =
+                            self.descriptions.get(&item).cloned().unwrap_or_default();
+                        button(
+                            i,
+                            label.clone(),
+                            p,
+                            cx.listener(move |v, _, w, cx| v.choose(item.clone(), w, cx)),
+                        )
+                        .role(Role::ListBoxOption)
+                        .aria_selected(i == active)
+                        .on_hover(cx.listener(move |v, inside, _, cx| {
+                            if *inside && v.active != i {
+                                v.active = i;
+                                cx.notify()
+                            }
+                        }))
+                        .when(i == active, |d| {
+                            d.bg(rgb(if dark { 0x353539 } else { 0xf3f4f6 }))
+                        })
+                        .px(px(12.))
+                        .h(px(30.))
+                        .gap(px(8.))
+                        .w_full()
+                        .child(
+                            text(label, 12., 18., p.ink)
+                                .font_weight(FontWeight::BOLD)
+                                .truncate(),
+                        )
+                        .child(
+                            text(description, 11., 16.5, p.quiet)
+                                .font_weight(FontWeight::MEDIUM)
+                                .flex_1()
+                                .min_w_0()
+                                .truncate(),
+                        )
+                        .when(!hint.is_empty(), |d| match hint.as_str() {
+                            "Workspace preset" => {
+                                d.child(icon(crate::icons::WORKSPACE_ICON, 14., p.muted))
+                            }
+                            "Account preset" => d.child(icon(crate::icons::PERSON, 14., p.muted)),
+                            _ => d.child(
+                                text(hint, 10., 15., p.muted)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate(),
+                            ),
+                        })
+                    })),
             )
         }
         if composer {

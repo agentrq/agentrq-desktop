@@ -360,3 +360,14 @@ fn text_wins_over_the_picture_beside_it() {
     assert!(!super::attaches(&[words("cells")]));
     assert!(super::attaches(&[words("notes.txt"), file()]));
 }
+#[gpui::test]
+fn slash_menu_ranks_prefix_before_contains(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let field = cx.new(|cx| Editor::new(Mode::Composer, "Commands", crate::theme::LIGHT, cx));
+        field.update(cx, |e, cx| {
+            e.candidates = vec!["/review".into(), "/view".into(), "/check".into()];
+            e.set_value("/Vi", cx);
+            assert_eq!(e.options(), ["/view", "/review"]);
+        });
+    })
+}

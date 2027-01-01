@@ -118,6 +118,7 @@ pub struct Space {
     pub connected: bool,
     pub asking: bool,
     pub commands: Vec<String>,
+    pub command_details: std::collections::HashMap<String, (String, String)>,
     pub agent_client: String,
     pub agents: Vec<Agent>,
 }
@@ -406,6 +407,22 @@ impl Board {
             return None;
         }
         space.current(&task.chosen).filter(|a| a.modes.len() > 1)
+    }
+    pub fn command_details(
+        &self,
+        key: &Key,
+        skills: &[String],
+    ) -> std::collections::HashMap<String, (String, String)> {
+        let mut details = self
+            .space(&key.space)
+            .map(|w| w.command_details.clone())
+            .unwrap_or_default();
+        for skill in skills {
+            details
+                .entry(skill.clone())
+                .or_insert_with(|| (String::new(), "skill".into()));
+        }
+        details
     }
     pub fn candidates(&self, key: &Key, skills: &[String]) -> Vec<String> {
         let mut names = self

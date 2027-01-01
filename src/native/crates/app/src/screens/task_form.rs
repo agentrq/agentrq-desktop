@@ -993,6 +993,18 @@ pub(super) fn render(
     );
     body.update(cx, |e, _| {
         e.presets = task_presets(&data);
+        e.descriptions.clear();
+        for (kind, prefix, hint) in [
+            ("skills", "/", "skill"),
+            ("presets", "#", "Workspace preset"),
+            ("account", "#", "Account preset"),
+        ] {
+            for cmd in list(&data, kind) {
+                e.descriptions
+                    .entry(format!("{prefix}{}", string(cmd, "name")))
+                    .or_insert_with(|| (string(cmd, "description").into(), hint.into()));
+            }
+        }
         e.candidates = list(&data, "skills")
             .iter()
             .map(|skill| format!("/{}", string(skill, "name")))

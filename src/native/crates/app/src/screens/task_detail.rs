@@ -339,6 +339,7 @@ impl Desktop {
                         cx,
                     );
                     e.candidates = candidates;
+                    e.descriptions = self.board.command_details(&key, &thread.skills);
                     e.set_value(&draft, cx);
                     e
                 });
@@ -1966,6 +1967,7 @@ impl Desktop {
             "YOLO Mode: Skip approval for sensitive commands"
         };
         let usage = self.threads[&key].chat.usage.as_ref();
+        let held = self.threads[&key].chat.held_machine.as_ref();
         let approval = button("yolo", hint, p, cx, move |t, _, _| {
             if t.demo {
                 if let Some(row) = t.board.tasks.iter_mut().find(|v| v.key == key) {
@@ -2144,7 +2146,6 @@ impl Desktop {
             .child(inner)
             .when(paused, |d|d.child(text("Paused, since the person it was from left. An admin of the account can start it again.",11.,17.,p.pending)))
             .when(!paused && replies.offline, |d| {
-                let held=self.threads[&key].chat.held_machine.as_ref();
                 let ink=if self.dark { 0xff6467 } else { 0xc10007 };
                 let message=held.map_or_else(||"Agent Offline. Messages cannot be delivered.".to_string(),|(_,name)|format!("Agent Offline. {name} waits to be confirmed."));
                 d.child(row().mt(px(8.)).min_h(px(33.)).py(px(6.)).border_1()

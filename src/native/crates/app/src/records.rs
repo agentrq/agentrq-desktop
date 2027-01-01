@@ -204,6 +204,27 @@ pub fn workspace(w: api::Workspace) -> Option<Space> {
         connected: w.agent_connected.unwrap_or(false),
         asking: w.agent_asking.unwrap_or(false),
         commands,
+        command_details: w
+            .additional
+            .get("agentCommands")
+            .and_then(|v| v["commands"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let name = c["name"].as_str().or_else(|| c.as_str())?;
+                let hint = c["input"]["hint"]
+                    .as_str()
+                    .or_else(|| c["hint"].as_str())
+                    .unwrap_or_default();
+                Some((
+                    slash(name),
+                    (
+                        c["description"].as_str().unwrap_or_default().into(),
+                        hint.into(),
+                    ),
+                ))
+            })
+            .collect(),
     })
 }
 pub(crate) fn agent(v: &Value) -> Option<Agent> {
