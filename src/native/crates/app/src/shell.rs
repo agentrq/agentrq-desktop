@@ -21,6 +21,7 @@ use ui::{
     theme::{self, Palette, Tone},
 };
 
+mod find;
 mod frame;
 mod popups;
 pub(crate) mod receipt;
@@ -200,6 +201,7 @@ pub struct Desktop {
     pub(crate) new_hook_url: Option<(String, String)>,
     account: String,
     trajectory: bool,
+    find: Option<find::Find>,
     panel: bool,
     preview: Option<crate::attachment::Document>,
     connection: connection::Connection,
@@ -513,6 +515,7 @@ impl Desktop {
     pub fn new(path: String, demo: bool, dark: bool) -> Self {
         let signup = path == "/signup";
         Self {
+            find: None,
             trajectory: demo && path.ends_with("?view=trajectory"),
             path: landing(path),
             #[cfg(feature = "voice")]

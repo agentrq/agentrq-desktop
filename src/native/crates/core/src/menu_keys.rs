@@ -59,9 +59,13 @@ pub fn repeats(action: ActionId) -> bool {
 
 /// The webview undoes and redoes on its own keys, and a key the page left
 /// unhandled can no longer be cancelled by then: running them too would undo
-/// twice. They are never bound, so `menu_run` refuses them as well.
+/// twice. Find also belongs to the focused view. They are never bound, so
+/// `menu_run` refuses them as well.
 pub fn webview_does(action: ActionId) -> bool {
-    matches!(action, ActionId::Undo | ActionId::Redo)
+    matches!(
+        action,
+        ActionId::Undo | ActionId::Redo | ActionId::FindInTask
+    )
 }
 
 /// WebView2 runs its own browser accelerators (Ctrl+R, Ctrl+Shift+I...) as the

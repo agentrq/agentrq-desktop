@@ -300,6 +300,7 @@ fn nearer_preset_wins_with_its_first_nonblank_line() {
     assert_eq!(menu.details["#go"], ("D".into(), "Account preset".into()));
 }
 pub struct Thread {
+    pub revision: usize,
     pub load: Option<client::live::DetailRead>,
     pub database_away: bool,
     pub saving_blockers: bool,
@@ -334,6 +335,7 @@ impl Default for Thread {
         list.set_follow_mode(FollowMode::Tail);
         Self {
             list,
+            revision: 0,
             load: None,
             database_away: false,
             saving_blockers: false,
@@ -366,6 +368,7 @@ impl Thread {
     /// The description occupies the space above the replies. Make room on
     /// the first reply, then respect the reader's choice across refreshes.
     pub fn replace_tail(&mut self, start: usize, messages: impl IntoIterator<Item = Message>) {
+        self.revision += 1;
         let first = self.messages.len() <= 1;
         // What is being filled in lives in the message. One that comes again
         // as it was keeps it.

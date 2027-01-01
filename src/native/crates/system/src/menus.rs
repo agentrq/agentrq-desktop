@@ -130,6 +130,11 @@ fn standard_bindings(items: &[menu::MenuItem]) -> Vec<KeyBinding> {
                 .map(|key| KeyBinding::new(key, Command::Standard(*role), Some(MENU_ONLY)))
                 .into_iter()
                 .collect(),
+            menu::MenuItem::Action(a) if a.id == ActionId::FindInTask => vec![KeyBinding::new(
+                "cmd-f",
+                Command::Action(a.id),
+                Some(MENU_ONLY),
+            )],
             menu::MenuItem::Submenu(m) => standard_bindings(&m.items),
             _ => Vec::new(),
         })
@@ -275,6 +280,7 @@ pub fn commands(updates: bool, signed: bool) -> Vec<(String, Command)> {
 pub(crate) fn edit(command: Command) -> Option<&'static str> {
     use Command::*;
     match command {
+        Action(ActionId::FindInTask) => Some("f"),
         Standard(Role::Copy) => Some("c"),
         Standard(Role::Cut) => Some("x"),
         Standard(Role::Paste) => Some("v"),

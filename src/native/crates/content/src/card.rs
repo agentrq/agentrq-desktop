@@ -571,6 +571,43 @@ impl View {
     }
 }
 impl Card {
+    /// Read the compiled (resolved and repeated) text, including inactive tabs.
+    /// Modal contents belong to a different window.
+    pub fn search_text(&self, out: &mut Vec<crate::find::Text>) {
+        fn visit(card: &Card, i: usize, out: &mut Vec<crate::find::Text>) {
+            let node = &card.nodes[i];
+            let c = &node.props;
+            let kind = c["component"].as_str().unwrap_or_default();
+            if let Some(doc) = &node.document {
+                out.push(crate::find::Text::Markdown(doc.clone()));
+            } else if matches!(
+                kind,
+                "TextField" | "Slider" | "CheckBox" | "ChoicePicker" | "DateTimeInput"
+            ) {
+                let name = if kind == "CheckBox" {
+                    "heading"
+                } else {
+                    "label"
+                };
+                let label = string(&c[name]);
+                if !label.is_empty() {
+                    out.push(crate::find::Text::Label(i, "label", label));
+                    if kind != "Slider" {
+                        out.push(crate::find::Text::Label(i, "help", string(&c["help"])));
+                    }
+                }
+            }
+            for &child in &node.children {
+                visit(card, child, out);
+                if node.props["component"] == "Modal" {
+                    break;
+                }
+            }
+        }
+        if !self.nodes.is_empty() {
+            visit(self, 0, out);
+        }
+    }
     pub fn view(&self, v: &View, w: &mut Window, cx: &mut App) -> Div {
         let mut editors = v.editors.borrow_mut();
         for n in &self.nodes {
@@ -718,6 +755,16 @@ impl Card {
             .line_height(px(21.))
             .child(self.draw(0, v, cx))
     }
+    fn contains_match(&self, i: usize, v: &View) -> bool {
+        let node = &self.nodes[i];
+        v.find.active_label(i)
+            || node
+                .document
+                .as_ref()
+                .is_some_and(|doc| v.find.current_in(doc))
+            || node.children.iter().any(|&j| self.contains_match(j, v))
+    }
+
     fn draw(&self, i: usize, v: &View, cx: &App) -> AnyElement {
         let n = &self.nodes[i];
         let c = &n.props;
@@ -731,6 +778,13 @@ impl Card {
         let mut d = div()
             .min_w_0()
             .when(c["weight"].as_f64().unwrap_or(0.) > 0., |d| d.flex_1());
+        // Only switch on navigation. The reader can still use the tabs afterwards.
+        if name == "Tabs"
+            && v.find.reveal.is_some()
+            && let Some(tab) = n.children.iter().position(|&j| self.contains_match(j, v))
+        {
+            v.tabs.borrow_mut().insert(i, tab);
+        }
         let selected = v.tabs.borrow().get(&i).copied().unwrap_or_default();
         match name {
             "Text" => {
@@ -867,7 +921,7 @@ impl Card {
                     .map(|&j| &self.nodes[j])
                     .filter(|t| t.props["component"] == "Text")
                     .map(|t| string(&t.props["text"]))
-                    .filter(|t| !t.is_empty() && !marked_up(t));
+                    .filter(|t| v.find.hits.is_empty() && !t.is_empty() && !marked_up(t));
                 let face = match words {
                     Some(words) => Some(
                         ui::rows::text(words.to_uppercase(), 10., 15., colors.ink)
@@ -925,7 +979,11 @@ impl Card {
                 // A question names the field above its box, which says "Yes".
                 let title = string(&c["heading"]);
                 if !title.is_empty() {
-                    d = d.flex().flex_col().gap(px(6.)).child(heading(title, c, p));
+                    d = d
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(heading(title, c, v, i));
                 }
                 d = d.child(ui::forms::check_row(
                     ("check", i),
@@ -939,7 +997,7 @@ impl Card {
             "ChoicePicker" => {
                 d = d.flex().flex_col().gap(px(6.));
                 if !label.is_empty() {
-                    d = d.child(heading(label.clone(), c, p));
+                    d = d.child(heading(label.clone(), c, v, i));
                 }
                 let mut query = String::new();
                 if c["filterable"] == true
@@ -1068,7 +1126,7 @@ impl Card {
                             .justify_between()
                             .gap(px(12.))
                             .mb(px(6.))
-                            .child(field_label(label.clone(), p))
+                            .child(field_label(label.clone(), v, i))
                             .child(
                                 ui::rows::text(settled(x).to_string(), 13., 18., p.ink)
                                     .font_weight(FontWeight::SEMIBOLD),
@@ -1096,7 +1154,7 @@ impl Card {
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .when(!label.is_empty(), |d| d.child(heading(label, c, p)))
+                        .when(!label.is_empty(), |d| d.child(heading(label, c, v, i)))
                         .child(control);
                 }
             }
@@ -1160,7 +1218,7 @@ impl Card {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(heading(label, c, p))
+                    .child(heading(label, c, v, i))
                     .child(control);
             }
             "Icon" => {
@@ -1320,19 +1378,21 @@ fn a_modal_trigger_is_named_by_its_words() {
     assert_eq!(trigger_name(Some(&icon)), "Open details");
     assert_eq!(trigger_name(None), "Open details");
 }
-fn field_label(label: String, p: ui::theme::Palette) -> Div {
-    ui::rows::text(label, 12., 16., p.button).font_weight(FontWeight::BOLD)
+fn field_label(label: String, v: &View, i: usize) -> Div {
+    v.find
+        .field(i, "label", label, 12., 16., v.palette.button)
+        .font_weight(FontWeight::BOLD)
 }
 /// A field's label, and under it the help a question carries.
-fn heading(label: String, c: &V, p: ui::theme::Palette) -> Div {
+fn heading(label: String, c: &V, v: &View, i: usize) -> Div {
     let help = string(&c["help"]);
     div()
         .flex()
         .flex_col()
         .gap(px(2.))
-        .child(field_label(label, p))
+        .child(field_label(label, v, i))
         .when(!help.is_empty(), |d| {
-            d.child(ui::rows::text(help, 11., 15., p.quiet))
+            d.child(v.find.field(i, "help", help, 11., 15., v.palette.quiet))
         })
 }
 /// The chat's 32 pixel field: white to type in, grey once it is read only.

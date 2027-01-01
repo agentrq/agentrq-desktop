@@ -9,6 +9,7 @@ pub mod cache;
 pub mod confirmation;
 pub mod controls;
 pub mod copy;
+pub mod find;
 pub mod fonts;
 pub mod gallery;
 pub mod headless;

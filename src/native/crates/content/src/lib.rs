@@ -9,6 +9,7 @@ pub mod card;
 mod code;
 pub mod diagram;
 pub mod diff;
+pub mod find;
 mod icons;
 mod inline;
 mod markdown;
@@ -45,6 +46,7 @@ pub type ResolveImage = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 /// Host callbacks and persistent interaction state for one content view.
 #[derive(Clone)]
 pub struct View {
+    pub find: find::Highlights,
     text_system: std::sync::Arc<TextSystem>,
     editors: Rc<RefCell<card::Editors>>,
     clocks: Rc<RefCell<card::Clocks>>,
@@ -82,8 +84,9 @@ pub struct View {
     focus: FocusHandle,
     selection: Rc<RefCell<Selection>>,
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
+    Label(usize, &'static str),
     Markdown(u64),
     Plain(&'static str),
 }
@@ -106,13 +109,16 @@ struct Selection {
 type Layouts = Rc<RefCell<Vec<(usize, TextLayout)>>>;
 thread_local! {
     /// The view whose selection is the page's one: another view's is not shown.
-    static SELECTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SELECTED: RefCell<Option<(FocusHandle,std::rc::Weak<RefCell<Selection>>)>> = const {RefCell::new(None)};
 }
-fn select_in(view: &Rc<RefCell<Selection>>) {
-    SELECTED.set(Rc::as_ptr(view) as usize)
+fn select_in(view: &Rc<RefCell<Selection>>, focus: &FocusHandle) {
+    SELECTED.with_borrow_mut(|s| *s = Some((focus.clone(), Rc::downgrade(view))))
 }
 fn selected_in(view: &Rc<RefCell<Selection>>) -> bool {
-    SELECTED.get() == Rc::as_ptr(view) as usize
+    SELECTED.with_borrow(|s| {
+        s.as_ref()
+            .is_some_and(|(_, weak)| weak.as_ptr() == Rc::as_ptr(view))
+    })
 }
 /// A drawn document contains just its selectable text, without the controls.
 #[derive(Default)]
@@ -220,6 +226,7 @@ impl View {
     /// Create an independent view with the given palette and action handler.
     pub fn new(palette: Palette, send: SendAction, cx: &mut App) -> Self {
         Self {
+            find: Default::default(),
             text_system: cx.text_system().clone(),
             palette,
             send,
@@ -337,6 +344,12 @@ fn table_columns_share_the_widest_cell_across_rows() {
 }
 
 struct Page<'a> {
+    source: Source,
+    next_hit: usize,
+    block: usize,
+    part: usize,
+    active: Option<usize>,
+    horizontal: Option<ScrollHandle>,
     view: &'a View,
     /// The selection, when it is in this document.
     selected: Range<usize>,
@@ -351,6 +364,7 @@ impl Page<'_> {
         let offset = self.plain.len();
         self.plain.push_str(&line.text);
         let style = inline::Appearance {
+            marks: self.marks(offset),
             weight,
             color,
             palette: self.view.palette,
@@ -440,7 +454,10 @@ impl Page<'_> {
         div()
             .relative()
             .group("markdown-table")
-            .child(div().id(("table", i)).overflow_x_scroll().child(table))
+            .child(
+                self.horizontal(div().id(("table", i)).overflow_x_scroll())
+                    .child(table),
+            )
             .child(
                 div()
                     .id(("table-actions", i))
@@ -504,6 +521,8 @@ impl Document {
             .cursor_text();
         let mut bottom: f32 = 0.;
         for (i, (_, b)) in self.blocks.iter().enumerate() {
+            page.block = i;
+            page.part = 0;
             let mut row = div().w_full();
             let (mut top, mut after) = (7.7, 7.7);
             let mut weight = 400;
@@ -650,6 +669,17 @@ impl<'a> Page<'a> {
     fn new(view: &'a View, id: Source) -> Self {
         let selection = view.selection.borrow();
         Self {
+            source: id,
+            next_hit: view
+                .find
+                .hits
+                .iter()
+                .position(|h| h.source == id)
+                .unwrap_or(view.find.hits.len()),
+            block: 0,
+            part: 0,
+            active: None,
+            horizontal: None,
             view,
             selected: if selection.document == Some(id) && selected_in(&view.selection) {
                 selection.range()
@@ -662,6 +692,7 @@ impl<'a> Page<'a> {
     }
     fn selectable(self, id: Source, root: Div) -> Div {
         let v = self.view;
+        let root = self.reveal_match(root);
         let layouts = self.layouts;
         // The document's own corner, which the toolbar is placed from.
         let corner = Rc::new(std::cell::Cell::new(Point::<Pixels>::default()));
@@ -688,6 +719,7 @@ impl<'a> Page<'a> {
             nearest.1
         };
         let focus = v.focus.clone();
+        let key_focus = focus.clone();
         let s = v.selection.clone();
         let down = s.clone();
         let drag = s.clone();
@@ -711,7 +743,7 @@ impl<'a> Page<'a> {
                 focus.focus(w, cx);
                 let anchor = begin(e.position);
                 let origin = ui::editor::click_range(&text.plain, anchor, e.click_count);
-                select_in(&down);
+                select_in(&down, &focus);
                 let mut selection = down.borrow_mut();
                 *selection = Selection {
                     anchor,
@@ -791,7 +823,7 @@ impl<'a> Page<'a> {
                     return;
                 }
                 if command && keys.key == "a" {
-                    select_in(&s);
+                    select_in(&s, &key_focus);
                     selection.anchor = 0;
                     selection.end = selection.text.plain.len();
                 } else if keys.key == "escape" && selection.tools.is_some() {

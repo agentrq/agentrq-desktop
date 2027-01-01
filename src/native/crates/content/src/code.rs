@@ -204,7 +204,8 @@ impl Page<'_> {
         let dark = p.stage == ui::theme::DARK.stage;
         let look = frame(dark);
         let modes = v.raw.clone();
-        let show_raw = modes.borrow().contains(&i);
+        let show_raw =
+            modes.borrow().contains(&i) && !(formatted.is_some() && self.current_block());
         let line = formatted.filter(|_| !show_raw).unwrap_or(raw);
         let copy = raw.text.clone();
         let lines = line.text.lines().count();
@@ -406,10 +407,7 @@ impl Page<'_> {
             })
             .when(drawing.is_none(), |d| {
                 d.child(
-                    div()
-                        .id(("code", i))
-                        .flex()
-                        .overflow_x_scroll()
+                    self.horizontal(div().id(("code", i)).flex().overflow_x_scroll())
                         .py(px(12.))
                         .pr(px(16.))
                         .pl(px(if numbered { 12. } else { 16. }))
@@ -582,7 +580,12 @@ fn drawings_on_screen_are_kept() {
     assert_eq!(cache.len(), 8);
 }
 
-fn preview_language(lang: &str, text: &str, pano: bool, workspace_document: bool) -> bool {
+pub(super) fn preview_language(
+    lang: &str,
+    text: &str,
+    pano: bool,
+    workspace_document: bool,
+) -> bool {
     if lang == "math" && workspace_document {
         return false;
     }

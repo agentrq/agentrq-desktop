@@ -90,6 +90,7 @@ pub enum ActionId {
     NewTask,
     CheckForUpdates,
     ToggleSidePanel,
+    FindInTask,
     // View: muda has no reload or developer tools item on any platform.
     Reload,
     ForceReload,
@@ -113,12 +114,13 @@ pub enum ActionId {
 
 impl ActionId {
     /// Every action, for turning a clicked id back into one.
-    pub const ALL: [ActionId; 19] = [
+    pub const ALL: [ActionId; 20] = [
         ActionId::SwitchServer,
         ActionId::LogOut,
         ActionId::NewTask,
         ActionId::CheckForUpdates,
         ActionId::ToggleSidePanel,
+        ActionId::FindInTask,
         ActionId::Reload,
         ActionId::ForceReload,
         ActionId::ToggleDevTools,
@@ -148,6 +150,7 @@ impl ActionId {
             ActionId::NewTask => "new-task",
             ActionId::CheckForUpdates => "check-for-updates",
             ActionId::ToggleSidePanel => "toggle-side-panel",
+            ActionId::FindInTask => "find-in-task",
             ActionId::Reload => "reload",
             ActionId::ForceReload => "force-reload",
             ActionId::ToggleDevTools => "toggle-dev-tools",
@@ -296,6 +299,10 @@ fn edit_items(platform: Platform) -> Vec<MenuItem> {
             role(Role::SelectAll, "Select All"),
         ]);
     }
+    items.extend([
+        MenuItem::Separator,
+        action(ActionId::FindInTask, "Find in Task", Some("CmdOrCtrl+F")),
+    ]);
     items
 }
 
@@ -480,12 +487,13 @@ mod tests {
 
     const PLATFORMS: [Platform; 3] = [Platform::MacOs, Platform::Windows, Platform::Linux];
 
-    const ALL_ACTIONS: [ActionId; 19] = [
+    const ALL_ACTIONS: [ActionId; 20] = [
         ActionId::SwitchServer,
         ActionId::LogOut,
         ActionId::NewTask,
         ActionId::CheckForUpdates,
         ActionId::ToggleSidePanel,
+        ActionId::FindInTask,
         ActionId::Reload,
         ActionId::ForceReload,
         ActionId::ToggleDevTools,
@@ -668,6 +676,7 @@ mod tests {
                 "new-task",
                 "check-for-updates",
                 "toggle-side-panel",
+                "find-in-task",
                 "reload",
                 "force-reload",
                 "toggle-dev-tools",
@@ -801,7 +810,7 @@ mod tests {
             [
                 "AgentRQ => role:about|About AgentRQ ; --- ; item:check-for-updates|Check for Updates…||enabled ; --- ; item:switch-server|Switch Server…||enabled ; item:log-out|Log Out||enabled ; --- ; role:services|Services ; --- ; role:hide|Hide AgentRQ ; role:hideOthers|Hide Others ; role:unhide|Show All ; --- ; role:quit|Quit AgentRQ",
                 "File => item:new-task|New Task|CmdOrCtrl+Shift+N|enabled ; --- ; role:close|Close Window",
-                "Edit => role:undo|Undo ; role:redo|Redo ; --- ; role:cut|Cut ; role:copy|Copy ; role:paste|Paste ; role:pasteAndMatchStyle|Paste and Match Style ; role:delete|Delete ; role:selectAll|Select All ; --- ; Speech [role:startSpeaking|Start Speaking ; role:stopSpeaking|Stop Speaking]",
+                "Edit => role:undo|Undo ; role:redo|Redo ; --- ; role:cut|Cut ; role:copy|Copy ; role:paste|Paste ; role:pasteAndMatchStyle|Paste and Match Style ; role:delete|Delete ; role:selectAll|Select All ; --- ; Speech [role:startSpeaking|Start Speaking ; role:stopSpeaking|Stop Speaking] ; --- ; item:find-in-task|Find in Task|CmdOrCtrl+F|enabled",
                 "View => item:reload|Reload|CmdOrCtrl+R|enabled ; item:force-reload|Force Reload|Shift+CmdOrCtrl+R|enabled ; item:toggle-dev-tools|Toggle Developer Tools|Alt+Cmd+I|enabled ; --- ; item:toggle-side-panel|Side Panel|CmdOrCtrl+\\|enabled ; --- ; item:reset-zoom|Actual Size|CmdOrCtrl+0|enabled ; item:zoom-in|Zoom In|Shift+CmdOrCtrl+=|enabled ; item:zoom-out|Zoom Out|CmdOrCtrl+-|enabled ; --- ; item:toggle-full-screen|Toggle Full Screen|Ctrl+Cmd+F|enabled",
                 "Window => role:minimize|Minimize ; role:zoom|Zoom ; --- ; role:front|Bring All to Front",
             ]
@@ -814,7 +823,7 @@ mod tests {
             outline(&debug_menu(Platform::Linux)),
             [
                 "File => item:new-task|New Task|CmdOrCtrl+Shift+N|enabled ; --- ; item:switch-server|Switch Server…||enabled ; item:log-out|Log Out||enabled ; --- ; item:check-for-updates|Check for Updates…||enabled ; --- ; item:quit|Quit|CmdOrCtrl+Q|enabled",
-                "Edit => item:undo|Undo|CmdOrCtrl+Z|enabled ; item:redo|Redo|Shift+CmdOrCtrl+Z|enabled ; --- ; role:cut|Cut ; role:copy|Copy ; role:paste|Paste ; item:delete|Delete||enabled ; --- ; role:selectAll|Select All",
+                "Edit => item:undo|Undo|CmdOrCtrl+Z|enabled ; item:redo|Redo|Shift+CmdOrCtrl+Z|enabled ; --- ; role:cut|Cut ; role:copy|Copy ; role:paste|Paste ; item:delete|Delete||enabled ; --- ; role:selectAll|Select All ; --- ; item:find-in-task|Find in Task|CmdOrCtrl+F|enabled",
                 "View => item:reload|Reload|CmdOrCtrl+R|enabled ; item:force-reload|Force Reload|Shift+CmdOrCtrl+R|enabled ; item:toggle-dev-tools|Toggle Developer Tools|Ctrl+Shift+I|enabled ; --- ; item:toggle-side-panel|Side Panel|CmdOrCtrl+\\|enabled ; --- ; item:reset-zoom|Actual Size|CmdOrCtrl+0|enabled ; item:zoom-in|Zoom In|CmdOrCtrl+=|enabled ; item:zoom-out|Zoom Out|CmdOrCtrl+-|enabled ; --- ; item:toggle-full-screen|Toggle Full Screen|F11|enabled",
                 "Window => item:minimize|Minimize|CmdOrCtrl+M|enabled ; item:zoom|Zoom||enabled ; item:close|Close|CmdOrCtrl+W|enabled",
                 "Help => role:about|About",
@@ -831,7 +840,7 @@ mod tests {
             })),
             [
                 "File => item:new-task|New Task|CmdOrCtrl+Shift+N|enabled ; --- ; item:switch-server|Switch Server…||enabled ; item:log-out|Log Out||enabled ; --- ; item:check-for-updates|Check for Updates…||disabled ; --- ; role:quit|Exit",
-                "Edit => role:undo|Undo ; role:redo|Redo ; --- ; role:cut|Cut ; role:copy|Copy ; role:paste|Paste ; item:delete|Delete||enabled ; --- ; role:selectAll|Select All",
+                "Edit => role:undo|Undo ; role:redo|Redo ; --- ; role:cut|Cut ; role:copy|Copy ; role:paste|Paste ; item:delete|Delete||enabled ; --- ; role:selectAll|Select All ; --- ; item:find-in-task|Find in Task|CmdOrCtrl+F|enabled",
                 "View => item:reload|Reload|CmdOrCtrl+R|enabled ; item:force-reload|Force Reload|Shift+CmdOrCtrl+R|enabled ; item:toggle-dev-tools|Toggle Developer Tools|Ctrl+Shift+I|enabled ; --- ; item:toggle-side-panel|Side Panel|CmdOrCtrl+\\|disabled ; --- ; item:reset-zoom|Actual Size|CmdOrCtrl+0|enabled ; item:zoom-in|Zoom In|CmdOrCtrl+=|enabled ; item:zoom-out|Zoom Out|CmdOrCtrl+-|enabled ; --- ; item:toggle-full-screen|Toggle Full Screen|F11|enabled",
                 "Window => role:minimize|Minimize ; role:zoom|Zoom ; role:close|Close",
                 "Help => role:about|About AgentRQ",

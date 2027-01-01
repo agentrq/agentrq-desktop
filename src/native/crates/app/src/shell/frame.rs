@@ -107,6 +107,7 @@ impl Desktop {
             .size_full()
             .overflow_hidden()
             .track_focus(&focus)
+            .capture_key_down(cx.listener(Self::find_key))
             .on_key_down(cx.listener(Self::key))
             .on_scroll(cx.listener(|this, _, _, cx| {
                 if matches!(

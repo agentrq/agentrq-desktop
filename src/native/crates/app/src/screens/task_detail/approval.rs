@@ -122,11 +122,54 @@ fn input(raw: &str) -> Input {
 fn offered(label: &str, no_request: bool, complete: bool, unread: bool) -> bool {
     !no_request && (label != "Always Allow" || complete && !unread)
 }
+pub(in crate::shell) fn search_text(m: &Message, out: &mut Vec<content::find::Text>) {
+    use content::find::Text::Label;
+    let Some(content::activity::Activity::Permission {
+        tool,
+        input: shown,
+        reason,
+        ..
+    }) = &m.activity
+    else {
+        return;
+    };
+    out.push(Label(0, "Action", tool.clone()));
+    if m.metadata["status"] != "pending" {
+        out.push(Label(0, "Arguments", shown.clone()));
+        return;
+    }
+    let data = input(&original(m, &["inputPreview", "input_preview", "args"]));
+    if !reason.is_empty() && reason != &data.main {
+        out.push(Label(
+            0,
+            "reason",
+            format!("The agent's own words: {reason}"),
+        ));
+    }
+    if !shown.is_empty() {
+        let args = if data.main.is_empty() {
+            "Arguments"
+        } else {
+            "Other arguments"
+        };
+        out.push(Label(0, data.label, data.main));
+        out.push(Label(0, args, data.args));
+    }
+}
+
+fn original(m: &Message, keys: &[&str]) -> String {
+    keys.iter()
+        .find_map(|k| m.metadata[*k].as_str().filter(|s| !s.is_empty()))
+        .unwrap_or_default()
+        .to_owned()
+}
+
 pub(super) fn card(
     m: &Message,
     key: &Key,
     i: usize,
     opened: Option<bool>,
+    find: &content::find::Highlights,
     readonly: bool,
     narrow: bool,
     p: Palette,
@@ -142,16 +185,11 @@ pub(super) fn card(
     else {
         return div();
     };
-    let original = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|k| m.metadata[*k].as_str().filter(|s| !s.is_empty()))
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let raw = original(&["inputPreview", "input_preview", "args"]);
+    let raw = original(m, &["inputPreview", "input_preview", "args"]);
     let status = m.metadata["status"].as_str().unwrap_or_default();
     let pending = status == "pending";
-    let expanded = opened.unwrap_or_default();
+    // Revealing a search hit does not count as reviewing a request.
+    let expanded = opened.unwrap_or_default() || find.active.is_some();
     let k = key.clone();
     let mid = m.id.clone();
     let toggle = move |t: &mut Desktop, _: &mut Window, _: &mut Context<Desktop>| {
@@ -177,7 +215,7 @@ pub(super) fn card(
             .gap(px(2.))
             .child(small(name.into()).line_height(px(24.)))
             .child(
-                text(shown, 10., 15., p.ink)
+                find.field(0, name, shown, 10., 15., p.ink)
                     .font_family(ui::fonts::system_mono())
                     .relative()
                     .p(px(12.))
@@ -237,7 +275,7 @@ pub(super) fn card(
     body = body.child(field(
         "Action",
         tool.clone(),
-        Some(original(&["toolName", "tool_name", "tool"])),
+        Some(original(m, &["toolName", "tool_name", "tool"])),
     ));
     if !pending {
         if !shown.is_empty() {
@@ -287,7 +325,9 @@ pub(super) fn card(
         body=body.child(text(if shown.is_empty(){"The agent did not send what it will do."}else{"The agent sent only a part of this. What it will do may be more than what is shown."},10.,15.,p.pending))
     }
     if !reason.is_empty() && reason != &data.main {
-        body = body.child(text(
+        body = body.child(find.field(
+            0,
+            "reason",
             format!("The agent's own words: {reason}"),
             11.,
             16.5,
