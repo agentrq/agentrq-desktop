@@ -83,6 +83,48 @@ fn task_body(item: &Value, title: String, body: String) -> Option<Value> {
         json!({"cronSchedule":s(&item["cronSchedule"]),"workspaceId":workspace,"title":title,"body":body,"assignee":who,"allowAllCommands":who=="agent"&&item["allowAllCommands"]==true,"emitEventId":s(&item["emitEventId"])}),
     )
 }
+/// A clashing field as the person knows it: a place or an event by its name
+/// rather than its id.
+fn shown(key: &str, value: &Value, places: &[(String, String)], events: &[Value]) -> Value {
+    let raw = s(value);
+    match key {
+        "workspaceId" => places
+            .iter()
+            .find(|(id, _)| id == raw)
+            .map_or("Another workspace", |(_, name)| name)
+            .into(),
+        "emitEventId" if raw.is_empty() => "No event".into(),
+        "emitEventId" => events
+            .iter()
+            .find(|e| s(&e["id"]) == raw)
+            .map_or("Another event", |e| s(&e["name"]))
+            .into(),
+        "assignee" if raw == "human" => "Human".into(),
+        "assignee" => "Agent".into(),
+        _ => value.clone(),
+    }
+}
+#[std::prelude::v1::test]
+fn clashes_name_places_and_events() {
+    let places = [("w1".to_owned(), "North".to_owned())];
+    let events = [json!({"id":"e1","name":"sky_clear"})];
+    for (key, value, want) in [
+        ("workspaceId", "w1", "North"),
+        ("workspaceId", "w9", "Another workspace"),
+        ("emitEventId", "e1", "sky_clear"),
+        ("emitEventId", "", "No event"),
+        ("emitEventId", "e9", "Another event"),
+        ("assignee", "agent", "Agent"),
+        ("assignee", "human", "Human"),
+        ("title", "w1", "w1"),
+    ] {
+        assert_eq!(shown(key, &json!(value), &places, &events), want, "{key}");
+    }
+    assert_eq!(
+        shown("allowAllCommands", &json!(true), &places, &events),
+        true
+    );
+}
 // Compare destinations as one field, including when moving between a
 // workspace and a project. Missing fields have the form's default values.
 pub(super) fn fields(row: &Value) -> Value {
@@ -404,6 +446,13 @@ impl Ops {
         } else {
             "Each time this event fires, a task is created in the workspace you pick, or an issue in the project.".into()
         };
+        // Forks are not offered, but a clash can still name one.
+        let mut places = targets.clone();
+        places.extend(
+            list(&self.data["workspaces"])
+                .iter()
+                .map(|w| (id(w), name(w))),
+        );
         let mut form = col()
             .gap(px(10.))
             .child(self.note(intro))
@@ -434,8 +483,8 @@ impl Ops {
                     col()
                         .child(crate::screens::field_clash(
                             key,
-                            value,
-                            &mine,
+                            &shown(key, value, &places, list(&self.data["events"])),
+                            &shown(key, &mine, &places, list(&self.data["events"])),
                             self.p,
                             self.narrow,
                         ))
