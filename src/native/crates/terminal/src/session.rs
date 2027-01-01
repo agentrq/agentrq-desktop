@@ -193,7 +193,9 @@ pub(crate) fn start(
         let mut attempt = 0;
         let mut pending = None;
         let mut socket: Option<Socket> = None;
-        loop {
+        // A pending resize or stop callback may still own a command sender
+        // after the window has dropped its only frame receiver.
+        while !frames.is_closed() {
             if dirty && Instant::now() >= publish {
                 let mut frame = Snapshot::capture(&p, status);
                 frame.viewers = notices.viewers.clone();
@@ -314,6 +316,19 @@ fn wire() {
     assert!(receive(&mut p, &packet(4, b"").into_data()));
     assert_eq!(backoff(22).as_secs(), 15);
 }
+#[tokio::test]
+async fn dropping_the_view_releases_the_worker_with_a_sender_still_alive() {
+    let (commands, frames) = start(parser(), Status::Offline, None);
+    drop(frames);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while commands.send(Command::Scroll(0)).is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("worker still owns the command receiver");
+}
+
 #[tokio::test]
 async fn socket_reconnect() {
     use std::net::TcpListener;
