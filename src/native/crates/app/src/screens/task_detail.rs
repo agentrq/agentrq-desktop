@@ -7,7 +7,7 @@
 use super::*;
 use ui::tooltip::{Hint, Side};
 #[path = "task_detail/approval.rs"]
-mod approval;
+pub(super) mod approval;
 #[path = "task_detail/clone.rs"]
 mod clone;
 pub(super) use clone::CloneTask;
@@ -994,6 +994,11 @@ impl Desktop {
             );
         }
         let (title_style, spacing) = title::metrics(narrow);
+        let title_hits = self
+            .find
+            .as_ref()
+            .map(|f| f.highlights(find::TITLE, thread))
+            .unwrap_or_default();
         let rename_key = key.clone();
         let actions_key = key.clone();
         let status_key = key.clone();
@@ -1052,7 +1057,7 @@ impl Desktop {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .when(title_hits.active.is_none(), |d| d.truncate())
                         .font_weight(title_style.weight)
                         .text_size(px(title_style.size))
                         .line_height(px(title_style.line))
@@ -1091,7 +1096,11 @@ impl Desktop {
                         // Letters are only moved in text without joined
                         // glyphs; any other title keeps the plain layout.
                         .map(|d| {
-                            if title.is_ascii() {
+                            if !title_hits.hits.is_empty() {
+                                // The normal ASCII heading uses SpacedLine's rounded height.
+                                d.when(title.is_ascii(), |d| d.h(px(title_style.line).round()))
+                                    .child(title_hits.title(title))
+                            } else if title.is_ascii() {
                                 d.child(ui::rows::letterspaced(&title, spacing))
                             } else {
                                 d.child(title)
@@ -1321,7 +1330,12 @@ impl Desktop {
         let map = self
             .minimap(&key, pos, small, p, w, cx)
             .map(|d| d.mr(px(inset)));
-        let links = self.links_panel(&key, p, wide, pos.shown, w, cx);
+        // A floating links panel can cover the active match. Preserve its open state.
+        let links = if self.find.is_some() && wide {
+            None
+        } else {
+            self.links_panel(&key, p, wide, pos.shown, w, cx)
+        };
         let (inline, overlay) = if wide { (None, links) } else { (links, None) };
         let inline = inline.map(|d| d.mx(px(pad)).mb(px(8.)));
         let plan = self
@@ -1431,7 +1445,7 @@ impl Desktop {
             .len()
             .saturating_sub(1 + thread.chat.hidden.len())
             + outgoing;
-        let cache_replies = busy || thread.chat.delayed.is_some();
+        let cache_replies = self.find.is_none() && (busy || thread.chat.delayed.is_some());
         let visible = list_state.viewport_bounds();
         let before = list_state.logical_scroll_top();
         let scroll_key = key.clone();
@@ -1503,7 +1517,8 @@ impl Desktop {
         )
         .flex_1()
         .min_h_0()
-        .min_w_0();
+        .min_w_0()
+        .when_some(self.find.as_ref(), |d, f| d.pt(f.headroom.get()));
 
         column()
             .size_full()
@@ -1535,7 +1550,9 @@ impl Desktop {
                     .relative()
                     .child(feed)
                     .children(map)
-                    .children(overlay),
+                    .children(overlay)
+                    // The message viewport starts below the title and any pinned panels.
+                    .children(self.find_bar(p, narrow, pad, cx)),
             )
             .child(composer)
     }
@@ -1543,6 +1560,7 @@ impl Desktop {
         if self.trajectory {
             return;
         }
+        self.find = None;
         self.trajectory = true;
         self.cancel_voice();
         self.finder_event("ui_trajectory_view", cx);
@@ -1808,6 +1826,7 @@ impl Desktop {
             cx,
             move |t, _, _| {
                 if let Some(thread) = t.threads.get_mut(&target) {
+                    thread.revision += 1;
                     if !thread.raw.remove(&message_id) {
                         thread.raw.insert(message_id.clone());
                     }
@@ -1840,6 +1859,11 @@ impl Desktop {
                     d.opacity(0.).group_hover("reply", |d| d.opacity(1.))
                 })
         };
+        let highlights = self
+            .find
+            .as_ref()
+            .map(|f| f.highlights(i, thread))
+            .unwrap_or_default();
         let view = thread.views.entry(i).or_insert_with(|| {
             let target = key.clone();
             let id = m.id.clone();
@@ -1852,6 +1876,7 @@ impl Desktop {
                 cx,
             )
         });
+        view.find = highlights;
         view.palette = p;
         view.conversation = true;
         view.container_width = Some(layout.inner);
@@ -2112,6 +2137,7 @@ impl Desktop {
                 key,
                 i,
                 thread.chat.reviewed.get(&m.id).copied(),
+                &view.find,
                 readonly,
                 narrow,
                 p,
@@ -2364,6 +2390,7 @@ impl Desktop {
             block = details.child(
                 block
                     .id("task-description")
+                    .when_some(self.find.as_ref(), |d, f| d.track_scroll(&f.description))
                     .max_h(w.viewport_size().height * 0.30)
                     .overflow_y_scroll(),
             );
@@ -2382,7 +2409,7 @@ impl Desktop {
                 .rounded_full()
                 .shadow_sm()
                 .bg(rgb(if self.dark { 0x3f3f46 } else { 0xe5e7eb }))
-                .children(badges.iter().map(|badge| {
+                .children(badges.iter().enumerate().map(|(n, badge)| {
                     let label = badge.label();
                     row()
                         .id(format!("reaction-{i}-{}", badge.emoji))
@@ -2390,7 +2417,14 @@ impl Desktop {
                         .aria_label(label.clone())
                         .hint(label, Side::Top, p)
                         .gap(px(2.))
-                        .child(reaction_glyph(&badge.emoji, 12., cx))
+                        .child({
+                            let find = &thread.views[&i].find;
+                            if find.contains_label(n, "reaction") {
+                                find.field(n, "reaction", badge.emoji.clone(), 12., 16., p.ink)
+                            } else {
+                                reaction_glyph(&badge.emoji, 12., cx)
+                            }
+                        })
                         .when(badge.count > 1, |d| {
                             d.child(
                                 text(badge.count.to_string(), 9., 9., p.quiet)
@@ -2766,6 +2800,7 @@ impl Desktop {
                             && m.surface.as_ref().is_some_and(|s| s.model == model)
                         {
                             m.card = Some(card);
+                            thread.revision += 1;
                             thread.list.remeasure_items(index..index + 1);
                             cx.notify()
                         }

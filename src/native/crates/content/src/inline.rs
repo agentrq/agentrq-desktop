@@ -19,6 +19,7 @@ pub(super) struct Appearance {
     pub palette: Palette,
     pub paper: bool,
     pub selected: Range<usize>,
+    pub marks: Vec<(Range<usize>, bool)>,
 }
 
 fn font_for(s: &Style, weight: u16) -> Font {
@@ -37,26 +38,43 @@ impl Appearance {
         let mut x = r.start;
         let mut runs = Vec::new();
         let dark = self.palette.stage == ui::theme::DARK.stage;
-        for y in [
-            self.selected.start.min(r.end),
-            self.selected.end.min(r.end),
-            r.end,
-        ] {
+        let mut index = self.marks.partition_point(|(m, _)| m.end <= x);
+        while x < r.end {
+            let mut y = r.end;
+            for edge in [self.selected.start, self.selected.end] {
+                if edge > x {
+                    y = y.min(edge);
+                }
+            }
+            let mut mark = None;
+            if let Some((range, active)) = self.marks.get(index) {
+                if range.start > x {
+                    y = y.min(range.start);
+                } else {
+                    mark = Some(*active);
+                    y = y.min(range.end);
+                    if y == range.end {
+                        index += 1;
+                    }
+                }
+            }
             let y = text.floor_char_boundary(y);
             if y <= x {
-                continue;
+                break;
             }
             let selected = self.selected.contains(&x);
             runs.push(TextRun {
                 len: y - x,
                 font: font_for(s, self.weight),
-                color: rgb(if selected {
+                color: rgb(if selected || mark.is_some() {
                     0
                 } else {
                     s.colors.map_or(self.color, |c| c[usize::from(dark)])
                 })
                 .into(),
-                background_color: if selected {
+                background_color: if let Some(active) = mark {
+                    Some(rgb(crate::find::background(active)).into())
+                } else if selected {
                     Some(rgb(0xfef08a).into())
                 } else if s.mono && !s.inline && s.colors.is_none() {
                     Some(rgb(self.palette.hover).into())

@@ -137,6 +137,7 @@ impl Desktop {
             self.path = self.banners.pages[0].clone();
         }
         // A link can arrive while a confirmation for another page has focus.
+        self.find = None;
         self.commands = None;
         self.announcements.clear();
         self.navigation = Default::default();
@@ -205,7 +206,7 @@ impl Desktop {
         self.dispatch(Command::Open(key))
     }
     /// The task on the page, by itself or beside a board.
-    fn task_shown(&self) -> Option<Key> {
+    pub(super) fn task_shown(&self) -> Option<Key> {
         let r = router::resolve(&self.path);
         (r.main == "V026" || r.chat == Some("V026"))
             .then(|| Key::from_path(&self.path))

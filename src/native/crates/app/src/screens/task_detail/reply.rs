@@ -968,6 +968,14 @@ impl Desktop {
             (content::Document::parse(body), view, false)
         });
         let (doc, mut view, raw) = state.read(cx).clone();
+        let thread = &self.threads[key];
+        let row_index = thread.messages.len() + index;
+        let doc = if let Some(f) = &self.find {
+            view.find = f.highlights(row_index, thread);
+            f.outgoing(row_index, &id).unwrap_or(&doc)
+        } else {
+            &doc
+        };
         view.conversation = true;
         view.container_width = Some(layout.inner);
         view.palette = p;
@@ -976,7 +984,7 @@ impl Desktop {
             bubble
                 .when(!layout.small, |d| d.min_w(px(370.)))
                 .child(field.clone())
-        } else if raw {
+        } else if raw && view.find.hits.is_empty() {
             bubble.child(view.plain("body", body, p.ink))
         } else {
             bubble.child(doc.view(&view))
