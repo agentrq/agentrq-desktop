@@ -42,14 +42,14 @@ pub(super) const TABS: &[(&str, &str, &str)] = &[
         r#"<path stroke-width="2" d="M12 11.5v9M12 11.5c-2-1.3-4.5-2-7.5-2V19c3 0 5.5.7 7.5 2M12 11.5c2-1.3 4.5-2 7.5-2V19c-3 0-5.5.7-7.5 2M15.5 1.5c.3 1.6 1.4 2.7 3 3-1.6.3-2.7 1.4-3 3-.3-1.6-1.4-2.7-3-3 1.6-.3 2.7-1.4 3-3zM8 3.5c.2.9.6 1.3 1.5 1.5-.9.2-1.3.6-1.5 1.5-.2-.9-.6-1.3-1.5-1.5.9-.2 1.3-.6 1.5-1.5z"/>"#,
     ),
     (
-        "sharing",
-        "Sharing",
-        r#"<path stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/>"#,
-    ),
-    (
         "git",
         "Git Sync",
         r#"<path stroke-width="2" d="M6 3v12M18 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM18 9a9 9 0 01-9 9"/>"#,
+    ),
+    (
+        "sharing",
+        "Sharing",
+        r#"<path stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/>"#,
     ),
     ("slack", "Slack", ui::icons::SLACK),
     (
@@ -470,7 +470,7 @@ fn command_scope_preserves_colons_and_marks_unrestricted_tools() {
 }
 
 fn section_title(label: &str, p: Palette) -> Div {
-    ui::rows::tracked(&label.to_uppercase(), 10., 1., p.quiet, FontWeight::BOLD).ml(px(4.))
+    ui::rows::tracked(&label.to_uppercase(), 10., 1., p.muted, FontWeight::BOLD).ml(px(4.))
 }
 fn section(p: Palette) -> Div {
     column()
@@ -502,6 +502,39 @@ fn switch_track(on: bool, p: Palette) -> Div {
         .bg(rgb(fill))
         .child(ui::motion::Thumb(on, knob))
 }
+fn delivery_button(
+    label: &'static str,
+    enabled: bool,
+    p: Palette,
+    cx: &Cx,
+    act: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let dark = p.stage == ui::theme::DARK.stage;
+    let email = label == "Email Delivery";
+    let desktop = label.starts_with("Desktop Alerts");
+    let (fill, border, ink) = match (enabled, dark, email, desktop) {
+        (false, true, _, _) => (0x202023, 0x3f3f46, 0xd4d4d8),
+        (false, false, _, _) => (0xf9fafb, 0xe5e7eb, if email { 0x6a7282 } else { 0x4a5565 }),
+        (_, false, true, _) => (0xeef2ff, 0xe0e7ff, 0x432dd7),
+        (_, true, true, _) => (0x202037, 0x282847, 0x7c86ff),
+        (_, false, _, true) => (0xf5f3ff, 0xede9fe, 0x7008e7),
+        (_, true, _, true) => (0x241d30, 0x352946, 0xa684ff),
+        (_, false, _, _) => (0xf0fdf4, 0xdcfce7, 0x008236),
+        _ => (0x172a20, 0x163828, 0x05df72),
+    };
+    button(label,label,p,cx,act)
+        .h(px(38.)).px(px(16.)).gap(px(12.)).flex_shrink_0().rounded(px(4.))
+        .border_1().border_color(rgb(border)).bg(rgb(fill)).shadow(ui::theme::shadow_sm())
+        .when(email,|b| b.role(gpui::Role::CheckBox)
+            .aria_toggled(if enabled {gpui::Toggled::True} else {gpui::Toggled::False})
+            .child(row().size(px(16.)).justify_center().rounded(px(4.)).border_1()
+                .border_color(rgb(if enabled {0x4f39f6} else {p.rail}))
+                .bg(rgb(if enabled {0x4f39f6} else {p.stage}))
+                .when(enabled,|d|d.child(icon(r#"<path stroke-width="3" d="M5 12l4 4L19 6"/>"#,14.,0xffffff)))))
+        .when(desktop,|b| b.child(icon(r#"<path stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>"#,14.,if enabled {ink} else {p.muted})))
+        .child(ui::rows::tracked(&label.to_uppercase(),10.,1.,ink,FontWeight::BOLD))
+}
+
 fn preference_row(
     key: &'static str,
     label: &'static str,
@@ -556,7 +589,7 @@ fn preference_row(
             .whitespace_normal(),
         )
     } else if automation {
-        words=words.child(text("New tasks start with this on. Before handing a task over, AgentRQ sends /clear to the agent's terminal, so it reads the task without the previous one still in its context. Ignored when this workspace has no running Claude Code session.",10.,16.25,p.muted).whitespace_normal())
+        words=words.child(text("New tasks start with this on. Before handing a task over, AgentRQ sends /clear to the agent's terminal, so it reads the task without the previous one still in its context. Ignored when this workspace has no running Claude Code session.",10.,16.25,p.quiet).whitespace_normal())
     }
     let border = match (dark, warning) {
         (true, true) => 0x402226,
@@ -784,7 +817,7 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
     if tab == "notifications" {
         let key = format!("alerts:{id}");
         let on = t.work.enabled("desktop", string(dev, &key) != "false");
-        delivery = delivery.child(chip(
+        delivery = delivery.child(delivery_button(
             if on {
                 "Desktop Alerts On"
             } else {
@@ -903,7 +936,7 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                 .count();
             body=body.child(row().justify_between().child(section_title("Auto-Allow List",p))
                 .child(text(format!("{count} ACTIVE"),9.,14.,p.quiet).font_weight(FontWeight::BOLD).px(px(8.)).py(px(2.)).border_1().border_color(rgb(p.line)).bg(rgb(p.hover)).rounded(px(4.))))
-                .child(text("These tools will execute autonomously without requiring manual confirmation. Trusted tools speed up execution significantly.",11.,17.875,p.muted).font_weight(FontWeight::MEDIUM).px(px(4.)).whitespace_normal());
+                .child(text("These tools will execute autonomously without requiring manual confirmation. Trusted tools speed up execution significantly.",11.,17.875,p.quiet).font_weight(FontWeight::MEDIUM).px(px(4.)).whitespace_normal());
             let mut tools = vec![];
             for tool in list(&base, "autoAllowedTools") {
                 let name = tool.as_str().unwrap_or_default();
@@ -937,7 +970,7 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                     .child(row().justify_center().size(px(48.)).rounded_full().bg(rgb(p.stage)).border_1().border_color(rgb(p.line)).shadow(ui::theme::shadow_sm()).mb(px(16.))
                     .child(icon(r#"<path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>"#,24.,p.line)))
                     .child(section_title("No tools auto-approved",p))
-                    .child(text("Tools appear here when you select 'Allow All' during a task execution.",11.,16.5,p.muted).font_weight(FontWeight::MEDIUM).mt(px(8.)).whitespace_normal().text_center()))
+                    .child(text("Tools appear here when you select 'Allow All' during a task execution.",11.,16.5,p.quiet).font_weight(FontWeight::MEDIUM).mt(px(8.)).whitespace_normal().text_center()))
             }
             if tools.len() != list(&base, "autoAllowedTools").len() {
                 draft["autoAllowedTools"] = json!(tools)
@@ -992,9 +1025,13 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                     p,
                 ))
             } else {
-                div().child(chip("Email Delivery", enabled, p, cx, move |t, _, _| {
-                    t.work.set("Email Delivery", (!enabled).to_string())
-                }))
+                div().child(delivery_button(
+                    "Email Delivery",
+                    enabled,
+                    p,
+                    cx,
+                    move |t, _, _| t.work.set("Email Delivery", (!enabled).to_string()),
+                ))
             };
             body = body.child(triggers).child(
                 section(p)
@@ -1004,16 +1041,21 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
                         actions()
                             .gap(px(12.))
                             .child(email_choice)
-                            .child(link(
-                                if base["slack"]["installed"] == true {
-                                    "Slack Active"
-                                } else {
-                                    "Setup Slack"
-                                },
-                                format!("/workspaces/{id}/settings?tab=slack"),
-                                p,
-                                cx,
-                            ))
+                            .child({
+                                let active = base["slack"]["installed"] == true;
+                                let path = format!("/workspaces/{id}/settings?tab=slack");
+                                delivery_button(
+                                    if active {
+                                        "Slack Active"
+                                    } else {
+                                        "Setup Slack"
+                                    },
+                                    active,
+                                    p,
+                                    cx,
+                                    move |t, _, _| t.visit(path.clone()),
+                                )
+                            })
                             .child(delivery),
                     ),
             );
@@ -2033,7 +2075,9 @@ pub(super) fn render(
         .when(!small, |d| d.flex_1())
         .p(px(if t.work.compact { 16. } else { 32. }))
         .child(panel);
+    // The desktop renderer reserves a six-pixel scrollbar gutter.
     let panels = div()
+        .pr(px(6.))
         .flex()
         .flex_shrink_0()
         .gap(px(32.))
@@ -2085,6 +2129,9 @@ fn adjacent<'a>(order: &[&'a str], current: &str, key: &str) -> Option<&'a str> 
 }
 #[test]
 fn navigate_visible_settings_tabs() {
+    let all = TABS.iter().map(|row| row.0).collect::<Vec<_>>();
+    assert_eq!(adjacent(&all, "skills", "down"), Some("git"));
+    assert_eq!(adjacent(&all, "git", "down"), Some("sharing"));
     let order = ["general", "skills", "danger"];
     for (key, want) in [
         ("up", "danger"),

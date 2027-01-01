@@ -1797,6 +1797,41 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
             } else {
                 "Off: this workspace's agents do not see it"
             };
+            let teams = list(&data["team"], "teamWorkspaces");
+            if !teams.is_empty() {
+                let name = name.to_owned();
+                let targets = teams.to_vec();
+                let workspace = s.ws.clone();
+                tools = tools.child(
+                    button(
+                        "Give to team",
+                        format!("Give {name} to the team"),
+                        p,
+                        cx,
+                        move |t, _, cx| {
+                            if let Some(gift) =
+                                Gift::new(name.clone(), workspace.clone(), &targets, p, cx)
+                            {
+                                t.work.gift = Some(gift);
+                                t.work.error.clear();
+                                t.popup = Some(Popup::GiveSkill);
+                            }
+                        },
+                    )
+                    .px(px(8.))
+                    .h(px(22.))
+                    .border_1()
+                    .border_color(rgb(p.rail))
+                    .rounded(px(8.))
+                    .child(ui::rows::tracked(
+                        "GIVE TO TEAM",
+                        8.,
+                        0.8,
+                        p.quiet,
+                        FontWeight::BLACK,
+                    )),
+                );
+            }
             tools = tools.child(
                 ui::forms::Toggle::Switch
                     .render(
@@ -1824,20 +1859,6 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                     .opacity(if t.work.saving { 0.3 } else { 1. })
                     .tooltip(ui::tooltip::title(title)),
             );
-            let teams = list(&data["team"], "teamWorkspaces");
-            if !teams.is_empty() {
-                let name = name.to_owned();
-                let targets = teams.to_vec();
-                let workspace = s.ws.clone();
-                tools = tools.child(chip("Give to team", false, p, cx, move |t, _, cx| {
-                    if let Some(gift) = Gift::new(name.clone(), workspace.clone(), &targets, p, cx)
-                    {
-                        t.work.gift = Some(gift);
-                        t.work.error.clear();
-                        t.popup = Some(Popup::GiveSkill);
-                    }
-                }));
-            }
         }
         let subtitle = if skill["enabled"] == false {
             "Off for all workspaces".into()
@@ -1915,7 +1936,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 .min_w_0()
                 .child(entry)
                 .when(s.team.is_empty(), |d| {
-                    d.child(tools.absolute().top(px(10.)).right(px(pad)).occlude())
+                    d.child(tools.absolute().top(px(12.)).right(px(pad)).occlude())
                 }),
         );
         if (i + 1) % columns == 0 || i + 1 == count {
@@ -1926,12 +1947,10 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
             line = row().items_stretch().gap(px(8.));
         }
     }
-    if any {
-        d = d.child(grid);
-    }
     let shared = list(&data["team"], "skills");
-    if !list(&data["team"], "teamWorkspaces").is_empty() {
-        d=d.child(column().gap(px(4.)).child(caps("Team skills",p.muted)).child(hint("Skills the team owns. Turn one on for this workspace's agents to see and improve it.",p)));
+    let has_team = !list(&data["team"], "teamWorkspaces").is_empty();
+    if has_team {
+        d=d.child(column().gap(px(4.)).px(px(4.)).child(caps("Team skills",p.muted)).child(hint("Skills the team owns. Turn one on for this workspace's agents to see and improve it.",p)));
         if shared.is_empty() {
             d = d.child(hint("No team skills yet.", p))
         }
@@ -1939,7 +1958,6 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     for skill in shared {
         let name = string(skill, "name").to_string();
         let description = string(skill, "description");
-        any = true;
         let (ws, id, on) = (
             s.ws.clone(),
             string(skill, "id").to_string(),
@@ -1948,7 +1966,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         let switch = ui::forms::Toggle::Switch
             .render(
                 format!("team-skill-{id}"),
-                &name,
+                "",
                 on,
                 p,
                 cx.processor(move |t, next: bool, _, cx| {
@@ -1966,6 +1984,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                     )
                 }),
             )
+            .gap_0()
             .aria_label(format!("On in this workspace: {name}"));
         let mut item = column()
             .id(format!("team-{}", string(skill, "id")))
@@ -1975,11 +1994,36 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
             .border_color(rgb(p.line))
             .child(
                 row()
-                    .justify_between()
-                    .child(switch)
-                    .child(hint(string(skill, "teamWorkspaceName").to_owned(), p)),
-            )
-            .child(hint(description.to_owned(), p));
+                    .gap(px(12.))
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .child(
+                                row()
+                                    .gap(px(8.))
+                                    .child(
+                                        text(name.clone(), 12., 16., p.ink)
+                                            .font_family(ui::fonts::system_mono())
+                                            .font_weight(FontWeight::BOLD)
+                                            .min_w_0()
+                                            .truncate(),
+                                    )
+                                    .child(
+                                        text(
+                                            string(skill, "teamWorkspaceName").to_owned(),
+                                            10.,
+                                            15.,
+                                            p.muted,
+                                        )
+                                        .truncate(),
+                                    ),
+                            )
+                            .child(hint(description.to_owned(), p)),
+                    )
+                    .child(switch),
+            );
         if skill["clash"] == true {
             let ws = s.ws.clone();
             item = item.child(
@@ -2008,7 +2052,12 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         }
         d = d.child(item)
     }
-    if !any {
+    if has_team {
+        d = d.child(caps("Your skills", p.muted).ml(px(4.)));
+    }
+    if any {
+        d = d.child(grid);
+    } else {
         d = d.child(column().gap(px(4.)).p(px(24.)).bg(if t.dark{rgba(0x27272a80)}else{rgb(0xf9fafb)}).border_1().border_color(rgb(p.line)).rounded(px(4.)).text_center()
             .child(caption("No skills yet.",p))
             .child(hint("Import some from GitHub or GitLab above, or let an agent write one with saveSkill.",p)))
@@ -2122,7 +2171,7 @@ fn give_opens_for_the_clicked_skill_without_opening_the_file(cx: &mut gpui::Test
         cx.update(|w, cx| w.draw(cx).clear(cx));
         let tools = cx.debug_bounds(id).unwrap();
         cx.simulate_click(
-            gpui::point(tools.right() - px(32.), tools.center().y),
+            gpui::point(tools.left() + px(32.), tools.center().y),
             Default::default(),
         );
         cx.update(|_, cx| {

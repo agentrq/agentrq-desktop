@@ -132,8 +132,9 @@ pub(super) fn render(
     let shares = list(data, "shares");
     let mut d = column().gap(px(16.)).child(
         column()
+            .ml(px(4.))
             .gap(px(4.))
-            .child(heading("Sharing", true, p))
+            .child(section_title("Sharing", p).ml(px(0.)))
             .child(hint(
                 "Teammates see a shared workspace and its tasks, read-only.",
                 p,
@@ -168,7 +169,11 @@ pub(super) fn render(
             column()
                 .min_w_0()
                 .flex_1()
-                .child(caption(team_name.clone(), p).truncate())
+                .child(
+                    text(team_name.clone(), 14., 20., p.ink)
+                        .font_weight(FontWeight::BOLD)
+                        .truncate(),
+                )
                 .when(fork, |d| d.child(hint("Shared with parent", p))),
         );
         if !fork {
@@ -213,7 +218,11 @@ pub(super) fn render(
                 },
             ))
         }
-        let mut item = card(p).child(header);
+        let mut item = column()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .child(header);
         if let Some(share) = share.filter(|_| !fork) {
             let part = |key: &'static str, label: &str, aria: String, disabled: bool, cx: &Cx| {
                 let (ws, team) = (id.to_owned(), tid.clone());
@@ -234,7 +243,9 @@ pub(super) fn render(
                     },
                 )
             };
-            let mut reads = column().gap(px(8.)).child(caption("Teammates can read", p));
+            let mut reads = column()
+                .gap(px(8.))
+                .child(section_title("Teammates can read", p).ml(px(0.)).mb(px(4.)));
             for (key, label) in READS {
                 reads = reads.child(part(
                     key,
@@ -246,7 +257,7 @@ pub(super) fn render(
             }
             let mut uses = column()
                 .gap(px(8.))
-                .child(caption("This workspace uses", p))
+                .child(section_title("This workspace uses",p).ml(px(0.)).mb(px(4.)))
                 .child(part(
                     OPT_IN,
                     "Auto opt-in to team skills",
@@ -275,14 +286,17 @@ pub(super) fn render(
                 }
             }
             item = item.child(
-                column()
-                    .gap(px(20.))
+                div()
+                    .flex()
+                    .items_start()
+                    .when(t.work.narrow, |d| d.flex_col())
+                    .gap(px(16.))
                     .px(px(16.))
                     .py(px(16.))
                     .border_t_1()
                     .border_color(rgb(p.line))
-                    .child(reads)
-                    .child(uses),
+                    .child(reads.min_w_0().when(!t.work.narrow, |d| d.flex_1()))
+                    .child(uses.min_w_0().when(!t.work.narrow, |d| d.flex_1())),
             )
         }
         d = d.child(item)

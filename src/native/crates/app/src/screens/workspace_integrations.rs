@@ -264,10 +264,44 @@ fn repo_selection_and_grants() {
     }
 }
 
+// Treat the repository and branch as one target. A background change must
+// never pair a branch being edited with a different remote repository.
+fn changed_target(work: &mut Pages, repo: &str, branch: &str, draft: (&str, &str)) -> bool {
+    let previous = (work.get("synced-repo"), work.get("synced-branch"));
+    if previous == (repo, branch) {
+        return false;
+    }
+    let untouched = previous == draft;
+    work.set("synced-repo", repo);
+    work.set("synced-branch", branch);
+    untouched
+}
+
+#[test]
+fn git_target_follows_remote_edits_unless_either_field_has_a_draft() {
+    let mut work = Pages::default();
+    assert!(!changed_target(&mut work, "", "", ("", "")));
+    assert!(changed_target(&mut work, "qa/one", "a", ("", "")));
+    assert!(!changed_target(&mut work, "qa/one", "a", ("qa/one", "a")));
+    assert!(!changed_target(
+        &mut work,
+        "qa/two",
+        "b",
+        ("qa/one", "draft")
+    ));
+    assert!(!changed_target(
+        &mut work,
+        "qa/three",
+        "c",
+        ("qa/draft", "b")
+    ));
+    assert!(changed_target(&mut work, "", "", ("qa/three", "c")));
+}
+
 pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let enabled = data["enabled"] == true;
-    let mut d=column().gap(px(16.)).child(caption("Git Sync",p))
-        .child(hint("Push this workspace's skills and memory to a branch of your own repository. Every change is committed to its .agentrq/ folder within seconds, with a plugin.json that skill import reads, so the history shows what changed and the branch can be imported again.",p));
+    let mut d=column().gap(px(24.)).child(column().gap(px(4.)).child(section_title("Git Sync",p))
+        .child(hint("Push this workspace's skills and memory to a branch of your own repository. Every change is committed to its .agentrq/ folder within seconds, with a plugin.json that skill import reads, so the history shows what changed and the branch can be imported again.",p).ml(px(4.))));
     if !enabled {
         d=d.child(column().border_1().border_color(rgb(p.line)).rounded(px(4.)).gap(px(4.)).p(px(12.))
             .child(hint("1. Connect GitHub or GitLab below, so AgentRQ can push for you.",p))
@@ -275,12 +309,25 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
             .child(hint("3. Name a branch if you like; agentrq is used otherwise.",p))
             .child(hint("4. Choose Start syncing.",p)));
     }
-    let input = t.field("Repository", string(data, "repo"), 1, p, cx);
+    let remote = string(data, "repo");
+    let branch = match string(data, "branch") {
+        "agentrq" => "",
+        other => other,
+    };
+    let current = t.work.value("Repository", cx);
+    let local = t.work.value("Branch", cx);
+    if changed_target(&mut t.work, remote, branch, (&current, &local)) {
+        t.work.replace("Repository", remote, cx);
+        t.work.replace("Branch", branch, cx);
+        t.work.set("picked", remote);
+        t.work.set("provider", string(data, "provider"));
+    }
+    let input = t.field("Repository", remote, 1, p, cx);
     let repo = t.work.value("Repository", cx).trim().to_owned();
     let provider = provider(data, &repo, t.work.get("picked"), t.work.get("provider"));
-    d=d.child(column().gap(px(6.)).child(caption("Repository",p))
+    let mut repository=column().gap(px(6.)).min_w_0().child(row().gap(px(4.)).child(caption("Repository",p)).child(text("*",12.,16.,0xfb2c36).font_weight(FontWeight::BOLD)))
         .child(div().on_mouse_down(gpui::MouseButton::Left,cx.listener(|t,_,_,cx|{t.work.set("repos-open","true");cx.notify()})).child(input))
-        .child(hint("Pick one from the list, or type owner/name, like acme/agent-notes. A private repository works.",p)));
+        .child(hint(format!("Pick one from the list, or type owner/name, like acme/agent-notes; a GitLab project's path on {} can have subgroups. A private repository works.",data["gitlab"]["host"].as_str().unwrap_or("GitLab")),p));
     if t.work.enabled("repos-open", false) {
         let hits = matches(data, &repo);
         let mut menu = column()
@@ -320,17 +367,26 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
                 },
             ));
         }
-        d = d.child(menu);
+        repository = repository.child(menu);
         if more > 0 {
-            d = d.child(hint(
+            repository = repository.child(hint(
                 format!("{more} more. Keep typing to narrow the list."),
                 p,
             ));
         }
     }
-    let branch = string(data, "branch");
-    d=d.child(field_row(t,"Branch",if branch=="agentrq"{""}else{branch},1,p,cx))
+    let branch_field=column().min_w_0().gap(px(6.)).child(row().justify_between().child(caption("Branch",p)).child(hint("Optional",p).text_color(rgb(p.muted))))
+        .child(t.field("Branch",branch,1,p,cx))
         .child(hint("Created from the default branch when it does not exist. Only its .agentrq folder is written.",p));
+    d = d.child(
+        div()
+            .flex()
+            .gap(px(24.))
+            .when(t.work.narrow, |d| d.flex_col())
+            .when(!t.work.narrow, |d| d.items_start())
+            .child(repository.when(!t.work.narrow, |d| d.flex_1()))
+            .child(branch_field.when(!t.work.narrow, |d| d.w(gpui::relative(0.31)))),
+    );
     let available = hosts(data);
     let shown = if repo.is_empty() && !available.is_empty() {
         available
@@ -339,7 +395,9 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
     };
     for host in shown {
         let (message, label, url) = access(data, host, &repo);
-        d = d.child(actions().child(hint(message, p).min_w_0().flex_1()).when(
+        d = d.child(actions().gap(px(8.)).rounded(px(4.)).border_1().border_color(rgb(p.line)).p(px(12.))
+            .when(host=="gitlab",|d|d.child(icon(r#"<path fill="currentColor" stroke="none" d="M12 23L2 15Q0 13 1 10L4 1Q5 0 5.5 2L8 8H16L18.5 2Q19 0 20 1L23 10Q24 13 22 15Z"/>"#,14.,p.quiet)))
+            .child(hint(message, p).min_w_0().flex_1()).when(
             url.starts_with("https://"),
             |d| {
                 d.child(chip(label, false, p, cx, move |t, _, cx| {
@@ -350,6 +408,7 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
     }
     if enabled {
         let target = string(data, "repo");
+        let branch = string(data, "branch");
         let mut status = format!("Pushing to {target} on {branch}.");
         if let Some(stamp) = data["lastSyncedAt"].as_str().filter(|s| !s.is_empty()) {
             status.push_str(&format!(" Last sync {stamp}."))
@@ -401,7 +460,8 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
         ));
     }
     let ws = id.to_owned();
-    d.child(Action::Primary.render(
+    let pad = if t.work.compact { 16. } else { 32. };
+    d.child(actions().justify_end().mt(px(8.)).mx(px(-pad)).mb(px(-pad)).px(px(20.)).py(px(12.)).border_t_1().border_color(rgb(p.line)).bg(rgb(p.hover)).child(Action::Primary.render(
         "save-sync",
         if enabled { "Save" } else { "Start syncing" },
         p,
@@ -418,7 +478,7 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
                 cx,
             )
         }),
-    ))
+    )))
 }
 const SLACK_UNAVAILABLE: &str = "Slack is not available on this server right now.";
 const NO_FILE_SCOPE: &str =
@@ -610,9 +670,26 @@ pub(super) fn slack(t: &mut Desktop, id: &str, channel: &Value, p: Palette, cx: 
                     .bg(rgb(if dark { 0x202023 } else { 0xf9fafb })),
             );
     }
-    d = d.child(caption("Slack Not Connected", p));
+    d = d.child(
+        row()
+            .gap(px(12.))
+            .p(px(24.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .shadow(ui::theme::shadow_sm())
+            .bg(rgb(if dark { 0x202023 } else { 0xfcfcfd }))
+            .child(div().size(px(10.)).rounded_full().bg(rgb(p.muted)))
+            .child(
+                ui::rows::tracked("SLACK NOT CONNECTED", 12., 0.6, p.quiet, FontWeight::BOLD)
+                    .line_height(px(16.)),
+            ),
+    );
     if channel["enabled"] != true {
-        return d.child(caption("Slack Integration Disabled", p));
+        return d.child(column().p(px(32.)).items_center().rounded(px(4.)).border_1().border_color(rgb(if dark{p.line}else{0xf3f4f6})).bg(rgb(p.hover))
+            .child(row().size(px(56.)).rounded_full().justify_center().bg(rgb(if dark{0x3f3f46}else{0xf3f4f6})).child(icon(ui::icons::SLACK,32.,if dark{p.muted}else{p.rail})))
+            .child(ui::rows::tracked("SLACK INTEGRATION DISABLED",12.,0.6,p.ink,FontWeight::BOLD).mt(px(16.)).line_height(px(16.)))
+            .child(text("To enable Slack integration for your environment, please set the environment variable AGENTRQ_SLACK_ENABLED=true in your backend environment configuration and restart the server.",12.,19.5,p.quiet).mt(px(8.)).max_w(px(448.)).font_weight(FontWeight::MEDIUM).text_center().whitespace_normal()));
     }
     d=d.child(caption("Dynamic Workspace Authorization",p)).child(hint("Authorizing AgentRQ securely connects the AI agent to your Slack workspace. It will automatically provision a secure, private discussion channel and join it to sync task logs and permission approvals.",p));
     if slack_url(channel, false).is_ok() {
