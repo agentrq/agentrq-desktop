@@ -48,6 +48,7 @@ pub struct View {
     /// Attachment names and server URLs belonging to the enclosing message.
     pub media: Vec<(String, String)>,
     pub conversation: bool,
+    pub clock24: bool,
     focus: FocusHandle,
     selection: Rc<RefCell<Selection>>,
 }
@@ -109,6 +110,7 @@ impl View {
             editors: Default::default(),
             raw: Default::default(),
             conversation: false,
+            clock24: true,
             image: Rc::new(|_| None),
             media: vec![],
             focus: cx.focus_handle(),

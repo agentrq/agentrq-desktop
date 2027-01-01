@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 use super::{Card, Status, V, View, edit, json, string, valid_date};
-use chrono::{Datelike, Duration, Months, NaiveDate, NaiveTime};
+use chrono::{Datelike, Duration, Months, NaiveDate, NaiveTime, Timelike};
 use gpui::{
     App, Context, Entity, Subscription, Window, anchored, deferred, div, point, prelude::*, rgb,
 };
 use std::{cell::RefCell, rc::Rc};
+use ui::forms::{Choice, Select, SelectKind};
 use ui::scale::px;
 use ui::{
     overlay::{Kind, Options, Outcome, Overlay},
@@ -31,6 +32,7 @@ struct Body {
     index: usize,
     day: NaiveDate,
     time: NaiveTime,
+    clock: Vec<Entity<Select>>,
 }
 fn parts(c: &V, today: NaiveDate) -> (NaiveDate, NaiveTime) {
     let raw = string(&c["value"]);
@@ -47,6 +49,39 @@ fn parts(c: &V, today: NaiveDate) -> (NaiveDate, NaiveTime) {
             .and_then(|s| NaiveTime::parse_from_str(s, "%H:%M").ok())
             .unwrap_or_default(),
     )
+}
+fn time_part(time: NaiveTime, clock24: bool, part: &str, value: u32) -> NaiveTime {
+    match part {
+        "Minute" => time.with_minute(value),
+        "AM or PM" => time.with_hour(time.hour() % 12 + value * 12),
+        _ if clock24 => time.with_hour(value),
+        _ => time.with_hour(time.hour() / 12 * 12 + value % 12),
+    }
+    .unwrap_or(time)
+}
+fn allowed_day(c: &V, day: NaiveDate) -> bool {
+    let bound = |key: &str| c[key].as_str()?.get(..10)?.parse::<NaiveDate>().ok();
+    bound("min").is_none_or(|min| day >= min) && bound("max").is_none_or(|max| day <= max)
+}
+#[test]
+fn account_time_and_date_bounds() {
+    let noon = NaiveTime::from_hms_opt(12, 55, 0).unwrap();
+    let midnight = time_part(noon, false, "AM or PM", 0);
+    assert_eq!(midnight.hour(), 0);
+    assert_eq!(time_part(midnight, false, "AM or PM", 1), noon);
+    assert_eq!(time_part(noon, false, "Hour", 1).hour(), 13);
+    assert_eq!(time_part(midnight, false, "Hour", 12), midnight);
+    assert_eq!(time_part(noon, true, "Hour", 1).hour(), 1);
+    assert_eq!(time_part(noon, true, "Minute", 9).minute(), 9);
+    let c = json!({"min":"2028-02-29T01:15","max":"2028-03-01T22:59"});
+    for (d, yes) in [
+        ("2028-02-28", false),
+        ("2028-02-29", true),
+        ("2028-03-01", true),
+        ("2028-03-02", false),
+    ] {
+        assert_eq!(allowed_day(&c, d.parse().unwrap()), yes);
+    }
 }
 impl Body {
     fn value(&self) -> Option<String> {
@@ -119,6 +154,18 @@ impl Render for Body {
                         .checked_add_signed(Duration::days(i - start))
                         .filter(|d| d.month() == first.month())
                     {
+                        if !allowed_day(c, day) {
+                            week = week.child(
+                                div()
+                                    .flex_1()
+                                    .h(px(30.))
+                                    .line_height(px(30.))
+                                    .text_center()
+                                    .opacity(0.4)
+                                    .child(day.day().to_string()),
+                            );
+                            continue;
+                        }
                         week = week.child(
                             button(
                                 i as usize,
@@ -146,23 +193,11 @@ impl Render for Body {
         }
         if c["enableTime"] == true {
             let mut clock = div().flex().items_center().justify_center().gap(px(6.));
-            for (id, minutes) in [("−1h", -60), ("−1m", -1), ("+1m", 1), ("+1h", 60)] {
-                if minutes == 1 {
-                    clock = clock.child(self.time.format("%H:%M").to_string())
+            for (i, select) in self.clock.iter().enumerate() {
+                if i == 1 {
+                    clock = clock.child(":");
                 }
-                clock = clock.child(
-                    button(
-                        id,
-                        id,
-                        p,
-                        cx.listener(move |t, _, _, cx| {
-                            t.time += Duration::minutes(minutes);
-                            cx.notify()
-                        }),
-                    )
-                    .p(px(6.))
-                    .child(id),
-                )
+                clock = clock.child(div().w(px(68.)).child(select.clone()));
             }
             root = root.child(clock)
         }
@@ -186,17 +221,67 @@ pub(super) fn layer(
     if let Some((_, body, _)) = &dialog.open {
         body.update(cx, |body, _| body.card = card.clone());
     } else {
-        let (day, time) = parts(&n.props, chrono::Utc::now().date_naive());
+        let (day, time) = parts(&n.props, chrono::Local::now().date_naive());
         let view = View {
             dialog: Default::default(),
             ..v.clone()
         };
-        let body = cx.new(|_| Body {
-            card: card.clone(),
-            view,
-            index: i,
-            day,
-            time,
+        let body = cx.new(|cx: &mut Context<Body>| {
+            let mut clock = Vec::new();
+            if picker && n.props["enableTime"] == true {
+                let full = view.clock24;
+                let mut parts = vec![
+                    (
+                        "Hour",
+                        if full { 24 } else { 12 },
+                        if full { time.hour() } else { time.hour() % 12 },
+                    ),
+                    ("Minute", 60, time.minute()),
+                ];
+                if !full {
+                    parts.push(("AM or PM", 2, time.hour() / 12));
+                }
+                for (label, count, current) in parts {
+                    let items = (0..count)
+                        .map(|value| Choice {
+                            id: value.to_string(),
+                            detail: String::new(),
+                            name: match label {
+                                "AM or PM" => if value == 0 { "AM" } else { "PM" }.to_owned(),
+                                "Hour" if !full && value == 0 => "12".to_owned(),
+                                _ => format!("{value:02}"),
+                            },
+                        })
+                        .collect();
+                    let select = cx.new(|cx| {
+                        Select::new(
+                            SelectKind::Select,
+                            label,
+                            items,
+                            &current.to_string(),
+                            view.palette,
+                            cx,
+                        )
+                        .compact()
+                    });
+                    cx.subscribe(&select, move |body, _, picked, cx| {
+                        if let Ok(value) = picked.0.parse() {
+                            body.time = time_part(body.time, full, label, value);
+                            cx.notify()
+                        }
+                    })
+                    .detach();
+                    clock.push(select);
+                }
+            }
+            Body {
+                card: card.clone(),
+                view,
+                index: i,
+                day,
+                time,
+                clock,
+            }
         });
         let options = Options {
             kind: Kind::Dialog,

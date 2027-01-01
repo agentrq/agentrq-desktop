@@ -80,6 +80,8 @@ pub struct Editor {
     pub disabled: bool,
     pub masked: bool,
     pub numeric: bool,
+    /// Optional upper limit for a growing multiline field, in logical pixels.
+    pub grow_to: Option<f32>,
     blink: Option<Task<()>>,
     caret_hidden: bool,
     pub error: Option<String>,
@@ -126,6 +128,7 @@ impl Editor {
             disabled: false,
             masked: false,
             numeric: false,
+            grow_to: None,
             blink: None,
             caret_hidden: false,
             error: None,
@@ -724,7 +727,10 @@ impl Render for Editor {
         let height = if let Some(style) = self.inline {
             px(style.height.max(style.line))
         } else if let Mode::TextArea(lines) = self.mode {
-            px(line_height * f32::from(lines.max(1)))
+            let minimum = px(line_height * f32::from(lines.max(1)));
+            self.grow_to.map_or(minimum, |limit| {
+                total.clamp(minimum, px(limit).max(minimum))
+            })
         } else if multi {
             total.clamp(px(28.), px(132.))
         } else {

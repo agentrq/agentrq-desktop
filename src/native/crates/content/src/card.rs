@@ -508,6 +508,8 @@ impl Card {
                 e.disabled = self.status != Status::Ready;
                 e.masked = c["variant"] == "obscured";
                 e.numeric = c["variant"] == "number";
+                e.grow_to = (c["variant"] == "longText").then_some(266.);
+                e.error = n.error.clone();
                 e.palette = v.palette;
                 if let Some(value) = self.editor_value(c)
                     && e.value() != value
@@ -870,12 +872,12 @@ impl Card {
                 if let Some((e, _)) = v.editors.borrow().get(&(n.id.clone(), n.path.clone())) {
                     if name == "DateTimeInput" {
                         let slot = v.dialog.clone();
-                        d = d
-                            .child(if label.is_empty() {
-                                "Date".into()
+                        d = d.flex().flex_col().gap(px(4.))
+                            .child(ui::rows::text(if label.is_empty() {
+                                "Date".to_owned()
                             } else {
                                 label
-                            })
+                            },12.,16.,p.ink))
                             .child(
                                 div()
                                     .flex()
@@ -891,33 +893,34 @@ impl Card {
                                                 move |_, w, cx| dialog::request(&slot, i, w, cx),
                                             )
                                             .p(px(6.))
-                                            .child(
-                                                if c["enableTime"] == true
-                                                    && c["enableDate"] != true
-                                                {
-                                                    "Clock"
-                                                } else {
-                                                    "Calendar"
-                                                },
-                                            ),
+                                            .child(ui::icons::icon(&format!(r#"<path d="{}"/>"#, if c["enableTime"] == true && c["enableDate"] != true {
+                                                "M12 7v5l3 2M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"
+                                            } else {crate::icons::path("calendarToday")}),16.,p.ink)),
                                         )
                                     }),
                             );
                     } else {
                         let hint = string(&c["placeholder"]);
-                        d = d.child(label).child(div().relative().child(e.clone()).when(
-                            e.read(cx).value().is_empty() && !hint.is_empty(),
-                            |d| {
-                                d.child(
-                                    ui::rows::text(hint, 14., 20., p.muted)
-                                        .absolute()
-                                        .top(px(11.))
-                                        .left(px(13.))
-                                        .right(px(13.))
-                                        .truncate(),
-                                )
-                            },
-                        ));
+                        d = d
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .when(!label.is_empty(), |d| {
+                                d.child(ui::rows::text(label, 12., 16., p.ink))
+                            })
+                            .child(div().relative().child(e.clone()).when(
+                                e.read(cx).value().is_empty() && !hint.is_empty(),
+                                |d| {
+                                    d.child(
+                                        ui::rows::text(hint, 14., 20., p.muted)
+                                            .absolute()
+                                            .top(px(11.))
+                                            .left(px(13.))
+                                            .right(px(13.))
+                                            .truncate(),
+                                    )
+                                },
+                            ));
                     }
                 }
             }

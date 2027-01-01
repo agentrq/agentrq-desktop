@@ -794,6 +794,8 @@ impl Desktop {
                 });
                 view.palette = p;
                 view.media = media_names(m);
+                view.clock24 = cx.try_global::<AccountClock>().copied()
+                    .unwrap_or_else(|| AccountClock::new("browser")).0;
                 let fold = format!("pinned:{}", m.id);
                 let collapsed = thread.chat.collapsed.contains(&fold);
                 let limit = ui::motion::transition(
@@ -1534,6 +1536,8 @@ impl Desktop {
                 block.child(activity.view_with_preview(view, None, readonly))
             } else if let Some(card) = &m.card {
                 view.media = media_names(m);
+                view.clock24 = cx.try_global::<AccountClock>().copied()
+                    .unwrap_or_else(|| AccountClock::new("browser")).0;
                 block.child(
                     div()
                         .when(thread.chat.collapsed.contains(&m.id), |d| {
