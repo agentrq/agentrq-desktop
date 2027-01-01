@@ -161,7 +161,7 @@ fn format_date(s: &str, pattern: &str) -> String {
         return String::new();
     };
     static TOKENS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new("'(?:[^']|'')*'|y+|M+|d+|E+|H+|h+|m+|s+|a+").unwrap()
+        regex::Regex::new("'(?:[^']|'')*'|y+|M+|d+|E+|H+|h+|m+|s+|a+").expect("a constant pattern")
     });
     TOKENS
         .replace_all(pattern, |caps: &regex::Captures| {

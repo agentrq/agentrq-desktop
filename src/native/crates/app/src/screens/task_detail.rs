@@ -760,7 +760,10 @@ impl Desktop {
         self.watch_terminal(&key.space, true, asking, false, cx);
         let connected = self.board.space(&key.space).is_some_and(|s| s.connected);
         self.offer_terminal(&key.space, connected, cx);
-        let thread = self.threads.get_mut(&key).unwrap();
+        let thread = self
+            .threads
+            .get_mut(&key)
+            .expect("this page made the thread");
         let field = thread
             .editor
             .get_or_insert_with(|| {
@@ -1276,7 +1279,10 @@ impl Desktop {
         } else {
             div()
         };
-        let thread = self.threads.get_mut(&key).unwrap();
+        let thread = self
+            .threads
+            .get_mut(&key)
+            .expect("this page made the thread");
         if thread.chat.map.advance(&list_state, cx.reduce_motion()) {
             w.request_animation_frame();
         }
@@ -1301,7 +1307,10 @@ impl Desktop {
         let plan = self
             .plan_panel(&key, p, w, cx)
             .map(|d| d.mx(px(pad)).mb(px(if inline.is_some() { 4. } else { 8. })));
-        let thread = &mut self.threads.get_mut(&key).unwrap();
+        let thread = &mut self
+            .threads
+            .get_mut(&key)
+            .expect("this page made the thread");
         let pin = thread.chat.pinned.as_ref().and_then(|id| {
             thread
                 .messages
@@ -1554,7 +1563,10 @@ impl Desktop {
             !self.connection.team_id.is_empty() || self.board.archived.contains(&key.space);
         // Reply eligibility scans the task list. Only the working indicator
         // and the latest message's reaction control need it.
-        let thread = self.threads.get_mut(key).unwrap();
+        let thread = self
+            .threads
+            .get_mut(key)
+            .expect("this page made the thread");
         if thread.chat.hidden.contains(&i) {
             return div().h(px(0.));
         }

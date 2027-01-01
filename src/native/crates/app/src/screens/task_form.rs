@@ -60,7 +60,11 @@ fn normalized(v: &Value, key: &str) -> Value {
 }
 fn changes(original: &Value, latest: &Value, mine: &Value) -> Result<Value, String> {
     let mut patch = json!({});
-    for key in mine.as_object().unwrap().keys() {
+    for key in mine
+        .as_object()
+        .expect("a form's values are an object")
+        .keys()
+    {
         let old = normalized(original, key);
         let current = normalized(latest, key);
         if old == mine[key] {

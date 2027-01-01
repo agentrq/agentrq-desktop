@@ -129,7 +129,12 @@ pub(super) fn options(
                         e
                     })
                     .clone();
-                let preset = select.read(cx).selected().unwrap().id.clone();
+                let preset = select
+                    .read(cx)
+                    .selected()
+                    .expect("one of the presets is always picked")
+                    .id
+                    .clone();
                 let mut line = super::row().items_start().gap(px(12.)).child(
                     column()
                         .flex_1()

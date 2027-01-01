@@ -30,12 +30,13 @@ pub fn outcome(meta: &Value) -> Option<String> {
         "pending" => return None,
         "accept" => "Answered".into(),
         "decline" => "Declined".into(),
-        _ if meta["taskClosed"].as_str().is_some_and(|s| !s.is_empty()) => format!(
-            "Cancelled: the task was {}",
-            meta["taskClosed"].as_str().unwrap()
-        ),
-        _ if meta["mode"] == "form" => "Not answered in time — the agent stopped waiting".into(),
-        _ => "Cancelled".into(),
+        _ => match meta["taskClosed"].as_str() {
+            Some(how) if !how.is_empty() => format!("Cancelled: the task was {how}"),
+            _ if meta["mode"] == "form" => {
+                "Not answered in time — the agent stopped waiting".into()
+            }
+            _ => "Cancelled".into(),
+        },
     })
 }
 

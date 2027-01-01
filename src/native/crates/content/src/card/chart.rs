@@ -24,7 +24,12 @@ impl RenderOnce for InteractivePlot {
         } = self;
         let mut plot = Some(plot);
         let chart = w.use_keyed_state(("card-plot", index), cx, |_, cx| {
-            ui::charts::Chart::new(label, plot.take().unwrap(), palette, cx)
+            ui::charts::Chart::new(
+                label,
+                plot.take().expect("the state is made once"),
+                palette,
+                cx,
+            )
         });
         if let Some(next) = plot {
             chart.update(cx, |v, _| {

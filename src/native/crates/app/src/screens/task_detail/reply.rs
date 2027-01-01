@@ -16,7 +16,7 @@ impl Desktop {
     ) -> Div {
         let narrow = layout.small;
 
-        let key = Key::from_path(&self.path).unwrap();
+        let key = Key::from_path(&self.path).expect("a reply box is on a task's page");
         let task = self.board.task(&key);
         let staged = self.threads.get(&key).and_then(|t| t.staged.as_ref());
         let agent = staged
