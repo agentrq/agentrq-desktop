@@ -328,11 +328,23 @@ impl Desktop {
             };
             let e = cx.new(|cx| {
                 let mut e = Editor::new(mode, k, p, cx);
+                e.placeholder = match k {
+                    "Repository" => Some("Search, or type owner/name"),
+                    "Branch" => Some("agentrq"),
+                    "Channel ID" => Some("e.g. C08AB7C89DE"),
+                    "Channel name" => Some("e.g. agentrq-general"),
+                    "Preset name" => Some("pull-n-push"),
+                    "Preset text" => Some("pull latest main, tag and push"),
+                    _ => None,
+                };
                 e.set_value(initial, cx);
                 e
             });
-            cx.subscribe(&e, move |_, e, event, cx| {
+            cx.subscribe(&e, move |t, e, event, cx| {
                 if let EditorEvent::Changed = event {
+                    if key.1 == "Repository" {
+                        t.work.set("repos-open", "true");
+                    }
                     if matches!(key.1.as_str(), "Name" | "Workspace Name") {
                         let v = e.read(cx).value();
                         let clean = workspace_form::live_name(v);

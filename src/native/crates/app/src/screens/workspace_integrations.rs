@@ -7,12 +7,20 @@ use super::*;
 pub(super) async fn load(api: &Api, id: &str, tab: &str) -> ApiResult<Value> {
     Ok(match tab {
         "presets" => json!(r::get_workspaces_id_presets(id).send(api).await?),
-        "git" => json!(
-            r::get_workspaces_id_git_sync(id)
-                .query("repositories", true)
-                .send(api)
-                .await?
-        ),
+        "git" => {
+            let mut sync = json!(r::get_workspaces_id_git_sync(id).send(api).await?);
+            sync["github"] = json!(r::get_github().send(api).await.ok());
+            sync["gitlab"] = json!(r::get_gitlab().send(api).await.ok());
+            sync["repositories"] = json!(
+                r::get_workspaces_id_git_sync(id)
+                    .query("repositories", true)
+                    .send(api)
+                    .await
+                    .ok()
+                    .and_then(|v| v.repositories)
+            );
+            sync
+        }
         "sharing" => json!({"shares":r::get_workspaces_id_shares(id).send(api).await?.shares,
             "teams":r::get_teams().send(api).await?.teams,"peers":r::get_workspaces_id_teammate_memories(id).send(api).await.ok().and_then(|v|v.teammates)}),
         _ => Value::Null,
@@ -86,58 +94,273 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
                 })),
         )
 }
-pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
-    let mut tabs = actions();
-    let current = data["provider"].as_str().unwrap_or("github");
+fn hosts(data: &Value) -> Vec<&'static str> {
+    ["github", "gitlab"]
+        .into_iter()
+        .filter(|&h| data[h]["enabled"] == true || data["enabled"] == true && data["provider"] == h)
+        .collect()
+}
+fn provider(data: &Value, repo: &str, picked: &str, host: &str) -> String {
+    let same = |name: &str| name.eq_ignore_ascii_case(repo);
+    if !host.is_empty() && same(picked) {
+        return host.into();
+    }
+    if let Some(row) = list(data, "repositories")
+        .iter()
+        .find(|v| same(string(v, "repo")))
+    {
+        return string(row, "provider").into();
+    }
+    if data["enabled"] == true && same(string(data, "repo")) {
+        return string(data, "provider").into();
+    }
+    let hosts = hosts(data);
+    if repo.matches('/').count() > 1 && hosts.contains(&"gitlab") {
+        return "gitlab".into();
+    }
+    hosts.first().copied().unwrap_or("github").into()
+}
+fn matches(data: &Value, repo: &str) -> Vec<(String, String)> {
+    let query = repo.trim().to_lowercase();
+    let mut hits = list(data, "repositories")
+        .iter()
+        .filter_map(|v| {
+            let name = string(v, "repo");
+            name.to_lowercase()
+                .contains(&query)
+                .then(|| (name.to_owned(), string(v, "provider").to_owned()))
+        })
+        .collect::<Vec<_>>();
+    hits.sort_by_key(|(name, _)| !name.to_lowercase().starts_with(&query));
+    hits
+}
+fn access(data: &Value, host: &str, repo: &str) -> (String, &'static str, String) {
+    let conn = &data[host];
+    if host == "gitlab" {
+        let user = string(conn, "username");
+        let server = string(conn, "host");
+        if conn["enabled"] != true {
+            return (
+                "This server cannot connect to GitLab, so it cannot push there.".into(),
+                "",
+                String::new(),
+            );
+        }
+        if conn["canWrite"] == true {
+            return (format!("Pushes as {user} on {server}."), "", String::new());
+        }
+        let text = if user.is_empty() {
+            format!("Connect GitLab on {server} to push.")
+        } else {
+            format!("{user} is connected to read only. Connect again to allow pushing.")
+        };
+        return (
+            text,
+            "Connect GitLab",
+            string(conn, "writeAuthorizeUrl").into(),
+        );
+    }
+    if conn["enabled"] != true {
+        return (
+            "This server has no GitHub App, so it cannot push to GitHub.".into(),
+            "",
+            String::new(),
+        );
+    }
+    let accounts = list(conn, "installations")
+        .iter()
+        .map(|v| string(v, "account"))
+        .collect::<Vec<_>>();
+    let owner = repo.split('/').next().unwrap_or_default();
+    let installed = if repo.is_empty() {
+        !accounts.is_empty()
+    } else {
+        accounts.iter().any(|a| a.eq_ignore_ascii_case(owner))
+    };
+    let message=match (repo.is_empty(),installed){
+        (true,true)=>format!("The GitHub App is on {}. Give it more repositories, or another owner, on GitHub.",accounts.join(", ")),
+        (true,false)=>"Install the GitHub App on your account or organization, and give it the repositories to push to.".into(),
+        (false,true)=>format!("Pushes through the GitHub App on {owner}. It needs permission to write contents."),
+        (false,false)=>"Install the GitHub App on the repository's owner and give it the repository.".into()
+    };
+    (
+        message,
+        if installed {
+            "Manage on GitHub"
+        } else {
+            "Connect GitHub"
+        },
+        string(conn, "installUrl").into(),
+    )
+}
+
+#[test]
+fn repo_selection_and_grants() {
+    let mut data = json!({"github":{"enabled":true,"installations":[{"account":"Sky"}]},"gitlab":{"enabled":true,"username":"me","writeAuthorizeUrl":"https://example.org"},"enabled":true,"provider":"gitlab","repo":"other/name","repositories":[{"repo":"foo/sky","provider":"gitlab"},{"repo":"sky/a","provider":"github"}]});
+    assert_eq!(provider(&data, "SKY/A", "sky/a", "gitlab"), "gitlab");
+    assert_eq!(provider(&data, "foo/SKY", "sky/a", "github"), "gitlab");
+    assert_eq!(provider(&data, "other/name", "", ""), "gitlab");
+    assert_eq!(provider(&data, "a/b/c", "", ""), "gitlab");
+    assert_eq!(provider(&data, "new/a", "", ""), "github");
+    assert_eq!(matches(&data, "SKY")[0].0, "sky/a");
+    assert!(matches(&data, "none").is_empty());
+    assert_eq!(access(&data, "github", "sky/a").1, "Manage on GitHub");
+    assert_eq!(access(&data, "github", "else/a").1, "Connect GitHub");
+    assert_eq!(access(&data, "github", "").1, "Manage on GitHub");
+    assert_eq!(access(&data, "gitlab", "").2, "https://example.org");
+    data["gitlab"]["canWrite"] = json!(true);
+    assert_eq!(access(&data, "gitlab", "").1, "");
+    assert!(hosts(&Value::Null).is_empty());
     for host in ["github", "gitlab"] {
-        tabs = tabs.child(choice(t, "provider", host, host, current, p, cx))
+        assert!(access(&Value::Null, host, "").2.is_empty())
     }
-    let mut d = column()
-        .gap(px(12.))
-        .child(heading("Git Sync", true, p))
-        .child(tabs);
-    for r in list(data, "repositories") {
-        let repo = string(r, "repo").to_owned();
-        let host = string(r, "provider").to_owned();
-        d = d.child(chip(repo.clone(), false, p, cx, move |t, _, cx| {
-            t.work.set("provider", &host);
-            t.work.replace("Repository", &repo, cx)
-        }))
+}
+
+pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
+    let enabled = data["enabled"] == true;
+    let mut d=column().gap(px(16.)).child(caption("Git Sync",p))
+        .child(hint("Push this workspace's skills and memory to a branch of your own repository. Every change is committed to its .agentrq/ folder within seconds, with a plugin.json that skill import reads, so the history shows what changed and the branch can be imported again.",p));
+    if !enabled {
+        d=d.child(column().border_1().border_color(rgb(p.line)).rounded(px(4.)).gap(px(4.)).p(px(12.))
+            .child(hint("1. Connect GitHub or GitLab below, so AgentRQ can push for you.",p))
+            .child(hint("2. Choose the repository: click the Repository field to list the ones your connections can reach, or type to search them.",p))
+            .child(hint("3. Name a branch if you like; agentrq is used otherwise.",p))
+            .child(hint("4. Choose Start syncing.",p)));
     }
-    let provider = t.work.or("provider", current).to_string();
-    let ws = id.to_string();
-    let target = ws.clone();
-    d=d.child(field_row(t,"Repository",string(data,"repo"),1,p,cx)).child(field_row(t,"Branch",string(data,"branch"),1,p,cx))
-        .child(actions().child(link("Connections","/settings?tab=integrations",p,cx)).child(chip("Save",true,p,cx,move|t,_,cx|{
-            let payload=json!({"provider":provider,"repo":t.work.value("Repository",cx),"branch":t.work.value("Branch",cx)});
-            t.save(call!(r::put_workspaces_id_git_sync(&ws,&Default::default()).json(&payload)),saved,cx)
-        })));
-    if data["enabled"] == true {
-        d = d
-            .child(hint(
-                format!(
-                    "{} {}",
-                    string(data, "lastSyncedAt"),
-                    string(data, "lastError")
-                ),
-                p,
-            ))
-            .child(confirm(
-                t,
-                "stop-sync",
-                "Stop syncing",
+    let input = t.field("Repository", string(data, "repo"), 1, p, cx);
+    let repo = t.work.value("Repository", cx).trim().to_owned();
+    let provider = provider(data, &repo, t.work.get("picked"), t.work.get("provider"));
+    d=d.child(column().gap(px(6.)).child(caption("Repository",p))
+        .child(div().on_mouse_down(gpui::MouseButton::Left,cx.listener(|t,_,_,cx|{t.work.set("repos-open","true");cx.notify()})).child(input))
+        .child(hint("Pick one from the list, or type owner/name, like acme/agent-notes. A private repository works.",p)));
+    if t.work.enabled("repos-open", false) {
+        let hits = matches(data, &repo);
+        let mut menu = column()
+            .id("repositories")
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .gap(px(4.));
+        if hits.is_empty() {
+            let hint_text = if !list(data, "repositories").is_empty() {
+                "None of your repositories matches. A repository typed in full as owner/name works too."
+            } else if data["github"]["enabled"] == true
+                && list(&data["github"], "installations").is_empty()
+            {
+                "Nothing to list yet. Choose Connect GitHub below and give the GitHub App a repository."
+            } else if data["gitlab"]["enabled"] == true && data["gitlab"]["canWrite"] != true {
+                "Nothing to list yet. Choose Connect GitLab below to allow pushing."
+            } else {
+                "No repositories to list. On GitHub, give the GitHub App a repository with Manage on GitHub; on GitLab, you need Developer access to a project."
+            };
+            menu = menu.child(hint(hint_text, p));
+        }
+        for (name, host) in hits.into_iter().take(50) {
+            menu = menu.child(chip(
+                format!("{host} · {name}"),
+                false,
                 p,
                 cx,
-                move |t, cx| {
-                    t.save(
-                        call!(r::delete_workspaces_id_git_sync(&target)),
-                        |t, _, _| t.work.clear(),
-                        cx,
-                    )
+                move |t, _, cx| {
+                    t.work.set("provider", &host);
+                    t.work.set("picked", &name);
+                    t.work.replace("Repository", &name, cx);
+                    t.work.set("repos-open", "false")
                 },
-            ))
+            ));
+        }
+        d = d.child(menu);
     }
-    d
+    let branch = string(data, "branch");
+    d=d.child(field_row(t,"Branch",if branch=="agentrq"{""}else{branch},1,p,cx))
+        .child(hint("Created from the default branch when it does not exist. Only its .agentrq folder is written.",p));
+    let available = hosts(data);
+    let shown = if repo.is_empty() && !available.is_empty() {
+        available
+    } else {
+        vec![provider.as_str()]
+    };
+    for host in shown {
+        let (message, label, url) = access(data, host, &repo);
+        d = d.child(actions().child(hint(message, p).min_w_0().flex_1()).when(
+            url.starts_with("https://"),
+            |d| {
+                d.child(chip(label, false, p, cx, move |t, _, cx| {
+                    t.open_account_page(url.clone(), cx)
+                }))
+            },
+        ));
+    }
+    if enabled {
+        let target = string(data, "repo");
+        let mut status = format!("Pushing to {target} on {branch}.");
+        if let Some(stamp) = data["lastSyncedAt"].as_str().filter(|s| !s.is_empty()) {
+            status.push_str(&format!(" Last sync {stamp}."))
+        }
+        d = d.child(hint(status, p));
+        let url = string(data, "lastUrl").to_owned();
+        let sha = string(data, "lastCommit")
+            .chars()
+            .take(7)
+            .collect::<String>();
+        if !sha.is_empty() && url.starts_with("https://") {
+            d = d.child(chip(
+                format!("Last commit {sha}"),
+                false,
+                p,
+                cx,
+                move |_, _, cx| cx.open_url(&url),
+            ))
+        }
+        if let Some(err) = data["lastError"].as_str().filter(|s| !s.is_empty()) {
+            d = d.child(
+                text(
+                    format!("The last push failed: {err}"),
+                    11.,
+                    16.5,
+                    if t.dark { 0xffa2a2 } else { 0xc10007 },
+                )
+                .id("last-push")
+                .role(Role::Alert)
+                .p(px(12.))
+                .whitespace_normal(),
+            );
+        }
+        let ws = id.to_owned();
+        d = d.child(warning(
+            t,
+            "stop-sync",
+            "Stop syncing",
+            format!("Changes are no longer pushed to {target}. The branch keeps what it has."),
+            p,
+            cx,
+            move |t, cx| {
+                t.save(
+                    call!(r::delete_workspaces_id_git_sync(&ws)),
+                    |t, _, _| t.work.clear(),
+                    cx,
+                )
+            },
+        ));
+    }
+    let ws = id.to_owned();
+    d.child(Action::Primary.render(
+        "save-sync",
+        if enabled { "Save" } else { "Start syncing" },
+        p,
+        t.work.saving || repo.is_empty(),
+        cx.listener(move |t, _, _, cx| {
+            let payload =
+                json!({"provider":provider,"repo":repo,"branch":t.work.value("Branch",cx).trim()});
+            t.save(
+                call!(r::put_workspaces_id_git_sync(&ws, &Default::default()).json(&payload)),
+                |t, _, _| {
+                    t.work.clear();
+                    t.toast = Some("Saved. Skills and memory are pushed within seconds.".into())
+                },
+                cx,
+            )
+        }),
+    ))
 }
 const SLACK_UNAVAILABLE: &str = "Slack is not available on this server right now.";
 const NO_FILE_SCOPE: &str =
