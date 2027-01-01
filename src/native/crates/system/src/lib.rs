@@ -46,6 +46,8 @@ pub use window::*;
 pub enum Event {
     /// Deliver a notification if its tag has not already been shown.
     Notification(Notification),
+    /// Remove delivered task titles before the next person signs in.
+    SignedOut,
     /// Bring the existing window forward.
     Reopen,
     /// Activate the window and visit an internal route.
@@ -221,7 +223,12 @@ impl Events {
     }
     /// On a Mac the notification's identity carries its route, so a click opens
     /// it even in an app the click itself started.
-    pub fn notify(&self, n: Notification, cx: &gpui::App) {
+    fn notify(
+        &self,
+        n: Notification,
+        cx: &gpui::App,
+        #[cfg(not(target_os = "macos"))] ended: async_channel::Receiver<()>,
+    ) {
         #[cfg(target_os = "macos")]
         cx.show_system_notification(gpui::SystemNotification {
             tag: serde_json::json!([n.tag, n.route]).to_string().into(),
@@ -234,7 +241,12 @@ impl Events {
             let _ = cx;
             let events = self.clone();
             std::thread::spawn(move || {
+                if ended.is_closed() {
+                    return;
+                }
                 let mut builder = notify_rust::Notification::new();
+                #[cfg(windows)]
+                builder.app_id(TOAST_APP);
                 builder.appname(PRODUCT).summary(&n.title).body(&n.body);
                 #[cfg(target_os = "linux")]
                 builder.action("default", "Open");
@@ -244,16 +256,26 @@ impl Events {
                     return;
                 };
                 #[cfg(target_os = "linux")]
-                handle.wait_for_action(move |action| {
-                    if action == "default" {
-                        events.send(Event::Clicked(n.tag, n.route))
+                pollster::block_on(async {
+                    let action = handle.wait_for_action_async(|response| {
+                        if response.is_default_action() && !ended.is_closed() {
+                            events.send(Event::Clicked(n.tag, n.route))
+                        }
+                    });
+                    if signed_out_first(&ended, action).await {
+                        handle.close_async().await;
                     }
                 });
+                #[cfg(windows)]
+                if ended.is_closed() {
+                    clear_toasts();
+                    return;
+                }
                 #[cfg(windows)]
                 // A dismissed toast has no action to dispatch.
                 let _ = handle.wait_for_response(
                     move |response: &notify_rust::NotificationResponse| {
-                        if response.is_default_action() {
+                        if response.is_default_action() && !ended.is_closed() {
                             events.send(Event::Clicked(n.tag, n.route))
                         }
                     },
@@ -262,6 +284,64 @@ impl Events {
         }
     }
 }
+// Closing the session channel wakes every waiter. Keep the original D-Bus
+// handle alive for CloseNotification, even if sign-out raced with show().
+#[cfg(target_os = "linux")]
+async fn signed_out_first(
+    ended: &async_channel::Receiver<()>,
+    action: impl Future<Output = ()>,
+) -> bool {
+    let mut closed = std::pin::pin!(ended.recv());
+    let mut action = std::pin::pin!(action);
+    std::future::poll_fn(|cx| {
+        if closed.as_mut().poll(cx).is_ready() {
+            return std::task::Poll::Ready(true);
+        }
+        action.as_mut().poll(cx).map(|()| false)
+    })
+    .await
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sign_out_closes_every_live_notification_but_not_the_next_session() {
+    let (tx, rx) = async_channel::bounded(1);
+    assert!(!pollster::block_on(signed_out_first(&rx, async {})));
+    let second = rx.clone();
+    tx.close();
+    for handle in [rx, second] {
+        assert!(pollster::block_on(signed_out_first(
+            &handle,
+            std::future::pending()
+        )));
+    }
+    let (_tx, next) = async_channel::bounded(1);
+    assert!(!pollster::block_on(signed_out_first(&next, async {})));
+}
+
+// Use the installed app's identity for both delivery and removal. The
+// notification library's default identity is shared with unrelated apps.
+#[cfg(windows)]
+const TOAST_APP: &str = if cfg!(feature = "preview") {
+    "com.agentrq.desktop.preview"
+} else {
+    "com.agentrq.desktop.tauri"
+};
+
+#[cfg(windows)]
+fn clear_toasts() {
+    use std::os::windows::process::CommandExt;
+    let Some(root) = std::env::var_os("SystemRoot") else {
+        return;
+    };
+    let _ = std::process::Command::new(PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile","-NonInteractive","-Command",
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::History.Clear($env:AGENTRQ_TOAST_APP)"])
+        .env("AGENTRQ_TOAST_APP", TOAST_APP)
+        .creation_flags(0x0800_0000)
+        .status();
+}
+
 /// The click reaches a fresh process too, which never posted the notification.
 #[cfg(target_os = "macos")]
 #[gpui::test]
@@ -355,6 +435,8 @@ pub fn listen<T: 'static>(
     let shortcut = menus::register_global(events.clone());
     let mut tray = Tray::new(events.clone());
     let mut count = 0;
+    #[cfg(not(target_os = "macos"))]
+    let mut session = async_channel::bounded::<()>(1);
     let mut delivered = NotificationGate::new(SystemClock);
     let mut recents = tray::Recents::default();
     recents.set(recent);
@@ -458,6 +540,21 @@ pub fn listen<T: 'static>(
                                 cx,
                             ));
                         }
+                        Event::SignedOut => {
+                            count = 0;
+                            refresh_tray(&recents, count);
+                            delivered = NotificationGate::new(SystemClock);
+                            inbox.clicked = NotificationGate::new(SystemClock);
+                            #[cfg(not(target_os = "macos"))]
+                            {
+                                session.0.close();
+                                session = async_channel::bounded(1);
+                            }
+                            #[cfg(target_os = "macos")]
+                            macos::clear_notifications();
+                            #[cfg(windows)]
+                            std::thread::spawn(clear_toasts);
+                        }
                         Event::Notification(n) => {
                             if delivered.allow(&n.tag) {
                                 // Nothing is unread in a window being looked at.
@@ -466,7 +563,12 @@ pub fn listen<T: 'static>(
                                 refresh_tray(&recents, count);
                                 // macOS holds them back for the app in front.
                                 if cfg!(not(target_os = "macos")) || !w.is_window_active() {
-                                    events.notify(n, cx)
+                                    events.notify(
+                                        n,
+                                        cx,
+                                        #[cfg(not(target_os = "macos"))]
+                                        session.1.clone(),
+                                    )
                                 }
                             }
                         }

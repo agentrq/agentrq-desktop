@@ -16,6 +16,22 @@ use objc2_foundation::{
     NSCopying, NSData, NSDictionary, NSNumber, NSSize, NSString, NSUserDefaults,
 };
 
+/// Also remove notifications delivered by an earlier run of this bundle.
+pub fn clear_notifications() {
+    if let Some(class) = objc2::runtime::AnyClass::get(c"UNUserNotificationCenter") {
+        // SAFETY: these are the parameterless class and instance methods of
+        // UNUserNotificationCenter. Unbundled binaries have no app identity.
+        unsafe {
+            let bundle: Retained<AnyObject> = msg_send![objc2::class!(NSBundle), mainBundle];
+            let id: Option<Retained<NSString>> = msg_send![&bundle, bundleIdentifier];
+            if id.is_some() {
+                let center: Retained<AnyObject> = msg_send![class, currentNotificationCenter];
+                let _: () = msg_send![&center, removeAllDeliveredNotifications];
+            }
+        }
+    }
+}
+
 /// Draw letters as thin as they are designed. macOS otherwise thickens them,
 /// which the web turns off with `-webkit-font-smoothing: antialiased`. The
 /// renderer reads this setting once, for its first letter. It stays in this

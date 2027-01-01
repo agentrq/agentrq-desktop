@@ -293,6 +293,11 @@ pub(super) async fn run(
         if next.is_none() && !rx.is_closed() {
             expire_pages(&profiles_store, &session, &out).await;
         }
+        if !rx.is_closed()
+            && let Some(events) = &notifications
+        {
+            events.send(system::Event::SignedOut);
+        }
         let _ = out.send(Update::SignedOut(next.is_none())).await;
         let (held, gone) = async_channel::bounded(1);
         let _ = out.send(Update::Released(held)).await;
