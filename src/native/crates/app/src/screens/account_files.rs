@@ -40,7 +40,193 @@ fn bounded(reader: impl Read, limit: u64) -> client::api::Result<Vec<u8>> {
     }
     Ok(data)
 }
+fn number(v: &Value) -> u64 {
+    v.as_u64().unwrap_or_default()
+}
+
+fn plural(n: u64, word: &str) -> String {
+    let noun = match (n, word) {
+        (1, _) => word.to_owned(),
+        (_, "memory") => "memories".into(),
+        _ => format!("{word}s"),
+    };
+    format!("{n} {noun}")
+}
+
+fn summary(c: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (key, word) in [
+        ("workspaces", "workspace"),
+        ("tasks", "task"),
+        ("messages", "message"),
+        ("memories", "memory"),
+        ("presets", "preset"),
+        ("panoDocs", "Pano doc"),
+        ("settings", "setting"),
+        ("events", "event"),
+        ("triggers", "trigger"),
+        ("workflows", "workflow"),
+        ("skills", "skill"),
+    ] {
+        let n = number(&c[key]);
+        if n > 0 {
+            lines.push(plural(n, word));
+        }
+    }
+    let tasks = list(&c["completedTasks"]).len() as u64;
+    if tasks > 0 {
+        lines.push(format!(
+            "what {} here {} when done",
+            plural(tasks, "task"),
+            if tasks == 1 { "starts" } else { "start" }
+        ));
+    }
+    let workspaces = list(&c["completedWorkspaces"]).len() as u64;
+    if workspaces > 0 {
+        lines.push(format!(
+            "settings of {} here",
+            plural(workspaces, "workspace")
+        ));
+    }
+    let files = number(&c["files"]["fetch"]);
+    if files > 0 {
+        lines.push(format!("{} fetched afterwards", plural(files, "file")));
+    }
+    for addon in list(&c["addOns"]) {
+        let n = number(&addon["count"]);
+        if n > 0 {
+            lines.push(format!("{}: {n}", visible(s(&addon["label"]))));
+        }
+    }
+    lines
+}
+
+fn file_report(found: &Value, now: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let fetch = number(&found["fetch"]);
+    let missing = list(&now["missing"]);
+    let waiting = number(&now["waiting"]);
+    let here = number(&now["in"]);
+    let all = here + waiting + missing.iter().map(|m| number(&m["files"])).sum::<u64>();
+    if now.is_null() && fetch > 0 {
+        let hosts = list(&found["from"])
+            .iter()
+            .map(|v| visible(s(v)))
+            .collect::<Vec<_>>();
+        out.push(format!(
+            "{} {} once the import is done. This server fetches {} from {}.",
+            plural(fetch, "file"),
+            if fetch == 1 { "follows" } else { "follow" },
+            if fetch == 1 { "it" } else { "them" },
+            hosts.join(", ")
+        ));
+    }
+    if all > 0 {
+        out.push(format!(
+            "{here} of {} {} here.{}",
+            plural(all, "file"),
+            if all == 1 { "is" } else { "are" },
+            if waiting > 0 {
+                " The rest is being fetched, which may take hours. You can leave this page."
+            } else {
+                ""
+            }
+        ));
+        for m in missing {
+            let n = number(&m["files"]);
+            out.push(format!(
+                "{} at {} did not come, as {}:",
+                plural(n, "file"),
+                visible(s(&m["host"])),
+                visible(s(&m["why"]))
+            ));
+            let names = list(&m["names"]);
+            out.extend(names.iter().map(|v| visible(s(v))));
+            if let Some(extra @ 1..) = n.checked_sub(names.len() as u64) {
+                out.push(format!("and {extra} more"));
+            }
+        }
+        if waiting == 0 && !missing.is_empty() {
+            out.push("To try these again, import the same file once more: only what is missing comes in.".into());
+        }
+    }
+    if !list(&found["left"]).is_empty() {
+        out.push("These do not come along:".into());
+        out.extend(list(&found["left"]).iter().map(|v| visible(s(v))));
+    }
+    out
+}
+
+fn review_text(value: &str) -> String {
+    if value.is_empty() {
+        "It has no text.".into()
+    } else {
+        visible(value)
+    }
+}
+
 impl Page {
+    fn review_work(&self, c: &Value, cx: &Ctx<Page>) -> View {
+        let mut body = col().gap(px(6.));
+        for group in list(&c["shown"]) {
+            body = body.child(self.heading(format!("{}:", visible(s(&group["label"])))));
+            for title in list(&group["items"]) {
+                body = body.child(self.help(visible(s(title))));
+            }
+        }
+        for (key, texts, title) in [
+            (
+                "schedules",
+                "scheduleTexts",
+                "These scheduled tasks run again here. Once the import is done, delete them on the old server, or they run on both:",
+            ),
+            (
+                "activeTriggers",
+                "activeTriggerTexts",
+                "These triggers make tasks for your agents when their event is published:",
+            ),
+            (
+                "activeSteps",
+                "activeStepTexts",
+                "These workflow steps make tasks for your agents when their workflow runs, which a scheduled task may start:",
+            ),
+            (
+                "completedTasks",
+                "completedTaskTexts",
+                "These tasks are here already, from an older file. From now on each starts something, and its agent is told this in addition:",
+            ),
+            (
+                "completedWorkspaces",
+                "",
+                "These workspaces are here already, and get settings from this file:",
+            ),
+        ] {
+            if list(&c[key]).is_empty() {
+                continue;
+            }
+            body = body.child(self.heading(title));
+            for (i, t) in list(&c[key]).iter().enumerate() {
+                let mut label = visible(s(t));
+                if let Some(value) = c[texts][i].as_str() {
+                    if key == "schedules"
+                        && let Some(time) = c["scheduleTimes"][i].as_str().filter(|v| !v.is_empty())
+                    {
+                        label.push_str(&format!(" ({})", visible(time)));
+                    }
+                    let k = format!("text-{key}-{i}");
+                    let open = self.checked(&k, false);
+                    body = body.child(self.toggle(&k, &label, open, cx));
+                    if open {
+                        body = body.child(self.help(review_text(value)));
+                    }
+                } else {
+                    body = body.child(self.help(label));
+                }
+            }
+        }
+        body
+    }
+
     pub fn export(&self, team: Option<&str>, cx: &Ctx<Page>) -> View {
         let kind = if team.is_some() { "team" } else { "account" };
         if list(&self.data["user"]["exportsOff"])
@@ -131,6 +317,8 @@ impl Page {
                 Ok(response)
             },
             move |p, v, _| {
+                p.choices
+                    .retain(|k, _| !k.starts_with("text-") && k != "texts");
                 p.upload_bytes = (v["import"]["status"] == "checked").then_some(saved);
                 p.data["import"] = v;
             },
@@ -153,98 +341,226 @@ impl Page {
             .min(MAX_LIMIT);
         let mut body = col().gap(px(12.));
         let status = s(&last["status"]);
-        if !status.is_empty() {
-            body = body.child(self.heading(format!("Import · {status}")));
-            if let Some(counts) = last["counts"].as_object() {
-                for (name, count) in counts {
-                    if name == "agentTexts" {
-                        continue;
-                    }
-                    if count != 0
-                        && !count.is_null()
-                        && !count.as_array().is_some_and(Vec::is_empty)
-                    {
-                        body = body
-                            .child(self.help(format!("{name} · {}", visible(&count.to_string()))))
-                    }
-                }
+        let c = &last["counts"];
+        let lines = summary(c);
+        let plan = self.upload_bytes.is_some();
+        let held = visible(s(&c["heldBack"]));
+        if !team {
+            body=body.child(self.help(format!("Bring in a file that Export my data downloaded, from this server or another. What is in your account stays. Your first import brings in everything in the file; after that, a file brings in only what was made after the file you imported last was exported. Imports take up to {} MB.",limit>>20)))
+                .child(self.help("Tasks and Pano docs can be in only one account on this server. If you imported them into another account here, delete that account first."));
+        }
+        if plan {
+            body = body.child(self.heading("What this import does"));
+            let none = number(&c["tasks"]) == 0 && number(&c["panoDocs"]) == 0;
+            if none && !held.is_empty() {
+                body = body.child(
+                    self.heading(format!("No task or Pano doc of this file comes in. {held}")),
+                );
             }
-            for note in list(&last["notes"])
-                .iter()
-                .chain(list(&last["reasons"]))
-                .chain(list(&last["addOnNotes"]))
-            {
-                body = body.child(self.help(note.as_str().unwrap_or(s(&note["text"])).to_owned()))
+            body = body.child(self.heading(if lines.is_empty() {
+                "This file brings in nothing new."
+            } else {
+                "This file brings in:"
+            }));
+            for line in lines {
+                body = body.child(self.help(format!("• {line}")));
+            }
+            if !none && !held.is_empty() {
+                body = body.child(self.help(held.clone()));
+            }
+            body = body.child(self.review_work(c, cx));
+        } else if matches!(status, "running" | "queued") {
+            body=body.child(self.help("Your import is under way. You can leave this page. If the server restarts meanwhile, it goes on by itself, after up to 5 minutes."));
+        } else if status == "done" {
+            let result = if lines.is_empty() {
+                "nothing was new".into()
+            } else {
+                lines.join(", ")
+            };
+            body = body.child(self.help(format!(
+                "Your import of {} is done: {result}. {held}",
+                s(&last["finishedAt"])
+            )));
+        } else if status == "failed" {
+            body = body.child(self.heading(format!(
+                "Your import of {} brought nothing in.{}",
+                s(&last["finishedAt"]),
+                if list(&last["reasons"]).is_empty() {
+                    " It failed on our side: try again."
+                } else {
+                    ""
+                }
+            )));
+        }
+        if number(&c["tasks"]) > 0 && plan {
+            let exception = if list(&c["schedules"]).is_empty() {
+                ""
+            } else {
+                ", but for the scheduled tasks above,"
+            };
+            body=body.child(self.help(format!("Tasks come in with all their messages. Finished ones stay finished and open ones come in blocked, so{exception} no agent starts one because of this import. Your agents can still look up any of them and read it: import only a file that you, or somebody you trust, exported.")));
+        }
+        if plan
+            && [
+                "agentTexts",
+                "completedTaskTexts",
+                "scheduleTexts",
+                "activeTriggerTexts",
+                "activeStepTexts",
+            ]
+            .iter()
+            .any(|k| !list(&c[*k]).is_empty())
+        {
+            body=body.child(self.heading("Open each to read what your agents are told. Import it only if you know what it says."));
+        }
+        let files = file_report(
+            &c["files"],
+            if plan { &Value::Null } else { &last["files"] },
+        );
+        if !files.is_empty() {
+            body = body.child(self.heading("Attachments and files of Pano docs:"));
+        }
+        for line in files {
+            body = body.child(self.help(line));
+        }
+        if plan && number(&c["unchanged"]) > 0 {
+            body = body.child(self.help(format!(
+                "Left as they are: {} {}.",
+                plural(number(&c["unchanged"]), "record"),
+                if team {
+                    "already in the team"
+                } else {
+                    "older than the file you imported last, or already in your account"
+                }
+            )));
+        }
+        if plan && !list(&c["skipped"]).is_empty() {
+            body = body.child(self.heading("Left out:"));
+            for why in list(&c["skipped"]) {
+                body = body.child(self.help(visible(s(why))));
+            }
+            if !team {
+                body = body.child(self.heading(if held.is_empty() {
+                    "What this import leaves out cannot be imported later."
+                } else {
+                    "Of what is left out, only what is in another account can be imported later."
+                }));
             }
         }
+        for note in list(&last["notes"])
+            .iter()
+            .chain(list(&last["reasons"]))
+            .chain(list(&last["addOnNotes"]))
+        {
+            body = body.child(self.help(visible(note.as_str().unwrap_or(s(&note["text"])))));
+        }
         if let Some(bytes) = self.upload_bytes.clone() {
-            body=body.child(self.help("Only import an archive from someone you trust. Review scheduled work, triggers and agent instructions before continuing."));
-
             let approval = s(&last["approval"]).to_owned();
             let texts = list(&last["counts"]["agentTexts"]);
-            let shown = self
-                .choices
-                .get("texts")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(100usize);
             if !texts.is_empty() {
-                body = body.child(self.heading("Review agent instructions"));
-            }
-            for (at, entry) in texts.iter().take(shown).enumerate() {
-                let key = format!("text-{at}");
-                let open = self.checked(&key, false);
-                let label = visible(s(&entry["title"]));
-                let file = bytes.clone();
-                let token = approval.clone();
-                let fetch = entry["text"].is_null();
-                body = body.child(self.button(
-                    &format!("{} {label}", if open { "−" } else { "+" }),
-                    cx,
-                    move |p, _, cx| {
-                        if p.busy {
-                            return;
-                        }
-                        p.choices.insert(key.clone(), (!open).to_string());
-                        if !open && fetch {
-                            let query = |req: client::api::Request<r::ImportResult>| {
-                                req.limits(file.len() as u64, MAX_LIMIT)
-                                    .query("text", at)
-                                    .query("approval", &token)
-                            };
-                            let done = move |p: &mut Page, v: Value, _: &mut Ctx<Page>| {
-                                p.data["import"]["import"]["counts"]["agentTexts"][at]["text"] =
-                                    v["text"].clone();
-                            };
-                            if team {
-                                let req = r::post_data_kind_import("team", (*file).clone())
-                                    .limits(file.len() as u64, MAX_LIMIT)
-                                    .query("text", at)
-                                    .query("approval", &token);
-                                p.run(request!(req), done, cx)
-                            } else {
-                                p.run(
-                                    request!(query(r::post_account_import((*file).clone()))),
-                                    done,
-                                    cx,
-                                )
-                            }
-                        }
-                    },
+                body = body.child(self.heading(
+                    "Your agents can read these texts by themselves, in any task from now on:",
                 ));
-                if open {
-                    body = body.child(self.help(if let Some(text) = entry["text"].as_str() {
-                        visible(text)
-                    } else if self.busy {
-                        "Reading from your file…".into()
-                    } else {
-                        "Close and reopen to retry.".into()
+            }
+            let mut groups = std::collections::BTreeMap::new();
+            for (at, entry) in texts.iter().enumerate() {
+                groups
+                    .entry(s(&entry["kind"]))
+                    .or_insert_with(Vec::new)
+                    .push((at, entry));
+            }
+            for (kind, items) in groups {
+                let label = match kind {
+                    "workspace" => "Workspaces and their missions",
+                    "note" => "What a workspace has its agent do after each task",
+                    "memory" => "Memories",
+                    "skill" => "Files of skills",
+                    "preset" => "Presets",
+                    "panoDoc" => "Pano docs",
+                    "event" => "What events ask of who publishes them",
+                    "workflow" => "Descriptions of workflows",
+                    other => other,
+                };
+                let group = format!("text-kind-{kind}");
+                let expanded = self.checked(&group, false);
+                body = body.child(self.toggle(
+                    &group,
+                    &format!("{} ({})", visible(label), items.len()),
+                    expanded,
+                    cx,
+                ));
+                if !expanded {
+                    continue;
+                }
+                let page = format!("text-page-{kind}");
+                let shown = self
+                    .choices
+                    .get(&page)
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(100usize);
+                for &(at, entry) in items.iter().take(shown) {
+                    let key = format!("text-{at}");
+                    let open = self.checked(&key, false);
+                    let label = visible(s(&entry["title"]));
+                    let file = bytes.clone();
+                    let token = approval.clone();
+                    let fetch = entry["text"].is_null();
+                    body = body.child(self.button(
+                        &format!("{} {label}", if open { "−" } else { "+" }),
+                        cx,
+                        move |p, _, cx| {
+                            if p.busy {
+                                return;
+                            }
+                            p.choices.insert(key.clone(), (!open).to_string());
+                            if !open && fetch {
+                                let query = |req: client::api::Request<r::ImportResult>| {
+                                    req.limits(file.len() as u64, MAX_LIMIT)
+                                        .query("text", at)
+                                        .query("approval", &token)
+                                };
+                                let done = move |p: &mut Page, v: Value, _: &mut Ctx<Page>| {
+                                    p.data["import"]["import"]["counts"]["agentTexts"][at]["text"] =
+                                        v["text"].clone();
+                                };
+                                if team {
+                                    let req = r::post_data_kind_import("team", (*file).clone())
+                                        .limits(file.len() as u64, MAX_LIMIT)
+                                        .query("text", at)
+                                        .query("approval", &token);
+                                    p.run(request!(req), done, cx)
+                                } else {
+                                    p.run(
+                                        request!(query(r::post_account_import((*file).clone()))),
+                                        done,
+                                        cx,
+                                    )
+                                }
+                            }
+                        },
+                    ));
+                    if open {
+                        body = body.child(self.help(if let Some(text) = entry["text"].as_str() {
+                            review_text(text)
+                        } else if self.busy {
+                            "Reading it from your file…".into()
+                        } else {
+                            format!(
+                                "{}. Close it and open it again to try once more.",
+                                if self.error.is_empty() {
+                                    "It was not read"
+                                } else {
+                                    &self.error
+                                }
+                            )
+                        }))
+                    }
+                }
+                if items.len() > shown {
+                    body = body.child(self.button("Show more", cx, move |p, _, _| {
+                        p.choices.insert(page.clone(), (shown + 100).to_string());
                     }))
                 }
-            }
-            if texts.len() > shown {
-                body = body.child(self.button("Show more", cx, move |p, _, _| {
-                    p.choices.insert("texts".into(), (shown + 100).to_string());
-                }))
             }
             return body.child(
                 row()
@@ -257,31 +573,22 @@ impl Page {
                         p.upload_bytes = None;
                         p.data.as_object_mut().unwrap().remove("import");
                     }))
-                    .child(self.button("Confirm import", cx, move |p, _, cx| {
-                        // A checked archive with no agent work has an empty approval.
-                        if p.busy {
-                            return;
-                        }
-                        p.upload(team, bytes.clone(), Some(approval.clone()), cx)
-                    })),
+                    .child(self.action(
+                        ui::forms::Action::Primary,
+                        self.busy,
+                        if self.busy { "Starting…" } else { "Import" },
+                        cx,
+                        move |p, _, cx| {
+                            // A checked archive with no agent work has an empty approval.
+                            if p.busy {
+                                return;
+                            }
+                            p.upload(team, bytes.clone(), Some(approval.clone()), cx)
+                        },
+                    )),
             );
         }
         let waiting = last["files"]["waiting"].as_u64().unwrap_or_default();
-        if waiting > 0 {
-            body = body.child(self.help(format!("{waiting} files waiting to transfer.")));
-        }
-        for missing in list(&last["files"]["missing"]) {
-            body = body.child(self.help(visible(&format!(
-                    "{} · {} · {}",
-                    s(&missing["host"]),
-                    s(&missing["why"]),
-                    list(&missing["names"])
-                        .iter()
-                        .map(s)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))));
-        }
         if matches!(status, "running" | "queued") || waiting > 0 {
             if !self.demo && self.error.is_empty() && self.data["followingImport"] != true {
                 self.data["followingImport"] = json!(true);
@@ -299,12 +606,12 @@ impl Page {
                 })
                 .detach();
             }
-            return body
+            body = body
                 .child(self.button("Refresh", cx, |p, _, _| {
                     p.data.as_object_mut().unwrap().remove("import");
                 }))
                 .when(!team && waiting > 0, |d| {
-                    d.child(self.button("Stop fetching files", cx, |p, _, cx| {
+                    d.child(self.button("Stop fetching", cx, |p, _, cx| {
                         p.run(
                             request!(r::post_account_import_files_stop()),
                             |p, v, _| p.data["import"] = v,
@@ -313,13 +620,15 @@ impl Page {
                     }))
                 });
         }
-        body.items_end().child(self.action(
+        body.child(self.action(
             ui::forms::Action::Import,
-            false,
-            if team {
+            self.busy || matches!(status, "running" | "queued"),
+            if self.busy {
+                "Checking…"
+            } else if team {
                 "Import a team"
             } else {
-                "Import my data"
+                "Import data"
             },
             cx,
             move |_, _, cx| {
@@ -374,4 +683,46 @@ fn checked_archive_text_is_a_string_for_both_endpoints() {
         assert_eq!(json!(account), wire);
         assert_eq!(json!(team), wire);
     }
+}
+
+#[test]
+fn import_summary_counts_existing_work_separately() {
+    assert!(summary(&Value::Null).is_empty());
+    assert_eq!(
+        summary(
+            &json!({"tasks":1,"memories":2,"completedTasks":["abc"],"completedWorkspaces":["w"],"files":{"fetch":3},"addOns":[{"label":"extra","count":2}]})
+        ),
+        [
+            "1 task",
+            "2 memories",
+            "what 1 task here starts when done",
+            "settings of 1 workspace here",
+            "3 files fetched afterwards",
+            "extra: 2"
+        ]
+    );
+    assert_eq!(review_text(""), "It has no text.");
+    assert_eq!(review_text("a\u{200b}"), "a[U+200B]");
+}
+#[test]
+fn retry_files_only_after_transfers_end() {
+    let found = json!({"fetch":1,"from":["host"],"left":["private"]});
+    assert_eq!(
+        file_report(&found, &Value::Null),
+        [
+            "1 file follows once the import is done. This server fetches it from host.",
+            "These do not come along:",
+            "private"
+        ]
+    );
+    let mut now = json!({"waiting":1,"in":2,"missing":[{"host":"a","why":"expired","files":2,"names":["b"]}]});
+    let lines = file_report(&found, &now);
+    assert!(lines[0].starts_with("2 of 5 files"));
+    assert_eq!(
+        &lines[1..4],
+        ["2 files at a did not come, as expired:", "b", "and 1 more"]
+    );
+    assert!(!lines.join("").contains("try these"));
+    now["waiting"] = json!(0);
+    assert!(file_report(&found, &now).join("").contains("try these"));
 }

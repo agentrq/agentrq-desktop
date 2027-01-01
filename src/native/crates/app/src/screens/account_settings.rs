@@ -285,15 +285,15 @@ fn profile(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         for (title, body) in [
             (
                 "Before you leave the old server",
-                "Save your machine’s custom agents, keys and gateway settings before enrolling it again. Export each team separately. Keep this server running until attachments and Pano files have transferred. Keep your export private because it contains links to them.",
+                "Custom agents of your machines: open each machine’s page and write down the id, name and command of every custom agent, the ACP gateway if you set one, and your agents’ keys. They are kept on the machine only, and enrolling it on another server removes them.\nAttachments and files of Pano docs: are not in the file, which has a link to each. The new server fetches them from here after the import, if the people who run it allow that, and tells you which did not come. So keep this server running until then. Keep the file private: whoever has it can open those links.\nTeams and their projects: are not in this file. Export each team on its own page, and import it there on the new server. One person does it for all.",
             ),
             (
                 "Set up again on the new server",
-                "Reconnect machines and services, select each workspace’s machine and agent, and set up Git Sync again. Recreate hooks with their new URLs and tokens. Review allowed tools and command permissions.",
+                "Machines: connect each machine to the new server by hand and add its custom agents, then choose machine and agent for each workspace again. Nothing in the file points to a machine.\nHooks: add them again and enter their inputs. Each gets a new URL and token, so change the address in the service that calls it.\nConnections: connect GitHub, GitLab, Slack, shared websites and browser notifications again, then Git Sync.\nAllowed tools and Allow all commands: turn them on again where you want them. A file never turns them on, but the import names the workspaces that had them.",
             ),
             (
                 "Stays behind",
-                "Tool calls, plans, message cards, Pano comments, author details, manual task ordering and statistics stay here.",
+                "History: tool calls, plans, cards in messages, comments on Pano docs, which person wrote a message, the order you gave tasks by hand, and statistics.",
             ),
         ] {
             b = b.child(p.heading(title)).child(p.help(body))
