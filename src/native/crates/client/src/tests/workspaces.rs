@@ -509,3 +509,47 @@ action!(
     json!({"machineId":"m","agent":"test","way":"auth"}),
     json!({"session":{"id":"s"}})
 );
+
+action!(
+    share,
+    put_workspaces_id_shares_team_id(
+        "w",
+        "t",
+        &ShareWorkspaceRequest {
+            version: Some(3),
+            ..Default::default()
+        }
+    ),
+    "PUT",
+    "workspaces/w/shares/t",
+    json!({"version":3}),
+    json!({"workspaceId":"w","teamId":"t","version":4})
+);
+action!(
+    change_shared_parts,
+    put_workspaces_id_shares_team_id(
+        "w",
+        "t",
+        &ShareWorkspaceRequest {
+            version: Some(4),
+            tasks: Some(false),
+            memory: Some(true),
+            auto_opt_in_skills: Some(false),
+            team_mission: Some(true),
+            team_self_learning_note: Some(false),
+            ..Default::default()
+        }
+    ),
+    "PUT",
+    "workspaces/w/shares/t",
+    json!({"version":4,"tasks":false,"memory":true,"autoOptInSkills":false,"teamMission":true,"teamSelfLearningNote":false}),
+    json!({"teamId":"t","version":5,"tasks":false,"memory":true})
+);
+action!(
+    unshare,
+    delete_workspaces_id_shares_team_id("w", "t").query("version", 5),
+    "DELETE",
+    "workspaces/w/shares/t?version=5",
+    json!(null),
+    json!({"version":6})
+);

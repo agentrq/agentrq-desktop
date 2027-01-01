@@ -1654,54 +1654,6 @@ fn skill_grid_breakpoints() {
     );
 }
 
-// Personal skill switches do not emit a workspace.updated event. Refresh just
-// the visible list, retaining the repository field and any import selection.
-fn watch_skills(t: &mut Desktop, id: String, cx: &mut Cx) {
-    let revision = t.work.revision;
-    if t.demo || t.work.skill_poll == Some(revision) {
-        return;
-    }
-    t.work.skill_poll = Some(revision);
-    let session = t.work.session.clone();
-    let route = t.path.clone();
-    cx.spawn(async move |this, cx| {
-        cx.background_executor()
-            .timer(std::time::Duration::from_secs(5))
-            .await;
-        let current = move |t: &Desktop| {
-            t.path == route && t.work.revision == revision && Rc::ptr_eq(&session, &t.work.session)
-        };
-        let _ = this.update(cx, |t, cx| {
-            if !current(t) {
-                return;
-            }
-            if t.work.saving || t.connection.offline {
-                t.work.skill_poll = None;
-                cx.notify();
-                return;
-            }
-            boards::run(
-                t.profile.clone(),
-                cx,
-                move |api| async move { r::get_workspaces_id_skills(&id).send(&api).await },
-                move |t, reply, _| {
-                    if !current(t) {
-                        return;
-                    }
-                    t.work.skill_poll = None;
-                    if !t.work.saving
-                        && let Some(data) = &mut t.work.data
-                        && let Ok(reply) = reply
-                    {
-                        data["skills"] = json!(reply.skills);
-                    }
-                },
-            );
-        });
-    })
-    .detach();
-}
-
 fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     let scope = s.clone();
     let Some(data) = t.load(demo(&s), move |api| read(api, scope), cx) else {
@@ -1789,7 +1741,17 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
             }))
     }
     if s.team.is_empty() {
-        watch_skills(t, s.ws.clone(), cx);
+        let id = s.ws.clone();
+        watch_list(
+            t,
+            cx,
+            move |api| async move { Ok(r::get_workspaces_id_skills(&id).send(&api).await?.skills) },
+            |work, skills| {
+                if let Some(data) = &mut work.data {
+                    data["skills"] = json!(skills);
+                }
+            },
+        );
     }
     let mut rows = list(&data, "skills").iter().collect::<Vec<_>>();
     rows.sort_by_key(|skill| string(skill, "name"));

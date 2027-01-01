@@ -1164,6 +1164,37 @@ fn danger(t: &Desktop, id: &str, ws: &Value, p: Palette, cx: &Cx) -> Div {
         _=>body
     }
 }
+fn refresh_shares(work: &mut Pages, shares: Value) {
+    // A changed share also changes the version needed to edit it. Fetch
+    // the team and its current permissions together before the next edit.
+    if work
+        .data
+        .as_ref()
+        .is_some_and(|data| data["extra"]["shares"] != shares)
+        && work.error.is_empty()
+    {
+        work.refresh()
+    }
+}
+
+#[test]
+fn live_share_changes_reload_the_team_version_only_when_needed() {
+    let mut work = Pages::default();
+    let shares = json!([{"teamId":"t", "tasks":true}]);
+    work.data = Some(json!({"extra":{"shares":shares}}));
+    refresh_shares(&mut work, shares);
+    assert!(work.data.is_some());
+    work.error = "failed".into();
+    refresh_shares(&mut work, json!([]));
+    assert!(work.data.is_some());
+    work.error.clear();
+    refresh_shares(&mut work, json!([{"teamId":"t","tasks":false}]));
+    assert!(work.data.is_none());
+    assert_eq!(work.revision, 1);
+    refresh_shares(&mut work, json!([]));
+    assert_eq!(work.revision, 1);
+}
+
 fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
     if tab == "memories" {
         return memories::render(t, id, p, cx);
@@ -1212,7 +1243,20 @@ fn panel(t: &mut Desktop, id: &str, tab: &str, p: Palette, cx: &mut Cx) -> Div {
         "presets" => integrations::presets(t, id, extra, p, cx),
         "git" => integrations::git(t, id, extra, p, cx),
         "slack" => integrations::slack(t, id, &data["workspace"]["slack"], p, cx),
-        "sharing" => team_sharing::render(t, id, &data["workspace"], extra, p, cx),
+        "sharing" => {
+            let ws = id.to_owned();
+            watch_list(
+                t,
+                cx,
+                move |api| async move {
+                    Ok(json!(
+                        r::get_workspaces_id_shares(&ws).send(&api).await?.shares
+                    ))
+                },
+                refresh_shares,
+            );
+            team_sharing::render(t, id, &data["workspace"], extra, p, cx)
+        }
         "storage" => storage(t, id, &data["device"], p, cx),
         "danger" => danger(t, id, &data["workspace"], p, cx),
         _ => settings(t, id, tab, &data, p, cx),

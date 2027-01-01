@@ -60,7 +60,7 @@ pub(crate) use workspace_settings::{
 pub(super) struct Pages {
     terminals: [terminal_text::TerminalText; 2],
     reader: skills::Reader,
-    skill_poll: Option<u64>,
+    list_poll: Option<u64>,
     skill_columns: usize,
     pub(super) gift: Option<skills::Gift>,
     launch_panel: Option<Entity<crate::agent_picker::Picker>>,
@@ -93,6 +93,53 @@ fn base(path: &str) -> &str {
         .unwrap_or_default()
         .trim_end_matches('/')
 }
+// Skill switches and sharing changes don't consistently emit workspace.updated.
+// Only poll the visible list. Ignore old sessions and responses racing a save.
+fn watch_list<T: Send + 'static, F: Future<Output = ApiResult<T>> + Send + 'static>(
+    t: &mut Desktop,
+    cx: &mut Cx,
+    request: impl FnOnce(Api) -> F + Send + 'static,
+    apply: impl FnOnce(&mut Pages, T) + 'static,
+) {
+    let revision = t.work.revision;
+    if t.demo || t.work.list_poll == Some(revision) {
+        return;
+    }
+    t.work.list_poll = Some(revision);
+    let session = t.work.session.clone();
+    let route = t.path.clone();
+    cx.spawn(async move |this, cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(5))
+            .await;
+        let current = move |t: &Desktop| {
+            t.path == route && t.work.revision == revision && Rc::ptr_eq(&session, &t.work.session)
+        };
+        let _ = this.update(cx, |t, cx| {
+            if !current(t) {
+                return;
+            }
+            if t.work.saving || t.connection.offline {
+                t.work.list_poll = None;
+                cx.notify();
+                return;
+            }
+            boards::run(t.profile.clone(), cx, request, move |t, reply, _| {
+                if !current(t) {
+                    return;
+                }
+                t.work.list_poll = None;
+                if !t.work.saving
+                    && let Ok(reply) = reply
+                {
+                    apply(&mut t.work, reply);
+                }
+            });
+        });
+    })
+    .detach();
+}
+
 impl Pages {
     pub(super) fn set_task_pick(&mut self, pick: Pick, cx: &mut Cx) {
         for (k, v) in [
