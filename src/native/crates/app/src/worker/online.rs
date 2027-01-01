@@ -719,7 +719,7 @@ pub(super) async fn online(
                         }
                     }
                 }
-                _ => {}
+                Command::Login(..) | Command::Browser(..) => {}
             },
         }
     }

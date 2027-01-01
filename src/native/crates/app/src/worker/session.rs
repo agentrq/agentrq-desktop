@@ -122,7 +122,7 @@ pub(super) async fn run(
             user
         } else {
             let Ok(cmd) = rx.recv().await else { break };
-            match cmd {
+            let (url, method) = match cmd {
                 Command::ProbeMaintenance(url, body) => {
                     if let Ok(api) = Api::new(&url) {
                         wait_for_service(&api, body, &out).await;
@@ -156,26 +156,24 @@ pub(super) async fn run(
                     restore = true;
                     continue;
                 }
-                Command::Login(..) | Command::Browser(..) => {
-                    match login_user(&mut profiles_store, cmd, &out).await {
-                        Ok(u) => u,
-                        Err(Error::Maintenance(body))
-                            if body["error"]["reason"] == "maintenance" =>
-                        {
-                            let _ = out.send(Update::LoginEnded(None)).await;
-                            let session = profiles_store.active()?;
-                            wait_for_service(&session.api, body, &out).await;
-                            restore = true;
-                            continue;
-                        }
-                        Err(e) => {
-                            let message = login_error(e);
-                            let _ = out.send(Update::LoginEnded(message)).await;
-                            continue;
-                        }
-                    }
-                }
+                Command::Login(url, secret) => (url, SignIn::Password(secret)),
+                Command::Browser(url, provider) => (url, SignIn::Provider(provider)),
                 _ => continue,
+            };
+            match login_user(&mut profiles_store, &url, method, &out).await {
+                Ok(u) => u,
+                Err(Error::Maintenance(body)) if body["error"]["reason"] == "maintenance" => {
+                    let _ = out.send(Update::LoginEnded(None)).await;
+                    let session = profiles_store.active()?;
+                    wait_for_service(&session.api, body, &out).await;
+                    restore = true;
+                    continue;
+                }
+                Err(e) => {
+                    let message = login_error(e);
+                    let _ = out.send(Update::LoginEnded(message)).await;
+                    continue;
+                }
             }
         };
         let mut session = profiles_store.active()?;
@@ -402,42 +400,47 @@ fn login_errors_keep_the_reason_without_the_response_envelope() {
         assert_eq!(login_error(error).as_deref(), message);
     }
 }
+enum SignIn {
+    Password(String),
+    Provider(String),
+}
+
 async fn login_user(
     p: &mut Profiles,
-    cmd: Command,
+    url: &str,
+    method: SignIn,
     out: &Sender<Update>,
 ) -> Result<r::AuthenticatedUser> {
-    let (url, token, browser) = match cmd {
-        Command::Login(s, t) => (s, t, false),
-        Command::Browser(s, t) => (s, t, true),
-        _ => return Err(Error::Invalid("Expected sign in")),
-    };
     if p.locked_server().is_none() {
         p.choose(url.trim()).await?;
     }
     let session = p.active()?;
-    if browser {
-        let attempt = session.start_sign_in()?;
-        let request = provider_request(attempt.request.clone(), &token)?;
-        let deadline = request.deadline;
-        let (reply, result) = async_channel::bounded(1);
-        let login = guest::SignIn::new(request, move |outcome| {
-            let _ = reply.try_send(outcome);
-        });
-        out.send(Update::Browser(login))
+    match method {
+        SignIn::Password(secret) => {
+            session.password(&secret).await?;
+        }
+        SignIn::Provider(provider) => {
+            let attempt = session.start_sign_in()?;
+            let request = provider_request(attempt.request.clone(), &provider)?;
+            let deadline = request.deadline;
+            let (reply, result) = tokio::sync::oneshot::channel();
+            let login = guest::SignIn::new(request, move |outcome| {
+                // A timeout drops the receiver before the browser closes.
+                let _ = reply.send(outcome);
+            });
+            out.send(Update::Browser(login))
+                .await
+                .map_err(|_| Error::Invalid("Sign-in closed"))?;
+            let cookies = tokio::time::timeout(
+                deadline.saturating_duration_since(std::time::Instant::now()),
+                result,
+            )
             .await
-            .map_err(|_| Error::Invalid("Sign-in closed"))?;
-        let cookies = tokio::time::timeout(
-            deadline.saturating_duration_since(std::time::Instant::now()),
-            result.recv(),
-        )
-        .await
-        .map_err(|_| Error::Timeout)?
-        .map_err(|_| Error::Invalid("Sign-in closed"))?
-        .map_err(Error::Invalid)?;
-        attempt.finish(cookies).await?;
-    } else {
-        session.password(&token).await?;
+            .map_err(|_| Error::Timeout)?
+            .map_err(|_| Error::Invalid("Sign-in closed"))?
+            .map_err(Error::Invalid)?;
+            attempt.finish(cookies).await?;
+        }
     }
     p.identify().await
 }

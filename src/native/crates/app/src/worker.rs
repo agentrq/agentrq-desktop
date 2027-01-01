@@ -32,6 +32,8 @@ mod session;
 pub(crate) use session::login_error;
 use session::run;
 
+/// Requests from the UI. Login secrets, invitation tokens and message bodies
+/// must never be logged or exposed through a derived Debug implementation.
 pub enum Command {
     ProbeMaintenance(String, serde_json::Value),
     People(Key),
@@ -46,7 +48,9 @@ pub enum Command {
     /// Keep the chat's tool calls choice on this device, without a notice.
     ShowTools(bool),
     FindCached(Sender<Option<Vec<r::Task>>>),
+    /// Server URL and password or root token.
     Login(String, String),
+    /// Server URL and provider or invitation.
     Browser(String, String),
     Activate(String),
     Add,
@@ -72,6 +76,7 @@ pub enum Command {
     Status(Key, String),
     Terminal(Key, String, u64),
 }
+/// UI events for the active profile. The sign-in handoff contains private data.
 pub enum Update {
     /// Whether the chat shows tool calls on this device.
     ShowTools(bool),
@@ -80,6 +85,7 @@ pub enum Update {
     Banners(crate::shell::Banners),
     CheckMachine,
     StreamToast(ui::overlay::Toast),
+    /// Workspace ID, previous connection, current connection and mute state.
     Presence(String, Option<bool>, bool, bool),
     People(Vec<r::GetWorkspacesIdTasksTaskIdPeopleReplyPeopleItem>),
     Picture((String, String), Option<Arc<gpui::RenderImage>>),
@@ -94,6 +100,7 @@ pub enum Update {
     Removed(String),
     Browser(guest::SignIn),
     LoginEnded(Option<String>),
+    /// User ID, name, scoped API, profile ID, drafts, landing page, add-ons and links.
     Signed(
         String,
         String,
@@ -137,6 +144,9 @@ pub enum Update {
     Preview(Key, u64, crate::attachment::Display),
     Notice(String),
 }
+/// Start the profile worker on its own thread. UI commands never wait for
+/// capacity. Updates apply backpressure until the window drains them.
+/// A failed update send means the window has gone away.
 pub fn start(notifications: Option<system::Events>) -> (Sender<Command>, Receiver<Update>) {
     let (tx, rx) = async_channel::unbounded();
     let (out, events) = async_channel::bounded(16);
