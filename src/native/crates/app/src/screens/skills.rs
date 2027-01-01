@@ -151,6 +151,10 @@ async fn read(api: Api, s: Scope) -> ApiResult<Value> {
             }
         }
     }
+    if s.name.is_empty() {
+        out["github"] = json!(r::get_github().send(&api).await.ok());
+        out["gitlab"] = json!(r::get_gitlab().send(&api).await.ok());
+    }
     Ok(out)
 }
 fn fullness(bytes: u64) -> u64 {
@@ -954,15 +958,82 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
         },
     )))
 }
-fn import_body(ws: &str, url: &str, chosen: Option<&[String]>, overwrite: bool) -> Option<Value> {
+fn import_error(link: &str, host: &str) -> Option<String> {
+    if link.is_empty() {
+        return Some("Enter a link to a GitHub or GitLab repository.".into());
+    }
+    let host = if host.is_empty() { "gitlab.com" } else { host };
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    let link = link.to_ascii_lowercase();
+    let github = link.strip_prefix("https://github.com/");
+    let path =
+        github.or_else(|| link.strip_prefix(&format!("https://{}/", host.to_ascii_lowercase())));
+    let ok = path.is_some_and(|path| {
+        let path = path.strip_suffix('/').unwrap_or(path);
+        let (repo, tree) = path
+            .split_once(if github.is_some() {
+                "/tree/"
+            } else {
+                "/-/tree/"
+            })
+            .map_or((path, None), |(r, t)| (r, Some(t)));
+        let parts = repo.split('/').collect::<Vec<_>>();
+        let count_ok = if github.is_some() {
+            parts.len() == 2
+        } else {
+            parts.len() >= 2 && !parts.contains(&"-")
+        };
+        count_ok && parts.iter().all(|s| valid(s)) && tree.is_none_or(|t| t.split('/').all(valid))
+    });
+    (!ok).then(||format!("Expected https://github.com/owner/repo or https://{host}/group/project, optionally …/tree/<ref>/<path>"))
+}
+
+#[test]
+fn repository_links_must_match_the_configured_host_and_tree() {
+    for url in [
+        "https://github.com/o/repo.git",
+        "HTTPS://GitHub.com/o/r/tree/main/a/b/",
+        "https://git.example:8080/org/group/p/-/tree/v1.0/dir",
+    ] {
+        assert_eq!(import_error(url, "git.example:8080"), None);
+    }
+    for url in [
+        "https://github.com.example/o/r",
+        "https://github.com/o/r/issues",
+        "https://gitlab.com/org/p/-/blob/main",
+        "http://github.com/o/r",
+        "https://github.com/o/r/tree/",
+    ] {
+        assert!(
+            import_error(url, "")
+                .unwrap()
+                .starts_with("Expected https://github.com/owner/repo or https://gitlab.com/")
+        );
+    }
+    assert!(import_error("https://gitlab.com/g/p", "git.example").is_some());
+    assert!(import_error("", "").unwrap().starts_with("Enter a link"));
+}
+
+fn import_body(
+    ws: &str,
+    url: &str,
+    chosen: Option<(&[String], bool)>,
+    overwrite: bool,
+) -> Option<Value> {
     let mut body = json!({"url":url.trim(),"overwrite":overwrite});
     if !ws.is_empty() {
         body["workspaceIds"] = json!([ws]);
     }
     match chosen {
         None => body["list"] = json!(true),
-        Some([]) => return None,
-        Some(paths) => body["skills"] = json!(paths),
+        Some(([], _)) => return None,
+        Some((_, true)) => {} // Whole archive, unless too large.
+        Some((paths, false)) => body["skills"] = json!(paths),
     }
     Some(body)
 }
@@ -973,13 +1044,26 @@ fn overwrite_label(scope: &Scope) -> &'static str {
         "Overwrite team skills of the same name"
     }
 }
-fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<&[String]>, cx: &mut Cx) {
+fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<(&[String], bool)>, cx: &mut Cx) {
     let url = t.work.value("Repository URL", cx).trim().to_owned();
-    if !url.starts_with("https://") || url[8..].split('/').filter(|v| !v.is_empty()).count() < 3 {
-        t.work.error = "Enter a link to a GitHub or GitLab repository.".into();
+    if t.work.saving {
+        return;
+    }
+    let host = t
+        .work
+        .data
+        .as_ref()
+        .and_then(|v| v["gitlab"]["host"].as_str())
+        .unwrap_or_default();
+    if let Some(message) = import_error(&url, host) {
+        t.work.set("url-error", message);
         return;
     }
     let personal = s.team.is_empty();
+    t.work.set("url-error", "");
+    if chosen.is_some() && url != t.work.get("discovered") {
+        return;
+    }
     let Some(body) = import_body(
         if personal { &s.ws } else { "" },
         &url,
@@ -989,6 +1073,10 @@ fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<&[String]>, cx: &mu
         t.work.error = "Choose at least one skill.".into();
         return;
     };
+    if chosen.is_none() {
+        t.work.set("import-report", "");
+    }
+    t.work.set("importing", chosen.is_some().to_string());
     let (team, ws) = (s.team.clone(), s.ws.clone());
     t.save(
         move |api| async move {
@@ -1012,7 +1100,10 @@ fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<&[String]>, cx: &mu
                 ))
             }
         },
-        move |t, report, _| {
+        move |t, report, cx| {
+            if t.work.value("Repository URL", cx).trim() != url {
+                return;
+            }
             let scope = t.work.scope();
             t.work
                 .values
@@ -1023,7 +1114,86 @@ fn request_import(t: &mut Desktop, s: &Scope, chosen: Option<&[String]>, cx: &mu
         cx,
     );
 }
-fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
+fn connections(mut panel: Div, t: &Desktop, data: &Value, p: Palette, cx: &Cx) -> Div {
+    for host in ["github", "gitlab"] {
+        let conn = &data[host];
+        if conn["enabled"] != true {
+            continue;
+        }
+        let mut line = actions().gap(px(8.));
+        let (field, label) = if host == "github" {
+            let installs = list(conn, "installations");
+            for install in installs {
+                let Some(id) = install["installationId"].as_i64() else {
+                    continue;
+                };
+                let account = string(install, "account");
+                let message = format!(
+                    "Private repositories of {account} can no longer be imported. Skills already imported stay. The app stays installed on GitHub until you uninstall it there."
+                );
+                line = line.child(caption(account.to_owned(), p)).child(warning(
+                    t,
+                    format!("disconnect-github-{id}"),
+                    "Disconnect",
+                    message,
+                    p,
+                    cx,
+                    move |t, cx| {
+                        t.save(
+                            call!(r::delete_github_installations_id(&id.to_string())),
+                            saved,
+                            cx,
+                        )
+                    },
+                ));
+            }
+            if installs.is_empty() {
+                line = line.child(hint(
+                    "Connect GitHub to import from repositories you choose.",
+                    p,
+                ));
+                ("installUrl", "Connect GitHub")
+            } else {
+                ("installUrl", "Manage on GitHub")
+            }
+        } else {
+            let user = string(conn, "username");
+            let host = string(conn, "host");
+            if !user.is_empty() {
+                let message = format!(
+                    "Private projects of {user} can no longer be imported. Skills already imported stay. AgentRQ asks GitLab to revoke its access."
+                );
+                panel = panel.child(line.child(caption(format!("{user} {host}"), p)).child(
+                    warning(
+                        t,
+                        "disconnect-gitlab",
+                        "Disconnect",
+                        message,
+                        p,
+                        cx,
+                        |t, cx| t.save(call!(r::delete_gitlab_connection()), saved, cx),
+                    ),
+                ));
+                continue;
+            }
+            line = line.child(hint(
+                format!("Connect GitLab to import from your projects on {host}."),
+                p,
+            ));
+            ("authorizeUrl", "Connect GitLab")
+        };
+        let url = string(conn, field).to_owned();
+        if url.starts_with("https://") {
+            line = line.child(chip(label, false, p, cx, move |t, _, cx| {
+                t.open_account_page(url.clone(), cx)
+            }));
+        }
+        panel = panel.child(line);
+    }
+    panel
+}
+
+fn import_form(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let field = t.field("Repository URL", "", 1, p, cx);
     let scope = s.clone();
     let mut panel = column()
@@ -1051,7 +1221,7 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
                 ))
                 .child(
                     chip(
-                        if t.work.saving {
+                        if t.work.saving && !t.work.enabled("importing", false) {
                             "Discovering…"
                         } else {
                             "Discover"
@@ -1068,6 +1238,15 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
             "A repository, or one folder of it. Its skills are listed for you to choose from.",
             p,
         ));
+    if !t.work.get("url-error").is_empty() {
+        panel = panel.child(
+            text(t.work.get("url-error").to_owned(), 11., 16., 0xdc2626)
+                .id("import-url-error")
+                .role(Role::Alert)
+                .whitespace_normal(),
+        );
+    }
+    panel = connections(panel, t, data, p, cx);
     if t.work.value("Repository URL", cx).trim() != t.work.get("discovered") {
         return panel;
     }
@@ -1076,17 +1255,37 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
     };
     let mut candidates = list(&report, "candidates").iter().collect::<Vec<_>>();
     if candidates.is_empty() {
+        let count = list(&report, "imported").len();
+        let sha = string(&report, "sourceCommit");
+        let suffix = if sha.is_empty() {
+            String::new()
+        } else {
+            format!("@{}", sha.chars().take(7).collect::<String>())
+        };
         panel = panel.child(caption(
             format!(
-                "Imported {} from {}",
-                list(&report, "imported").len(),
+                "Imported {count} {} from {}{suffix}.",
+                if count == 1 { "skill" } else { "skills" },
                 string(&report, "sourceRepo")
             ),
             p,
         ));
-        for skip in list(&report, "skipped") {
+        let skipped = list(&report, "skipped");
+        if !skipped.is_empty() {
+            panel = panel.child(caps(&format!("Skipped ({})", skipped.len()), p.muted));
+        }
+        for skip in skipped {
+            let path = string(skip, "path");
             panel = panel.child(hint(
-                format!("{} — {}", string(skip, "path"), string(skip, "reason")),
+                format!(
+                    "{} — {}",
+                    if path.is_empty() {
+                        string(skip, "name")
+                    } else {
+                        path
+                    },
+                    string(skip, "reason")
+                ),
                 p,
             ));
         }
@@ -1095,7 +1294,8 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
     candidates.sort_by_key(|v| {
         (
             !string(v, "reason").is_empty(),
-            string(v, "name").to_lowercase(),
+            crate::model::natural_name(string(v, "name")),
+            crate::model::natural_name(string(v, "path")),
         )
     });
     let repo = string(&report, "sourceRepo");
@@ -1118,22 +1318,29 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
         .count();
     let all = selected > 0 && selected == keys.len();
     let locked = t.work.saving;
+    let disabled = locked || keys.is_empty();
     panel = panel.child(
         row()
             .justify_between()
             .child(hint(format!("{selected} of {} on", keys.len()), p))
             .child(
-                chip("All", all, p, cx, move |t, _, _| {
-                    if !t.work.saving {
-                        for k in &keys {
-                            t.work.set(k, (!all).to_string());
-                        }
-                    }
-                })
-                .when(
-                    locked || candidates.iter().all(|v| !string(v, "reason").is_empty()),
-                    |d| d.opacity(0.5).cursor_default(),
-                ),
+                ui::forms::Toggle::Switch
+                    .render(
+                        "all-candidates",
+                        "All",
+                        all,
+                        p,
+                        cx.processor(move |t, next: bool, _, cx| {
+                            if !disabled && !t.work.saving {
+                                for k in &keys {
+                                    t.work.set(k, next.to_string());
+                                }
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .aria_label("Import all")
+                    .when(disabled, |d| d.opacity(0.5).cursor_default()),
             ),
     );
     let mut chosen = vec![];
@@ -1144,36 +1351,72 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
     for candidate in candidates {
         let path = string(candidate, "path");
         let reason = string(candidate, "reason");
-        if !reason.is_empty() {
-            choices = choices.child(hint(format!("{path} — {reason}"), p));
-            continue;
-        }
         let key = format!("candidate:{path}");
-        let on = t.work.enabled(&key, report["tooLarge"] != true);
+        let on = reason.is_empty() && t.work.enabled(&key, report["tooLarge"] != true);
         if on {
             chosen.push(path.to_owned());
         }
-        let label = format!(
-            "{} {} · {path}",
-            if on { "✓" } else { "○" },
-            string(candidate, "name")
-        );
+        let name = string(candidate, "name");
+        let mut meta =
+            actions().child(caption(name.to_owned(), p).font_family(ui::fonts::system_mono()));
+        if candidate["sizeBytes"].as_u64().unwrap_or_default() > 0 {
+            meta = meta.child(hint(size_label(&candidate["sizeBytes"]), p));
+        }
+        if !path.is_empty() && path != name {
+            meta = meta.child(hint(path.to_owned(), p));
+        }
+        let disabled = locked || !reason.is_empty();
         choices = choices.child(
-            button(key.clone(), label.clone(), p, cx, move |t, _, _| {
-                if !t.work.saving {
-                    t.work.set(&key, (!on).to_string())
-                }
-            })
-            .py(px(6.))
-            .child(caption(label, p).truncate()),
+            row()
+                .gap(px(12.))
+                .px(px(12.))
+                .py(px(8.))
+                .when(disabled, |d| d.opacity(0.5))
+                .child(
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .child(meta)
+                        .when(!reason.is_empty(), |d| {
+                            d.child(hint(reason.to_owned(), p).text_color(rgb(0xd97706)))
+                        }),
+                )
+                .child(
+                    ui::forms::Toggle::Switch
+                        .render(
+                            key.clone(),
+                            "",
+                            on,
+                            p,
+                            cx.processor(move |t, next: bool, _, cx| {
+                                if !disabled && !t.work.saving {
+                                    t.work.set(&key, next.to_string());
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .gap_0()
+                        .aria_label(format!("Import {name}")),
+                ),
         );
     }
+    let whole = all && report["tooLarge"] != true;
     let scope = s.clone();
     let disabled = locked || chosen.is_empty();
     panel.child(choices).child(
         actions()
             .when(!locked, |d| {
-                d.child(toggle(t, overwrite_label(s), false, p, cx))
+                let key = overwrite_label(s);
+                d.child(ui::forms::Toggle::CheckBox.render(
+                    "import-overwrite",
+                    key,
+                    t.work.enabled(key, false),
+                    p,
+                    cx.processor(move |t, next: bool, _, cx| {
+                        t.work.set(key, next.to_string());
+                        cx.notify();
+                    }),
+                ))
             })
             .child(chip("Cancel", false, p, cx, |t, _, _| {
                 if !t.work.saving {
@@ -1192,7 +1435,7 @@ fn import_form(t: &mut Desktop, s: &Scope, p: Palette, cx: &mut Cx) -> Div {
                     cx,
                     move |t, _, cx| {
                         if !disabled {
-                            request_import(t, &scope, Some(&chosen), cx)
+                            request_import(t, &scope, Some((&chosen, whole)), cx)
                         }
                     },
                 )
@@ -1207,12 +1450,75 @@ fn discovering_never_imports_and_empty_selection_never_means_all() {
         list,
         json!({"workspaceIds":["w"],"url":"repo","overwrite":false,"list":true})
     );
-    assert!(import_body("w", "repo", Some(&[]), true).is_none());
+    assert!(import_body("w", "repo", Some((&[], true)), true).is_none());
     assert_eq!(
-        import_body("", "repo", Some(&["a/b".into()]), true).unwrap(),
+        import_body("", "repo", Some((&["a/b".into()], false)), true).unwrap(),
         json!({"url":"repo","skills":["a/b"],"overwrite":true})
     );
 }
+#[tokio::test]
+async fn workspace_skill_list_file_discovery_and_import() {
+    use test_server::{TestServer, reply};
+    let server=TestServer::start(|r|{
+        let body=match (r.method.as_str(), r.target.as_str()) {
+            ("GET","/api/v1/workspaces/w/skills") => r#"{"skills":[{"name":"check","workspaceEnabled":true}]}"#,
+            ("GET","/api/v1/workspaces/w/team-skills")=>r#"{"skills":[]}"#,
+            ("GET","/api/v1/github")=>r#"{"enabled":true,"installations":[{"account":"tools","installationId":5}]}"#,
+            ("GET","/api/v1/gitlab")=>r#"{"enabled":true,"host":"git.example"}"#,
+            ("GET","/api/v1/workspaces/w/skills/check")=>r#"{"skill":{"files":[{"path":"docs/a b.md"}]}}"#,
+            ("GET","/api/v1/workspaces/w/skills/check/files/docs/a%20b.md")=>r#"{"file":{"content":"guide"}}"#,
+            ("POST","/api/v1/skills/import")=>{
+                let body:Value=serde_json::from_slice(&r.body).unwrap();
+                assert_eq!(body["workspaceIds"],json!(["w"]));
+                assert_eq!(body["url"],"https://git.example/g/p");
+                if body["list"]==true {
+                    assert!(body["skills"].is_null());
+                    r#"{"tooLarge":true,"candidates":[{"path":"docs","name":"check","sizeBytes":312}]}"#
+                }else{
+                    assert_eq!(body["skills"],json!(["docs"]));
+                    assert_eq!(body["overwrite"],true);
+                    r#"{"imported":[{"name":"check"}],"sourceCommit":"1234567890"}"#
+                }
+            }
+            _ =>return reply("404 Not Found",&[],"{}"),
+        };
+        reply("200 OK",&["content-type: application/json"],body)
+    }).await;
+    let api = Api::new(&server.url).unwrap();
+    let mut scope = Scope {
+        ws: "w".into(),
+        ..Default::default()
+    };
+    let data = read(api.clone(), scope.clone()).await.unwrap();
+    assert_eq!(data["skills"][0]["workspaceEnabled"], true);
+    assert_eq!(data["github"]["installations"][0]["installationId"], 5);
+    assert_eq!(data["gitlab"]["host"], "git.example");
+    scope.name = "check".into();
+    scope.file = "docs/a b.md".into();
+    let doc = read(api.clone(), scope).await.unwrap();
+    assert_eq!(doc["file"]["content"], "guide");
+    let url = "https://git.example/g/p";
+    let post = |body: Value| r::post_skills_import(&Default::default()).json(&body);
+    let report = post(import_body("w", url, None, false).unwrap())
+        .send(&api)
+        .await
+        .unwrap();
+    assert_eq!(report.additional["tooLarge"], true);
+    assert_eq!(report.candidates.unwrap()[0].size_bytes, Some(312));
+    let paths = vec!["docs".to_owned()];
+    let report = post(import_body("w", url, Some((&paths, false)), true).unwrap())
+        .send(&api)
+        .await
+        .unwrap();
+    assert_eq!(report.imported.unwrap()[0].name.as_deref(), Some("check"));
+    let whole = import_body("w", url, Some((&paths, true)), false).unwrap();
+    assert_eq!(
+        whole,
+        json!({"url":url,"workspaceIds":["w"],"overwrite":false})
+    );
+    assert_eq!(server.requests().len(), 8);
+}
+
 pub(in crate::shell) struct Gift {
     skill: String,
     workspace: String,
@@ -1360,7 +1666,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     } else {
         d = d.child(actions().child(toggle(t, "New skill", false, p, cx)))
     }
-    d = d.child(import_form(t, &s, p, cx));
+    d = d.child(import_form(t, &s, &data, p, cx));
     if t.work.enabled("New skill", false) && !s.team.is_empty() {
         let scope = s.clone();
         d = d
@@ -1388,22 +1694,31 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 )
             }))
     }
-    if !list(&data, "skills").is_empty() {
-        d = d.child(field_row(t, "Search skills", "", 1, p, cx));
-    }
-    let filter = t.work.value("Search skills", cx).to_lowercase();
+    let mut rows = list(&data, "skills").iter().collect::<Vec<_>>();
+    rows.sort_by_key(|skill| string(skill, "name"));
     let mut any = false;
-    for skill in list(&data, "skills") {
+    for skill in rows {
         let name = string(skill, "name");
         let description = string(skill, "description");
-        if !format!("{name} {description}")
-            .to_lowercase()
-            .contains(&filter)
-        {
-            continue;
-        }
         any = true;
-        let mut tools = actions().child(link(name, s.route(name, ""), p, cx));
+        let dest = s.route(name, "");
+        let mut tools = actions().child(
+            button(
+                format!("skill-{name}"),
+                name.to_owned(),
+                p,
+                cx,
+                move |t, _, _| t.visit(dest.clone()),
+            )
+            .flex_1()
+            .min_w_0()
+            .child(
+                text(name.to_owned(), 12., 24., p.ink)
+                    .font_weight(FontWeight::BOLD)
+                    .font_family(ui::fonts::system_mono())
+                    .truncate(),
+            ),
+        );
         if s.team.is_empty() {
             let enabled = skill["workspaceEnabled"] == true;
             let (ws, n) = (s.ws.clone(), name.to_string());
@@ -1422,25 +1737,31 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 "Off: this workspace's agents do not see it"
             };
             tools = tools.child(
-                chip(
-                    if enabled { "Enabled" } else { "Disabled" },
-                    enabled,
-                    p,
-                    cx,
-                    move |t, _, cx| {
-                        t.save(
-                            call!(
-                                r::patch_workspaces_id_skills_name(&ws, &n, &Default::default())
-                                    .json(&json!({"enabled":!enabled}))
-                            ),
-                            saved,
-                            cx,
-                        )
-                    },
-                )
-                .aria_label(format!("On in this workspace: {name}"))
-                .opacity(if t.work.saving { 0.3 } else { 1. })
-                .tooltip(ui::tooltip::title(title)),
+                ui::forms::Toggle::Switch
+                    .render(
+                        format!("enable-{name}"),
+                        "",
+                        enabled,
+                        p,
+                        cx.processor(move |t, next: bool, _, cx| {
+                            t.save(
+                                call!(
+                                    r::patch_workspaces_id_skills_name(
+                                        &ws,
+                                        &n,
+                                        &Default::default()
+                                    )
+                                    .json(&json!({"enabled":next}))
+                                ),
+                                saved,
+                                cx,
+                            )
+                        }),
+                    )
+                    .gap_0()
+                    .aria_label(format!("On in this workspace: {name}"))
+                    .opacity(if t.work.saving { 0.3 } else { 1. })
+                    .tooltip(ui::tooltip::title(title)),
             );
             let teams = list(&data["team"], "teamWorkspaces");
             if !teams.is_empty() {
@@ -1463,6 +1784,20 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 .p(px(16.))
                 .gap(px(8.))
                 .child(tools)
+                .when(s.team.is_empty(), |d| {
+                    d.child(hint(
+                        format!(
+                            "{} · {}",
+                            size_label(&skill["totalBytes"]),
+                            if skill["locallyModified"] == true {
+                                "Modified".to_owned()
+                            } else {
+                                source_label(skill)
+                            }
+                        ),
+                        p,
+                    ))
+                })
                 .child(hint(description.to_owned(), p).when(
                     skill["enabled"] == false || skill["workspaceEnabled"] == false,
                     |d| d.opacity(0.55),
@@ -1479,12 +1814,6 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     for skill in shared {
         let name = string(skill, "name").to_string();
         let description = string(skill, "description");
-        if !format!("{name} {description}")
-            .to_lowercase()
-            .contains(&filter)
-        {
-            continue;
-        }
         any = true;
         let (ws, id, on) = (
             s.ws.clone(),
@@ -1556,8 +1885,8 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     }
     if !any {
         d = d.child(column().gap(px(4.)).p(px(24.)).bg(if t.dark{rgba(0x27272a80)}else{rgb(0xf9fafb)}).border_1().border_color(rgb(p.line)).rounded(px(4.)).text_center()
-            .child(caption(if filter.is_empty(){"No skills yet."}else{"No skills found."},p))
-            .when(filter.is_empty(),|d|d.child(hint("Import some from GitHub or GitLab above, or let an agent write one with saveSkill.",p))))
+            .child(caption("No skills yet.",p))
+            .child(hint("Import some from GitHub or GitLab above, or let an agent write one with saveSkill.",p)))
     }
     d
 }

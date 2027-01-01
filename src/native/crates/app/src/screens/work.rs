@@ -458,6 +458,10 @@ impl Desktop {
             });
             cx.subscribe(&e, move |t, e, event, cx| {
                 if let EditorEvent::Changed = event {
+                    if key.1 == "Repository URL" {
+                        t.work.set("import-report", "");
+                        t.work.set("url-error", "");
+                    }
                     if key.1 == "Repository" {
                         t.work.set("repos-open", "true");
                     }
@@ -881,7 +885,7 @@ fn decode(value: &str) -> String {
 }
 fn warning(
     t: &Desktop,
-    key: &'static str,
+    key: impl Into<String>,
     label: &'static str,
     message: String,
     p: Palette,
@@ -889,14 +893,15 @@ fn warning(
     run: impl Fn(&mut Desktop, &mut Cx) + 'static,
 ) -> Div {
     use ui::forms::Action;
+    let key = key.into();
     if t.work.get("confirm") != key {
         return div().child(Action::QuietDanger.render(
-            key,
+            key.clone(),
             label,
             p,
             t.work.saving,
             cx.listener(move |t, _, _, cx| {
-                t.work.set("confirm", key);
+                t.work.set("confirm", &key);
                 cx.notify()
             }),
         ));
