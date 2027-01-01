@@ -170,8 +170,22 @@ impl Notes {
                 });
                 let chat = label == "Message supervisor";
                 cx.subscribe(&e, move |t, _, evt, cx| {
-                    if chat && matches!(evt, EditorEvent::Submit(_)) {
-                        t.send_note_chat(cx)
+                    if chat {
+                        match evt {
+                            EditorEvent::Submit(_) => t.send_note_chat(cx),
+                            EditorEvent::Suggest(id) => t.pages.notes.tag = Some(id.clone()),
+                            EditorEvent::Attach(entries) if !t.pages.notes.busy => {
+                                t.pages.notes.busy = true;
+                                let files = Upload::from_clipboard(entries);
+                                prepare_uploads(
+                                    t,
+                                    cx,
+                                    std::future::ready(files),
+                                    finish_attachments,
+                                )
+                            }
+                            _ => {}
+                        }
                     }
                     cx.notify()
                 })
@@ -468,15 +482,29 @@ pub(super) async fn task(
         id: t.id.ok_or_else(missing)?,
     })
 }
-pub(super) fn upload_files(
-    paths: Vec<std::path::PathBuf>,
-    max: u64,
-    total: u64,
-) -> Result<Vec<r::PanoUpload>> {
+fn upload_files(paths: Vec<Upload>, max: u64, total: u64) -> Result<Vec<r::PanoUpload>> {
     use std::io::Read;
     let mut left = total;
     let mut out = vec![];
-    for path in paths {
+    for entry in paths {
+        let filename = entry.name();
+        let path = match entry {
+            Upload::File(path) => path,
+            Upload::Pasted(image) => {
+                if image.bytes.len() as u64 > max.min(left) {
+                    return Err(Error::TooLarge);
+                }
+                let data = STANDARD.encode(&image.bytes);
+                left = left.checked_sub(data.len() as u64).ok_or(Error::TooLarge)?;
+                out.push(r::PanoUpload {
+                    filename: Some(filename),
+                    data: Some(data),
+                    mime_type: Some(image.format.mime_type().into()),
+                    ..Default::default()
+                });
+                continue;
+            }
+        };
         let mut bytes = vec![];
         let f = std::fs::File::open(&path)?;
         if !f.metadata()?.is_file() {
@@ -489,11 +517,6 @@ pub(super) fn upload_files(
         }
         let data = STANDARD.encode(bytes);
         left = left.checked_sub(data.len() as u64).ok_or(Error::TooLarge)?;
-        let filename = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
         let mime = match path
             .extension()
             .unwrap_or_default()
@@ -531,18 +554,42 @@ pub(super) fn pick(
         multiple: true,
         prompt: None,
     });
+    prepare_uploads(
+        t,
+        cx,
+        async move {
+            sel.await
+                .ok()
+                .and_then(|v| v.ok())
+                .flatten()
+                .unwrap_or_default()
+                .into_iter()
+                .map(Upload::File)
+                .collect()
+        },
+        done,
+    )
+}
+fn finish_attachments(t: &mut Desktop, res: Result<Vec<r::PanoUpload>>, _: &mut Cx) {
+    t.pages.notes.busy = false;
+    match res {
+        Ok(files) => t.pages.notes.uploads.extend(files),
+        Err(e) => t.toast = Some(failure(&e)),
+    }
+}
+fn prepare_uploads(
+    t: &mut Desktop,
+    cx: &mut Cx,
+    source: impl std::future::Future<Output = Vec<Upload>> + 'static,
+    done: impl FnOnce(&mut Desktop, Result<Vec<r::PanoUpload>>, &mut Cx) + 'static,
+) {
     let profile = t.profile.clone();
     let demo = t.demo;
     let api = cx
         .try_global::<terminal::SessionClient>()
         .map(|s| s.0.clone());
     cx.spawn(async move |this, cx| {
-        let paths = sel
-            .await
-            .ok()
-            .and_then(|v| v.ok())
-            .flatten()
-            .unwrap_or_default();
+        let paths = source.await;
         let res = cx
             .background_executor()
             .spawn(async move {
@@ -912,32 +959,16 @@ impl Desktop {
                     .child(button("connect","Connect",p,cx,move|t,_,_|t.visit(path.clone())).child(text("Connect",11.,16.5,if dark {0xffa2a2}else{0xc10007}).underline().font_weight(FontWeight::BOLD))));
         }
         let input = field.read(cx).value().to_string();
-        if let Some(q) = input
-            .rsplit_once('#')
-            .map(|(_, q)| q)
-            .filter(|q| !q.contains('\n'))
-        {
-            for d in notes.docs.iter().filter(|d| matches(d, q, "")).take(5) {
-                let id = d.id.clone();
-                let title = d.title.clone().unwrap_or_default();
-                area = area.child(chip(
-                    format!("mention-{title}"),
-                    format!("#{title}"),
-                    p,
-                    cx,
-                    move |t, _, cx| {
-                        let n = &mut t.pages.notes;
-                        n.tag = id.clone();
-                        let raw = n.value("board", "Message supervisor", cx);
-                        n.set(
-                            "board",
-                            "Message supervisor",
-                            raw.rsplit_once('#').map_or(&raw, |v| v.0),
-                            cx,
-                        )
-                    },
-                ))
-            }
+        let docs = notes
+            .docs
+            .iter()
+            .filter_map(|d| Some((d.id.clone()?, d.title.clone()?)))
+            .collect::<Vec<_>>();
+        if field.read(cx).documents != docs {
+            field.update(cx, |e, cx| {
+                e.documents = docs;
+                cx.notify()
+            });
         }
         if let Some(doc) = notes.docs.iter().find(|d| d.id == notes.tag) {
             let note = format!(
@@ -975,13 +1006,7 @@ impl Desktop {
                     return;
                 }
                 t.pages.notes.busy = true;
-                pick(t, cx, |t, res, _| {
-                    t.pages.notes.busy = false;
-                    match res {
-                        Ok(files) => t.pages.notes.uploads.extend(files),
-                        Err(e) => t.toast = Some(failure(&e)),
-                    }
-                })
+                pick(t, cx, finish_attachments)
             }))
             .child(chip(
                 "allow",
@@ -1297,10 +1322,27 @@ mod tests {
     }
     #[test]
     fn file_budgets() {
+        let entries = [gpui::ClipboardEntry::Image(gpui::Image {
+            format: gpui::ImageFormat::Png,
+            id: 17,
+            bytes: vec![1, 2, 3],
+        })];
+        let images = Upload::from_clipboard(&entries);
+        assert!(upload_files(images.clone(), 2, 4).is_err());
+        assert!(upload_files(images.clone(), 3, 3).is_err());
+        let result = upload_files(images, 3, 4).unwrap();
+        assert_eq!(result[0].mime_type.as_deref(), Some("image/png"));
+        assert_eq!(result[0].filename.as_deref(), Some("image-17.png"));
+        assert_eq!(result[0].data.as_deref(), Some("AQID"));
         let path = std::path::PathBuf::from("Cargo.toml");
-        assert!(upload_files(vec![path.clone()], 2, 4096).is_err());
+        assert!(upload_files(vec![Upload::File(path.clone())], 2, 4096).is_err());
         let len = path.metadata().unwrap().len();
-        assert!(upload_files(vec![path.clone()], len, len).is_err());
-        assert_eq!(upload_files(vec![path], len, 2 * len).unwrap().len(), 1);
+        assert!(upload_files(vec![Upload::File(path.clone())], len, len).is_err());
+        assert_eq!(
+            upload_files(vec![Upload::File(path)], len, 2 * len)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }

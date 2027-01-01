@@ -260,3 +260,36 @@ fn wrapped_line_end_stays_on_the_same_visual_row(cx: &mut TestAppContext) {
     expect(&v, cx, "cmd-up", &t, 0, 0);
     v.read_with(cx, |v, _| assert_eq!(v.scroll.y, px(0.)));
 }
+
+#[gpui::test]
+fn composer_keeps_literal_breaks_and_completes_at_the_caret(cx: &mut TestAppContext) {
+    let (v, cx) = field(cx, false, "");
+    cx.update(|_, app| {
+        v.update(app, |v, cx| {
+            v.mode = Mode::Composer;
+            v.documents = vec![
+                ("a".into(), "Last day".into()),
+                ("b".into(), "Day one".into()),
+            ];
+            v.set_value("see #day here", cx);
+            v.select(8, false);
+            assert_eq!(v.options(), ["b", "a"]);
+        })
+    });
+    expect(&v, cx, "tab", "see  here", 4, 4);
+    expect(&v, cx, "ctrl-z shift-enter", "see #day\n here", 9, 9);
+    cx.update(|_, app| v.update(app, |v, cx| v.set_value("- first", cx)));
+    expect(&v, cx, "enter", "- first\n- ", 10, 10);
+    expect(&v, cx, "ctrl-z shift-enter", "- first\n", 8, 8);
+}
+#[gpui::test]
+fn caret_blink_restarts_after_input(cx: &mut TestAppContext) {
+    let (v, cx) = field(cx, false, "");
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(550));
+    cx.run_until_parked();
+    v.read_with(cx, |v, _| assert!(v.caret_hidden));
+    expect(&v, cx, "x", "x", 1, 1);
+    v.read_with(cx, |v, _| assert!(!v.caret_hidden));
+}

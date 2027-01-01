@@ -289,18 +289,7 @@ impl Desktop {
                 let key = key.clone();
                 cx.subscribe(&editor, move |t, editor, event, cx| match event {
                     EditorEvent::Attach(entries) => {
-                        let mut files = Vec::new();
-                        for entry in entries {
-                            match entry {
-                                gpui::ClipboardEntry::Image(image) => {
-                                    files.push(Upload::Pasted(std::sync::Arc::new(image.clone())))
-                                }
-                                gpui::ClipboardEntry::ExternalPaths(paths) => {
-                                    files.extend(paths.0.iter().cloned().map(Upload::File))
-                                }
-                                _ => {}
-                            }
-                        }
+                        let files = Upload::from_clipboard(entries);
                         t.add_files(&key, files, cx);
                     }
                     EditorEvent::Submit(_) => t.send(&key, cx),
@@ -1205,6 +1194,20 @@ impl Desktop {
                     d.opacity(0.).group_hover("reply", |d| d.opacity(1.))
                 })
         };
+        let view = thread.views.entry(i).or_insert_with(|| {
+            let target = key.clone();
+            let id = m.id.clone();
+            let desktop = cx.weak_entity();
+            View::new(
+                p,
+                std::rc::Rc::new(move |action, w, cx| {
+                    let _ = desktop.update(cx, |t, cx| t.interact(&target, &id, action, w, cx));
+                }),
+                cx,
+            )
+        });
+        view.palette = p;
+        view.conversation = true;
         let mut task_box = None;
         if i == 0 {
             let copy = ui::copy::button("copy", "Copy raw text", m.text.clone(), p)
@@ -1220,7 +1223,13 @@ impl Desktop {
                         row()
                             .mt(px(4.))
                             .gap(px(6.))
-                            .child(text(m.text.clone(), 11., 16., p.quiet).flex_1().min_w_0())
+                            .child(
+                                view.plain("summary", &m.text, p.quiet)
+                                    .text_size(px(11.))
+                                    .line_height(px(16.))
+                                    .flex_1()
+                                    .min_w_0(),
+                            )
                             .child(actions().child(copy)),
                     )
                     .child(timeline(m, p, narrow, clock));
@@ -1270,7 +1279,14 @@ impl Desktop {
             );
             if folded {
                 return body
-                    .child(block.child(text(m.text.clone(), 11., 16., p.quiet).truncate()))
+                    .child(
+                        block.child(
+                            view.plain("summary", &m.text, p.quiet)
+                                .text_size(px(11.))
+                                .line_height(px(16.))
+                                .truncate(),
+                        ),
+                    )
                     .child(timeline(m, p, narrow, clock));
             }
             task_box = Some(
@@ -1464,7 +1480,7 @@ impl Desktop {
         };
         let expanded = thread.chat.reviewed.get(&m.id) == Some(&true);
         if raw {
-            block = block.child(m.text.clone())
+            block = block.child(view.plain("body", &m.text, p.ink))
         } else if crate::questions::expired(m) {
             block = block.child(text(
                 "The agent stopped waiting for this answer. It has to ask again.",
@@ -1473,20 +1489,6 @@ impl Desktop {
                 p.quiet,
             ));
         } else if m.document.is_some() || m.activity.is_some() || m.card.is_some() {
-            let view = thread.views.entry(i).or_insert_with(|| {
-                let target = key.clone();
-                let id = m.id.clone();
-                let desktop = cx.weak_entity();
-                View::new(
-                    p,
-                    std::rc::Rc::new(move |action, w, cx| {
-                        let _ = desktop.update(cx, |t, cx| t.interact(&target, &id, action, w, cx));
-                    }),
-                    cx,
-                )
-            });
-            view.palette = p;
-            view.conversation = true;
             block = if let Some(activity) = &m.activity {
                 block.child(activity.view_with_preview(
                     view,
@@ -1508,7 +1510,7 @@ impl Desktop {
                 block
             };
         } else {
-            block = block.child(m.text.clone())
+            block = block.child(view.plain("body", &m.text, p.ink))
         }
         if excerpt.is_some() {
             let k = key.clone();
@@ -1550,7 +1552,7 @@ impl Desktop {
             } else if m.metadata["type"] == "elicitation_request" && m.metadata["mode"] != "a2ui" {
                 let mut buttons = row().flex_wrap().gap(px(8.));
                 if m.metadata["mode"] == "form" {
-                    block = block.child(m.text.clone());
+                    block = block.child(view.plain("body", &m.text, p.ink));
                 }
                 if let Some(link) = m.metadata["url"].as_str().filter(|u| web_link(u)) {
                     let url = link.to_owned();
@@ -1661,15 +1663,16 @@ impl Desktop {
                             .mb(px(4.)),
                     );
                 block = block.child(if raw {
-                    section.child(text(
-                        m.metadata["agentNote"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
-                        13.,
-                        21.,
-                        p.quiet,
-                    ))
+                    section.child(
+                        thread.views[&i]
+                            .plain(
+                                "note",
+                                m.metadata["agentNote"].as_str().unwrap_or_default(),
+                                p.quiet,
+                            )
+                            .text_size(px(13.))
+                            .line_height(px(21.)),
+                    )
                 } else {
                     let mut view = thread.views[&i].clone();
                     view.palette.ink = p.quiet;

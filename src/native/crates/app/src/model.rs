@@ -192,6 +192,21 @@ pub enum Upload {
     Pasted(std::sync::Arc<gpui::Image>),
 }
 impl Upload {
+    pub fn from_clipboard(entries: &[gpui::ClipboardEntry]) -> Vec<Self> {
+        let mut files = Vec::new();
+        for entry in entries {
+            match entry {
+                gpui::ClipboardEntry::Image(image) => {
+                    files.push(Upload::Pasted(std::sync::Arc::new(image.clone())))
+                }
+                gpui::ClipboardEntry::ExternalPaths(paths) => {
+                    files.extend(paths.0.iter().cloned().map(Upload::File))
+                }
+                _ => {}
+            }
+        }
+        files
+    }
     pub fn name(&self) -> String {
         match self {
             Self::File(p) => p.file_name().unwrap_or_default().to_string_lossy().into(),

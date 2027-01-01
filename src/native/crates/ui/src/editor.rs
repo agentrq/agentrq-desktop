@@ -6,6 +6,7 @@
 //! Subscribe to EditorEvent for intent. Owners decide when to clear a submitted draft.
 mod buffer;
 mod commands;
+mod composer;
 mod pointer;
 #[cfg(test)]
 mod tests;
@@ -60,6 +61,8 @@ pub struct Editor {
     pub attachments: Vec<String>,
     /// Include the leading slash or at sign in each candidate.
     pub candidates: Vec<String>,
+    /// Document ID and title. A mention tags the message without inserting the title.
+    pub documents: Vec<(String, String)>,
     /// Task form only. A preset replaces the #token with its full body.
     pub presets: Vec<(String, String)>,
     /// Optional fixed-width face for source text.
@@ -105,6 +108,7 @@ impl Editor {
             palette: p,
             attachments: vec![],
             candidates: vec![],
+            documents: vec![],
             presets: vec![],
             code_face: None,
             inline: None,
@@ -237,6 +241,25 @@ impl Editor {
             return vec![];
         };
         let prefix = self.value()[range].to_lowercase();
+        if !self.documents.is_empty() {
+            let Some(query) = prefix.strip_prefix('#') else {
+                return vec![];
+            };
+            if query.contains('#') || query.encode_utf16().count() > 40 {
+                return vec![];
+            }
+            let mut docs = self
+                .documents
+                .iter()
+                .filter_map(|(id, title)| {
+                    let name = title.to_lowercase();
+                    name.contains(query)
+                        .then_some((!name.starts_with(query), id))
+                })
+                .collect::<Vec<_>>();
+            docs.sort_by_key(|(other, _)| *other);
+            return docs.into_iter().take(6).map(|(_, id)| id.clone()).collect();
+        }
         self.candidates
             .iter()
             .chain(self.presets.iter().map(|(name, _)| name))
@@ -246,7 +269,9 @@ impl Editor {
     }
     fn choose(&mut self, item: String, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(range) = self.buffer.current.token() {
-            if let Some((_, body)) = self.presets.iter().find(|(name, _)| name == &item) {
+            if !self.documents.is_empty() {
+                self.buffer.edit(Some(range), "");
+            } else if let Some((_, body)) = self.presets.iter().find(|(name, _)| name == &item) {
                 self.buffer.edit(Some(range), body);
             } else {
                 self.buffer.edit(Some(range), &format!("{item} "));
@@ -375,8 +400,13 @@ impl Editor {
                 "up" => self.active = (self.active + n - 1) % n,
                 _ => self.active = (self.active + 1) % n,
             }
+        } else if self.mode == Mode::Composer && key == "tab" && self.buffer.code_tab(m.shift) {
+            self.changed(cx)
         } else if key == "enter" && !self.compact {
-            if self.mode == Mode::Field {
+            if self.mode == Mode::Composer && !m.shift {
+                self.buffer.newline();
+                self.changed(cx)
+            } else if self.mode == Mode::Field {
                 self.submit(cx)
             } else {
                 self.insert("\n", cx)
@@ -849,10 +879,14 @@ impl Render for Editor {
                             .skip(active.saturating_sub(4))
                             .take(6)
                             .map(|(i, item)| {
-                                let label = item.clone();
+                                let label = self
+                                    .documents
+                                    .iter()
+                                    .find(|(id, _)| *id == item)
+                                    .map_or_else(|| item.clone(), |(_, title)| format!("#{title}"));
                                 button(
                                     i,
-                                    item.clone(),
+                                    label.clone(),
                                     p,
                                     cx.listener(move |v, _, w, cx| v.choose(item.clone(), w, cx)),
                                 )

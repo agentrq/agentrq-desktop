@@ -49,6 +49,11 @@ pub struct View {
     focus: FocusHandle,
     selection: Rc<RefCell<Selection>>,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Markdown(u64),
+    Plain(&'static str),
+}
 #[derive(Default)]
 struct Selection {
     anchor: usize,
@@ -58,7 +63,7 @@ struct Selection {
     clicks: usize,
     /// One view draws several documents, which share its focus: the offsets
     /// are in this one, and so is the text a copy takes.
-    document: u64,
+    document: Option<Source>,
     text: Rc<Copyable>,
 }
 /// A drawn document's text, and the ranges of it that are controls.
@@ -388,18 +393,8 @@ impl Page<'_> {
 impl Document {
     pub fn view(&self, v: &View) -> Div {
         let p = v.palette;
-        let id = self.id;
-        let selected = match &*v.selection.borrow() {
-            selection if selection.document == id => selection.range(),
-            _ => 0..0,
-        };
-        let mut page = Page {
-            view: v,
-            selected,
-            plain: String::new(),
-            layouts: vec![],
-            controls: vec![],
-        };
+        let id = Source::Markdown(self.id);
+        let mut page = Page::new(v, id);
         let mut root = div()
             .w_full()
             .track_focus(&v.focus)
@@ -516,10 +511,39 @@ impl Document {
                 root.child(row)
             };
         }
-        let layouts = Rc::new(page.layouts);
+        page.selectable(id, root)
+    }
+}
+impl View {
+    /// Give the literal parts of a message the same selection behavior as its rendered body.
+    pub fn plain(&self, part: &'static str, text: &str, ink: u32) -> Div {
+        let id = Source::Plain(part);
+        let mut page = Page::new(self, id);
+        let body = page.text(&Line::plain(text), 400, ink, "");
+        page.selectable(id, div().track_focus(&self.focus).cursor_text().child(body))
+    }
+}
+impl<'a> Page<'a> {
+    fn new(view: &'a View, id: Source) -> Self {
+        let selection = view.selection.borrow();
+        Self {
+            view,
+            selected: if selection.document == Some(id) {
+                selection.range()
+            } else {
+                0..0
+            },
+            plain: String::new(),
+            layouts: vec![],
+            controls: vec![],
+        }
+    }
+    fn selectable(self, id: Source, root: Div) -> Div {
+        let v = self.view;
+        let layouts = Rc::new(self.layouts);
         let text = Rc::new(Copyable {
-            plain: page.plain,
-            controls: page.controls,
+            plain: self.plain,
+            controls: self.controls,
         });
         let hit = move |pos: Point<Pixels>| {
             let mut nearest = (f32::MAX, 0);
@@ -555,7 +579,7 @@ impl Document {
                 clicks: e.click_count,
                 origin,
                 drag: true,
-                document: id,
+                document: Some(id),
                 text: text.clone(),
             };
             selection.extend(anchor, cx);
@@ -564,7 +588,7 @@ impl Document {
         .on_mouse_move(move |e, w, cx| {
             let mut selection = drag.borrow_mut();
             if selection.drag
-                && selection.document == id
+                && selection.document == Some(id)
                 && e.pressed_button == Some(MouseButton::Left)
             {
                 selection.extend(hit(e.position), cx);
@@ -576,7 +600,7 @@ impl Document {
         })
         .on_mouse_up_out(MouseButton::Left, move |_, _, _| {
             // Every other document is "outside" too: only its own lets go.
-            if out.borrow().document == id {
+            if out.borrow().document == Some(id) {
                 out.borrow_mut().drag = false
             }
         })
@@ -792,6 +816,33 @@ mod view_tests {
             cx.simulate_keystrokes("enter");
         }
         assert_eq!(opened.borrow().len(), 1);
+    }
+
+    #[gpui::test]
+    fn raw_message_selection_copies_across_lines_with_markup(cx: &mut TestAppContext) {
+        const BODY: &str = "**café**\nsee [notes](url)";
+        struct Message(View);
+        impl Render for Message {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0
+                    .plain("body", BODY, 0)
+                    .w_full()
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+            }
+        }
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            Message(View::new(ui::theme::LIGHT, Rc::new(|_, _, _| {}), cx))
+        });
+        cx.simulate_mouse_down(point(px(0.), px(8.)), MouseButton::Left, Default::default());
+        let end = point(px(500.), px(29.));
+        cx.simulate_mouse_move(end, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+            Some(BODY)
+        );
     }
 
     #[gpui::test]
