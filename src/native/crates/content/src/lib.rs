@@ -6,6 +6,7 @@
 //! and handle navigation, never pass untrusted paths directly to the OS.
 pub mod activity;
 pub mod diff;
+pub mod diagram;
 pub mod card;
 mod code;
 mod icons;

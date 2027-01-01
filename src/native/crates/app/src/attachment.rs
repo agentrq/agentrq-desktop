@@ -166,36 +166,15 @@ fn escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
-// Simple edge chains have a visual preview. Preserve the complete source for
-// labels, formulas and diagram syntax that this small renderer cannot lay out.
-fn diagram_document(source: &str) -> String {
+fn diagram_document(language: &str, source: &str) -> String {
     let mut html = String::from(
-        r#"<!doctype html><meta charset="utf-8"><style>:root{color-scheme:light dark}body{padding:1rem;font:14px system-ui}section{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:12px}span{padding:10px 14px;border:1px solid #8b9db7;border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>"#,
+        r#"<!doctype html><meta charset="utf-8"><style>body{padding:1rem;font:14px system-ui}img{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>"#,
     );
-    for line in source.split(['\n', ';']).take(200) {
-        let line = line
-            .trim()
-            .trim_end_matches('}')
-            .rsplit('{')
-            .next()
-            .unwrap_or("");
-        let nodes = line
-            .split("->")
-            .map(|n| n.trim().trim_end_matches('-').trim())
-            .collect::<Vec<_>>();
-        if nodes.len() < 2 || nodes.iter().any(|n| n.is_empty()) {
-            continue;
-        }
-        html.push_str("<section>");
-        for (i, node) in nodes.iter().enumerate() {
-            if i > 0 {
-                html.push('→')
-            }
-            html.push_str("<span>");
-            html.push_str(&escape(node));
-            html.push_str("</span>");
-        }
-        html.push_str("</section>");
+    if let Some(png) = content::diagram::raster(language, source) {
+        html.push_str(&format!(
+            r#"<img alt="Diagram" src="data:image/png;base64,{}">"#,
+            STANDARD.encode(png)
+        ));
     }
     html.push_str("<pre>");
     html.push_str(&escape(source));
@@ -216,11 +195,16 @@ fn diagram_file(name: String, bytes: Vec<u8>) -> Display {
             downloading: false,
         });
     }
+    let lang = name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     Display::Panel(
         guest::Attachment::new(
             name,
             "text/html",
-            diagram_document(&String::from_utf8_lossy(&bytes)).into_bytes(),
+            diagram_document(&lang, &String::from_utf8_lossy(&bytes)).into_bytes(),
         )
         .with_original(bytes),
     )
@@ -291,10 +275,8 @@ mod tests {
     }
     #[test]
     fn diagram_escapes_nodes_and_source() {
-        let html = diagram_document("flowchart LR\nStart --> <script> --> A&B");
-        assert!(
-            html.contains("<span>Start</span>→<span>&lt;script&gt;</span>→<span>A&amp;B</span>")
-        );
+        let html = diagram_document("mermaid", "flowchart LR\nStart --> <script> --> A&B");
+        assert!(html.contains("Start --&gt; &lt;script&gt; --&gt; A&amp;B"));
         assert!(!html.contains("<script>"));
         assert!(matches!(
             diagram("tex", &"x".repeat(65537)),

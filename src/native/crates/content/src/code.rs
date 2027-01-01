@@ -170,23 +170,58 @@ impl Page<'_> {
             .collect::<Vec<_>>()
             .join("\n");
         let mut actions = div().flex();
+        let mut drawing = None;
         if matches!(
             lang,
-            "mermaid" | "math" | "tex" | "latex" | "katex" | "plantuml" | "dot" | "graphviz" | "d2"
+            "mmd"
+                | "mermaid"
+                | "math"
+                | "tex"
+                | "latex"
+                | "katex"
+                | "plantuml"
+                | "dot"
+                | "graphviz"
+                | "d2"
         ) {
+            if !show_raw {
+                drawing = cached_diagram(lang, &raw.text);
+            }
+            for (name, code) in [("Preview", false), ("Code", true)] {
+                let state = modes.clone();
+                actions = actions.child(
+                    v.button((name, i), name, move |w, _| {
+                        if code {
+                            state.borrow_mut().insert(i);
+                        } else {
+                            state.borrow_mut().remove(&i);
+                        }
+                        w.refresh();
+                    })
+                    .when(code == show_raw, |d| d.bg(rgb(p.stage))),
+                );
+            }
             let send = v.send.clone();
             let language = lang.to_owned();
             let source = raw.text.clone();
-            actions = actions.child(v.button(("preview", i), "Open in preview", move |w, cx| {
-                send(
-                    crate::Action::AttachmentPreview {
-                        language: language.clone(),
-                        source: source.clone(),
-                    },
-                    w,
-                    cx,
-                )
-            }));
+            actions = actions.child(v.button(
+                ("preview", i),
+                if drawing.is_some() {
+                    "Expand"
+                } else {
+                    "Open in preview"
+                },
+                move |w, cx| {
+                    send(
+                        crate::Action::AttachmentPreview {
+                            language: language.clone(),
+                            source: source.clone(),
+                        },
+                        w,
+                        cx,
+                    )
+                },
+            ));
         }
         if formatted.is_some() {
             let selection = v.selection.clone();
@@ -254,25 +289,38 @@ impl Page<'_> {
                     )
                     .child(actions),
             )
-            .child(
-                div()
-                    .id(("code", i))
-                    .flex()
-                    .overflow_x_scroll()
-                    .p(px(if v.conversation { 13. } else { 12. }))
-                    .gap(px(14.))
-                    .whitespace_nowrap()
-                    .when(!v.conversation, |d| {
-                        d.child(
-                            div()
-                                .font_family(ui::fonts::system_mono())
-                                .text_color(rgb(p.muted))
-                                .text_right()
-                                .child(numbers),
-                        )
-                    })
-                    .child(self.text(line, 400, p.ink, "\n")),
-            )
+            .when_some(drawing.clone(), |d, (image, width, height)| {
+                d.child(
+                    div()
+                        .id(("drawing", i))
+                        .overflow_x_scroll()
+                        .flex()
+                        .p(px(12.))
+                        .bg(rgb(0xffffff))
+                        .child(img(image).w(px(width)).h(px(height)).flex_none()),
+                )
+            })
+            .when(drawing.is_none(), |d| {
+                d.child(
+                    div()
+                        .id(("code", i))
+                        .flex()
+                        .overflow_x_scroll()
+                        .p(px(if v.conversation { 13. } else { 12. }))
+                        .gap(px(14.))
+                        .whitespace_nowrap()
+                        .when(!v.conversation, |d| {
+                            d.child(
+                                div()
+                                    .font_family(ui::fonts::system_mono())
+                                    .text_color(rgb(p.muted))
+                                    .text_right()
+                                    .child(numbers),
+                            )
+                        })
+                        .child(self.text(line, 400, p.ink, "\n")),
+                )
+            })
     }
 }
 #[::core::prelude::v1::test]
@@ -293,4 +341,31 @@ fn json_preserves_tokens() {
         "{\n  \"z\": 9007199254740993,\n  \"z\": \"a, \\\"b\",\n  \"a\": [\n    {},\n    []\n  ]\n}"
     );
     assert!(pretty("json", &format!("{}{}", "[".repeat(101), "]".repeat(101))).is_none())
+}
+
+type Drawing = (std::sync::Arc<Image>, f32, f32);
+fn cached_diagram(lang: &str, source: &str) -> Option<Drawing> {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    if source.len() > crate::preview::LIMIT {
+        return None;
+    }
+    thread_local! {static CACHE:RefCell<VecDeque<(String,String,Option<Drawing>)>>=const{RefCell::new(VecDeque::new())};}
+    CACHE.with_borrow_mut(|cache| {
+        if let Some((_, _, value)) = cache.iter().find(|(l, s, _)| l == lang && s == source) {
+            return value.clone();
+        }
+        let drawing = crate::diagram::raster(lang, source).map(|png| {
+            let size = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap()) as f32 / 2.;
+            let (w, h) = (size(16), size(20));
+            (
+                std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, png)),
+                w,
+                h,
+            )
+        });
+        cache.truncate(7);
+        cache.push_front((lang.into(), source.into(), drawing.clone()));
+        drawing
+    })
 }
