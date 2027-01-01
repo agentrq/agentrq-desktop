@@ -352,6 +352,16 @@ impl Default for Thread {
     }
 }
 impl Thread {
+    /// The description occupies the space above the replies. Make room on
+    /// the first reply, then respect the reader's choice across refreshes.
+    pub fn replace_tail(&mut self, start: usize, messages: impl IntoIterator<Item = Message>) {
+        let first = self.messages.len() <= 1;
+        self.messages.truncate(start);
+        self.messages.extend(messages);
+        if first && self.messages.len() > 1 {
+            self.body_folded = true;
+        }
+    }
     pub fn append(&mut self, message: Message) {
         let i = self.messages.len();
         self.motion.change(
@@ -360,7 +370,7 @@ impl Thread {
             std::iter::empty(),
             std::iter::once(message.id.as_str()),
         );
-        self.messages.push(message);
+        self.replace_tail(i, [message]);
         self.list.splice(i..i, 1);
     }
 }

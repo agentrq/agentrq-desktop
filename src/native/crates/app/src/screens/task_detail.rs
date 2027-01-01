@@ -1419,86 +1419,35 @@ impl Desktop {
             let _ = desktop.update(cx, |t, cx| t.finder_event("ui_selection_copy", cx));
         }));
         let mut task_box = None;
-        if i == 0 {
+        let folded = i == 0 && (thread.body_folded || (m.text.is_empty() && m.note.is_none()));
+        if i == 0 && !folded {
             let copy = ui::copy::button("copy", "Copy raw text", m.text.clone(), p)
                 .ink(p.muted)
                 .size(px(18.));
-            if m.files.is_empty()
-                && m.note.is_none()
-                && m.text.len() < 120
-                && !m.text.contains(['\n', '*', '`', '[', '#', '_'])
-            {
-                return body
-                    .child(
-                        row()
-                            .mt(px(4.))
-                            .gap(px(6.))
-                            .child(
-                                view.plain("summary", &m.text, p.quiet)
-                                    .text_size(px(11.))
-                                    .line_height(px(16.))
-                                    .flex_1()
-                                    .min_w_0(),
-                            )
-                            .child(actions().child(copy)),
-                    )
-                    .child(timeline(m, p, narrow, clock));
-            }
-            let folded = thread.body_folded;
             let target = key.clone();
-            let toggle = button(
-                "fold-body",
-                if folded {
-                    "Expand task"
-                } else {
-                    "Collapse task"
-                },
-                p,
-                cx,
-                move |this, _, _| {
-                    if let Some(t) = this.threads.get_mut(&target) {
-                        t.body_folded = !t.body_folded;
-                        t.list.remeasure_items(0..1);
-                    }
-                },
-            )
+            let toggle = button("fold-body", "Collapse details", p, cx, move |this, _, _| {
+                if let Some(t) = this.threads.get_mut(&target) {
+                    t.body_folded = true;
+                }
+            })
+            .aria_expanded(true)
             .child(icon(
-                if folded {
-                    r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#
-                } else {
-                    r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#
-                },
+                r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#,
                 12.,
                 p.muted,
             ));
             block = block.child(
                 row()
                     .h(px(21.))
-                    .gap(px(12.))
+                    .gap(px(6.))
                     .justify_end()
-                    .when(!folded, |d| {
-                        d.mb(px(7.)).border_b_1().border_color(rgb(if self.dark {
-                            p.line
-                        } else {
-                            0xf3f4f6
-                        }))
-                    })
+                    .mb(px(6.))
+                    .border_b_1()
+                    .border_color(rgb(if self.dark { p.line } else { 0xf3f4f6 }))
                     .child(mode)
                     .child(copy)
                     .child(toggle),
             );
-            if folded {
-                return body
-                    .child(
-                        block.child(
-                            view.plain("summary", &m.text, p.quiet)
-                                .text_size(px(11.))
-                                .line_height(px(16.))
-                                .truncate(),
-                        ),
-                    )
-                    .child(timeline(m, p, narrow, clock));
-            }
             task_box = Some(
                 block
                     .p(px(12.))
@@ -1516,7 +1465,7 @@ impl Desktop {
                     })),
             );
             block = column().text_size(px(13.)).line_height(px(20.));
-        } else {
+        } else if i != 0 {
             let copy = m.text.clone();
             let quote = copy
                 .lines()
@@ -1682,7 +1631,40 @@ impl Desktop {
                 block = block.child(notice)
             }
         }
-        if matches!(
+        if folded {
+            if !m.text.is_empty() || m.note.is_some() {
+                let target = key.clone();
+                let summary = if m.text.is_empty() {
+                    "Self-learning loop".to_owned()
+                } else {
+                    m.text
+                        .split_whitespace()
+                        .take(256)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                block = block.child(
+                    button("fold-body", "Expand task", p, cx, move |this, _, _| {
+                        if let Some(t) = this.threads.get_mut(&target) {
+                            t.body_folded = false;
+                        }
+                    })
+                    .aria_expanded(false)
+                    .py(px(4.))
+                    .child(
+                        text(
+                            summary,
+                            11.,
+                            16.5,
+                            if self.dark { 0x71717b } else { 0x6a7282 },
+                        )
+                        .font_weight(FontWeight::MEDIUM)
+                        .min_w_0()
+                        .truncate(),
+                    ),
+                );
+            }
+        } else if matches!(
             m.activity,
             Some(content::activity::Activity::Permission { .. })
         ) {
@@ -2271,6 +2253,8 @@ impl Desktop {
             .child(approval)
             .when(!human, |d| d.child(picker))
             .when_some(usage, |d, report| d.child(usage::Gauge(report.clone(), p)));
+        let stoppable =
+            working && !self.connection.offline && self.board.replies(&start_key, false).can_send;
         let inner = div()
             .relative()
             .rounded(px(4.))
@@ -2306,6 +2290,26 @@ impl Desktop {
                 )
             })
             .child(controls)
+            .when(stoppable, |d| {
+                let k = start_key.clone();
+                let label = "Stop the agent working on this task";
+                d.child(
+                    button("stop-turn", label, p, cx, move |t, _, _| t.stop_turn(&k))
+                        .hint(label, Side::Top, p)
+                        .absolute()
+                        .bottom(px(8.))
+                        .right(px(44.))
+                        .size(px(24.))
+                        .rounded_full()
+                        .justify_center()
+                        .bg(rgb(chip))
+                        .child(div().size(px(8.)).rounded(px(1.)).bg(rgb(if self.dark {
+                            0xff6467
+                        } else {
+                            0xfb2c36
+                        }))),
+                )
+            })
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, _, cx| {
                 let k = &e.keystroke;
                 let cmd = k.modifiers.control || k.modifiers.platform;
@@ -2338,6 +2342,14 @@ impl Desktop {
             .when(!field_files_empty,|d|d.child(text("Files will be uploaded with your next message",11.,17.,p.quiet)))
             .when(missing && !self.connection.offline,|d|d.child(self.waiting_agent(&start_key,agent,name,p,cx)))
             .child(inner)
+            .when(stoppable && staged.is_none() && !replies.offline && !paused, |d| {
+                d.child(row().mt(px(8.)).py(px(8.)).px(px(12.)).gap(px(12.)).border_1()
+                    .border_color(rgb(if self.dark {0x3f3f46} else {0xe5e7eb}))
+                    .rounded(px(4.)).bg(rgb(if self.dark {0x1d1d20} else {0xf9fafb}))
+                    .child(ui::motion::pulse_dot(10.,if self.dark {0x71717b} else {0x99a1af}))
+                    .child(text("The agent is working. Messages are queued here and sent one at a time, each editable until its turn to go. Press stop to interrupt it.",10.,15.,p.quiet)
+                        .flex_1().min_w_0().font_weight(FontWeight::BOLD)))
+            })
             .when(paused, |d|d.child(text("Paused, since the person it was from left. An admin of the account can start it again.",11.,17.,p.pending)))
             .when(!paused && replies.offline, |d| {
                 let ink=if self.dark { 0xff6467 } else { 0xc10007 };
@@ -2509,40 +2521,13 @@ impl Desktop {
     fn queued(&self, key: &Key, p: Palette, cx: &Context<Self>) -> Div {
         let q = &self.threads[key].chat.queue;
         let mut area = column().flex_none();
-        let can_send = !self.connection.offline && self.board.replies(key, false).can_send;
-        if can_send && q.working {
-            let k = key.clone();
-            area = area.child(
-                row()
-                    .mx(px(16.))
-                    .gap(px(8.))
-                    .child(text(
-                        format!("{} is working. Messages are queued here and sent one at a time, each editable until its turn to go. Press stop to interrupt it.",crate::conversation::working(&self.board,key,&self.registry,&self.threads[key].messages)),
-                        11.,
-                        18.,
-                        p.quiet,
-                    ))
-                    .child(
-                        button(
-                            "stop-turn",
-                            "Stop the agent working on this task",
-                            p,
-                            cx,
-                            move |t, _, cx| {
-                                t.stop_turn(&k);
-                                cx.notify()
-                            },
-                        )
-                        .hint("Stop the agent working on this task",Side::Top,p).child(text("Stop", 12., 18., p.button)),
-                    ),
-            );
-        }
         if let Some(comment) = &self.threads[key].chat.delayed {
             area = area.child(self.countdown(key, comment, p, cx));
         }
         if q.items.is_empty() {
             return area;
         }
+        let can_send = !self.connection.offline && self.board.replies(key, false).can_send;
         let mut items = column()
             .id("queued")
             .overflow_y_scroll()

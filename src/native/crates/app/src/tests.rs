@@ -1282,3 +1282,51 @@ fn all_task_view_tabs_navigate_and_history_returns_to_the_previous_list(cx: &mut
     cx.simulate_keystrokes("alt-right");
     cx.update(|_, cx| assert_eq!(app.read(cx).path, "/kanban"));
 }
+
+#[gpui::test]
+fn task_details_fold_once_and_stop_keeps_the_draft(cx: &mut TestAppContext) {
+    let route = "/tasks/active/w0/t0";
+    let key = Key::from_path(route).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new(route.into(), true, false));
+    cx.simulate_resize(size(px(1280.), px(860.)));
+    let rx = cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |d, cx| {
+            d.connection.signed = true;
+            d.demo = false;
+            let t = d.threads.get_mut(&key).unwrap();
+            t.load = Some(client::live::DetailRead::Loaded);
+            t.chat.queue.working = true;
+            assert!(t.body_folded);
+            w.focus(&t.editor.as_ref().unwrap().focus_handle(cx), cx);
+            cx.notify();
+            d.connection.record_commands()
+        })
+    });
+    cx.simulate_keystrokes("d r a f t");
+    click_task_button(cx, "Expand task");
+    cx.update(|_, cx| {
+        app.update(cx, |d, cx| {
+            let t = d.threads.get_mut(&key).unwrap();
+            assert!(!t.body_folded);
+            t.append(crate::model::Message {
+                id: "later".into(),
+                text: "Later".into(),
+                ..Default::default()
+            });
+            assert!(!t.body_folded);
+            cx.notify()
+        })
+    });
+    click_task_button(cx, "Collapse details");
+    click_task_button(cx, "Stop the agent working on this task");
+    cx.update(|_, cx| {
+        let t = &app.read(cx).threads[&key];
+        assert!(t.body_folded);
+        assert_eq!(t.editor.as_ref().unwrap().read(cx).value(), "draft");
+    });
+    let mut writes = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|cmd| matches!(cmd, Command::Change(..) | Command::Queued(..)));
+    assert!(matches!(writes.next(),Some(Command::Change(k,actions::Change::Stop)) if k==key));
+    assert!(writes.next().is_none());
+}

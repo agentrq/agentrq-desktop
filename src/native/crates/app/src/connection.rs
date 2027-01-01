@@ -680,8 +680,7 @@ impl Desktop {
                                 t.chat.reviewed.remove(&old.id);
                             }
                         }
-                        t.messages.truncate(start);
-                        t.messages.extend(changes);
+                        t.replace_tail(start, changes);
                         let old = std::mem::take(&mut t.chat.badges);
                         let latest = t.chat.latest;
                         t.chat.fold(&t.messages);
