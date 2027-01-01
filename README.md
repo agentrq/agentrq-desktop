@@ -89,6 +89,22 @@ installs for the current user only, so it needs no administrator rights, and
 adds a Start menu entry. If SmartScreen warns about an unrecognised app, choose **More info** →
 **Run anyway**. Uninstall it from **Settings → Apps**.
 
+## Open a task from a link
+
+Use `agentrq://workspaces/<workspaceId>/tasks/<taskId>` to open a task
+or `agentrq://events` to open Events. Saved `agentrq-tauri://` links still
+work. After updating an AppImage, launch it once to refresh its handlers.
+If a discontinued Electron installation opens instead, select the native
+app as the default for `agentrq` or remove the old copy.
+
+Removing the Windows or Debian package or trashing the Mac app removes
+its handlers. AppImages have no uninstaller. Quit the app, delete the
+AppImage and remove its entries from the applications directory
+(`~/.local/share/applications` by default). Remove `agentrq-tauri.desktop`
+if installed by the script and `agentrq-tauri-handler.desktop` if it points
+to that image. Run `update-desktop-database ~/.local/share/applications`
+to refresh the cache.
+
 ## Printing
 
 Choose **File → Print** from the application menu (F10) and confirm to send

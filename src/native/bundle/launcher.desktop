@@ -10,4 +10,4 @@ Icon={{icon}}
 Exec={{exec}} %u
 StartupWMClass=agentrq-tauri
 Terminal=false
-MimeType=x-scheme-handler/agentrq-tauri;
+MimeType=x-scheme-handler/agentrq;x-scheme-handler/agentrq-tauri;

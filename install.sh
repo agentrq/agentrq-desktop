@@ -47,7 +47,6 @@ OLD_BUNDLE="AgentRQ Tauri.app"
 BIN_NAME="agentrq-tauri"
 DESKTOP_FILE="agentrq-tauri.desktop"
 MARKER_FILE=".agentrq-tauri-version"
-SCHEME="agentrq-tauri"
 UPDATE_CMD="curl -fsSL $RAW/main/install.sh | sh"
 
 VERSION="${AGENTRQ_VERSION:-}"
@@ -388,8 +387,7 @@ else
 		note "Could not fetch the application icon; the launcher will show a generic one."
 	fi
 
-	# A launcher entry, and with it the agentrq-tauri:// handler that sign-in
-	# returns through.
+	# Register agentrq:// and keep saved links working.
 	apps_dir="$HOME/.local/share/applications"
 	mkdir -p "$apps_dir"
 	cat >"$apps_dir/$DESKTOP_FILE" <<EOF
@@ -401,7 +399,7 @@ Exec=$target %u
 Icon=$BIN_NAME
 Terminal=false
 Categories=Development;
-MimeType=x-scheme-handler/$SCHEME;
+MimeType=x-scheme-handler/agentrq;x-scheme-handler/agentrq-tauri;
 StartupWMClass=$BIN_NAME
 EOF
 	update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
