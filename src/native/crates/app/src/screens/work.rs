@@ -1007,7 +1007,12 @@ mod tests {
         cx.update(|_, cx| {
             app.update(cx, |d, _| {
                 assert!(!d.work.saving);
-                let toast = d.toast.clone().unwrap_or_default();
+                // A frame may already have moved the notice into the visible stack.
+                let toast = d
+                    .toast
+                    .as_deref()
+                    .or_else(|| d.toasts.last().map(|(_, toast, _)| toast.message.as_str()))
+                    .unwrap_or_default();
                 assert!(toast.starts_with("Not saved: "), "{toast}");
                 for (answer, said, keeps) in [
                     (json!({}), "Created.", false),
