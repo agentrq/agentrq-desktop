@@ -178,7 +178,9 @@ fn open_menu(win: &mut VisualTestContext, label: &'static str, keyboard: bool) {
     let tree = opener_tree(win);
     if keyboard {
         assert!(
-            focus(win, &tree, label),
+            controls(&tree)
+                .filter_map(|a| a["label"].as_str())
+                .any(|name| opener_label(label, name) && focus(win, &tree, name)),
             "{label}: {:?}",
             names(&tree, label)
         );
@@ -973,7 +975,14 @@ fn conversation_card_sends_the_chosen_option_and_date(cx: &mut TestAppContext) {
             }), cx);
             view.conversation = true;
             let components = vec![
-                json!({"id":"root","component":"Column","children":["person","date","Send"]}),
+                json!({"id":"root","component":"Column","children":["person","roles","priority","tags","notify","date","Send"]}),
+                json!({"id":"roles","component":"ChoicePicker","label":"Roles","variant":"multipleSelection",
+                    "value":{"@path":"/roles"},"options":[{"label":"Writer","value":"r1"},{"label":"Reader","value":"r2"}]}),
+                json!({"id":"priority","component":"ChoicePicker","displayStyle":"chips","label":"Priority",
+                    "value":{"@path":"/priority"},"options":[{"label":"Later","value":"p2"},{"label":"Now","value":"p1"}]}),
+                json!({"id":"tags","component":"ChoicePicker","displayStyle":"chips","variant":"multipleSelection","label":"Tags",
+                    "value":{"@path":"/tags"},"options":[{"label":"Blue","value":"b"},{"label":"Red","value":"r"}]}),
+                json!({"id":"notify","component":"CheckBox","label":"Notify","value":{"@path":"/notify"}}),
                 json!({"id":"person","component":"ChoicePicker","label":"Reviewer",
                     "value":{"@path":"/who"},"options":[
                         {"label":"First","value":"a"},{"label":"Middle","value":"b"},{"label":"Last","value":"c"}
@@ -986,17 +995,25 @@ fn conversation_card_sends_the_chosen_option_and_date(cx: &mut TestAppContext) {
             let surface = Surface {
                 id: "review".into(),
                 status: Status::Ready,
-                model: json!({"when":"2027-01-10T00:00","who":[]}),
+                model: json!({"when":"2027-01-10T00:00","who":[],"roles":[],"tags":[],"priority":[],"notify":false}),
                 components,
             };
             Message {surface, view, events, submitted: Value::Null}
         });
-        win.simulate_resize(gpui::size(px(740.), px(800.)));
+        win.simulate_resize(gpui::size(px(740.), px(1080.)));
         win.simulate_accessibility_activation();
         for option in [
             "Middle",
             "First",
             "Last",
+            "Writer",
+            "Reader",
+            "Writer",
+            "Later",
+            "Now",
+            "Blue",
+            "Red",
+            "Notify",
             "Review: choose date",
             "2027-01-01",
             "2027-01-16",
@@ -1030,7 +1047,7 @@ fn conversation_card_sends_the_chosen_option_and_date(cx: &mut TestAppContext) {
         win.update(|_, cx| {
             assert_eq!(
                 message.read(cx).submitted,
-                json!({"who":["c"],"when":"2027-01-31T03:04"}),
+                json!({"who":["c"],"roles":["r2"],"priority":["p1"],"tags":["b","r"],"notify":true,"when":"2027-01-31T03:04"}),
                 "{keyboard}"
             )
         });
@@ -1080,5 +1097,187 @@ fn account_clock_choices_reach_the_request(cx: &mut TestAppContext) {
         let body: Value = serde_json::from_slice(&calls[0].body).unwrap();
         assert_eq!(body["display"]["timeFormat"], "12h", "{body}");
         win.update(|w, _| w.remove_window());
+    }
+}
+
+#[gpui::test]
+fn machine_and_fork_launch_send_the_selected_agent(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        for spin in [false, true] {
+            let path = if spin {
+                "/tasks/notstarted"
+            } else {
+                "/machines/w1#new-session"
+            };
+            let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+            win.simulate_resize(gpui::size(px(1280.), px(1080.)));
+            h.settle(&app, win, &rx);
+            if spin {
+                win.update(|_, cx| {
+                    app.update(cx, |d, cx| {
+                        d.spin(
+                            d.board.tasks[0].key.clone(),
+                            "Review".into(),
+                            ui::theme::LIGHT,
+                            cx,
+                        )
+                    })
+                });
+                h.settle(&app, win, &rx);
+                select(win, "Pick a machine", "Station C", 2, keyboard);
+            } else {
+                open_menu(win, "Search workspaces", keyboard);
+                if keyboard {
+                    win.simulate_keystrokes("down down down enter");
+                } else {
+                    ui::rows::click_option(win, "Middle space");
+                }
+            }
+            h.settle(&app, win, &rx);
+            for name in ["Add an agent", "Reviewer", "Thorough", "High", "Implement"] {
+                pick_button(win, name, keyboard);
+                let tree = h.settle(&app, win, &rx);
+                if !matches!(name, "Add an agent" | "Reviewer") {
+                    assert!(
+                        nodes(&tree).any(|v| v["label"] == name && v["selected"] == true),
+                        "{name}"
+                    );
+                }
+            }
+            let from = h.count();
+            activate_named(win, if spin { "Spin up" } else { "Start Reviewer" });
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            let paths = calls.iter().map(|r| r.target.as_str()).collect::<Vec<_>>();
+            if spin {
+                assert_eq!(
+                    paths,
+                    [
+                        "/api/v1/workspaces/w1/forks",
+                        "/api/v1/workspaces/w1/tasks/t1/workspace",
+                        "/api/v1/workspaces/branch/agent"
+                    ]
+                );
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&calls[1].body).unwrap()["workspace"]["value"],
+                    "branch"
+                );
+            } else {
+                assert_eq!(paths, ["/api/v1/workspaces/w2/agent"]);
+            }
+            let body: Value = serde_json::from_slice(&calls.last().unwrap().body).unwrap();
+            assert_eq!(body["machineId"], if spin { "C" } else { "w1" });
+            assert_eq!(body["agent"], "review-bot");
+            assert_eq!(body["mode"], "write");
+            assert_eq!(body["model"], "deep");
+            assert_eq!(body["effort"], "high");
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn task_agent_choices_survive_dismissal_and_save(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        for (path, save) in [
+            ("/workspaces/w1/tasks/new", "Create task"),
+            ("/workspaces/w1/tasks/t1/edit", "Save task"),
+        ] {
+            let mut board = h.board().unwrap();
+            board.spaces[0].agents=vec![
+                crate::records::agent(&json!({"agent":"base","title":"Planner"})).unwrap(),
+                crate::records::agent(&json!({"agent":"review-bot","title":"Reviewer",
+                  "models":{"canSet":true,"models":[{"id":"fast","name":"Swift"},{"id":"deep","name":"Thorough"}]},
+                  "effort":{"canSet":true,"efforts":[{"id":"low","name":"Low"},{"id":"high","name":"High"}]},
+                  "mode":{"modes":[{"id":"read","name":"Inspect"},{"id":"write","name":"Implement"}]}
+                })).unwrap()
+            ];
+            let (app, win, rx) = h.open(cx, path, board);
+            win.simulate_resize(gpui::size(px(1280.), px(940.)));
+            let tree = h.settle(&app, win, &rx);
+            assert!(focus_matching(win, &tree, "Instructions", true));
+            win.simulate_input("Review");
+            open_menu(win, "Default", keyboard);
+            for name in [
+                "Reviewer · over ACP · running",
+                "Thorough",
+                "High",
+                "Implement",
+            ] {
+                pick_button(win, name, keyboard);
+                assert!(
+                    nodes(&opener_tree(win)).any(|v| v["label"] == name && v["selected"] == true),
+                    "{name}"
+                );
+            }
+            open_menu(win, "Default", keyboard);
+            let tree = opener_tree(win);
+            assert!(
+                nodes(&tree).any(|a| a["label"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("Thorough · High · Implement"))
+                    && a["expanded"] == false),
+                "{:?}",
+                names(&tree, path)
+            );
+            let from = h.count();
+            activate_named(win, save);
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            let call = calls
+                .iter()
+                .find(|r| r.target.contains("/tasks"))
+                .expect(save);
+            let body: Value = serde_json::from_slice(&call.body).unwrap();
+            for (key, value) in [
+                ("chosenAgent", "review-bot"),
+                ("chosenModel", "deep"),
+                ("chosenEffort", "high"),
+                ("chosenMode", "write"),
+                ("assignee", "agent"),
+            ] {
+                assert_eq!(body["task"][key], value, "{path} {body}");
+            }
+            win.update(|w, _| w.remove_window());
+        }
+    }
+}
+
+#[gpui::test]
+fn new_task_taker_and_assignment_reach_the_request(cx: &mut TestAppContext) {
+    let h = Harness::new();
+    h.mode(Choices);
+    for keyboard in [false, true] {
+        for (option, id) in [
+            ("middle-space, No agent running", "w2"),
+            ("New fork, Made with the task", "branch"),
+        ] {
+            let mut board = h.board().unwrap();
+            board.spaces[1].parent = "w1".into();
+            let (app, win, rx) = h.open(cx, "/workspaces/w1/tasks/new", board);
+            win.simulate_resize(gpui::size(px(1280.), px(940.)));
+            let tree = h.settle(&app, win, &rx);
+            assert!(focus_matching(win, &tree, "Instructions", true));
+            win.simulate_input("Review");
+            open_menu(win, "Fork", keyboard);
+            pick_button(win, option, keyboard);
+            pick_button(win, "HUMAN", keyboard);
+            let from = h.count();
+            activate_named(win, "Create task");
+            h.settle(&app, win, &rx);
+            let calls = writes(&h, from);
+            let call = calls
+                .iter()
+                .find(|r| r.target.ends_with(&format!("/workspaces/{id}/tasks")))
+                .expect("selected fork");
+            let body: Value = serde_json::from_slice(&call.body).unwrap();
+            assert_eq!(body["task"]["assignee"], "human");
+            assert!(body["task"]["chosenAgent"].is_null());
+            win.update(|w, _| w.remove_window());
+        }
     }
 }

@@ -69,6 +69,19 @@ impl Data {
             "machines" if state == Choices => {
                 json!({"machines":(["A","B","C"]).map(|id|json!({"id":id,"name":format!("Station {id}"),"online":true,"enabled":true,"version":"1.0.0"}))})
             }
+            "machines/w1/acp-agents" | "machines/C/acp-agents" if state == Choices => {
+                json!({"agents":[{"id":"review-bot","name":"Reviewer"}]})
+            }
+            "workspaces/w2/acp-models" | "workspaces/w1/acp-models" if state == Choices => {
+                json!({"models":[{"id":"fast","name":"Swift"},{"id":"deep","name":"Thorough"}],
+                       "modes":[{"id":"read","name":"Inspect"},{"id":"write","name":"Implement"}]})
+            }
+            "workspaces/w1/forks" if state == Choices && req.method == "POST" => {
+                json!({"workspace":{"id":"branch","name":"Review","forkOfId":"w1"}})
+            }
+            "workspaces/branch/agent" | "workspaces/w2/agent" if state == Choices => {
+                json!({"session":{"id":"replacement","status":"running"}})
+            }
             "github" if state == Choices => json!({"enabled":true}),
             "workspaces/w1/git-sync" | "teams/sample/team-workspaces/sample/git-sync"
                 if state == Choices =>
@@ -106,7 +119,7 @@ impl Data {
             }
             "teams/sample/issue-key" if state == Choices => json!({"issueKey":"STU"}),
             "workspaces" if state == Choices => json!({"workspaces":[
-                {"id":"w1","name":"First space"},{"id":"w2","name":"Middle space"},{"id":"w3","name":"Last space"}]}),
+                {"id":"w1","name":"First space","workingDirectory":"/first"},{"id":"w2","name":"Middle space","workingDirectory":"/middle"},{"id":"w3","name":"Last space","workingDirectory":"/last"}]}),
             "events" if state == Choices => json!({"events":[
                 {"id":"w1","name":"alert"},{"id":"e2","name":"middle_event"},{"id":"e3","name":"last_event"}]}),
             "events/w1" if state == Choices => json!({"event":{"id":"w1","name":"alert"}}),
@@ -690,7 +703,13 @@ fn focus_matching(cx: &mut VisualTestContext, tree: &Value, label: &str, input: 
                 } else {
                     matches!(
                         r,
-                        "Button" | "RadioButton" | "CheckBox" | "Switch" | "MenuItem" | "ComboBox"
+                        "Button"
+                            | "RadioButton"
+                            | "CheckBox"
+                            | "Switch"
+                            | "MenuItem"
+                            | "ComboBox"
+                            | "ListBoxOption"
                     )
                 }
             })
