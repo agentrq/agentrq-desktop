@@ -72,6 +72,7 @@ pub(super) struct Pages {
     pub(super) signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
     form_size: task_form::FormSize,
     stack: bool,
+    show_search_hint: bool,
     compact: bool,
     narrow: bool,
     git_enabled: Option<bool>,
@@ -442,6 +443,7 @@ impl Desktop {
         self.work.compact = width < 640.;
         self.work.narrow = width < 768.;
         self.work.stack = width < 1024.;
+        self.work.show_search_hint = width - if self.collapsed { 82. } else { 274. } >= 1024.;
         column()
             .size_full()
             .min_w_0()
@@ -465,6 +467,7 @@ impl Desktop {
     ) -> Div {
         self.work.skill_columns = skills::columns(width);
         self.work.stack = width < 1024.;
+        self.work.show_search_hint = width - if self.collapsed { 82. } else { 274. } >= 1024.;
         self.work.compact = width < 640.;
         let small = width < 768.;
         self.work.narrow = small;
@@ -1024,6 +1027,13 @@ fn warning(
     };
     let key = key.into();
     if t.work.get("confirm") != key {
+        if key == "delete-skill" && t.work.compact {
+            return div().child(button(key.clone(), label, p, cx, move |t, _, _| {if !t.work.saving { t.work.set("confirm", &key) }})
+                .when(t.work.saving, |d| d.opacity(0.3).a11y_synthetic_children(ui::rows::disabled))
+                .h(px(32.)).w(px(36.)).justify_center().rounded(px(4.)).border_1()
+                .border_color(rgb(if t.dark { 0x4d181b } else { 0xffc9c9 }))
+                .child(icon(r#"<path stroke-width="2" d="M19 7l-1 13H6L5 7m5 4v6m4-6v6M4 7h16M9 7V4h6v3"/>"#,14.,if t.dark {0xff6467} else {0xe7000b})));
+        }
         let compact = key == "confirm-remove-skill";
         return div().child(
             Action::QuietDanger

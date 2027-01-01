@@ -88,18 +88,18 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
         let body = string(preset, "body").to_owned();
         let (ws, old) = (id.to_string(), name.clone());
         d = d.child(
-            row().items_start().gap(px(4.)).p(px(16.)).border_1().border_color(rgb(if t.dark{p.line}else{0xf3f4f6})).bg(rgb(if t.dark{0x202023}else{0xf9fafb})).rounded(px(4.)).shadow(ui::theme::shadow_sm())
-                .child(column().min_w_0().flex_1().gap(px(4.)).child(text(format!("#{name}"),12.,16.,p.ink).font_weight(FontWeight::BOLD)).child(text(body.clone(),11.,17.,p.muted).font_weight(FontWeight::MEDIUM).whitespace_normal()))
+            row().items_start().gap(px(16.)).p(px(16.)).border_1().border_color(rgb(if t.dark{p.line}else{0xf3f4f6})).bg(rgb(if t.dark{0x202023}else{0xf9fafb})).rounded(px(4.)).shadow(ui::theme::shadow_sm())
+                .child(column().min_w_0().flex_1().gap(px(4.)).child(text(format!("#{name}"),12.,16.,p.ink).font_family(ui::fonts::system_mono()).font_weight(FontWeight::BOLD)).child(text(body.clone(),11.,17.,p.quiet).font_weight(FontWeight::MEDIUM).whitespace_normal()))
                 .child(button(format!("edit-{name}"),format!("Edit #{name}"),p,cx,move|t,w,cx|{
                     t.work.error.clear();
                     t.work.set("editing",&name);
                     t.work.replace("Preset name",&name,cx);
                     t.work.replace("Preset text",&body,cx);
                     if let Some(editor)=t.work.fields.get(&t.work.key("Preset text")) {w.focus(&editor.focus_handle(cx),cx)}
-                }).p(px(4.)).mt(px(-4.)).child(icon(r#"<path stroke-width="2" d="M15 5l4 4M4 20l5-1L21 7a3 3 0 00-4-4L5 15z"/>"#,14.,p.rail)))
+                }).child(icon(r#"<path stroke-width="2" d="M15 5l4 4M4 20l5-1L21 7a3 3 0 00-4-4L5 15z"/>"#,16.,if t.dark{0xd4d4d8}else{p.rail})))
                 .child(button(format!("remove-{old}"),format!("Remove #{old}"),p,cx,move|t,_,cx|{
                     if !t.work.saving {t.save(call!(r::delete_workspaces_id_presets_name(&ws,&old)),saved,cx)}
-                }).p(px(4.)).mt(px(-4.)).child(icon(r#"<path stroke-width="2" d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/>"#,14.,p.rail)))
+                }).child(icon(r#"<path stroke-width="2" d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/>"#,16.,if t.dark{0xd4d4d8}else{p.rail})))
         )
     }
     let ws = id.to_string();
@@ -149,7 +149,13 @@ pub(super) fn presets(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &
                     p,
                 )),
         )
-        .child(column().gap(px(8.)).child(caption("Message", p)).child(msg))
+        .child(
+            column()
+                .gap(px(8.))
+                .child(caption("Message", p))
+                .child(msg)
+                .pb(px(6.)),
+        )
         .child(
             actions()
                 .justify_end()
@@ -212,6 +218,11 @@ pub(crate) fn matches(data: &Value, repo: &str) -> Vec<(String, String)> {
     hits
 }
 pub(crate) fn access(data: &Value, host: &str, repo: &str) -> (String, &'static str, String) {
+    let (message, label, url, _) = push_access(data, host, repo);
+    (message, label, url)
+}
+
+fn push_access(data: &Value, host: &str, repo: &str) -> (String, &'static str, String, bool) {
     let conn = &data[host];
     if host == "gitlab" {
         let user = string(conn, "username");
@@ -221,10 +232,16 @@ pub(crate) fn access(data: &Value, host: &str, repo: &str) -> (String, &'static 
                 "This server cannot connect to GitLab, so it cannot push there.".into(),
                 "",
                 String::new(),
+                true,
             );
         }
         if conn["canWrite"] == true {
-            return (format!("Pushes as {user} on {server}."), "", String::new());
+            return (
+                format!("Pushes as {user} on {server}."),
+                "",
+                String::new(),
+                false,
+            );
         }
         let text = if user.is_empty() {
             format!("Connect GitLab on {server} to push.")
@@ -235,6 +252,7 @@ pub(crate) fn access(data: &Value, host: &str, repo: &str) -> (String, &'static 
             text,
             "Connect GitLab",
             string(conn, "writeAuthorizeUrl").into(),
+            true,
         );
     }
     if conn["enabled"] != true {
@@ -242,6 +260,7 @@ pub(crate) fn access(data: &Value, host: &str, repo: &str) -> (String, &'static 
             "This server has no GitHub App, so it cannot push to GitHub.".into(),
             "",
             String::new(),
+            true,
         );
     }
     let accounts = list(conn, "installations")
@@ -268,6 +287,7 @@ pub(crate) fn access(data: &Value, host: &str, repo: &str) -> (String, &'static 
             "Connect GitHub"
         },
         string(conn, "installUrl").into(),
+        !installed,
     )
 }
 
@@ -285,10 +305,15 @@ fn repo_selection_and_grants() {
     assert_eq!(access(&data, "github", "else/a").1, "Connect GitHub");
     assert_eq!(access(&data, "github", "").1, "Manage on GitHub");
     assert_eq!(access(&data, "gitlab", "").2, "https://example.org");
+    assert!(!push_access(&data, "github", "sky/a").3);
+    assert!(push_access(&data, "github", "else/a").3);
+    assert!(push_access(&data, "gitlab", "").3);
     data["gitlab"]["canWrite"] = json!(true);
+    assert!(!push_access(&data, "gitlab", "").3);
     assert_eq!(access(&data, "gitlab", "").1, "");
     assert!(hosts(&Value::Null).is_empty());
     for host in ["github", "gitlab"] {
+        assert!(push_access(&Value::Null, host, "").3);
         assert!(access(&Value::Null, host, "").2.is_empty())
     }
 }
@@ -362,9 +387,9 @@ fn repository_selection_wraps_even_after_filtering() {
 pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut Cx) -> Div {
     let enabled = data["enabled"] == true;
     let mut d=column().gap(px(24.)).child(column().gap(px(4.)).child(section_title("Git Sync",p))
-        .child(hint("Push this workspace's skills and memory to a branch of your own repository. Every change is committed to its .agentrq/ folder within seconds, with a plugin.json that skill import reads, so the history shows what changed and the branch can be imported again.",p).ml(px(4.))));
+        .child(hint("Push this workspace's skills and memory to a branch of your own repository. Every change is committed to its .agentrq/ folder within seconds, with a plugin.json that skill import reads, so the history shows what changed and the branch can be imported again.",p).ml(px(4.)).line_height(px(18.))));
     if !enabled {
-        d=d.child(column().border_1().border_color(rgb(p.line)).rounded(px(4.)).gap(px(4.)).p(px(12.))
+        d=d.child(column().border_1().border_color(rgb(p.line)).rounded(px(4.)).gap(px(5.)).p(px(12.))
             .child(hint("1. Connect GitHub or GitLab below, so AgentRQ can push for you.",p))
             .child(hint("2. Choose the repository: click the Repository field to list the ones your connections can reach, or type to search them.",p))
             .child(hint("3. Name a branch if you like; agentrq is used otherwise.",p))
@@ -510,17 +535,56 @@ pub(super) fn git(t: &mut Desktop, id: &str, data: &Value, p: Palette, cx: &mut 
         vec![provider.as_str()]
     };
     for host in shown {
-        let (message, label, url) = access(data, host, &repo);
-        d = d.child(actions().gap(px(8.)).rounded(px(4.)).border_1().border_color(rgb(p.line)).p(px(12.))
-            .when(host=="gitlab",|d|d.child(icon(r#"<path fill="currentColor" stroke="none" d="M12 23L2 15Q0 13 1 10L4 1Q5 0 5.5 2L8 8H16L18.5 2Q19 0 20 1L23 10Q24 13 22 15Z"/>"#,14.,p.quiet)))
-            .child(hint(message, p).min_w_0().flex_1()).when(
-            url.starts_with("https://"),
-            |d| {
-                d.child(chip(label, false, p, cx, move |t, _, cx| {
-                    t.open_account_page(url.clone(), cx)
-                }))
-            },
-        ));
+        let (message, label, url, warning) = push_access(data, host, &repo);
+        let (ink, edge, fill) = match (warning, t.dark) {
+            (true, false) => (0x7b3306, 0xfee685, 0xfffbeb),
+            (true, true) => (0xfee685, 0x5c3f1c, 0x2f2517),
+            (false, _) => (p.quiet, p.line, p.stage),
+        };
+        d = d.child(
+            div()
+                .flex()
+                .gap(px(if t.work.compact { 8. } else { 12. }))
+                .when_else(
+                    t.work.compact,
+                    |d| d.flex_col().items_start(),
+                    |d| d.items_center(),
+                )
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(edge))
+                .bg(rgb(fill))
+                .p(px(12.))
+                .child(
+                    row()
+                        .gap(px(8.))
+                        .min_w_0()
+                        .when(!t.work.compact, |d| d.flex_1())
+                        .child(icon(host_mark(host), 14., ink))
+                        .child(text(message, 11., 16.5, ink).min_w_0().whitespace_normal()),
+                )
+                .when(url.starts_with("https://"), |d| {
+                    d.child(
+                        button(format!("connect-{host}"), label, p, cx, move |t, _, cx| {
+                            t.open_account_page(url.clone(), cx)
+                        })
+                        .flex_none()
+                        .rounded(px(4.))
+                        .px(px(12.))
+                        .h(px(30.5))
+                        .border_1()
+                        .border_color(rgb(if t.dark { p.rail } else { p.line }))
+                        .bg(rgb(p.stage))
+                        .child(ui::rows::tracked(
+                            &label.to_uppercase(),
+                            11.,
+                            1.1,
+                            p.button,
+                            FontWeight::BLACK,
+                        )),
+                    )
+                }),
+        );
     }
     if enabled {
         let target = string(data, "repo");

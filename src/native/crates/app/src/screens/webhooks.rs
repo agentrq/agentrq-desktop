@@ -196,7 +196,9 @@ fn hook_list(p: &Page, ws: &str, hooks: &[Value], parent: &str, cx: &Ctx<Page>) 
             })
     };
     let mut intro=row().items_start().gap(px(16.)).when(!p.tight,|d|d.flex_nowrap()).child(col().min_w_0().when(!p.tight,|d|d.flex_1()).gap(px(4.)).child(row().child(caption(p,"Webhooks")).child(line(format!("{} of 10",hooks.len()),10.,15.,p.p.quiet).font_weight(Weight::BOLD).rounded_full().px(px(5.)).bg(rgb(p.p.hover)))).child(line("Send this workspace's events to your own endpoints as they happen, signed so they can tell the events came from AgentRQ.",11.,18.,p.p.quiet)));
-    if parent.is_empty() && !hooks.is_empty() {
+    if hooks.is_empty() {
+        intro = row().child(caption(p, "Webhooks"));
+    } else if parent.is_empty() {
         intro = intro.child(add("webhook-add"))
     }
     let mut b = col().gap(px(24.)).child(intro);

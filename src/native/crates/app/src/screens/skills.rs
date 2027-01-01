@@ -198,7 +198,7 @@ fn skill_size_and_front_matter() {
     }
 }
 
-fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
+fn access(t: &mut Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
     let name = s.name.clone();
     let back = s.route("", "");
     let count = skill["fileCount"]
@@ -310,7 +310,11 @@ fn access(t: &Desktop, s: &Scope, skill: &Value, p: Palette, cx: &Cx) -> Div {
     );
     let mut choices = actions();
     let mut any = false;
-    for w in t.board.spaces.iter().filter(|w| w.parent.is_empty()) {
+    for group in t.families.groups(&t.board) {
+        let (w, _, _) = t.board.member(group[0]);
+        if !w.parent.is_empty() {
+            continue;
+        }
         any = true;
         let id = w.id.clone();
         let title = w.name.clone();
@@ -859,6 +863,7 @@ fn skill(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx) -> D
                     let path = s.route("", "");
                     move |t, _, _| t.visit(path.clone())
                 })
+                .h(px(20.))
                 .child(ui::rows::tracked(
                     "← SKILLS",
                     9.,
@@ -1292,12 +1297,7 @@ fn import_form(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx
     let field = t.field("Repository URL", "", 1, p, cx);
     let scope = s.clone();
     let team = !s.team.is_empty();
-    let url = if team {
-        team_ui::field(field, 1, p, cx)
-    } else {
-        workspace_form::placeholder(field, "https://github.com/obra/superpowers", p, cx)
-            .id("personal-import-url")
-    };
+    let url = team_ui::field(field, 1, p, cx);
     let mut panel = column()
         .gap(px(6.))
         .when(!team && !t.work.compact, |d| {
@@ -1326,7 +1326,8 @@ fn import_form(t: &mut Desktop, s: &Scope, data: &Value, p: Palette, cx: &mut Cx
                     move |t, _, cx| request_import(t, &scope, None, cx),
                 )
                 .h(px(36.))
-                .when(team, |d| d.min_w(px(85.))),
+                .min_w(px(85.))
+                .rounded(px(4.)),
             ),
         )
         .child(hint(
@@ -2135,7 +2136,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
     let shared = list(&data["team"], "skills");
     let has_team = !list(&data["team"], "teamWorkspaces").is_empty();
     if has_team {
-        d=d.child(column().gap(px(4.)).px(px(4.)).child(caps("Team skills",p.muted)).child(hint("Skills the team owns. Turn one on for this workspace's agents to see and improve it.",p)));
+        d=d.child(column().gap(px(4.)).px(px(4.)).mb(px(-12.)).child(caps("Team skills",p.muted)).child(hint("Skills the team owns. Turn one on for this workspace's agents to see and improve it.",p)));
         if shared.is_empty() {
             d = d.child(hint("No team skills yet.", p))
         }
@@ -2174,11 +2175,13 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
         let mut item = column()
             .id(format!("team-{}", string(skill, "id")))
             .py(px(12.))
-            .gap(px(6.))
+            .gap(px(4.))
             .border_t_1()
+            .border_b_1()
             .border_color(rgb(p.line))
             .child(
                 row()
+                    .items_start()
                     .gap(px(12.))
                     .child(
                         column()
@@ -2189,11 +2192,20 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                                 row()
                                     .gap(px(8.))
                                     .child(
-                                        text(name.clone(), 12., 16., p.ink)
-                                            .font_family(ui::fonts::system_mono())
-                                            .font_weight(FontWeight::BOLD)
-                                            .min_w_0()
-                                            .truncate(),
+                                        text(
+                                            name.clone(),
+                                            12.,
+                                            16.,
+                                            if skill["clash"] == true {
+                                                p.muted
+                                            } else {
+                                                p.ink
+                                            },
+                                        )
+                                        .font_family(ui::fonts::system_mono())
+                                        .font_weight(FontWeight::BOLD)
+                                        .min_w_0()
+                                        .truncate(),
                                     )
                                     .child(
                                         text(
@@ -2218,20 +2230,40 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                             .text_color(rgb(0xd97706)),
                     )
                     .when(on, |d| {
-                        d.child(chip("Use the team’s", false, p, cx, move |t, _, cx| {
-                            t.save(
-                                call!(
-                                    r::patch_workspaces_id_skills_name(
-                                        &ws,
-                                        &name,
-                                        &Default::default()
-                                    )
-                                    .json(&json!({"enabled":false}))
-                                ),
-                                saved,
+                        d.child(
+                            button(
+                                format!("use-team-{name}"),
+                                "Use the team's instead",
+                                p,
                                 cx,
+                                move |t, _, cx| {
+                                    t.save(
+                                        call!(
+                                            r::patch_workspaces_id_skills_name(
+                                                &ws,
+                                                &name,
+                                                &Default::default()
+                                            )
+                                            .json(&json!({"enabled":false}))
+                                        ),
+                                        saved,
+                                        cx,
+                                    )
+                                },
                             )
-                        }))
+                            .px(px(10.))
+                            .h(px(23.))
+                            .border_1()
+                            .border_color(rgb(0xfbbf24))
+                            .rounded(px(8.))
+                            .child(ui::rows::tracked(
+                                "USE THE TEAM'S INSTEAD",
+                                9.,
+                                0.9,
+                                if t.dark { 0xfbbf24 } else { 0xb45309 },
+                                FontWeight::BLACK,
+                            )),
+                        )
                     }),
             );
         }

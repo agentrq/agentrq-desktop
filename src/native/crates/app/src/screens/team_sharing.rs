@@ -111,7 +111,25 @@ fn switch(
         }
     });
     Toggle::Switch
-        .render(id, label, checked, p, move |_, w, cx| click(&(), w, cx))
+        .render(id, "", checked, p, move |_, w, cx| click(&(), w, cx))
+        .gap_0()
+        .min_h(px(24.))
+        .when(!label.is_empty(), |d| {
+            d.child(
+                text(
+                    label.to_owned(),
+                    13.,
+                    20.,
+                    if p.stage == ui::theme::DARK.stage {
+                        0xd4d4d8
+                    } else {
+                        0x364153
+                    },
+                )
+                .ml(px(12.))
+                .font_weight(FontWeight::SEMIBOLD),
+            )
+        })
         .aria_label(aria)
         .justify_start()
         .when(disabled, |d| {
@@ -244,8 +262,8 @@ pub(super) fn render(
                 )
             };
             let mut reads = column()
-                .gap(px(8.))
-                .child(section_title("Teammates can read", p).ml(px(0.)).mb(px(4.)));
+                .gap(px(12.))
+                .child(section_title("Teammates can read", p).ml(px(0.)));
             for (key, label) in READS {
                 reads = reads.child(part(
                     key,
@@ -256,8 +274,8 @@ pub(super) fn render(
                 ))
             }
             let mut uses = column()
-                .gap(px(8.))
-                .child(section_title("This workspace uses",p).ml(px(0.)).mb(px(4.)))
+                .gap(px(12.))
+                .child(section_title("This workspace uses",p).ml(px(0.)))
                 .child(part(
                     OPT_IN,
                     "Auto opt-in to team skills",
@@ -268,7 +286,7 @@ pub(super) fn render(
                 .child(hint(
                     "New team skills are turned on in this workspace. Skills you turn off stay off.",
                     p,
-                ));
+                ).ml(px(56.)).mt(px(-8.)).whitespace_normal());
             for (key, label, text) in TEXTS {
                 let taken = taken_by(shares, share, key);
                 uses = uses.child(part(
@@ -290,7 +308,7 @@ pub(super) fn render(
                     .flex()
                     .items_start()
                     .when(t.work.narrow, |d| d.flex_col())
-                    .gap(px(16.))
+                    .gap(px(24.))
                     .px(px(16.))
                     .py(px(16.))
                     .border_t_1()

@@ -300,7 +300,7 @@ fn commit(t: &mut Desktop, id: String, base: Value, draft: Value, cx: &mut Cx) {
 fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &Cx) -> Div {
     let mut line = actions()
         .justify_end()
-        .px(px(if t.work.compact { 16. } else { 20. }))
+        .px(px(16.))
         .py(px(12.))
         .border_t_1()
         .border_color(rgb(if t.dark { p.line } else { 0xf3f4f6 }))
@@ -309,7 +309,7 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
         } else {
             rgba(0xf9fafb99)
         })
-        .gap(px(12.))
+        .gap(px(if t.work.compact { 8. } else { 12. }))
         .when(t.work.compact, |d| d.flex_col_reverse().items_stretch());
     if let Some(conflicts) = t
         .work
@@ -360,7 +360,13 @@ fn save_row(t: &Desktop, id: &str, base: Value, draft: Value, p: Palette, cx: &C
                 .justify_center()
                 .h(px(38.))
                 .px(px(16.))
-                .child(caps("Cancel", p.quiet)),
+                .child(ui::rows::tracked(
+                    "CANCEL",
+                    11.,
+                    1.1,
+                    if t.dark { 0xd4d4d8 } else { 0x4a5565 },
+                    FontWeight::BLACK,
+                )),
         )
         .child(
             button(
@@ -577,14 +583,19 @@ fn general(t: &mut Desktop, base: &Value, fork: bool, p: Palette, cx: &mut Cx) -
                     .gap_y(px(0.))
                     .when(key == "description", |d| d.mt(px(6.)))
                     .id(format!("team-text-{key}"))
-                    .child(hint(
-                        format!(
-                            "Its agent gets the {kind} of {} in {} instead.",
-                            string(team, "name"),
-                            string(team, "teamName")
-                        ),
-                        p,
-                    ))
+                    .child(
+                        hint(
+                            format!(
+                                "Its agent gets the {kind} of {} in {} instead.",
+                                string(team, "name"),
+                                string(team, "teamName")
+                            ),
+                            p,
+                        )
+                        .max_w_full()
+                        .min_w_0()
+                        .whitespace_normal(),
+                    )
                     .child(
                         button(
                             format!("copy-team-{key}"),
@@ -869,25 +880,27 @@ fn silence_toasts(t: &mut Desktop, id: &str, p: Palette, cx: &mut Cx) -> Div {
         "Silence for",
         choices,
         picked,
-        ui::forms::SegmentStyle::Default,
+        ui::forms::SegmentStyle::Stretch,
         p,
         choose,
     ))
-    .child(actions().child(chip("Silence", false, p, cx, move |t, _, _| {
+    .child(actions().child(Action::Primary.render("silence", "Silence", p, false, cx.listener(move |t, _, _, cx| {
         let kinds = notices::kinds()
             .map(|k| k.0)
             .filter(|kind| t.work.enabled(&format!("silence-{kind}"), true))
             .collect::<Vec<_>>();
         if kinds.is_empty() {
             t.work.error = "Select at least one notification type.".into();
+            cx.notify();
             return;
         }
         t.dispatch(Command::Device(notices::silence(
             &t.profile,
             &workspace,
             Some((minutes, kinds)),
-        )))
-    })))
+        )));
+        cx.notify()
+    }))))
     .child(hint(
         "Holds back this workspace's pop-ups on this device for the time picked. Email, push and Slack are not affected.",
         p,
@@ -1353,6 +1366,7 @@ fn settings(t: &mut Desktop, id: &str, tab: &str, data: &Value, p: Palette, cx: 
     let pad = if t.work.compact { 16. } else { 32. };
     body.child(
         save_row(t, id, base, draft, p, cx)
+            .when(tab == "automations", |d| d.mt(px(16.)))
             .mx(px(-pad))
             .mb(px(-pad)),
     )
@@ -2041,10 +2055,8 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             .mr(px(-4.))
             .child(icon(SEARCH, 14., p.quiet)),
         );
-    } else if !t.work.stack {
-        if page != "Settings" {
-            tools = tools.child(search_hint(p));
-        }
+    } else if t.work.show_search_hint {
+        tools = tools.child(search_hint(p));
     }
     let mut views = bar(p);
     for (k, svg) in task_list::VIEWS {
