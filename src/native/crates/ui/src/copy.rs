@@ -30,7 +30,7 @@ pub struct CopyButton {
     caption: Option<String>,
     form: Option<Palette>,
     color: u32,
-    inline: Option<f32>,
+    inline: Option<(f32, Pixels)>,
     markdown: bool,
     hover: u32,
     glyph: Option<f32>,
@@ -77,6 +77,11 @@ pub fn button(
         then: None,
     }
 }
+/// Side of the inline hit target, independent of the painted icon.
+pub fn inline_size(em: f32) -> Pixels {
+    px(1.15 * em)
+}
+
 impl CopyButton {
     /// Show a label beside the copy icon.
     pub fn caption(mut self, label: impl Into<String>) -> Self {
@@ -113,11 +118,11 @@ impl CopyButton {
         self.markdown = true;
         self
     }
-    /// Fit the copy control into a line of text.
-    pub fn inline(mut self, em: f32, dark: bool) -> Self {
-        self.inline = Some(if dark { 0.12 } else { 0.06 });
+    /// Fit the copy control into a line. `middle` is the x-height center from the button top.
+    pub fn inline(mut self, em: f32, dark: bool, middle: Pixels) -> Self {
+        self.inline = Some((if dark { 0.12 } else { 0.06 }, middle));
         self.hover = if dark { 0xffffff } else { 0 };
-        self.markdown().icon_size(0.95 * em).size(px(1.15 * em))
+        self.markdown().icon_size(0.95 * em).size(inline_size(em))
     }
 }
 
@@ -145,12 +150,12 @@ impl RenderOnce for CopyButton {
             .tooltip(crate::tooltip::title(label.clone()))
             .child(crate::motion::feedback(
                 self.hover,
-                self.inline.unwrap_or(1.),
+                self.inline.map_or(1., |(alpha, _)| alpha),
                 4.,
             ))
             .focus_visible(move |s| {
                 let s = rows::focus_ring(s.opacity(1.));
-                if let Some(a) = self.inline {
+                if let Some((a, _)) = self.inline {
                     s.bg(rgb(self.hover).alpha(a))
                 } else {
                     s
@@ -180,16 +185,28 @@ impl RenderOnce for CopyButton {
                 cx.stop_propagation();
             })
             .when(self.form.is_none() || copied, |b| {
-                b.child(icon(
-                    match (self.markdown, copied) {
-                        (true, true) => INLINE_COPIED,
-                        (true, false) => INLINE_COPY,
-                        (false, true) => COPIED,
-                        (false, false) => COPY,
-                    },
-                    self.glyph.unwrap_or(12.),
-                    self.color,
-                ))
+                let glyph = self.glyph.unwrap_or(12.);
+                b.child(
+                    icon(
+                        match (self.markdown, copied) {
+                            (true, true) => INLINE_COPIED,
+                            (true, false) => INLINE_COPY,
+                            (false, true) => COPIED,
+                            (false, false) => COPY,
+                        },
+                        glyph,
+                        self.color,
+                    )
+                    .when_some(self.inline, |svg, (_, middle)| {
+                        // Copy spans y=3..20 in a 24-unit viewBox. Center its ink,
+                        // leaving the button and its hover and focus rings untouched.
+                        let side = w.pixel_snap(px(glyph));
+                        let center = if copied { 11.75 } else { 11.5 };
+                        svg.absolute()
+                            .top(w.pixel_snap(middle - side * (center / 24.)))
+                            .debug_selector(|| "inline-copy-icon".into())
+                    }),
+                )
             });
         if let Some(p) = self.form {
             button = button.child(
