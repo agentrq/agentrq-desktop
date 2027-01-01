@@ -25,6 +25,14 @@ pub(crate) enum Change {
     Deliver(String),
     Elicit(String, String, Option<Value>),
 }
+pub(super) async fn move_to(api: &Api, k: &Key, dest: &str) -> Result<()> {
+    r::patch_workspaces_id_tasks_task_id_workspace(&k.space, &k.id, &Default::default())
+        .json(&json!({"workspace":{"value":dest}}))
+        .send(api)
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn submit(api: &Api, k: &Key, change: Change) -> Result<Option<String>> {
     let (s, id) = (&k.space, &k.id);
     match change {

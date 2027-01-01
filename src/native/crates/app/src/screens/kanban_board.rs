@@ -344,7 +344,7 @@ async fn start_in_fork(
     // Only progress is optional. Closing the popup drops the receiver, but
     // the move and launch still need to finish and report their result.
     let _ = tx.send("Moving…").await;
-    if let Err(e) = move_to(&api, &k, &fork).await {
+    if let Err(e) = actions::move_to(&api, &k, &fork).await {
         return Ok((fork, Err(("move the task into the fork", e))));
     }
     let _ = tx.send("Starting…").await;
@@ -354,13 +354,6 @@ async fn start_in_fork(
         .map(|r| r.session.and_then(|s| s.id))
         .map_err(|e| ("start the agent in the fork", e));
     Ok((fork, result))
-}
-async fn move_to(api: &Api, k: &Key, dest: &str) -> Result<()> {
-    r::patch_workspaces_id_tasks_task_id_workspace(&k.space, &k.id, &Default::default())
-        .json(&json!({"workspace":{"value":dest}}))
-        .send(api)
-        .await?;
-    Ok(())
 }
 async fn change(api: &Api, k: &Key, action: Change) -> Result<()> {
     let (s, id) = (&k.space, &k.id);
@@ -380,7 +373,7 @@ async fn change(api: &Api, k: &Key, action: Change) -> Result<()> {
             }
         }
         #[cfg(test)]
-        Change::Move(dest) => move_to(api, k, &dest).await?,
+        Change::Move(dest) => actions::move_to(api, k, &dest).await?,
         Change::Proposal(true) => {
             r::patch_workspaces_id_tasks_task_id_assignee(s, id, &Default::default())
                 .json(&json!({"assignee":{"value":"agent"}}))
