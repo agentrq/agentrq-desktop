@@ -1052,6 +1052,12 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
                 .size(px(if small { 8. } else { 10. }))
                 .rounded_full()
                 .bg(rgb(color))
+                .when(space.connected, |d| {
+                    d.shadow(vec![
+                        gpui::BoxShadow::new(px(0.), px(0.), rgba((color << 8) | 0x66).into())
+                            .blur_radius(px(3.)),
+                    ])
+                })
                 .id("settings-agent-status")
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(status.into(), p)).into()),
         )
@@ -1085,6 +1091,8 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             .border_1()
             .border_color(rgb(p.line))
             .bg(rgb(p.stage))
+            .rounded(px(8.))
+            .mr(px(-4.))
             .child(icon(SEARCH, 14., p.quiet)),
         );
     } else if !t.work.stack {
@@ -1129,6 +1137,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
             .justify_center()
             .border_1()
             .border_color(rgb(p.line))
+            .rounded(px(8.))
             .child(icon(ui::icons::FILTERS, 14., p.quiet)),
         )
     }
@@ -1168,6 +1177,7 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
                 .border_1()
                 .border_color(rgb(p.line))
                 .bg(rgb(p.stage))
+                .rounded(px(8.))
                 .shadow(ui::theme::shadow_sm())
                 .child(icon(svg, 14., p.quiet)),
         )
@@ -1184,11 +1194,19 @@ pub(super) fn header(t: &Desktop, id: &str, page: &str, p: Palette, small: bool,
         )
         .gap(px(8.))
         .h(px(32.))
-        .px(px(if t.work.compact { 11. } else { 12. }))
-        .bg(rgb(p.ink))
+        .px(px(12.))
+        .rounded(px(4.))
+        .shadow(ui::theme::shadow_sm())
+        .bg(rgb(if t.dark { 0xffffff } else { p.ink }))
         .child(icon(ui::icons::ADD, 14., p.stage))
         .when(!t.work.compact, |d| {
-            d.child(text("NEW TASK", 10., 14., p.stage).font_weight(FontWeight::BOLD))
+            d.child(ui::rows::tracked(
+                "NEW TASK",
+                10.,
+                1.,
+                p.stage,
+                FontWeight::BOLD,
+            ))
         }),
     );
     let mut header = div()
@@ -1304,8 +1322,17 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
             .gap(px(12.))
             .rounded(px(4.))
             .when(selected, |d| {
+                let mut shadows = ui::theme::shadow_lg();
+                for shadow in &mut shadows {
+                    shadow.color = rgba(if k == "danger" {
+                        0xfb2c3633
+                    } else {
+                        0x0000000d
+                    })
+                    .into();
+                }
                 d.bg(rgb(if k == "danger" { 0xe7000b } else { p.ink }))
-                    .shadow(ui::theme::shadow_sm())
+                    .shadow(shadows)
             })
             .child(icon(svg, 16., color))
             .child(ui::rows::tracked(
