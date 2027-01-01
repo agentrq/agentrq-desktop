@@ -808,23 +808,29 @@ impl Desktop {
                 view.palette = p;
                 view.media = media_names(m);
                 audio::attach(view, &key, m, cx);
-                view.clock24 = cx.try_global::<AccountClock>().copied()
-                    .unwrap_or_else(|| AccountClock::new("browser")).0;
+                view.clock24 = cx
+                    .try_global::<AccountClock>()
+                    .copied()
+                    .unwrap_or_else(|| AccountClock::new("browser"))
+                    .0;
                 let fold = format!("pinned:{}", m.id);
                 let collapsed = thread.chat.collapsed.contains(&fold);
+                // Folded it keeps the title and bar; open it takes up to 45%
+                // of the window, and scrolls past that.
                 let limit = ui::motion::transition(
                     fold.clone(),
-                    if collapsed { 92. } else { 210. },
+                    if collapsed {
+                        72.
+                    } else {
+                        ui::scale::units(w.viewport_size().height) * 0.45
+                    },
                     ui::motion::FADE,
                     w,
                     cx,
                 );
                 pinned = Some(
                     column()
-                        .id("pinned-card")
                         .mx(px(pad))
-                        .max_h(px(limit))
-                        .overflow_hidden()
                         .child(
                             row()
                                 .gap(px(10.))
@@ -840,7 +846,17 @@ impl Desktop {
                                 ))
                                 .child(card_button(&key, i, &m.id, true, "Unpin", p, cx)),
                         )
-                        .child(card.view(view, w, cx)),
+                        .child(
+                            div()
+                                .id("pinned-card")
+                                .max_h(px(limit))
+                                .when_else(
+                                    collapsed,
+                                    |d| d.overflow_hidden(),
+                                    |d| d.overflow_y_scroll(),
+                                )
+                                .child(card.view(view, w, cx)),
+                        ),
                 );
             }
         }
@@ -1558,8 +1574,11 @@ impl Desktop {
             } else if let Some(card) = &m.card {
                 view.media = media_names(m);
                 audio::attach(view, key, m, cx);
-                view.clock24 = cx.try_global::<AccountClock>().copied()
-                    .unwrap_or_else(|| AccountClock::new("browser")).0;
+                view.clock24 = cx
+                    .try_global::<AccountClock>()
+                    .copied()
+                    .unwrap_or_else(|| AccountClock::new("browser"))
+                    .0;
                 block.child(
                     div()
                         .when(thread.chat.collapsed.contains(&m.id), |d| {

@@ -918,7 +918,7 @@ impl Desktop {
                     );
                     if status == "pending"
                         && this.team().is_empty()
-                        && (task.proposal || task.permission.is_some())
+                        && answers_here(&this.board, task)
                     {
                         section =
                             section.child(answer_row(task, task.key.path("/tasks/pending"), p, cx))
@@ -1097,6 +1097,27 @@ fn only_waitable_tasks_show_blockers() {
     assert!(blocker_hint(&t).unwrap().contains("2 tasks"));
     t.status = "completed".into();
     assert_eq!(blocker_hint(&t), None);
+}
+
+/// Whether a row takes the answer itself. One to an agent that is away would
+/// not reach it.
+fn answers_here(board: &Board, task: &Task) -> bool {
+    (task.proposal || task.permission.is_some())
+        && board.space(&task.key.space).is_some_and(|w| w.connected)
+}
+#[test]
+fn rows_answer_only_for_an_agent_that_is_there() {
+    let mut board = Board::demo();
+    board.spaces[0].connected = true;
+    let mut task = board.tasks[0].clone();
+    task.key.space = board.spaces[0].id.clone();
+    task.proposal = false;
+    task.permission = None;
+    assert!(!answers_here(&board, &task));
+    task.proposal = true;
+    assert!(answers_here(&board, &task));
+    board.spaces[0].connected = false;
+    assert!(!answers_here(&board, &task));
 }
 
 pub(super) fn answer_row(task: &Task, path: String, p: Palette, cx: &Context<Desktop>) -> Div {
