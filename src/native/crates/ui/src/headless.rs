@@ -27,6 +27,9 @@ pub fn context() -> HeadlessAppContext {
 }
 
 /// Draw the settled window at its current scale and save an RGBA PNG.
+///
+/// # Errors
+/// Returns an error if the window closed, capture failed, or the PNG could not be written.
 pub fn save(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -34,8 +37,10 @@ pub fn save(
 ) -> std::io::Result<()> {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
-        .unwrap();
-    let image = cx.capture_screenshot(window).unwrap();
+        .map_err(std::io::Error::other)?;
+    let image = cx
+        .capture_screenshot(window)
+        .map_err(std::io::Error::other)?;
     let mut png = png::Encoder::new(
         BufWriter::new(File::create(path)?),
         image.width(),
@@ -44,4 +49,29 @@ pub fn save(
     png.set_color(png::ColorType::Rgba);
     png.write_header()?.write_image_data(&image)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext, Empty, px, size};
+
+    #[test]
+    fn save_reports_an_unavailable_renderer_and_a_closed_window() {
+        let mut cx = HeadlessAppContext::new(gpui_platform::current_platform(true).text_system());
+        let window = cx
+            .open_window(size(px(32.), px(32.)), |_, cx| cx.new(|_| Empty))
+            .unwrap()
+            .into();
+        assert_eq!(
+            save(&mut cx, window, "").unwrap_err().kind(),
+            std::io::ErrorKind::Other
+        );
+        cx.update_window(window, |_, w, _| w.remove_window())
+            .unwrap();
+        assert_eq!(
+            save(&mut cx, window, "").unwrap_err().kind(),
+            std::io::ErrorKind::Other
+        );
+    }
 }
