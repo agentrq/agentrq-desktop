@@ -1334,11 +1334,13 @@ version = "1.0.0"
 dependencies = [
  "chrono",
  "gpui",
+ "percent-encoding",
  "pulldown-cmark",
  "regex",
  "serde_json",
  "syntect",
  "ui",
+ "url",
 ]
 
 [[package]]

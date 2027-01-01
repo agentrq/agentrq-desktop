@@ -321,7 +321,7 @@ impl Terminal {
             && (clip || k.modifiers.control && self.selection.is_some_and(|(a, b)| a != b))
         {
             if let Some(pair) = self.selection.take() {
-                cx.write_to_clipboard(ClipboardItem::new_string(selected(&self.frame, pair)));
+                ui::copy::write(selected(&self.frame, pair), cx);
                 cx.notify()
             }
             return;
@@ -648,6 +648,24 @@ impl Render for Terminal {
                             .font_weight(FontWeight::BLACK)
                             .child(status),
                     )
+                    .when_some(self.selection.filter(|(a, b)| a != b), |d, pair| {
+                        let p = if dark {
+                            ui::theme::DARK
+                        } else {
+                            ui::theme::LIGHT
+                        };
+                        d.child(
+                            ui::copy::button(
+                                "copy-selection",
+                                "Copy selection",
+                                selected(&self.frame, pair),
+                                p,
+                            )
+                            .size(px(22.))
+                            .ml(px(8.))
+                            .ink(label),
+                        )
+                    })
                     .when(!self.frame.viewers.is_empty(), |d| {
                         d.child(
                             div()

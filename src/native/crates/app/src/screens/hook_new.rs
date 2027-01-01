@@ -55,6 +55,7 @@ impl Ops {
             (editor, false)
         });
         let show = *reveal;
+        let editor = editor.clone();
         editor.update(cx, |e, _| {
             e.palette = self.p;
             e.masked = !show;
@@ -104,13 +105,11 @@ impl Ops {
                         *reveal = true;
                     }),
                 )
-                .child(
-                    self.action(format!("copy-{key}"), "Copy", cx, move |o, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            o.secrets[&key].0.read(cx).value().to_owned(),
-                        ))
-                    }),
-                )
+                .child(self.copy(
+                    &format!("copy-{key}"),
+                    editor.read(cx).value().to_owned(),
+                    cx,
+                ))
         }
         col()
             .gap(px(4.))
@@ -374,13 +373,18 @@ impl Ops {
                     .font_weight(FontWeight::NORMAL),
             )
     }
-    pub(super) fn copy(&self, key: &str, value: String, cx: &Cx) -> Row {
-        self.action(
-            key,
-            if key == "copy" { "COPY URL" } else { "Copy" },
-            cx,
-            move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(value.clone())),
-        )
+    pub(super) fn copy(&self, key: &str, value: String, _cx: &Cx) -> ui::copy::CopyButton {
+        let label = if key == "copy" { "COPY URL" } else { "Copy" };
+        let mut p = self.p;
+        if key == "copy" {
+            p.hover = p.ink;
+        }
+        ui::copy::button(key.to_owned(), label, value, p)
+            .caption(label)
+            .ink(if key == "copy" { p.stage } else { p.quiet })
+            .px(px(8.))
+            .h(px(32.))
+            .font_weight(FontWeight::SEMIBOLD)
     }
 }
 pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {

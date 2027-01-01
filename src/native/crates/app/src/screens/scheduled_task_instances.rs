@@ -381,9 +381,13 @@ pub(super) fn render(t: &mut Desktop, p: Palette, small: bool, cx: &mut Cx) -> D
                             .child(chip("MD", !raw, p, cx, move |t, _, _| {
                                 t.work.set("raw", if raw { "" } else { "yes" })
                             }))
-                            .child(chip("Copy raw text", false, p, cx, move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
-                            }))
+                            .child(
+                                ui::copy::button("copy-raw", "Copy raw text", body.clone(), p)
+                                    .caption("Copy raw text")
+                                    .h(px(27.))
+                                    .px(px(10.))
+                                    .text_size(px(11.)),
+                            )
                             .child(chip("Collapse", false, p, cx, |t, _, _| {
                                 t.work.set("show", "")
                             })),

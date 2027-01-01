@@ -123,9 +123,17 @@ impl Panel {
             return bar
                 .child(div().flex_1().truncate().child(file.name.clone()))
                 .when_some(file.public_link.clone(), |bar, url| {
-                    bar.child(text_action("Copy link", p).on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))
-                    }))
+                    bar.child(
+                        ui::copy::button("copy-link", "Copy link", url, p)
+                            .caption("Copy link")
+                            .px(px(12.))
+                            .py(px(6.))
+                            .rounded(px(6.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .border_1()
+                            .border_color(rgb(p.line)),
+                    )
                 })
                 .child(
                     text_action(

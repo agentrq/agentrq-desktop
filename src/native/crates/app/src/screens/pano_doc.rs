@@ -1139,23 +1139,28 @@ impl Desktop {
             page = page.child(text(error, 12., 18., 0xe7000b));
             if conflict {
                 let note = id.to_string();
-                page =
-                    page.child(
-                        row()
-                            .gap(px(8.))
-                            .child(chip("copy", "Copy draft", p, cx, move |t, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    t.pages.notes.value(&note, "Write in markdown", cx),
-                                ))
-                            }))
-                            .child(chip("reload", "Load latest", p, cx, |t, _, _| {
-                                let a = t.article();
-                                a.initialized = false;
-                                a.editing = false;
-                                a.revision = None;
-                                a.conflict = false;
-                            })),
-                    )
+                page = page.child(
+                    row()
+                        .gap(px(8.))
+                        .child(
+                            ui::copy::button(
+                                "copy",
+                                "Copy draft",
+                                self.pages.notes.value(&note, "Write in markdown", cx),
+                                p,
+                            )
+                            .caption("Copy draft")
+                            .px(px(10.))
+                            .h(px(27.)),
+                        )
+                        .child(chip("reload", "Load latest", p, cx, |t, _, _| {
+                            let a = t.article();
+                            a.initialized = false;
+                            a.editing = false;
+                            a.revision = None;
+                            a.conflict = false;
+                        })),
+                )
             } else if !editing {
                 page = page.child(chip("retry", "Retry", p, cx, |t, _, cx| {
                     if t.article().pending.is_empty() {
@@ -1800,11 +1805,10 @@ impl Desktop {
             .when(!wide, |s| s.w_full())
             .child(
                 row().child(text("Id", 12., 16., p.muted).w(px(58.))).child(
-                    button("copy-id", "Copy note ID", p, cx, {
-                        let id = id.clone();
-                        move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))
-                    })
-                    .child(text(id.clone(), 12., 16., p.button)),
+                    ui::copy::button("copy-id", "Copy note ID", id.clone(), p)
+                        .caption(id.clone())
+                        .text_size(px(12.))
+                        .text_color(rgb(p.button)),
                 ),
             )
             .child(

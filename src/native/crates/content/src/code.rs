@@ -164,7 +164,7 @@ impl Page<'_> {
         let modes = v.raw.clone();
         let show_raw = modes.borrow().contains(&i);
         let line = formatted.filter(|_| !show_raw).unwrap_or(raw);
-        let copy = line.text.clone();
+        let copy = raw.text.clone();
         let numbers = (1..=line.text.lines().count())
             .map(|n| n.to_string())
             .collect::<Vec<_>>()
@@ -202,9 +202,15 @@ impl Page<'_> {
                 },
             ))
         }
-        actions = actions.child(v.button(("copy", i), "Copy", move |_, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-        }));
+        actions = actions.child(
+            ui::copy::button(("copy", i), "Copy code", copy, p)
+                .caption("Copy")
+                .px(px(7.))
+                .py(px(5.))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(rgb(p.quiet)),
+        );
         div()
             .w_full()
             .rounded(px(12.))

@@ -364,7 +364,6 @@ pub struct Trace {
     pub measuring: bool,
     pub view: Option<content::View>,
     pub doc: Option<content::Document>,
-    pub copied: bool,
     pub map_origin: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     pub message_len: usize,
 }
@@ -391,7 +390,6 @@ impl Trace {
                 "Content"
             };
             self.expanded = false;
-            self.copied = false;
             self.view = None;
             self.doc = None;
             self.details.set_offset(Default::default());

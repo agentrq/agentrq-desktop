@@ -109,6 +109,30 @@ impl View {
         }
     }
 }
+fn copy_target(link: &str) -> String {
+    if let Some((scheme, name)) = link.split_once(':') {
+        if scheme.eq_ignore_ascii_case("memory") {
+            return name.trim_start_matches('/').trim().to_lowercase();
+        }
+        if scheme.eq_ignore_ascii_case("file")
+            && let Ok(url) = url::Url::parse(link)
+            && url.host_str().is_none_or(|host| host == "localhost")
+        {
+            let path = percent_encoding::percent_decode_str(url.path())
+                .decode_utf8()
+                .unwrap_or_else(|_| url.path().into());
+            // A drive letter gets a leading slash in a file URL on every platform.
+            if let [b'/', drive, b':', ..] = path.as_bytes()
+                && drive.is_ascii_alphabetic()
+            {
+                return path[1..].to_owned();
+            }
+            return path.into_owned();
+        }
+    }
+    link.to_owned()
+}
+
 struct Page<'a> {
     view: &'a View,
     /// The selection, when it is in this document.
@@ -124,7 +148,7 @@ impl Page<'_> {
         }
         let offset = self.plain.len();
         let mut display = String::new();
-        let mut icons = vec![];
+        let mut targets = vec![];
         let sel = self.selected.clone();
         let mut runs = vec![];
         let mut links = vec![];
@@ -140,7 +164,10 @@ impl Page<'_> {
             }
             if let Some(link) = &s.link {
                 links.push(start..display.len());
-                urls.push((false, link.clone()))
+                urls.push(link.clone());
+                if idx == 0 || line.runs[idx - 1].1.link.as_ref() != Some(link) {
+                    targets.push((start, false, link.clone()));
+                }
             }
             let mut x = offset + start;
             let end = offset + display.len();
@@ -177,19 +204,18 @@ impl Page<'_> {
             }
             let last_link = s.link.is_some()
                 && line.runs.get(idx + 1).and_then(|r| r.1.link.as_ref()) != s.link.as_ref();
-            if last_link || s.inline {
+            if last_link
+                || (s.inline && s.link.is_none() && !line.text[r.clone()].trim().is_empty())
+            {
                 let at = display.len();
                 // Reserve a nonbreaking inline box. Exclude this range from clipboard text.
                 display.push_str("\u{a0}\u{2003}\u{2009}");
-                icons.push(at);
                 self.controls.push(offset + at..offset + display.len());
-                links.push(at..display.len());
-                urls.push((
-                    true,
-                    s.link
-                        .clone()
-                        .unwrap_or_else(|| line.text[r.clone()].into()),
-                ));
+                let value = s
+                    .link
+                    .as_ref()
+                    .map_or_else(|| line.text[r.clone()].to_owned(), |link| copy_target(link));
+                targets.push((at, true, value));
                 runs.push(TextRun {
                     len: display.len() - at,
                     font: self.view.run_font(false, 400),
@@ -204,100 +230,81 @@ impl Page<'_> {
         let text = StyledText::new(display).with_runs(runs);
         let layout = text.layout().clone();
         self.layouts.push((offset, layout.clone()));
-        if links.is_empty() {
+        if targets.is_empty() {
             return text.into_any_element();
         }
         let send = self.view.send.clone();
-        // Inline runs share one text layout. Keep selection and pointer hit
-        // testing there, and expose the equivalent named keyboard targets.
-        let keyboard = urls
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(i, (copy, url))| {
-                let send = send.clone();
-                let label = if copy {
-                    format!("Copy {url}")
-                } else {
-                    format!("Open {url}")
-                };
-                ui::scale::target(div(), ("inline-action", offset + links[i].start))
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .max_w_full()
-                    .truncate()
-                    .role(if copy { Role::Button } else { Role::Link })
-                    .aria_label(label.clone())
-                    .focusable()
-                    .tab_stop(true)
-                    .bg(rgb(self.view.palette.stage))
-                    .text_color(rgb(self.view.palette.ink))
-                    .opacity(0.)
-                    .focus_visible(|s| ui::rows::focus_ring(s.opacity(1.)))
-                    .on_key_down(move |e, w, cx| {
-                        if e.keystroke.modifiers == Modifiers::default()
-                            && matches!(e.keystroke.key.as_str(), "enter" | "space")
-                        {
-                            if copy {
-                                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-                            } else {
-                                send(Action::Link(url.clone()), w, cx);
+        let content = if links.is_empty() {
+            text.into_any_element()
+        } else {
+            InteractiveText::new(("link", offset), text)
+                .on_click(links, move |i, w, cx| {
+                    send(Action::Link(urls[i].clone()), w, cx);
+                })
+                .into_any_element()
+        };
+        let mut container = div().relative().child(content);
+        let p = self.view.palette;
+        for (at, copy, value) in targets {
+            let id = ("inline-action", offset + at);
+            if !copy {
+                let send = self.view.send.clone();
+                let label = format!("Open {value}");
+                // No pointer rectangle over the text. Only keyboard focus reveals this label.
+                container = container.child(
+                    ui::scale::target(div(), id)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_0()
+                        .overflow_hidden()
+                        .role(Role::Link)
+                        .aria_label(label.clone())
+                        .focusable()
+                        .tab_stop(true)
+                        .bg(rgb(p.stage))
+                        .text_color(rgb(p.ink))
+                        .focus_visible(|s| ui::rows::focus_ring(s.w_auto().h_auto()))
+                        .on_key_down(move |e, w, cx| {
+                            if e.keystroke.modifiers == Modifiers::default()
+                                && matches!(e.keystroke.key.as_str(), "enter" | "space")
+                            {
+                                send(Action::Link(value.clone()), w, cx);
+                                cx.stop_propagation()
                             }
-                            cx.stop_propagation();
-                        }
-                    })
-                    .child(label)
-            })
-            .collect::<Vec<_>>();
-        let content =
-            InteractiveText::new(("link", offset), text).on_click(links, move |i, w, cx| {
-                if urls[i].0 {
-                    cx.write_to_clipboard(ClipboardItem::new_string(urls[i].1.clone()))
-                } else {
-                    send(Action::Link(urls[i].1.clone()), w, cx)
-                }
-            });
-        div()
-            .relative()
-            .child(content)
-            .child(
+                        })
+                        .child(label),
+                );
+                continue;
+            }
+            // The text is prepainted first, so wrapped positions are final. Lay out a
+            // real button here instead of hit-testing the byte index of a space.
+            let layout = layout.clone();
+            container = container.child(
                 canvas(
-                    |_, _, _| (),
-                    move |_, _, w, _| {
-                        let ink = rgba((color << 8) | 0x66);
-                        for &at in &icons {
-                            if let Some(pt) = layout.position_for_index(at) {
-                                let x = pt.x + px(6.);
-                                let y = pt.y + layout.line_height() * 0.5 - px(5.);
-                                w.paint_quad(
-                                    outline(
-                                        Bounds::new(
-                                            point(x + px(3.), y + px(3.)),
-                                            size(px(7.), px(7.)),
-                                        ),
-                                        ink,
-                                        BorderStyle::Solid,
-                                    )
-                                    .corner_radii(px(1.)),
-                                );
-                                w.paint_quad(fill(
-                                    Bounds::new(point(x, y), size(px(7.), px(1.))),
-                                    ink,
-                                ));
-                                w.paint_quad(fill(
-                                    Bounds::new(point(x, y), size(px(1.), px(7.))),
-                                    ink,
-                                ));
-                            }
+                    move |_, w, cx| {
+                        let pt = layout.position_for_index(at)?;
+                        let pos =
+                            point(pt.x + px(2.), pt.y + (layout.line_height() - px(17.)) * 0.5);
+                        let mut button = ui::copy::button(id, format!("Copy {value}"), value, p)
+                            .ink(color)
+                            .inline()
+                            .into_any_element();
+                        let space = AvailableSpace::Definite(px(17.));
+                        button.prepaint_as_root(pos, size(space, space), w, cx);
+                        Some(button)
+                    },
+                    |_, button, w, cx| {
+                        if let Some(mut button) = button {
+                            button.paint(w, cx)
                         }
                     },
                 )
                 .absolute()
                 .inset_0(),
-            )
-            .children(keyboard)
-            .into_any_element()
+            );
+        }
+        container.into_any_element()
     }
     fn table(&mut self, rows: &[Vec<Line>], i: usize) -> AnyElement {
         let p = self.view.palette;
@@ -338,6 +345,7 @@ impl Page<'_> {
                     .w(relative(1. / n as f32))
                     .min_w_0()
                     .px(px(11.59))
+                    .when(r == 0 && j + 1 == row.len(), |d| d.pr(px(32.)))
                     .py(px(if chat { 6.4 } else { 7.73 }))
                     .border_color(rgb(edge))
                     .when(j > 0, |d| d.border_l_1())
@@ -354,10 +362,26 @@ impl Page<'_> {
             }
             table = table.child(tr)
         }
+        let value = rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| cell.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         div()
-            .id(("table", i))
-            .overflow_x_scroll()
-            .child(table)
+            .relative()
+            .child(div().id(("table", i)).overflow_x_scroll().child(table))
+            .child(
+                ui::copy::button(("copy-table", i), "Copy table", value, p)
+                    .absolute()
+                    .right(px(5.))
+                    .top(px(4.))
+                    .size(px(24.)),
+            )
             .into_any_element()
     }
 }
@@ -565,7 +589,7 @@ impl Document {
                         let s = s.borrow();
                         let t = selected_text(&s.text.plain, s.range(), &s.text.controls);
                         if !t.is_empty() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(t));
+                            ui::copy::write(t, cx);
                             cx.stop_propagation()
                         }
                     }
@@ -627,6 +651,102 @@ mod view_tests {
     };
     use std::rc::Rc;
 
+    #[test]
+    fn link_clipboard_values() {
+        for (link, expected) in [
+            ("file:///tmp/caf%C3%A9%201.md#page", "/tmp/café 1.md"),
+            ("file://localhost/C:/a%20b", "C:/a b"),
+            ("file://remote/name", "file://remote/name"),
+            ("file:///tmp/%FF", "/tmp/%FF"),
+            ("MEMORY://Notes", "notes"),
+            ("memory:Plan", "plan"),
+            ("/workspaces/w0", "/workspaces/w0"),
+            ("https://example.org/?k=2", "https://example.org/?k=2"),
+        ] {
+            assert_eq!(super::copy_target(link), expected)
+        }
+    }
+
+    #[gpui::test]
+    fn copy_button_covers_its_box_and_never_opens_a_link(cx: &mut TestAppContext) {
+        struct Article(View, Document);
+        impl Render for Article {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.1.view(&self.0)
+            }
+        }
+        for (source, expected, plain) in [
+            (
+                "See [notes](https://example.org) now",
+                "https://example.org",
+                "See notes now",
+            ),
+            ("See `café` now", "café", "See café now"),
+            ("| A | B |\n|---|---|\n| x | y |", "A\tB\nx\ty", ""),
+            (
+                "```mermaid\ngraph LR\nA --> B\n```",
+                "graph LR\nA --> B",
+                "",
+            ),
+        ] {
+            let (_, cx) = cx.add_window_view(move |_, cx| {
+                Article(
+                    View::new(
+                        ui::theme::LIGHT,
+                        Rc::new(|_, _, _| panic!("opened link")),
+                        cx,
+                    ),
+                    Document::parse(source),
+                )
+            });
+            cx.simulate_accessibility_activation();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            let b = cx.debug_bounds("copy-button").unwrap();
+            let clipboard = |cx: &gpui::VisualTestContext| {
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .unwrap_or_default()
+            };
+            if !plain.is_empty() {
+                cx.simulate_mouse_down(
+                    point(px(1.), b.center().y),
+                    MouseButton::Left,
+                    Default::default(),
+                );
+                cx.simulate_mouse_move(b.center(), MouseButton::Left, Default::default());
+                let end = point(px(500.), b.center().y);
+                cx.simulate_mouse_move(end, MouseButton::Left, Default::default());
+                cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+                cx.simulate_keystrokes("ctrl-c");
+                assert_eq!(clipboard(cx), plain);
+            }
+            for pt in [
+                b.origin + point(px(1.), px(1.)),
+                b.center(),
+                b.bottom_right() - point(px(1.), px(1.)),
+            ] {
+                cx.update(|_, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()))
+                });
+                cx.simulate_click(pt, Default::default());
+                cx.run_until_parked();
+                assert_eq!(clipboard(cx), expected, "{pt:?}");
+            }
+            let copied = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|w, cx| {
+                    w.draw(cx).clear(cx);
+                    w.debug_a11y_tree_json().unwrap().contains("Copied")
+                })
+            };
+            assert!(copied(cx));
+            cx.cx
+                .dispatcher
+                .advance_clock(std::time::Duration::from_millis(1501));
+            cx.run_until_parked();
+            assert!(!copied(cx));
+        }
+    }
+
     #[gpui::test]
     fn keyboard_opens_and_copies_inline_links(cx: &mut TestAppContext) {
         struct Article(View, Document);
@@ -655,6 +775,9 @@ mod view_tests {
         );
         cx.update(|w, cx| w.focus_next(cx));
         cx.simulate_keystrokes("space");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("space").unwrap(),
+        });
         assert_eq!(
             cx.read_from_clipboard()
                 .and_then(|item| item.text())

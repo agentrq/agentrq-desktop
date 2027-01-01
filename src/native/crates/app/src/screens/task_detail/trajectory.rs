@@ -755,46 +755,6 @@ fn code(value: &str, error: bool, dark: bool, p: Palette) -> Div {
         .border_color(rgb(line))
         .p(px(12.))
 }
-fn copy(
-    key: &Key,
-    raw: &str,
-    copied: bool,
-    p: Palette,
-    cx: &mut Context<Desktop>,
-) -> Stateful<Div> {
-    let value = raw.to_owned();
-    let k = key.clone();
-    button("trace-copy", "Copy raw text", p, cx, move |d, _, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-        if let Some(t) = d.threads.get_mut(&k) {
-            t.trace.copied = true
-        }
-        let k = k.clone();
-        cx.spawn(async move |d, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(1500))
-                .await;
-            let _ = d.update(cx, |d, cx| {
-                if let Some(t) = d.threads.get_mut(&k) {
-                    t.trace.copied = false;
-                    cx.notify()
-                }
-            });
-        })
-        .detach();
-    })
-    .tooltip(ui::tooltip::title("Copy raw text"))
-    .p(px(2.))
-    .child(icon(
-        if copied {
-            r#"<path d="M5 12l5 5L20 7" stroke-width="2"/>"#
-        } else {
-            icons::COPY
-        },
-        10.,
-        p.muted,
-    ))
-}
 fn detail(
     tr: &mut Trace,
     key: &Key,
@@ -967,7 +927,16 @@ fn detail(
                         row()
                             .justify_between()
                             .child(small("Error", 9., if dark { 0xff6467 } else { 0xc10007 }))
-                            .child(copy(key, &e.output, tr.copied, p, cx)),
+                            .child(
+                                ui::copy::button(
+                                    format!("trace-output-{}", e.id),
+                                    "Copy raw text",
+                                    e.output.clone(),
+                                    p,
+                                )
+                                .ink(p.muted)
+                                .size(px(18.)),
+                            ),
                     )
                     .child(code(&plain(s), true, dark, p)),
             );
@@ -1053,7 +1022,18 @@ fn detail(
                 );
             }
         }
-        body = body.child(controls.child(copy(key, raw, tr.copied, p, cx)));
+        body = body.child(
+            controls.child(
+                ui::copy::button(
+                    format!("trace-copy-{}", e.id),
+                    "Copy raw text",
+                    raw.to_owned(),
+                    p,
+                )
+                .ink(p.muted)
+                .size(px(18.)),
+            ),
+        );
         let pretty = parsed
             .as_ref()
             .filter(|_| !raw_mode)

@@ -6,6 +6,7 @@
 pub mod agent_logo;
 pub use agent_logo::agent_logo;
 pub mod controls;
+pub mod copy;
 pub mod fonts;
 pub mod gallery;
 pub mod headless;

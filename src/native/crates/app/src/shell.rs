@@ -9,9 +9,9 @@ use crate::{
     screens::{self, Outlet, Screen},
 };
 use gpui::{
-    ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, PathPromptOptions, Role, ScrollHandle, SharedString, Stateful, Window, div, list,
-    prelude::*, rgb, rgba,
+    Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    PathPromptOptions, Role, ScrollHandle, SharedString, Stateful, Window, div, list, prelude::*,
+    rgb, rgba,
 };
 use std::collections::{HashMap, HashSet};
 use ui::scale::px;
@@ -1893,20 +1893,9 @@ impl Render for Desktop {
                             .child(div().flex_1().truncate().child(name.clone()))
                             .when_some(public_link.clone(), |d, url| {
                                 d.child(
-                                    button(
-                                        "copy-attachment",
-                                        "Copy link",
-                                        p,
-                                        cx,
-                                        move |t, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                url.clone(),
-                                            ));
-                                            t.toast = Some("Copied".into());
-                                        },
-                                    )
-                                    .p(px(8.))
-                                    .child("Copy link"),
+                                    ui::copy::button("copy-attachment", "Copy link", url, p)
+                                        .caption("Copy link")
+                                        .p(px(8.)),
                                 )
                             })
                             .child(

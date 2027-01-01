@@ -557,18 +557,18 @@ fn stamp(board: &Board, id: &str) -> u64 {
 fn menu(task: &Task, p: Palette, cx: &Cx) -> Div {
     let key = &task.key;
     let path = format!("/workspaces/{}/tasks/{}", key.space, key.id);
-    let mut d = actions().child(link("Open", &path, p, cx)).child(chip(
-        "Copy link",
-        false,
-        p,
-        cx,
-        move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(format!(
-                "agentrq://{}",
-                path.trim_start_matches('/')
-            )))
-        },
-    ));
+    let mut d = actions().child(link("Open", &path, p, cx)).child(
+        ui::copy::button(
+            "copy-link",
+            "Copy link",
+            format!("agentrq://{}", path.trim_start_matches('/')),
+            p,
+        )
+        .caption("Copy link")
+        .h(px(27.))
+        .px(px(10.))
+        .text_size(px(11.)),
+    );
     let picked = task.clone();
     d = d.child(chip("More actions", false, p, cx, move |t, _, _| {
         t.selected = picked.key.clone();

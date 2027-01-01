@@ -237,7 +237,7 @@ impl Editor {
             SelectAll => self.select_all(cx),
             Copy | Cut => {
                 if !range.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(self.value()[range].into()));
+                    crate::copy::write(self.value()[range].into(), cx);
                     if cmd == Cut {
                         self.buffer.edit(None, "");
                         self.changed(cx)

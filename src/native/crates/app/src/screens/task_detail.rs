@@ -1195,13 +1195,9 @@ impl Desktop {
         };
         let mut task_box = None;
         if i == 0 {
-            let target = key.clone();
-            let copy = button("copy", "Copy raw text", p, cx, move |this, _, cx| {
-                if let Some(m) = this.threads.get(&target).and_then(|t| t.messages.first()) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(m.text.clone()));
-                }
-            })
-            .child(icon(ui::icons::COPY, 12., p.muted));
+            let copy = ui::copy::button("copy", "Copy raw text", m.text.clone(), p)
+                .ink(p.muted)
+                .size(px(18.));
             if m.files.is_empty()
                 && m.note.is_none()
                 && m.text.len() < 120
@@ -1338,10 +1334,7 @@ impl Desktop {
                     )
                     .child(mode)
                     .child(
-                        button(format!("copy-{i}"), "Copy raw text", p, cx, move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                        })
-                        .child(icon(ui::icons::COPY,12.,p.quiet)),
+                        ui::copy::button(format!("copy-{i}"), "Copy raw text", copy, p).size(px(18.)),
                     )
                     .when(!readonly, |d| {
                         d.child(

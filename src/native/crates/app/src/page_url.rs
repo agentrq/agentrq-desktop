@@ -85,7 +85,7 @@ impl Desktop {
         };
         match cmd {
             system::Command::CopyUrl => {
-                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                ui::copy::write(url.clone(), cx);
                 self.toast = Some(format!("Copied\n{url}"));
             }
             system::Command::OpenInBrowser => cx.open_url(&url),

@@ -875,11 +875,24 @@ impl Page {
     pub fn saved(p: &mut Self, _: Value, _: &mut Context<Self>) {
         p.refresh()
     }
-    pub fn copy(&self, label: &str, value: String, cx: &Context<Self>) -> Div {
-        self.button(label, cx, move |p, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
-            p.message = "Copied".into()
-        })
+    pub fn copy(&self, label: &str, value: String, _cx: &Context<Self>) -> Div {
+        let index = self.serial.get();
+        self.serial.set(index + 1);
+        let c = ui::forms::Action::Primary.colors(self.p);
+        let p = Palette {
+            hover: c.hover,
+            ..self.p
+        };
+        div().flex().child(
+            ui::copy::button(("account-action", index), label, value, p)
+                .ink(c.ink)
+                .caption(label)
+                .h(px(38.))
+                .px(px(20.))
+                .bg(rgb(c.fill))
+                .text_color(rgb(c.ink))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
     }
     pub fn toggle(&self, key: &str, label: &str, on: bool, cx: &Context<Self>) -> Div {
         let key = key.to_owned();
