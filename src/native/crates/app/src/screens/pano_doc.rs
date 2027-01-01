@@ -682,6 +682,25 @@ impl Desktop {
             },
         )
     }
+    fn expand_note_diagram(&mut self, language: String, source: String, cx: &mut Cx) {
+        let path = self.path.clone();
+        self.request += 1;
+        let serial = self.request;
+        cx.spawn(async move |this, cx| {
+            let display = cx
+                .background_executor()
+                .spawn(async move { crate::attachment::diagram(&language, &source) })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                if t.path == path && t.request == serial {
+                    t.present_file(display);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn open_note_file(
         &mut self,
         d: Doc,
@@ -1454,7 +1473,8 @@ impl Desktop {
                     color,
                     p,
                     Some(&d),
-                    Some(w),
+                    0,
+                    w,
                     cx,
                 ))
         } else {
@@ -1722,7 +1742,8 @@ fn markdown(
     color: Paper,
     p: Palette,
     doc: Option<&Doc>,
-    mut window: Option<&mut Window>,
+    section: usize,
+    window: &mut Window,
     cx: &mut Cx,
 ) -> Div {
     let host = cx.weak_entity();
@@ -1741,30 +1762,43 @@ fn markdown(
         }
     }
     let note = doc.cloned();
-    let v = content::View::new(
-        color.markdown_palette(p),
-        Rc::new(move |event, w, cx| {
-            if let content::Action::Link(url) = event {
-                if let Some(name) = url.strip_prefix("attachment:")
-                    && let Some(file) = files.iter().find(|f| f.filename.as_deref() == Some(name))
-                    && let Some(d) = &note
-                {
-                    let _ = host.update(cx, |t, cx| {
-                        t.open_note_file(d.clone(), file.clone(), false, cx)
-                    });
-                } else if !url.starts_with("attachment:") {
-                    let _ = host.update(cx, |t, cx| t.message_link(url, w, cx));
-                }
+    let send: content::SendAction = Rc::new(move |event, w, cx| {
+        if let content::Action::AttachmentPreview { language, source } = event {
+            let _ = host.update(cx, |t, cx| t.expand_note_diagram(language, source, cx));
+        } else if let content::Action::Link(url) = event {
+            if let Some(name) = url.strip_prefix("attachment:")
+                && let Some(file) = files.iter().find(|f| f.filename.as_deref() == Some(name))
+                && let Some(d) = &note
+            {
+                let _ = host.update(cx, |t, cx| {
+                    t.open_note_file(d.clone(), file.clone(), false, cx)
+                });
+            } else if !url.starts_with("attachment:") {
+                let _ = host.update(cx, |t, cx| t.message_link(url, w, cx));
             }
-        }),
-        cx,
-    );
-    content::Document::parse(&md).view_with_code(&v, |lang, code| {
+        }
+    });
+    // Each checklist boundary starts a new Markdown document. Preserve its selection,
+    // diagram mode and zoom across redraws without sharing them with adjacent blocks.
+    let id = doc.and_then(|d| d.id.as_deref()).unwrap_or("comment");
+    let palette = color.markdown_palette(p);
+    let state = window.use_keyed_state(format!("pano-markdown-{id}-{section}"), cx, |_, cx| {
+        (
+            content::Document::default(),
+            content::View::new(palette, send.clone(), cx),
+        )
+    });
+    let (document, v) = state.update(cx, |(document, v), _| {
+        *document = document.update(&md);
+        v.palette = palette;
+        v.send = send;
+        (document.clone(), v.clone())
+    });
+    document.view_with_code(&v, |lang, code| {
         if lang != "a2ui" {
             return None;
         }
-        let w = window.as_deref_mut()?;
-        Some(note_surface(code)?.compile().view(&v, w, cx))
+        Some(note_surface(code)?.compile().view(&v, window, cx))
     })
 }
 
@@ -1875,7 +1909,8 @@ impl Desktop {
                         color,
                         p,
                         Some(&d),
-                        Some(w),
+                        start,
+                        w,
                         cx,
                     )
                     .mb(px(4.)),
@@ -1893,7 +1928,8 @@ impl Desktop {
                             color,
                             p,
                             Some(&d),
-                            Some(w),
+                            item.line,
+                            w,
                             cx,
                         ))),
                 );
@@ -1921,7 +1957,7 @@ impl Desktop {
                     .child(mark)
                     .into_any_element()
                 })
-                .child(fill().child(markdown(&item.title, color, p, Some(&d), Some(w), cx)));
+                .child(fill().child(markdown(&item.title, color, p, Some(&d), item.line, w, cx)));
             if item.assigned
                 && let Some((_, tail)) = lines[item.line].rsplit_once(" → [@")
                 && let Some((name, link)) = tail.split_once("](")
@@ -1997,7 +2033,8 @@ impl Desktop {
                 color,
                 p,
                 Some(&d),
-                Some(w),
+                start,
+                w,
                 cx,
             ))
         }
@@ -2108,7 +2145,7 @@ impl Desktop {
             }
         }
         if !team {
-            side = side.child(self.personal_side(d, p, cx))
+            side = side.child(self.personal_side(d, p, w, cx))
         }
         if wide {
             row().items_start().gap(px(32.)).child(sheet).child(side)
@@ -2228,7 +2265,7 @@ impl Desktop {
             },
         )
     }
-    fn personal_side(&mut self, d: Doc, p: Palette, cx: &mut Cx) -> Div {
+    fn personal_side(&mut self, d: Doc, p: Palette, w: &mut Window, cx: &mut Cx) -> Div {
         let id = d.id.clone().unwrap_or_default();
         let mut side = column().gap(px(10.));
         if let Some(tasks) = d.tasks.as_ref().filter(|v| !v.is_empty()) {
@@ -2318,7 +2355,7 @@ impl Desktop {
         if comments.is_empty() {
             side = side.child(text("No comments yet.", 12., 16., p.quiet))
         }
-        for c in comments {
+        for (index, c) in comments.into_iter().enumerate() {
             let name = c
                 .workspace_id
                 .as_deref()
@@ -2357,7 +2394,8 @@ impl Desktop {
                             },
                             p,
                             None,
-                            None,
+                            index,
+                            w,
                             cx,
                         )
                         .text_size(px(13.))
@@ -2992,4 +3030,51 @@ async fn note_upload_checks_limits_before_sending_and_preserves_the_file_on_refu
         serde_json::from_slice::<serde_json::Value>(&seen[4].body).unwrap()["files"][0]["data"],
         "YWJj"
     );
+}
+
+#[gpui::test]
+fn pano_diagram_controls_survive_redraws(cx: &mut gpui::TestAppContext) {
+    fn tree(cx: &mut gpui::VisualTestContext) -> serde_json::Value {
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
+        })
+    }
+    fn activate(cx: &mut gpui::VisualTestContext, name: &str) {
+        for _ in 0..tree(cx)["frame"]["tab_stop_count"].as_u64().unwrap() {
+            cx.simulate_keystrokes("tab");
+            let frame = tree(cx);
+            if let Some(key) = frame["gpui_focus"].as_str()
+                && frame["nodes"][key]["aria"]["label"] == name
+            {
+                let keystroke = gpui::Keystroke::parse("enter").unwrap();
+                cx.simulate_event(gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                });
+                cx.simulate_event(gpui::KeyUpEvent { keystroke });
+                return;
+            }
+        }
+        panic!("missing diagram action {name}");
+    }
+    let (app, cx) = cx.add_window_view(|_, _| Desktop::new("/pano/example".into(), true, false));
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    cx.simulate_accessibility_activation();
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |t, cx| {
+            t.article().doc.as_mut().unwrap().markdown = Some("```math\nx^2\n```".into());
+            cx.notify()
+        });
+    });
+    assert!(tree(cx).to_string().contains("Zoom in"));
+    activate(cx, "Code");
+    assert!(!tree(cx).to_string().contains("Zoom in"));
+    cx.simulate_keystrokes("left");
+    assert!(tree(cx).to_string().contains("Zoom in"));
+    activate(cx, "Expand");
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(app.read(cx).panel));
 }
