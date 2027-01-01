@@ -214,7 +214,7 @@ impl Verified {
         #[cfg(target_os = "linux")]
         {
             let image = appimage().ok_or("Requires a packaged AppImage")?;
-            crate::vulkan::check()?;
+            crate::graphics::check()?;
             replace(self.0, &image)?;
             relaunching()?;
             std::process::Command::new(image).spawn().map_err(err)?;

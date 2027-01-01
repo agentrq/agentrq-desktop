@@ -7235,7 +7235,6 @@ name = "system"
 version = "1.0.0"
 dependencies = [
  "agentrq-desktop-core",
- "ash",
  "async-channel",
  "base64",
  "dirs 7.0.0",
@@ -7248,12 +7247,14 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "png",
+ "pollster 0.4.0",
  "raw-window-handle",
  "reqwest",
  "semver",
  "serde_json",
  "tempfile",
  "tray-icon",
+ "wgpu",
  "x11rb 0.14.0",
 ]
 

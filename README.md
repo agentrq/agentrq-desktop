@@ -57,7 +57,7 @@ sudo apt install ./AgentRQ-Tauri-<version>-x64.deb
 Or run the `.AppImage` directly after `chmod +x`. AppImages need FUSE 2:
 `sudo apt install libfuse2t64` on Ubuntu 24.04 and later, `libfuse2` on 22.04.
 
-Use the arm64 package on ARM machines. The desktop requires Vulkan and an X11 display. On Wayland, enable XWayland for the browser panel.
+Use the arm64 package on ARM machines. The desktop requires Vulkan or OpenGL and an X11 display. On Wayland, enable XWayland for the browser panel.
 
 ### Windows (x64)
 

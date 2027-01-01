@@ -80,7 +80,7 @@ fn main() -> std::io::Result<()> {
         return Ok(());
     }
     #[cfg(target_os = "linux")]
-    if let Err(message) = system::vulkan::check() {
+    if let Err(message) = system::graphics::check() {
         guest::startup_error(message);
         return Err(std::io::Error::other(message));
     }
