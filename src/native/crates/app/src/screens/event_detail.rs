@@ -724,7 +724,6 @@ impl Ops {
         result
     }
     pub(super) fn runs(&mut self, cx: &mut Cx) -> Div {
-        let q = self.val("search", cx).to_lowercase();
         if let Some(error) = self.data["runsError"].as_str() {
             return col().child(self.note(error.to_owned())).child(self.action(
                 "retry-runs",
@@ -734,33 +733,11 @@ impl Ops {
             ));
         }
         let made = !list(&self.data["made"]["issues"]).is_empty();
-        let mut rows = col().gap(px(8.)).child(
-            line()
-                .child(
-                    grow()
-                        .child(
-                            text(if made { "Issues" } else { "Runs" }, 14., 20., self.p.ink)
-                                .font_weight(FontWeight::BOLD),
-                        )
-                        .when(!made, |d| {
-                            d.child(self.note(if self.key == "V029" {
-                                "The tasks this workflow's steps made, newest first."
-                            } else {
-                                "What this event's triggers made each time it fired, newest first."
-                            }))
-                        }),
-                )
-                .when(
-                    !list(&self.data["tasks"]).is_empty()
-                        || !list(&self.data["made"]["issues"]).is_empty(),
-                    |d| d.child(self.search("runs", cx)),
-                ),
-        );
-        let mut found = false;
+        let has_tasks = !list(&self.data["tasks"]).is_empty();
+        let mut rows = col().gap(px(8.));
         for issues in [true, false] {
-            if !issues && made && !list(&self.data["tasks"]).is_empty() {
-                rows =
-                    rows.child(text("Tasks", 14., 20., self.p.ink).font_weight(FontWeight::BOLD));
+            if (issues && !made) || (!issues && made && !has_tasks) {
+                continue;
             }
             let items = if issues {
                 &self.data["made"]["issues"]
@@ -768,6 +745,41 @@ impl Ops {
                 &self.data["tasks"]
             }
             .clone();
+            let search_key = run_search_key(issues, has_tasks);
+            let q = self.val(search_key, cx).to_lowercase();
+            let title = if issues {
+                "Issues"
+            } else if made {
+                "Tasks"
+            } else {
+                "Runs"
+            };
+            rows = rows.child(
+                line()
+                    .items_start()
+                    .gap(px(12.))
+                    .mb(px(4.))
+                    .when(!issues && made, |d| d.mt(px(16.)))
+                    .child(
+                        grow()
+                            .gap(px(2.))
+                            .child(text(title, 14., 20., self.p.ink).font_weight(FontWeight::BOLD))
+                            .when(!issues, |d| {
+                                d.child(text(if self.key == "V029" {
+                        "The tasks this workflow's steps made, newest first."
+                    } else {
+                        "What this event's triggers made each time it fired, newest first."
+                    },12.,16.,self.p.quiet))
+                            }),
+                    )
+                    .when(!list(&items).is_empty(), |d| {
+                        d.child(self.search_field(
+                            search_key,
+                            if issues { "issues" } else { "tasks" },
+                            cx,
+                        ))
+                    }),
+            );
             if !self.narrow && !list(&items).is_empty() {
                 rows = rows.child(
                     line()
@@ -802,15 +814,29 @@ impl Ops {
                 .to_lowercase()
                 .contains(&q)
             });
-            for (label, items) in run_groups(filtered, issues, false) {
-                found = true;
-                rows = rows.child(self.group_heading(
-                    &label,
-                    items.len(),
-                    "",
-                    Some(run_icon(s(&items[0]["status"]), self.p)),
-                    cx,
-                ));
+            let groups = run_groups(filtered, issues, false);
+            if groups.is_empty() && !q.is_empty() {
+                rows = rows.child(
+                    self.note(if issues {
+                        "No matching issues."
+                    } else {
+                        "No matching tasks."
+                    })
+                    .py(px(24.)),
+                );
+            }
+            for (label, items) in groups {
+                rows = rows.child(
+                    self.group_heading(
+                        &label,
+                        items.len(),
+                        "",
+                        Some(run_icon(s(&items[0]["status"]), self.p)),
+                        cx,
+                    )
+                    .mt_0()
+                    .mb_0(),
+                );
                 if self.folded.contains(&label) {
                     continue;
                 }
@@ -859,10 +885,7 @@ impl Ops {
                 }));
             }
         }
-        if !found {
-            if !q.is_empty() {
-                return rows.child(self.note("No matching runs.").py(px(32.)).text_center());
-            }
+        if !made && !has_tasks {
             return rows.child(col().items_center().py(px(32.)).gap(px(4.))
                 .child(text("No runs yet",14.,20.,self.p.ink).font_weight(FontWeight::SEMIBOLD))
                 .child(self.note(if self.key=="V029"{"A run begins when the start event fires; the task each step makes is listed here."}else{"Each time this event fires, what its triggers make is listed here. A hook fires it when its service calls; an agent fires it with workspace publishEvent."}).text_center().max_w(px(448.))));
@@ -870,6 +893,21 @@ impl Ops {
         rows
     }
 }
+fn run_search_key(issues: bool, has_tasks: bool) -> &'static str {
+    if issues && has_tasks {
+        "issue-search"
+    } else {
+        "search"
+    }
+}
+
+#[std::prelude::v1::test]
+fn mixed_runs_have_independent_searches_and_single_lists_keep_the_shortcut() {
+    assert_ne!(run_search_key(true, true), run_search_key(false, true));
+    assert_eq!(run_search_key(false, true), "search");
+    assert_eq!(run_search_key(true, false), "search");
+}
+
 pub(super) const PAUSED_SINCE_LEFT: &str = "Paused since its person left the account: it makes nothing until an admin starts it again under Paused work";
 
 fn who(row: &Value) -> &'static str {

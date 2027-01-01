@@ -137,6 +137,11 @@ fn run_icon(status: &str, p: Palette) -> Div {
     }
 }
 
+// Issue and task groups fold independently even when the statuses match.
+fn run_heading(key: &str) -> &str {
+    key.strip_prefix("Issues · ").unwrap_or(key)
+}
+
 // Keep unknown statuses at the end in the order received. Within a
 // status the server already returns newest first.
 fn run_groups<'a>(
@@ -843,7 +848,8 @@ impl Ops {
         self.panel.clear();
         self.secrets.clear();
         self.item = Value::Null;
-        self.fields.retain(|k, _| k == "search");
+        self.fields
+            .retain(|k, _| k == "search" || k == "issue-search");
         self.error.clear()
     }
     fn open(&mut self, panel: &str, item: Value) {
@@ -948,7 +954,7 @@ impl Ops {
                         e.input_filter = Some(clean_identifier);
                         e.code_face = Some(ui::fonts::system_mono());
                     }
-                    if key == "search" {
+                    if matches!(key, "search" | "issue-search") {
                         e.inline = Some(ui::editor::Inline {size:12.,weight:FontWeight::NORMAL,line:16.,height:28.});
                     }
                     if key == "workflow-text" {
@@ -1119,6 +1125,7 @@ impl Ops {
                         }
                         if o.key == "V006" {
                             o.fields.remove("search");
+                            o.fields.remove("issue-search");
                         }
                         o.selected = 0;
                         o.tab = t.into()
@@ -1159,7 +1166,10 @@ impl Ops {
         line().child(self.switches(tabs, false, cx))
     }
     fn search(&mut self, what: &str, cx: &mut Cx) -> Div {
-        let editor = self.field("search", &format!("Search {what}"), "", 1, cx);
+        self.search_field("search", what, cx)
+    }
+    fn search_field(&mut self, key: &'static str, what: &str, cx: &mut Cx) -> Div {
+        let editor = self.field(key, &format!("Search {what}"), "", 1, cx);
         let empty = editor.read(cx).value().is_empty();
         let focus = editor.focus_handle(cx);
         let p = self.p;
@@ -1204,8 +1214,8 @@ impl Ops {
             })
             .when(!empty, |d| {
                 d.child(
-                    self.action("clear", "×", cx, |o, cx| {
-                        o.fields["search"].update(cx, |e, cx| e.set_value("", cx))
+                    self.action(format!("clear-{key}"), "×", cx, move |o, cx| {
+                        o.fields[key].update(cx, |e, cx| e.set_value("", cx))
                     })
                     .aria_label("Clear search"),
                 )
@@ -1217,6 +1227,7 @@ impl Ops {
     fn group_heading(&self, label: &str, n: usize, hint: &str, mark: Option<Div>, cx: &Cx) -> Div {
         let key = label.to_owned();
         let folded = self.folded.contains(label);
+        let label = run_heading(label);
         line()
             .mt(px(16.))
             .mb(px(2.))
@@ -1759,6 +1770,11 @@ mod tests {
         let task_groups = run_groups(list(&data).iter(), false, false);
         assert_eq!(task_groups[2].0, "Done");
         let groups = run_groups(list(&data).iter(), true, false);
+        assert_ne!(groups[0].0, task_groups[0].0);
+        assert_eq!(
+            super::run_heading(&groups[0].0),
+            super::run_heading(&task_groups[0].0)
+        );
         assert_eq!(
             groups.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
             [
