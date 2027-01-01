@@ -6,7 +6,7 @@
 use super::account::*;
 use gpui::{Focusable, FontWeight, KeyDownEvent, Role, div, rgb};
 use ui::icons::icon;
-const STATUS: &[&str] = &[
+pub(super) const STATUS: &[&str] = &[
     "backlog",
     "notstarted",
     "ongoing",
@@ -15,9 +15,111 @@ const STATUS: &[&str] = &[
     "rejected",
     "archived",
 ];
-const PRIORITY: &[&str] = &["urgent", "high", "medium", "low", "none"];
+pub(super) const PRIORITY: &[&str] = &["urgent", "high", "medium", "low", "none"];
+pub(super) fn people() -> Value {
+    json!([{"name":"Kai Patel","userId":"u0"},{"name":"Ola Chen","userId":"u1"}])
+}
 pub(super) fn example() -> Value {
-    json!({"id":"design","name":"Dashboard","summary":"Workspace overview and navigation","description":"Plan the next release.","priority":"high","status":"ongoing","version":1,"lead":{"name":"Kai Patel"}})
+    json!({"id":"design","name":"Dashboard","summary":"Workspace overview and navigation","description":"Plan the next release.","priority":"high","status":"ongoing","version":1,"lead":people()[0],"working":{"people":people(),"total":2},"targetDate":"2027-01-24","counts":{"backlog":1,"notstarted":1,"ongoing":1,"blocked":1,"completed":2},"progress":{"completed":2,"total":6},"icon":"stack","color":"blue"})
+}
+fn examples() -> Vec<Value> {
+    let mut out = vec![example()];
+    for (name, status, priority) in [
+        ("Field observations", "blocked", "medium"),
+        ("Archive migration", "notstarted", "low"),
+        ("Sensor calibration", "backlog", "none"),
+    ] {
+        let i = out.len();
+        let mut project = example();
+        project["id"] = json!(format!("p{i}"));
+        project["name"] = json!(name);
+        project["lead"] = people()[i % 2].clone();
+        project["priority"] = json!(priority);
+        project["status"] = json!(status);
+        project["progress"]["completed"] = json!(2 + i);
+        out.push(project);
+    }
+    out
+}
+pub(super) fn display_day(day: &str) -> String {
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .map(|d| d.format("%b %-d").to_string())
+        .unwrap_or_default()
+}
+pub(super) fn label(key: &str) -> String {
+    match key {
+        "notstarted" => "Not started".into(),
+        "none" => "No priority".into(),
+        _ => {
+            let mut chars = key.chars();
+            chars
+                .next()
+                .map(|c| c.to_uppercase().to_string() + chars.as_str())
+                .unwrap_or_default()
+        }
+    }
+}
+pub(super) fn project_icon(p: &Page, project: &Value, size: f32) -> gpui::Svg {
+    let color = match s(&project["color"]) {
+        "purple" => 0xad46ff,
+        "pink" => 0xf6339a,
+        "red" => 0xfb2c36,
+        "sky" => 0x00a6f4,
+        "gray" => p.p.quiet,
+        _ if p.dark => 0x51a2ff,
+        _ => 0x2b7fff,
+    };
+    let path = match s(&project["icon"]) {
+        "book" => "M3 5Q8 4 12 7Q16 4 21 5V19Q16 18 12 21Q8 18 3 19ZM12 7V21",
+        "bolt" => "M14 2L5 14H12L10 22L19 10H12Z",
+        "terminal" => "M4 4H20V20H4Z M8 9l3 3-3 3M14 15h3",
+        "target" => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
+        _ => "M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5",
+    };
+    icon(
+        &format!(r#"<path stroke-width="1.7" d="{path}"/>"#),
+        size,
+        color,
+    )
+}
+pub(super) fn priority_mark(p: &Page, key: &str) -> View {
+    let bars = match key {
+        "low" => 1,
+        "medium" => 2,
+        "high" => 3,
+        "urgent" => return line("!", 14., 14., 0xfb2c36).text_center().w(px(14.)),
+        _ => return line("—", 11., 14., p.p.muted).text_center().w(px(14.)),
+    };
+    let mut mark = col()
+        .w(px(14.))
+        .h(px(14.))
+        .items_center()
+        .justify_center()
+        .gap(px(2.));
+    for i in (0..3).rev() {
+        mark = mark.child(
+            div()
+                .w(px(10.))
+                .h(px(2.))
+                .rounded(px(1.))
+                .bg(rgb(if i < bars { p.p.button } else { p.p.line })),
+        )
+    }
+    mark
+}
+pub(super) fn avatars(p: &Page, people: &Value, cx: &Ctx<Page>) -> View {
+    let mut out = row().gap_0().pl(px(4.));
+    for (i, person) in list(&people["people"]).iter().take(3).enumerate() {
+        out = out.child(
+            div()
+                .id(("working", i))
+                .child(p.avatar(person, 16., cx).ml(px(-4.))),
+        );
+    }
+    if let Some(total) = people["total"].as_u64().filter(|n| *n > 3) {
+        out = out.child(p.help(format!(" +{}", total - 3)))
+    }
+    out
 }
 pub(super) fn document(p: &Page, v: &Value, cx: &mut Ctx<Page>) -> View {
     let view = content::View::new(
@@ -135,26 +237,11 @@ pub(super) fn patch(p: &Page, cx: &Ctx<Page>, source: &Value) -> Value {
 pub(super) fn roster(p: &mut Page, cx: &mut Ctx<Page>) -> bool {
     p.read(
         "roster",
-        json!({"members":[{"userId":"kai","name":"Kai Patel"}]}),
+        json!({"members":people()}),
         request!(r::get_teams_team_id_members(&p.segment(2))),
         cx,
     )
     .is_some()
-}
-pub(super) fn more(
-    p: &Page,
-    key: &'static str,
-    items: &'static str,
-    request: impl Fn(&Page) -> client::api::Request<r::SearchIssuesResponse> + 'static,
-    cx: &Ctx<Page>,
-) -> View {
-    p.button("Load more", cx, move |p, _, cx| {
-        p.run(
-            request!(request(p)),
-            move |p, v, _| append(&mut p.data[key], items, v),
-            cx,
-        )
-    })
 }
 pub(super) fn append(page: &mut Value, key: &str, next: Value) {
     if let Some(items) = page[key].as_array_mut() {
@@ -242,7 +329,7 @@ async fn projects(api: Api, account: String, team: String) -> client::api::Resul
 
 // Project and issue states share a hexagonal silhouette. Draw in the
 // standard 24-unit icon space, with a one-pixel outline at 14 px.
-fn status_mark(p: &Page, status: &str) -> gpui::Svg {
+pub(super) fn status_mark(p: &Page, status: &str) -> gpui::Svg {
     let (shape, ink) = match status {
         "ongoing" => (r#"<path fill="black" d="M10 9v6l5-3z"/>"#, 0x00c950),
         "blocked" => (r#"<path stroke-width="3" d="M8 12h8"/>"#, 0xfb2c36),
@@ -283,19 +370,8 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
     let total = progress["total"].as_u64().unwrap_or_default();
     let done = progress["completed"].as_u64().unwrap_or_default();
     let fraction = done.min(total) as f32 / total.max(1) as f32;
-    let count = project["working"]["total"].as_u64().unwrap_or_default();
-    let lead = s(&project["lead"]["name"])
-        .chars()
-        .take(1)
-        .collect::<String>();
     let hover = p.p.hover;
-    let priority = match s(&project["priority"]) {
-        "urgent" => "!",
-        "high" => "▲",
-        "medium" => "≡",
-        "low" => "▼",
-        _ => "–",
-    };
+    let lead = s(&project["lead"]["name"]);
     div().child(
         div()
             .id(path.clone())
@@ -321,14 +397,7 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
                     .flex_1()
                     .min_w_0()
                     .child(status_mark(p, s(&project["status"])).flex_none())
-                    .child(
-                        icon(
-                            r#"<path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/>"#,
-                            14.,
-                            p.p.quiet,
-                        )
-                        .flex_none(),
-                    )
+                    .child(project_icon(p, project, 14.).flex_none())
                     .child(
                         line(name.to_owned(), 13., 20., p.p.ink)
                             .font_weight(FontWeight::MEDIUM)
@@ -337,27 +406,28 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
                     ),
             )
             .when(wide, |d| {
-                d.child(line(priority, 14., 18., p.p.quiet).text_center().w(px(56.)))
+                d.child(
+                    row()
+                        .justify_center()
+                        .w(px(56.))
+                        .child(priority_mark(p, s(&project["priority"]))),
+                )
             })
             .child(
-                p.help(lead)
+                row()
+                    .justify_center()
                     .w(px(if wide { 40. } else { 24. }))
-                    .text_center(),
+                    .when(!lead.is_empty(), |d| {
+                        d.child(p.avatar(&project["lead"], 16., cx))
+                    }),
             )
             .when(wide, |d| {
-                d.child(
-                    p.help(if count > 0 {
-                        count.to_string()
-                    } else {
-                        String::new()
-                    })
-                    .w(px(64.)),
-                )
-                .child(
-                    p.help(s(&project["targetDate"]).to_owned())
-                        .w(px(96.))
-                        .text_right(),
-                )
+                d.child(avatars(p, &project["working"], cx).w(px(64.)))
+                    .child(
+                        p.help(display_day(s(&project["targetDate"])))
+                            .w(px(96.))
+                            .text_right(),
+                    )
             })
             .child(
                 div()
@@ -383,7 +453,7 @@ fn project_row(p: &Page, project: &Value, wide: bool, cx: &Ctx<Page>) -> View {
                                     .w(gpui::relative(fraction))
                                     .h_full()
                                     .rounded_full()
-                                    .bg(rgb(p.p.ink)),
+                                    .bg(rgb(p.p.quiet)),
                             ),
                     )
                     .child(
@@ -487,7 +557,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
         .border_color(rgb(p.p.line))
         .rounded(px(8.))
         .p(px(4.))
-        .bg(rgb(if p.dark { 0x27272a } else { 0xf3f4f6 }));
+        .bg(rgb(if p.dark { 0x09090b } else { 0xf3f4f6 }));
     for (key, label) in [
         ("active", "Active"),
         ("all", "All"),
@@ -505,7 +575,7 @@ fn project_list(p: &mut Page, projects: &[Value], cx: &mut Ctx<Page>) -> View {
                 .flex()
                 .justify_center()
                 .items_center()
-                .w(px(if p.small {
+                .w(px(if p.small && p.narrow_filters {
                     56.
                 } else if key == "all" {
                     56.
@@ -640,7 +710,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let id = team.clone();
     let Some(data) = p.read(
         "projects",
-        json!({"projects":[example()]}),
+        json!({"projects":examples()}),
         move |api, account| projects(api, account, id),
         cx,
     ) else {
@@ -753,4 +823,77 @@ fn filters_search_and_limits() {
             .unwrap()
             .contains("2 active projects.")
     );
+}
+
+pub(super) fn control(
+    p: &Page,
+    id: impl Into<gpui::ElementId>,
+    title: impl Into<String>,
+    cx: &Ctx<Page>,
+    act: impl Fn(&mut Page, &mut Ctx<Page>) + 'static,
+) -> gpui::Stateful<View> {
+    let hover = p.p.hover;
+    let title = title.into();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(title)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(6.))
+        .hover(|d| d.opacity(0.8))
+        .focus_visible(move |d| d.border_1().border_color(rgb(hover)))
+        .on_click(cx.listener(move |p, _, _, cx| {
+            if !p.busy {
+                act(p, cx);
+                cx.notify()
+            }
+        }))
+}
+pub(super) fn secondary(p: &Page, title: &str, mode: &str, cx: &Ctx<Page>) -> View {
+    let target = mode.to_owned();
+    div().child(
+        control(p, format!("action-{mode}"), title, cx, move |p, _| {
+            p.set_mode(&target)
+        })
+        .h(px(32.))
+        .child(line(title.to_owned(), 12., 16., p.p.quiet)),
+    )
+}
+pub(super) fn section_title(p: &Page, title: &str, count: usize) -> View {
+    row()
+        .child(line(title.to_owned(), 12., 16., p.p.ink).font_weight(FontWeight::SEMIBOLD))
+        .child(line(count.to_string(), 12., 16., p.p.muted))
+}
+pub(super) fn primary(p: &Page, title: &str, mode: &'static str, cx: &Ctx<Page>) -> View {
+    div().child(
+        control(p, format!("primary-{mode}"), title, cx, move |p, _| {
+            p.set_mode(mode)
+        })
+        .h(px(32.))
+        .flex_none()
+        .px(px(12.))
+        .rounded(px(4.))
+        .bg(rgb(p.p.accent))
+        .child(icon(ui::icons::ADD, 16., p.p.stage))
+        .child(ui::rows::tracked(
+            &title.to_uppercase(),
+            10.,
+            1.,
+            p.p.stage,
+            FontWeight::BOLD,
+        )),
+    )
+}
+#[test]
+fn project_days_and_status_labels() {
+    assert_eq!(display_day("2027-01-04"), "Jan 4");
+    assert_eq!(display_day("2027-02-29"), "");
+    assert_eq!(label("notstarted"), "Not started");
+    assert_eq!(label("high"), "High");
+    assert_eq!(label("none"), "No priority");
 }

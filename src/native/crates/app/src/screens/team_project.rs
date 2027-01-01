@@ -5,7 +5,7 @@
 //! AV005 · Project overview, milestones, links, workspace and issue lists.
 use super::{account::*, team_projects::*};
 pub(super) fn issue_example() -> Value {
-    json!({"id":"i","identifier":"DES-12","projectId":"design","projectName":"Dashboard","priority":"high","title":"Review navigation","status":"ongoing","description":"Check the **narrow** window.","version":2})
+    json!({"assignee":people()[0],"dueDate":"2027-01-18","milestoneId":"m","milestoneName":"First release","id":"i0","identifier":"DES-12","projectId":"design","projectName":"Dashboard","priority":"high","title":"Review navigation","status":"ongoing","description":"Check the **narrow** window.","version":2})
 }
 pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> View {
     if !roster(p, cx) {
@@ -56,7 +56,9 @@ pub(super) fn issue_form(p: &mut Page, source: Value, cx: &mut Ctx<Page>) -> Vie
     )
 }
 pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>) -> View {
-    let mut b = col().gap(px(8.)).child(p.heading("Links"));
+    let mut b = col()
+        .gap(px(8.))
+        .child(section_title(p, "Links", list(&data["links"]).len()));
     for link in list(&data["links"]) {
         let key = s(&link["id"]).to_owned();
         let url = s(&link["url"]).to_owned();
@@ -102,7 +104,7 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
         );
     }
     if p.mode != "link" {
-        return b.child(p.choose("Add link", "link", cx));
+        return b.child(secondary(p, "+ Add a link", "link", cx));
     }
     b.child(p.field("url","URL","",cx)).child(p.field("doc","Or Pano document ID","",cx)).child(p.field("link_title","Title","",cx)).child(row().child(p.choose("Cancel","",cx)).child(p.button("Add",cx,move|p,_,cx|{
     let body=json!({"url":p.value("url",cx),"docId":p.value("doc",cx),"title":p.value("link_title",cx)});
@@ -112,7 +114,11 @@ pub(super) fn links(p: &mut Page, data: &Value, issue: bool, cx: &mut Ctx<Page>)
  })))
 }
 fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
-    let mut b = col().gap(px(8.)).child(p.heading("Milestones"));
+    let mut b = col().gap(px(8.)).child(section_title(
+        p,
+        "Milestones",
+        list(&data["milestones"]).len(),
+    ));
     let mut editing = Value::Null;
     for m in list(&data["milestones"]) {
         let key = s(&m["id"]).to_owned();
@@ -121,12 +127,34 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
         if mode == p.mode {
             editing = m.clone()
         }
+        let url = format!(
+            "/teams/{}/projects/{}?tab=issues&milestone={key}",
+            p.segment(2),
+            p.segment(4)
+        );
         b = b.child(
             row()
-                .child(p.heading(s(&m["name"]).to_owned()))
-                .child(p.help(s(&m["targetDate"]).to_owned()))
-                .child(p.choose("Edit", &mode, cx))
                 .child(
+                    control(
+                        p,
+                        format!("point-{key}"),
+                        s(&m["name"]),
+                        cx,
+                        move |p, cx| p.go(&url, cx),
+                    )
+                    .flex_1()
+                    .child(line(s(&m["name"]).to_owned(), 13., 18., p.p.ink)),
+                )
+                .child(p.help(display_day(s(&m["targetDate"]))))
+                .child(p.help(format!(
+                    "{} / {}",
+                    m["done"].as_u64().unwrap_or_default(),
+                    m["total"].as_u64().unwrap_or_default()
+                )))
+                .child(secondary(p, "Edit", &mode, cx))
+                .child(if p.mode != format!("delete-{key}") {
+                    secondary(p, "Delete", &format!("delete-{key}"), cx)
+                } else {
                     p.confirm("Delete", &format!("delete-{key}"), cx, move |p, cx| {
                         p.run(
                             request!(
@@ -140,12 +168,12 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
                             Page::saved,
                             cx,
                         )
-                    }),
-                ),
+                    })
+                }),
         );
     }
     if !p.mode.starts_with("milestone") {
-        return b.child(p.choose("Add milestone", "milestone", cx));
+        return b.child(secondary(p, "+ Add a milestone", "milestone", cx));
     }
     if p.mode != "milestone" && editing.is_null() {
         return b
@@ -177,33 +205,713 @@ fn milestones(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
             },
         )))
 }
-const FILTERS: [&str; 7] = [
-    "q",
-    "status",
-    "priority",
-    "assignee",
-    "milestone",
-    "workedBy",
-    "blocked",
-];
-fn issue_search(p: &Page, team: &str, id: &str) -> client::api::Request<r::SearchIssuesResponse> {
-    let mut req = r::get_teams_team_issues(team).query("project", id);
-    for key in FILTERS {
-        if let Some(value) = p
-            .choices
-            .get(&format!("filter:{key}"))
-            .filter(|s| !s.is_empty())
-        {
-            req = req.query(key, value);
+use gpui::{FontWeight, div, rgb};
+fn project_issues() -> Value {
+    let mut out = vec![];
+    for (i, title) in [
+        "Review navigation",
+        "Show recent workspaces",
+        "Connect data sources",
+        "Improve contrast",
+        "Test keyboard navigation",
+        "Polish empty state",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut issue = issue_example();
+        issue["id"] = json!(format!("i{i}"));
+        issue["title"] = json!(title);
+        issue["identifier"] = json!(format!("DES-{}", 12 + i));
+        issue["assignee"] = people()[i % 2].clone();
+        issue["status"] = json!(
+            [
+                "ongoing",
+                "backlog",
+                "blocked",
+                "notstarted",
+                "completed",
+                "completed"
+            ][i]
+        );
+        if i % 2 == 1 {
+            issue["priority"] = json!("medium")
+        }
+        if i == 2 {
+            issue["blockedByOpen"] = json!(1)
+        }
+        out.push(issue)
+    }
+    json!({"issues":out})
+}
+async fn load_all(
+    api: Api,
+    account: String,
+    team: String,
+    id: String,
+) -> client::api::Result<Value> {
+    let mut data = json!({"issues":[]});
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let cursor = s(&data["nextCursor"]).to_owned();
+        if !seen.insert(cursor.clone()) {
+            return Err(Error::Invalid("Repeated issue cursor"));
+        }
+        let mut req = r::get_teams_team_issues(&team)
+            .query("project", &id)
+            .query("cursor", cursor);
+        if !account.is_empty() {
+            req = req.account(&account)
+        }
+        let next = serde_json::to_value(req.send(&api).await?)?;
+        append(&mut data, "issues", next);
+        if s(&data["nextCursor"]).is_empty() {
+            return Ok(data);
         }
     }
-    req
+}
+fn matches_issue(
+    i: &Value,
+    q: &str,
+    who: &str,
+    priority: &str,
+    milestone: &str,
+    blocked: bool,
+) -> bool {
+    (q.is_empty()
+        || ["identifier", "title"]
+            .iter()
+            .any(|k| s(&i[k]).to_lowercase().contains(q)))
+        && match who {
+            "" => true,
+            "unassigned" => s(&i["assignee"]["userId"]).is_empty(),
+            _ => s(&i["assignee"]["userId"]) == who,
+        }
+        && (priority.is_empty() || i["priority"] == priority)
+        && (milestone.is_empty() || i["milestoneId"] == milestone)
+        && (!blocked || i["blockedByOpen"].as_u64().unwrap_or(0) > 0)
+}
+fn order_between(before: Option<f64>, after: Option<f64>) -> f64 {
+    match (before, after) {
+        (Some(a), Some(b)) => (a + b) / 2.,
+        (Some(a), None) => a + 1.,
+        (None, Some(b)) => b - 1.,
+        _ => 0.,
+    }
+}
+#[derive(Clone)]
+struct DragIssue {
+    id: String,
+    version: i64,
+    title: String,
+    project: String,
+    team: String,
+    palette: ui::theme::Palette,
+}
+impl gpui::Render for DragIssue {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Ctx<Self>) -> impl gpui::IntoElement {
+        line(self.title.clone(), 13., 18., self.palette.ink)
+            .p(px(12.))
+            .w(px(172.))
+            .bg(rgb(self.palette.line))
+            .rounded(px(12.))
+            .shadow(ui::theme::shadow_md())
+    }
+}
+fn drop_issue(
+    p: &mut Page,
+    drag: &DragIssue,
+    status: &str,
+    before_id: Option<&str>,
+    cx: &mut Ctx<Page>,
+) {
+    if p.busy
+        || drag.team != p.segment(2)
+        || drag.project != p.segment(4)
+        || before_id == Some(drag.id.as_str())
+    {
+        return;
+    }
+    let mut others: Vec<_> = list(&p.data["issues"]["issues"])
+        .iter()
+        .filter(|i| i["status"] == status && i["id"] != drag.id)
+        .collect();
+    others.sort_by(|a, b| order(a).total_cmp(&order(b)));
+    let pos = others
+        .iter()
+        .position(|i| Some(s(&i["id"])) == before_id)
+        .unwrap_or(others.len());
+    let next = order_between(
+        pos.checked_sub(1).map(|n| order(others[n])),
+        others.get(pos).map(|i| order(i)),
+    );
+    let patch = json!({"status":status,"sortOrder":next,"version":drag.version});
+    if p.demo {
+        if let Some(items) = p.data["issues"]["issues"].as_array_mut()
+            && let Some(i) = items.iter_mut().find(|i| i["id"] == drag.id)
+        {
+            i["status"] = json!(status);
+            i["sortOrder"] = json!(next);
+        }
+    } else {
+        p.run(
+            request!(
+                r::patch_teams_team_issues_id(&drag.team, &drag.id, &Default::default())
+                    .json(&patch)
+            ),
+            Page::saved,
+            cx,
+        );
+    }
+    cx.stop_propagation();
+    cx.notify()
+}
+fn order(i: &Value) -> f64 {
+    i["sortOrder"].as_f64().unwrap_or(0.)
+}
+fn issue_row(p: &Page, i: &Value, board: bool, cx: &Ctx<Page>) -> View {
+    let key = s(&i["identifier"]);
+    let id = s(&i["id"]).to_owned();
+    let url = format!(
+        "/teams/{}/issues/{}",
+        p.segment(2),
+        if key.is_empty() { &id } else { key }
+    );
+    let title = s(&i["title"]).to_owned();
+    let status = s(&i["status"]).to_owned();
+    let muted = matches!(status.as_str(), "completed" | "rejected");
+    let who = s(&i["assignee"]["name"]);
+    let mut meta = row()
+        .flex_nowrap()
+        .child(priority_mark(p, s(&i["priority"])))
+        .child(line(key.to_owned(), 11., 16., p.p.muted));
+    if i["blockedByOpen"].as_u64().unwrap_or(0) > 0 {
+        meta = meta.child(line("!", 12., 16., 0xfe9a00))
+    }
+    let mut end = row().flex_nowrap().justify_end();
+    if i["subIssues"].as_u64().unwrap_or(0) > 0 {
+        end = end.child(p.help(format!(
+            "{} / {}",
+            i["subIssuesCompleted"].as_u64().unwrap_or(0),
+            i["subIssues"]
+        )))
+    }
+    if !who.is_empty() {
+        end = end.child(p.avatar(&i["assignee"], 16., cx))
+    }
+    let card = control(
+        p,
+        format!("issue-{id}"),
+        format!("{key} {title}"),
+        cx,
+        move |p, cx| p.go(&url, cx),
+    );
+    let title_line = line(
+        title.clone(),
+        13.,
+        18.,
+        if muted { p.p.muted } else { p.p.ink },
+    )
+    .min_w_0();
+    if !board {
+        return div().child(
+            card.w_full()
+                .h(px(36.))
+                .px(px(6.))
+                .gap(px(12.))
+                .child(meta)
+                .child(status_mark(p, &status))
+                .child(title_line.flex_1().truncate())
+                .child(end),
+        );
+    }
+    let drag = DragIssue {
+        id: id.clone(),
+        title,
+        team: p.segment(2),
+        project: p.segment(4),
+        version: i["version"].as_i64().unwrap_or_default(),
+        palette: p.p,
+    };
+    div().child(
+        card.w_full()
+            .flex_col()
+            .items_start()
+            .gap(px(8.))
+            .p(px(12.))
+            .rounded(px(12.))
+            .bg(rgb(if p.dark { 0x27272a } else { 0xf4f4f5 }))
+            .child(meta)
+            .child(title_line)
+            .child(end.w_full())
+            .cursor_grab()
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+            .on_drop(
+                cx.listener(move |p, d: &DragIssue, _, cx| {
+                    drop_issue(p, d, &status, Some(&id), cx)
+                }),
+            ),
+    )
+}
+fn filter_choice(
+    p: &Page,
+    key: &'static str,
+    options: Vec<(String, String)>,
+    cx: &Ctx<Page>,
+) -> View {
+    let value = p.choices.get(key).map_or("", String::as_str);
+    let current = options
+        .iter()
+        .find(|(id, _)| id == value)
+        .unwrap_or(&options[0]);
+    let open = p.choices.get("menu").is_some_and(|m| m == key);
+    let mut menu = col().child(
+        control(p, key, current.1.clone(), cx, move |p, _| {
+            if open {
+                p.choices.remove("menu");
+            } else {
+                p.choices.insert("menu".into(), key.into());
+            }
+        })
+        .border_1()
+        .border_color(rgb(p.p.line))
+        .h(px(32.))
+        .px(px(8.))
+        .child(line(current.1.clone(), 12., 16., p.p.ink))
+        .when(
+            key == "filter:priority"
+                && p.choices
+                    .get("filter:blocked")
+                    .is_some_and(|v| !v.is_empty()),
+            |d| {
+                d.child(p.help(if p.choices["filter:blocked"] == "yes" {
+                    "Blocked"
+                } else {
+                    "Not blocked"
+                }))
+            },
+        )
+        .child(ui::icons::icon(
+            r#"<path stroke-width="2" d="m6 9 6 6 6-6"/>"#,
+            12.,
+            p.p.muted,
+        )),
+    );
+    if open {
+        if key == "filter:priority" {
+            for (id, name) in [
+                ("", "Any blockers"),
+                ("yes", "Blocked"),
+                ("no", "Not blocked"),
+            ] {
+                menu = menu.child(
+                    control(p, format!("blocked-{id}"), name, cx, move |p, _| {
+                        p.choices.insert("filter:blocked".into(), id.into());
+                        p.choices.remove("menu");
+                    })
+                    .h(px(28.))
+                    .child(p.help(name)),
+                );
+            }
+        }
+        for (id, name) in options {
+            menu = menu.child(
+                control(p, format!("{key}-{id}"), name.clone(), cx, move |p, _| {
+                    p.choices.insert(key.into(), id.clone());
+                    p.choices.remove("menu");
+                })
+                .h(px(28.))
+                .px(px(8.))
+                .child(p.help(name)),
+            )
+        }
+    }
+    menu
+}
+fn issues(p: &mut Page, data: &Value, cx: &mut Ctx<Page>) -> View {
+    let team = p.segment(2);
+    let id = p.segment(4);
+    if !roster(p, cx) {
+        return p.wait(cx);
+    }
+    let Some(all) = p.read(
+        "issues",
+        project_issues(),
+        move |api, account| load_all(api, account, team, id),
+        cx,
+    ) else {
+        return p.wait(cx);
+    };
+    let view = p
+        .choices
+        .get("filter:view")
+        .cloned()
+        .unwrap_or_else(|| p.query("view"));
+    let board = view == "board";
+    let milestones = view == "milestones";
+    let mut tabs = row()
+        .flex_nowrap()
+        .gap_0()
+        .p(px(3.))
+        .bg(rgb(if p.dark { 0x09090b } else { 0xf3f4f6 }))
+        .border_1()
+        .border_color(rgb(p.p.line))
+        .rounded(px(8.));
+    for (key, name, active) in [
+        ("list", "List", !board && !milestones),
+        ("board", "Board", board),
+        ("milestones", "Milestones", milestones),
+    ] {
+        tabs = tabs.child(
+            control(p, key, name, cx, move |p, _| {
+                p.choices.insert("filter:view".into(), key.into());
+            })
+            .px(px(20.))
+            .h(px(24.))
+            .when(active, |d| {
+                d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
+                    .shadow(ui::theme::shadow_sm())
+            })
+            .child(
+                line(name, 10., 15., if active { p.p.accent } else { p.p.quiet })
+                    .font_weight(FontWeight::SEMIBOLD),
+            ),
+        )
+    }
+    let mut who = vec![
+        ("".into(), "Anyone".into()),
+        ("unassigned".into(), "Unassigned".into()),
+    ];
+    who.extend(
+        list(&p.data["roster"]["members"])
+            .iter()
+            .map(|m| (s(&m["userId"]).into(), s(&m["name"]).into())),
+    );
+    let mut priorities = vec![("".into(), "Any priority".into())];
+    priorities.extend(PRIORITY.iter().map(|k| (k.to_string(), label(k))));
+    let mut points = vec![("".into(), "Any milestone".into())];
+    points.extend(
+        list(&data["milestones"])
+            .iter()
+            .map(|m| (s(&m["id"]).into(), s(&m["name"]).into())),
+    );
+    let initial = p.query("milestone");
+    p.choices
+        .entry("filter:milestone".into())
+        .or_insert(initial);
+    let first = !p.fields.contains_key("q");
+    let saved = p.choices.get("q").cloned().unwrap_or_default();
+    p.field("q", "Search", &saved, cx);
+    let search = p.fields["q"].clone();
+    if first {
+        search.update(cx, |e, _| {
+            e.inline = Some(ui::editor::Inline {
+                size: 12.,
+                line: 16.,
+                height: 30.,
+                weight: FontWeight::NORMAL,
+            })
+        });
+        cx.subscribe(&search, |p, e, event, cx| {
+            if matches!(event, ui::editor::EditorEvent::Changed) {
+                p.choices.insert("q".into(), e.read(cx).value().into());
+                cx.notify()
+            }
+        })
+        .detach();
+    }
+    let q = p.value("q", cx).trim().to_lowercase();
+    let get = |key: &str| p.choices.get(key).map_or("", String::as_str);
+    let blocked = get("filter:blocked");
+    let mut toolbar =
+        row()
+            .child(tabs)
+            .child(filter_choice(p, "filter:who", who, cx))
+            .child(filter_choice(p, "filter:priority", priorities, cx))
+            .child(filter_choice(p, "filter:milestone", points.clone(), cx))
+            .child(
+                row()
+                    .flex_nowrap()
+                    .border_1()
+                    .border_color(rgb(p.p.line))
+                    .rounded(px(8.))
+                    .w(px(224.))
+                    .h(px(32.))
+                    .px(px(8.))
+                    .child(ui::icons::icon(ui::icons::SEARCH, 14., p.p.muted))
+                    .child(div().flex_1().min_w_0().relative().child(search).when(
+                        q.is_empty(),
+                        |d| {
+                            d.child(
+                                line("Search", 12., 16., p.p.muted)
+                                    .absolute()
+                                    .left_0()
+                                    .top(px(7.)),
+                            )
+                        },
+                    ))
+                    .child(
+                        line("/", 10., 14., p.p.muted)
+                            .px(px(5.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(p.p.line)),
+                    ),
+            );
+    toolbar = toolbar
+        .child(div().flex_1())
+        .child(primary(p, "New issue", "issue", cx));
+    let mut entries: Vec<_> = list(&all["issues"])
+        .iter()
+        .filter(|i| {
+            (blocked != "no" || i["blockedByOpen"].as_u64().unwrap_or(0) == 0)
+                && matches_issue(
+                    i,
+                    &q,
+                    get("filter:who"),
+                    get("filter:priority"),
+                    get("filter:milestone"),
+                    blocked == "yes",
+                )
+        })
+        .collect();
+    entries.sort_by(|a, b| order(a).total_cmp(&order(b)));
+    let body = col().gap(px(16.)).child(toolbar);
+    if entries.is_empty() {
+        return body.child(
+            p.help(if list(&all["issues"]).is_empty() {
+                "No issues yet"
+            } else {
+                "No issues match."
+            })
+            .text_center()
+            .mt(px(64.)),
+        );
+    }
+    let mut groups = if milestones {
+        points[0].1 = "No milestone".into();
+        points
+    } else {
+        STATUS[..6]
+            .iter()
+            .map(|k| (k.to_string(), label(k)))
+            .collect()
+    };
+    let mut lanes = div().flex().gap(px(16.)).when(!board, |d| d.flex_col());
+    for (key, name) in groups.drain(..) {
+        let field = if milestones { "milestoneId" } else { "status" };
+        let rows: Vec<_> = entries.iter().filter(|i| s(&i[field]) == key).collect();
+        if rows.is_empty() && !board {
+            continue;
+        }
+        let mut lane = col()
+            .id(format!("lane-{key}"))
+            .flex_none()
+            .min_h(px(104.))
+            .when(board, |d| d.w(px(172.)))
+            .child(
+                row()
+                    .h(px(36.))
+                    .pl(px(6.))
+                    .when(!milestones, |d| d.child(status_mark(p, &key)))
+                    .child(section_title(p, &name, rows.len())),
+            );
+        if rows.is_empty() {
+            lane = lane.child(p.help("No issues").text_center().pt(px(24.)))
+        }
+        for i in rows {
+            lane = lane.child(issue_row(p, i, board, cx).when(board, |d| d.mb(px(8.))))
+        }
+        if board {
+            let bg = p.p.hover;
+            lane = lane
+                .drag_over::<DragIssue>(move |d, _, _, _| d.bg(rgb(bg)))
+                .on_drop(
+                    cx.listener(move |p, d: &DragIssue, _, cx| drop_issue(p, d, &key, None, cx)),
+                );
+        }
+        lanes = lanes.child(lane);
+    }
+    body.child(
+        div()
+            .id("issue-scroll")
+            .w_full()
+            .overflow_x_scroll()
+            .child(lanes),
+    )
+}
+#[test]
+fn issue_filters_and_drop_positions() {
+    let sample = project_issues();
+    let i = &sample["issues"][2];
+    assert!(matches_issue(i, "des-14", "u0", "high", "m", true));
+    for (q, who, priority, m) in [
+        ("other", "", "", ""),
+        ("", "unassigned", "", ""),
+        ("", "", "low", ""),
+        ("", "", "", "other"),
+    ] {
+        assert!(!matches_issue(i, q, who, priority, m, false));
+    }
+    assert!(!matches_issue(&sample["issues"][0], "", "", "", "", true));
+    assert_eq!(order_between(None, None), 0.);
+    assert_eq!(order_between(None, Some(3.)), 2.);
+    assert_eq!(order_between(Some(3.), None), 4.);
+    assert_eq!(order_between(Some(3.), Some(4.)), 3.5);
+}
+fn progress(p: &Page, project: &Value, cx: &Ctx<Page>) -> View {
+    let counts = &project["counts"];
+    let total = counts
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| *k != "rejected")
+        .filter_map(|(_, n)| n.as_u64())
+        .sum::<u64>();
+    let done = counts["completed"].as_u64().unwrap_or(0);
+    let ratio = done as f32 / total.max(1) as f32;
+    let mut out = col()
+        .gap(px(8.))
+        .child(line("Progress", 12., 16., p.p.ink).font_weight(FontWeight::SEMIBOLD))
+        .child(
+            row()
+                .child(p.page_title(&format!("{:.0}%", ratio * 100.)))
+                .child(p.help(format!("{done} of {total} issues completed"))),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(4.))
+                .bg(rgb(p.p.line))
+                .rounded_full()
+                .child(
+                    div()
+                        .w(gpui::relative(ratio.min(1.)))
+                        .h_full()
+                        .bg(rgb(p.p.quiet))
+                        .rounded_full(),
+                ),
+        )
+        .when(!list(&project["working"]["people"]).is_empty(), |d| {
+            d.child(
+                row()
+                    .child(avatars(p, &project["working"], cx))
+                    .child(p.help("working on it now")),
+            )
+        });
+    for keys in STATUS[..6].chunks(2) {
+        let mut r = row().gap(px(16.)).flex_nowrap();
+        for key in keys {
+            r = r.child(
+                row()
+                    .flex_nowrap()
+                    .flex_1()
+                    .h(px(20.))
+                    .child(status_mark(p, key))
+                    .child(p.help(label(key)).flex_1())
+                    .child(line(
+                        counts[key].as_u64().unwrap_or_default().to_string(),
+                        12.,
+                        16.,
+                        p.p.muted,
+                    )),
+            );
+        }
+        out = out.child(r)
+    }
+    out
+}
+fn project_header(p: &Page, project: &Value, issues: bool, cx: &Ctx<Page>) -> View {
+    let url = format!("/teams/{}/projects", p.segment(2));
+    let base = format!("{}/{}", url, s(&project["id"]));
+    let mut tabs = row()
+        .flex_nowrap()
+        .gap_0()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(p.p.line))
+        .bg(rgb(if p.dark { 0x09090b } else { 0xf3f4f6 }))
+        .p(px(4.));
+    for (title, active, url) in [
+        ("OVERVIEW", !issues, base.clone()),
+        ("ISSUES", issues, format!("{base}?tab=issues")),
+    ] {
+        tabs = tabs.child(
+            control(p, title, title, cx, move |p, cx| p.go(&url, cx))
+                .px(px(20.))
+                .h(px(28.))
+                .when(active, |d| {
+                    d.bg(rgb(if p.dark { 0x27272a } else { p.p.stage }))
+                        .shadow(ui::theme::shadow_sm())
+                })
+                .child(
+                    line(title, 10., 15., if active { p.p.accent } else { p.p.quiet })
+                        .font_weight(FontWeight::SEMIBOLD),
+                ),
+        )
+    }
+    let status = s(&project["status"]);
+    let priority = s(&project["priority"]);
+    let lead = s(&project["lead"]["name"]);
+    let day = |k: &str, fallback: &str| {
+        if s(&project[k]).is_empty() {
+            line(fallback.to_owned(), 12., 16., p.p.muted)
+        } else {
+            line(display_day(s(&project[k])), 12., 16., p.p.ink)
+        }
+    };
+    let heading = col()
+        .gap(px(2.))
+        .child(
+            control(p, "all-projects", "Projects", cx, move |p, cx| {
+                p.go(&url, cx)
+            })
+            .child(p.help("Projects")),
+        )
+        .child(
+            row()
+                .flex_nowrap()
+                .child(project_icon(p, project, 20.))
+                .child(p.page_title(s(&project["name"]))),
+        )
+        .child(
+            control(p, "edit-properties", "Edit project", cx, |p, _| {
+                p.set_mode("edit")
+            })
+            .mt(px(10.))
+            .min_h(px(26.))
+            .flex_wrap()
+            .child(status_mark(p, status))
+            .child(line(label(status), 12., 16., p.p.ink))
+            .child(priority_mark(p, priority).ml(px(8.)))
+            .child(line(label(priority), 12., 16., p.p.ink))
+            .when(!lead.is_empty(), |d| {
+                d.child(p.avatar(&project["lead"], 16., cx).ml(px(8.)))
+                    .child(line(lead.to_owned(), 12., 16., p.p.ink))
+            })
+            .child(
+                ui::icons::icon(
+                    r#"<path stroke-width="1.75" d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4"/>"#,
+                    14.,
+                    p.p.muted,
+                )
+                .ml(px(8.)),
+            )
+            .child(day("startDate", "Start"))
+            .child(p.help("→"))
+            .child(day("targetDate", "Target")),
+        );
+    row()
+        .items_start()
+        .when(p.small, |d| d.flex_col())
+        .child(heading.when(!p.small, |d| d.flex_1().min_w_0()))
+        .child(tabs)
 }
 pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     let (team, id) = (p.segment(2), p.segment(4));
     let Some(data) = p.read(
         "detail",
-        json!({"project":example(),"milestones":[{"id":"m","name":"First release"}]}),
+        json!({"project":example(),"milestones":[{"id":"m","name":"First release","targetDate":"2027-01-20"}]}),
         request!(r::get_teams_team_projects_id(&team, &id)),
         cx,
     ) else {
@@ -211,9 +919,9 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
     };
     let project = &data["project"];
     let version = project["version"].as_i64().unwrap_or_default();
-    let mut b = col()
-        .gap(px(16.))
-        .child(p.link("Projects", format!("/teams/{team}/projects"), cx));
+    let tab = p.query("tab") == "issues";
+    let header = project_header(p, project, tab, cx);
+    let mut b = col().gap(px(16.));
     if p.mode == "edit" {
         if !roster(p, cx) {
             return p.wait(cx);
@@ -235,14 +943,27 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         );
     } else if p.mode == "issue" {
         b = b.child(issue_form(p, json!({"projectId":id}), cx))
+    } else if tab {
+        b = issues(p, &data, cx);
     } else {
         let archived = project["status"] == "archived";
-        b=b.child(row().child(p.choose("Edit project","edit",cx)).child(p.button(if archived{"Unarchive"}else{"Archive"},cx,move|p,_,cx|p.run(request!(r::patch_teams_team_projects_id(&p.segment(2),&p.segment(4),&Default::default()).json(&json!({"status":if archived{"backlog"}else{"archived"},"version":version}))),Page::saved,cx)))
-      .child(p.confirm("Delete project","delete",cx,move|p,cx|p.run(request!(r::delete_teams_team_projects_id(&p.segment(2),&p.segment(4)).query("version",version)),|p,_,cx|p.go(&format!("/teams/{}/projects",p.segment(2)),cx),cx))))
-      .child(document(p,&project["description"],cx)).child(milestones(p,&data,cx)).child(links(p,&data,false,cx));
-        b = b.child(p.heading("Workspaces"));
+        let actions=row().child(secondary(p,"Edit project","edit",cx)).child(p.button(if archived{"Unarchive"}else{"Archive"},cx,move|p,_,cx|p.run(request!(r::patch_teams_team_projects_id(&p.segment(2),&p.segment(4),&Default::default()).json(&json!({"status":if archived{"backlog"}else{"archived"},"version":version}))),Page::saved,cx)))
+      .child(p.confirm("Delete project","delete",cx,move|p,cx|p.run(request!(r::delete_teams_team_projects_id(&p.segment(2),&p.segment(4)).query("version",version)),|p,_,cx|p.go(&format!("/teams/{}/projects",p.segment(2)),cx),cx)));
+        let left = col()
+            .gap(px(16.))
+            .min_w_0()
+            .child(line(s(&project["summary"]).to_owned(), 16., 24., p.p.ink))
+            .child(document(p, &project["description"], cx))
+            .child(milestones(p, &data, cx).mt(px(16.)));
+        b = b
+            .child(progress(p, project, cx))
+            .child(section_title(p, "Working on it", list(&data["workspaces"]).len()).mt(px(20.)));
         for w in list(&data["workspaces"]) {
             let wid = s(&w["workspaceId"]).to_owned();
+            if w["owner"]["userId"] != p.data["user"]["id"] || !w["owner"]["userId"].is_string() {
+                b = b.child(p.help(s(&w["name"]).to_owned()));
+                continue;
+            }
             b = b.child(
                 row()
                     .child(p.help(s(&w["name"]).to_owned()))
@@ -264,7 +985,7 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
         if p.mode == "workspace" {
             let Some(spaces) = p.read(
                 "spaces",
-                json!({"workspaces":[]}),
+                json!({"workspaces":[{"id":"w0","name":"Observatory"}]}),
                 request!(r::get_workspaces()),
                 cx,
             ) else {
@@ -289,89 +1010,29 @@ pub(super) fn render(p: &mut Page, cx: &mut Ctx<Page>) -> View {
             }
             b = b.child(p.choose("Cancel", "", cx))
         } else {
-            b = b.child(p.choose("Add my workspace", "workspace", cx))
+            b = b.child(secondary(p, "+ Add my workspace", "workspace", cx))
         }
-        let req = issue_search(p, &team, &id);
-        let mut filters = row();
-        for key in FILTERS {
-            if p.mode == "filters" {
-                filters = filters.child(
-                    p.field(
-                        key,
-                        key,
-                        &p.choices
-                            .get(&format!("filter:{key}"))
-                            .cloned()
-                            .unwrap_or_default(),
-                        cx,
+        b = b.child(links(p, &data, false, cx).mt(px(16.)));
+        b = col()
+            .gap(px(36.))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(40.))
+                    .when(p.compact, |d| d.flex_col())
+                    .child(
+                        left.when(!p.compact, |d| d.flex_1())
+                            .when(p.compact, |d| d.w_full()),
                     )
-                    .w(px(160.)),
-                )
-            }
-        }
-        let Some(issues) = p.read(
-            "issues",
-            json!({"issues":[issue_example()]}),
-            request!(req),
-            cx,
-        ) else {
-            return p.wait(cx);
-        };
-        b = b.child(
-            row()
-                .child(p.heading("Issues"))
-                .child(p.choose("New issue", "issue", cx))
-                .child(p.choose("Filters", "filters", cx)),
-        );
-        if p.mode == "filters" {
-            b = b.child(
-                filters
-                    .child(p.button("Apply", cx, |p, _, cx| {
-                        for key in FILTERS {
-                            p.choices.insert(format!("filter:{key}"), p.value(key, cx));
-                        }
-                        p.refresh()
-                    }))
-                    .child(p.button("Reset", cx, |p, _, _| {
-                        p.choices.clear();
-                        p.refresh()
-                    })),
+                    .child(
+                        b.when(!p.compact, |d| d.w(px(320.)))
+                            .when(p.compact, |d| d.w_full()),
+                    ),
             )
-        }
-        if list(&issues["issues"]).is_empty() {
-            b = b.child(p.help("No issues."))
-        }
-        let entries = list(&issues["issues"]);
-        if !entries.is_empty() {
-            b = b.child(
-                p.sections
-                    .rows("issues", entries.len(), 32., 16.)
-                    .render(|index| {
-                        let i = &entries[index];
-                        row()
-                            .child(p.link(
-                                s(&i["identifier"]),
-                                format!("/teams/{team}/issues/{}", s(&i["id"])),
-                                cx,
-                            ))
-                            .child(p.heading(s(&i["title"]).to_owned()))
-                            .child(p.help(s(&i["status"]).to_owned()))
-                            .into_any_element()
-                    }),
-            );
-        }
-        let cursor = s(&issues["nextCursor"]).to_owned();
-        if !cursor.is_empty() {
-            b = b.child(more(
-                p,
-                "issues",
-                "issues",
-                move |p| issue_search(p, &team, &id).query("cursor", &cursor),
-                cx,
-            ))
-        }
+            .child(actions);
     }
-    p.layout(s(&project["name"]), s(&project["summary"]), b)
+    p.with_header(header, b)
 }
 
 // Names are for display. Retain IDs even if a related record is not on
@@ -403,7 +1064,7 @@ fn issue_choices(p: &mut Page, source: &Value, cx: &mut Ctx<Page>) -> Option<Vie
     )?;
     let detail = p.read(
         &format!("milestones-{project}"),
-        json!({"milestones":[{"id":"m","name":"First release"}]}),
+        json!({"milestones":[{"id":"m","name":"First release","targetDate":"2027-01-20"}]}),
         request!(r::get_teams_team_projects_id(&team, &project)),
         cx,
     )?;

@@ -22,6 +22,8 @@ macro_rules! request {
 }
 pub(super) use request;
 pub(crate) type Draw = fn(&mut Page, &mut Context<Page>) -> Div;
+pub(crate) struct ProjectKey(pub String);
+impl gpui::EventEmitter<ProjectKey> for Desktop {}
 pub(crate) struct TeamChanged(pub String);
 impl gpui::EventEmitter<TeamChanged> for Desktop {}
 
@@ -37,6 +39,7 @@ pub(crate) struct Page {
     pub small: bool,
     pub(super) compact: bool,
     tight: bool,
+    pub(super) narrow_filters: bool,
     pub path: String,
     pub profile: String,
     pub demo: bool,
@@ -68,8 +71,24 @@ pub(crate) fn mount(
     });
     let owner = cx.entity();
     view.update(cx, |page, cx| {
-        if !page.subscribed && !team_path(path).is_empty() && !demo {
+        if !page.subscribed && !team_path(path).is_empty() {
             page.subscribed = true;
+            cx.subscribe(&owner, |p, _, event: &ProjectKey, cx| {
+                if !p.mode.is_empty() || p.busy {
+                    return;
+                }
+                match (crate::router::resolve(&p.path).main, event.0.as_str()) {
+                    ("AV006", "c") => p.set_mode("create"),
+                    ("AV005", "c") if p.query("tab") == "issues" => p.set_mode("issue"),
+                    ("AV004", "s") => p.set_mode("work"),
+                    ("AV006" | "AV005", "/") if p.fields.contains_key("q") => {
+                        p.choices.insert("focus-search".into(), String::new());
+                    }
+                    _ => return,
+                }
+                cx.notify()
+            })
+            .detach();
             cx.subscribe(&owner, |p, _, change: &TeamChanged, cx| {
                 if change.0 == p.segment(2) {
                     p.team_changed = true;
@@ -81,6 +100,7 @@ pub(crate) fn mount(
         page.dark = dark;
         page.p = theme::palette(dark);
         page.compact = window.viewport_size().width < px(1024.);
+        page.narrow_filters = window.viewport_size().width < px(435.);
         page.tight = window.viewport_size().width < px(640.);
         page.small = window.viewport_size().width < px(768.);
     });
@@ -124,6 +144,7 @@ impl Page {
             small: false,
             compact: false,
             tight: false,
+            narrow_filters: false,
             path: path.to_owned(),
             profile: profile.to_owned(),
             demo,
@@ -141,8 +162,14 @@ impl Page {
     }
 }
 impl Render for Page {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.serial.set(0);
+        if self.choices.remove("focus-search").is_some()
+            && let Some(field) = self.fields.get("q")
+        {
+            use gpui::Focusable;
+            window.focus(&field.focus_handle(cx), cx);
+        }
         if self.team_changed && !self.busy && self.error.is_empty() && self.mode.is_empty() {
             self.reload_team();
         }

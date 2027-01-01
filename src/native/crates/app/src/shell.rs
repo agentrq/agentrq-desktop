@@ -718,6 +718,18 @@ impl Desktop {
         {
             return;
         }
+        if !cmd
+            && !k.modifiers.alt
+            && matches!(k.key.as_str(), "c" | "/" | "s")
+            && matches!(
+                router::resolve(&self.path).main,
+                "AV004" | "AV005" | "AV006"
+            )
+        {
+            cx.emit(screens::account::ProjectKey(k.key.clone()));
+            cx.stop_propagation();
+            return;
+        }
         if self.note_shortcut(&k.key, cmd, cx) {
             cx.stop_propagation();
             cx.notify();
