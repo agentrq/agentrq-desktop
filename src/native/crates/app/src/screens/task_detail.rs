@@ -1563,6 +1563,10 @@ impl Desktop {
             .unwrap_or_else(|| AccountClock::new("browser"));
         let readonly =
             !self.connection.team_id.is_empty() || self.board.archived.contains(&key.space);
+        let has_links = i == 0 && {
+            let rel = self.relations(key);
+            rel.waits || rel.count() > 0 || !self.threads[key].chat.links.is_empty()
+        };
         // Reply eligibility scans the task list. Only the working indicator
         // and the latest message's reaction control need it.
         let thread = self
@@ -2481,7 +2485,15 @@ impl Desktop {
         let steps = &mut thread.chat.steps;
         let reply = reply
             .when(i == 0, |d| {
-                d.child(timeline(m, p, narrow, pending, clock, steps))
+                if has_links
+                    && m.metadata["transitions"]
+                        .as_array()
+                        .is_none_or(Vec::is_empty)
+                {
+                    d.child(div().h(px(if narrow { 4. } else { 8. })))
+                } else {
+                    d.child(timeline(m, p, narrow, pending, clock, steps))
+                }
             })
             .children(tools.map(|items| {
                 row()

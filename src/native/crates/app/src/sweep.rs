@@ -218,7 +218,7 @@ impl Data {
                 detail["task"]["status"] = body["status"]["value"].clone();
                 detail.clone()
             }
-            "workspaces/w1/tasks/t1/blockers" | "workspaces/w1/tasks/t2/blockers"
+            "workspaces/w1/tasks/t1/blockers" | "workspaces/w2/tasks/t2/blockers"
                 if state == Choices =>
             {
                 let reverse = path.ends_with("t2/blockers");
@@ -226,13 +226,13 @@ impl Data {
                 let add = body["addTaskIds"].is_array();
                 let mut detail = self.detail.lock().unwrap();
                 let linked = if add {
-                    json!([{"id":"t2","title":"2 North","status":"notstarted","workspaceId":"w1"}])
+                    json!([{"id":"t2","title":"2 North","status":"notstarted","workspaceId":if reverse {"w2"} else {"w1"}}])
                 } else {
                     json!([])
                 };
                 if reverse {
                     detail["blocks"] = linked;
-                    json!({"task":{"id":"t2","workspaceId":"w1"},"blockedBy":[],"blocks":[]})
+                    json!({"task":{"id":"t2","workspaceId":"w2"},"blockedBy":[],"blocks":[]})
                 } else {
                     detail["blockedBy"] = linked;
                     detail["task"]["waitingOn"] = json!(usize::from(add));

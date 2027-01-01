@@ -188,7 +188,9 @@ impl Render for BlockerList {
                     .py(px(6.))
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .when(i == active, |d| d.bg(rgb(p.hover)))
+                    .when(i == active, |d| {
+                        d.bg(rgb(if dark { p.hover } else { 0xf3f4f6 }))
+                    })
                     .on_mouse_move(cx.listener(move |t, _, _, cx| {
                         if t.active != i {
                             t.active = i;
@@ -238,7 +240,7 @@ impl Render for BlockerList {
                     .py(px(6.))
                     .rounded(px(6.))
                     .border_1()
-                    .border_color(rgb(if dark { p.rail } else { p.line }))
+                    .border_color(rgb(p.muted))
                     .bg(rgb(if dark { p.line } else { p.hover }))
                     .child(self.field.clone()),
             )
@@ -594,9 +596,11 @@ impl Desktop {
                         format!("Stop waiting on {title}")
                     };
                     chip = chip.child(
-                        answer(format!("unwait-{id}"), label, p, cx,
-                            move |t, _, cx| t.change_blocker(key.clone(), other.clone(), reverse, false, cx))
-                        .flex_none().when(rel.saving, |d|d.opacity(0.5))
+                        answer(format!("unwait-{id}"), label, p, cx, move |t, _, cx| {
+                            t.change_blocker(key.clone(), other.clone(), reverse, false, cx)
+                        })
+                        .flex_none()
+                        .when(rel.saving, |d|d.opacity(0.5))
                         .child(icon(r#"<path stroke-linecap="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/>"#,12.,p.muted)),
                     );
                 }
@@ -637,15 +641,15 @@ impl Desktop {
                         .p(px(6.))
                         .rounded(px(12.))
                         .border_1()
-                        .border_color(rgb(p.line))
+                        .border_color(rgb(if self.dark { p.rail } else { p.line }))
                         .bg(rgb(p.stage))
-                        .shadow(ui::theme::shadow_2xl())
+                        .shadow(ui::theme::shadow_xl())
                         .on_mouse_down_out(cx.listener(|t, _, _, cx| {
                             t.blockers = None;
                             cx.notify()
                         }))
                         .child(list);
-                    ui::Layer::offset(gpui::Anchor::TopLeft, gpui::point(px(0.), px(22.)), popup)
+                    ui::Layer::offset(gpui::Anchor::TopLeft, gpui::point(px(-6.), px(29.)), popup)
                 });
                 let saving = rel.saving;
                 let toggle = button(
@@ -671,6 +675,7 @@ impl Desktop {
                 .gap(px(4.))
                 .px(px(6.))
                 .py(px(2.))
+                .h(px(21.))
                 .ml(px(-6.))
                 .when(saving, |d| d.opacity(0.5))
                 .child(icon(
@@ -891,4 +896,34 @@ fn linked_tasks_lead_the_summary_and_replace_mentions(cx: &mut gpui::TestAppCont
         w.draw(cx).clear(cx);
         assert_eq!(app.read(cx).threads[&key].chat.links_folded,Some(false));
     });
+}
+
+#[gpui::test]
+fn keyboard_wrap_scrolls_to_the_last_option_and_selects_it(cx: &mut gpui::TestAppContext) {
+    let (list, win) = cx.add_window_view(|w, cx| BlockerList::new(ui::theme::LIGHT, false, w, cx));
+    win.simulate_resize(gpui::size(px(288.), px(360.)));
+    win.update(|w, cx| {
+        list.update(cx, |l, cx| {
+            for i in 0..24 {
+                l.picker.rows.push(Task {
+                    key: Key {
+                        space: "w".into(),
+                        id: format!("t{i}"),
+                    },
+                    title: format!("Task {i}"),
+                    ..Default::default()
+                });
+            }
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+    });
+    win.simulate_keystrokes("up");
+    win.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        assert_eq!(list.read(cx).active, 23);
+        assert!(list.read(cx).scroll.offset().y < px(0.));
+    });
+    win.simulate_keystrokes("enter");
+    win.update(|_, cx| assert_eq!(list.read(cx).picker.selected, ["t23"]));
 }

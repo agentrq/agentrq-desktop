@@ -91,10 +91,14 @@ fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
                 let h = Harness::new();
                 for denied in [true, false] {
                     h.mode(Choices);
-                    let (app, win, rx) = h.open(cx, path, h.board().unwrap());
+                    let reverse = control == "Add a task that needs this task";
+                    let mut board = h.board().unwrap();
+                    if reverse {
+                        board.tasks[1].key.space = "w2".into();
+                    }
+                    let (app, win, rx) = h.open(cx, path, board);
                     win.simulate_resize(gpui::size(px(width), px(900.)));
                     h.settle(&app, win, &rx);
-                    let reverse = control == "Add a task that needs this task";
                     if reverse || control == "Wait for a task" {
                         open_menu(win, "Links", keyboard);
                     }
@@ -145,8 +149,12 @@ fn detail_choices_reload_or_explain_refusal(cx: &mut TestAppContext) {
                     };
                     let tree = h.settle(&app, win, &rx);
                     let calls = writes(&h, from);
-                    let owner = if reverse { "t2" } else { "t1" };
-                    let target = format!("/api/v1/workspaces/w1/tasks/{owner}/{endpoint}");
+                    let owner = if reverse {
+                        "w2/tasks/t2"
+                    } else {
+                        "w1/tasks/t1"
+                    };
+                    let target = format!("/api/v1/workspaces/{owner}/{endpoint}");
                     let call = calls
                         .iter()
                         .find(|r| r.target == target)
