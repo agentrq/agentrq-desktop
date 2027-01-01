@@ -71,6 +71,7 @@ pub(super) struct Pages {
     machine_read: Rc<()>,
     pub(super) signing_in: Option<(Entity<crate::agent_picker::Picker>, bool)>,
     form_size: task_form::FormSize,
+    title_request: Option<task_form::Generation>,
     stack: bool,
     show_search_hint: bool,
     compact: bool,
@@ -198,6 +199,7 @@ impl Pages {
         (self.loading && self.retry_seconds == 0) || self.saving
     }
     pub(super) fn leave(&mut self) {
+        self.title_request = None;
         self.gift = None;
         self.launch_panel = None;
         self.signing_in = None;

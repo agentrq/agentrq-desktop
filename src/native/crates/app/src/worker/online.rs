@@ -17,6 +17,9 @@ pub(super) async fn online(
     organization: bool,
 ) -> Result<Option<Command>> {
     let api = &session.api;
+    let (mut titles_tx, mut titles_rx) = async_channel::unbounded();
+    let _ = out.send(Update::TitleInbox(titles_tx.clone())).await;
+    let mut titles = tokio::task::JoinSet::new();
     let mut notices = api.page_notices();
     let mut checks = tokio::task::JoinSet::new();
     let mut maintenance = false;
@@ -85,6 +88,17 @@ pub(super) async fn online(
         .unwrap_or_default();
     loop {
         let cmd = tokio::select! {
+            Ok((key, body)) = titles_rx.recv(), if !titles_rx.is_closed() => {
+                if titles::enabled(local.as_ref(), &key.space) && title::eligible(&body) {
+                    let events = title::generate(titles::CACHE, &body);
+                    let client = api.clone();
+                    let space = key.space.clone();
+                    titles.spawn(async move { let _ = titles::count(&client, space).await; });
+                    titles.spawn(titles::name(api.clone(), key, events, titles_tx.clone()));
+                }
+                continue;
+            }
+            Some(_) = titles.join_next(), if !titles.is_empty() => continue,
             Some(answer) = setup.join_next(), if !setup.is_empty() => {
                 match answer {
                     Ok(Ok(true)) => live.reload(),
@@ -488,6 +502,10 @@ pub(super) async fn online(
                     if session::sign_out(session, &cmd, out).await {
                         return Ok(Some(cmd));
                     }
+                    // A refused logout keeps this session alive. The original
+                    // inbox was closed as soon as the person asked to leave.
+                    (titles_tx, titles_rx) = async_channel::unbounded();
+                    let _ = out.send(Update::TitleInbox(titles_tx.clone())).await;
                 }
                 Command::Activate(_) | Command::Add => return Ok(Some(cmd)),
                 Command::Machines => {

@@ -354,3 +354,53 @@ async fn each_way_a_session_ends_keeps_or_deletes_what_is_on_disk() {
     end.unwrap();
     assert!(kept(&folder.0.join("local/other")).contains("other"));
 }
+
+#[test]
+fn local_titles_are_opt_out_per_workspace() {
+    let folder = Folder::new();
+    let mut local =
+        client::local::Local::open(&folder.0, "default", "http://localhost", "owner", "").unwrap();
+    assert!(titles::enabled(Some(&local), "w"));
+    device::update(&mut local, serde_json::json!({"auto_title_w":"off"})).unwrap();
+    assert!(!titles::enabled(Some(&local), "w"));
+    assert!(titles::enabled(Some(&local), "other"));
+}
+
+#[tokio::test]
+async fn local_titles_recheck_before_writing_and_ignore_old_sessions() {
+    for (title, switch, patches) in [
+        ("Untitled", false, 1),
+        ("Their choice", false, 0),
+        ("Untitled", true, 0),
+    ] {
+        let (session, _rx) = async_channel::unbounded();
+        let before_patch = session.clone();
+        let server = TestServer::start(move |req| {
+            if req.method == "GET" && switch {
+                before_patch.close();
+            }
+            reply(
+                "200 OK",
+                &[],
+                &serde_json::json!({"task":{"id":"t","title":title}}).to_string(),
+            )
+        })
+        .await;
+        let api = Api::new(&server.url).unwrap();
+        let (tx, events) = async_channel::unbounded();
+        tx.try_send(title::Event::Finished(Ok("New title".into())))
+            .unwrap();
+        titles::name(api, key(), events, session).await;
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1 + patches);
+        assert_eq!(requests[0].method, "GET");
+        if patches == 1 {
+            assert_eq!(requests[1].method, "PATCH");
+            assert_eq!(requests[1].target, "/api/v1/workspaces/w/tasks/t/title");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&requests[1].body).unwrap(),
+                serde_json::json!({"title":{"value":"New title"}})
+            );
+        }
+    }
+}

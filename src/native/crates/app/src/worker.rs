@@ -26,6 +26,7 @@ pub use responses::preview;
 use responses::terminal_for;
 pub(crate) use responses::{encode_files, launchable, machine, post, start_agent};
 mod online;
+pub(crate) mod titles;
 use online::online;
 #[cfg(test)]
 #[path = "worker/tests.rs"]
@@ -120,6 +121,7 @@ impl Command {
 }
 /// UI events for the active profile. The sign-in handoff contains private data.
 pub enum Update {
+    TitleInbox(titles::Inbox),
     /// Whether the chat shows tool calls on this device.
     ShowTools(bool),
     RetryProbe,

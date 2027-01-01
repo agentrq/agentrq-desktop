@@ -23,6 +23,7 @@ const STILL_SIGNED: &str =
 #[derive(Default)]
 pub(super) struct Connection {
     pictures: pictures::Pictures,
+    pub(super) titles: Option<worker::titles::Inbox>,
     pub(super) user: String,
     pub(super) people: HashMap<String, (String, String)>,
     requested: HashSet<String>,
@@ -225,6 +226,9 @@ impl Desktop {
             && self.path.contains('#')
             && !self.profile_server().is_empty())
         .then(|| self.profile_server().to_owned());
+        if let Some(titles) = self.connection.titles.take() {
+            titles.close();
+        }
         self.flush_all();
         self.dispatch(cmd);
         self.connection.leaving = true;
@@ -284,6 +288,13 @@ impl Desktop {
                 if self.maintenance.is_none() && self.connection.signed {
                     self.pages.refresh();
                     self.dispatch(Command::Open(self.task_shown()));
+                }
+            }
+            Update::TitleInbox(inbox) => {
+                if self.connection.leaving {
+                    inbox.close();
+                } else {
+                    self.connection.titles = Some(inbox);
                 }
             }
             Update::Banners(banners) => self.banners = banners,
@@ -497,6 +508,9 @@ impl Desktop {
                 self.resume_workspace_changes(cx);
             }
             Update::SignedOut(expired) => {
+                if let Some(titles) = self.connection.titles.take() {
+                    titles.close();
+                }
                 self.connection.leaving = false;
                 self.banners = Default::default();
                 self.maintenance = None;
@@ -2030,3 +2044,22 @@ mod day_of_use;
 #[cfg(test)]
 #[path = "sweep.rs"]
 mod sweep;
+
+#[gpui::test]
+fn local_titles_outlive_pages_but_not_a_profile_change_or_logout(cx: &mut gpui::TestAppContext) {
+    for cmd in [
+        Command::Logout,
+        Command::Activate("other".into()),
+        Command::AccountGone,
+    ] {
+        let app = cx.new(|_| Desktop::new("/workspaces/w0/tasks/new".into(), true, false));
+        app.update(cx, |t, cx| {
+            let (inbox, _rx) = async_channel::unbounded();
+            t.receive(Update::TitleInbox(inbox.clone()), cx);
+            t.route_changed();
+            assert!(!inbox.is_closed());
+            t.leave(cmd);
+            assert!(inbox.is_closed());
+        });
+    }
+}

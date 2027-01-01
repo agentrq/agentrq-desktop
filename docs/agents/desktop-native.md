@@ -119,3 +119,16 @@ Check that branch protection requires the native Test jobs. Exercise upgrade
 and rollback on a copy of each installed platform with the signed updater
 feed before enabling automatic tagging. See
 [upgrade behavior](../../README.md#upgrading-and-going-back).
+
+## Local task titles
+
+The title crate links ONNX Runtime statically. The Intel Mac build uses the
+last Intel archive and its matching C API. Keep the model revision, three
+file hashes, Granite chat template and tensor shapes in sync. Run the real
+download and CPU test with `cargo test -p title real_title -- --ignored`.
+
+V027 owns only manual requests. The signed-in worker owns background naming,
+including the device preference from Settings → Input. Close its inbox on
+account changes. The pinned API offers separate GET and PATCH requests.
+Checking for Untitled immediately before PATCH protects edits made during
+generation. Closing the remaining race requires a conditional server update.
