@@ -1197,6 +1197,33 @@ mod tests {
     }
 
     #[gpui::test]
+    fn delete_starts_on_cancel_and_cycles_back(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|w, cx| {
+            Overlay::open(
+                Options {
+                    kind: Kind::Confirm,
+                    title: "Delete Doc".into(),
+                    description: "This cannot be undone.".into(),
+                    content: None,
+                    actions: vec!["Cancel".into(), "Delete".into()],
+                },
+                crate::theme::DARK,
+                w,
+                cx,
+            )
+        });
+        cx.update(|w, app| {
+            view.update(app, |v, cx| {
+                assert_eq!(v.matches[v.active], 0);
+                v.step(false, w, cx);
+                assert_eq!(v.matches[v.active], 1);
+                v.step(false, w, cx);
+                assert_eq!(v.matches[v.active], 0);
+            })
+        })
+    }
+
+    #[gpui::test]
     fn palette_navigation(cx: &mut gpui::TestAppContext) {
         let (view, cx) = cx.add_window_view(|w, cx| {
             Overlay::open(
