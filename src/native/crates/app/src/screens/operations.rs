@@ -1320,7 +1320,12 @@ impl Render for Ops {
             .overflow_y_scroll()
             .px(px(if self.narrow { 24. } else { 16. }))
             .pt(px(if self.narrow { 24. } else { 16. }))
-            .pb(px(if self.narrow { 80. } else { 32. }));
+            .pb(px(if self.narrow { 80. } else { 32. }))
+            .when(self.key == "V017", |d| {
+                d.mb(px(if self.narrow { 24. } else { 16. }))
+                    .flex_1()
+                    .min_h_0()
+            });
         if terminal {
             page = page
                 .px(px(if self.narrow { 8. } else { 16. }))

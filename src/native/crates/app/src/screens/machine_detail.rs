@@ -437,7 +437,7 @@ fn custom_field(
 ) -> Div {
     let field = o.field(key, label, value, 1, cx);
     field.update(cx, |e, _| {
-        e.placeholder = Some(hint);
+        e.placeholder = (!matches!(key, "command" | "program")).then_some(hint);
         e.disabled = o.busy || key == "id" && !id(&o.item).is_empty();
         if matches!(key, "command" | "program") {
             e.code_face = Some(ui::fonts::system_mono())
@@ -462,7 +462,35 @@ fn custom_field(
                     d.child(text("(optional)", 12., 16., o.p.muted).font_weight(FontWeight::MEDIUM))
                 }),
         )
-        .child(field)
+        .child(div().relative().child(field).when(
+            matches!(key, "command" | "program") && o.val(key, cx).is_empty(),
+            |d| {
+                let fallback = s(&o.data["gateway"]["default"]);
+                let value = if key == "program" && !fallback.is_empty() {
+                    fallback
+                } else {
+                    hint
+                };
+                d.child(
+                    text(
+                        value.to_owned(),
+                        14.,
+                        20.,
+                        if o.p.stage == ui::theme::DARK.stage {
+                            0x52525c
+                        } else {
+                            o.p.muted
+                        },
+                    )
+                    .absolute()
+                    .left(px(13.))
+                    .right(px(13.))
+                    .top(px(11.))
+                    .font_family(ui::fonts::system_mono())
+                    .truncate(),
+                )
+            },
+        ))
 }
 fn save_custom(o: &mut Ops, cx: &mut Cx) {
     let key = o.val("id", cx);
@@ -509,12 +537,12 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
         col()
             .gap(px(4.))
             .child(text(title, 14., 20., p.button).font_weight(FontWeight::BOLD))
-            .child(text(desc, 11., 16.5, p.quiet).pr(px(if narrow { 0. } else { 12. })))
+            .child(text(desc, 11., 16.5, p.quiet).pr(px(if narrow { 6. } else { 12. })))
     };
-    let mut card=o.card().p(px(if o.narrow{24.}else{32.})).shadow(ui::theme::shadow_sm()).bg(rgb(if dark{0x18181b}else{p.stage})).gap(px(24.))
+    let mut card=o.card().p(px(if o.narrow{24.}else{32.})).shadow(ui::theme::shadow_sm()).border_color(rgb(if dark{0x27272a}else{0xf3f4f6})).bg(rgb(if dark{0x18181b}else{p.stage})).gap(px(24.))
  .child(heading("Custom agents","ACP agents the registry does not list, started on this machine from a command you give. agentrqd keeps them on the machine, and New Session lists each by its id."));
     if available(o, "custom", &mut card, cx) {
-        let mut agents = col().pb(px(1.));
+        let mut agents = col().pb(px(if narrow { 2. } else { 1. }));
         if list(&data["custom"]["agents"]).is_empty() {
             agents = agents.child(text(
                 "No custom agents yet. Add one below to start it from New Session.",
@@ -622,8 +650,17 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
                             d.child(o.action("cancel-edit", "Cancel", cx, |o, _| o.close()))
                         })
                         .child(
-                            o.primary("Save agent", cx, save_custom)
-                                .text_size(px(11.))
+                            o.action("primary-save-custom", "", cx, save_custom)
+                                .aria_label("Save agent")
+                                .bg(rgb(p.ink))
+                                .rounded(px(4.))
+                                .child(ui::rows::tracked(
+                                    "SAVE AGENT",
+                                    11.,
+                                    1.,
+                                    p.stage,
+                                    FontWeight::BLACK,
+                                ))
                                 .h(px(38.))
                                 .w(px(125.))
                                 .when(disabled, |d| {
@@ -1927,7 +1964,7 @@ pub(super) fn render(o: &mut Ops, cx: &mut Cx) -> Div {
         } else {
             machines::offline_label(&machine)
         };
-        let mut card=o.card().child("Confirm this machine").child(o.note("Somebody left this account. New work and terminals are paused until you say this machine is yours. Agents that are already running may go on; you can stop them. Do not confirm it if you do not recognise where it connects from. If somebody else could have copied this machine's login, delete the machine and add it again."));
+        let mut card=o.card().border_color(rgb(0xf59e0b)).child("Confirm this machine").child(o.note("Somebody left this account. New work and terminals are paused until you say this machine is yours. Agents that are already running may go on; you can stop them. Do not confirm it if you do not recognise where it connects from. If somebody else could have copied this machine's login, delete the machine and add it again."));
         if machine["tokenNotKept"] == true {
             card=card.child(o.note("It could not save its new login. Free disk space there, or let agentrqd write to its folder, then try again.").text_color(rgb(0xef4444)))
         }
