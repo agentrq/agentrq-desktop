@@ -1250,49 +1250,57 @@ impl Desktop {
             };
             let selected = id == color;
             let dark = self.dark;
-            pills = pills.child(
-                paper_card::link(("filter", i), label, cx, move |t, _, _| {
-                    let c = &mut t.pages.notes.color;
-                    *c = if c == id { String::new() } else { id.into() }
-                })
-                .role(Role::RadioButton)
-                .aria_toggled(if selected {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                })
-                .px(px(10.))
-                .h(px(26.5))
-                .gap(px(6.))
-                .border_1()
-                .rounded_full()
-                .border_color(rgba(0))
-                .when(selected, |d| d.bg(rgb(0xd97706)))
-                .when(!selected && i == 0, |d| {
-                    d.bg(rgb(if dark { 0x27272a } else { 0xe7e5e4 }))
-                })
-                .when(!selected && i != 0, |d| {
-                    d.bg(rgba(if dark { 0x27272acc } else { 0xffffffff }))
-                        .border_color(rgb(if dark { 0x3f3f46 } else { 0xe7e5e4 }))
-                        .hover(move |d| d.border_color(rgb(if dark { 0x52525c } else { 0xd6d3d1 })))
-                })
-                .children(dot.map(|v| swatch(v, 10.)))
-                .child(
-                    text(
-                        label,
-                        11.,
-                        16.,
-                        if selected {
-                            0xffffff
-                        } else if dark {
-                            0xd6d3d1
-                        } else {
-                            0x44403c
-                        },
-                    )
-                    .font_weight(FontWeight::BOLD),
-                ),
-            )
+            let pill = paper_card::link(("filter", i), label, cx, move |t, _, _| {
+                let c = &mut t.pages.notes.color;
+                *c = if c == id { String::new() } else { id.into() }
+            })
+            .role(Role::RadioButton)
+            .aria_toggled(if selected {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+            .px(px(10.))
+            .h(px(26.5))
+            .gap(px(6.))
+            .border_1()
+            .rounded_full()
+            .border_color(rgba(0))
+            .when(selected, |d| d.bg(rgb(0xd97706)))
+            .when(!selected && i == 0, |d| {
+                d.bg(rgb(if dark { 0x27272a } else { 0xe7e5e4 }))
+            })
+            .when(!selected && i != 0, |d| {
+                d.bg(rgba(if dark { 0x27272acc } else { 0xffffffff }))
+            })
+            .children(dot.map(|v| swatch(v, 10.)))
+            .child(
+                text(
+                    label,
+                    11.,
+                    16.,
+                    if selected {
+                        0xffffff
+                    } else if dark {
+                        0xd6d3d1
+                    } else {
+                        0x44403c
+                    },
+                )
+                .font_weight(FontWeight::BOLD),
+            );
+            pills = if selected || i == 0 {
+                pills.child(pill)
+            } else {
+                pills.child(ui::motion::Hover(("filter-border", i).into(), move |t| {
+                    let (base, over) = if dark {
+                        (0x3f3f46, 0x52525c)
+                    } else {
+                        (0xe7e5e4, 0xd6d3d1)
+                    };
+                    pill.border_color(rgb(ui::motion::tint(base, over, t)))
+                }))
+            };
         }
         let dark = self.dark;
         let mut grid = column()

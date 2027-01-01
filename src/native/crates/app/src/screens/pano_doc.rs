@@ -48,45 +48,40 @@ pub(super) fn doc_action(
         }
         _ => PANO_DELETE,
     };
-    button(
-        id,
-        label,
-        p.on(if label == "Delete" {
-            ui::theme::Interaction::Danger
+    let dark = p.stage == ui::theme::DARK.stage;
+    let surface = p.on(if label == "Delete" {
+        ui::theme::Interaction::ToolbarDelete
+    } else {
+        ui::theme::Interaction::Toolbar
+    });
+    let ink = if dark { 0xd4d4d8 } else { 0x4a5565 };
+    button(id, label, surface, cx, act)
+        .tooltip(ui::tooltip::title(if label == "Reduce" {
+            "Shrink"
         } else {
-            ui::theme::Interaction::Menu
-        }),
-        cx,
-        act,
-    )
-    .tooltip(ui::tooltip::title(if label == "Reduce" {
-        "Shrink"
-    } else {
-        label
-    }))
-    .size(px(36.))
-    .justify_center()
-    .border_1()
-    .bg(rgb(if p.stage == ui::theme::DARK.stage {
-        p.line
-    } else {
-        p.stage
-    }))
-    .border_color(rgb(if p.stage == ui::theme::DARK.stage {
-        p.rail
-    } else {
-        p.line
-    }))
-    .rounded(px(8.))
-    .child(icon(
-        path,
-        16.,
-        if p.stage == ui::theme::DARK.stage {
-            0xd4d4d8
-        } else {
-            0x4a5565
-        },
-    ))
+            label
+        }))
+        .relative()
+        .size(px(36.))
+        .border_1()
+        .bg(rgb(if dark { p.line } else { p.stage }))
+        .border_color(rgb(if dark { p.rail } else { p.line }))
+        .rounded(px(8.))
+        .child(ui::motion::Hover(
+            format!("toolbar-{id}").into(),
+            move |t| {
+                row()
+                    .id("glyph")
+                    .absolute()
+                    .inset_0()
+                    .justify_center()
+                    .child(icon(
+                        path,
+                        16.,
+                        ui::motion::tint(ink, surface.hover_ink(), t),
+                    ))
+            },
+        ))
 }
 fn classify(e: &Error) -> (bool, String) {
     match e{
@@ -1523,36 +1518,60 @@ impl Desktop {
                 },
             ))
         }
-        let mut colors = row().gap(px(8.));
+        let mut colors = row()
+            .id("paper-colors")
+            .role(Role::RadioGroup)
+            .aria_label("Color")
+            .gap(px(8.));
         for s in PAPERS {
-            colors = colors.child(
-                button(
-                    s.name,
-                    s.label,
-                    p.on(ui::theme::Interaction::Selected),
-                    cx,
-                    move |t, _, _| {
-                        if !t.article().busy {
-                            t.article().color = s.name.into()
-                        }
-                    },
-                )
-                .tooltip(ui::tooltip::title(s.label))
-                .flex_1()
-                .h(px(44.))
-                .justify_center()
-                .rounded(px(8.))
-                .bg(rgb(s.swatch))
-                .border_1()
-                .border_color(rgba(0x00000019))
-                .when(color.name == s.name, |d| {
-                    d.border_2().border_color(rgb(p.ink)).child(icon(
-                        r#"<path stroke-width="1.75" d="m4.5 12.75 6 6 9-13.5"/>"#,
-                        16.,
-                        s.ink,
-                    ))
-                }),
-            )
+            let selected = color.name == s.name;
+            let control = paper_card::link(s.name, s.label, cx, move |t, _, _| {
+                if !t.article().busy {
+                    t.article().color = s.name.into();
+                }
+            })
+            .role(Role::RadioButton)
+            .aria_toggled(if selected {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
+            .tooltip(ui::tooltip::title(s.label))
+            .flex_1()
+            .relative()
+            .h(px(44.));
+            colors = colors.child(ui::motion::Hover(
+                format!("swatch-{}", s.name).into(),
+                move |t: f32| {
+                    let scale = 1. + t * 0.05;
+                    control.child(
+                        row()
+                            .absolute()
+                            .left(gpui::relative((1. - scale) * 0.5))
+                            .top(px(22. * (1. - scale)))
+                            .w(gpui::relative(scale))
+                            .h(px(44. * scale))
+                            .justify_center()
+                            .rounded(px(8.))
+                            .bg(rgb(s.swatch))
+                            .border_1()
+                            .border_color(rgba(0x0000001a))
+                            .when(selected, |d| {
+                                d.shadow(vec![
+                                    gpui::BoxShadow::new(px(0.), px(0.), rgb(p.accent).into())
+                                        .spread_radius(px(4.)),
+                                    gpui::BoxShadow::new(px(0.), px(0.), rgb(p.stage).into())
+                                        .spread_radius(px(2.)),
+                                ])
+                                .child(icon(
+                                    r#"<path stroke-width="3" d="m4.5 12.75 6 6 9-13.5"/>"#,
+                                    16. * scale,
+                                    s.ink,
+                                ))
+                            }),
+                    )
+                },
+            ));
         }
         let save_label = if id == "new" {
             "Post note"
