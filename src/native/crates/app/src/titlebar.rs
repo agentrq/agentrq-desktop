@@ -160,10 +160,47 @@ fn control(button: Stateful<Div>, label: String) -> Stateful<Div> {
 }
 
 impl Desktop {
+    /// The open tab runs into the card below it. The card is painted after the
+    /// bar, which reading order needs, so its top border would cut the tab off:
+    /// paint that one row again between the tab's own side borders.
+    pub(super) fn tab_seam(
+        &self,
+        surface: u32,
+        bar: gpui::Pixels,
+    ) -> Option<impl IntoElement + use<>> {
+        let index = self.titlebar.active.as_ref()?.1;
+        let scroll = self.titlebar.scroll.clone();
+        Some(
+            gpui::canvas(
+                |_, _, _| (),
+                move |_, _, w, _| {
+                    let Some(tab) = scroll.bounds_for_item(index) else {
+                        return;
+                    };
+                    let strip = scroll.bounds();
+                    let left = (tab.left() + scroll.offset().x + px(1.)).max(strip.left());
+                    let right = (tab.right() + scroll.offset().x - px(1.)).min(strip.right());
+                    if left < right {
+                        w.paint_quad(gpui::fill(
+                            gpui::Bounds::from_corners(
+                                gpui::point(left, bar),
+                                gpui::point(right, bar + px(1.)),
+                            ),
+                            rgb(surface),
+                        ));
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        )
+    }
+
     pub(super) fn title_bar(
         &mut self,
         route: &router::Route,
         public: bool,
+        surface: u32,
         p: Palette,
         w: &Window,
         cx: &Context<Self>,
@@ -240,7 +277,8 @@ impl Desktop {
                 let item = button(
                     format!("workspace-tab-{}", tab.id),
                     tab.title.clone(),
-                    p,
+                    // A wash on the open tab would part it from the card.
+                    p.selectable(selected, theme::Interaction::Button),
                     cx,
                     move |t, _, _| {
                         if !selected {
@@ -265,11 +303,7 @@ impl Desktop {
                         .border_1()
                         .border_b_0()
                         .border_color(rgb(p.line))
-                        .bg(rgb(if self.dark && width < px(1024.) {
-                            0x09090b
-                        } else {
-                            p.stage
-                        }))
+                        .bg(rgb(surface))
                         .font_weight(FontWeight::SEMIBOLD)
                 })
                 .when(!selected, |d| d.h(px(28.)).mb(px(2.)))

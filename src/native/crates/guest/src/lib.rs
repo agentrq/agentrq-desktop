@@ -149,12 +149,13 @@ pub struct CardInsets {
 }
 
 impl CardInsets {
-    /// Align panel edges with the adjacent native card and tab strip.
-    pub const fn new(compact: bool, tabs: bool) -> Self {
+    /// Align panel edges with the adjacent native card. Under a title bar the
+    /// app draws itself, both start right where the bar ends.
+    pub const fn new(compact: bool, title_bar: bool) -> Self {
         // Compact windows reserve the floating menu below the whole row.
         let bottom = if compact { 0. } else { CARD_GAP };
         Self {
-            top: if tabs { 0. } else { bottom },
+            top: if title_bar { 0. } else { bottom },
             bottom,
         }
     }
