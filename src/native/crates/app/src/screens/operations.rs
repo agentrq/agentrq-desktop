@@ -382,6 +382,7 @@ pub(crate) fn page(
             focus,
             data: Value::Null,
             busy: false,
+            saving_agent: false,
             flight: Flight::default(),
             quiet: false,
             error: String::new(),
@@ -529,6 +530,7 @@ struct Ops {
     focus: FocusHandle,
     data: Value,
     busy: bool,
+    saving_agent: bool,
     flight: Flight,
     // Set while `refresh` dispatches: its request must not count as `busy`.
     quiet: bool,
@@ -726,6 +728,7 @@ impl Ops {
                 }
                 if !quiet {
                     o.busy = false;
+                    o.saving_agent = false;
                     for field in o.fields.values() {
                         if field.read(cx).disabled {
                             field.update(cx, |e, cx| {
@@ -915,6 +918,10 @@ impl Ops {
         });
     }
     fn close(&mut self) {
+        if self.panel == "Sign in" && self.key == "V017" {
+            machine_detail::close_login(self);
+            return;
+        }
         if self.panel == "Remove custom agent" {
             machine_detail::dismiss_removal(self);
             return;

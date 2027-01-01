@@ -570,6 +570,9 @@ pub(super) fn dismiss_removal(o: &mut Ops) {
 }
 
 fn save_custom(o: &mut Ops, cx: &mut Cx) {
+    if o.busy {
+        return;
+    }
     let key = o.val("id", cx);
     if !valid_id(&key) {
         return;
@@ -592,7 +595,8 @@ fn save_custom(o: &mut Ops, cx: &mut Cx) {
             }
             edit_agent(o, Value::Null);
         }
-    )
+    );
+    o.saving_agent = o.busy;
 }
 fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
     let p = o.p;
@@ -760,11 +764,19 @@ fn custom(o: &mut Ops, cx: &mut Cx) -> Div {
                         })
                         .child(
                             o.action("primary-save-custom", "", cx, save_custom)
-                                .aria_label("Save agent")
+                                .aria_label(if o.saving_agent {
+                                    "Saving…"
+                                } else {
+                                    "Save agent"
+                                })
                                 .bg(rgb(p.ink))
                                 .rounded(px(4.))
                                 .child(ui::rows::tracked(
-                                    "SAVE AGENT",
+                                    if o.saving_agent {
+                                        "SAVING…"
+                                    } else {
+                                        "SAVE AGENT"
+                                    },
                                     11.,
                                     1.,
                                     p.stage,
@@ -1088,6 +1100,7 @@ pub(super) fn sign_in(o: &mut Ops, cx: &mut Cx) {
         o.error = "Select an agent.".into();
         return;
     }
+    o.dialog_scroll = Default::default();
     o.panel = "Sign in".into();
     o.data["signIn"] = Value::Null;
     o.item["done"] = json!(false);
@@ -1169,6 +1182,7 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
     let way = o.item["way"].clone();
     let done = o.item["done"] == true;
     let workspace = o.item["workspaceLaunch"] == true;
+    let machine_dialog = o.key == "V017" && !workspace && o.item["spin"] != true;
     let display = o
         .agent_panel
         .as_ref()
@@ -1178,11 +1192,10 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
         .map(|a| a.name)
         .unwrap_or_else(|| agent.clone());
     let context = format!("On {machine}, for every workspace that runs {display} there.");
-    let mut panel = if workspace {
+    let mut panel = if workspace || machine_dialog {
         let close = o
-            .action("dismiss-login", "", cx, |o, cx| {
-                close_login(o);
-                let _ = o.owner.update(cx, |t, cx| t.close_workspace_login(cx));
+            .action("dismiss-login", "", cx, move |o, cx| {
+                dismiss_login(o, workspace, cx);
             })
             .aria_label("Close")
             .size(px(20.))
@@ -1231,27 +1244,46 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
         }
     } else {
         if ways.len() > 1 {
-            let mut tabs = wrap();
-            for v in ways {
-                let value = v.clone();
-                let selected = id(&way) == id(v);
-                let label = if !name(v).is_empty() {
-                    name(v)
-                } else if v["kind"] == "key" {
-                    "API key".into()
-                } else {
-                    "Account".into()
-                };
-                tabs = tabs.child(
-                    o.action(format!("way-{}", id(v)), label, cx, move |o, cx| {
-                        if !selected {
-                            choose_way(o, value.clone(), cx)
+            let selected = ways
+                .iter()
+                .position(|entry| id(entry) == id(&way))
+                .unwrap_or_default();
+            let options = ways
+                .iter()
+                .map(|entry| {
+                    let mut label = name(entry);
+                    if label.is_empty() {
+                        label = if entry["kind"] == "key" {
+                            "API key".into()
+                        } else {
+                            "Account".into()
+                        };
+                    }
+                    ui::forms::Segment {
+                        label,
+                        disabled: o.busy,
+                    }
+                })
+                .collect();
+            let owner = cx.weak_entity();
+            panel = panel.child(ui::forms::segmented(
+                "agent-methods",
+                "Sign-in method",
+                options,
+                selected,
+                ui::forms::SegmentStyle::Default,
+                o.p,
+                move |index, _, cx| {
+                    let _ = owner.update(cx, |o, cx| {
+                        if !o.busy
+                            && let Some(value) = list(&o.data["signIn"]["ways"]).get(index).cloned()
+                        {
+                            choose_way(o, value, cx);
+                            cx.notify();
                         }
-                    })
-                    .when(selected, |d| d.bg(rgb(o.p.hover))),
-                );
-            }
-            panel = panel.child(tabs)
+                    });
+                },
+            ));
         }
         if way["kind"] == "key" {
             if way["saved"] == true && o.item["replace"] != true {
@@ -1283,14 +1315,14 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                 panel = panel.child(o.note(format!("Getting a sign-in link from {machine}…")))
             } else {
                 panel = panel
-                    .child("Open the sign-in page and sign in")
+                    .child("1. Open the sign-in page and sign in")
                     .child(
                         o.action("open-link", "Open sign-in page", cx, move |_, cx| {
                             cx.open_url(&prompt.link)
                         }),
                     );
                 if !prompt.code.is_empty() {
-                    panel = panel.child("Enter this code there").child(
+                    panel = panel.child("2. Enter this code there").child(
                         wrap().child(prompt.code.clone()).child(o.copy(
                             "Device code",
                             prompt.code,
@@ -1307,7 +1339,7 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                     panel = panel.child("Signing in…")
                 } else if prompt.paste {
                     panel = panel
-                        .child(o.input("login-code", "Paste the code the page shows", "", 1, cx))
+                        .child(o.input("login-code", "2. Paste the code the page shows", "", 1, cx))
                         .child(o.primary("Sign in", cx, |o, cx| submit_login(o, true, cx)))
                 } else if prompt.enter {
                     panel = panel
@@ -1338,7 +1370,7 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                 },
             ));
     }
-    if workspace {
+    if workspace || machine_dialog {
         let label = if done { "Close" } else { "Cancel" };
         let mut footer = wrap()
             .justify_end()
@@ -1349,9 +1381,8 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
             .border_t_1()
             .border_color(rgb(o.p.line))
             .child(
-                o.action("close-login", "", cx, |o, cx| {
-                    close_login(o);
-                    let _ = o.owner.update(cx, |t, cx| t.close_workspace_login(cx));
+                o.action("close-login", "", cx, move |o, cx| {
+                    dismiss_login(o, workspace, cx);
                 })
                 .aria_label(label)
                 .h(px(38.))
@@ -1371,34 +1402,28 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
                     .as_ref()
                     .is_some_and(|panel| panel.read(cx).checking);
             footer = footer.child(
-                o.action(format!("primary-{title}"), "", cx, start_agent)
-                    .aria_label(title.clone())
-                    .rounded(px(4.))
-                    .bg(rgb(o.p.ink))
-                    .h(px(38.))
-                    .px(px(20.))
-                    .opacity(if checking { 0.5 } else { 1. })
-                    .child(ui::rows::tracked(
-                        &title.to_uppercase(),
-                        11.,
-                        1.1,
-                        o.p.stage,
-                        FontWeight::BLACK,
-                    )),
+                o.action(format!("primary-{title}"), "", cx, move |o, cx| {
+                    if machine_dialog {
+                        close_login(o);
+                    }
+                    start_agent(o, cx)
+                })
+                .aria_label(title.clone())
+                .rounded(px(4.))
+                .bg(rgb(o.p.ink))
+                .h(px(38.))
+                .px(px(20.))
+                .opacity(if checking { 0.5 } else { 1. })
+                .child(ui::rows::tracked(
+                    &title.to_uppercase(),
+                    11.,
+                    1.1,
+                    o.p.stage,
+                    FontWeight::BLACK,
+                )),
             );
         }
         return col().flex_none().child(panel).child(footer);
-    }
-    if done && o.key == "V017" {
-        let title = agent_choices(&o.data)
-            .into_iter()
-            .find(|(key, _)| key == &agent)
-            .map(|(_, name)| name)
-            .unwrap_or(agent);
-        panel = panel.child(o.primary(&format!("Start {title}"), cx, |o, cx| {
-            close_login(o);
-            start_agent(o, cx)
-        }));
     }
     panel.child(o.action(
         "close-login",
@@ -1412,7 +1437,15 @@ pub(super) fn ways(o: &mut Ops, cx: &mut Cx) -> Div {
         },
     ))
 }
-fn close_login(o: &mut Ops) {
+fn dismiss_login(o: &mut Ops, workspace: bool, cx: &mut Cx) {
+    close_login(o);
+    if workspace {
+        let _ = o.owner.update(cx, |t, cx| t.close_workspace_login(cx));
+    } else if let Some(panel) = &o.agent_panel {
+        panel.update(cx, |p, cx| p.recheck(cx));
+    }
+}
+pub(super) fn close_login(o: &mut Ops) {
     o.agent_login = None;
     o.secrets.clear();
     o.fields.remove("login-code");
@@ -1912,10 +1945,6 @@ pub(super) fn attach_picker(o: &mut Ops, launch: Entity<crate::agent_picker::Pic
     o.agent_panel = Some(launch)
 }
 fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
-    if o.panel == "Sign in" {
-        return ways(o, cx);
-    }
-
     if o.item["workspaceId"].is_null() && list(&o.data["workspaces"]).len() == 1 {
         o.item["workspaceId"] = o.data["workspaces"][0]["id"].clone()
     }
@@ -2021,7 +2050,32 @@ fn launch(o: &mut Ops, cx: &mut Cx) -> Div {
     if o.item["openSignIn"] == true && !o.busy {
         o.item["openSignIn"] = json!(false);
         sign_in(o, cx);
-        return ways(o, cx);
+    }
+    if o.panel == "Sign in" {
+        let body = ways(o, cx);
+        let card = col()
+            .id("agent-sign-in")
+            .role(Role::Dialog)
+            .aria_label(format!("Sign in to {}", s(&o.item["agent"])))
+            .map(|d| ui::scale::scroll(d, &o.dialog_scroll))
+            .occlude()
+            .w_full()
+            .max_w(px(448.))
+            .max_h_full()
+            .overflow_y_scroll()
+            .rounded(px(8.))
+            .bg(rgb(o.p.stage))
+            .shadow(ui::theme::shadow_2xl())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(body);
+        o.modal.replace(Some(
+            div()
+                .flex()
+                .justify_center()
+                .w_full()
+                .max_h_full()
+                .child(ui::overlay::dialog(card)),
+        ));
     }
     let sign = needs_sign_in && o.item["done"] != true;
     let weak = cx.weak_entity();
