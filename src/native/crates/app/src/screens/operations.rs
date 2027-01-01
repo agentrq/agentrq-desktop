@@ -402,7 +402,7 @@ pub(crate) fn page(
             page.tab="Triggers".into();
             page.open("Trigger",json!({"assignee":"agent","showPicker":true}));
         }
-        if !demo && matches!(key, "V018" | "V017" | "V024" | "V011" | "V006" | "V029") {
+        if !demo && matches!(key, "V018" | "V017" | "V024" | "V011" | "V006" | "V029" | "V007" | "V012" | "V030") {
             cx.spawn(async move |weak, cx| {
                 loop {
                     cx.background_executor()
@@ -512,6 +512,28 @@ impl Flight {
             self.refreshing = false;
         }
         !quiet || started == self.generation
+    }
+}
+// The text editor owns its opened version until Save or Discard. Runs
+// have a separate, cheaper refresh which also preserves delivery pagination.
+fn can_refresh_tab(page: &str, tab: &str, dirty: bool) -> bool {
+    !dirty && tab != "Runs" && !(page == "V029" && tab == "Text")
+}
+
+#[std::prelude::v1::test]
+fn refresh_skips_versioned_editors_and_run_pages() {
+    assert!(!can_refresh_tab("V029", "Text", false));
+    assert!(!can_refresh_tab("V029", "Graph", true));
+    assert!(!can_refresh_tab("V011", "Runs", false));
+    for (page, tab) in [
+        ("V006", "Triggers"),
+        ("V029", "Graph"),
+        ("V011", "Configure"),
+        ("V007", ""),
+        ("V012", ""),
+        ("V030", ""),
+    ] {
+        assert!(can_refresh_tab(page, tab, false));
     }
 }
 async fn load(key: &str, api: Api, id: &str) -> Result<Value> {
@@ -677,9 +699,33 @@ impl Ops {
                 get_workflows_id_tasks(&key),
                 |o, d, _| o.data["tasks"] = d["tasks"].clone()
             ),
+            "V006" | "V007" | "V011" | "V012" | "V029" | "V030" if self.can_refresh_page(cx) => {
+                let page = self.key;
+                self.request(
+                    cx,
+                    move |api| async move { load(page, api, &key).await },
+                    |o, mut data, cx| {
+                        // A form or drag can start while the server is still answering.
+                        if !o.can_refresh_page(cx) {
+                            return;
+                        }
+                        if o.key == "V011" && list(&o.data["deliveries"]).len() > 50 {
+                            data["deliveries"] = o.data["deliveries"].take();
+                            data["end"] = o.data["end"].take();
+                        }
+                        o.data = data;
+                    },
+                );
+            }
             _ => {}
         }
         self.quiet = false;
+    }
+    fn can_refresh_page(&self, cx: &App) -> bool {
+        self.panel.is_empty()
+            && self.drag.is_none()
+            && self.error.is_empty()
+            && can_refresh_tab(self.key, &self.tab, self.workflow_dirty(cx))
     }
     fn reload(&mut self, cx: &mut Cx) {
         let key = self.key;
