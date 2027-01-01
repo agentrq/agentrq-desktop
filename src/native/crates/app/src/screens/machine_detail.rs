@@ -501,7 +501,9 @@ fn custom_field(
         ))
 }
 pub(super) fn submit_field(o: &mut Ops, gateway_field: bool, cx: &mut Cx) {
-    if o.tab == "Custom Agents" {
+    if o.tab == "Settings" {
+        save_limit(o, cx)
+    } else if o.tab == "Custom Agents" {
         if gateway_field {
             let value = o.val("program", cx);
             if value != s(&o.data["gateway"]["program"]) {
@@ -2090,11 +2092,22 @@ fn daemon_controls(o: &Ops, cx: &Cx, banner: bool) -> Div {
     } else {
         daemon_title(m)
     };
-    let mut card = o.card().child(title);
-    if supports_control(s(&m["version"])) != Some(true) {
-        return card.child(o.note("Update agentrqd on this machine by hand to 0.9.3 or newer to restart or update it from here."));
+    let supported = supports_control(s(&m["version"])) == Some(true);
+    let message = if supported {
+        update_text(running(o))
+    } else {
+        "Update agentrqd on this machine by hand to 0.9.3 or newer to restart or update it from here.".into()
+    };
+    let mut card = if banner { o.card() } else { line() }.child(
+        col()
+            .flex_1()
+            .gap(px(2.))
+            .child(text(title, 14., 20., o.p.ink).font_weight(FontWeight::BOLD))
+            .child(text(message, 11., 16.5, o.p.quiet)),
+    );
+    if !supported {
+        return card;
     }
-    card = card.child(o.note(update_text(running(o))));
     if banner {
         card=card.child(o.note("Sessions come back as new terminals: same agent, same folder, empty scrollback. Claude Code agents resume their conversation."))
     }
@@ -2240,85 +2253,237 @@ fn server_limits() {
             .contains("too old")
     );
 }
-fn settings(o: &mut Ops, cx: &mut Cx) -> Div {
+fn saved_limit(m: &Value) -> String {
+    m["maxSessions"]
+        .as_i64()
+        .map(|n| n.to_string())
+        .unwrap_or_default()
+}
+
+fn replace_limit(previous: &Value, next: &Value, draft: &str) -> bool {
+    previous["maxSessions"] != next["maxSessions"] && draft == saved_limit(previous)
+}
+
+#[std::prelude::v1::test]
+fn live_limits_preserve_unsubmitted_edits() {
+    let unset = json!({});
+    let cap = json!({"maxSessions":4});
+    assert!(replace_limit(&unset, &cap, ""));
+    assert!(replace_limit(&cap, &unset, "4"));
+    assert!(!replace_limit(&cap, &unset, "3"));
+    assert!(!replace_limit(&cap, &unset, ""));
+    assert!(!replace_limit(&cap, &cap, "4"));
+    assert_eq!(saved_limit(&json!({"maxSessions":0})), "0");
+}
+
+pub(super) fn update_machine(o: &mut Ops, next: &Value, cx: &mut Cx) {
+    if let Some(field) = o.fields.get("limit")
+        && replace_limit(&o.data["machine"], next, field.read(cx).value())
+    {
+        field.update(cx, |e, cx| e.set_value(&saved_limit(next), cx));
+    }
+    o.data["machine"] = next.clone();
+}
+
+fn notify(o: &Ops, message: &'static str, cx: &mut Cx) {
+    let _ = o.owner.update(cx, |t, cx| {
+        t.toast = Some(message.into());
+        cx.notify();
+    });
+}
+
+fn save_limit(o: &mut Ops, cx: &mut Cx) {
+    let n = match limit_value(
+        &o.val("limit", cx),
+        count(&o.data["machine"]["sessionCeiling"]),
+    ) {
+        Ok(n) => n,
+        Err(e) => {
+            o.error = e;
+            cx.notify();
+            return;
+        }
+    };
+    // Explicit null restores the default. Omitting the field leaves it alone.
+    save!(
+        o,
+        cx,
+        patch_machines_id(&o.id, &Default::default()).json(&json!({"maxSessions":n})),
+        move |o, d, cx| {
+            if o.demo {
+                o.data["machine"]["maxSessions"] = json!(n);
+            } else {
+                o.data["machine"] = d["machine"].clone();
+            }
+            o.fields.remove("limit");
+            notify(o, "Agent limit saved", cx);
+        }
+    )
+}
+
+fn set_enabled(o: &mut Ops, enabled: bool, cx: &mut Cx) {
+    save!(
+        o,
+        cx,
+        patch_machines_id(
+            &o.id,
+            &MachineChanges {
+                enabled: Some(enabled),
+                ..Default::default()
+            }
+        ),
+        move |o, d, cx| {
+            if o.demo {
+                o.data["machine"]["enabled"] = json!(enabled);
+            } else {
+                update_machine(o, &d["machine"], cx);
+            }
+            notify(
+                o,
+                if enabled {
+                    "Machine enabled"
+                } else {
+                    "Machine disabled"
+                },
+                cx,
+            );
+        }
+    )
+}
+
+fn settings(o: &mut Ops, phone: bool, cx: &mut Cx) -> Div {
+    use ui::forms::{Action, Toggle};
     let m = o.data["machine"].clone();
     let enabled = m["enabled"] == true;
-    let (title, hint, sources) = agent_limit(&m);
-    let mut body = o
-        .card()
-        .child(title)
-        .child(o.note(hint))
-        .child(o.note(sources))
-        .child(
-            o.input(
-                "limit",
-                "Agent limit",
-                &m["maxSessions"]
-                    .as_i64()
-                    .map(|v| v.to_string())
-                    .unwrap_or_default(),
-                1,
-                cx,
-            ),
-        );
-    body = body.child(o.primary("Save changes", cx, |o, cx| {
-        let limit = o.val("limit", cx);
-        let n = match limit_value(&limit, count(&o.data["machine"]["sessionCeiling"])) {
-            Ok(n) => n,
-            Err(e) => {
-                o.error = e;
-                return;
-            }
+    let p = o.p;
+    let dark = p.stage == ui::theme::DARK.stage;
+    let heading =
+        |label: &'static str| text(label, 14., 20., p.button).font_weight(FontWeight::BOLD);
+    let description = |msg: String| text(msg, 11., 16.5, p.quiet);
+    let tile = |label: &'static str, content: Div| {
+        let danger = label == "DANGER ZONE";
+        let (bg, border, ink) = match (danger, dark) {
+            (true, false) => (0xfffafa, 0xffe2e2, 0xff6467),
+            (true, true) => (0x24191e, 0x402026, 0xfb2c36),
+            (false, false) => (0xf9fafb, 0xf3f4f6, p.muted),
+            (false, true) => (0x202023, 0x27272a, p.muted),
         };
-        // The name is the daemon's, set when it enrols, so it is never sent.
-        let patch = json!({"maxSessions":n});
-        save!(
-            o,
-            cx,
-            patch_machines_id(&o.id, &Default::default()).json(&patch),
-            Ops::saved
-        )
-    }));
-    body.child(
-        o.note("Disabling closes this machine's connection immediately and refuses the next one."),
-    )
-    .child(wrap().child(o.action(
-        "enable",
-        if enabled { "Disable" } else { "Enable" },
-        cx,
-        move |o, cx| {
-            save!(
-                o,
-                cx,
-                patch_machines_id(
-                    &o.id,
-                    &MachineChanges {
-                        enabled: Some(!enabled),
-                        ..Default::default()
-                    }
-                ),
-                move |o, d, cx| {
-                    o.data["machine"]["enabled"] = json!(!enabled);
-                    o.saved(d, cx)
-                }
+        col()
+            .gap(px(8.))
+            .when(!phone, |d| d.flex_1())
+            .child(
+                ui::rows::tracked(label, 10., 1., ink, FontWeight::BLACK)
+                    .ml(px(4.))
+                    .line_height(px(15.)),
             )
-        },
-    )))
-    .child(daemon_controls(o, cx, false))
-    .child(
-        o.card()
-            .child("Delete this machine")
-            .child(o.note(delete_text(&m, running(o))))
-            .child(ui::forms::Action::QuietDanger.render(
+            .child(
+                content
+                    .bg(rgb(bg))
+                    .border_1()
+                    .border_color(rgb(border))
+                    .rounded(px(8.))
+                    .p(px(16.))
+                    .gap(px(16.)),
+            )
+    };
+    let toggle = if phone {
+        let weak = cx.weak_entity();
+        Toggle::Switch
+            .render("enable", "", enabled, p, move |next, _, cx| {
+                let _ = weak.update(cx, |o, cx| set_enabled(o, next, cx));
+            })
+            .aria_label("Enabled")
+            .flex_none()
+    } else {
+        Action::Secondary.render(
+            "enable",
+            if enabled { "Disable" } else { "Enable" },
+            p,
+            o.busy,
+            cx.listener(move |o, _, _, cx| set_enabled(o, !enabled, cx)),
+        )
+    };
+    let availability = tile("AVAILABILITY",line().child(col().flex_1().gap(px(2.)).child(heading(if enabled {"Enabled"}else{"Disabled"}))
+        .child(description("Disabling closes this machine's connection immediately and refuses the next one.".into()))).child(toggle));
+    let (title, hint, sources) = agent_limit(&m);
+    let field = o.field("limit", "Agent limit", &saved_limit(&m), 1, cx);
+    field.update(cx, |e, _| {
+        e.placeholder = Some("Default");
+        e.numeric = true;
+        e.allow_empty = true;
+        e.disabled = o.busy;
+    });
+    let limit = tile(
+        "AGENT LIMIT",
+        wrap()
+            .child(
+                col()
+                    .flex_1()
+                    .flex_basis(px(192.))
+                    .gap(px(2.))
+                    .child(text(title, 14., 20., p.ink).font_weight(FontWeight::BOLD))
+                    .child(description(hint))
+                    .child(description(sources)),
+            )
+            .child(
+                line()
+                    .flex_none()
+                    .child(div().w(px(96.)).child(field))
+                    .child(Action::Secondary.render(
+                        "save-limit",
+                        "Save",
+                        p,
+                        o.busy,
+                        cx.listener(|o, _, _, cx| save_limit(o, cx)),
+                    )),
+            ),
+    );
+    let daemon = tile("DAEMON", daemon_controls(o, cx, false));
+    let danger = tile(
+        "DANGER ZONE",
+        line()
+            .child(
+                col()
+                    .flex_1()
+                    .gap(px(2.))
+                    .child(heading("Delete this machine").text_color(rgb(if dark {
+                        0xfb2c36
+                    } else {
+                        0xe7000b
+                    })))
+                    .child(
+                        description(delete_text(&m, running(o))).text_color(rgb(if dark {
+                            0x9f9fa9
+                        } else {
+                            0x4a5565
+                        })),
+                    ),
+            )
+            .child(Action::QuietDanger.render(
                 "delete",
                 "Delete",
-                o.p,
+                p,
                 o.busy,
                 cx.listener(|o, _, _, cx| {
-                    o.open("Remove machine", o.data["machine"].clone());
+                    o.panel = "Remove machine".into();
+                    o.dialog_scroll = Default::default();
                     cx.notify()
                 }),
             )),
+    );
+    let pair = |a, b| {
+        div()
+            .flex()
+            .gap(px(16.))
+            .when(phone, |d| d.flex_col())
+            .child(a)
+            .child(b)
+    };
+    col().gap(px(24.)).child(heading("Settings")).child(
+        col()
+            .gap(px(16.))
+            .child(pair(availability, limit))
+            .child(pair(daemon, danger)),
     )
 }
 fn disk_fill(d: &Value) -> Option<f64> {
@@ -2614,9 +2779,11 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
         page = page.child(daemon_controls(o, cx, true))
     }
     match o.panel.as_str() {
-        "Stop" | "Restart" => return page.child(confirm_session(o, cx)),
+        "Stop" | "Restart" => {
+            confirm_session(o, cx);
+        }
         "Daemon" => {
-            return page.child(o.form(
+            page = page.child(o.form(
                 daemon_title(&o.item),
                 o.note(update_text(running(o))),
                 if s(&o.item["availableVersion"]).is_empty() {
@@ -2639,14 +2806,16 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
             ));
         }
         "Remove machine" => {
-            return page.child(o.form(
+            page = page.child(o.form(
                 "Delete machine",
                 o.note(delete_text(&machine, running(o))),
                 "Delete",
                 cx,
                 |o, cx| {
-                    save!(o, cx, delete_machines_id(&o.id), |o, _, cx| o
-                        .go("/machines".into(), cx))
+                    save!(o, cx, delete_machines_id(&o.id), |o, _, cx| {
+                        notify(o, "Machine deleted", cx);
+                        o.go("/machines".into(), cx)
+                    })
                 },
             ));
         }
@@ -2665,10 +2834,10 @@ pub(super) fn render(o: &mut Ops, window: &Window, cx: &mut Cx) -> Div {
         "New Session" => launch(o, cx),
         "Custom Agents" => custom(o, cx),
         "Machine Info" => resources(o, &machine["metrics"], window),
-        "Settings" => settings(o, cx),
+        "Settings" => settings(o, ui::scale::units(window.viewport_size().width) < 640., cx),
         _ => sessions(o, cx),
     };
-    let resources = matches!(o.tab.as_str(), "New Session" | "Machine Info");
+    let resources = matches!(o.tab.as_str(), "New Session" | "Machine Info" | "Settings");
     page.child(
         layout.child(
             col()

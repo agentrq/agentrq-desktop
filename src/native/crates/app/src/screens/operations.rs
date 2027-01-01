@@ -605,7 +605,10 @@ impl Ops {
             }),
             "V017"
                 if self.tab.is_empty()
-                    || matches!(self.tab.as_str(), "Sessions" | "Machine Info") =>
+                    || matches!(
+                        self.tab.as_str(),
+                        "Sessions" | "Machine Info" | "Settings" | "New Session"
+                    ) =>
             {
                 self.request(
                     cx,
@@ -616,8 +619,8 @@ impl Ops {
                         )?;
                         Ok(json!({"machine":m.machine,"sessions":s.sessions}))
                     },
-                    |o, d, _| {
-                        o.data["machine"] = d["machine"].clone();
+                    |o, d, cx| {
+                        machine_detail::update_machine(o, &d["machine"], cx);
                         o.data["sessions"] = d["sessions"].clone()
                     },
                 )
@@ -814,7 +817,7 @@ impl Ops {
                     e
                 });
                 let named = key == "name";
-                let machine_field = self.key == "V017" && matches!(key, "name" | "id" | "command" | "program");
+                let machine_field = self.key == "V017" && matches!(key, "name" | "id" | "command" | "program" | "limit");
                 let gateway = key == "program";
                 cx.subscribe(&editor, move |o, _, event, cx| match event {
                     EditorEvent::Changed => {

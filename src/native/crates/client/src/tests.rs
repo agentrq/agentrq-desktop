@@ -364,3 +364,47 @@ action!(machine_custom_remove, delete_machines_id_custom_agents_agent("m","sky")
 action!(machine_gateway_read, get_machines_id_acp_gateway("m"), "GET", "machines/m/acp-gateway", null, {"default":"/local/gateway"});
 action!(machine_gateway_save, put_machines_id_acp_gateway("m",&SetMachineAcpGatewayRequest {program:Some("/opt/gateway".into()),..Default::default()}), "PUT", "machines/m/acp-gateway", {"program":"/opt/gateway"}, {"program":"/opt/gateway"});
 action!(machine_gateway_clear, put_machines_id_acp_gateway("m",&SetMachineAcpGatewayRequest {program:Some(String::new()),..Default::default()}), "PUT", "machines/m/acp-gateway", {"program":""}, {"default":"/local/gateway"});
+
+action!(machine_list, get_machines(), "GET", "machines", null, {"machines":[{"id":"m","online":false}]});
+action!(machine_detail, get_machines_id("m"), "GET", "machines/m", null, {"machine":{"id":"m","sessionCeiling":4}});
+action!(machine_limit, patch_machines_id("m",&MachineChanges{max_sessions:Some(3),..Default::default()}), "PATCH", "machines/m", {"maxSessions":3}, {"machine":{"id":"m","maxSessions":3}});
+action!(machine_restore_default, patch_machines_id("m",&Default::default()).json(&json!({"maxSessions":null})), "PATCH", "machines/m", {"maxSessions":null}, {"machine":{"id":"m"}});
+action!(machine_disable, patch_machines_id("m",&MachineChanges{enabled:Some(false),..Default::default()}), "PATCH", "machines/m", {"enabled":false}, {"machine":{"id":"m","enabled":false}});
+action!(machine_enable, patch_machines_id("m",&MachineChanges{enabled:Some(true),..Default::default()}), "PATCH", "machines/m", {"enabled":true}, {"machine":{"id":"m","enabled":true}});
+action!(
+    machine_delete,
+    delete_machines_id("m"),
+    "DELETE",
+    "machines/m",
+    null,
+    null
+);
+action!(machine_enrol, post_machines_codes(), "POST", "machines/codes", {}, {"code":"test-code"});
+action!(machine_restart, post_machines_id_restart("m",&RestartMachine{version:Some(String::new()),..Default::default()}), "POST", "machines/m/restart", {"version":""}, {"status":"ok"});
+action!(machine_confirm, post_machines_id_confirm("m",&MachineConfirmation{connected_from:Some("::1".into()),..Default::default()}), "POST", "machines/m/confirm", {"connectedFrom":"::1"}, {"status":"ok"});
+action!(machine_sessions, get_machines_id_sessions("m"), "GET", "machines/m/sessions", null, {"sessions":[{"id":"s","status":"running"}]});
+action!(machine_agents, get_machines_id_acp_agents("m"), "GET", "machines/m/acp-agents", null, {"agents":[{"id":"sky"}]});
+action!(machine_registry, get_acp_registry_agents(), "GET", "acp-registry/agents", null, {"agents":[{"id":"sky","name":"Sky"}]});
+action!(machine_sign_in, get_machines_id_agent_sign_in("m").query("agent","sky"), "GET", "machines/m/agent-sign-in?agent=sky", null, {"agent":"sky","ways":[{"id":"token","saved":false}]});
+action!(machine_save_key, put_machines_id_agent_sign_in_key("m",&SaveAgentKeyRequest{agent:Some("sky".into()),way:Some("token".into()),key:Some("sample".into()),..Default::default()}), "PUT", "machines/m/agent-sign-in/key", {"agent":"sky","way":"token","key":"sample"}, {"status":"ok"});
+action!(machine_clear_key, put_machines_id_agent_sign_in_key("m",&SaveAgentKeyRequest{agent:Some("sky".into()),way:Some("token".into()),key:Some(String::new()),..Default::default()}), "PUT", "machines/m/agent-sign-in/key", {"agent":"sky","way":"token","key":""}, {"status":"ok"});
+action!(machine_launch, post_workspaces_id_agent("w",&LaunchAgent{machine_id:Some("m".into()),kind:Some("acp-gateway".into()),agent:Some("sky".into()),..Default::default()}), "POST", "workspaces/w/agent", {"machineId":"m","kind":"acp-gateway","agent":"sky"}, {"session":{"id":"s"}});
+action!(session_open, get_sessions_id("s"), "GET", "sessions/s", null, {"session":{"id":"s","machineId":"m"}});
+action!(
+    session_stop,
+    delete_sessions_id("s"),
+    "DELETE",
+    "sessions/s",
+    null,
+    null
+);
+action!(
+    session_interrupt,
+    post_sessions_id_interrupt("s"),
+    "POST",
+    "sessions/s/interrupt",
+    null,
+    null
+);
+action!(session_restart, post_sessions_id_restart("s",&TerminalSize{cols:Some(90),rows:Some(30),..Default::default()}), "POST", "sessions/s/restart", {"cols":90,"rows":30}, {"session":{"id":"next"}});
+action!(session_terminal, post_sessions_id_terminal_ticket("s"), "POST", "sessions/s/terminal/ticket", null, {"ticket":"single-use","expiresIn":10});
