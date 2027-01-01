@@ -1894,7 +1894,7 @@ fn panel(t: &mut Desktop, mut s: Scope, p: Palette, cx: &mut Cx) -> Div {
                 .min_w_0()
                 .child(entry)
                 .when(s.team.is_empty(), |d| {
-                    d.child(tools.absolute().top(px(10.)).right(px(pad)))
+                    d.child(tools.absolute().top(px(10.)).right(px(pad)).occlude())
                 }),
         );
         if (i + 1) % columns == 0 || i + 1 == count {
