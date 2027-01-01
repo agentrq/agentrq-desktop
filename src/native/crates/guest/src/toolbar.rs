@@ -34,7 +34,7 @@ fn button(
         .size(px(28.))
         .justify_center()
         .rounded(px(6.))
-        .child(icon(svg, 16., p.quiet))
+        .group("panel-icon")
         .when(!enabled, |el| {
             el.opacity(0.4)
                 .aria_description("Disabled")
@@ -46,15 +46,21 @@ fn button(
                 .focus_visible(move |s| s.bg(rgb(p.line)).border_2().border_color(rgb(p.ink)))
                 .cursor_pointer()
                 .hover(|el| el)
-                .child(ui::motion::control(
-                    p.on(ui::theme::Interaction::Navigation),
-                    6.,
-                ))
+                .child(ui::motion::control(p.on(ui::theme::Interaction::Menu), 6.))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     action(this, w, cx);
                     cx.notify()
                 }))
         })
+        .child(icon(svg, 16., p.quiet).when(enabled, |i| {
+            i.group_hover("panel-icon", move |s| {
+                s.text_color(rgb(if p.stage == ui::theme::DARK.stage {
+                    0xffffff
+                } else {
+                    p.ink
+                }))
+            })
+        }))
 }
 fn text_action(label: &'static str, p: Palette) -> Stateful<Div> {
     row()
@@ -156,6 +162,7 @@ impl Panel {
         .child(
             div()
                 .id("address")
+                .debug_selector(|| "panel-address".into())
                 .flex()
                 .min_w_0()
                 .flex_1()
@@ -559,6 +566,9 @@ impl Render for Panel {
                 el.child(
                     row()
                         .id("resize")
+                        .debug_selector(|| "panel-divider".into())
+                        .group("panel-divider")
+                        .tooltip(ui::tooltip::title("Drag to resize · double-click to reset"))
                         .role(Role::Slider)
                         .aria_label("Resize side panel")
                         .aria_description("Drag to resize · double-click to reset")
@@ -582,17 +592,43 @@ impl Render for Panel {
                         }))
                         .absolute()
                         .left(px(-16.))
-                        .top_0()
-                        .h_full()
+                        .top(px(16.))
+                        .bottom(px(16.))
                         .w(px(16.))
                         .justify_center()
                         .cursor_col_resize()
-                        .child(div().w(px(4.)).h(px(40.)).rounded_full().bg(rgb(p.rail)))
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .w(px(1.))
+                                .when(self.drag_origin.is_some(), |d| d.bg(rgb(p.muted)))
+                                .when(self.drag_origin.is_none(), |d| {
+                                    d.group_hover("panel-divider", move |s| s.bg(rgb(p.rail)))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "panel-grip".into())
+                                .w(px(4.))
+                                .h(px(40.))
+                                .rounded_full()
+                                .bg(rgb(if self.drag_origin.is_some() {
+                                    p.quiet
+                                } else {
+                                    p.rail
+                                }))
+                                .when(self.drag_origin.is_none(), |d| {
+                                    d.group_hover("panel-divider", move |s| s.bg(rgb(p.muted)))
+                                }),
+                        )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                                this.dragging = e.click_count == 1;
-                                if !this.dragging {
+                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                this.drag_origin = (e.click_count == 1)
+                                    .then(|| width + ui::scale::units(e.position.x));
+                                if this.drag_origin.is_none() {
                                     this.width = None
                                 }
                                 cx.notify();
@@ -600,7 +636,7 @@ impl Render for Panel {
                         ),
                 )
             })
-            .when(self.dragging, |el| {
+            .when_some(self.drag_origin, |el, origin| {
                 el.child(
                     canvas(
                         |_, _, _| (),
@@ -609,7 +645,7 @@ impl Render for Panel {
                             w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                                 if phase.capture() {
                                     let _ = drag.update(cx, |this, cx| {
-                                        this.width = Some(right - ui::scale::units(e.position.x));
+                                        this.width = Some(origin - ui::scale::units(e.position.x));
                                         cx.notify()
                                     });
                                 }
@@ -617,7 +653,7 @@ impl Render for Panel {
                             w.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                                 if phase.capture() {
                                     let _ = view.update(cx, |this, cx| {
-                                        this.dragging = false;
+                                        this.drag_origin = None;
                                         cx.notify()
                                     });
                                 }
@@ -630,14 +666,14 @@ impl Render for Panel {
             })
     }
 }
-const BACK: &str = r#"<path d="M15 19l-7-7 7-7"/>"#;
-const FORWARD: &str = r#"<path d="M9 5l7 7-7 7"/>"#;
+const BACK: &str = r#"<path stroke-width="2" d="M15 19l-7-7 7-7"/>"#;
+const FORWARD: &str = r#"<path stroke-width="2" d="M9 5l7 7-7 7"/>"#;
 const RELOAD: &str = r#"<path stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>"#;
 const PERMISSIONS_TOGGLE: &str =
     r#"<path stroke-width="2" d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/>"#;
 const EXTERNAL: &str = r#"<path stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>"#;
 const FULL: &str = r#"<path stroke-width="2" d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>"#;
 const COLLAPSE: &str = r#"<path stroke-width="2" d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5"/>"#;
-const CLOSE: &str = r#"<path d="M6 18L18 6M6 6l12 12"/>"#;
+const CLOSE: &str = r#"<path stroke-width="2" d="M6 18L18 6M6 6l12 12"/>"#;
 const FIND_NEXT: &str = r#"<path stroke-width="2" d="M19 9l-7 7-7-7"/>"#;
 const FIND_PREVIOUS: &str = r#"<path stroke-width="2" d="M5 15l7-7 7 7"/>"#;

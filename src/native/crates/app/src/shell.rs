@@ -2255,7 +2255,7 @@ impl Render for Desktop {
                         .h_full()
                         .pt(px(card.top))
                         .pb(px(card.bottom))
-                        .when(!compact, |d| d.pr(px(16.)))
+                        .when(!compact || self.guest.is_some(), |d| d.pr(px(16.)))
                         .child(page),
                 )
             }

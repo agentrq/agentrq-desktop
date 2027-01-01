@@ -120,7 +120,8 @@ pub struct Panel {
     close_focus: FocusHandle,
     inset: f32,
     card: CardInsets,
-    dragging: bool,
+    // Initial pointer x plus panel width, so grabbing anywhere in the gap works.
+    drag_origin: Option<f32>,
     invalid: bool,
     next_history: Instant,
     back: bool,
@@ -241,7 +242,7 @@ impl Panel {
                 top: 16.,
                 bottom: 16.,
             },
-            dragging: false,
+            drag_origin: None,
             invalid: false,
             next_history: Instant::now(),
             back: false,
@@ -450,7 +451,8 @@ impl Panel {
         }
     }
     fn poll_delay(&self) -> Option<Duration> {
-        let active = self.loading || self.dragging || self.login.is_some() || self.finding;
+        let active =
+            self.loading || self.drag_origin.is_some() || self.login.is_some() || self.finding;
         (!self.closed).then_some(Duration::from_millis(if active { 16 } else { 80 }))
     }
     #[cfg(target_os = "linux")]
@@ -526,7 +528,10 @@ impl Panel {
                 return;
             }
         }
-        let visible = !self.covered && !self.permissions && self.error.is_none() && !self.dragging;
+        let visible = !self.covered
+            && !self.permissions
+            && self.error.is_none()
+            && self.drag_origin.is_none();
         let resize = needs_resize(self.visible, visible, self.last, b);
         if self.visible != visible {
             if !visible {

@@ -942,6 +942,72 @@ fn panel_tracks_card_edges(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn panel_divider_tracks_the_grab_point_and_preserves_the_address_field(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new(ROUTE.into(), true, false);
+        d.titlebar.mac = true;
+        d.panel = true;
+        d
+    });
+    cx.simulate_resize(size(px(1280.), px(720.)));
+    cx.update(|w, cx| {
+        cx.set_reduce_motion(true);
+        w.draw(cx).clear(cx);
+    });
+    let divider = cx.debug_bounds("panel-divider").unwrap();
+    let grip = cx.debug_bounds("panel-grip").unwrap();
+    assert_eq!(divider.size, size(px(16.), px(648.)));
+    assert_eq!(divider.top(), px(56.));
+    assert_eq!(grip.size, size(px(4.), px(40.)));
+    assert_eq!(grip.center(), divider.center());
+    assert_eq!(
+        divider.left(),
+        cx.debug_bounds("content-card").unwrap().right()
+    );
+    let start = grip.center();
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    for (dx, width, field_width) in [(64., 480., 222.), (260., 320., 62.)] {
+        let pos = start + gpui::point(px(dx), px(0.));
+        cx.simulate_mouse_move(pos, gpui::MouseButton::Left, Default::default());
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        let card = cx.debug_bounds("guest-card").unwrap();
+        let field = cx.debug_bounds("panel-address").unwrap();
+        assert_eq!(card.right(), px(1264.));
+        assert_eq!(card.size.width, px(width - 16.));
+        assert_eq!(field.left(), card.left() + px(105.));
+        assert_eq!(field.top(), card.top() + px(7.));
+        assert_eq!(field.size, size(px(field_width), px(28.)));
+    }
+    cx.simulate_mouse_up(
+        start + gpui::point(px(260.), px(0.)),
+        gpui::MouseButton::Left,
+        Default::default(),
+    );
+    let position = cx.debug_bounds("panel-grip").unwrap().center();
+    cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.simulate_mouse_up(position, gpui::MouseButton::Left, Default::default());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(cx.debug_bounds("panel-grip").unwrap().center(), start);
+    cx.simulate_resize(size(px(720.), px(720.)));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let compact = cx.debug_bounds("panel-divider").unwrap();
+    assert_eq!(
+        compact.left(),
+        cx.debug_bounds("content-card").unwrap().right()
+    );
+    assert_eq!(
+        compact.right(),
+        cx.debug_bounds("guest-card").unwrap().left()
+    );
+}
+
+#[gpui::test]
 fn floating_menu_stays_clear_of_the_native_panel(cx: &mut TestAppContext) {
     let (app, cx) = cx.add_window_view(|_, _| {
         let mut desktop = Desktop::new(ROUTE.into(), true, false);
