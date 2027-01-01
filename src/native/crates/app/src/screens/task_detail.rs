@@ -23,6 +23,43 @@ mod trajectory;
 #[path = "task_detail/usage.rs"]
 mod usage;
 
+#[gpui::test]
+fn reading_history_skips_per_message_reply_checks(cx: &mut gpui::TestAppContext) {
+    use crate::conversation::REPLY_CHECKS;
+    let path = "/tasks/active/w3/t3";
+    let key = Key::from_path(path).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut desktop = Desktop::new(path.into(), true, false);
+        let mut thread = Thread::default();
+        for i in 0..300 {
+            thread.append(crate::records::message(client::routes::Message {
+                id: Some(i.to_string()),
+                sender: Some("agent".into()),
+                text: Some(format!("Report {i}")),
+                ..Default::default()
+            }));
+        }
+        desktop.threads.insert(key.clone(), thread);
+        desktop
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(1080.)));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        app.update(cx, |desktop, cx| {
+            desktop.threads[&key].list.scroll_to(gpui::ListOffset {
+                item_ix: 100,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        });
+        REPLY_CHECKS.set(0);
+        w.draw(cx).clear(cx);
+        // Header, composer and queue can check once each, regardless of height.
+        let checks = REPLY_CHECKS.get();
+        assert!((1..=5).contains(&checks), "{checks} reply checks");
+    });
+}
+
 fn waiting_for_terminal(board: &Board, key: &Key, thread: &Thread) -> bool {
     board.space(&key.space).is_some_and(|s| {
         s.asking && s.connected && (!s.supports_stop || thread.turn_active(true, s.ends_turns))
@@ -1038,7 +1075,8 @@ impl Desktop {
             .unwrap_or_else(|| AccountClock::new("browser"));
         let readonly =
             !self.connection.team_id.is_empty() || self.board.archived.contains(&key.space);
-        let replies = self.board.replies(key, false);
+        // Reply eligibility scans the task list. Only the working indicator
+        // and the latest message's reaction control need it.
         let thread = self.threads.get_mut(key).unwrap();
         if thread.chat.hidden.contains(&i) {
             return div().h(px(0.));
@@ -1083,7 +1121,7 @@ impl Desktop {
                 );
             }
             let asking = self.work.task_question(&key.space);
-            if asking || (replies.can_send && thread.chat.queue.working) {
+            if asking || (thread.chat.queue.working && self.board.replies(key, false).can_send) {
                 let agent = crate::conversation::working(
                     &self.board,
                     key,
@@ -1493,7 +1531,9 @@ impl Desktop {
                         ))
                     })
                     .when(
-                        replies.can_send && thread.chat.latest == Some(i) && self.connection.team_id.is_empty(),
+                        thread.chat.latest == Some(i)
+                            && self.connection.team_id.is_empty()
+                            && self.board.replies(key, false).can_send,
                         |d| {
                             d.child(
                                 button(format!("react-{i}"), "React", p, cx, move|t, _, _| {

@@ -19,8 +19,15 @@ pub(crate) struct ReplyState {
     pub can_send: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REPLY_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Board {
     pub(crate) fn replies(&self, key: &Key, handoff: bool) -> ReplyState {
+        #[cfg(test)]
+        REPLY_CHECKS.set(REPLY_CHECKS.get() + 1);
         if self.archived.contains(&key.space) {
             return ReplyState {
                 offline: false,
