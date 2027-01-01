@@ -16,21 +16,16 @@ pub(super) fn track(web: &wry::WebView, temporary: Option<&super::sign_in::Tempo
     }
     #[cfg(target_os = "macos")]
     let gone = {
-        use objc2::{
-            msg_send,
-            rc::{Retained, Weak},
-            runtime::AnyObject,
-        };
+        use objc2::rc::Weak;
         use wry::WebViewExtMacOS;
         let view = web.webview();
         let weak = Weak::from_retained(&view);
         let store = dir.as_ref().map(|_| {
             // SAFETY: the live WKWebView owns a WKWebViewConfiguration.
             unsafe {
-                let config: Retained<AnyObject> = msg_send![&*view, configuration];
-                let data: Retained<AnyObject> = msg_send![&*config, websiteDataStore];
-                let persistent: bool = msg_send![&*data, isPersistent];
-                assert!(!persistent);
+                let data = view.configuration().websiteDataStore();
+                assert!(!data.isPersistent());
+                eprintln!("Private WebKit store verified");
                 Weak::from_retained(&data)
             }
         });

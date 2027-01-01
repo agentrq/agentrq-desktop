@@ -90,7 +90,14 @@ pub fn run(w: &Window, cx: &mut Context<Desktop>) {
             } else {
                 view!(|d, _, cx| d.login(Some("oauth2/local"), cx));
             }
-            while !view!(|d, _, _| d.connection.signed) {
+            while !view!(|d, _, _| {
+                assert!(
+                    d.connection.busy || d.connection.signed,
+                    "sign-in ended before verification: {:?}",
+                    d.toast
+                );
+                d.connection.signed
+            }) {
                 frame(cx).await;
             }
             if phase == "provider" {

@@ -128,3 +128,54 @@ pub fn forget(web: &wry::WebView) {
             .remove(&(Retained::as_ptr(&web.webview()) as usize))
     });
 }
+
+// Wry's synchronous cookie read spins the main run loop waiting for WebKit.
+// GPUI is already handling a main-queue callback here. Return to the loop so
+// the navigation and its cookie completion can both run.
+pub fn cookies(web: &wry::WebView) -> std::sync::mpsc::Receiver<Vec<client::sign_in::Cookie>> {
+    use objc2_foundation::{NSArray, NSHTTPCookie};
+    use std::ptr::NonNull;
+    use wry::cookie::{Cookie, SameSite, time::OffsetDateTime};
+    let (tx, rx) = std::sync::mpsc::channel();
+    // SAFETY: called on the main thread. WebKit copies this completion block
+    // and supplies a valid array during the callback. Only owned values leave it.
+    unsafe {
+        let store = web.webview().configuration().websiteDataStore();
+        store.httpCookieStore().getAllCookies(&block2::RcBlock::new(
+            move |items: NonNull<NSArray<NSHTTPCookie>>| {
+                let cookies = items
+                    .as_ref()
+                    .to_vec()
+                    .into_iter()
+                    .map(|item| {
+                        let mut cookie =
+                            Cookie::new(item.name().to_string(), item.value().to_string());
+                        cookie.set_domain(item.domain().to_string());
+                        cookie.set_path(item.path().to_string());
+                        cookie.set_http_only(item.isHTTPOnly());
+                        cookie.set_secure(item.isSecure());
+                        if let Some(date) = item.expiresDate()
+                            && let Ok(expiry) = OffsetDateTime::from_unix_timestamp(
+                                date.timeIntervalSince1970() as i64,
+                            )
+                        {
+                            cookie.set_expires(expiry);
+                        }
+                        if let Some(policy) = item.sameSitePolicy() {
+                            cookie.set_same_site(
+                                match policy.to_string().to_ascii_lowercase().as_str() {
+                                    "strict" => SameSite::Strict,
+                                    "lax" => SameSite::Lax,
+                                    _ => SameSite::None,
+                                },
+                            );
+                        }
+                        cookie
+                    })
+                    .collect();
+                let _ = tx.send(cookies);
+            },
+        ));
+    }
+    rx
+}

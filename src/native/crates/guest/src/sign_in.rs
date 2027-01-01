@@ -18,6 +18,8 @@ pub struct SignIn {
     start: Start,
     reply: Option<Box<dyn FnOnce(Outcome) + Send>>,
     next: Instant,
+    #[cfg(target_os = "macos")]
+    pending: Option<std::sync::mpsc::Receiver<Vec<Cookie>>>,
 }
 impl SignIn {
     pub fn new(start: Start, reply: impl FnOnce(Outcome) + Send + 'static) -> Self {
@@ -25,6 +27,8 @@ impl SignIn {
             start,
             reply: Some(Box::new(reply)),
             next: Instant::now(),
+            #[cfg(target_os = "macos")]
+            pending: None,
         }
     }
     pub(crate) fn address(&self) -> &str {
@@ -65,6 +69,22 @@ impl SignIn {
         if current.is_none_or(|url| url.origin() != self.start.url.origin()) {
             return None;
         }
+        #[cfg(target_os = "macos")]
+        let cookies = {
+            use std::sync::mpsc::TryRecvError;
+            let pending = self
+                .pending
+                .get_or_insert_with(|| super::macos::cookies(&child.web));
+            match pending.try_recv() {
+                Ok(cookies) => {
+                    self.pending = None;
+                    cookies
+                }
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => return Some(Err("Cannot read sign-in cookies")),
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
         let cookies = match child.web.cookies() {
             Ok(cookies) => cookies,
             Err(_) => return Some(Err("Cannot read sign-in cookies")),
