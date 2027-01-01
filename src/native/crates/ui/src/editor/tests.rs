@@ -285,6 +285,7 @@ fn composer_keeps_literal_breaks_and_completes_at_the_caret(cx: &mut TestAppCont
 #[gpui::test]
 fn caret_blink_restarts_after_input(cx: &mut TestAppContext) {
     let (v, cx) = field(cx, false, "");
+    cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(550));

@@ -1140,7 +1140,6 @@ impl Desktop {
                     |_, _| BusyClock {
                         start: since.unwrap_or_else(|| chrono::Utc::now().timestamp_millis()),
                         ink,
-                        armed: false,
                     },
                 );
                 let clock = timer
@@ -1153,6 +1152,9 @@ impl Desktop {
                             .mt(px(4.)),
                     );
                 }
+                let dots = w.use_keyed_state(("typing-dots", p.quiet as usize), cx, |_, _| {
+                    Typing(p.quiet)
+                });
                 let label = format!("{agent} is working");
                 body = body.child(
                     row()
@@ -1161,7 +1163,14 @@ impl Desktop {
                         .id("working")
                         .role(Role::Status)
                         .aria_label(label.clone())
-                        .child(ui::motion::typing(p.quiet))
+                        .child(
+                            dots.cached(
+                                gpui::StyleRefinement::default()
+                                    .w(px(20.))
+                                    .h(px(6.))
+                                    .flex_none(),
+                            ),
+                        )
                         .child(text(label, 11., 17., p.quiet).font_weight(FontWeight::MEDIUM))
                         .child(clock),
                 );
@@ -3037,43 +3046,93 @@ fn card_button(
 
 type Stamp = chrono::DateTime<chrono::FixedOffset>;
 
+#[cfg(test)]
+thread_local! {
+    static WORKING_DRAWS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0,0)) };
+}
+
+#[gpui::test]
+fn working_line_only_ticks_in_view(cx: &mut gpui::TestAppContext) {
+    let path = "/tasks/active/w0/t0";
+    let key = Key::from_path(path).unwrap();
+    let (app, cx) = cx.add_window_view(|_, _| {
+        let mut d = Desktop::new(path.into(), true, false);
+        let mut thread = Thread::default();
+        for i in 0..80 {
+            thread.append(crate::records::message(client::routes::Message {
+                id: Some(i.to_string()),
+                sender: Some("agent".into()),
+                text: Some(format!("Row {i}")),
+                ..Default::default()
+            }));
+        }
+        thread.chat.queue.working = true;
+        d.threads.insert(key.clone(), thread);
+        d
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(860.)));
+    cx.update(|w, _| w.activate_window());
+    let count = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            for _ in 0..3 {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            }
+        });
+        cx.run_until_parked();
+        WORKING_DRAWS.set((0, 0));
+        for _ in 0..50 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        WORKING_DRAWS.get()
+    };
+    assert_eq!(count(cx), (50, 5));
+    cx.deactivate_window();
+    assert_eq!(count(cx), (0, 0));
+    cx.update(|w, _| w.activate_window());
+    app.update(cx, |d, cx| {
+        d.threads[&key].list.scroll_to(gpui::ListOffset {
+            item_ix: 10,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    assert_eq!(count(cx), (0, 0));
+}
+
+// Keep the fast canvas separate from the one-second text and transcript.
+struct Typing(u32);
+
+impl Render for Typing {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        WORKING_DRAWS.set((WORKING_DRAWS.get().0 + 1, WORKING_DRAWS.get().1));
+        ui::motion::typing(self.0)
+    }
+}
+
 // The virtual list owns the clock only while this line is mounted. Schedule
 // its next paint from the visible line, never from the desktop or transcript.
 struct BusyClock {
     start: i64,
     ink: u32,
-    armed: bool,
 }
 impl Render for BusyClock {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        WORKING_DRAWS.set((WORKING_DRAWS.get().0, WORKING_DRAWS.get().1 + 1));
         let elapsed = (chrono::Utc::now().timestamp_millis() - self.start) / 1000;
-        let entity = cx.weak_entity();
         text(format!("· {}", busy_time(elapsed)), 11., 17., self.ink)
             .font_weight(FontWeight::MEDIUM)
             .relative()
             .child(
                 gpui::canvas(
                     |_, _, _| (),
-                    move |bounds, _, w, cx| {
-                        if !w.content_mask().bounds.intersects(&bounds) {
-                            return;
-                        }
-                        let _ = entity.update(cx, |clock, cx| {
-                            if clock.armed {
-                                return;
-                            }
-                            clock.armed = true;
-                            cx.spawn(async move |clock, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_secs(1))
-                                    .await;
-                                let _ = clock.update(cx, |c, cx| {
-                                    c.armed = false;
-                                    cx.notify()
-                                });
-                            })
-                            .detach();
-                        });
+                    |bounds, _, w, cx| {
+                        ui::motion::Cadence::Seconds.phase(bounds, w, cx);
                     },
                 )
                 .absolute()

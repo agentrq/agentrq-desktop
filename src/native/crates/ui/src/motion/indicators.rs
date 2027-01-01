@@ -11,9 +11,9 @@ use gpui::{
     App, Bounds, Easing, ElementId, IntoElement, Svg, TimedTransformation, Transformation, Window,
     canvas, div, fill, point, prelude::*, relative, rgb, size,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const FPS: u32 = 10;
+pub(super) const FPS: u32 = 10;
 
 pub fn foreground(w: &Window) -> bool {
     w.is_window_active() && w.is_visible()
@@ -111,24 +111,21 @@ fn bounce(seconds: f32, dot: usize) -> f32 {
 }
 
 pub fn typing(color: u32) -> impl IntoElement {
-    static CLOCK: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
     canvas(
         |_, _, _| (),
         move |bounds, _, w, cx| {
             if !w.is_visible() || !w.content_mask().bounds.intersects(&bounds) {
                 return;
             }
-            let moving = !cx.reduce_motion();
-            let seconds = CLOCK.elapsed().as_secs_f32() % 1.;
+            let moving = foreground(w) && !cx.reduce_motion();
+            let phase = super::Cadence::Typing.phase(bounds, w, cx);
+            let seconds = (phase % FPS) as f32 / FPS as f32;
             for i in 0..3 {
                 let y = if moving { bounce(seconds, i) } else { 0. };
                 let start = bounds.origin + point(px(i as f32 * 8.), px(1. + y));
                 w.paint_quad(
                     fill(Bounds::new(start, size(px(4.), px(4.))), rgb(color)).corner_radii(px(2.)),
                 );
-            }
-            if moving {
-                w.request_animation_frame();
             }
         },
     )

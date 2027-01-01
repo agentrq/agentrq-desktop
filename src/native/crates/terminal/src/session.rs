@@ -182,9 +182,9 @@ pub(crate) fn start(
     mut p: vt100::Parser,
     mut status: Status,
     mut url: Option<Ticket>,
-) -> (mpsc::Sender<Command>, mpsc::Receiver<Snapshot>) {
+) -> (mpsc::Sender<Command>, tokio::sync::mpsc::Receiver<Snapshot>) {
     let (tx, rx) = mpsc::channel();
-    let (frames, view) = mpsc::sync_channel(1);
+    let (frames, view) = tokio::sync::mpsc::channel(1);
     std::thread::spawn(move || {
         let mut next = Instant::now();
         let mut publish = next;
@@ -314,8 +314,8 @@ fn wire() {
     assert!(receive(&mut p, &packet(4, b"").into_data()));
     assert_eq!(backoff(22).as_secs(), 15);
 }
-#[test]
-fn socket_reconnect() {
+#[tokio::test]
+async fn socket_reconnect() {
     use std::net::TcpListener;
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = server.local_addr().unwrap();
@@ -332,13 +332,16 @@ fn socket_reconnect() {
             ws.send(packet(4, b"")).unwrap();
         }
     });
-    let (tx, rx) = start(
+    let (tx, mut rx) = start(
         parser(),
         Status::Connecting,
         Some(Box::new(move || Some(format!("ws://{addr}")))),
     );
     loop {
-        let f = rx.recv_timeout(Duration::from_secs(4)).unwrap();
+        let f = tokio::time::timeout(Duration::from_secs(4), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
         if f.status == Status::Ended {
             break;
         }
@@ -348,18 +351,24 @@ fn socket_reconnect() {
     }
     handle.join().unwrap();
 }
-#[test]
-fn a_server_that_never_answers_is_given_up_on() {
+#[tokio::test]
+async fn a_server_that_never_answers_is_given_up_on() {
     // The kernel accepts the connection and nothing ever reads it.
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = server.local_addr().unwrap();
-    let (_tx, rx) = start(
+    let (_tx, mut rx) = start(
         parser(),
         Status::Connecting,
         Some(Box::new(move || Some(format!("ws://{addr}")))),
     );
     let until = Instant::now() + Duration::from_secs(5);
-    while rx.recv_timeout(Duration::from_secs(5)).unwrap().status != Status::Reconnecting {
+    while tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap()
+        .status
+        != Status::Reconnecting
+    {
         assert!(Instant::now() < until);
     }
 }

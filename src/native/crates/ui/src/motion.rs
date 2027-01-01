@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy)]
 pub struct Curve(f32, f32, f32, f32);
 
+mod clock;
+pub use clock::Cadence;
 mod feedback;
 pub use feedback::{Hover, control, feedback};
 mod indicators;

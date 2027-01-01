@@ -8,7 +8,7 @@ use core::prelude::v1::test;
 use gpui::{prelude::*, *};
 pub use session::Status;
 use session::{Command, Snapshot};
-use std::{cell::Cell, rc::Rc, sync::mpsc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::mpsc};
 
 const LIGHT: [u32; 16] = [
     0x3f3f46, 0xb91c1c, 0x15803d, 0xb45309, 0x1d4ed8, 0x7e22ce, 0x0e7490, 0x52525b, 0x71717a,
@@ -185,11 +185,12 @@ fn scroll_positions() {
 }
 pub struct Terminal {
     drag: Option<f32>,
-    blink: bool,
+    blink: usize,
     tx: mpsc::Sender<Command>,
     frame: Rc<Snapshot>,
     focus: FocusHandle,
     _keys: Subscription,
+    _frames: Task<()>,
     selection: Option<(Pos, Pos)>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     dark: bool,
@@ -216,7 +217,7 @@ impl Terminal {
             Status::Offline
         };
         let frame = Snapshot::capture(&p, status);
-        let (tx, frames) = session::start(p, status, url);
+        let (tx, mut frames) = session::start(p, status, url);
         let focus = cx.focus_handle().tab_stop(true);
         let weak = cx.weak_entity();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
@@ -245,52 +246,42 @@ impl Terminal {
                 view.update(cx, |this, cx| this.input(key, cx));
             }
         });
-        cx.spawn(async move |weak, cx| {
+        // The parser already limits snapshots to one per 16 ms. Sleep until
+        // it publishes one instead of polling even an idle or hidden session.
+        let deterministic = cx.is_test();
+        let updates = cx.spawn(async move |weak, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
-                if let Ok(frame) = frames.try_recv() {
-                    if weak
-                        .update(cx, |this, cx| {
-                            this.frame = Rc::new(frame);
-                            cx.notify()
-                        })
-                        .is_err()
-                    {
-                        break;
+                let frame = if deterministic {
+                    // GPUI's virtual clock forbids a worker thread waking its
+                    // scheduler. Drain on that clock without registering a waker.
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(16))
+                        .await;
+                    match frames.try_recv() {
+                        Ok(frame) => frame,
+                        Err(tokio::sync::mpsc::error::TryRecvError::Empty) => continue,
+                        Err(_) => break,
                     }
-                } else if weak.upgrade().is_none() {
+                } else if let Some(frame) = frames.recv().await {
+                    frame
+                } else {
                     break;
-                }
-            }
-        })
-        .detach();
-        cx.spawn(async move |weak, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(600))
-                    .await;
+                };
                 if weak
                     .update(cx, |this, cx| {
-                        if !cx.reduce_motion()
-                            && this.status() == Status::Live
-                            && this.frame.cursor.is_some()
-                        {
-                            this.blink = !this.blink;
-                            cx.notify();
-                        }
+                        this.frame = Rc::new(frame);
+                        cx.notify()
                     })
                     .is_err()
                 {
                     break;
                 }
             }
-        })
-        .detach();
+        });
         Self {
+            _frames: updates,
             drag: None,
-            blink: true,
+            blink: 0,
             tx,
             frame: Rc::new(frame),
             focus,
@@ -337,7 +328,7 @@ impl Terminal {
             key(k, self.frame.application)
         };
         if let Some(bytes) = bytes {
-            self.blink = true;
+            self.blink = self.blink.wrapping_add(1);
             self.selection = None;
             let _ = self.tx.send(Command::Input(bytes));
         }
@@ -464,7 +455,7 @@ impl Render for Terminal {
         let snapshot = self.frame.clone();
         let selection = self.selection;
         let focused = self.focus.is_focused(window);
-        let blink = self.blink || cx.reduce_motion();
+        let blink = self.blink;
         grid = grid.child(
             canvas(
                 |_, _, _| (),
@@ -555,12 +546,13 @@ impl Render for Terminal {
                         snapshot.cursor.filter(|_| snapshot.status == Status::Live)
                     {
                         let origin = bounds.origin + point(px(c as f32 * w), px(r as f32 * h));
-                        if focused && blink {
-                            window.paint_quad(fill(
-                                Bounds::new(origin, size(px(1.), px(h))),
-                                rgb(fg),
-                            ));
-                        } else if !focused {
+                        if focused {
+                            let cursor = Bounds::new(origin, size(px(1.), px(h)));
+                            if ui::motion::Cadence::Cursor(blink).phase(cursor, window, cx) % 2 == 0
+                            {
+                                window.paint_quad(fill(cursor, rgb(fg)));
+                            }
+                        } else {
                             window.paint_quad(outline(
                                 Bounds::new(origin, size(px(w), px(h))),
                                 rgb(fg),

@@ -84,7 +84,7 @@ pub struct Editor {
     pub input_filter: Option<fn(&str) -> String>,
     /// Optional upper limit for a growing multiline field, in logical pixels.
     pub grow_to: Option<f32>,
-    blink: Option<Task<()>>,
+    blink: usize,
     caret_hidden: bool,
     pub error: Option<String>,
     /// A staged handoff may be submitted without a message.
@@ -132,7 +132,7 @@ impl Editor {
             numeric: false,
             input_filter: None,
             grow_to: None,
-            blink: None,
+            blink: 0,
             caret_hidden: false,
             error: None,
             allow_empty: false,
@@ -168,33 +168,7 @@ impl Editor {
     }
     fn reset_caret(&mut self) {
         self.caret_hidden = false;
-        self.blink = None;
-    }
-    fn blink(&mut self, focus: bool, cx: &mut Context<Self>) {
-        if !focus
-            || self.disabled
-            || self.readonly
-            || self.buffer.marked.is_some()
-            || !self.buffer.current.selection().is_empty()
-            || cx.reduce_motion()
-        {
-            self.reset_caret();
-            if !focus {
-                self.buffer.break_typing()
-            }
-        } else if self.blink.is_none() {
-            let delay = cx
-                .background_executor()
-                .timer(std::time::Duration::from_millis(530));
-            self.blink = Some(cx.spawn(async move |view, cx| {
-                delay.await;
-                let _ = view.update(cx, |v, cx| {
-                    v.caret_hidden = !v.caret_hidden;
-                    v.blink = None;
-                    cx.notify();
-                });
-            }));
-        }
+        self.blink = self.blink.wrapping_add(1);
     }
     fn accepts(&self, s: &str) -> bool {
         !self.numeric
@@ -682,7 +656,7 @@ impl EntityInputHandler for Editor {
 }
 
 impl Editor {
-    fn paint(&self, bounds: Bounds<Pixels>, w: &mut Window, cx: &mut App) {
+    fn paint(&mut self, bounds: Bounds<Pixels>, w: &mut Window, cx: &mut App) {
         let focus = self.handle.is_focused(w);
         let selection = self.buffer.current.selection();
         let origin = bounds.origin - self.scroll;
@@ -721,14 +695,19 @@ impl Editor {
                 .line
                 .paint(pos, px(self.line_height()), TextAlign::Left, None, w, cx);
         }
-        if focus && !self.readonly && !self.caret_hidden && selection.is_empty() {
-            w.paint_quad(fill(
-                Bounds::new(
-                    origin + self.position(selection.start),
-                    size(px(1.), px(self.line_height())),
-                ),
-                rgb(self.palette.ink),
-            ))
+        self.caret_hidden = false;
+        if focus && !self.readonly && selection.is_empty() {
+            let caret = Bounds::new(
+                origin + self.position(selection.start),
+                size(px(1.), px(self.line_height())),
+            );
+            if !self.disabled && self.buffer.marked.is_none() {
+                self.caret_hidden =
+                    crate::motion::Cadence::Caret(self.blink).phase(caret, w, cx) % 2 == 1;
+            }
+            if !self.caret_hidden {
+                w.paint_quad(fill(caret, rgb(self.palette.ink)))
+            }
         }
     }
 }
@@ -738,7 +717,9 @@ impl Render for Editor {
         let composer = self.mode == Mode::Composer;
         let multi = self.mode != Mode::Field;
         let focus = self.handle.is_focused(w);
-        self.blink(focus, cx);
+        if !focus {
+            self.buffer.break_typing();
+        }
         let width = self.bounds.size.width.max(px(1.));
         let display = if self.masked {
             "•".repeat(self.value().graphemes(true).count())
